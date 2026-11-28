@@ -105,6 +105,13 @@ Standard Cloud Run service ingress carries HTTP and gRPC. Use GKE for
 deployments that need a native pgwire endpoint.
 [Cloud Run container contract](https://cloud.google.com/run/docs/container-contract)
 
+## Telemetry
+
+Collect Cassie container logs through the platform log pipeline or a
+Collector log receiver. The authenticated `/metrics` endpoint returns JSON
+diagnostics. See [OpenTelemetry collection](local-diagnostics-contract.md#opentelemetry-collection)
+for the available signals and how to forward them.
+
 ## Deployment verification
 
 Check the HTTPS readiness endpoint and secure browser cookies. From a database

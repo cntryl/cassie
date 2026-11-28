@@ -21,6 +21,10 @@ const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 const GOOGLE_SUBJECT: &str = "112010400000000710080";
 const GOOGLE_AUDIENCE: &str = "https://cassie.example/google";
 
+const KUBERNETES_ISSUER: &str = "https://kubernetes.example/cluster";
+const KUBERNETES_AUDIENCE: &str = "https://cassie.example/kubernetes";
+const KUBERNETES_SUBJECT: &str = "system:serviceaccount:apps:projection-reader";
+
 fn workload_trust() -> TrustSet {
     TrustSet::from_json(
         &serde_json::to_vec(&json!({
@@ -28,7 +32,12 @@ fn workload_trust() -> TrustSet {
                 {"tenant_id": AZURE_TENANT, "token_version": "2.0", "audience": AZURE_AUDIENCE},
                 {"tenant_id": AZURE_TENANT, "token_version": "1.0", "audience": AZURE_V1_AUDIENCE}
             ],
-            "google": {"audience": GOOGLE_AUDIENCE}
+            "google": {"audience": GOOGLE_AUDIENCE},
+            "kubernetes": [{
+                "issuer": KUBERNETES_ISSUER,
+                "jwks_url": "https://keys.example/cluster/openid/v1/jwks",
+                "audience": KUBERNETES_AUDIENCE
+            }]
         }))
         .unwrap(),
     )
@@ -75,6 +84,94 @@ fn google_claims() -> Value {
         "sub": GOOGLE_SUBJECT, "azp": GOOGLE_SUBJECT,
         "iat": NOW - 10, "exp": NOW + 3500
     })
+}
+
+fn kubernetes_claims() -> Value {
+    json!({
+        "iss": KUBERNETES_ISSUER,
+        "aud": [KUBERNETES_AUDIENCE],
+        "sub": KUBERNETES_SUBJECT,
+        "iat": NOW - 10,
+        "nbf": NOW - 10,
+        "exp": NOW + 590,
+        "kubernetes.io": {
+            "namespace": "apps",
+            "serviceaccount": {
+                "name": "projection-reader",
+                "uid": "14ee3fa4-a7e2-420f-9f9a-dbc4507c3798"
+            },
+            "pod": {
+                "name": "projection-0",
+                "uid": "5e0bd49b-f040-43b0-99b7-22765a53f7f3"
+            }
+        }
+    })
+}
+
+#[test]
+fn should_verify_a_signed_kubernetes_pod_bound_service_account_token() {
+    // Arrange
+    let trust = workload_trust();
+    let keys = keys(&rsa_jwk());
+    let token = sign(&kubernetes_claims());
+
+    // Act
+    let principal = verify(&trust, &keys, &token);
+
+    // Assert
+    assert_eq!(
+        principal,
+        Some((KUBERNETES_ISSUER.into(), KUBERNETES_SUBJECT.into()))
+    );
+}
+
+#[test]
+fn should_reject_kubernetes_tokens_outside_the_configured_workload_identity() {
+    // Arrange
+    let trust = workload_trust();
+    let keys = keys(&rsa_jwk());
+    let mutations = [
+        ("/iss", json!("https://kubernetes.example/another-cluster")),
+        ("/aud", json!([GOOGLE_AUDIENCE])),
+        ("/aud", json!([KUBERNETES_AUDIENCE, GOOGLE_AUDIENCE])),
+        (
+            "/sub",
+            json!("system:serviceaccount:other:projection-reader"),
+        ),
+        (
+            "/kubernetes.io/serviceaccount/name",
+            json!("another-account"),
+        ),
+        ("/kubernetes.io/serviceaccount/uid", json!("")),
+        ("/kubernetes.io/pod", Value::Null),
+    ];
+
+    // Act
+    let results = mutations.map(|(path, replacement)| {
+        let mut claims = kubernetes_claims();
+        *claims.pointer_mut(path).unwrap() = replacement;
+        verify(&trust, &keys, &sign(&claims))
+    });
+
+    // Assert
+    assert!(results.iter().all(Option::is_none));
+}
+
+#[test]
+fn should_reject_cleartext_kubernetes_jwks_configuration() {
+    // Arrange
+    let document = serde_json::to_vec(&json!({"kubernetes": [{
+        "issuer": KUBERNETES_ISSUER,
+        "jwks_url": "http://keys.example/openid/v1/jwks",
+        "audience": KUBERNETES_AUDIENCE
+    }]}))
+    .unwrap();
+
+    // Act
+    let result = TrustSet::from_json(&document);
+
+    // Assert
+    assert!(result.is_err());
 }
 
 #[test]
@@ -233,6 +330,25 @@ fn should_map_google_service_account_to_the_bound_pgwire_role() {
         GOOGLE_ISSUER,
         GOOGLE_SUBJECT,
         &google_claims(),
+    ));
+
+    // Assert
+    assert_eq!(role, "workload");
+}
+
+#[test]
+fn should_map_a_kubernetes_service_account_to_the_bound_pgwire_role() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // Act
+    let role = runtime.block_on(read_cloud_role(
+        KUBERNETES_ISSUER,
+        KUBERNETES_SUBJECT,
+        &kubernetes_claims(),
     ));
 
     // Assert

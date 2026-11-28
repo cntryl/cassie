@@ -1,4 +1,4 @@
-//! AWS OIDC trust and JWT verification for the pgwire token selector.
+//! Workload issuer trust and JWT verification for pgwire.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
@@ -48,6 +48,8 @@ struct TrustDocument {
     #[serde(default)]
     azure: Vec<AzureDocument>,
     google: Option<GoogleDocument>,
+    #[serde(default)]
+    kubernetes: Vec<KubernetesDocument>,
 }
 
 const fn default_token_lifetime() -> u64 {
@@ -76,6 +78,14 @@ struct GoogleDocument {
     audience: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KubernetesDocument {
+    issuer: String,
+    jwks_url: String,
+    audience: String,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 enum AzureVersion {
     #[serde(rename = "1.0")]
@@ -93,6 +103,7 @@ enum Provider {
         version: AzureVersion,
     },
     Google,
+    Kubernetes,
 }
 
 #[derive(Default)]
@@ -146,6 +157,7 @@ impl TrustSet {
             max_token_lifetime_seconds: default_token_lifetime(),
             accounts: Vec::new(),
             azure: Vec::new(),
+            kubernetes: Vec::new(),
             google: env
                 .google_audience
                 .clone()
@@ -184,7 +196,10 @@ impl TrustSet {
     }
 
     fn from_document(doc: TrustDocument) -> Result<Self, Rejected> {
-        let issuer_count = doc.accounts.len() + doc.azure.len() + usize::from(doc.google.is_some());
+        let issuer_count = doc.accounts.len()
+            + doc.azure.len()
+            + doc.kubernetes.len()
+            + usize::from(doc.google.is_some());
         if !(1..=32).contains(&issuer_count)
             || !(60..=MAX_TOKEN_LIFETIME_SECONDS).contains(&doc.max_token_lifetime_seconds)
             || (doc.accounts.is_empty() != doc.audience.is_none())
@@ -263,6 +278,10 @@ impl TrustSet {
                 },
             )?;
         }
+        for kubernetes in doc.kubernetes {
+            let (issuer, trust) = kubernetes.into_trust()?;
+            insert_issuer(&mut issuers, issuer, trust)?;
+        }
         Ok(Self { issuers })
     }
 
@@ -271,6 +290,25 @@ impl TrustSet {
             .get(token.issuer())
             .filter(|trust| trust.algorithms.contains(&token.algorithm()))
             .ok_or(Rejected)
+    }
+}
+
+impl KubernetesDocument {
+    fn into_trust(self) -> Result<(String, IssuerTrust), Rejected> {
+        if !crate::config::valid_kubernetes_issuer(&self.issuer) {
+            return Err(Rejected);
+        }
+        Ok((
+            self.issuer,
+            IssuerTrust {
+                provider: Provider::Kubernetes,
+                audience: self.audience,
+                max_token_lifetime_seconds: MAX_TOKEN_LIFETIME_SECONDS,
+                jwks_url: HttpsJwksUrl::parse(&self.jwks_url)?,
+                algorithms: HashSet::from([Algorithm::Rs256, Algorithm::Es384]),
+                cache: Mutex::default(),
+            },
+        ))
     }
 }
 

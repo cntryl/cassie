@@ -14,8 +14,12 @@ use password::{password_from_env, validate_bootstrap_password};
 #[path = "config/tls.rs"]
 mod tls;
 use tls::validate_transport_tls_policy;
+#[path = "config/kubernetes_workload.rs"]
+mod kubernetes_workload;
 #[path = "config/workload.rs"]
 mod workload;
+#[doc(hidden)]
+pub use kubernetes_workload::{kubernetes_service_account, valid_kubernetes_issuer};
 #[doc(hidden)]
 pub use tls::{validate_pgwire_listener_transport, validate_rest_listener_transport};
 pub use workload::{PgwireAwsWorkloadEnv, PgwireAzureWorkloadEnv, PgwireWorkloadEnv};

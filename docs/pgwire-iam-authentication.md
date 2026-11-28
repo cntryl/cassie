@@ -214,3 +214,45 @@ Use `CASSIE_PGWIRE_AWS_IAM_ALGORITHMS` and
 Use the JSON workload trust file for multiple AWS accounts or Azure tenants.
 
 [Microsoft Entra claims validation](https://learn.microsoft.com/en-us/entra/identity-platform/claims-validation) · [Google Cloud service account ID tokens](https://cloud.google.com/docs/authentication/token-types#service-account-id-tokens)
+
+## Kubernetes projected ServiceAccount tokens
+
+Configure a trusted cluster in the JSON workload trust file. Use the exact
+issuer from the cluster's ServiceAccount issuer discovery document and copy
+its public HTTPS JWKS URL. The JWKS host can differ from the issuer host.
+Cassie fetches keys only from the configured URL and verifies the HTTPS server
+certificate. Cluster signing keys must use RS256 or ES384. Use a distinct issuer per cluster and a dedicated audience for
+Cassie. The Kubernetes settings can coexist with the cloud providers above.
+
+```json
+{
+  "kubernetes": [
+    {
+      "issuer": "https://cluster.example.com",
+      "jwks_url": "https://cluster.example.com/openid/v1/jwks",
+      "audience": "https://cassie.example.com/kubernetes"
+    }
+  ]
+}
+```
+
+Set the pod's `serviceAccountName` to the intended ServiceAccount. Project a
+token for the exact Cassie audience with a `serviceAccountToken` volume source
+and set `expirationSeconds` to 600 through 3600. Mount the volume read-only and
+reread the token file when opening each physical connection so the client
+picks up the kubelet's rotations. Connect with `cassie_workload`, send the
+token in the password field, and use certificate-verified pgwire TLS.
+
+```sql
+CREATE ROLE k8s_projection EXTERNAL LOGIN;
+ALTER ROLE k8s_projection BIND WORKLOAD IDENTITY
+  'system:serviceaccount:apps:projection-reader' ISSUER 'https://cluster.example.com';
+```
+
+Cassie verifies the signed pod and ServiceAccount claims offline and uses the
+exact issuer and ServiceAccount subject for authorization. Kubernetes object
+deletion takes effect at token expiration in Cassie. Unbind the identity in
+Cassie to revoke the role immediately for subsequent statements. A recreated
+ServiceAccount with the same name and namespace has the same binding subject.
+
+[Kubernetes bound ServiceAccount tokens](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/#bound-service-account-tokens) · [Projected token volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/#serviceaccounttoken) · [Issuer discovery](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#service-account-issuer-discovery)

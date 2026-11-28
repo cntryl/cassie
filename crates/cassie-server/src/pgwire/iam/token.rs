@@ -43,6 +43,27 @@ struct AwsClaims {
 }
 
 #[derive(Deserialize)]
+struct KubernetesClaims {
+    namespace: String,
+    serviceaccount: KubernetesObject,
+    pod: KubernetesObject,
+}
+
+#[derive(Deserialize)]
+struct KubernetesObject {
+    name: String,
+    uid: String,
+}
+
+impl KubernetesObject {
+    fn has_identity(&self) -> bool {
+        !self.name.is_empty()
+            && (1..=128).contains(&self.uid.len())
+            && self.uid.bytes().all(|byte| byte.is_ascii_graphic())
+    }
+}
+
+#[derive(Deserialize)]
 struct Claims {
     iss: String,
     aud: Audience,
@@ -53,6 +74,8 @@ struct Claims {
     subject_mode: Option<String>,
     #[serde(rename = "https://sts.amazonaws.com/")]
     aws: Option<AwsClaims>,
+    #[serde(rename = "kubernetes.io")]
+    kubernetes: Option<KubernetesClaims>,
     tid: Option<String>,
     oid: Option<String>,
     idtyp: Option<String>,
@@ -155,6 +178,7 @@ impl<'a> Token<'a> {
             Provider::Aws { account_id } => claims.aws_subject(account_id)?,
             Provider::Azure { tenant_id, version } => claims.azure_subject(tenant_id, *version)?,
             Provider::Google => claims.google_subject()?,
+            Provider::Kubernetes => claims.kubernetes_subject()?,
         }
         .to_owned();
         Ok(VerifiedIdentity {
@@ -198,6 +222,20 @@ impl Claims {
             .as_deref()
             .filter(|id| valid_guid(id))
             .ok_or(Rejected)
+    }
+
+    fn kubernetes_subject(&self) -> Result<&str, Rejected> {
+        let kubernetes = self.kubernetes.as_ref().ok_or(Rejected)?;
+        let (namespace, name) =
+            crate::config::kubernetes_service_account(&self.sub).ok_or(Rejected)?;
+        if kubernetes.namespace != namespace
+            || kubernetes.serviceaccount.name != name
+            || !kubernetes.serviceaccount.has_identity()
+            || !kubernetes.pod.has_identity()
+        {
+            return Err(Rejected);
+        }
+        Ok(&self.sub)
     }
 
     fn google_subject(&self) -> Result<&str, Rejected> {

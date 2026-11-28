@@ -254,5 +254,7 @@ fn valid_workload_binding(issuer: &str, subject: &str) -> bool {
         value.len() == 36
             && uuid::Uuid::parse_str(value).is_ok_and(|guid| guid.to_string() == value)
     };
-    tenant.is_some_and(valid_guid) && valid_guid(subject)
+    (tenant.is_some_and(valid_guid) && valid_guid(subject))
+        || (crate::config::valid_kubernetes_issuer(issuer)
+            && crate::config::kubernetes_service_account(subject).is_some())
 }

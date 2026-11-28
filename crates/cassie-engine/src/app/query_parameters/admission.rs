@@ -25,6 +25,23 @@ impl BoundParameterTypes {
     }
 }
 
+impl Cassie {
+    pub(super) fn with_parameter_input_scope<R>(
+        &self,
+        session: &CassieSession,
+        inspect: impl FnOnce(&FunctionInputScope<'_>) -> R,
+    ) -> R {
+        session.with_search_path(|search_path| {
+            inspect(&FunctionInputScope {
+                database: session.current_database().unwrap_or(&self.default_database),
+                search_path,
+                user: &session.user,
+                enforce_database_scope: self.database_catalog_enforced(),
+            })
+        })
+    }
+}
+
 pub(in crate::app) fn prepare_bound_parameters(
     cassie: &Cassie,
     session: &CassieSession,
@@ -54,7 +71,7 @@ pub(in crate::app) fn prepare_bound_parameters(
         },
         controls,
     )?;
-    super::canonicalize_string_parameters(statement, &cassie.catalog, params);
+    super::canonicalize_string_parameters(statement, cassie, session, params);
     let bound =
         crate::sql::pagination::resolve_statement(statement, params, &inference_oids, controls)?;
     Ok((
@@ -89,21 +106,13 @@ pub(in crate::app) fn admit_parameter_types(
         return Ok(None);
     }
     let result = match session {
-        Some(session) => session.with_search_path(|search_path| {
-            let scope = FunctionInputScope {
-                database: session
-                    .current_database()
-                    .unwrap_or(&cassie.default_database),
-                search_path,
-                user: &session.user,
-                enforce_database_scope: cassie.database_catalog_enforced(),
-            };
+        Some(session) => cassie.with_parameter_input_scope(session, |scope| {
             checked_parameter_types_in_scope(
                 statement,
                 input,
                 &cassie.catalog,
                 controls,
-                Some(&scope),
+                Some(scope),
             )
         }),
         None => checked_parameter_types_in_scope(statement, input, &cassie.catalog, controls, None),

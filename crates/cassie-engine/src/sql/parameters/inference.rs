@@ -57,7 +57,7 @@ fn infer_insert_parameter_type_oids(
     if oids.is_empty() {
         return;
     }
-    let Some(schema) = catalog.get_schema(&statement.table) else {
+    let Some(schema) = oids.mutation_target_schema(catalog, &statement.table) else {
         return;
     };
     let fields = if statement.columns.is_empty() {
@@ -262,7 +262,7 @@ fn infer_update_parameter_type_oids(
     if !oids.check() {
         return;
     }
-    let Some(schema) = catalog.get_schema(&statement.table) else {
+    let Some(schema) = oids.mutation_target_schema(catalog, &statement.table) else {
         return;
     };
     let field_types = field_type_map(schema.fields.iter());
@@ -329,7 +329,7 @@ fn infer_delete_parameter_type_oids(
     if !oids.check() {
         return;
     }
-    let Some(schema) = catalog.get_schema(&statement.table) else {
+    let Some(schema) = oids.mutation_target_schema(catalog, &statement.table) else {
         return;
     };
     let field_types = field_type_map(schema.fields.iter());

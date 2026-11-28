@@ -31,23 +31,12 @@ pub(crate) fn resolved_search_path(
     database: &str,
     session: &CassieSession,
 ) -> Vec<String> {
-    session
-        .search_path()
-        .into_iter()
-        .map(|schema| {
-            if schema == super::USER_SEARCH_PATH_ENTRY {
-                session.user.clone()
-            } else {
-                schema
-            }
-        })
-        .filter(|schema| {
-            crate::catalog::is_system_schema(schema)
-                || schema.eq_ignore_ascii_case(crate::catalog::DEFAULT_SCHEMA)
-                || catalog
-                    .namespace_exists(&crate::catalog::canonical_schema_name(database, schema))
-        })
-        .collect()
+    crate::sql::binder::BindingContext::effective_search_path(
+        catalog,
+        database,
+        &session.user,
+        &session.search_path(),
+    )
 }
 
 impl CassieSession {

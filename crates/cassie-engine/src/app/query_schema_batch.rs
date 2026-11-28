@@ -17,7 +17,7 @@ pub fn is_indexed_table_batch(statements: &[ParsedStatement]) -> bool {
         (QueryStatement::CreateTable(table), QueryStatement::CreateIndex(index))
             if table.as_query.is_none()
                 && index.kind == IndexKind::Scalar
-                && table.table == index.table
+                && table.table.as_str() == index.table.as_str()
     )
 }
 

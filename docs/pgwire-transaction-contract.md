@@ -347,8 +347,9 @@ execution that allows observers to read the committed catalog while a
 conversion is in flight.
 
 An idle Simple Query may carry exactly two statements: a non-CTAS
-`CREATE TABLE` followed by a scalar `CREATE INDEX` on the same identifier
-path. Cassie stages and validates both under one implicit transaction and
+`CREATE TABLE` followed by a scalar `CREATE INDEX` on the same normalized
+identifier path. Equivalent quoted and unquoted spellings identify the same
+path, with case and component boundaries preserved. Cassie stages and validates both under one implicit transaction and
 one publication guard. On success it commits before emitting either
 completion, then emits both in statement order. Failure before commit
 discards the staged table and index. Other mixed DDL batches, this pair

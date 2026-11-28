@@ -1,4 +1,4 @@
-name: Benchmark Tier 5 Saturation
+name: Benchmark Integration
 
 on:
   workflow_dispatch:
@@ -13,13 +13,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: saturation-${{ github.ref }}
+  group: integration-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   bench:
     uses: ./.github/workflows/run-registered-benchmarks.yml
     with:
-      tiers: '5'
+      tiers: '4'
       profile: ${{ inputs.profile || 'full' }}
       max_parallel: 4

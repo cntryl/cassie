@@ -1,4 +1,4 @@
-name: Benchmark Tier 6 Endurance
+name: Benchmark Endurance
 
 on:
   workflow_dispatch:
@@ -6,8 +6,8 @@ on:
       profile:
         description: Measurement profile
         type: choice
-        options: [smoke, full]
-        default: full
+        options: [smoke, standard, full]
+        default: standard
 
 permissions:
   contents: read
@@ -20,6 +20,6 @@ jobs:
   bench:
     uses: ./.github/workflows/run-registered-benchmarks.yml
     with:
-      tiers: '6'
+      tiers: '5'
       profile: ${{ inputs.profile || 'full' }}
-      max_parallel: 2
+      max_parallel: 4

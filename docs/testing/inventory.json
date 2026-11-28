@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1915,
-    "rust_files": 1872,
-    "rust_test_declarations": 11807,
+    "files": 1917,
+    "rust_files": 1874,
+    "rust_test_declarations": 11812,
     "python_test_declarations": 22,
-    "registered_rust_instances": 11834,
+    "registered_rust_instances": 11839,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -131284,6 +131284,68 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/ddl/disjoint_setup.rs::should_publish_an_indexed_table_from_one_simple_query",
+      "name": "should_publish_an_indexed_table_from_one_simple_query",
+      "current_file": "tests/pgwire_extended/ddl/disjoint_setup.rs",
+      "line": 7,
+      "end_line": 48,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::disjoint_setup::should_publish_an_indexed_table_from_one_simple_query"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "ddl",
+        "directory": "tests/pgwire_extended/ddl",
+        "file": "tests/pgwire_extended/ddl/disjoint_setup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/ddl/disjoint_setup.rs::should_discard_the_table_given_a_failing_index_in_one_simple_query",
+      "name": "should_discard_the_table_given_a_failing_index_in_one_simple_query",
+      "current_file": "tests/pgwire_extended/ddl/disjoint_setup.rs",
+      "line": 51,
+      "end_line": 75,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::disjoint_setup::should_discard_the_table_given_a_failing_index_in_one_simple_query"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "ddl",
+        "directory": "tests/pgwire_extended/ddl",
+        "file": "tests/pgwire_extended/ddl/disjoint_setup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/ddl/explicit_null.rs::should_store_explicit_null_columns_in_both_wire_protocols",
       "name": "should_store_explicit_null_columns_in_both_wire_protocols",
       "current_file": "tests/pgwire_extended/ddl/explicit_null.rs",
@@ -177440,6 +177502,37 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/parameters/upsert_destination.rs::should_infer_nullable_upsert_parameter_from_the_search_path_target",
+      "name": "should_infer_nullable_upsert_parameter_from_the_search_path_target",
+      "current_file": "tests/pgwire_extended/parameters/upsert_destination.rs",
+      "line": 11,
+      "end_line": 69,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_upsert_destination::should_infer_nullable_upsert_parameter_from_the_search_path_target"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "conflicts",
+        "directory": "tests/pgwire_extended/conflicts",
+        "file": "tests/pgwire_extended/conflicts/upsert_destination.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -244055,11 +244148,73 @@
       }
     },
     {
+      "id": "tests/rest/authentication/network_listener_authentication.rs::should_allow_an_actual_http_rest_listener_with_external_https",
+      "name": "should_allow_an_actual_http_rest_listener_with_external_https",
+      "current_file": "tests/rest/authentication/network_listener_authentication.rs",
+      "line": 244,
+      "end_line": 287,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "rest",
+          "name": "network_listener_authentication::should_allow_an_actual_http_rest_listener_with_external_https"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "rest",
+        "category": "authentication",
+        "directory": "tests/rest/authentication",
+        "file": "tests/rest/authentication/network_listener_authentication.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/rest/authentication/network_listener_authentication.rs::should_reject_an_actual_non_loopback_pgwire_listener_with_external_rest_https",
+      "name": "should_reject_an_actual_non_loopback_pgwire_listener_with_external_rest_https",
+      "current_file": "tests/rest/authentication/network_listener_authentication.rs",
+      "line": 290,
+      "end_line": 306,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "rest",
+          "name": "network_listener_authentication::should_reject_an_actual_non_loopback_pgwire_listener_with_external_rest_https"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "rest",
+        "category": "authentication",
+        "directory": "tests/rest/authentication",
+        "file": "tests/rest/authentication/network_listener_authentication.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/rest/authentication/network_listener_authentication.rs::should_authenticate_non_empty_password_on_loopback_pgwire_listener",
       "name": "should_authenticate_non_empty_password_on_loopback_pgwire_listener",
       "current_file": "tests/rest/authentication/network_listener_authentication.rs",
-      "line": 244,
-      "end_line": 278,
+      "line": 309,
+      "end_line": 343,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -244089,8 +244244,8 @@
       "id": "tests/rest/authentication/network_listener_authentication.rs::should_keep_pgwire_authentication_envelope_generic_when_throttled",
       "name": "should_keep_pgwire_authentication_envelope_generic_when_throttled",
       "current_file": "tests/rest/authentication/network_listener_authentication.rs",
-      "line": 281,
-      "end_line": 319,
+      "line": 346,
+      "end_line": 384,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -378533,6 +378688,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/pgwire_extended/ddl/disjoint_setup.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 75,
+      "sha256": "f58846a95fcfd702ca6b3d445b5ab278181f363a630f09d0d9d800491801fc9d",
+      "test_declarations": 2,
+      "registered_suites": [
+        "pgwire_extended"
+      ],
+      "destinations": [
+        "tests/pgwire_extended/ddl/disjoint_setup.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/pgwire_extended/ddl/explicit_null.rs",
       "role": "test_module",
       "action": "keep",
@@ -380760,8 +380930,8 @@
       "current_file": "tests/pgwire_extended/mod.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 161,
-      "sha256": "5af40d29e73062404da2f75ca21766bb419953b41820dc6a29ce729f927ce5e7",
+      "lines": 164,
+      "sha256": "359c07799dd1ec0dc3fcd848fbd34ca7ed1c3ae1257af4ca22ba394b17ac1c7c",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire_extended"
@@ -380978,6 +381148,21 @@
       ],
       "destinations": [
         "tests/pgwire_extended/parameters/unsigned_parameter_oids.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/pgwire_extended/parameters/upsert_destination.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 69,
+      "sha256": "ba15124aec221ff6f2ed3da078d4cfd7b476e5b3e44868cdec5e70202119e994",
+      "test_declarations": 1,
+      "registered_suites": [
+        "pgwire_extended"
+      ],
+      "destinations": [
+        "tests/pgwire_extended/conflicts/upsert_destination.rs"
       ],
       "line_limit": 1000
     },
@@ -385419,8 +385604,8 @@
       "current_file": "tests/pgwire_extended.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 238,
-      "sha256": "6b816c393edd18e74ff335b7fd5e8b473380e42082bf1c05e06b88e405e82636",
+      "lines": 241,
+      "sha256": "394ef3b322199893109fbf434729b197f5e3bf162d38dfb741ead31b27516bf4",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire_extended"
@@ -386260,9 +386445,9 @@
       "current_file": "tests/rest/authentication/network_listener_authentication.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 319,
-      "sha256": "5906a69b088186f7389d1be440a58c29173325b8e2d9ae205337a592fb718a91",
-      "test_declarations": 9,
+      "lines": 384,
+      "sha256": "c3c934bc9f362d968b9d2c8582a05d8dd49641b17aa4cedc2bd87f279dd5a8df",
+      "test_declarations": 11,
       "registered_suites": [
         "rest"
       ],

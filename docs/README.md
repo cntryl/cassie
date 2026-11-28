@@ -33,6 +33,7 @@ Other documents may explain subsystem design or operator workflows. They must de
 - [HNSW Release Evidence](hnsw-release-evidence.md)
 - [IVFFlat Release Evidence](ivfflat-release-evidence.md)
 - [Production Readiness](production-readiness.md)
+- [Container Deployment](container-deployment.md)
 - [Support, Release, and Security-Response Policy](support-policy.md)
 - [Product Roadmap](product-roadmap.md)
 - [0.1.0 Release Baseline](release-baseline.md)

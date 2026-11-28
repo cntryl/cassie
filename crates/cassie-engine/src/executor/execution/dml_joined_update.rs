@@ -276,56 +276,8 @@ pub(super) fn execute_joined_update(
         fresh_source = joined_source(&scope, statement.from.as_ref())?;
         &fresh_source
     };
-    let matches = match_rows(&scope, &target, &targets, source, statement.filter.as_ref())?;
-    let (assignments, row_subqueries) =
-        prepare_joined_assignments(&scope, statement, source, &qualifier)?;
-    let mut updated = 0usize;
-    let mut returning_rows = Vec::new();
-    for (target_index, source_index) in first_matches(&matches, targets.len())
-        .into_iter()
-        .enumerate()
-    {
-        let Some(source_index) = source_index else {
-            continue;
-        };
-        let source_row = source.rows[source_index].as_slice();
-        let row = combined_row(
-            &target,
-            Some(&targets[target_index]),
-            source,
-            Some(source_row),
-            Vec::new(),
-        );
-        let row_id = row_id_from_batch_row(&targets[target_index])?;
-        let Some(change) = update_target_row(
-            &scope,
-            &target,
-            &row_id,
-            &row,
-            &assignments,
-            &statement.array_targets,
-            &row_subqueries,
-        )?
-        else {
-            continue;
-        };
-        updated += 1;
-        if !statement.returning.is_empty() {
-            let images = row_image_entries(
-                &schema,
-                statement.returning_aliases.as_ref(),
-                Some(&change.before),
-                Some(&change.after),
-            );
-            returning_rows.push(combined_row(
-                &target,
-                Some(&payload_row(&row_id, &schema, &change.after)),
-                source,
-                Some(source_row),
-                images,
-            ));
-        }
-    }
+    let (updated, returning_rows) =
+        apply_joined_update(&scope, &target, statement, &targets, source)?;
     let returning_schema = joined_returning_schema(
         &schema,
         &qualifier,
@@ -349,6 +301,66 @@ pub(super) fn execute_joined_update(
         updated,
         returning_rows,
     )
+}
+
+fn apply_joined_update(
+    scope: &ExecutionScope<'_>,
+    target: &JoinedTarget<'_>,
+    statement: &UpdateStatement,
+    targets: &[BatchRow],
+    source: &SourceRows,
+) -> Result<(usize, Vec<BatchRow>), QueryError> {
+    let matches = match_rows(scope, target, targets, source, statement.filter.as_ref())?;
+    let (assignments, row_subqueries) =
+        prepare_joined_assignments(scope, statement, source, target.qualifier)?;
+    let mut updated = 0usize;
+    let mut returning_rows = Vec::new();
+    for (target_index, source_index) in first_matches(&matches, targets.len())
+        .into_iter()
+        .enumerate()
+    {
+        let Some(source_index) = source_index else {
+            continue;
+        };
+        let source_row = source.rows[source_index].as_slice();
+        let row = combined_row(
+            target,
+            Some(&targets[target_index]),
+            source,
+            Some(source_row),
+            Vec::new(),
+        );
+        let row_id = row_id_from_batch_row(&targets[target_index])?;
+        let Some(change) = update_target_row(
+            scope,
+            target,
+            &row_id,
+            &row,
+            &assignments,
+            &statement.array_targets,
+            &row_subqueries,
+        )?
+        else {
+            continue;
+        };
+        updated += 1;
+        if !statement.returning.is_empty() {
+            let images = row_image_entries(
+                target.schema,
+                statement.returning_aliases.as_ref(),
+                Some(&change.before),
+                Some(&change.after),
+            );
+            returning_rows.push(combined_row(
+                target,
+                Some(&payload_row(&row_id, target.schema, &change.after)),
+                source,
+                Some(source_row),
+                images,
+            ));
+        }
+    }
+    Ok((updated, returning_rows))
 }
 
 fn joined_schema(cassie: &Cassie, table: &str) -> Result<CollectionSchema, QueryError> {

@@ -37,7 +37,7 @@ impl Cassie {
         self.execute_pgwire_operation(
             session,
             cancellation,
-            |_| 0,
+            |()| 0,
             |controls, authority| {
                 self.check_storage_recovery_required()?;
                 if session.user.is_empty() {

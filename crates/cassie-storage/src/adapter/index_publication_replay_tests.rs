@@ -223,6 +223,7 @@ fn object_id_counter(midge: &Midge) -> Option<Vec<u8>> {
         .expect("read schema object-id counter");
     tx.get(&crate::adapter::key_encoding::object_id_counter_key())
         .expect("read schema object-id counter value")
+        .map(|value| value.to_vec())
 }
 
 #[test]

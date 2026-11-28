@@ -23,7 +23,7 @@ source code.
 | `CASSIE_PGWIRE_TLS_CERT_FILE` | PEM certificate-chain path | Unset | Pgwire TLS certificate chain. Must be paired with `CASSIE_PGWIRE_TLS_KEY_FILE`. |
 | `CASSIE_PGWIRE_TLS_KEY_FILE` | PEM private-key path | Unset | Pgwire TLS private key. Must be paired with `CASSIE_PGWIRE_TLS_CERT_FILE`. |
 | `CASSIE_PGWIRE_AWS_IAM_TRUST_FILE` | JSON file path | Unset | Enables the AWS IAM pgwire selector when TLS and a root password are configured. See [AWS IAM workload authentication](pgwire-iam-authentication.md). |
-| `CASSIE_PGWIRE_WORKLOAD_TRUST_FILE` | JSON file path | Unset | Enables the AWS, Azure, and Google Cloud pgwire workload selector when TLS and a root password are configured. Choose file-based or flat trust per server. See [pgwire workload authentication](pgwire-iam-authentication.md). |
+| `CASSIE_PGWIRE_WORKLOAD_TRUST_FILE` | JSON file path | Unset | Enables the AWS, Azure, Google Cloud, and Kubernetes pgwire workload selector when TLS and a root password are configured. Choose file-based or flat trust per server. See [pgwire workload authentication](pgwire-iam-authentication.md). |
 | `CASSIE_PGWIRE_AWS_IAM_ACCOUNT_ID` | 12-digit account ID | Unset | Flat AWS trust. Set with the AWS issuer and audience. |
 | `CASSIE_PGWIRE_AWS_IAM_ISSUER` | AWS account token issuer HTTPS URL | Unset | Flat AWS trust. |
 | `CASSIE_PGWIRE_AWS_IAM_AUDIENCE` | Audience string | Unset | Flat AWS trust. |

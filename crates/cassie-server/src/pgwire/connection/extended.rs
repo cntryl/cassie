@@ -1,5 +1,3 @@
-use tracing::Instrument as _;
-
 #[path = "extended/execute.rs"]
 mod execute;
 use execute::handle_execute;
@@ -145,21 +143,10 @@ async fn dispatch_message(
         }
         FrontendMessage::Execute { portal, max_rows } => {
             runtime.record_pgwire_message("execute");
-            let trace = tracing::info_span!(
-                target: "cassie::otel",
-                "pgwire.execute",
-                otel.kind = "server",
-                otel.status_code = tracing::field::Empty,
-            );
-            let result = handle_execute(
+            handle_execute(
                 cassie, runtime, write_half, state, session, portal, max_rows,
             )
-            .instrument(trace.clone())
-            .await;
-            if result.is_err() {
-                trace.record("otel.status_code", "ERROR");
-            }
-            result?;
+            .await?;
         }
         FrontendMessage::Close { target, name } => {
             runtime.record_pgwire_message("close");

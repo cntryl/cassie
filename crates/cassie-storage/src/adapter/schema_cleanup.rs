@@ -195,40 +195,6 @@ impl Midge {
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
-    pub fn defer_drop_collection(
-        &self,
-        table: &str,
-        blocked_by_epoch: u64,
-    ) -> Result<(), CassieError> {
-        let table = self.canonical_collection_name(table);
-        if self.collection_schema(&table).is_none() {
-            return Err(CassieError::CollectionNotFound(table));
-        }
-        let relation_id = self.row_schema(&table)?.relation_id;
-        if relation_id == 0 {
-            return Err(CassieError::Unsupported(
-                "deferred collection drop requires a persisted relation identity".to_string(),
-            ));
-        }
-        self.save_pending_schema_cleanup(&PendingSchemaCleanup {
-            cleanup_id: Uuid::new_v4().to_string(),
-            blocked_by_epoch,
-            action: PendingSchemaCleanupAction::Table {
-                table: table.clone(),
-                relation_id,
-            },
-        })?;
-        if self.has_staged_transactional_ddl_scope() {
-            // Free the private name for a new identity without reclaiming the
-            // retired relation's physical data before its readers finish.
-            self.unlink_transactional_collection_name(&table)?;
-        }
-        Ok(())
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
     pub fn defer_drop_index(
         &self,
         table: &str,
@@ -462,7 +428,7 @@ impl Midge {
         self.delete_index(table, index)
     }
 
-    fn save_pending_schema_cleanup(
+    pub(super) fn save_pending_schema_cleanup(
         &self,
         cleanup: &PendingSchemaCleanup,
     ) -> Result<(), CassieError> {

@@ -18,11 +18,16 @@ thread_local! {
     static PAUSE: RefCell<Option<SnapshotPause>> = const { RefCell::new(None) };
 }
 
-pub(super) fn after_snapshot(pending: &[PendingIndexPublication]) {
+pub(super) fn after_snapshot(pending: &[(PendingIndexPublication, Vec<u8>)]) {
     if let Some(pause) = PAUSE.take() {
         pause
             .snapshot
-            .send(pending.to_vec())
+            .send(
+                pending
+                    .iter()
+                    .map(|(publication, _)| publication.clone())
+                    .collect(),
+            )
             .expect("report captured journals");
         pause
             .resume

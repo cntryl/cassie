@@ -211,10 +211,7 @@ impl Midge {
         metadata.collection = self.canonical_collection_name(&metadata.collection);
         self.ensure_no_pending_index_cleanup(&metadata.collection, &metadata.name)?;
         self.require_definition_version(metadata.definition_semantics_version)?;
-        let relation_id = self
-            .collection_metadata(&metadata.collection)?
-            .ok_or_else(|| CassieError::CollectionNotFound(metadata.collection.clone()))?
-            .storage_id;
+        let relation_id = self.index_publication_relation_id(&metadata.collection)?;
         let storage_id =
             if let Some(existing) = self.get_index(&metadata.collection, &metadata.name)? {
                 existing.storage_id().ok_or_else(|| {
@@ -229,6 +226,22 @@ impl Midge {
             };
         metadata.set_storage_ids(relation_id, storage_id);
         Ok(metadata)
+    }
+
+    pub(in crate::adapter) fn index_publication_relation_id(
+        &self,
+        collection: &str,
+    ) -> Result<u64, CassieError> {
+        let id = self
+            .collection_metadata(collection)?
+            .ok_or_else(|| CassieError::CollectionNotFound(collection.to_owned()))?
+            .storage_id;
+        if id == 0 {
+            return Err(CassieError::Unsupported(format!(
+                "index publication requires a persisted relation identity for '{collection}'"
+            )));
+        }
+        Ok(id)
     }
 }
 

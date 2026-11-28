@@ -100,6 +100,7 @@ impl<'a> IndexCleanupCommitGuard<'a> {
                 if matches!(
                     &marker.value.action,
                     PendingSchemaCleanupAction::Index { .. }
+                        | PendingSchemaCleanupAction::Table { .. }
                 ) {
                     if Midge::schema_cleanup_key(
                         marker.value.collection(),
@@ -107,7 +108,7 @@ impl<'a> IndexCleanupCommitGuard<'a> {
                     ) != *key
                     {
                         return Err(CassieError::Unsupported(
-                            "staged index cleanup has an ambiguous key".to_owned(),
+                            "staged schema cleanup has an ambiguous key".to_owned(),
                         ));
                     }
                     plan.markers.push(marker);
@@ -217,8 +218,13 @@ impl<'a> IndexCleanupCommitGuard<'a> {
         }
         for marker in &self.markers {
             controls.check_interruption()?;
-            let PendingSchemaCleanupAction::Index { table, index } = &marker.value.action else {
-                continue;
+            let (table, index) = match &marker.value.action {
+                PendingSchemaCleanupAction::Index { table, index } => (table, index),
+                PendingSchemaCleanupAction::Table { table, .. } => {
+                    midge.ensure_no_pending_table_publication(table, false)?;
+                    continue;
+                }
+                PendingSchemaCleanupAction::View { .. } => continue,
             };
             let mut matched = None;
             for entry in &self.indexes {

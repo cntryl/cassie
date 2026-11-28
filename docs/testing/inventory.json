@@ -378692,7 +378692,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 78,
-      "sha256": "3a7f39e6a6437df5c2037720533b2e81e16320160224839322998522d0ab183c",
+      "sha256": "29291cd95c4b83257c5755a6c2cfd6bfecc2623128dbd3e901864535308734eb",
       "test_declarations": 2,
       "registered_suites": [
         "pgwire_extended"

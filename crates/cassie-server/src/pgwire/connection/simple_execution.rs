@@ -102,7 +102,7 @@ async fn run_indexed_table_batch(
     let result = super::run_pgwire_blocking(cassie, "pgwire_schema_batch", move |cassie| {
         cassie.execute_pgwire_indexed_table_batch(
             &worker_session,
-            statements,
+            &statements,
             &frontend_sql,
             &cancellation_handle,
         )

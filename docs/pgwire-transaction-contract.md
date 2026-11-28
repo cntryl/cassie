@@ -335,13 +335,16 @@ commit. Socket loss cannot undo an already completed commit.
 
 ### Schema setup publication
 
-Standalone wire `CREATE SCHEMA`, non-CTAS `CREATE TABLE`, `ALTER TABLE`,
-scalar `CREATE INDEX`, `DROP TABLE` and `DROP SCHEMA` serialize catalog staging
+Standalone wire `CREATE SCHEMA`, non-CTAS `CREATE TABLE`,
+`ALTER TABLE ADD COLUMN IF NOT EXISTS`, scalar `CREATE INDEX`, `DROP TABLE`
+and `DROP SCHEMA` serialize catalog staging
 and commit on the existing publication guard. This includes allocation of
 transactional object identities. The synchronous execution worker releases
 the guard before writing completion to the connection. A competing implicit
 setup reads the catalog published by its predecessor. Explicit transactions
-retain their existing version checks.
+retain their existing version checks. Other ALTER operations retain staged
+execution that allows observers to read the committed catalog while a
+conversion is in flight.
 
 An idle Simple Query may carry exactly two statements: a non-CTAS
 `CREATE TABLE` followed by a scalar `CREATE INDEX` on the same identifier

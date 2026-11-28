@@ -30,7 +30,7 @@ impl Cassie {
     pub fn execute_pgwire_indexed_table_batch(
         &self,
         session: &CassieSession,
-        statements: [String; 2],
+        statements: &[String; 2],
         frontend_sql: &str,
         cancellation: &QueryCancellationHandle,
     ) -> Result<(), CassieError> {

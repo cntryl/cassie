@@ -7,15 +7,21 @@ use super::{
     QueryStatement, Value,
 };
 use crate::catalog::IndexKind;
-use crate::sql::ParsedStatement;
+use crate::sql::{ast::AlterTableOperation, ParsedStatement};
 
 pub(super) fn serialized_wire_ddl(statement: &QueryStatement) -> bool {
     match statement {
         QueryStatement::CreateSchema(_)
-        | QueryStatement::AlterTable(_)
         | QueryStatement::DropTable(_)
         | QueryStatement::DropSchema(_) => true,
         QueryStatement::CreateTable(table) => table.as_query.is_none(),
+        QueryStatement::AlterTable(table) => matches!(
+            &table.operation,
+            AlterTableOperation::AddColumn {
+                if_not_exists: true,
+                ..
+            }
+        ),
         QueryStatement::CreateIndex(index) => index.kind == IndexKind::Scalar,
         _ => false,
     }

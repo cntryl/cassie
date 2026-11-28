@@ -740,3 +740,76 @@ fn rebuild_observed_index(midge: &Midge, index: &IndexMeta) {
             .expect("rebuild");
     }
 }
+
+#[test]
+fn should_block_direct_collection_drop_until_its_index_publication_recovers() {
+    // Arrange
+    let (midge, _, table, name) = index_metadata_fixture();
+    let schema = midge.collection_schema(&table).expect("original schema");
+    let mut pending = midge
+        .get_index(&table, &name)
+        .expect("read fixture index")
+        .expect("fixture index");
+    let original_id = pending.relation_id().expect("fixture relation id");
+    // Start a distinct build so only its prepared journal can install this index.
+    pending.name = "pending_drop_idx".into();
+    pending.options.clear();
+    crate::adapter::set_index_publication_failure_point(true);
+    let prepared = midge.put_index(&pending);
+    crate::adapter::set_index_publication_failure_point(false);
+    assert!(prepared.is_err(), "stage the prepared scalar index");
+    assert!(midge
+        .has_prepared_index_publication(&table, &pending.name)
+        .expect("prepared journal"));
+    assert!(midge
+        .get_index(&table, &pending.name)
+        .expect("published metadata")
+        .is_none());
+
+    // Act
+    let drop_attempt = midge.drop_collection(&table);
+
+    // Assert
+    assert!(
+        drop_attempt.is_err(),
+        "physical drop must preserve the journal's relation"
+    );
+    assert_eq!(
+        midge
+            .collection_metadata(&table)
+            .expect("read descriptor")
+            .expect("original table remains")
+            .storage_id,
+        original_id
+    );
+    midge
+        .replay_pending_index_publications()
+        .expect("replay on original table");
+    assert_eq!(
+        midge
+            .get_index(&table, &pending.name)
+            .expect("read index")
+            .expect("recovered index")
+            .relation_id(),
+        Some(original_id)
+    );
+    midge
+        .drop_collection(&table)
+        .expect("physical drop after recovery");
+    midge
+        .create_collection(&table, schema)
+        .expect("recreate same name");
+    midge
+        .replay_pending_index_publications()
+        .expect("replay after recreate");
+    let replacement = midge
+        .collection_metadata(&table)
+        .expect("read replacement")
+        .expect("replacement table");
+    assert_ne!(replacement.storage_id, 0);
+    assert_ne!(replacement.storage_id, original_id);
+    assert!(midge
+        .get_index(&table, &pending.name)
+        .expect("read replacement indexes")
+        .is_none());
+}

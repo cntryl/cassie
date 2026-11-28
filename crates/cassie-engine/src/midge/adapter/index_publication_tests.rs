@@ -77,3 +77,96 @@ fn should_publish_target_index_when_unrelated_journal_appears_after_the_check() 
         .has_prepared_index_publication_for_test("other_rows", "other_idx")
         .expect("journal removed"));
 }
+
+#[test]
+fn should_keep_the_original_table_until_its_prepared_index_has_recovered() {
+    // Arrange
+    let cassie = crate::app::Cassie::new_in_memory_with_config(
+        crate::config::CassieRuntimeConfig::default(),
+    )
+    .expect("in-memory Cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let sql = |statement| cassie.execute_sql(&session, statement, vec![]);
+    let table = "recovery_target";
+    let index = IndexMeta {
+        definition_semantics_version: 1,
+        collection: table.into(),
+        name: "recovery_target_tag_idx".into(),
+        field: "tag".into(),
+        fields: vec!["tag".into()],
+        expressions: vec![],
+        include_fields: vec![],
+        predicate: None,
+        kind: IndexKind::Scalar,
+        unique: false,
+        options: BTreeMap::new(),
+    };
+    let relation_id = || {
+        cassie
+            .midge
+            .collection_metadata(table)
+            .expect("read durable table metadata")
+            .expect("table descriptor")
+            .storage_id
+    };
+    sql("CREATE TABLE recovery_target (tag TEXT)").expect("create original");
+    sql("INSERT INTO recovery_target VALUES ('original')").expect("seed original");
+    let original_id = relation_id();
+    assert_ne!(original_id, 0);
+    cassie_storage::adapter::set_index_publication_failure_point(true);
+    let prepared = cassie.midge.put_index(&index);
+    cassie_storage::adapter::set_index_publication_failure_point(false);
+    assert!(prepared.is_err(), "force a prepared scalar publication");
+    assert!(cassie
+        .midge
+        .has_prepared_index_publication_for_test(table, &index.name)
+        .expect("read journal"));
+
+    // Act
+    let blocked = sql("DROP TABLE recovery_target");
+
+    // Assert
+    assert!(
+        blocked.is_err(),
+        "DROP TABLE succeeded with a prepared publication"
+    );
+    assert_eq!(relation_id(), original_id);
+    assert_eq!(
+        sql("SELECT tag FROM recovery_target")
+            .expect("original remains readable")
+            .rows(),
+        &[vec![crate::types::Value::String("original".into())]]
+    );
+    cassie
+        .midge
+        .replay_pending_index_publications()
+        .expect("recover original index");
+    assert_eq!(
+        cassie
+            .midge
+            .get_index(table, &index.name)
+            .expect("read recovered index")
+            .expect("index on original")
+            .relation_id(),
+        Some(original_id)
+    );
+    sql("DROP TABLE recovery_target").expect("drop after recovery");
+    sql("CREATE TABLE recovery_target (tag TEXT)").expect("create replacement");
+    cassie
+        .midge
+        .replay_pending_index_publications()
+        .expect("replay after replacement");
+    let replacement_id = relation_id();
+    assert_ne!(replacement_id, 0);
+    assert_ne!(replacement_id, original_id);
+    assert!(cassie
+        .midge
+        .get_index(table, &index.name)
+        .expect("replacement indexes")
+        .is_none());
+    assert!(sql("SELECT tag FROM recovery_target")
+        .expect("replacement is readable")
+        .rows()
+        .is_empty());
+}

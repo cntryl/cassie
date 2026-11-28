@@ -296,7 +296,7 @@ name = "cassie"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "cassie-bench-support",
  "cassie-engine",
@@ -521,9 +521,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.11.3"
+version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02f0e023adb368345ce0ca6cdfc0f24a06554468d0e8503e14a0841de79bfa69"
+checksum = "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -596,9 +596,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8846edc97f276720bef79180955ef2f477b7240ac8a25640b8c5dd13e043faf"
+checksum = "f9061dc50ff5fea668ab61e4897e12903278f039c58052391bea7104241f0888"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -626,9 +626,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-core"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "154bccfcd407aad4e55cda195eed767d82eeedf113b9424c4e3b8f2330d60616"
+checksum = "27d1674b120c1ff2a57bc6a48232d458988b88ac6f636444e442994d88b3a137"
 dependencies = [
  "bytes",
  "crc32c",
@@ -645,9 +645,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-durability"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9295fd5ef4b231fa3d4f358c956468ef7858e0dcce2f9386df757c33e2a7d8df"
+checksum = "f5ec08eb3f6a3363638cfed2c79b77543df2f061358ebce8f7f0b16e0d835c83"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -673,9 +673,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-storage"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9595e9f386010409b90b9db7c1d127d6376b55dca3e3e53a01d9768974bbad81"
+checksum = "79c069d2f493394570f578a21c11216c765b2a7b85b0a4b2c73f2f538b8022db"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -706,9 +706,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-table"
-version = "0.6.2"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d3acead56a681067405cad754a586f25ef725e4cda7f2613070de351ce97755"
+checksum = "9002a43abdbae2f107b691e760e9a6dd32470af1630467e2f7e689316cab2749"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -1055,9 +1055,9 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.15"
+version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
+checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
 name = "fnv"
@@ -3221,7 +3221,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -4219,18 +4219,18 @@ dependencies = [
 
 [[package]]
 name = "zerocopy"
-version = "0.8.64"
+version = "0.8.66"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed43f3060383c64b000f3c630550aebdfa9d3b76d48de32390483dd2cc7e0865"
+checksum = "cba8a86aee14fc8cc6c208af60854b3d4ab7185a9a369a12c648faa2716ff42a"
 dependencies = [
  "zerocopy-derive",
 ]
 
 [[package]]
 name = "zerocopy-derive"
-version = "0.8.64"
+version = "0.8.66"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5cbd820fe3e35fb38c83b6dc7e6b1618bc46e0cd10073ae94e8d52dc468d8b9"
+checksum = "f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -1,9 +1,38 @@
+use std::collections::BTreeSet;
+
 use super::{
     apply_update_value, build_dml_result, check_timeout, dml_referential_actions, filter,
     inserted_row_to_batch_row, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
     CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError,
     QueryExecutionControls, QueryResult, Value,
 };
+
+/// Initial target identities owned by this explicit READ COMMITTED statement.
+pub(in crate::executor::execution) struct AdmittedUpdateRows {
+    pub(super) ids: BTreeSet<String>,
+    pub(super) joined_source: Option<super::dml_joined::SourceRows>,
+    expression_read: Option<std::sync::Arc<crate::app::StatementDataRead>>,
+}
+
+impl AdmittedUpdateRows {
+    /// Keep scan order and discard newly visible target rows before evaluating WHERE.
+    pub(super) fn restrict(
+        &self,
+        rows: &mut Vec<BatchRow>,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), QueryError> {
+        let mut retained = 0;
+        for index in 0..rows.len() {
+            check_timeout(controls)?;
+            if self.ids.contains(&row_id_from_batch_row(&rows[index])?) {
+                rows.swap(retained, index);
+                retained += 1;
+            }
+        }
+        rows.truncate(retained);
+        Ok(())
+    }
+}
 
 struct PreparedUpdateRow {
     row_id: String,
@@ -29,6 +58,7 @@ pub(in crate::executor::execution) fn execute_update(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
+    admitted: Option<&AdmittedUpdateRows>,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
     if super::dml_joined_update::update_is_joined(statement) {
@@ -39,21 +69,13 @@ pub(in crate::executor::execution) fn execute_update(
             params,
             user_functions,
             controls,
+            admitted,
         );
     }
-    let returning_read_controls = if super::super::exists_projection::contains(&statement.returning)
-        || statement
-            .assignments
-            .iter()
-            .map(|(_, expr)| expr)
-            .chain(&statement.filter)
-            .any(Expr::contains_subquery)
-    {
-        Some(
-            crate::executor::execution::entrypoints::statement_read_controls(
-                cassie, session, controls,
-            )?,
-        )
+    let returning_read_controls = if expression_needs_snapshot(statement) {
+        Some(expression_read_controls(
+            cassie, session, controls, admitted,
+        )?)
     } else {
         None
     };
@@ -74,7 +96,12 @@ pub(in crate::executor::execution) fn execute_update(
         &statement.table,
         statement.filter.as_ref(),
         &subqueries,
-        statement_read_controls,
+        if admitted.is_some() {
+            controls
+        } else {
+            statement_read_controls
+        },
+        admitted,
     )?;
     let mut folded = statement.clone();
     for (_, expr) in &mut folded.assignments {
@@ -139,9 +166,36 @@ fn update_schema(cassie: &Cassie, table: &str) -> Result<CollectionSchema, Query
         .ok_or_else(|| QueryError::General(format!("collection '{table}' not found")))
 }
 
+fn expression_needs_snapshot(statement: &crate::sql::ast::UpdateStatement) -> bool {
+    !statement.row_subqueries.is_empty()
+        || super::super::exists_projection::contains(&statement.returning)
+        || statement
+            .assignments
+            .iter()
+            .map(|(_, expr)| expr)
+            .chain(&statement.filter)
+            .any(Expr::contains_subquery)
+}
+
+/// Rebind the command-start read to the working session's overlay identity.
+/// Only expression subqueries enter this view. Target rows use their fresh read.
+pub(super) fn expression_read_controls(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    controls: &QueryExecutionControls,
+    admitted: Option<&AdmittedUpdateRows>,
+) -> Result<QueryExecutionControls, QueryError> {
+    if let Some((working, read)) =
+        session.zip(admitted.and_then(|rows| rows.expression_read.as_deref()))
+    {
+        let rebound = working.rebind_statement_read(read, controls)?;
+        return Ok(controls.with_statement_read(Some(rebound)));
+    }
+    crate::executor::execution::entrypoints::statement_read_controls(cassie, session, controls)
+}
+
 /// Admit explicit READ COMMITTED UPDATE row ownership before the DML gate.
-/// The statement execution that follows rescans and evaluates against the
-/// current row after any owner wait completes.
+/// After a wait only the initially selected rows may be rechecked and updated.
 pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     cassie: &Cassie,
     session: Option<&CassieSession>,
@@ -149,49 +203,81 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<(), QueryError> {
+) -> Result<Option<AdmittedUpdateRows>, QueryError> {
     let Some(session) = session
         .filter(|session| session.is_transaction_active() && !session.is_repeatable_read_write())
     else {
-        return Ok(());
+        return Ok(None);
     };
     session
         .attach_transaction_unique_waits(std::sync::Arc::clone(&cassie.transaction_unique_waits));
     let Some(waits) = session.transaction_unique_waits() else {
-        return Ok(());
+        return Ok(None);
     };
-    let subqueries = super::dml_subqueries::RowSubqueries {
-        cassie,
-        session: Some(session),
-        user_functions,
-        params,
-        controls,
-        table: &statement.table,
-        alias: statement.alias.as_deref(),
+    let expression_controls = expression_needs_snapshot(statement)
+        .then(|| {
+            crate::executor::execution::entrypoints::statement_read_controls(
+                cassie,
+                Some(session),
+                controls,
+            )
+        })
+        .transpose()?;
+    let controls = expression_controls.as_ref().unwrap_or(controls);
+    let (ids, joined_source) = if super::dml_joined_update::update_is_joined(statement) {
+        let (ids, source) = super::dml_joined_update::initial_update_rows(
+            cassie,
+            session,
+            statement,
+            params,
+            user_functions,
+            controls,
+        )?;
+        (ids, Some(source))
+    } else {
+        let subqueries = super::dml_subqueries::RowSubqueries {
+            cassie,
+            session: Some(session),
+            user_functions,
+            params,
+            controls,
+            table: &statement.table,
+            alias: statement.alias.as_deref(),
+        };
+        let rows = matched_dml_rows(
+            cassie,
+            Some(session),
+            &statement.table,
+            statement.filter.as_ref(),
+            &subqueries,
+            controls,
+            None,
+        )?;
+        let ids = rows
+            .iter()
+            .map(row_id_from_batch_row)
+            .collect::<Result<_, _>>()?;
+        (ids, None)
     };
-    let rows = matched_dml_rows(
-        cassie,
-        Some(session),
-        &statement.table,
-        statement.filter.as_ref(),
-        &subqueries,
-        controls,
-    )?;
-    let ids = rows
-        .iter()
-        .map(row_id_from_batch_row)
-        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-    if ids.is_empty() {
-        return Ok(());
+    let initial = AdmittedUpdateRows {
+        ids,
+        joined_source,
+        expression_read: expression_controls
+            .as_ref()
+            .and_then(QueryExecutionControls::statement_read)
+            .cloned(),
+    };
+    if initial.ids.is_empty() {
+        return Ok(Some(initial));
     }
     let owner = session.transaction_unique_owner_id();
     loop {
         controls.check_interruption().map_err(QueryError::from)?;
         match waits
-            .claim_row_keys(owner, &statement.table, &ids)
+            .claim_row_keys(owner, &statement.table, &initial.ids)
             .map_err(QueryError::from)?
         {
-            crate::app::RowKeyClaim::Claimed => return Ok(()),
+            crate::app::RowKeyClaim::Claimed => return Ok(Some(initial)),
             claim @ crate::app::RowKeyClaim::Wait { .. } => {
                 let (collection, id, blocker, wait_id) = claim.into_wait().expect("row wait claim");
                 waits
@@ -209,6 +295,7 @@ fn matched_dml_rows(
     filter_expr: Option<&Expr>,
     subqueries: &super::dml_subqueries::RowSubqueries<'_>,
     controls: &QueryExecutionControls,
+    admitted: Option<&AdmittedUpdateRows>,
 ) -> Result<Vec<BatchRow>, QueryError> {
     let statement_controls = crate::executor::execution::entrypoints::statement_read_controls(
         cassie, session, controls,
@@ -216,7 +303,7 @@ fn matched_dml_rows(
     let controls = &statement_controls;
     let (_read_scope, _overlay_scope) =
         crate::executor::execution::entrypoints::enter_statement_read(controls);
-    let rows = super::dml_keyed_rows::candidate_rows(
+    let mut rows = super::dml_keyed_rows::candidate_rows(
         &super::dml_keyed_rows::DmlRowRequest {
             cassie,
             session,
@@ -226,6 +313,9 @@ fn matched_dml_rows(
         },
         controls,
     )?;
+    if let Some(admitted) = admitted {
+        admitted.restrict(&mut rows, controls)?;
+    }
     if let Some(filter_expr) = filter_expr {
         subqueries.filter(rows, filter_expr)
     } else {

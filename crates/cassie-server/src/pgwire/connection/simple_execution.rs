@@ -3,7 +3,7 @@
 use super::state::SessionState;
 use super::{
     cassie_pg_error, execute_simple_statement, transactions, write_empty_query_response,
-    write_error_response, AsyncWrite, Cassie, CassieSession,
+    write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieSession,
 };
 use crate::runtime::RuntimeState;
 use crate::sql::ast::{ParsedStatement, QueryStatement};
@@ -20,6 +20,19 @@ pub(super) async fn run_batch(
     parsed: Vec<ParsedStatement>,
 ) -> Result<CassieSession, ()> {
     let (statements, frontend_sql) = query;
+    if crate::app::is_indexed_table_batch(&parsed) {
+        let statements = statements.try_into().map_err(|_| ())?;
+        return run_indexed_table_batch(
+            cassie,
+            runtime,
+            write_half,
+            state,
+            session,
+            statements,
+            frontend_sql,
+        )
+        .await;
+    }
     let frontend_sql: Arc<str> = frontend_sql.into();
     let mut operation = session.with_new_wire_operation();
     if statements.is_empty() {
@@ -67,6 +80,51 @@ pub(super) async fn run_batch(
         if !result? {
             transactions::fail_owned_query(runtime, state, session).await;
             break;
+        }
+    }
+    Ok(operation)
+}
+
+async fn run_indexed_table_batch(
+    cassie: Arc<Cassie>,
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    session: &CassieSession,
+    statements: [String; 2],
+    frontend_sql: String,
+) -> Result<CassieSession, ()> {
+    let operation = session.with_new_wire_operation();
+    let registration = state.backend_registration.as_ref().ok_or(())?;
+    let cancellation = registration.begin_query();
+    let cancellation_handle = cancellation.handle();
+    let worker_session = operation.clone();
+    let result = super::run_pgwire_blocking(cassie, "pgwire_schema_batch", move |cassie| {
+        cassie.execute_pgwire_indexed_table_batch(
+            &worker_session,
+            &statements,
+            &frontend_sql,
+            &cancellation_handle,
+        )
+    })
+    .await;
+    drop(cancellation);
+    match result {
+        Ok(()) => {
+            // Only these two command tags are admitted by the batch worker.
+            // The completions require no encoding allocation after commit.
+            write_half
+                .write_all(b"C\0\0\0\x11CREATE TABLE\0C\0\0\0\x11CREATE INDEX\0")
+                .await
+                .map_err(|_| ())?;
+            write_half.flush().await.map_err(|_| ())?;
+        }
+        Err(error) => {
+            runtime.record_pgwire_protocol_error();
+            transactions::fail_owned_query(runtime, state, &operation).await;
+            write_error_response(write_half, &cassie_pg_error(&error))
+                .await
+                .map_err(|_| ())?;
         }
     }
     Ok(operation)

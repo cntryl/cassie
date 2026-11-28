@@ -123,9 +123,9 @@ impl Cassie {
             self.prepare_command_catalog_scope(session, &parsed, controls)?;
         let controls = &command_controls;
         if session.is_implicit_transaction()
-            && matches!(&parsed.statement, QueryStatement::CreateTable(table) if table.as_query.is_none())
+            && super::query_implicit_ddl::serialized_wire_ddl(&parsed.statement)
         {
-            return self.execute_implicit_table_creation_for_operation(
+            return self.execute_serialized_implicit_ddl_for_operation(
                 session,
                 parsed,
                 sql_fingerprint,
@@ -202,7 +202,7 @@ impl Cassie {
         if session.is_implicit_transaction()
             && matches!(parsed.statement, QueryStatement::CreateTable(_))
         {
-            return self.execute_implicit_table_creation_for_operation(
+            return self.execute_serialized_implicit_ddl_for_operation(
                 session,
                 parsed,
                 sql_fingerprint,

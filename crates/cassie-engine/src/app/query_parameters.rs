@@ -5,7 +5,7 @@
 //! bound `Value::String` parameter must match the same rows, so each one
 //! whose type the statement implies is rewritten to the same canonical text.
 
-use super::CassieError;
+use super::{Cassie, CassieError, CassieSession};
 use crate::catalog::Catalog;
 use crate::sql::ast::ParsedStatement;
 use crate::types::{DataType, Value};
@@ -16,13 +16,16 @@ pub(super) use admission::{admit_parameter_types, prepare_bound_parameters};
 
 pub(super) fn canonicalize_string_parameters(
     parsed: &ParsedStatement,
-    catalog: &Catalog,
+    cassie: &Cassie,
+    session: &CassieSession,
     params: &mut [Value],
 ) {
     if !params.iter().any(|value| matches!(value, Value::String(_))) {
         return;
     }
-    let oids = crate::sql::contextual_string_parameter_type_oids(parsed, catalog);
+    let oids = cassie.with_parameter_input_scope(session, |scope| {
+        crate::sql::contextual_string_parameter_type_oids(parsed, &cassie.catalog, scope)
+    });
     for (param, oid) in params.iter_mut().zip(oids) {
         let Value::String(text) = param else {
             continue;

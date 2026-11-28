@@ -35,6 +35,17 @@ impl Cassie {
         }
         self.ensure_session_database_access(session)?;
         self.ensure_statement_can_execute(session, parsed, controls)?;
+        // Standalone setup takes the cancellable writer guard on the same
+        // worker. An implicit owner cannot retain a repeatable command view.
+        if bound.is_none()
+            && session.is_implicit_transaction()
+            && super::query_implicit_ddl::serialized_wire_ddl(&parsed.statement)
+        {
+            return Ok((
+                super::CommandCatalogScope::enter(session, None),
+                command_controls,
+            ));
+        }
         let _publication = self.catalog_publication.read();
         if parsed.statement.family() != crate::sql::ast::StatementFamily::Runtime {
             session.check_repeatable_catalog_write(&self.publication_catalog, controls)?;

@@ -1,6 +1,6 @@
 //! Scoped, worker-local observations at actual pgwire authority boundaries.
 
-use crate::app::{Cassie, CassieError, CassieSession, FailureAuthority, QueryResult};
+use crate::app::{Cassie, CassieSession, FailureAuthority};
 use crate::runtime::QueryExecutionControls;
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, SyncSender};
@@ -201,11 +201,11 @@ pub(super) fn after_worker_result(
     cassie: &Cassie,
     session: &CassieSession,
     authority: Option<&FailureAuthority>,
-    result: &Result<QueryResult, CassieError>,
+    succeeded: bool,
 ) {
     let hook = take_if(cassie, session, |action| {
         matches!(action, Action::WorkerResult { .. })
-            || result.is_err() && matches!(action, Action::WorkerError { .. })
+            || !succeeded && matches!(action, Action::WorkerError { .. })
     });
     if let Some(hook) = hook {
         let captured = authority.and_then(FailureAuthority::owner_for_test);
@@ -217,7 +217,7 @@ pub(super) fn after_worker_result(
                     .expect("resume worker completion");
             }
             Action::WorkerResult { observed } => observed
-                .send((captured, result.is_ok()))
+                .send((captured, succeeded))
                 .expect("actual worker result"),
             _ => unreachable!("filtered action"),
         }

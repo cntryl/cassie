@@ -24,6 +24,9 @@ mod extended_ddl_forms;
 #[path = "pgwire_extended/conflicts/unique_validation_errors.rs"]
 mod unique_validation_errors;
 
+#[path = "pgwire_extended/parameters/upsert_destination.rs"]
+mod pgwire_upsert_destination;
+
 #[path = "pgwire_extended/parameters/cache_identity.rs"]
 mod parameter_cache_identity;
 

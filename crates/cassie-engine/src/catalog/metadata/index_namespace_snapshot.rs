@@ -7,12 +7,12 @@ pub(super) struct IndexName {
     pub(super) name: String,
 }
 
-pub(super) struct Names<T> {
+pub(super) struct Snapshot<T> {
     pub(super) values: Vec<T>,
     memory: Option<QueryMemoryReservation>,
 }
 
-impl<T> Names<T> {
+impl<T> Snapshot<T> {
     pub(super) fn new(controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
         Ok(Self {
             values: Vec::new(),
@@ -44,7 +44,26 @@ impl<T> Names<T> {
     }
 }
 
-impl Names<String> {
+pub(super) fn materialized_projections<'a>(
+    projections: impl Iterator<Item = &'a crate::catalog::ProjectionMeta>,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Snapshot<&'a crate::catalog::ProjectionMeta>, CassieError> {
+    let mut materialized = Snapshot::new(controls)?;
+    for projection in projections {
+        #[cfg(test)]
+        super::tests::observe_projection(projection);
+        if let Some(controls) = controls {
+            controls.check_interruption()?;
+        }
+        if projection.kind == crate::catalog::ProjectionKind::Materialized {
+            materialized.grow(controls)?;
+            materialized.values.push(projection);
+        }
+    }
+    Ok(materialized)
+}
+
+impl Snapshot<String> {
     pub(super) fn push_name(
         &mut self,
         value: &str,
@@ -57,7 +76,7 @@ impl Names<String> {
     }
 }
 
-impl Names<IndexName> {
+impl Snapshot<IndexName> {
     pub(super) fn push_index(
         &mut self,
         collection: &str,
@@ -74,7 +93,7 @@ impl Names<IndexName> {
 
 #[cfg(test)]
 mod tests {
-    use super::Names;
+    use super::Snapshot;
     use crate::config::CassieRuntimeLimits;
     use crate::runtime::QueryExecutionControls;
     use std::time::Instant;
@@ -84,7 +103,7 @@ mod tests {
         // Arrange
         let controls =
             QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
-        let mut names = Names::new(Some(&controls)).expect("owner");
+        let mut names = Snapshot::new(Some(&controls)).expect("owner");
 
         // Act
         names
@@ -109,7 +128,7 @@ mod tests {
             ..CassieRuntimeLimits::default()
         };
         let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
-        let mut names = Names::new(Some(&controls)).expect("owner");
+        let mut names = Snapshot::new(Some(&controls)).expect("owner");
 
         // Act
         let result = names.push_index(

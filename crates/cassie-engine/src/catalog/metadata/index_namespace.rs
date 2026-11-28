@@ -1,7 +1,7 @@
 //! Logical relation namespace for index naming.
 use super::Catalog;
 use crate::app::CassieError;
-use crate::catalog::{parse_name, ParsedName, ProjectionKind, DEFAULT_SCHEMA};
+use crate::catalog::{parse_name, ParsedName, DEFAULT_SCHEMA};
 use crate::runtime::QueryExecutionControls;
 
 #[path = "index_namespace_snapshot.rs"]
@@ -11,13 +11,23 @@ mod snapshot;
 #[path = "index_namespace_tests.rs"]
 mod tests;
 
-enum Parts {
+enum Parts<'a> {
+    Borrowed(&'a str, &'a str, &'a str),
     Checked(crate::catalog::controlled_name::Parts),
     Unchecked(ParsedName),
 }
 
-impl Parts {
-    fn parse(raw: &str, controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
+impl<'input> Parts<'input> {
+    fn parse(
+        raw: &'input str,
+        controls: Option<&QueryExecutionControls>,
+    ) -> Result<Self, CassieError> {
+        if let Some(controls) = controls {
+            controls.check_interruption()?;
+        }
+        if let Some((database, schema, name)) = canonical_components(raw) {
+            return Ok(Self::Borrowed(database, schema, name));
+        }
         if let Some(controls) = controls {
             let parts = crate::catalog::controlled_name::parse_parts(raw, controls)?
                 .ok_or_else(|| CassieError::Planner("invalid catalog relation name".to_owned()))?;
@@ -36,6 +46,7 @@ impl Parts {
 
     fn components<'a>(&'a self, database: &'a str) -> (&'a str, &'a str, &'a str) {
         match self {
+            Self::Borrowed(db, schema, name) => (db, schema, name),
             Self::Checked(parts) => match parts.values.as_slice() {
                 [name] => (database, DEFAULT_SCHEMA, name),
                 [schema, name] => (database, schema, name),
@@ -53,6 +64,24 @@ impl Parts {
             }) => (database, schema, name),
         }
     }
+}
+
+fn canonical_components(raw: &str) -> Option<(&str, &str, &str)> {
+    // Longer identifiers retain the full parser's interruption checks.
+    if raw.len() > 4096 {
+        return None;
+    }
+    let (database, rest) = raw.split_once('.')?;
+    let (schema, name) = rest.split_once('.')?;
+    [database, schema, name]
+        .into_iter()
+        .all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        })
+        .then_some((database, schema, name))
 }
 
 fn equal(
@@ -157,7 +186,7 @@ impl Catalog {
         };
         // Copy only names under their own guards, then examine projections with no
         // collection or index guard held. Direct Catalog mutation fencing remains pending.
-        let mut collections = snapshot::Names::new(controls)?;
+        let mut collections = snapshot::Snapshot::new(controls)?;
         let mut after_acquire = || {};
         let collection_guard = read(
             &self.collections,
@@ -170,7 +199,7 @@ impl Catalog {
             after_collection();
         }
         drop(collection_guard);
-        let mut indexes = snapshot::Names::new(controls)?;
+        let mut indexes = snapshot::Snapshot::new(controls)?;
         let index_guard = read(&self.indexes, controls, &mut after_wait, &mut after_acquire)?;
         for index in index_guard.values() {
             indexes.push_index(&index.collection, &index.name, controls)?;
@@ -182,26 +211,24 @@ impl Catalog {
             &mut after_wait,
             &mut after_acquire,
         )?;
+        // Each ordinary table has projection metadata too. Classify it once before
+        // checking whether any collection or index belongs to a materialized output.
+        let materialized = snapshot::materialized_projections(projections.values(), controls)?;
         for collection in &collections.values {
             let candidate = Parts::parse(collection, controls)?;
-            if projection_for_output(projections.values(), collection, controls)?.is_none() {
+            if projection_for_output(&materialized.values, collection, controls)?.is_none() {
                 let (db, schema, name) = candidate.components(target_database);
                 record(db, schema, name)?;
             }
         }
-        for projection in projections.values() {
-            if let Some(controls) = controls {
-                controls.check_interruption()?;
-            }
-            if projection.kind == ProjectionKind::Materialized {
-                let candidate = Parts::parse(&projection.collection, controls)?;
-                let (db, schema, name) = candidate.components(target_database);
-                record(db, schema, name)?;
-            }
+        for projection in &materialized.values {
+            let candidate = Parts::parse(&projection.collection, controls)?;
+            let (db, schema, name) = candidate.components(target_database);
+            record(db, schema, name)?;
         }
         for index in &indexes.values {
             let projection =
-                projection_for_output(projections.values(), &index.collection, controls)?;
+                projection_for_output(&materialized.values, &index.collection, controls)?;
             let Some(owner_name) = index_owner_name(projection, &index.collection, controls)?
             else {
                 continue;
@@ -212,6 +239,7 @@ impl Catalog {
             let (_, _, name) = index_name.components(db);
             record(db, schema, name)?;
         }
+        drop(materialized);
         drop(projections);
         let views = read(&self.views, controls, &mut after_wait, &mut after_acquire)?;
         for view in views.values() {
@@ -282,17 +310,16 @@ fn index_owner_name<'a>(
 }
 
 fn projection_for_output<'a>(
-    projections: impl Iterator<Item = &'a crate::catalog::ProjectionMeta>,
+    projections: &[&'a crate::catalog::ProjectionMeta],
     output: &str,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<Option<&'a crate::catalog::ProjectionMeta>, CassieError> {
     let mut found = None;
-    for projection in projections {
+    for &projection in projections {
+        #[cfg(test)]
+        tests::observe_projection(projection);
         if let Some(controls) = controls {
             controls.check_interruption()?;
-        }
-        if projection.kind != ProjectionKind::Materialized {
-            continue;
         }
         for version in &projection.versions {
             if let Some(controls) = controls {

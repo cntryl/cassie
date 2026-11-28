@@ -105,6 +105,29 @@ impl ParameterInference<'_> {
         }
     }
 
+    fn mutation_target_schema(
+        &self,
+        catalog: &crate::catalog::Catalog,
+        target: &ast::IdentifierPath,
+    ) -> Option<crate::catalog::CollectionSchema> {
+        let Some(scope) = self.scope else {
+            return catalog.get_schema(target);
+        };
+        let path = crate::sql::binder::BindingContext::effective_search_path(
+            catalog,
+            scope.database,
+            scope.user,
+            scope.search_path,
+        );
+        let context = if scope.enforce_database_scope {
+            crate::sql::binder::BindingContext::scoped(scope.database, path)
+        } else {
+            crate::sql::binder::BindingContext::unscoped(scope.database, path)
+        };
+        let table = crate::sql::binder::resolve_relation_path(target, catalog, &context).ok()?;
+        catalog.get_schema(&table)
+    }
+
     fn oid_for_data_type(&self, data_type: &DataType) -> i32 {
         match (self.catalog, self.scope) {
             (Some(catalog), Some(scope)) => crate::catalog::object_identity::type_oid_for_database(
@@ -169,8 +192,12 @@ pub fn parameter_type_oids_with_catalog(
 pub(crate) fn contextual_string_parameter_type_oids(
     statement: &ParsedStatement,
     catalog: &crate::catalog::Catalog,
+    scope: &crate::catalog::FunctionInputScope<'_>,
 ) -> Vec<i32> {
-    infer_parameter_types_with_catalog(statement, &[], catalog).oids
+    let mut inference = ParameterInference::new(parameter_type_oids(statement, &[]));
+    inference.scope = Some(scope);
+    infer_parameter_type_oids_query(&statement.statement, catalog, &mut inference);
+    inference.oids
 }
 
 fn infer_parameter_types_with_catalog(

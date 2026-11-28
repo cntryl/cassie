@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::TryStreamExt;
 use std::time::Duration;
 
 async fn create_upsert_fixture(client: &tokio_postgres::Client) {
@@ -76,6 +77,102 @@ async fn assert_upsert_waited_for_owner(
         .expect("upsert finishes after owner resolution")
         .expect("upsert task finishes");
     (completed_before_owner, result)
+}
+
+#[test]
+fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_primary_key() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        for simple_protocol in [true, false] {
+            let server = CompatibilityServer::start("targetless_do_nothing_wait").await;
+            let (owner, owner_connection) = server.connect().await;
+            let (waiter, waiter_connection) = server.connect().await;
+            owner
+                .batch_execute(
+                    "CREATE TABLE targetless_do_nothing (id INT PRIMARY KEY, inserted_by TEXT)",
+                )
+                .await
+                .expect("create single-primary-key table");
+            owner.batch_execute("BEGIN").await.expect("begin owner transaction");
+            owner
+                .batch_execute(
+                    "INSERT INTO targetless_do_nothing VALUES (1, 'owner')",
+                )
+                .await
+                .expect("stage primary-key owner row");
+
+            // Act
+            let pending = tokio::spawn(async move {
+                let sql = "INSERT INTO targetless_do_nothing VALUES (1, 'waiter') ON CONFLICT DO NOTHING RETURNING id";
+                if simple_protocol {
+                    let messages = waiter.simple_query(sql).await?;
+                    let rows = messages
+                        .iter()
+                        .filter(|message| matches!(message, tokio_postgres::SimpleQueryMessage::Row(_)))
+                        .count();
+                    let affected = messages.iter().find_map(|message| match message {
+                        tokio_postgres::SimpleQueryMessage::CommandComplete(count) => Some(*count),
+                        _ => None,
+                    });
+                    Ok::<_, tokio_postgres::Error>((rows, affected))
+                } else {
+                    let stream = waiter.query_raw(
+                        sql,
+                        std::iter::empty::<&(dyn tokio_postgres::types::ToSql + Sync)>(),
+                    ).await?;
+                    tokio::pin!(stream);
+                    let mut rows = 0;
+                    while stream.as_mut().try_next().await?.is_some() {
+                        rows += 1;
+                    }
+                    Ok((rows, stream.rows_affected()))
+                }
+            });
+            let reached_wait = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if server.cassie.metrics()["transactions"]["unique_waiters"]
+                        .as_u64()
+                        .is_some_and(|count| count > 0)
+                    {
+                        return true;
+                    }
+                    if pending.is_finished() {
+                        return false;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("waiter reaches resolution or completes");
+            owner
+                .batch_execute("COMMIT")
+                .await
+                .expect("commit primary-key owner");
+            let (returned_rows, affected_rows) = tokio::time::timeout(
+                Duration::from_secs(5),
+                pending,
+            )
+            .await
+            .expect("targetless conflict resolves after owner commit")
+            .expect("waiter task")
+            .expect("targetless DO NOTHING succeeds");
+            let stored = owner
+                .query("SELECT id, inserted_by FROM targetless_do_nothing", &[])
+                .await
+                .expect("read stored row");
+
+            // Assert
+            assert!(reached_wait, "ON CONFLICT DO NOTHING must wait for its conflicting key");
+            assert_eq!(returned_rows, 0, "conflicting insert returned a row");
+            assert_eq!(affected_rows, Some(0), "waiter's insert completion count");
+            assert_eq!(stored.len(), 1);
+            assert_eq!(stored[0].get::<_, String>(1), "owner");
+            drop(owner);
+            server.shutdown(owner_connection).await;
+            waiter_connection.abort();
+            let _ = waiter_connection.await;
+        }
+    });
 }
 
 #[test]

@@ -25,7 +25,7 @@ READ COMMITTED is supported; unsupported isolation remains rejected.
 | Supported reads and DML | One implicit transaction per Simple Query or extended segment through Sync. |
 | Transaction controls | Explicit BEGIN persists across Query and Sync; controls follow the origin table below. |
 | Selected schema/table/scalar-index DDL | Explicit transactions only. The session reads its staged objects; commit publishes them atomically with row writes. See the #833 extension below. |
-| Other DDL/catalog operations | Standalone only. Reject a mixed Simple Query before any execution. Extended standalone DDL must be the first Execute after Sync; require Sync before another Execute. |
+| Other DDL/catalog operations | Standalone except the selected indexed table pair. Reject other mixed Simple Queries before execution. Extended standalone DDL must be the first Execute after Sync; require Sync before another Execute. |
 | Table COPY FROM STDIN | Preserve the existing single-statement Simple Query streaming path, atomic application when idle, and staging in an explicit transaction. Under REPEATABLE READ, COPY into a published table dropped and recreated with the same name in that transaction returns `0A000` before CopyInResponse and leaves the explicit transaction failed until rollback. READ COMMITTED replacement, new transaction-owned names, and unchanged published targets retain their selected behavior. See the [2026-11-09 decision](transaction-owned-copy-2026-11-06.md#2026-11-09-recreated-published-targets-under-repeatable-read). Extended COPY remains unsupported. |
 | Database BACKUP/RESTORE | Preserve authorization ordering and idle-only standalone image operations. |
 | Parse/Bind/Describe/Close | Preparation alone does not create a mutation transaction. Bound portals still belong to the current segment or explicit transaction. |
@@ -244,7 +244,8 @@ Each accepted operation stages or publishes its selected catalog and row
 effects within one Midge database family. Standalone Query/Sync publication and
 explicit-transaction staging apply only to statements admitted by the current
 wire boundary. Mixed Simple Queries containing DDL/catalog operations and other
-statements are rejected before execution. Unsupported forms fail before
+statements are rejected before execution, except for the selected table and index
+pair described below. Unsupported forms fail before
 partial publication. Cross-database atomicity is not claimed.
 
 The finite publication evidence is grouped in
@@ -331,6 +332,29 @@ successful ReadyForQuery. Commit failure emits an error, publishes nothing and
 resolves both implicit and explicit ownership to idle, as PostgreSQL ends the
 block when COMMIT itself fails; never emit successful ready with an unresolved
 commit. Socket loss cannot undo an already completed commit.
+
+### Schema setup publication
+
+Standalone wire `CREATE SCHEMA`, non-CTAS `CREATE TABLE`,
+`ALTER TABLE` containing only `ADD COLUMN IF NOT EXISTS` actions, scalar
+`CREATE INDEX`, `DROP TABLE` and `DROP SCHEMA` serialize catalog staging
+and commit on the existing publication guard. This includes allocation of
+transactional object identities. The synchronous execution worker releases
+the guard before writing completion to the connection. A competing implicit
+setup reads the catalog published by its predecessor. Explicit transactions
+retain their existing version checks. Other ALTER operations retain staged
+execution that allows observers to read the committed catalog while a
+conversion is in flight.
+
+An idle Simple Query may carry exactly two statements: a non-CTAS
+`CREATE TABLE` followed by a scalar `CREATE INDEX` on the same normalized
+identifier path. Equivalent quoted and unquoted spellings identify the same
+path, with case and component boundaries preserved. Cassie stages and validates both under one implicit transaction and
+one publication guard. On success it commits before emitting either
+completion, then emits both in statement order. Failure before commit
+discards the staged table and index. Other mixed DDL batches, this pair
+inside an active transaction, and extended Parse with multiple statements
+remain outside this selected boundary.
 
 ### Selected standalone table publication correction (2026-11-04)
 

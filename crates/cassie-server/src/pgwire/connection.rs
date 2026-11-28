@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(test)]
+mod disjoint_setup_tests;
+#[cfg(test)]
 mod wire_failure_boundary_tests;
 #[cfg(test)]
 mod wire_failure_test_hooks;

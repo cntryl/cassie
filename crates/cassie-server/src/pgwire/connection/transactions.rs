@@ -157,6 +157,12 @@ pub(super) fn preflight(
         .iter()
         .map(|sql| cassie.parse_statement_for_session(Some(session), sql))
         .collect::<Result<Vec<_>, _>>()?;
+    if crate::app::is_indexed_table_batch(&parsed)
+        && !session.is_transaction_active()
+        && !session.is_transaction_failed()
+    {
+        return Ok(parsed);
+    }
     if parsed.len() > 1
         && parsed.iter().any(|statement| {
             statement.statement.family() != StatementFamily::Runtime

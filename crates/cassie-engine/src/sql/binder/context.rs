@@ -84,6 +84,30 @@ impl BindingContext {
         }
     }
 
+    pub(crate) fn effective_search_path(
+        catalog: &Catalog,
+        database: &str,
+        user: &str,
+        entries: &[String],
+    ) -> Vec<String> {
+        entries
+            .iter()
+            .map(|entry| {
+                if entry == crate::app::USER_SEARCH_PATH_ENTRY {
+                    user
+                } else {
+                    entry.as_str()
+                }
+            })
+            .filter(|schema| {
+                is_system_schema(schema)
+                    || schema.eq_ignore_ascii_case(DEFAULT_SCHEMA)
+                    || catalog.namespace_exists(&canonical_schema_name(database, schema))
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
     #[must_use]
     pub fn current_schema(&self) -> &str {
         self.search_path

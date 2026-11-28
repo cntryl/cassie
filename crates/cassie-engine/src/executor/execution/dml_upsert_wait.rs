@@ -8,6 +8,10 @@ use crate::sql::ast::{InsertConflictAction, InsertStatement};
 use crate::types::DataType;
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+#[path = "dml_upsert_wait_tests.rs"]
+mod tests;
+
 pub(super) fn arbiter(cassie: &Cassie, statement: &InsertStatement) -> Option<String> {
     let clause = statement.on_conflict.as_ref()?;
     if clause.constraint.is_some()
@@ -17,17 +21,21 @@ pub(super) fn arbiter(cassie: &Cassie, statement: &InsertStatement) -> Option<St
     {
         return None;
     }
-    let [field] = clause.target_fields.as_slice() else {
-        return None;
+    let field = match clause.target_fields.as_slice() {
+        [field] => field.clone(),
+        [] if matches!(&clause.action, InsertConflictAction::DoNothing) => {
+            targetless_do_nothing_primary_key(cassie, &statement.table)?
+        }
+        _ => return None,
     };
     if let InsertConflictAction::DoUpdate { assignments, .. } = &clause.action {
-        if assignments.iter().any(|(name, _)| name == field) {
+        if assignments.iter().any(|(name, _)| name == &field) {
             return None;
         }
     }
     let constraints = cassie.catalog.get_constraints(&statement.table);
     if !constraints.iter().any(|constraint| {
-        constraint.field == *field
+        constraint.field == field
             && crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
     }) {
         return None;
@@ -36,7 +44,7 @@ pub(super) fn arbiter(cassie: &Cassie, statement: &InsertStatement) -> Option<St
     let kind = &schema
         .fields
         .iter()
-        .find(|column| column.name == *field)?
+        .find(|column| column.name == field)?
         .data_type;
     if !matches!(
         kind,
@@ -56,6 +64,36 @@ pub(super) fn arbiter(cassie: &Cassie, statement: &InsertStatement) -> Option<St
         return None;
     }
     Some(field.clone())
+}
+
+fn targetless_do_nothing_primary_key(cassie: &Cassie, table: &str) -> Option<String> {
+    let constraints = cassie.catalog.get_constraints(table);
+    let mut single_column_unique = constraints.iter().filter(|constraint| {
+        crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
+    });
+    let primary_key = single_column_unique.next()?;
+    if !primary_key.primary_key || single_column_unique.next().is_some() {
+        return None;
+    }
+
+    let unique_indexes = cassie
+        .catalog
+        .list_indexes(table)
+        .into_iter()
+        .filter(|index| index.unique && index.kind == crate::catalog::IndexKind::Scalar)
+        .collect::<Vec<_>>();
+    let [index] = unique_indexes.as_slice() else {
+        return None;
+    };
+    let fields = index.normalized_fields();
+    if index.predicate.is_some()
+        || !index.normalized_expressions().is_empty()
+        || fields.len() != 1
+        || !fields[0].eq_ignore_ascii_case(&primary_key.field)
+    {
+        return None;
+    }
+    Some(primary_key.field.clone())
 }
 
 #[derive(Clone, Copy)]

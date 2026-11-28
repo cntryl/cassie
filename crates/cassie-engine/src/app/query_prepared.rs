@@ -106,6 +106,19 @@ impl Cassie {
             Option<&super::FailureAuthority>,
         ) -> Result<QueryResult, CassieError>,
     ) -> Result<QueryResult, CassieError> {
+        self.execute_pgwire_operation(session, cancellation, QueryResult::row_count, execute)
+    }
+
+    pub(super) fn execute_pgwire_operation<T>(
+        &self,
+        session: &CassieSession,
+        cancellation: &QueryCancellationHandle,
+        row_count: impl FnOnce(&T) -> usize,
+        execute: impl FnOnce(
+            &QueryExecutionControls,
+            Option<&super::FailureAuthority>,
+        ) -> Result<T, CassieError>,
+    ) -> Result<T, CassieError> {
         let query_started = Instant::now();
         session.note_operation_worker_started();
         let recovery_required = self.check_storage_recovery_required().is_err();
@@ -157,14 +170,19 @@ impl Cassie {
             })
             .and_then(|()| execute(&controls, authority.as_ref()));
         #[cfg(test)]
-        authority_test_hooks::after_worker_result(self, session, authority.as_ref(), &result);
+        authority_test_hooks::after_worker_result(
+            self,
+            session,
+            authority.as_ref(),
+            result.is_ok(),
+        );
         let elapsed = query_started.elapsed();
         self.runtime.record_query_memory(&controls);
 
         match &result {
             Ok(result) => self
                 .runtime
-                .record_query_success(elapsed, result.row_count()),
+                .record_query_success(elapsed, row_count(result)),
             Err(error) => {
                 self.runtime.record_query_error(elapsed, error);
                 if let Some(authority) = authority.as_ref() {

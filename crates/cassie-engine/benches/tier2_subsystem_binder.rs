@@ -1,3 +1,5 @@
+#[path = "support/index_namespace.rs"]
+mod index_namespace;
 #[path = "support/subsystem.rs"]
 mod workloads;
 
@@ -65,6 +67,7 @@ fn main() {
             );
         }
     }
+    index_namespace::measure(&mut runner);
     runner.finish();
 }
 

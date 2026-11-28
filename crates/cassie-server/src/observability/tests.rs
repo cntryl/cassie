@@ -1,0 +1,275 @@
+use super::*;
+
+#[test]
+fn should_keep_otlp_disabled_without_an_explicit_opt_in() {
+    // Arrange
+    let env = |key: &str| (key == "OTEL_EXPORTER_OTLP_ENDPOINT").then(|| "invalid".to_owned());
+
+    // Act
+    let config = TraceConfig::from_env_reader(env);
+
+    // Assert
+    assert!(matches!(config, Ok(None)));
+}
+
+#[test]
+fn should_resolve_the_enabled_grpc_trace_configuration() {
+    // Arrange
+    let endpoint = "http://collector.example:4317";
+    let reader = |key: &str| match key {
+        "OTEL_ENABLED" => Some("true".into()),
+        "OTEL_EXPORTER_OTLP_ENDPOINT" => Some(endpoint.into()),
+        "CASSIE_OTEL_SAMPLE_RATIO" => Some("0.25".into()),
+        _ => None,
+    };
+
+    // Act
+    let config = TraceConfig::from_env_reader(reader).unwrap().unwrap();
+
+    // Assert
+    assert_eq!(config.endpoint.as_str(), format!("{endpoint}/"));
+    assert_eq!(config.sample_ratio.to_bits(), 0.25_f64.to_bits());
+}
+
+#[test]
+fn should_reject_an_endpoint_with_a_credential_or_non_grpc_path() {
+    // Arrange
+    let endpoints = [
+        "https://user:example@collector.example",
+        "https://collector.example/v1/traces",
+        "https://collector.example?access_token=example",
+        "ftp://collector.example",
+    ];
+
+    // Act
+    let results = endpoints.map(|endpoint| {
+        TraceConfig::from_env_reader(|key| match key {
+            "OTEL_ENABLED" => Some("true".into()),
+            "OTEL_EXPORTER_OTLP_ENDPOINT" => Some(endpoint.into()),
+            _ => None,
+        })
+    });
+
+    // Assert
+    assert!(results.iter().all(Result::is_err));
+}
+
+#[test]
+fn should_keep_otel_only_spans_disabled_under_the_normal_log_subscriber() {
+    // Arrange
+    let subscriber = tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_filter(log_filter()));
+
+    // Act
+    let (trace_disabled, normal_disabled) = tracing::subscriber::with_default(subscriber, || {
+        (
+            tracing::info_span!(target: "cassie::otel", "rest.request").is_disabled(),
+            tracing::info_span!(target: "cassie-test", "normal").is_disabled(),
+        )
+    });
+
+    // Assert
+    assert!(trace_disabled);
+    assert!(!normal_disabled);
+}
+
+use opentelemetry_proto::tonic::{
+    collector::trace::v1::{
+        trace_service_server::{TraceService, TraceServiceServer},
+        ExportTraceServiceRequest, ExportTraceServiceResponse,
+    },
+    trace::v1::Span,
+};
+use std::sync::Arc;
+use tokio::{net::TcpListener, sync::Notify};
+use tokio_stream::wrappers::TcpListenerStream;
+use tonic::{Request, Response, Status};
+
+#[derive(Clone)]
+struct Recorder(tokio::sync::mpsc::UnboundedSender<ExportTraceServiceRequest>);
+
+#[tonic::async_trait]
+impl TraceService for Recorder {
+    async fn export(
+        &self,
+        request: Request<ExportTraceServiceRequest>,
+    ) -> Result<Response<ExportTraceServiceResponse>, Status> {
+        self.0
+            .send(request.into_inner())
+            .map_err(|_| Status::unavailable("collector test receiver closed"))?;
+        Ok(Response::new(ExportTraceServiceResponse::default()))
+    }
+}
+
+#[test]
+fn should_export_only_allowlisted_transport_trace_data() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // Act
+    let exports = runtime.block_on(export_transport_traces());
+
+    // Assert
+    assert_eq!(exports.len(), 3);
+    assert!(!format!("{exports:?}").contains("private_trace_fixture"));
+    let rest = exports
+        .iter()
+        .find(|span| span.name == "rest.request")
+        .unwrap();
+    let mut keys = rest
+        .attributes
+        .iter()
+        .map(|attribute| attribute.key.as_str())
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(keys, ["http.request.method", "http.response.status_code"]);
+    assert!(exports
+        .iter()
+        .any(|span| span.name == "pgwire.simple_query"));
+    assert!(exports.iter().any(|span| span.name == "pgwire.execute"));
+    assert!(exports
+        .iter()
+        .filter(|span| span.name.starts_with("pgwire."))
+        .all(|span| span.attributes.is_empty()));
+}
+
+async fn export_transport_traces() -> Vec<Span> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let collector = tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(TraceServiceServer::new(Recorder(sender)))
+            .serve_with_incoming(TcpListenerStream::new(listener)),
+    );
+    let provider = build_provider(&TraceConfig {
+        endpoint,
+        sample_ratio: 1.0,
+    })
+    .unwrap();
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::sink)
+                .with_filter(log_filter()),
+        )
+        .with(trace_layer(provider.tracer("cassie-test")))
+        .init();
+
+    drive_database_transports().await;
+    tokio::task::spawn_blocking(move || provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT))
+        .await
+        .unwrap()
+        .unwrap();
+    collector.abort();
+    let mut spans = Vec::new();
+    while let Ok(export) = receiver.try_recv() {
+        spans.extend(export.resource_spans.into_iter().flat_map(|resource| {
+            resource
+                .scope_spans
+                .into_iter()
+                .flat_map(|scope| scope.spans)
+        }));
+    }
+    spans
+}
+
+async fn drive_database_transports() {
+    use cassie::{Cassie, CassieRuntimeConfig};
+
+    let config = CassieRuntimeConfig {
+        password: uuid::Uuid::new_v4().to_string(),
+        ..CassieRuntimeConfig::default()
+    };
+    let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+    cassie.startup().unwrap();
+    let shutdown = Arc::new(Notify::new());
+    let rest = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rest_address = rest.local_addr().unwrap();
+    let rest_server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
+        rest,
+        cassie.as_ref().clone(),
+        Arc::clone(&shutdown),
+    ));
+    let pgwire = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pgwire_port = pgwire.local_addr().unwrap().port();
+    let pgwire_server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
+        pgwire,
+        Arc::clone(&cassie),
+        config.clone(),
+        Arc::clone(&shutdown),
+    ));
+
+    tracing::info!(target: "test", "private_trace_fixture");
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap()
+        .get(format!(
+            "http://{rest_address}/health?private_trace_fixture"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let (client, connection) = tokio_postgres::Config::new()
+        .host("127.0.0.1")
+        .port(pgwire_port)
+        .user("root")
+        .dbname("postgres")
+        .password(config.password)
+        .connect_timeout(Duration::from_secs(3))
+        .connect(tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    let connection = tokio::spawn(connection);
+    client
+        .simple_query("SELECT 'private_trace_fixture'")
+        .await
+        .unwrap();
+    client
+        .query("SELECT $1::text", &[&"private_trace_fixture"])
+        .await
+        .unwrap();
+    drop(client);
+    connection.await.unwrap().unwrap();
+    shutdown.notify_waiters();
+    rest_server.await.unwrap().unwrap();
+    pgwire_server.await.unwrap().unwrap();
+}
+
+#[test]
+fn should_bound_shutdown_when_the_collector_does_not_respond() {
+    use opentelemetry::trace::{Span as _, Tracer as _};
+
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    runtime.block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let provider = build_provider(&TraceConfig {
+            endpoint,
+            sample_ratio: 1.0,
+        })
+        .unwrap();
+        provider.tracer("cassie-test").start("pending").end();
+
+        // Act
+        let complete = tokio::time::timeout(
+            SHUTDOWN_TIMEOUT + Duration::from_secs(2),
+            tokio::task::spawn_blocking(move || shutdown(Some(provider))),
+        )
+        .await;
+
+        // Assert
+        assert!(matches!(complete, Ok(Ok(()))));
+    });
+}

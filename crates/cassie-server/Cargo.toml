@@ -29,6 +29,11 @@ uuid.workspace = true
 hyper.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "trace", "tls-aws-lc", "tls-roots"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
+tracing-opentelemetry = { version = "0.34", default-features = false }
+tonic = { version = "0.14", default-features = false, features = ["channel", "tls-aws-lc", "tls-native-roots"] }
 sha2.workspace = true
 reqwest.workspace = true
 url.workspace = true
@@ -36,6 +41,9 @@ sql-json-path.workspace = true
 time.workspace = true
 
 [dev-dependencies]
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace"] }
+tonic = { version = "0.14", default-features = false, features = ["router", "server"] }
+tokio-stream = { version = "0.1", features = ["net"] }
 aws-lc-rs = { version = "1.19", features = ["ring-io"] }
 tokio-postgres.workspace = true
 cassie-engine = { workspace = true, features = ["transport-test-hooks"] }

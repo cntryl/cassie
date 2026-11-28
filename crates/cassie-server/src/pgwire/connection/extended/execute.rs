@@ -10,7 +10,41 @@ use super::{
     StreamingPortalPageRequest, SuspendedPortalRequest,
 };
 
+use tracing::Instrument as _;
+
 pub(super) async fn handle_execute(
+    cassie: Arc<Cassie>,
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    session: &CassieSession,
+    portal_name: String,
+    max_rows: i32,
+) -> Result<(), ExtendedQueryError> {
+    let trace = tracing::info_span!(
+        target: "cassie::otel",
+        "pgwire.execute",
+        otel.kind = "server",
+        otel.status_code = tracing::field::Empty,
+    );
+    let result = execute(
+        cassie,
+        runtime,
+        write_half,
+        state,
+        session,
+        portal_name,
+        max_rows,
+    )
+    .instrument(trace.clone())
+    .await;
+    if result.is_err() {
+        trace.record("otel.status_code", "ERROR");
+    }
+    result
+}
+
+async fn execute(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
     write_half: &mut (impl AsyncWrite + Unpin),

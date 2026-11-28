@@ -39,14 +39,23 @@ manual dispatch also runs registered timed and product smoke owners.
 
 | Workflow | Profiles | Trigger |
 | --- | --- | --- |
-| **Benchmark Tiers 1–4** (`benchmark-tiers.yml`) | `smoke`, `standard`, `full` | Manual or daily |
-| **Benchmark Tier 5 Saturation** (`saturation.yml`) | `smoke`, `standard`, `full` | Manual |
-| **Benchmark Tier 6 Endurance** (`endurance.yml`) | `smoke`, `full` | Manual |
+| **Benchmark Tiers 1–3** (`benchmark-tiers.yml`) | `smoke`, `standard`, `full` | Manual or daily |
+| **Benchmark Integration** (`integration.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
+| **Benchmark Endurance** (`endurance.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
+| **Benchmark Soak** (`soak.yml`) | `smoke`, `full` | Manual or monthly |
 
-Tiers 1–4 can run together or individually. Each timed owner gets its own job
-and report, so a failed owner leaves other reports available. The scheduled
-Tiers 1–4 run uses `full`. Tier 6 full runs require at least 3,600 seconds of
-measurement and have a six-hour job limit. Smoke results are diagnostic.
+Scheduled Tiers 1–3, Integration, and Endurance runs use `standard`. Scheduled Soak uses
+`full`. Manual Tier dispatches can select one
+tier or all three. Integration runs end-to-end transport and system scenarios.
+Endurance runs larger sustained-pressure workloads. Soak runs mixed, transport,
+and indexed-recovery workloads for one hour of measurement in `full`, within
+a six-hour job limit. Smoke results are diagnostic. Each timed owner gets its
+own job and report. Manual benchmark smoke runs each timed and product owner
+once at the smoke profile.
+
+Existing benchmark target names and artifact identities are preserved. The
+internal registry tiers 4, 5, and 6 map to Integration, Endurance, and Soak,
+respectively.
 
 The registry classifies `relevance_cranfield`, `tier3_replay_durability`, and
 `tier4_pgwire_fixture_profile` as diagnostics. The smoke workflow compiles

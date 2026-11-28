@@ -9,8 +9,9 @@ on:
       - "docs/benchmarks.md"
       - "docs/performance-contracts.md"
       - ".github/workflows/benchmark-*.yml"
-      - ".github/workflows/saturation.yml"
+      - ".github/workflows/integration.yml"
       - ".github/workflows/endurance.yml"
+      - ".github/workflows/soak.yml"
       - ".github/workflows/run-registered-benchmarks.yml"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -55,7 +56,7 @@ jobs:
       - name: Compile every workspace benchmark target
         run: cargo bench --locked --workspace --all-features --no-run
 
-      - name: Run registered Tier 1–6 and product smoke cases
+      - name: Run registered timed and product smoke cases
         if: github.event_name == 'workflow_dispatch'
         run: |
           for category in timed product; do

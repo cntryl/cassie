@@ -1,0 +1,27 @@
+name: Benchmark Soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Measurement profile
+        type: choice
+        options: [smoke, full]
+        default: full
+  schedule:
+    - cron: "23 11 3 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    uses: ./.github/workflows/run-registered-benchmarks.yml
+    with:
+      tiers: '6'
+      profile: ${{ inputs.profile || 'full' }}
+      max_parallel: 2

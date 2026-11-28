@@ -815,3 +815,71 @@ fn should_recheck_only_initial_joined_targets_after_a_read_committed_row_wait() 
     // Assert
     assert_waited_on_initial_targets(result);
 }
+
+fn run_waiting_subquery_update(update: &'static str) -> QueryResult {
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    let owner = cassie.create_session("owner", None);
+    let waiter = cassie.create_session("waiter", None);
+    for sql in [
+        "CREATE TABLE rc_snapshot_target (id INT PRIMARY KEY, n INT)",
+        "CREATE TABLE rc_snapshot_source (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO rc_snapshot_target VALUES (1, 0)",
+        "INSERT INTO rc_snapshot_source VALUES (1, 10)",
+        "BEGIN",
+        "UPDATE rc_snapshot_source SET n = 99 WHERE id = 1",
+        "UPDATE rc_snapshot_target SET n = 1 WHERE id = 1",
+    ] {
+        cassie
+            .execute_sql(&owner, sql, vec![])
+            .expect("owner setup");
+    }
+    cassie
+        .execute_sql(&waiter, "BEGIN", vec![])
+        .expect("begin waiter");
+    let (wait_reached, boundary) = std::sync::mpsc::channel();
+    let _observer = crate::app::install_row_wait_observer(wait_reached);
+    let worker_cassie = cassie.clone();
+    let worker = std::thread::spawn(move || {
+        let updated = worker_cassie
+            .execute_sql(&waiter, update, vec![])
+            .expect("waiting update");
+        worker_cassie
+            .execute_sql(&waiter, "COMMIT", vec![])
+            .expect("commit waiter");
+        updated
+    });
+    let worker = wait_for_row_or_cleanup(&boundary, &cassie, &owner, worker, None);
+    cassie
+        .execute_sql(&owner, "COMMIT", vec![])
+        .expect("release owner");
+    worker.join().expect("waiter completes")
+}
+
+#[test]
+fn should_read_scalar_subqueries_from_statement_start_after_a_row_wait() {
+    // Arrange
+    let update = "UPDATE rc_snapshot_target t \
+        SET n = t.n + (SELECT s.n FROM rc_snapshot_source s WHERE s.id = 1) \
+        WHERE t.id = 1 AND (SELECT s.n FROM rc_snapshot_source s WHERE s.id = 1) = 10 \
+        RETURNING n, EXISTS (SELECT 1 FROM rc_snapshot_source s WHERE s.n = 10)";
+
+    // Act
+    let updated = run_waiting_subquery_update(update);
+
+    // Assert
+    assert_eq!(updated.rows(), &[vec![Value::Int64(11), Value::Bool(true)]]);
+}
+
+#[test]
+fn should_read_returning_subqueries_from_statement_start_after_a_row_wait() {
+    // Arrange
+    let update = "UPDATE rc_snapshot_target SET n = n + 1 WHERE id = 1 \
+        RETURNING n, EXISTS (SELECT 1 FROM rc_snapshot_source s WHERE s.n = 10)";
+
+    // Act
+    let updated = run_waiting_subquery_update(update);
+
+    // Assert
+    assert_eq!(updated.rows(), &[vec![Value::Int64(2), Value::Bool(true)]]);
+}

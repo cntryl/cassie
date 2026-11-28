@@ -35,7 +35,7 @@ source code.
 | `CASSIE_PGWIRE_GOOGLE_AUDIENCE` | Audience string | Unset | Enables flat Google Cloud service-account ID token trust. |
 | `CASSIE_REST_TLS_CERT_FILE` | PEM certificate-chain path | Unset | REST TLS certificate chain. Must be paired with `CASSIE_REST_TLS_KEY_FILE`. |
 | `CASSIE_REST_TLS_KEY_FILE` | PEM private-key path | Unset | REST TLS private key. Must be paired with `CASSIE_REST_TLS_CERT_FILE`. |
-| `CASSIE_REST_EXTERNAL_HTTPS` | Boolean | `false` | Declares that a trusted external edge provides HTTPS. Enables HSTS and `Secure` login/logout cookies; forwarding headers are not trusted. |
+| `CASSIE_REST_EXTERNAL_HTTPS` | Boolean | `false` | Allows a private REST HTTP listener behind a trusted HTTPS edge. Enables HSTS and `Secure` login/logout cookies. Pgwire TLS policy remains in effect, and forwarding headers are not trusted. |
 | `CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN` | Boolean | `false` | Allows a plaintext non-loopback listener only for a trusted private hop behind a TLS terminator. |
 | `CASSIE_ADMIN_UI_DIR` | Directory path | `./ui/dist` | Directory containing the built Admin UI assets. |
 

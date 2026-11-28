@@ -300,6 +300,47 @@ fn should_reject_non_loopback_rest_without_tls() {
 }
 
 #[test]
+fn should_allow_edge_terminated_rest_with_native_pgwire_tls() {
+    // Arrange
+    let values = HashMap::from([
+        ("CASSIE_PGWIRE_LISTEN", "0.0.0.0:5432"),
+        ("CASSIE_PGWIRE_TLS_CERT_FILE", "/run/cassie/tls/chain.pem"),
+        ("CASSIE_PGWIRE_TLS_KEY_FILE", "/run/cassie/tls/key.pem"),
+        ("CASSIE_REST_LISTEN", "0.0.0.0:8080"),
+        ("CASSIE_REST_EXTERNAL_HTTPS", "true"),
+        ("CASSIE_ROOT_PASSWORD", "different-secret"),
+    ]);
+
+    // Act
+    let result = CassieRuntimeConfig::from_server_env_reader(env_reader(values));
+
+    // Assert
+    let config = result.expect("native pgwire TLS and external REST HTTPS");
+    assert!(config.rest_external_https);
+    assert!(!config.allow_insecure_non_loopback_listen);
+}
+
+#[test]
+fn should_require_native_pgwire_tls_with_external_rest_https() {
+    // Arrange
+    let values = HashMap::from([
+        ("CASSIE_PGWIRE_LISTEN", "0.0.0.0:5432"),
+        ("CASSIE_REST_LISTEN", "0.0.0.0:8080"),
+        ("CASSIE_REST_EXTERNAL_HTTPS", "true"),
+        ("CASSIE_ROOT_PASSWORD", "different-secret"),
+    ]);
+
+    // Act
+    let result = CassieRuntimeConfig::from_server_env_reader(env_reader(values));
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(crate::config::CassieRuntimeConfigError::PgwireTlsRequired { .. })
+    ));
+}
+
+#[test]
 fn should_reject_rest_when_only_a_tls_key_is_configured() {
     // Arrange
     let values = HashMap::from([("CASSIE_REST_TLS_KEY_FILE", "/tmp/cassie-key.pem")]);

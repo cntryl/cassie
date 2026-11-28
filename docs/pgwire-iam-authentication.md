@@ -80,6 +80,33 @@ security group. The ALB cannot transport the native pgwire exchange. Direct
 pgwire connections without TLS cannot use workload-token logins.
 [ECS load balancing](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html)
 
+Set these variables on the Cassie task for native pgwire TLS and an ALB HTTP
+target. Supply the root password and workload trust separately through your
+deployment configuration. Leave the REST certificate, REST key, and global
+`CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN` override unset.
+
+```sh
+CASSIE_PGWIRE_LISTEN=0.0.0.0:5432
+CASSIE_PGWIRE_TLS_CERT_FILE=/run/cassie/tls/chain.pem
+CASSIE_PGWIRE_TLS_KEY_FILE=/run/cassie/tls/key.pem
+CASSIE_REST_LISTEN=0.0.0.0:8080
+CASSIE_REST_EXTERNAL_HTTPS=true
+```
+
+Use `/readyz` for the ALB target health check. Verify the REST path with
+`curl --fail https://admin.example.com/readyz`. From an application task with
+the libpq settings above, run `psql -c 'SELECT current_user;'` and supply a
+fresh workload token through the password prompt.
+
+If the deployment already uses the global insecure listener override for
+plaintext pgwire clients, keep it temporarily while adding the native pgwire
+PEM pair. Roll the application clients to `verify-full` and verify fresh
+connections before removing the override. Keep
+`CASSIE_REST_EXTERNAL_HTTPS=true` during that final task rollout. With the global
+override removed, new non-loopback pgwire connections must negotiate TLS.
+Rotate the server PEM files by replacing the Cassie task. When rotating the CA,
+distribute the new trust root to clients before switching the server certificate.
+
 A pool should acquire a fresh regional STS token when it opens a physical
 connection, using a current valid token only until its expiry. Configure
 the client to verify the server certificate and hostname (for libpq use

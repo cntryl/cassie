@@ -2,7 +2,7 @@
 
 use super::{
     query_implicit_ddl::lock_publication, Cassie, CassieError, CassieSession, ExecutionMode,
-    QueryCancellationHandle, QueryResult, QueryStatement,
+    QueryCancellationHandle, QueryStatement,
 };
 use crate::catalog::IndexKind;
 use crate::sql::ParsedStatement;
@@ -33,7 +33,7 @@ impl Cassie {
         statements: [String; 2],
         frontend_sql: &str,
         cancellation: &QueryCancellationHandle,
-    ) -> Result<[QueryResult; 2], CassieError> {
+    ) -> Result<(), CassieError> {
         self.execute_pgwire_operation(
             session,
             cancellation,

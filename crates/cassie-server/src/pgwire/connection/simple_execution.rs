@@ -3,7 +3,7 @@
 use super::state::SessionState;
 use super::{
     cassie_pg_error, execute_simple_statement, transactions, write_empty_query_response,
-    write_error_response, AsyncWrite, Cassie, CassieSession,
+    write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieSession,
 };
 use crate::runtime::RuntimeState;
 use crate::sql::ast::{ParsedStatement, QueryStatement};
@@ -110,12 +110,14 @@ async fn run_indexed_table_batch(
     .await;
     drop(cancellation);
     match result {
-        Ok(results) => {
-            for result in results {
-                super::write_simple_query_result(write_half, result)
-                    .await
-                    .map_err(|_| ())?;
-            }
+        Ok(()) => {
+            // Only these two command tags are admitted by the batch worker.
+            // The completions require no encoding allocation after commit.
+            write_half
+                .write_all(b"C\0\0\0\x11CREATE TABLE\0C\0\0\0\x11CREATE INDEX\0")
+                .await
+                .map_err(|_| ())?;
+            write_half.flush().await.map_err(|_| ())?;
         }
         Err(error) => {
             runtime.record_pgwire_protocol_error();

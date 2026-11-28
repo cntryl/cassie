@@ -1,9 +1,10 @@
 //! Concurrent consumption of the same prepared vector publication.
-use super::{CassieError, Midge, PendingIndexPublication};
+use super::{CassieError, IndexKind, IndexMeta, Midge, PendingIndexPublication};
 use crate::adapter::DocumentWriteBatchOptions;
 use crate::embeddings::{DistanceMetric, VectorIndexMetadata, VectorIndexRecord, VectorIndexType};
 use cassie_core::types::{DataType, FieldSchema, Schema};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -139,6 +140,175 @@ fn prepare_vector_backfill(table: &str) -> (Arc<Midge>, VectorIndexRecord, serde
     );
 
     (midge, vector, payload)
+}
+
+#[derive(Debug, PartialEq)]
+struct PublicationTableSnapshot {
+    generation: u64,
+    row: Option<serde_json::Value>,
+    vector_index: Option<VectorIndexRecord>,
+    sql_index: Option<IndexMeta>,
+}
+
+fn publication_table_snapshot(
+    midge: &Midge,
+    table: &str,
+    row_id: &str,
+    index_name: &str,
+) -> PublicationTableSnapshot {
+    PublicationTableSnapshot {
+        generation: midge
+            .collection_generation(table)
+            .expect("read collection generation"),
+        row: midge
+            .get_document(table, row_id)
+            .expect("read collection row")
+            .map(|document| document.payload),
+        vector_index: midge
+            .get_vector_index(table, "embedding")
+            .expect("read vector index metadata"),
+        sql_index: midge
+            .get_index(table, index_name)
+            .expect("read SQL index metadata"),
+    }
+}
+
+fn vector_sql_index_metadata(
+    collection: &str,
+    name: &str,
+    field: &str,
+    kind: IndexKind,
+) -> IndexMeta {
+    IndexMeta {
+        definition_semantics_version: 0,
+        collection: collection.to_owned(),
+        name: name.to_owned(),
+        field: field.to_owned(),
+        fields: vec![field.to_owned()],
+        expressions: Vec::new(),
+        include_fields: Vec::new(),
+        predicate: None,
+        kind,
+        unique: false,
+        options: BTreeMap::new(),
+    }
+}
+
+fn publication_artifacts(midge: &Midge) -> (Vec<(Vec<u8>, Vec<u8>)>, Vec<(Vec<u8>, Vec<u8>)>) {
+    (
+        midge
+            .scan_database_families(&Midge::index_publication_prefix())
+            .expect("read index publication journals"),
+        midge
+            .scan_database_families(&crate::adapter::key_encoding::vector_backfill_row_prefix(
+                None,
+            ))
+            .expect("read vector backfill staging"),
+    )
+}
+
+#[test]
+fn should_reject_vector_publication_when_sql_metadata_targets_another_collection_before_staging() {
+    // Arrange
+    let source = "descriptor_source";
+    let target = "descriptor_target";
+    let index_name = "descriptor_vector_idx";
+    let (midge, vector, payload) = vector_fixture(source);
+    let schema = midge.collection_schema(source).expect("source schema");
+    midge
+        .create_collection(target, schema)
+        .expect("create metadata target");
+    midge
+        .put_document(
+            target,
+            Some("sentinel".into()),
+            serde_json::json!({"body":"target"}),
+        )
+        .expect("seed metadata target");
+    let metadata = vector_sql_index_metadata(target, index_name, "embedding", IndexKind::Vector);
+    let source_before = publication_table_snapshot(&midge, source, "row", index_name);
+    let target_before = publication_table_snapshot(&midge, target, "sentinel", index_name);
+    let artifacts_before = publication_artifacts(&midge);
+    assert!(artifacts_before.0.is_empty());
+    assert!(artifacts_before.1.is_empty());
+
+    // Act
+    let result = midge.publish_vector_index_with_backfill(
+        &vector,
+        Some(&metadata),
+        vec![("row".into(), payload)],
+        &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+    );
+
+    // Assert
+    assert!(result.is_err(), "collection descriptors must agree");
+    assert_eq!(publication_artifacts(&midge), artifacts_before);
+    assert_eq!(
+        publication_table_snapshot(&midge, source, "row", index_name),
+        source_before
+    );
+    assert_eq!(
+        publication_table_snapshot(&midge, target, "sentinel", index_name),
+        target_before
+    );
+}
+
+#[test]
+fn should_reject_vector_publication_when_sql_metadata_targets_another_field_before_staging() {
+    // Arrange
+    let table = "descriptor_field_mismatch";
+    let index_name = "descriptor_field_idx";
+    let (midge, vector, payload) = vector_fixture(table);
+    let metadata = vector_sql_index_metadata(table, index_name, "body", IndexKind::Vector);
+    let table_before = publication_table_snapshot(&midge, table, "row", index_name);
+    let artifacts_before = publication_artifacts(&midge);
+    assert!(artifacts_before.0.is_empty());
+    assert!(artifacts_before.1.is_empty());
+
+    // Act
+    let result = midge.publish_vector_index_with_backfill(
+        &vector,
+        Some(&metadata),
+        vec![("row".into(), payload)],
+        &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+    );
+
+    // Assert
+    assert!(result.is_err(), "vector field descriptors must agree");
+    assert_eq!(publication_artifacts(&midge), artifacts_before);
+    assert_eq!(
+        publication_table_snapshot(&midge, table, "row", index_name),
+        table_before
+    );
+}
+
+#[test]
+fn should_reject_vector_publication_when_sql_metadata_has_a_non_vector_kind_before_staging() {
+    // Arrange
+    let table = "descriptor_kind_mismatch";
+    let index_name = "descriptor_kind_idx";
+    let (midge, vector, payload) = vector_fixture(table);
+    let metadata = vector_sql_index_metadata(table, index_name, "embedding", IndexKind::Scalar);
+    let table_before = publication_table_snapshot(&midge, table, "row", index_name);
+    let artifacts_before = publication_artifacts(&midge);
+    assert!(artifacts_before.0.is_empty());
+    assert!(artifacts_before.1.is_empty());
+
+    // Act
+    let result = midge.publish_vector_index_with_backfill(
+        &vector,
+        Some(&metadata),
+        vec![("row".into(), payload)],
+        &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+    );
+
+    // Assert
+    assert!(result.is_err(), "SQL metadata must describe a vector index");
+    assert_eq!(publication_artifacts(&midge), artifacts_before);
+    assert_eq!(
+        publication_table_snapshot(&midge, table, "row", index_name),
+        table_before
+    );
 }
 
 #[test]

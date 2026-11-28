@@ -54,11 +54,14 @@ fn wait_for_row_or_cleanup<T: Send + 'static>(
     cancellation: Option<&crate::runtime::QueryCancellationHandle>,
 ) -> RowWaitWorkerGuard<T> {
     let guard = arm_row_wait_worker(cassie, owner, worker, cancellation);
-    match wait_reached_rx.recv_timeout(std::time::Duration::from_secs(1)) {
-        Ok(()) => guard,
-        Err(error) => {
-            drop(guard);
-            panic!("row wait boundary was not reached: {error}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match wait_reached_rx.recv_timeout(remaining) {
+            // The observer is process-wide. Only this fixture's wait authorizes release.
+            Ok(()) if cassie.transaction_unique_waits.waiting_count() != 0 => return guard,
+            Ok(()) if !remaining.is_zero() => {}
+            result => panic!("row wait boundary was not reached: {result:?}"),
         }
     }
 }

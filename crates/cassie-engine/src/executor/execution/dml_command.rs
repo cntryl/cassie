@@ -730,7 +730,7 @@ fn execute_update_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
-        super::dml::admit_read_committed_update_rows(
+        let admitted = super::dml::admit_read_committed_update_rows(
             cassie,
             session,
             statement,
@@ -753,6 +753,7 @@ fn execute_update_command(
                     params,
                     user_functions,
                     controls,
+                    admitted.as_ref(),
                 )
             },
         )?;

@@ -5,7 +5,7 @@ use super::dml_joined::{
     combined_row, joined_returning_schema, match_rows, payload_row, row_image_entries, source_rows,
     target_rows, ExecutionScope, JoinedTarget, SourceRows,
 };
-use super::dml_update::{updated_payload_from_row, AssignmentTarget};
+use super::dml_update::{updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget};
 use super::{
     build_dml_result, check_timeout, dml_referential_actions, row_id_from_batch_row,
     update_assignment_to_json, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
@@ -183,6 +183,54 @@ fn joined_source(
     )
 }
 
+/// Find the initial target identities with the same joined predicate used by UPDATE.
+pub(super) fn initial_update_rows(
+    cassie: &Cassie,
+    session: &CassieSession,
+    statement: &UpdateStatement,
+    params: &[Value],
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<AdmittedUpdateRows, QueryError> {
+    let controls = crate::executor::execution::entrypoints::statement_read_controls(
+        cassie,
+        Some(session),
+        controls,
+    )?;
+    let scope = ExecutionScope {
+        cassie,
+        session: Some(session),
+        params,
+        user_functions,
+        controls: &controls,
+    };
+    let (schema, qualifier) =
+        joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
+    let target = JoinedTarget {
+        table: &statement.table,
+        qualifier: &qualifier,
+        schema: &schema,
+    };
+    let targets = target_rows(&scope, &statement.table)?;
+    let source = joined_source(&scope, statement.from.as_ref())?;
+    let matches = match_rows(
+        &scope,
+        &target,
+        &targets,
+        &source,
+        statement.filter.as_ref(),
+    )?;
+    let ids = first_matches(&matches, targets.len())
+        .into_iter()
+        .zip(&targets)
+        .filter_map(|(source_index, row)| source_index.map(|_| row_id_from_batch_row(row)))
+        .collect::<Result<_, _>>()?;
+    Ok(AdmittedUpdateRows {
+        ids,
+        joined_source: Some(source),
+    })
+}
+
 pub(super) fn execute_joined_update(
     cassie: &Cassie,
     session: Option<&CassieSession>,
@@ -190,6 +238,7 @@ pub(super) fn execute_joined_update(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
+    admitted: Option<&AdmittedUpdateRows>,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
     let statement_controls = crate::executor::execution::entrypoints::statement_read_controls(
@@ -209,17 +258,20 @@ pub(super) fn execute_joined_update(
         user_functions,
         controls: &statement_controls,
     };
-    let targets = target_rows(&scope, &statement.table)?;
-    let source = joined_source(&scope, statement.from.as_ref())?;
-    let matches = match_rows(
-        &scope,
-        &target,
-        &targets,
-        &source,
-        statement.filter.as_ref(),
-    )?;
+    let mut targets = target_rows(&scope, &statement.table)?;
+    if let Some(admitted) = admitted {
+        admitted.restrict(&mut targets, &statement_controls)?;
+    }
+    let fresh_source;
+    let source = if let Some(source) = admitted.and_then(|initial| initial.joined_source.as_ref()) {
+        source
+    } else {
+        fresh_source = joined_source(&scope, statement.from.as_ref())?;
+        &fresh_source
+    };
+    let matches = match_rows(&scope, &target, &targets, source, statement.filter.as_ref())?;
     let (assignments, row_subqueries) =
-        prepare_joined_assignments(&scope, statement, &source, &qualifier)?;
+        prepare_joined_assignments(&scope, statement, source, &qualifier)?;
     let mut updated = 0usize;
     let mut returning_rows = Vec::new();
     for (target_index, source_index) in first_matches(&matches, targets.len())
@@ -233,7 +285,7 @@ pub(super) fn execute_joined_update(
         let row = combined_row(
             &target,
             Some(&targets[target_index]),
-            &source,
+            source,
             Some(source_row),
             Vec::new(),
         );
@@ -261,7 +313,7 @@ pub(super) fn execute_joined_update(
             returning_rows.push(combined_row(
                 &target,
                 Some(&payload_row(&row_id, &schema, &change.after)),
-                &source,
+                source,
                 Some(source_row),
                 images,
             ));

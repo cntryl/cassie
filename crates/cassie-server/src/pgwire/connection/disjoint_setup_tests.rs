@@ -87,7 +87,7 @@ fn runtime() -> tokio::runtime::Runtime {
 async fn overlap(cassie: &Arc<Cassie>, sql: &str) -> [Vec<u8>; 2] {
     let (mut first_output, mut first_reader) = tokio::io::duplex(1);
     let first_query = async {
-        execute_setup(cassie, "run_a", sql, &mut first_output).await;
+        Box::pin(execute_setup(cassie, "run_a", sql, &mut first_output)).await;
         drop(first_output);
     };
     let overlap = async {
@@ -95,7 +95,7 @@ async fn overlap(cassie: &Arc<Cassie>, sql: &str) -> [Vec<u8>; 2] {
         let tag = first_reader.read_u8().await.unwrap();
         assert_eq!(tag, b'C', "first response must reach CommandComplete");
         let mut second = Vec::new();
-        execute_setup(cassie, "run_b", sql, &mut second).await;
+        Box::pin(execute_setup(cassie, "run_b", sql, &mut second)).await;
         let mut first = vec![tag];
         first_reader.read_to_end(&mut first).await.unwrap();
         [first, second]

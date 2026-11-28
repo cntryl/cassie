@@ -219,10 +219,13 @@ Use the JSON workload trust file for multiple AWS accounts or Azure tenants.
 
 Configure a trusted cluster in the JSON workload trust file. Use the exact
 issuer from the cluster's ServiceAccount issuer discovery document and copy
-its public HTTPS JWKS URL. The JWKS host can differ from the issuer host.
-Cassie fetches keys only from the configured URL and verifies the HTTPS server
-certificate. Cluster signing keys must use RS256 or ES384. Use a distinct issuer per cluster and a dedicated audience for
-Cassie. The Kubernetes settings can coexist with the cloud providers above.
+its HTTPS JWKS URL. The JWKS host can differ from the issuer host. Make the key
+set reachable from the Cassie container without request authentication. Cassie
+fetches keys only from the configured URL and verifies the HTTPS certificate.
+For a private JWKS endpoint, install its CA in the Cassie container's system
+trust store. Cluster signing keys must use RS256 or ES384. Use a distinct issuer
+per cluster and a dedicated audience for Cassie. The Kubernetes settings can
+coexist with the cloud providers above.
 
 ```json
 {

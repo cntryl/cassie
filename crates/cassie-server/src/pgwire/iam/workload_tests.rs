@@ -158,6 +158,24 @@ fn should_reject_kubernetes_tokens_outside_the_configured_workload_identity() {
 }
 
 #[test]
+fn should_ignore_kubernetes_claims_for_a_google_issuer() {
+    // Arrange
+    let trust = workload_trust();
+    let keys = keys(&rsa_jwk());
+    let mut claims = google_claims();
+    claims["kubernetes.io"] = json!({"unexpected": true});
+
+    // Act
+    let principal = verify(&trust, &keys, &sign(&claims));
+
+    // Assert
+    assert_eq!(
+        principal,
+        Some((GOOGLE_ISSUER.into(), GOOGLE_SUBJECT.into()))
+    );
+}
+
+#[test]
 fn should_reject_cleartext_kubernetes_jwks_configuration() {
     // Arrange
     let document = serde_json::to_vec(&json!({"kubernetes": [{

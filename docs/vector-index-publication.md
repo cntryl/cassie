@@ -9,6 +9,10 @@ version that implements this contract before downgrading a database with pending
 
 ## Preparation
 
+When the vector publisher receives optional SQL index metadata, its collection,
+vector field and index kind must agree with the vector descriptor. Validate
+these inputs before staging rows or writing a journal.
+
 Hold the collection and referential write gates while scanning existing rows. Preserve
 explicit vectors and skip NULL source values. Generate every required embedding before
 publication, then prepare each new payload with schema, CHECK, uniqueness and foreign-key

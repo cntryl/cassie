@@ -64,6 +64,7 @@ rustix = { version = "1.1.6", features = ["process"] }
 cassie-storage = { workspace = true, features = ["storage-test-hooks"] }
 cntryl-midge = { workspace = true, features = ["failpoints"] }
 fail = "0.5.1"
+futures-util = "0.3"
 cassie-core.workspace = true
 cassie-bench-support.workspace = true
 cntryl-stress.workspace = true

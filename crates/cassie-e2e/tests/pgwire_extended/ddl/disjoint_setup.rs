@@ -8,7 +8,7 @@ fn should_publish_an_indexed_table_from_one_simple_query() {
     // Arrange
     let ddl = "CREATE TABLE IF NOT EXISTS delivery_outcomes (projection_key TEXT, delivery_id TEXT, \
                campaign_id TEXT, PRIMARY KEY (projection_key, delivery_id)); \
-               CREATE INDEX IF NOT EXISTS delivery_campaign ON delivery_outcomes (projection_key, campaign_id)";
+               CREATE INDEX IF NOT EXISTS delivery_campaign ON \"delivery_outcomes\" (projection_key, campaign_id)";
     let inspect = "SELECT indexname FROM pg_catalog.pg_indexes WHERE schemaname = 'public' \
                    AND tablename = 'delivery_outcomes' AND indexname = 'delivery_campaign'";
 

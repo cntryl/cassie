@@ -241,6 +241,71 @@ fn should_require_tls_for_actual_non_loopback_pgwire_listener() {
 }
 
 #[test]
+fn should_allow_an_actual_http_rest_listener_with_external_https() {
+    // Arrange
+    let config = CassieRuntimeConfig {
+        rest_external_https: true,
+        ..password_config(Uuid::new_v4().to_string())
+    };
+    let cassie = Cassie::new_in_memory_with_config(config).expect("cassie");
+    cassie.startup().expect("startup");
+
+    runtime().block_on(async {
+        let listener = tokio::net::TcpListener::bind("0.0.0.0:0")
+            .await
+            .expect("bind private HTTP target");
+        let port = listener.local_addr().expect("listener address").port();
+        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
+            listener,
+            cassie,
+            Arc::clone(&shutdown),
+        ));
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .expect("HTTP client");
+
+        // Act
+        let result = client
+            .get(format!("http://127.0.0.1:{port}/health"))
+            .send()
+            .await;
+        shutdown.notify_one();
+        let shutdown_result = tokio::time::timeout(Duration::from_secs(2), server).await;
+
+        // Assert
+        let response = result.expect("REST target HTTP response");
+        assert_eq!(response.status(), 200);
+        assert!(response.headers().contains_key("strict-transport-security"));
+        shutdown_result
+            .expect("shutdown deadline")
+            .expect("REST task")
+            .expect("REST server accepted listener");
+    });
+}
+
+#[test]
+fn should_reject_an_actual_non_loopback_pgwire_listener_with_external_rest_https() {
+    // Arrange
+    let config = CassieRuntimeConfig {
+        rest_external_https: true,
+        ..password_config(Uuid::new_v4().to_string())
+    };
+    let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("cassie");
+    cassie.startup().expect("startup");
+
+    runtime().block_on(async {
+        // Act
+        let error = listener_startup_error("0.0.0.0:0", cassie, config).await;
+
+        // Assert
+        assert!(error.to_string().contains("pgwire TLS is required"));
+    });
+}
+
+#[test]
 fn should_authenticate_non_empty_password_on_loopback_pgwire_listener() {
     // Arrange
     let path = pgwire::data_dir("loopback-authenticated");

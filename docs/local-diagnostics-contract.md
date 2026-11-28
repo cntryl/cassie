@@ -92,6 +92,24 @@ Metrics are aggregate diagnostics. Query text, credentials, row values, embeddin
 raw tenant data are not emitted. Unknown fields may be added; existing field names retain their
 meaning and JSON type.
 
+## OpenTelemetry collection
+
+Cassie currently exposes local diagnostics and writes container logs. It does
+not have a native OTLP exporter for traces, metrics, or logs. Setting
+`OTEL_EXPORTER_OTLP_ENDPOINT` on the Cassie task does not enable export.
+
+Use the platform log pipeline to collect the container's output or route
+those logs to an OpenTelemetry Collector with the appropriate log receiver.
+For metrics, `GET /metrics` returns authenticated JSON. A Prometheus receiver
+does not read this response. To send selected values to an OpenTelemetry
+backend, use a trusted adapter that authenticates to Cassie, maps the JSON
+fields to metric instruments, and exports them separately. Preserve the
+normal admin authentication boundary and keep credentials out of logs.
+[OpenTelemetry Collector configuration](https://opentelemetry.io/docs/collector/configuration/)
+
+Readiness probes can use `/readyz` without converting metrics. Client-side
+tracing can measure calls to Cassie independently of server-side spans.
+
 ## Capacity And Maintenance
 
 `metrics.capacity` reports advisory logical key/value bytes for the local Midge data directory.

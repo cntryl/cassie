@@ -202,7 +202,7 @@ impl Cassie {
         crate::config::validate_rest_listener_transport(
             self.rest_tls_cert_file.as_deref(),
             self.rest_tls_key_file.as_deref(),
-            self.allow_insecure_non_loopback_listen,
+            self.allow_insecure_non_loopback_listen || self.rest_external_https,
             listener,
         )?;
         Ok(())

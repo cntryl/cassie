@@ -10,11 +10,6 @@ pub(super) fn validate_transport_tls_policy(
         config.pgwire_tls_key_file.as_ref(),
         CassieRuntimeConfigError::PgwireTlsPair,
     )?;
-    validate_pair(
-        config.rest_tls_cert_file.as_ref(),
-        config.rest_tls_key_file.as_ref(),
-        CassieRuntimeConfigError::RestTlsPair,
-    )?;
     let pgwire_address = config.pgwire_listen.parse::<SocketAddr>().map_err(|_| {
         CassieRuntimeConfigError::InvalidPgwireListener {
             listener: config.pgwire_listen.clone(),
@@ -31,13 +26,13 @@ pub(super) fn validate_transport_tls_policy(
             config.pgwire_tls_cert_file.is_some(),
             |listener| CassieRuntimeConfigError::PgwireTlsRequired { listener },
         )?;
-        require_tls_for_address(
-            rest_address,
-            config.rest_tls_cert_file.is_some(),
-            |listener| CassieRuntimeConfigError::RestTlsRequired { listener },
-        )?;
     }
-    Ok(())
+    validate_rest_listener_transport(
+        config.rest_tls_cert_file.as_deref(),
+        config.rest_tls_key_file.as_deref(),
+        config.allow_insecure_non_loopback_listen || config.rest_external_https,
+        rest_address,
+    )
 }
 
 #[doc(hidden)]
@@ -64,11 +59,11 @@ pub fn validate_pgwire_listener_transport(
 pub fn validate_rest_listener_transport(
     certificate: Option<&str>,
     key: Option<&str>,
-    allow_insecure_non_loopback: bool,
+    allow_plain_http: bool,
     listener: SocketAddr,
 ) -> Result<(), CassieRuntimeConfigError> {
     validate_pair(certificate, key, CassieRuntimeConfigError::RestTlsPair)?;
-    if allow_insecure_non_loopback {
+    if allow_plain_http {
         return Ok(());
     }
     require_tls_for_address(listener, certificate.is_some(), |listener| {

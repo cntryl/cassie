@@ -16,6 +16,7 @@ use hyper::{
     Method, Request, Response, StatusCode,
 };
 use tokio::{net::TcpListener, sync::Notify};
+use tracing::Instrument as _;
 
 use crate::app::Cassie;
 use crate::app::CassieSession;
@@ -154,6 +155,14 @@ async fn route(
     peer_ip: IpAddr,
     oidc: Option<&Oidc>,
 ) -> Result<Response<RestBody>, Infallible> {
+    let trace = tracing::info_span!(
+        target: "cassie::otel",
+        "rest.request",
+        otel.kind = "server",
+        otel.status_code = tracing::field::Empty,
+        http.request.method = cassie_trace_http_method(request.method()),
+        http.response.status_code = tracing::field::Empty,
+    );
     let is_api = is_api_path(request.uri().path());
     let secure_transport = cassie.rest_secure_transport(secure_transport);
     let response = match route_request_with_admin_ui(
@@ -165,6 +174,7 @@ async fn route(
         true,
         oidc,
     )
+    .instrument(trace.clone())
     .await
     {
         Ok(response) => response,
@@ -178,7 +188,26 @@ async fn route(
             response
         }
     };
+    trace.record("http.response.status_code", response.status().as_u16());
+    if response.status().is_server_error() {
+        trace.record("otel.status_code", "ERROR");
+    }
     Ok(with_security_headers(response, is_api, secure_transport))
+}
+
+fn cassie_trace_http_method(method: &Method) -> &'static str {
+    match *method {
+        Method::GET => "GET",
+        Method::HEAD => "HEAD",
+        Method::POST => "POST",
+        Method::PUT => "PUT",
+        Method::PATCH => "PATCH",
+        Method::DELETE => "DELETE",
+        Method::OPTIONS => "OPTIONS",
+        Method::CONNECT => "CONNECT",
+        Method::TRACE => "TRACE",
+        _ => "_OTHER",
+    }
 }
 
 type RestBytes = Bytes;

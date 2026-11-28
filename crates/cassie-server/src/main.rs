@@ -2,16 +2,25 @@ use cassie::{Cassie, CassieError, CassieRuntimeConfig};
 use std::sync::Arc;
 use tokio::sync::Notify;
 
-fn main() -> Result<(), CassieError> {
-    tracing_subscriber::fmt().with_env_filter("info").init();
+mod observability;
 
-    let config = CassieRuntimeConfig::from_server_env()?;
-    let cassie = Arc::new(Cassie::new()?);
-    tokio::runtime::Builder::new_multi_thread()
+fn main() -> Result<(), CassieError> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|error| CassieError::Execution(format!("Tokio runtime setup failed: {error}")))?
-        .block_on(run(cassie, config))
+        .map_err(|error| CassieError::Execution(format!("Tokio runtime setup failed: {error}")))?;
+    let provider = {
+        let _runtime = runtime.enter();
+        observability::init()
+    };
+
+    let result = (|| {
+        let config = CassieRuntimeConfig::from_server_env()?;
+        let cassie = Arc::new(Cassie::new()?);
+        runtime.block_on(run(cassie, config))
+    })();
+    observability::shutdown(provider);
+    result
 }
 
 async fn run(cassie: Arc<Cassie>, config: CassieRuntimeConfig) -> Result<(), CassieError> {

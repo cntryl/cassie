@@ -107,8 +107,9 @@ deployments that need a native pgwire endpoint.
 
 ## Telemetry
 
-Collect Cassie container logs through the platform log pipeline or a
-Collector log receiver. The authenticated `/metrics` endpoint returns JSON
+Enable opt-in OTLP gRPC traces with `OTEL_ENABLED=true` and point Cassie at
+an OpenTelemetry Collector. Collect container logs through the platform log
+pipeline or a Collector log receiver. The authenticated `/metrics` endpoint returns JSON
 diagnostics. See [OpenTelemetry collection](local-diagnostics-contract.md#opentelemetry-collection)
 for the available signals and how to forward them.
 

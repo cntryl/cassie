@@ -94,18 +94,40 @@ meaning and JSON type.
 
 ## OpenTelemetry collection
 
-Cassie currently exposes local diagnostics and writes container logs. It does
-not have a native OTLP exporter for traces, metrics, or logs. Setting
-`OTEL_EXPORTER_OTLP_ENDPOINT` on the Cassie task does not enable export.
+Cassie's server binary can export request traces to an OpenTelemetry Collector
+over OTLP gRPC. Export is disabled by default. Set these variables on the Cassie
+task to enable it with a local Collector sidecar.
 
-Use the platform log pipeline to collect the container's output or route
-those logs to an OpenTelemetry Collector with the appropriate log receiver.
-For metrics, `GET /metrics` returns authenticated JSON. A Prometheus receiver
-does not read this response. To send selected values to an OpenTelemetry
-backend, use a trusted adapter that authenticates to Cassie, maps the JSON
-fields to metric instruments, and exports them separately. Preserve the
-normal admin authentication boundary and keep credentials out of logs.
-[OpenTelemetry Collector configuration](https://opentelemetry.io/docs/collector/configuration/)
+```sh
+OTEL_ENABLED=true
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
+CASSIE_OTEL_SAMPLE_RATIO=0.1
+```
+
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` overrides the shared endpoint when set.
+Supply an HTTP or HTTPS gRPC origin without a path. The Collector must enable
+its OTLP gRPC receiver. Use HTTPS for remote or authenticated collectors.
+Cassie validates HTTPS using the task image's system trust roots. Keep HTTP
+inside a trusted private network, for example a Collector sidecar on localhost.
+If the collector requires authentication, supply
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS` or `OTEL_EXPORTER_OTLP_HEADERS` from the
+deployment's secret configuration. Keep header values out of logs and task
+definition source. [OpenTelemetry Collector configuration](https://opentelemetry.io/docs/collector/configuration/)
+
+Sampling defaults to 1 and accepts ratios from 0 through 1. REST spans include
+the HTTP method and response status only. Pgwire spans report simple statements
+and prepared execution using fixed operation names and error status. Trace
+attributes omit SQL text, SQL parameters, HTTP URLs and headers, credentials,
+peer addresses, table and role names, and row data. Existing tracing events stay
+in local logs. The exporter works asynchronously, drops spans when its bounded
+queue fills, and gives buffered spans up to three seconds to flush at shutdown.
+A missing or unreachable collector leaves the database available.
+
+Use the platform log pipeline to collect container output or route logs to a
+Collector with an appropriate log receiver. `GET /metrics` continues to return
+authenticated JSON. To expose selected values to an OpenTelemetry backend, use
+a trusted adapter that authenticates to Cassie and maps the JSON fields to
+metric instruments.
 
 Readiness probes can use `/readyz` without converting metrics. Client-side
 tracing can measure calls to Cassie independently of server-side spans.

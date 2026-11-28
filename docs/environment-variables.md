@@ -62,6 +62,20 @@ network listeners reject an empty root password before accepting connections.
 | `CASSIE_AUTH_IP_ATTEMPTS_PER_MINUTE` | Integer, minimum `1` | `60` | Process-local login token-bucket capacity per peer IP. |
 | `CASSIE_AUTH_RATE_LIMIT_MAX_ENTRIES` | Integer, minimum `1` | `4096` | Maximum tracked user/IP rate-limit entries before bounded overflow buckets are used. |
 
+## OpenTelemetry traces
+
+See [OpenTelemetry collection](local-diagnostics-contract.md#opentelemetry-collection)
+for Collector and transport setup.
+
+| Variable | Allowed value | Default | Purpose |
+| --- | --- | --- | --- |
+| `OTEL_ENABLED` | `true` or `false` | `false` | Enables OTLP gRPC trace export in the Cassie server binary. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | HTTP(S) gRPC origin | `http://localhost:4317` | Shared Collector address. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | HTTP(S) gRPC origin | Unset | Trace-specific Collector address. |
+| `CASSIE_OTEL_SAMPLE_RATIO` | Number from 0 through 1 | `1` | Fraction of server traces sampled. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | OTLP metadata header settings | Unset | Shared gRPC export headers. Supply credentials from deployment secrets. |
+| `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | OTLP metadata header settings | Unset | Trace-specific gRPC export headers. |
+
 ## UI sign-in with OpenID Connect
 
 Set the six required `CASSIE_OIDC_*` settings together to enable browser sign-in.

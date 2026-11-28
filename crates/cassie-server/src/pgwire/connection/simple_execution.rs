@@ -8,6 +8,7 @@ use super::{
 use crate::runtime::RuntimeState;
 use crate::sql::ast::{ParsedStatement, QueryStatement};
 use std::sync::Arc;
+use tracing::Instrument as _;
 
 pub(super) async fn run_batch(
     cassie: Arc<Cassie>,
@@ -43,7 +44,13 @@ pub(super) async fn run_batch(
                 break;
             }
         }
-        if !execute_simple_statement(
+        let trace = tracing::info_span!(
+            target: "cassie::otel",
+            "pgwire.simple_query",
+            otel.kind = "server",
+            otel.status_code = tracing::field::Empty,
+        );
+        let result = execute_simple_statement(
             cassie.clone(),
             runtime,
             write_half,
@@ -52,8 +59,12 @@ pub(super) async fn run_batch(
             (statement, Arc::clone(&frontend_sql)),
             notice,
         )
-        .await?
-        {
+        .instrument(trace.clone())
+        .await;
+        if !matches!(result, Ok(true)) {
+            trace.record("otel.status_code", "ERROR");
+        }
+        if !result? {
             transactions::fail_owned_query(runtime, state, session).await;
             break;
         }

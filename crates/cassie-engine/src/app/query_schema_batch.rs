@@ -1,0 +1,84 @@
+//! Atomic table and index setup in an idle pgwire Simple Query.
+
+use super::{
+    query_implicit_ddl::lock_publication, Cassie, CassieError, CassieSession, ExecutionMode,
+    QueryCancellationHandle, QueryResult, QueryStatement,
+};
+use crate::catalog::IndexKind;
+use crate::sql::ParsedStatement;
+
+#[must_use]
+pub fn is_indexed_table_batch(statements: &[ParsedStatement]) -> bool {
+    let [table, index] = statements else {
+        return false;
+    };
+    matches!(
+        (&table.statement, &index.statement),
+        (QueryStatement::CreateTable(table), QueryStatement::CreateIndex(index))
+            if table.as_query.is_none()
+                && index.kind == IndexKind::Scalar
+                && table.table == index.table
+    )
+}
+
+impl Cassie {
+    /// Stage a table and its index using one publication owner.
+    ///
+    /// # Errors
+    /// Returns an error if either statement or the single commit fails.
+    #[doc(hidden)]
+    pub fn execute_pgwire_indexed_table_batch(
+        &self,
+        session: &CassieSession,
+        statements: [String; 2],
+        frontend_sql: &str,
+        cancellation: &QueryCancellationHandle,
+    ) -> Result<[QueryResult; 2], CassieError> {
+        self.execute_pgwire_operation(
+            session,
+            cancellation,
+            |_| 0,
+            |controls, authority| {
+                self.check_storage_recovery_required()?;
+                let operation = session.with_operation_failure_authority(authority);
+                let session = operation.with_statement_text(frontend_sql, controls)?;
+                if session.is_transaction_active() || session.is_transaction_failed() {
+                    return Err(CassieError::Unsupported(
+                        "indexed table setup requires an idle Simple Query".into(),
+                    ));
+                }
+
+                let _intent = self.publication_intent.announce();
+                let publication = lock_publication(self, controls, || {})?;
+                let parsed = [
+                    self.parse_statement_for_session(Some(&session), &statements[0])?,
+                    self.parse_statement_for_session(Some(&session), &statements[1])?,
+                ];
+                if !is_indexed_table_batch(&parsed) {
+                    return Err(CassieError::Unsupported(
+                        "batch requires CREATE TABLE and its scalar CREATE INDEX".into(),
+                    ));
+                }
+
+                session.begin_implicit_transaction_for_operation(authority)?;
+                let execute = |parsed: ParsedStatement| {
+                    self.runtime.record_sql_parse();
+                    session.note_statement_projection_effect(&parsed.statement)?;
+                    let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+                    self.execute_bound_catalog_scoped_for_operation(
+                        &session,
+                        parsed,
+                        fingerprint,
+                        (Vec::new(), &[], true),
+                        ExecutionMode::SimpleQuery,
+                        (controls, authority),
+                    )
+                };
+                let [table, index] = parsed;
+                let results = [execute(table)?, execute(index)?];
+                self.commit_transaction_holding_catalog(&session, publication, controls)?;
+                Ok(results)
+            },
+        )
+    }
+}

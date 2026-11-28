@@ -175,6 +175,9 @@ mod query_describe;
 mod query_explain;
 mod query_feedback;
 mod query_implicit_ddl;
+mod query_schema_batch;
+#[doc(hidden)]
+pub use query_schema_batch::is_indexed_table_batch;
 mod query_lifecycle;
 mod query_operation;
 mod query_wire;

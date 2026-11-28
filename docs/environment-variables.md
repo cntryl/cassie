@@ -129,6 +129,24 @@ generations and the transaction/compaction pools. A total budget cannot be
 assumed to equal the permitted size of one memtable. Effective native options
 and observed runtime memtable/snapshot metrics are distinct diagnostics.
 
+When these settings are unset, Midge uses its automatic native memory budget
+in all three modes. Midge derives it from roughly half of the effective
+system memory limit, accounting for cgroups where available. It uses 512 MiB
+when it cannot determine that limit. Local and cloud storage currently use
+this automatic budget without a Cassie environment override.
+
+During projector catch-up, writes across many tables can fill the aggregate
+memtable allowance even when no individual table has reached its flush
+threshold. Midge 0.6.2 initiates flushes under this aggregate pressure in
+local and cloud storage. Memory storage must keep its data in RAM, so a
+workload that exceeds its configured capacity may need a larger budget or
+persistent storage. If a write receives SQLSTATE `57P03` from native write
+admission, roll back and retry the transaction with backoff.
+If new writes continue to fail after the load stops, capture the exact Cassie
+build, storage mode, write-stall logs, and whether a read transaction is
+still open. Preserve the data directory or cloud WAL for investigation if
+reopening fails.
+
 ### Valid Storage Providers
 
 These are the only valid values for both `CASSIE_STORAGE_PROVIDER` and

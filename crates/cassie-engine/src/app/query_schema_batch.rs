@@ -40,6 +40,9 @@ impl Cassie {
             |_| 0,
             |controls, authority| {
                 self.check_storage_recovery_required()?;
+                if session.user.is_empty() {
+                    return Err(CassieError::Unauthorized);
+                }
                 let operation = session.with_operation_failure_authority(authority);
                 let session = operation.with_statement_text(frontend_sql, controls)?;
                 if session.is_transaction_active() || session.is_transaction_failed() {
@@ -75,7 +78,13 @@ impl Cassie {
                     )
                 };
                 let [table, index] = parsed;
-                let results = [execute(table)?, execute(index)?];
+                let results = match execute(table).and_then(|table| Ok([table, execute(index)?])) {
+                    Ok(results) => results,
+                    Err(error) => {
+                        session.fail_operation_transaction();
+                        return Err(error);
+                    }
+                };
                 self.commit_transaction_holding_catalog(&session, publication, controls)?;
                 Ok(results)
             },

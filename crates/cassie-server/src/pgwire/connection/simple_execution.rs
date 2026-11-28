@@ -118,6 +118,7 @@ async fn run_indexed_table_batch(
             }
         }
         Err(error) => {
+            runtime.record_pgwire_protocol_error();
             transactions::fail_owned_query(runtime, state, &operation).await;
             write_error_response(write_half, &cassie_pg_error(&error))
                 .await

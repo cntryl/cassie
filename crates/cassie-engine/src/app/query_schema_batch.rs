@@ -85,8 +85,16 @@ impl Cassie {
                         return Err(error);
                     }
                 };
-                self.commit_transaction_holding_catalog(&session, publication, controls)?;
-                Ok(results)
+                let [table_result, index_result] = results;
+                if table_result.command() != "CREATE TABLE"
+                    || index_result.command() != "CREATE INDEX"
+                {
+                    session.fail_operation_transaction();
+                    return Err(CassieError::Execution(
+                        "unexpected completion from indexed table setup".into(),
+                    ));
+                }
+                self.commit_transaction_holding_catalog(&session, publication, controls)
             },
         )
     }

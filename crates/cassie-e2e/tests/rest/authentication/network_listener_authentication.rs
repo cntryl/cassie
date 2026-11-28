@@ -273,13 +273,13 @@ fn should_allow_an_actual_http_rest_listener_with_external_https() {
             .send()
             .await;
         shutdown.notify_one();
-        let served = tokio::time::timeout(Duration::from_secs(2), server).await;
+        let shutdown_result = tokio::time::timeout(Duration::from_secs(2), server).await;
 
         // Assert
         let response = result.expect("REST target HTTP response");
         assert_eq!(response.status(), 200);
         assert!(response.headers().contains_key("strict-transport-security"));
-        served
+        shutdown_result
             .expect("shutdown deadline")
             .expect("REST task")
             .expect("REST server accepted listener");

@@ -1,4 +1,4 @@
-//! An unqualified upsert must infer its parameters from the effective search_path.
+//! An unqualified upsert must infer its parameters from the effective `search_path`.
 
 use super::support_parameter_occurrence_wire::{run_script, Step};
 use super::support_pgwire as wire;
@@ -55,7 +55,7 @@ fn should_infer_nullable_upsert_parameter_from_the_search_path_target() {
             );
         }
     }
-    for cycle in responses[setup_count..].chunks_exact(3) {
+    for cycle in responses[setup_count..].as_chunks::<3>().0 {
         let description = cycle[1]
             .iter()
             .find(|(tag, _)| *tag == b't')

@@ -71,5 +71,8 @@ fn should_discard_the_table_given_a_failing_index_in_one_simple_query() {
     );
     assert_eq!(batches[0].last(), Some(&(b'Z', vec![b'I'])));
     assert_eq!(wire::error_code(&batches[1]), None);
-    assert!(wire::data_rows(&batches[1]).is_empty());
+    assert_eq!(
+        wire::data_rows(&batches[1]),
+        Vec::<Vec<Option<String>>>::new()
+    );
 }

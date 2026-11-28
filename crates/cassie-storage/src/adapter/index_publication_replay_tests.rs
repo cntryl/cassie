@@ -238,3 +238,98 @@ fn should_leave_a_superseding_publication_for_its_own_replay() {
         super::IndexKind::Scalar
     );
 }
+
+#[test]
+fn should_record_the_table_identity_for_rest_vector_recovery() {
+    // Arrange
+    let table = "rest_identity";
+    let (midge, _, _) = prepare_vector_backfill(table);
+    let relation_id = midge
+        .collection_metadata(table)
+        .expect("read collection metadata")
+        .expect("vector table")
+        .storage_id;
+
+    // Act
+    let records = midge
+        .scan_database_families(&Midge::index_publication_prefix())
+        .expect("scan journals");
+    assert_eq!(records.len(), 1);
+    let intent: PendingIndexPublication =
+        serde_json::from_slice(&records[0].1).expect("decode journal");
+
+    // Assert
+    assert_ne!(relation_id, 0);
+    assert_eq!(intent.index.relation_id(), Some(relation_id));
+}
+
+#[test]
+fn should_preserve_legacy_vector_staging_when_the_relation_identity_is_ambiguous() {
+    // Arrange
+    let table = "legacy_rest_identity";
+    let (midge, _, _) = prepare_vector_backfill(table);
+    let journal_prefix = Midge::index_publication_prefix();
+    let staging_prefix = crate::adapter::key_encoding::vector_backfill_row_prefix(None);
+    let records = midge
+        .scan_database_families(&journal_prefix)
+        .expect("read prepared journal");
+    let [(key, raw)] = records.as_slice() else {
+        panic!("one REST journal expected")
+    };
+    let mut legacy: PendingIndexPublication =
+        serde_json::from_slice(raw).expect("decode REST intent");
+    legacy.index.clear_storage_ids();
+    let legacy_bytes = serde_json::to_vec(&legacy).expect("encode pre-identity REST journal");
+    let mut tx = midge
+        .begin_data_rw_tx_for(table)
+        .expect("fixture transaction");
+    tx.put(key.clone(), legacy_bytes.clone(), None)
+        .expect("replace with legacy record");
+    tx.commit(midge.write_options_sync())
+        .expect("persist legacy record");
+    let staged = midge
+        .scan_database_families(&staging_prefix)
+        .expect("read private rows");
+    assert_eq!(staged.len(), 1);
+    let before = midge
+        .get_document(table, "row")
+        .expect("read original")
+        .expect("original row")
+        .payload;
+
+    // Act
+    let result = midge.replay_pending_index_publications();
+
+    // Assert
+    let diagnostic = result
+        .expect_err("recovery requires a proven owner")
+        .to_string();
+    assert!(
+        diagnostic.contains("identity") && diagnostic.contains("recovery"),
+        "{diagnostic}"
+    );
+    assert_eq!(
+        midge
+            .scan_database_families(&journal_prefix)
+            .expect("retained journal"),
+        vec![(key.clone(), legacy_bytes)]
+    );
+    assert_eq!(
+        midge
+            .scan_database_families(&staging_prefix)
+            .expect("retained staged rows"),
+        staged
+    );
+    assert!(midge
+        .get_vector_index(table, "embedding")
+        .expect("inspect metadata")
+        .is_none());
+    assert_eq!(
+        midge
+            .get_document(table, "row")
+            .expect("read row")
+            .expect("original row")
+            .payload,
+        before
+    );
+}

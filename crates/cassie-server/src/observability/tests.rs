@@ -13,7 +13,7 @@ fn should_keep_otlp_disabled_without_an_explicit_opt_in() {
 }
 
 #[test]
-fn should_validate_the_enabled_collector_and_sampling_configuration() {
+fn should_resolve_the_enabled_grpc_trace_configuration() {
     // Arrange
     let endpoint = "http://collector.example:4317";
     let reader = |key: &str| match key {
@@ -102,7 +102,7 @@ impl TraceService for Recorder {
 }
 
 #[test]
-fn should_export_only_database_transport_spans_and_allowlisted_fields() {
+fn should_export_only_allowlisted_transport_trace_data() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -151,6 +151,11 @@ async fn export_transport_traces() -> Vec<Span> {
     })
     .unwrap();
     tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::sink)
+                .with_filter(log_filter()),
+        )
         .with(trace_layer(provider.tracer("cassie-test")))
         .init();
 

@@ -336,8 +336,8 @@ commit. Socket loss cannot undo an already completed commit.
 ### Schema setup publication
 
 Standalone wire `CREATE SCHEMA`, non-CTAS `CREATE TABLE`,
-`ALTER TABLE ADD COLUMN IF NOT EXISTS`, scalar `CREATE INDEX`, `DROP TABLE`
-and `DROP SCHEMA` serialize catalog staging
+`ALTER TABLE` containing only `ADD COLUMN IF NOT EXISTS` actions, scalar
+`CREATE INDEX`, `DROP TABLE` and `DROP SCHEMA` serialize catalog staging
 and commit on the existing publication guard. This includes allocation of
 transactional object identities. The synchronous execution worker releases
 the guard before writing completion to the connection. A competing implicit

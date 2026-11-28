@@ -15,16 +15,25 @@ pub(super) fn serialized_wire_ddl(statement: &QueryStatement) -> bool {
         | QueryStatement::DropTable(_)
         | QueryStatement::DropSchema(_) => true,
         QueryStatement::CreateTable(table) => table.as_query.is_none(),
-        QueryStatement::AlterTable(table) => matches!(
-            &table.operation,
-            AlterTableOperation::AddColumn {
-                if_not_exists: true,
-                ..
+        QueryStatement::AlterTable(table) => match &table.operation {
+            AlterTableOperation::Multiple { operations } => {
+                !operations.is_empty() && operations.iter().all(is_idempotent_column_add)
             }
-        ),
+            operation => is_idempotent_column_add(operation),
+        },
         QueryStatement::CreateIndex(index) => index.kind == IndexKind::Scalar,
         _ => false,
     }
+}
+
+fn is_idempotent_column_add(operation: &AlterTableOperation) -> bool {
+    matches!(
+        operation,
+        AlterTableOperation::AddColumn {
+            if_not_exists: true,
+            ..
+        }
+    )
 }
 
 impl Cassie {

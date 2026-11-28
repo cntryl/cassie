@@ -44,7 +44,7 @@ impl IssuerFixture {
         issuer: &str,
         responses: Vec<Reply>,
     ) -> Self {
-        let jwks = reqwest::Url::parse(&trust.accounts[issuer].jwks_url).unwrap();
+        let jwks = &trust.issuers[issuer].jwks_url.0;
         let host = jwks.host_str().unwrap();
         let jwks_path = jwks.path().to_owned();
         let identity = rcgen::generate_simple_self_signed(vec![host.to_owned()]).unwrap();

@@ -62,7 +62,7 @@ fn sign(key: &EcdsaKeyPair, kid: &str, claims: &Value) -> String {
 
 fn verify(trust: &TrustSet, keys: &IssuerKeys, token: &str) -> Option<(String, String)> {
     let token = Token::parse(token).ok()?;
-    let account = trust.account_for(&token).ok()?;
+    let account = trust.issuer_for(&token).ok()?;
     let identity = token.verify(account, keys, NOW).ok()?;
     Some((identity.issuer, identity.role_arn))
 }
@@ -181,6 +181,23 @@ fn should_verify_an_aws_rsa_key_without_an_optional_algorithm_annotation() {
 
     // Assert
     assert_eq!(identity, Some((ISSUER.into(), ROLE.into())));
+}
+
+#[test]
+fn should_reject_cleartext_or_credential_bearing_jwks_urls() {
+    // Arrange
+    let endpoints = [
+        "http://example.com/keys",
+        "https://user:secret@example.com/keys",
+        "https://example.com/keys?credential=secret",
+        "https://example.com/keys#fragment",
+    ];
+
+    // Act
+    let rejected = endpoints.map(|url| super::HttpsJwksUrl::parse(url).is_err());
+
+    // Assert
+    assert_eq!(rejected, [true; 4]);
 }
 
 #[test]

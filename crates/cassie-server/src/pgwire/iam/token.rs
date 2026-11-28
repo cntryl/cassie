@@ -3,7 +3,7 @@ use serde::Deserialize;
 
 use super::jwks::{valid_key_id, IssuerKeys};
 use super::{
-    valid_google_subject, valid_guid, AccountTrust, Algorithm, AzureVersion, Provider, Rejected,
+    valid_google_subject, valid_guid, Algorithm, AzureVersion, IssuerTrust, Provider, Rejected,
 };
 
 pub(crate) const MAX_TOKEN_BYTES: usize = 16 * 1024;
@@ -130,7 +130,7 @@ impl<'a> Token<'a> {
 
     pub(super) fn verify(
         self,
-        account: &AccountTrust,
+        issuer: &IssuerTrust,
         keys: &IssuerKeys,
         now: u64,
     ) -> Result<VerifiedIdentity, Rejected> {
@@ -141,17 +141,17 @@ impl<'a> Token<'a> {
             &self.signature,
         )?;
         let claims = self.claims;
-        if !claims.aud.matches(&account.audience)
+        if !claims.aud.matches(&issuer.audience)
             || claims.exp <= now
             || claims.iat > now.saturating_add(CLOCK_SKEW_SECONDS)
             || claims.nbf.is_some_and(|when| when > now)
-            || !(1..=account.max_token_lifetime_seconds)
+            || !(1..=issuer.max_token_lifetime_seconds)
                 .contains(&claims.exp.saturating_sub(claims.iat))
         {
             return Err(Rejected);
         }
-        let is_aws = matches!(account.provider, Provider::Aws { .. });
-        let identity = match &account.provider {
+        let is_aws = matches!(issuer.provider, Provider::Aws { .. });
+        let identity = match &issuer.provider {
             Provider::Aws { account_id } => claims.aws_subject(account_id)?,
             Provider::Azure { tenant_id, version } => claims.azure_subject(tenant_id, *version)?,
             Provider::Google => claims.google_subject()?,

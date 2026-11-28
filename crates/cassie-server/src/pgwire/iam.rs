@@ -101,17 +101,35 @@ struct KeyCache {
     refreshed_at: Option<Instant>,
 }
 
-struct AccountTrust {
+struct HttpsJwksUrl(reqwest::Url);
+
+impl HttpsJwksUrl {
+    fn parse(raw: &str) -> Result<Self, Rejected> {
+        let url = reqwest::Url::parse(raw).map_err(|_| Rejected)?;
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(Rejected);
+        }
+        Ok(Self(url))
+    }
+}
+
+struct IssuerTrust {
     provider: Provider,
     audience: String,
     max_token_lifetime_seconds: u64,
-    jwks_url: String,
+    jwks_url: HttpsJwksUrl,
     algorithms: HashSet<Algorithm>,
     cache: Mutex<KeyCache>,
 }
 
 struct TrustSet {
-    accounts: HashMap<String, AccountTrust>,
+    issuers: HashMap<String, IssuerTrust>,
 }
 
 impl TrustSet {
@@ -173,27 +191,29 @@ impl TrustSet {
         {
             return Err(Rejected);
         }
-        let mut accounts = HashMap::new();
+        let mut issuers = HashMap::new();
         let mut account_ids = HashSet::new();
-        for account in doc.accounts {
-            if !valid_account_id(&account.account_id) || account.algorithms.is_empty() {
+        for entry in doc.accounts {
+            if !valid_account_id(&entry.account_id) || entry.algorithms.is_empty() {
                 return Err(Rejected);
             }
-            let host = validate_issuer_host(&account.issuer)?;
-            if !account_ids.insert(account.account_id.clone()) {
+            let host = validate_issuer_host(&entry.issuer)?;
+            if !account_ids.insert(entry.account_id.clone()) {
                 return Err(Rejected);
             }
             insert_issuer(
-                &mut accounts,
-                account.issuer,
-                AccountTrust {
+                &mut issuers,
+                entry.issuer,
+                IssuerTrust {
                     provider: Provider::Aws {
-                        account_id: account.account_id,
+                        account_id: entry.account_id,
                     },
                     audience: doc.audience.clone().ok_or(Rejected)?,
                     max_token_lifetime_seconds: doc.max_token_lifetime_seconds,
-                    jwks_url: format!("https://{host}/.well-known/jwks.json"),
-                    algorithms: account.algorithms.into_iter().collect(),
+                    jwks_url: HttpsJwksUrl::parse(&format!(
+                        "https://{host}/.well-known/jwks.json"
+                    ))?,
+                    algorithms: entry.algorithms.into_iter().collect(),
                     cache: Mutex::default(),
                 },
             )?;
@@ -214,16 +234,16 @@ impl TrustSet {
                 ),
             };
             insert_issuer(
-                &mut accounts,
+                &mut issuers,
                 issuer,
-                AccountTrust {
+                IssuerTrust {
                     provider: Provider::Azure {
                         tenant_id: azure.tenant_id,
                         version: azure.token_version,
                     },
                     audience: azure.audience,
                     max_token_lifetime_seconds: 86_400,
-                    jwks_url,
+                    jwks_url: HttpsJwksUrl::parse(&jwks_url)?,
                     algorithms: HashSet::from([Algorithm::Rs256]),
                     cache: Mutex::default(),
                 },
@@ -231,38 +251,38 @@ impl TrustSet {
         }
         if let Some(google) = doc.google {
             insert_issuer(
-                &mut accounts,
+                &mut issuers,
                 "https://accounts.google.com".to_owned(),
-                AccountTrust {
+                IssuerTrust {
                     provider: Provider::Google,
                     audience: google.audience,
                     max_token_lifetime_seconds: MAX_TOKEN_LIFETIME_SECONDS,
-                    jwks_url: "https://www.googleapis.com/oauth2/v3/certs".to_owned(),
+                    jwks_url: HttpsJwksUrl::parse("https://www.googleapis.com/oauth2/v3/certs")?,
                     algorithms: HashSet::from([Algorithm::Rs256]),
                     cache: Mutex::default(),
                 },
             )?;
         }
-        Ok(Self { accounts })
+        Ok(Self { issuers })
     }
 
-    fn account_for(&self, token: &Token<'_>) -> Result<&AccountTrust, Rejected> {
-        self.accounts
+    fn issuer_for(&self, token: &Token<'_>) -> Result<&IssuerTrust, Rejected> {
+        self.issuers
             .get(token.issuer())
-            .filter(|account| account.algorithms.contains(&token.algorithm()))
+            .filter(|trust| trust.algorithms.contains(&token.algorithm()))
             .ok_or(Rejected)
     }
 }
 
 fn insert_issuer(
-    accounts: &mut HashMap<String, AccountTrust>,
+    issuers: &mut HashMap<String, IssuerTrust>,
     issuer: String,
-    account: AccountTrust,
+    trust: IssuerTrust,
 ) -> Result<(), Rejected> {
-    if account.audience.is_empty()
-        || account.audience.len() > 1_000
-        || account.audience.chars().any(char::is_control)
-        || accounts.insert(issuer, account).is_some()
+    if trust.audience.is_empty()
+        || trust.audience.len() > 1_000
+        || trust.audience.chars().any(char::is_control)
+        || issuers.insert(issuer, trust).is_some()
     {
         return Err(Rejected);
     }
@@ -399,9 +419,9 @@ impl Verifier {
         let trust = TrustSet::from_json(&contents)?;
         if !allow_federated
             && trust
-                .accounts
+                .issuers
                 .values()
-                .any(|account| !matches!(account.provider, Provider::Aws { .. }))
+                .any(|issuer| !matches!(issuer.provider, Provider::Aws { .. }))
         {
             return Err(Rejected);
         }
@@ -420,8 +440,8 @@ impl Verifier {
 
     pub(super) async fn verify(&self, credential: &str) -> Result<VerifiedIdentity, Rejected> {
         let token = Token::parse(credential)?;
-        let account = self.trust.account_for(&token)?;
-        let keys = self.keys_for(account, &token).await?;
+        let issuer = self.trust.issuer_for(&token)?;
+        let keys = self.keys_for(issuer, &token).await?;
         #[cfg(not(test))]
         let current_seconds = system_seconds;
         #[cfg(test)]
@@ -430,15 +450,15 @@ impl Verifier {
                 .as_ref()
                 .map_or_else(system_seconds, |clock| Ok(clock.seconds()))
         };
-        token.verify(account, &keys, current_seconds()?)
+        token.verify(issuer, &keys, current_seconds()?)
     }
 
     async fn keys_for(
         &self,
-        account: &AccountTrust,
+        issuer: &IssuerTrust,
         token: &Token<'_>,
     ) -> Result<Arc<IssuerKeys>, Rejected> {
-        let mut cache = account.cache.lock().await;
+        let mut cache = issuer.cache.lock().await;
         #[cfg(not(test))]
         let current_instant = Instant::now;
         #[cfg(test)]
@@ -462,15 +482,18 @@ impl Verifier {
             return Err(Rejected);
         }
         cache.refreshed_at = Some(now);
-        let keys = self.fetch_issuer_keys(&account.jwks_url).await?;
+        let keys = self.fetch_issuer_keys(&issuer.jwks_url).await?;
         cache.keys = Some((current_instant(), Arc::clone(&keys)));
         Ok(keys)
     }
 
-    async fn fetch_issuer_keys(&self, jwks_url: &str) -> Result<Arc<IssuerKeys>, Rejected> {
+    async fn fetch_issuer_keys(
+        &self,
+        jwks_url: &HttpsJwksUrl,
+    ) -> Result<Arc<IssuerKeys>, Rejected> {
         let mut response = self
             .client
-            .get(jwks_url)
+            .get(jwks_url.0.clone())
             .send()
             .await
             .map_err(|_| Rejected)?;

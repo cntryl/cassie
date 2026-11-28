@@ -191,7 +191,7 @@ pub(super) fn initial_update_rows(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<AdmittedUpdateRows, QueryError> {
+) -> Result<(std::collections::BTreeSet<String>, SourceRows), QueryError> {
     let controls = crate::executor::execution::entrypoints::statement_read_controls(
         cassie,
         Some(session),
@@ -225,10 +225,7 @@ pub(super) fn initial_update_rows(
         .zip(&targets)
         .filter_map(|(source_index, row)| source_index.map(|_| row_id_from_batch_row(row)))
         .collect::<Result<_, _>>()?;
-    Ok(AdmittedUpdateRows {
-        ids,
-        joined_source: Some(source),
-    })
+    Ok((ids, source))
 }
 
 pub(super) fn execute_joined_update(
@@ -262,6 +259,16 @@ pub(super) fn execute_joined_update(
     if let Some(admitted) = admitted {
         admitted.restrict(&mut targets, &statement_controls)?;
     }
+    let expression_controls = super::dml_update::expression_read_controls(
+        cassie,
+        session,
+        &statement_controls,
+        admitted,
+    )?;
+    let scope = ExecutionScope {
+        controls: &expression_controls,
+        ..scope
+    };
     let fresh_source;
     let source = if let Some(source) = admitted.and_then(|initial| initial.joined_source.as_ref()) {
         source
@@ -336,7 +343,7 @@ pub(super) fn execute_joined_update(
             user_functions,
             command_prefix: "UPDATE",
             controls: &statement_controls,
-            statement_read_controls: &statement_controls,
+            statement_read_controls: &expression_controls,
             returning_schema: Some(&returning_schema),
         },
         updated,

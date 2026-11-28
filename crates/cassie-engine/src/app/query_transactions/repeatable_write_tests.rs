@@ -734,19 +734,15 @@ fn should_reject_a_late_document_writer_using_a_new_rows_physical_id() {
     }
 }
 
-fn run_waiting_update(update: &'static str) -> (QueryResult, QueryResult) {
+fn run_blocked_update(
+    setup: &[&str],
+    update: &'static str,
+) -> (Cassie, CassieSession, QueryResult) {
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
     let owner = cassie.create_session("owner", None);
     let waiter = cassie.create_session("waiter", None);
-    for sql in [
-        "CREATE TABLE rc_targets (id INT PRIMARY KEY, eligible BOOLEAN, n INT)",
-        "INSERT INTO rc_targets VALUES (1, true, 0), (2, false, 0), (3, true, 0)",
-        "BEGIN",
-        "UPDATE rc_targets SET n = 1 WHERE id = 1",
-        "UPDATE rc_targets SET eligible = true WHERE id = 2",
-        "UPDATE rc_targets SET eligible = false WHERE id = 3",
-    ] {
+    for sql in setup {
         cassie
             .execute_sql(&owner, sql, vec![])
             .expect("owner setup");
@@ -771,6 +767,21 @@ fn run_waiting_update(update: &'static str) -> (QueryResult, QueryResult) {
         .execute_sql(&owner, "COMMIT", vec![])
         .expect("release owner");
     let updated = worker.join().expect("waiter completes");
+    (cassie, owner, updated)
+}
+
+fn run_waiting_update(update: &'static str) -> (QueryResult, QueryResult) {
+    let (cassie, owner, updated) = run_blocked_update(
+        &[
+            "CREATE TABLE rc_targets (id INT PRIMARY KEY, eligible BOOLEAN, n INT)",
+            "INSERT INTO rc_targets VALUES (1, true, 0), (2, false, 0), (3, true, 0)",
+            "BEGIN",
+            "UPDATE rc_targets SET n = 1 WHERE id = 1",
+            "UPDATE rc_targets SET eligible = true WHERE id = 2",
+            "UPDATE rc_targets SET eligible = false WHERE id = 3",
+        ],
+        update,
+    );
     let stored = cassie
         .execute_sql(&owner, "SELECT n FROM rc_targets ORDER BY id", vec![])
         .expect("committed counters");
@@ -817,43 +828,19 @@ fn should_recheck_only_initial_joined_targets_after_a_read_committed_row_wait() 
 }
 
 fn run_waiting_subquery_update(update: &'static str) -> QueryResult {
-    let cassie =
-        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
-    let owner = cassie.create_session("owner", None);
-    let waiter = cassie.create_session("waiter", None);
-    for sql in [
-        "CREATE TABLE rc_snapshot_target (id INT PRIMARY KEY, n INT)",
-        "CREATE TABLE rc_snapshot_source (id INT PRIMARY KEY, n INT)",
-        "INSERT INTO rc_snapshot_target VALUES (1, 0)",
-        "INSERT INTO rc_snapshot_source VALUES (1, 10)",
-        "BEGIN",
-        "UPDATE rc_snapshot_source SET n = 99 WHERE id = 1",
-        "UPDATE rc_snapshot_target SET n = 1 WHERE id = 1",
-    ] {
-        cassie
-            .execute_sql(&owner, sql, vec![])
-            .expect("owner setup");
-    }
-    cassie
-        .execute_sql(&waiter, "BEGIN", vec![])
-        .expect("begin waiter");
-    let (wait_reached, boundary) = std::sync::mpsc::channel();
-    let _observer = crate::app::install_row_wait_observer(wait_reached);
-    let worker_cassie = cassie.clone();
-    let worker = std::thread::spawn(move || {
-        let updated = worker_cassie
-            .execute_sql(&waiter, update, vec![])
-            .expect("waiting update");
-        worker_cassie
-            .execute_sql(&waiter, "COMMIT", vec![])
-            .expect("commit waiter");
-        updated
-    });
-    let worker = wait_for_row_or_cleanup(&boundary, &cassie, &owner, worker, None);
-    cassie
-        .execute_sql(&owner, "COMMIT", vec![])
-        .expect("release owner");
-    worker.join().expect("waiter completes")
+    run_blocked_update(
+        &[
+            "CREATE TABLE rc_snapshot_target (id INT PRIMARY KEY, n INT)",
+            "CREATE TABLE rc_snapshot_source (id INT PRIMARY KEY, n INT)",
+            "INSERT INTO rc_snapshot_target VALUES (1, 0)",
+            "INSERT INTO rc_snapshot_source VALUES (1, 10)",
+            "BEGIN",
+            "UPDATE rc_snapshot_source SET n = 99 WHERE id = 1",
+            "UPDATE rc_snapshot_target SET n = 1 WHERE id = 1",
+        ],
+        update,
+    )
+    .2
 }
 
 #[test]

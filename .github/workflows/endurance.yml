@@ -8,6 +8,8 @@ on:
         type: choice
         options: [smoke, standard, full]
         default: standard
+  schedule:
+    - cron: "17 3 * * 3"
 
 permissions:
   contents: read
@@ -21,5 +23,5 @@ jobs:
     uses: ./.github/workflows/run-registered-benchmarks.yml
     with:
       tiers: '5'
-      profile: ${{ inputs.profile || 'full' }}
+      profile: ${{ inputs.profile || 'standard' }}
       max_parallel: 4

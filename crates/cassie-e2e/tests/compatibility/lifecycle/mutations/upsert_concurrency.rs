@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::TryStreamExt;
 use std::time::Duration;
 
 async fn create_upsert_fixture(client: &tokio_postgres::Client) {
@@ -79,8 +80,7 @@ async fn assert_upsert_waited_for_owner(
 }
 
 #[test]
-fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_primary_key()
-{
+fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_primary_key() {
     // Arrange
     current_thread_runtime().block_on(async {
         for simple_protocol in [true, false] {
@@ -109,22 +109,24 @@ fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_p
                     let messages = waiter_query.simple_query(sql).await?;
                     let rows = messages
                         .iter()
-                        .filter_map(|message| match message {
-                            tokio_postgres::SimpleQueryMessage::Row(row) => {
-                                row.get(0).and_then(|value| value.parse().ok())
-                            }
-                            _ => None,
-                        })
-                        .collect::<Vec<i32>>();
+                        .filter(|message| matches!(message, tokio_postgres::SimpleQueryMessage::Row(_)))
+                        .count();
                     let affected = messages.iter().find_map(|message| match message {
                         tokio_postgres::SimpleQueryMessage::CommandComplete(count) => Some(*count),
                         _ => None,
                     });
                     Ok::<_, tokio_postgres::Error>((rows, affected))
                 } else {
-                    let rows = waiter_query.query(sql, &[]).await?;
-                    let returned = rows.iter().map(|row| row.get(0)).collect::<Vec<i32>>();
-                    Ok((returned, None))
+                    let stream = waiter_query.query_raw(
+                        sql,
+                        std::iter::empty::<&(dyn tokio_postgres::types::ToSql + Sync)>(),
+                    ).await?;
+                    tokio::pin!(stream);
+                    let mut rows = 0;
+                    while stream.as_mut().try_next().await?.is_some() {
+                        rows += 1;
+                    }
+                    Ok((rows, stream.rows_affected()))
                 }
             });
             let reached_wait = tokio::time::timeout(Duration::from_secs(5), async {
@@ -147,7 +149,7 @@ fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_p
                 .batch_execute("COMMIT")
                 .await
                 .expect("commit primary-key owner");
-            let (returned_rows, simple_command_count) = tokio::time::timeout(
+            let (returned_rows, affected_rows) = tokio::time::timeout(
                 Duration::from_secs(5),
                 pending,
             )
@@ -162,20 +164,8 @@ fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_p
 
             // Assert
             assert!(reached_wait, "ON CONFLICT DO NOTHING must wait for its conflicting key");
-            assert!(returned_rows.is_empty(), "DO NOTHING must not report the proposal as inserted");
-            if let Some(count) = simple_command_count {
-                assert_eq!(count, 0, "Simple Query must report zero inserted rows");
-            }
-            if !simple_protocol {
-                let count = owner
-                    .execute(
-                        "INSERT INTO targetless_do_nothing VALUES (1, 'repeat') ON CONFLICT DO NOTHING",
-                        &[],
-                    )
-                    .await
-                    .expect("extended DO NOTHING command succeeds");
-                assert_eq!(count, 0, "extended execution must report zero inserted rows");
-            }
+            assert_eq!(returned_rows, 0, "conflicting insert returned a row");
+            assert_eq!(affected_rows, Some(0), "waiter's insert completion count");
             assert_eq!(stored.len(), 1);
             assert_eq!(stored[0].get::<_, String>(1), "owner");
             drop((owner, waiter));

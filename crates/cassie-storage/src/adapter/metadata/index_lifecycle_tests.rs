@@ -813,3 +813,74 @@ fn should_block_direct_collection_drop_until_its_index_publication_recovers() {
         .expect("read replacement indexes")
         .is_none());
 }
+
+#[test]
+fn should_retire_a_legacy_prepared_index_for_a_replaced_relation() {
+    // Arrange
+    let (midge, _, table, name) = index_metadata_fixture();
+    let schema = midge.collection_schema(&table).expect("old schema");
+    let index = midge
+        .get_index(&table, &name)
+        .expect("read old index")
+        .expect("old index");
+    let old_id = index.relation_id().expect("old relation identity");
+    crate::adapter::set_index_publication_failure_point(true);
+    let interrupted = midge.put_index(&index);
+    crate::adapter::set_index_publication_failure_point(false);
+    assert!(
+        interrupted.is_err(),
+        "leave the original publication prepared"
+    );
+    let key = Midge::index_publication_key(&table, &name);
+    // Restore the exact journal bytes a pre-fix physical drop left behind.
+    let mut tx = midge
+        .begin_data_rw_tx_for(&table)
+        .expect("fixture transaction");
+    let old_journal = tx
+        .get(&key)
+        .expect("read journal bytes")
+        .expect("original journal");
+    tx.delete(key.clone())
+        .expect("temporarily hold old journal");
+    tx.commit(midge.write_options_sync())
+        .expect("save fixture state");
+    midge.drop_collection(&table).expect("drop original");
+    midge
+        .create_collection(&table, schema)
+        .expect("recreate table");
+    let new_id = midge
+        .collection_metadata(&table)
+        .expect("read table")
+        .expect("replacement")
+        .storage_id;
+    assert_ne!(old_id, new_id);
+    let mut tx = midge
+        .begin_data_rw_tx_for(&table)
+        .expect("install pre-upgrade journal");
+    tx.put(key, old_journal, None)
+        .expect("restore original prepared bytes");
+    tx.commit(midge.write_options_sync())
+        .expect("persist pre-upgrade state");
+
+    // Act
+    midge
+        .replay_pending_index_publications()
+        .expect("discard obsolete relation's journal");
+
+    // Assert
+    assert!(midge
+        .get_index(&table, &name)
+        .expect("inspect replacement")
+        .is_none());
+    assert!(!midge
+        .has_prepared_index_publication(&table, &name)
+        .expect("old journal retired"));
+    assert_eq!(
+        midge
+            .collection_metadata(&table)
+            .expect("read replacement")
+            .expect("replacement")
+            .storage_id,
+        new_id
+    );
+}

@@ -188,3 +188,53 @@ fn should_skip_a_vector_publication_completed_by_another_replay() {
         .has_prepared_index_publication(table, &captured[0].index.name)
         .expect("journal removed"));
 }
+
+#[test]
+fn should_leave_a_superseding_publication_for_its_own_replay() {
+    // Arrange
+    let table = "superseded_replay";
+    let (midge, _, _) = prepare_vector_backfill(table);
+    let stale = Replay::start(Arc::clone(&midge));
+    let captured = stale
+        .snapshot
+        .recv_timeout(GUARD)
+        .expect("first journal captured");
+    assert_eq!(captured.len(), 1);
+    midge
+        .replay_pending_index_publications()
+        .expect("complete first publication");
+    let mut successor = captured[0].index.clone();
+    successor.kind = super::IndexKind::Scalar;
+    successor.field = "body".into();
+    successor.fields = vec!["body".into()];
+    crate::adapter::set_index_publication_failure_point(true);
+    let interrupted = midge.put_index(&successor);
+    crate::adapter::set_index_publication_failure_point(false);
+    assert!(
+        interrupted.is_err(),
+        "prepare a replacement at the original journal key"
+    );
+
+    // Act
+    stale.release().expect("skip the superseded entry");
+
+    // Assert
+    assert!(midge
+        .has_prepared_index_publication(table, &successor.name)
+        .expect("successor is still pending"));
+    assert!(midge
+        .get_index(table, &successor.name)
+        .expect("published scalar index")
+        .is_none());
+    midge
+        .replay_pending_index_publications()
+        .expect("replay successor");
+    assert_eq!(
+        midge
+            .get_index(table, &successor.name)
+            .expect("read scalar index")
+            .expect("published successor")
+            .kind,
+        super::IndexKind::Scalar
+    );
+}

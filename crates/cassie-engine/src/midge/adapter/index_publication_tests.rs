@@ -170,3 +170,77 @@ fn should_keep_the_original_table_until_its_prepared_index_has_recovered() {
         .rows()
         .is_empty());
 }
+
+#[test]
+fn should_recheck_pending_publications_before_committing_a_staged_table_drop() {
+    // Arrange
+    let cassie = crate::app::Cassie::new_in_memory_with_config(
+        crate::config::CassieRuntimeConfig::default(),
+    )
+    .expect("in-memory Cassie");
+    cassie.startup().expect("startup");
+    let dropping = cassie.create_session("dropping", None);
+    let reader = cassie.create_session("reader", None);
+    let table = "staged_drop_target";
+    cassie
+        .execute_sql(
+            &dropping,
+            "CREATE TABLE staged_drop_target (tag TEXT)",
+            vec![],
+        )
+        .expect("original table");
+    cassie
+        .execute_sql(
+            &dropping,
+            "INSERT INTO staged_drop_target VALUES ('original')",
+            vec![],
+        )
+        .expect("original row");
+    cassie
+        .execute_sql(&dropping, "BEGIN", vec![])
+        .expect("begin drop");
+    cassie
+        .execute_sql(&dropping, "DROP TABLE staged_drop_target", vec![])
+        .expect("private table drop");
+    let index = IndexMeta {
+        definition_semantics_version: 1,
+        collection: table.into(),
+        name: "staged_drop_tag_idx".into(),
+        field: "tag".into(),
+        fields: vec!["tag".into()],
+        expressions: vec![],
+        include_fields: vec![],
+        predicate: None,
+        kind: IndexKind::Scalar,
+        unique: false,
+        options: BTreeMap::new(),
+    };
+    cassie_storage::adapter::set_index_publication_failure_point(true);
+    let prepared = cassie.midge.put_index(&index);
+    cassie_storage::adapter::set_index_publication_failure_point(false);
+    assert!(prepared.is_err());
+    assert!(cassie
+        .midge
+        .has_prepared_index_publication_for_test(table, &index.name)
+        .expect("new durable journal"));
+
+    // Act
+    let commit = cassie.execute_sql(&dropping, "COMMIT", vec![]);
+
+    // Assert
+    assert!(
+        commit.is_err(),
+        "staged drop must recheck journals before publication"
+    );
+    assert_eq!(
+        cassie
+            .execute_sql(&reader, "SELECT tag FROM staged_drop_target", vec![])
+            .expect("original table remains")
+            .rows(),
+        &[vec![crate::types::Value::String("original".into())]]
+    );
+    assert!(cassie
+        .midge
+        .has_prepared_index_publication_for_test(table, &index.name)
+        .expect("journal preserved"));
+}

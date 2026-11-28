@@ -67,6 +67,15 @@ impl Midge {
         options: &DocumentWriteBatchOptions,
     ) -> Result<DocumentWriteBatchReport, CassieError> {
         let collection = self.canonical_collection_name(&index.collection);
+        if sql_index.is_some_and(|metadata| {
+            self.canonical_collection_name(&metadata.collection) != collection
+                || metadata.field != index.field
+                || metadata.kind != IndexKind::Vector
+        }) {
+            return Err(CassieError::Parse(
+                "SQL index metadata must match the vector collection, field, and kind".to_owned(),
+            ));
+        }
         self.with_collection_write_gates(std::slice::from_ref(&collection), || {
             let mut index = index.clone();
             index.collection.clone_from(&collection);

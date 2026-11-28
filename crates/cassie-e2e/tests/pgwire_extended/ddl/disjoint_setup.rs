@@ -4,7 +4,7 @@ use crate::support_pgwire as wire;
 use crate::support_type_metadata_contract::run_cycles;
 
 #[test]
-fn should_create_a_table_and_its_index_in_one_simple_query() {
+fn should_publish_an_indexed_table_from_one_simple_query() {
     // Arrange
     let ddl = "CREATE TABLE IF NOT EXISTS delivery_outcomes (projection_key TEXT, delivery_id TEXT, \
                campaign_id TEXT, PRIMARY KEY (projection_key, delivery_id)); \

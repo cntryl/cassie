@@ -56,6 +56,15 @@ alternative names. Mount the private CA's public root certificate read-only in
 the application task. Keep the Cassie server private key in the Cassie task.
 [ECS service discovery](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-discovery.html)
 
+For a private DNS name, ACM can issue a certificate through AWS Private CA.
+Export the chain and private key, decrypt the key only when staging it into
+the Cassie task, and keep the files private to that task. If you use a DNS
+name under a public domain you control, an exportable ACM public certificate
+is another option even when the service resolves privately. ACM renews
+eligible certificates. Your deployment must export and install the renewed
+files before restarting Cassie. [Private certificate export](https://docs.aws.amazon.com/acm/latest/userguide/export-private.html) ·
+[Exportable public certificates](https://docs.aws.amazon.com/acm/latest/userguide/acm-exportable-certificates.html)
+
 For libpq clients, set the following connection options and supply the
 short-lived workload token through the driver's password field.
 

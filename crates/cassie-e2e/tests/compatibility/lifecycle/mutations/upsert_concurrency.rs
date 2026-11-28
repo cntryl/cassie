@@ -102,11 +102,10 @@ fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_p
                 .expect("stage primary-key owner row");
 
             // Act
-            let waiter_query = waiter.clone();
             let pending = tokio::spawn(async move {
                 let sql = "INSERT INTO targetless_do_nothing VALUES (1, 'waiter') ON CONFLICT DO NOTHING RETURNING id";
                 if simple_protocol {
-                    let messages = waiter_query.simple_query(sql).await?;
+                    let messages = waiter.simple_query(sql).await?;
                     let rows = messages
                         .iter()
                         .filter(|message| matches!(message, tokio_postgres::SimpleQueryMessage::Row(_)))
@@ -117,7 +116,7 @@ fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_p
                     });
                     Ok::<_, tokio_postgres::Error>((rows, affected))
                 } else {
-                    let stream = waiter_query.query_raw(
+                    let stream = waiter.query_raw(
                         sql,
                         std::iter::empty::<&(dyn tokio_postgres::types::ToSql + Sync)>(),
                     ).await?;
@@ -168,7 +167,7 @@ fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_p
             assert_eq!(affected_rows, Some(0), "waiter's insert completion count");
             assert_eq!(stored.len(), 1);
             assert_eq!(stored[0].get::<_, String>(1), "owner");
-            drop((owner, waiter));
+            drop(owner);
             server.shutdown(owner_connection).await;
             waiter_connection.abort();
             let _ = waiter_connection.await;

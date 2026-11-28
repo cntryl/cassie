@@ -250,9 +250,11 @@ ALTER ROLE k8s_projection BIND WORKLOAD IDENTITY
 ```
 
 Cassie verifies the signed pod and ServiceAccount claims offline and uses the
-exact issuer and ServiceAccount subject for authorization. Kubernetes object
-deletion takes effect at token expiration in Cassie. Unbind the identity in
-Cassie to revoke the role immediately for subsequent statements. A recreated
-ServiceAccount with the same name and namespace has the same binding subject.
+exact issuer and ServiceAccount subject for authorization. Deleting a Kubernetes
+object can leave its token eligible for fresh connections until expiration.
+Established sessions retain the Cassie binding until they end or the binding
+is revoked. Use `UNBIND WORKLOAD IDENTITY` to revoke authority for subsequent
+statements. A recreated ServiceAccount with the same name and namespace has
+the same binding subject.
 
 [Kubernetes bound ServiceAccount tokens](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/#bound-service-account-tokens) · [Projected token volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/#serviceaccounttoken) · [Issuer discovery](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#service-account-issuer-discovery)

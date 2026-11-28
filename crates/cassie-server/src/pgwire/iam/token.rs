@@ -75,7 +75,7 @@ struct Claims {
     #[serde(rename = "https://sts.amazonaws.com/")]
     aws: Option<AwsClaims>,
     #[serde(rename = "kubernetes.io")]
-    kubernetes: Option<KubernetesClaims>,
+    kubernetes: Option<serde_json::Value>,
     tid: Option<String>,
     oid: Option<String>,
     idtyp: Option<String>,
@@ -225,7 +225,8 @@ impl Claims {
     }
 
     fn kubernetes_subject(&self) -> Result<&str, Rejected> {
-        let kubernetes = self.kubernetes.as_ref().ok_or(Rejected)?;
+        let kubernetes = KubernetesClaims::deserialize(self.kubernetes.as_ref().ok_or(Rejected)?)
+            .map_err(|_| Rejected)?;
         let (namespace, name) =
             crate::config::kubernetes_service_account(&self.sub).ok_or(Rejected)?;
         if kubernetes.namespace != namespace

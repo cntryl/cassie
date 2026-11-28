@@ -131319,7 +131319,7 @@
       "name": "should_discard_the_table_given_a_failing_index_in_one_simple_query",
       "current_file": "tests/pgwire_extended/ddl/disjoint_setup.rs",
       "line": 51,
-      "end_line": 75,
+      "end_line": 78,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -378691,8 +378691,8 @@
       "current_file": "tests/pgwire_extended/ddl/disjoint_setup.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 75,
-      "sha256": "f58846a95fcfd702ca6b3d445b5ab278181f363a630f09d0d9d800491801fc9d",
+      "lines": 78,
+      "sha256": "3a7f39e6a6437df5c2037720533b2e81e16320160224839322998522d0ab183c",
       "test_declarations": 2,
       "registered_suites": [
         "pgwire_extended"
@@ -381156,7 +381156,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 69,
-      "sha256": "ba15124aec221ff6f2ed3da078d4cfd7b476e5b3e44868cdec5e70202119e994",
+      "sha256": "b93c70ea185e2078f9ca1d624e4ca05b55fd679f2687a62a025fe225c98965ec",
       "test_declarations": 1,
       "registered_suites": [
         "pgwire_extended"

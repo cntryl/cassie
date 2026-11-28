@@ -252,7 +252,7 @@ components:
       properties:
         format_version:
           type: integer
-          format: int32
+          x-format: int32
         summary:
           $ref: '#/components/schemas/QueryPlanSummary'
         nodes:
@@ -293,10 +293,10 @@ components:
           type: string
         selected_cost:
           type: integer
-          format: int64
+          x-format: int64
         estimated_rows:
           type: integer
-          format: int64
+          x-format: int64
         storage_mode:
           type: string
     QueryPlanNode:
@@ -370,31 +370,31 @@ components:
       properties:
         scan_rows:
           type: integer
-          format: int64
+          x-format: int64
         index_rows:
           type: integer
-          format: int64
+          x-format: int64
         join_rows:
           type: integer
-          format: int64
+          x-format: int64
         search_rows:
           type: integer
-          format: int64
+          x-format: int64
         vector_rows:
           type: integer
-          format: int64
+          x-format: int64
         aggregate_rows:
           type: integer
-          format: int64
+          x-format: int64
         scan_cost:
           type: integer
-          format: int64
+          x-format: int64
         index_cost:
           type: integer
-          format: int64
+          x-format: int64
         selected_cost:
           type: integer
-          format: int64
+          x-format: int64
         cost_source:
           type: string
         rejected_alternatives:
@@ -487,10 +487,10 @@ components:
       properties:
         actual_rows:
           type: integer
-          format: int64
+          x-format: int64
         actual_ms:
           type: integer
-          format: int64
+          x-format: int64
         operator_actuals:
           type: array
           items:
@@ -514,28 +514,28 @@ components:
           type: string
         rows_in:
           type: integer
-          format: int64
+          x-format: int64
         rows_out:
           type: integer
-          format: int64
+          x-format: int64
         elapsed_ms:
           type: integer
-          format: int64
+          x-format: int64
         storage_reads:
           type: integer
-          format: int64
+          x-format: int64
         storage_writes:
           type: integer
-          format: int64
+          x-format: int64
         temp_writes:
           type: integer
-          format: int64
+          x-format: int64
         candidates:
           type: integer
-          format: int64
+          x-format: int64
         results:
           type: integer
-          format: int64
+          x-format: int64
     QueryPlanAnalyzeDiagnostics:
       type: object
       required:
@@ -559,55 +559,55 @@ components:
       properties:
         plan_cache_hits_delta:
           type: integer
-          format: int64
+          x-format: int64
         plan_cache_misses_delta:
           type: integer
-          format: int64
+          x-format: int64
         storage_reads_delta:
           type: integer
-          format: int64
+          x-format: int64
         storage_writes_delta:
           type: integer
-          format: int64
+          x-format: int64
         temp_writes_delta:
           type: integer
-          format: int64
+          x-format: int64
         candidate_count_delta:
           type: integer
-          format: int64
+          x-format: int64
         result_count_delta:
           type: integer
-          format: int64
+          x-format: int64
         parallel_aggregations_delta:
           type: integer
-          format: int64
+          x-format: int64
         parallel_aggregation_fallback_delta:
           type: integer
-          format: int64
+          x-format: int64
         parallel_aggregation_workers_delta:
           type: integer
-          format: int64
+          x-format: int64
         parallel_aggregation_groups_delta:
           type: integer
-          format: int64
+          x-format: int64
         adaptive_plan_decisions_delta:
           type: integer
-          format: int64
+          x-format: int64
         adaptive_plan_selected_delta:
           type: integer
-          format: int64
+          x-format: int64
         operator_switch_attempts_delta:
           type: integer
-          format: int64
+          x-format: int64
         operator_switch_success_delta:
           type: integer
-          format: int64
+          x-format: int64
         operator_switch_skips_delta:
           type: integer
-          format: int64
+          x-format: int64
         operator_switch_fallbacks_delta:
           type: integer
-          format: int64
+          x-format: int64
     QueryExecuteRequest:
       type: object
       description: SQL statement payload for authenticated execution over HTTP.
@@ -621,7 +621,7 @@ components:
           type: string
         operation_id:
           type: string
-          format: uuid
+          x-format: uuid
     QueryValidateRequest:
       type: object
       description: SQL statement payload for authenticated validation over HTTP.
@@ -635,7 +635,7 @@ components:
           type: string
         operation_id:
           type: string
-          format: uuid
+          x-format: uuid
     QueryValidateResponse:
       type: object
       required:
@@ -663,7 +663,7 @@ components:
           type: string
         operation_id:
           type: string
-          format: uuid
+          x-format: uuid
     QuerySchemaResponse:
       type: object
       description: Catalog browser grouped by object kind for the SQL admin UI. Labels use canonical `database.schema.name` values when scope is available.
@@ -758,7 +758,7 @@ components:
       properties:
         operation_id:
           type: string
-          format: uuid
+          x-format: uuid
         canceled:
           type: boolean
     ColumnMeta:
@@ -927,10 +927,10 @@ components:
           type: string
         generated_ms:
           type: integer
-          format: int64
+          x-format: int64
         ttl_ms:
           type: integer
-          format: int64
+          x-format: int64
         include_row_hashes:
           type: boolean
     ConsistencyCheckRequest:
@@ -979,15 +979,15 @@ components:
           type: string
         row_count:
           type: integer
-          format: int64
+          x-format: int64
         range_count:
           type: integer
-          format: int64
+          x-format: int64
         state:
           type: string
         computed_ms:
           type: integer
-          format: int64
+          x-format: int64
     ProjectionManifestRangeSummary:
       type: object
       required:
@@ -999,7 +999,7 @@ components:
       properties:
         range_id:
           type: integer
-          format: int64
+          x-format: int64
         first_row_id:
           type:
             - string
@@ -1010,14 +1010,14 @@ components:
             - "null"
         row_count:
           type: integer
-          format: int64
+          x-format: int64
         digest:
           type: string
         state:
           type: string
         computed_ms:
           type: integer
-          format: int64
+          x-format: int64
     ProjectionManifestRowHashSummary:
       type: object
       required:
@@ -1034,7 +1034,7 @@ components:
           type: string
         computed_ms:
           type: integer
-          format: int64
+          x-format: int64
     ProjectionManifest:
       type: object
       required:
@@ -1064,12 +1064,12 @@ components:
           type: string
         schema_epoch:
           type: integer
-          format: int64
+          x-format: int64
         projection_definition_hash:
           type:
             - integer
             - "null"
-          format: int64
+          x-format: int64
         source_identity:
           type:
             - string
@@ -1082,13 +1082,13 @@ components:
           type:
             - integer
             - "null"
-          format: int64
+          x-format: int64
         generated_ms:
           type: integer
-          format: int64
+          x-format: int64
         expires_at_ms:
           type: integer
-          format: int64
+          x-format: int64
         hash:
           $ref: '#/components/schemas/ProjectionManifestHashMetadata'
         root:
@@ -1127,7 +1127,7 @@ components:
           type: string
         created_ms:
           type: integer
-          format: int64
+          x-format: int64
         projection_id:
           type: string
         projection_version_id:
@@ -1146,7 +1146,7 @@ components:
           type: string
         manifest_count:
           type: integer
-          format: int64
+          x-format: int64
         instance_ids:
           type: array
           items:
@@ -1161,22 +1161,22 @@ components:
             - "null"
         mismatch_count:
           type: integer
-          format: int64
+          x-format: int64
         divergent_range_count:
           type: integer
-          format: int64
+          x-format: int64
         divergent_row_count:
           type: integer
-          format: int64
+          x-format: int64
         stale_manifest_count:
           type: integer
-          format: int64
+          x-format: int64
         incompatible_manifest_count:
           type: integer
-          format: int64
+          x-format: int64
         unverifiable_count:
           type: integer
-          format: int64
+          x-format: int64
         diagnostic_sample:
           type: array
           items:
@@ -1247,7 +1247,7 @@ paths:
           required: true
           schema:
             type: string
-            format: uuid
+            x-format: uuid
       responses:
         '200':
           description: Cancellation was observed and operation cleanup completed.
@@ -1360,7 +1360,7 @@ paths:
                   type: string
                 password:
                   type: string
-                  format: password
+                  x-format: password
       responses:
         '200':
           description: Session established; response includes a Set-Cookie header.

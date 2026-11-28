@@ -79,6 +79,114 @@ async fn assert_upsert_waited_for_owner(
 }
 
 #[test]
+fn should_resolve_targetless_do_nothing_before_reporting_insert_given_an_owned_primary_key()
+{
+    // Arrange
+    current_thread_runtime().block_on(async {
+        for simple_protocol in [true, false] {
+            let server = CompatibilityServer::start("targetless_do_nothing_wait").await;
+            let (owner, owner_connection) = server.connect().await;
+            let (waiter, waiter_connection) = server.connect().await;
+            owner
+                .batch_execute(
+                    "CREATE TABLE targetless_do_nothing (id INT PRIMARY KEY, inserted_by TEXT)",
+                )
+                .await
+                .expect("create single-primary-key table");
+            owner.batch_execute("BEGIN").await.expect("begin owner transaction");
+            owner
+                .batch_execute(
+                    "INSERT INTO targetless_do_nothing VALUES (1, 'owner')",
+                )
+                .await
+                .expect("stage primary-key owner row");
+
+            // Act
+            let waiter_query = waiter.clone();
+            let pending = tokio::spawn(async move {
+                let sql = "INSERT INTO targetless_do_nothing VALUES (1, 'waiter') ON CONFLICT DO NOTHING RETURNING id";
+                if simple_protocol {
+                    let messages = waiter_query.simple_query(sql).await?;
+                    let rows = messages
+                        .iter()
+                        .filter_map(|message| match message {
+                            tokio_postgres::SimpleQueryMessage::Row(row) => {
+                                row.get(0).and_then(|value| value.parse().ok())
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<i32>>();
+                    let affected = messages.iter().find_map(|message| match message {
+                        tokio_postgres::SimpleQueryMessage::CommandComplete(count) => Some(*count),
+                        _ => None,
+                    });
+                    Ok::<_, tokio_postgres::Error>((rows, affected))
+                } else {
+                    let rows = waiter_query.query(sql, &[]).await?;
+                    let returned = rows.iter().map(|row| row.get(0)).collect::<Vec<i32>>();
+                    Ok((returned, None))
+                }
+            });
+            let reached_wait = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if server.cassie.metrics()["transactions"]["unique_waiters"]
+                        .as_u64()
+                        .is_some_and(|count| count > 0)
+                    {
+                        return true;
+                    }
+                    if pending.is_finished() {
+                        return false;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("waiter reaches resolution or completes");
+            owner
+                .batch_execute("COMMIT")
+                .await
+                .expect("commit primary-key owner");
+            let (returned_rows, simple_command_count) = tokio::time::timeout(
+                Duration::from_secs(5),
+                pending,
+            )
+            .await
+            .expect("targetless conflict resolves after owner commit")
+            .expect("waiter task")
+            .expect("targetless DO NOTHING succeeds");
+            let stored = owner
+                .query("SELECT id, inserted_by FROM targetless_do_nothing", &[])
+                .await
+                .expect("read stored row");
+
+            // Assert
+            assert!(reached_wait, "ON CONFLICT DO NOTHING must wait for its conflicting key");
+            assert!(returned_rows.is_empty(), "DO NOTHING must not report the proposal as inserted");
+            if let Some(count) = simple_command_count {
+                assert_eq!(count, 0, "Simple Query must report zero inserted rows");
+            }
+            if !simple_protocol {
+                let count = owner
+                    .execute(
+                        "INSERT INTO targetless_do_nothing VALUES (1, 'repeat') ON CONFLICT DO NOTHING",
+                        &[],
+                    )
+                    .await
+                    .expect("extended DO NOTHING command succeeds");
+                assert_eq!(count, 0, "extended execution must report zero inserted rows");
+            }
+            assert_eq!(stored.len(), 1);
+            assert_eq!(stored[0].get::<_, String>(1), "owner");
+            drop((owner, waiter));
+            server.shutdown(owner_connection).await;
+            waiter_connection.abort();
+            let _ = waiter_connection.await;
+        }
+    });
+}
+
+#[test]
 fn should_recheck_the_conflicting_row_given_an_upsert_waiter_when_the_owner_commits() {
     // Arrange
     let runtime = current_thread_runtime();

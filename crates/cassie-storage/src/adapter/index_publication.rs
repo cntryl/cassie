@@ -367,4 +367,4 @@ fn is_deterministic_publication_failure(error: &CassieError) -> bool {
 
 #[cfg(test)]
 #[path = "index_publication_replay_tests.rs"]
-mod replay_tests;
+pub(super) mod replay_tests;

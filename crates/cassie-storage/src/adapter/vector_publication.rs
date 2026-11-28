@@ -129,6 +129,8 @@ impl Midge {
         .map_err(CassieError::from)?;
         tx.commit(self.write_options_sync())
             .map_err(CassieError::from)?;
+        #[cfg(test)]
+        super::index_publication::replay_tests::after_vector_journal();
         super::check_index_publication_failure_point()
             .and_then(|()| self.publish_pending_vector_index(&publication))
             .map_err(|error| {

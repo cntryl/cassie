@@ -70,7 +70,7 @@ impl Replay {
     }
 }
 
-fn prepare_vector_backfill(table: &str) -> (Arc<Midge>, VectorIndexRecord, serde_json::Value) {
+fn vector_fixture(table: &str) -> (Arc<Midge>, VectorIndexRecord, serde_json::Value) {
     let midge = Arc::new(Midge::new_in_memory("postgres").expect("in-memory store"));
     midge
         .create_collection(
@@ -115,6 +115,11 @@ fn prepare_vector_backfill(table: &str) -> (Arc<Midge>, VectorIndexRecord, serde
         },
     };
     let payload = serde_json::json!({"body":"sample", "embedding":[1.0,0.0]});
+    (midge, vector, payload)
+}
+
+fn prepare_vector_backfill(table: &str) -> (Arc<Midge>, VectorIndexRecord, serde_json::Value) {
+    let (midge, vector, payload) = vector_fixture(table);
     crate::adapter::set_index_publication_failure_point(true);
     let prepared = midge.publish_vector_index_with_backfill(
         &vector,
@@ -331,5 +336,57 @@ fn should_preserve_legacy_vector_staging_when_the_relation_identity_is_ambiguous
             .expect("original row")
             .payload,
         before
+    );
+}
+
+thread_local! {
+    static JOURNAL_READY: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+pub(in crate::adapter) fn after_vector_journal() {
+    if let Some(observer) = JOURNAL_READY.take() {
+        observer();
+    }
+}
+
+#[test]
+fn should_hold_the_collection_gate_when_a_vector_backfill_reaches_durable_publication() {
+    // Arrange
+    let table = "direct_vector_gate";
+    let (midge, vector, payload) = vector_fixture(table);
+    let gate = midge.collection_write_gate(&vector.collection);
+    let (journal_ready, boundary) = mpsc::channel();
+    let (resume, release) = mpsc::channel();
+    let (done, completed) = mpsc::channel();
+
+    // Act
+    let worker = std::thread::spawn(move || {
+        JOURNAL_READY.set(Some(Box::new(move || {
+            journal_ready.send(()).expect("journal persisted");
+            release.recv_timeout(GUARD).expect("resume publication");
+        })));
+        let result = midge.publish_vector_index_with_backfill(
+            &vector,
+            None,
+            vec![("row".into(), payload)],
+            &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+        );
+        done.send(result).expect("report direct vector publication");
+    });
+    boundary
+        .recv_timeout(GUARD)
+        .expect("worker reached the durable journal");
+    let gate_owned = gate.try_lock().is_none();
+    resume.send(()).expect("release direct publisher");
+    completed
+        .recv_timeout(GUARD)
+        .expect("publisher completed")
+        .expect("publish vector index");
+    worker.join().expect("publication worker");
+
+    // Assert
+    assert!(
+        gate_owned,
+        "a direct vector publisher exposed a prepared journal outside the collection gate"
     );
 }

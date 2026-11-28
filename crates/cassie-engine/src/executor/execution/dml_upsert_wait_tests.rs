@@ -4,8 +4,8 @@ use crate::config::CassieRuntimeConfig;
 use crate::sql::ast::QueryStatement;
 
 fn fixture() -> (Cassie, crate::app::CassieSession) {
-    let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default())
-        .expect("memory fixture");
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
     cassie.startup().expect("start Cassie");
     let session = cassie.create_session("upsert_arbiter", None);
     (cassie, session)

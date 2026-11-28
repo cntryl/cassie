@@ -857,7 +857,7 @@ fn should_retire_a_legacy_prepared_index_for_a_replaced_relation() {
     let mut tx = midge
         .begin_data_rw_tx_for(&table)
         .expect("install pre-upgrade journal");
-    tx.put(key, old_journal, None)
+    tx.put(key, old_journal.to_vec(), None)
         .expect("restore original prepared bytes");
     tx.commit(midge.write_options_sync())
         .expect("persist pre-upgrade state");

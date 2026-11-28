@@ -190,6 +190,8 @@ impl Catalog {
             }
         }
         for projection in projections.values() {
+            #[cfg(test)]
+            tests::observe_projection(projection);
             if let Some(controls) = controls {
                 controls.check_interruption()?;
             }
@@ -288,6 +290,8 @@ fn projection_for_output<'a>(
 ) -> Result<Option<&'a crate::catalog::ProjectionMeta>, CassieError> {
     let mut found = None;
     for projection in projections {
+        #[cfg(test)]
+        tests::observe_projection(projection);
         if let Some(controls) = controls {
             controls.check_interruption()?;
         }

@@ -182,6 +182,38 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
+        "perf.sql.index_namespace.1",
+        "core_read",
+        "index_namespace",
+        "tier2_subsystem_binder",
+        "index_namespace",
+        "1-table",
+        1,
+        Tier2,
+        Counted,
+        Subsystem,
+        "lookup",
+        Disabled,
+        None,
+        None
+    ),
+    scenario!(
+        "perf.sql.index_namespace.2048",
+        "core_read",
+        "index_namespace",
+        "tier2_subsystem_binder",
+        "index_namespace",
+        "2048-tables",
+        2_048,
+        Tier2,
+        Counted,
+        Subsystem,
+        "lookup",
+        Disabled,
+        None,
+        None
+    ),
+    scenario!(
         "perf.sql.parameter_type_admission.128",
         "core_read",
         "parameter_type_admission",

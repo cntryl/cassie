@@ -15,6 +15,19 @@ use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr, OrderExpr, SelectItem, SortDirection};
 use crate::types::{DataType, FieldSchema, Schema, Value};
 
+/// Checks an index name through the same catalog path as controlled CREATE INDEX.
+///
+/// # Errors
+/// Returns the catalog's cancellation, admission or namespace errors.
+pub fn index_namespace_occupied(
+    catalog: &crate::catalog::Catalog,
+    name: &str,
+    database: &str,
+    controls: &QueryExecutionControls,
+) -> Result<bool, crate::app::CassieError> {
+    catalog.index_relation_name_occupied(name, database, false, Some(controls))
+}
+
 /// Observed output from one benchmark kernel or subsystem operation.
 pub struct KernelObservation {
     completed_operations: u64,

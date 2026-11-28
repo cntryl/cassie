@@ -73,9 +73,11 @@ trust-file configuration. If the service needs a stable load-balanced address,
 use an internal Network Load Balancer with a TCP listener and TCP target
 group. This passes PostgreSQL's TLS negotiation through to Cassie, which
 presents the certificate for the private DNS name the client uses. Keep an
-Application Load Balancer with HTTP or HTTPS listeners on the separate REST or
-Admin UI path. It terminates HTTPS for HTTP traffic and cannot transport the
-native pgwire exchange.
+Application Load Balancer on the separate REST and Admin UI path. Use an
+HTTPS listener with an HTTP target group in the VPC and set
+`CASSIE_REST_EXTERNAL_HTTPS=true`. Restrict that target port to the ALB
+security group. The ALB cannot transport the native pgwire exchange. Direct
+pgwire connections without TLS cannot use workload-token logins.
 [ECS load balancing](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html)
 
 A pool should acquire a fresh regional STS token when it opens a physical

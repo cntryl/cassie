@@ -244,7 +244,8 @@ Each accepted operation stages or publishes its selected catalog and row
 effects within one Midge database family. Standalone Query/Sync publication and
 explicit-transaction staging apply only to statements admitted by the current
 wire boundary. Mixed Simple Queries containing DDL/catalog operations and other
-statements are rejected before execution. Unsupported forms fail before
+statements are rejected before execution, except for the selected table and index
+pair described below. Unsupported forms fail before
 partial publication. Cross-database atomicity is not claimed.
 
 The finite publication evidence is grouped in
@@ -331,6 +332,25 @@ successful ReadyForQuery. Commit failure emits an error, publishes nothing and
 resolves both implicit and explicit ownership to idle, as PostgreSQL ends the
 block when COMMIT itself fails; never emit successful ready with an unresolved
 commit. Socket loss cannot undo an already completed commit.
+
+### Schema setup publication
+
+Standalone wire `CREATE SCHEMA`, non-CTAS `CREATE TABLE`, `ALTER TABLE`,
+scalar `CREATE INDEX`, `DROP TABLE` and `DROP SCHEMA` serialize catalog staging
+and commit on the existing publication guard. This includes allocation of
+transactional object identities. The synchronous execution worker releases
+the guard before writing completion to the connection. A competing implicit
+setup reads the catalog published by its predecessor. Explicit transactions
+retain their existing version checks.
+
+An idle Simple Query may carry exactly two statements: a non-CTAS
+`CREATE TABLE` followed by a scalar `CREATE INDEX` on the same identifier
+path. Cassie stages and validates both under one implicit transaction and
+one publication guard. On success it commits before emitting either
+completion, then emits both in statement order. Failure before commit
+discards the staged table and index. Other mixed DDL batches, this pair
+inside an active transaction, and extended Parse with multiple statements
+remain outside this selected boundary.
 
 ### Selected standalone table publication correction (2026-11-04)
 

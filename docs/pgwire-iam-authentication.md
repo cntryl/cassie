@@ -44,6 +44,40 @@ application task to reach regional STS and the Cassie task to reach the
 configured issuer JWKS endpoint. Connect the application to the Cassie service
 DNS name covered by the pgwire TLS certificate.
 
+### Private Fargate deployment
+
+Expose the Cassie pgwire port on the task's private network interface. Register
+the service in an AWS Cloud Map private DNS namespace, for example
+`cassie.db.internal`, and allow the calling application's security group to
+reach that port. In Cassie, set `CASSIE_PGWIRE_TLS_CERT_FILE` and
+`CASSIE_PGWIRE_TLS_KEY_FILE` to the mounted PEM certificate chain and private
+key. Include the client-facing DNS name in the certificate's subject
+alternative names. Mount the private CA's public root certificate read-only in
+the application task. Keep the Cassie server private key in the Cassie task.
+[ECS service discovery](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-discovery.html)
+
+For libpq clients, set the following connection options and supply the
+short-lived workload token through the driver's password field.
+
+```sh
+export PGHOST=cassie.db.internal
+export PGPORT=5432
+export PGDATABASE=app
+export PGUSER=cassie_workload
+export PGSSLMODE=verify-full
+export PGSSLROOTCERT=/run/cassie-ca/root.pem
+```
+
+Use `cassie_aws_iam` as the startup user when deploying the legacy AWS-only
+trust-file configuration. If the service needs a stable load-balanced address,
+use an internal Network Load Balancer with a TCP listener and TCP target
+group. This passes PostgreSQL's TLS negotiation through to Cassie, which
+presents the certificate for the private DNS name the client uses. Keep an
+Application Load Balancer with HTTP or HTTPS listeners on the separate REST or
+Admin UI path. It terminates HTTPS for HTTP traffic and cannot transport the
+native pgwire exchange.
+[ECS load balancing](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-load-balancing.html)
+
 A pool should acquire a fresh regional STS token when it opens a physical
 connection, using a current valid token only until its expiry. Configure
 the client to verify the server certificate and hostname (for libpq use

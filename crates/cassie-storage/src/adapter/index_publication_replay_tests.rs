@@ -285,22 +285,29 @@ fn should_preserve_legacy_vector_staging_when_the_relation_identity_is_ambiguous
         serde_json::from_slice(raw).expect("decode REST intent");
     legacy.index.clear_storage_ids();
     let legacy_bytes = serde_json::to_vec(&legacy).expect("encode pre-identity REST journal");
-    let mut tx = midge
-        .begin_data_rw_tx_for(table)
-        .expect("fixture transaction");
-    tx.put(key.clone(), legacy_bytes.clone(), None)
-        .expect("replace with legacy record");
-    tx.commit(midge.write_options_sync())
-        .expect("persist legacy record");
     let staged = midge
         .scan_database_families(&staging_prefix)
         .expect("read private rows");
     assert_eq!(staged.len(), 1);
-    let before = midge
-        .get_document(table, "row")
-        .expect("read original")
-        .expect("original row")
-        .payload;
+    let mut tx = midge.begin_data_rw_tx_for(table).expect("hold old journal");
+    tx.delete(key.clone())
+        .expect("hold journal across name reuse");
+    tx.commit(midge.write_options_sync())
+        .expect("release old name");
+    let replacement = replace_vector_table(&midge, table);
+    assert_eq!(
+        midge
+            .collection_generation(table)
+            .expect("replacement generation"),
+        legacy.target_generation
+    );
+    let mut tx = midge
+        .begin_data_rw_tx_for(table)
+        .expect("restore legacy journal");
+    tx.put(key.clone(), legacy_bytes.clone(), None)
+        .expect("restore original bytes");
+    tx.commit(midge.write_options_sync())
+        .expect("persist legacy state");
 
     // Act
     let result = midge.replay_pending_index_publications();
@@ -310,7 +317,9 @@ fn should_preserve_legacy_vector_staging_when_the_relation_identity_is_ambiguous
         .expect_err("recovery requires a proven owner")
         .to_string();
     assert!(
-        diagnostic.contains("identity") && diagnostic.contains("recovery"),
+        diagnostic.contains("identity")
+            && diagnostic.contains("recovery")
+            && diagnostic.contains(&legacy.index.name),
         "{diagnostic}"
     );
     assert_eq!(
@@ -329,14 +338,47 @@ fn should_preserve_legacy_vector_staging_when_the_relation_identity_is_ambiguous
         .get_vector_index(table, "embedding")
         .expect("inspect metadata")
         .is_none());
+    assert!(midge
+        .get_document(table, "row")
+        .expect("no staged row")
+        .is_none());
     assert_eq!(
         midge
-            .get_document(table, "row")
-            .expect("read row")
-            .expect("original row")
+            .get_document(table, "sentinel")
+            .expect("read replacement")
+            .expect("sentinel")
             .payload,
-        before
+        replacement
     );
+}
+
+fn replace_vector_table(midge: &Midge, table: &str) -> serde_json::Value {
+    let relation_id = || {
+        midge
+            .collection_metadata(table)
+            .expect("table descriptor")
+            .expect("table")
+            .storage_id
+    };
+    let old_id = relation_id();
+    let schema = midge.collection_schema(table).expect("original schema");
+    midge.drop_collection(table).expect("drop old table");
+    midge
+        .create_collection(table, schema)
+        .expect("recreate same name");
+    assert_ne!(old_id, relation_id());
+    midge
+        .put_document(
+            table,
+            Some("sentinel".into()),
+            serde_json::json!({"body":"replacement"}),
+        )
+        .expect("seed replacement once");
+    midge
+        .get_document(table, "sentinel")
+        .expect("read sentinel")
+        .expect("sentinel row")
+        .payload
 }
 
 thread_local! {

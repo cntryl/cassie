@@ -10,11 +10,11 @@ use std::sync::Arc;
 
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::{CollectionSchema, FunctionMeta};
-use crate::executor::QueryError;
 use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::scan::TypedScanStream;
 use crate::executor::typed_batch::{Cell, TypedBatch};
+use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, NullsOrder, SelectItem, SortDirection};
@@ -33,6 +33,7 @@ pub(crate) fn try_execute(
     let Some(spec) = eligible_spec(cassie, session, plan, params, controls)? else {
         return Ok(None);
     };
+    controls.record_column_vector_top_k();
     if spec.limit == 0 {
         return Ok(Some(Vec::new()));
     }
@@ -87,6 +88,16 @@ pub(crate) fn try_execute(
         .runtime
         .record_read_path_column_vector_top_k(spec.collection, rows.len());
     Ok(Some(rows))
+}
+
+pub(crate) fn eligible_for_explain(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    plan: &LogicalPlan,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+) -> Result<bool, QueryError> {
+    Ok(eligible_spec(cassie, session, plan, params, controls)?.is_some())
 }
 
 struct Spec<'a> {

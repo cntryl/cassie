@@ -4,17 +4,17 @@ use std::time::Instant;
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use crate::midge::adapter::{
-    StorageFamily, query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
+    query_scan_control_test_guard, set_query_scan_cancellation_after_entries, StorageFamily,
 };
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, ReadPathSnapshot};
 use crate::types::Value;
 
 use super::{
-    OrderedColumnCandidate, OrderedReadPathMode, execute_ordered_column_top_k,
-    execute_ordered_column_top_k_with_projection_probe,
+    execute_ordered_column_top_k, execute_ordered_column_top_k_with_projection_probe,
     execute_ordered_row_id_page_with_projection_probe, ordered_column_heap,
-    ordered_column_top_k_spec, ordered_row_id_page_spec,
+    ordered_column_top_k_spec, ordered_row_id_page_spec, OrderedColumnCandidate,
+    OrderedReadPathMode,
 };
 
 const COLLECTION: &str = "ordered_operator_controls";
@@ -543,6 +543,31 @@ fn should_preserve_cross_batch_top_k_ordering() {
     );
     assert_eq!(vector_delta.row_documents_built, 0);
     assert_eq!(null_rows, expected_nulls);
+}
+
+#[test]
+fn should_explain_planned_and_actual_column_vector_top_k_paths() {
+    // Arrange
+    let fixture = ordered_top_k_fixture();
+
+    // Act
+    let report = fixture
+        .cassie
+        .execute_sql(
+            &fixture.session,
+            "EXPLAIN ANALYZE SELECT note FROM ordered_top_k_column WHERE active \
+             ORDER BY score DESC NULLS LAST LIMIT 20 OFFSET 5",
+            vec![],
+        )
+        .expect("analyzed column Top-K plan");
+
+    // Assert
+    let plan = match &report.rows()[0][0] {
+        Value::String(plan) => plan,
+        value => panic!("expected text query plan, got {value:?}"),
+    };
+    assert!(plan.contains("ordered_top_k_plan=column_vector_candidate"));
+    assert!(plan.contains("actual_column_vector_top_k=true"));
 }
 
 struct OrderedTopKFixture {

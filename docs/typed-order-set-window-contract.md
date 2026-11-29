@@ -216,3 +216,20 @@ as a complete heap bound. The general source projection retains its existing
 broad output owner for this boundary; specialized read and timing finalizers
 preserve their existing local guard behavior. No scalar-expression or UDF memory
 qualification is claimed.
+
+## Authoritative column Top-K slice
+
+For the supported finite single-source shape, direct numeric or Boolean order
+key and typed predicate, the authoritative column reader validates the complete
+selected source before filtering or evicting candidates. It retains at most
+`LIMIT + OFFSET` admitted candidates, the current bounded typed batch and the
+final result under separate checked query-memory reservations. Identity breaks
+equal-key ties in ascending physical order. Scalar and point/index routes keep
+precedence; overlays, covering-column routes and unsupported shapes retain the
+existing path.
+
+`EXPLAIN` reports `ordered_top_k_plan=column_vector_candidate` as an admission
+candidate. `EXPLAIN ANALYZE` reports `actual_column_vector_top_k=true` only when
+that statement selected the typed operator; the general `column_vector` token
+continues to describe scan eligibility. These tokens do not qualify #1602's
+matched benchmark acceptance or #1360's quiet-host performance gate.

@@ -5,6 +5,7 @@ mod execution;
 mod lineage_keys;
 mod search_lineage;
 pub(crate) use execution::column_vector_eligibility;
+pub(crate) use execution::column_vector_top_k_candidate;
 pub(crate) use execution::explain_graph_sources;
 #[cfg(test)]
 pub(crate) use execution::install_checkpoint_ddl_stage_hook;

@@ -488,11 +488,12 @@ fn scalar_index_path(context: &mut AccessPathContext<'_>) -> AccessPathResult {
 }
 
 fn ordered_column_path(context: &mut AccessPathContext<'_>) -> AccessPathResult {
-    ordered_read::execute_ordered_column_top_k(
+    ordered_read::execute_ordered_column_top_k_with_functions(
         context.env.cassie,
         context.env.session,
         context.env.params,
         context.plan,
+        context.env.user_functions,
         context.env.controls,
     )
 }

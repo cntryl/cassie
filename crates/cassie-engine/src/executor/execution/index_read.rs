@@ -223,7 +223,7 @@ fn scalar_index_read_spec(
     for_ordered_join: bool,
 ) -> Result<Option<ScalarIndexReadSpec>, QueryError> {
     let Some(projected) = projected_read::projected_filtered_read_spec(plan)
-        .or_else(|| expression_index_read_spec(cassie, plan))
+        .or_else(|| expression_index_read_spec(plan))
     else {
         return Ok(None);
     };
@@ -557,7 +557,6 @@ fn constraint_position_is_represented(
 }
 
 fn expression_index_read_spec(
-    cassie: &Cassie,
     plan: &LogicalPlan,
 ) -> Option<projected_read::ProjectedFilteredReadSpec> {
     if plan.command.is_some()

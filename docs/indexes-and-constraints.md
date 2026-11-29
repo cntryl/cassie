@@ -110,7 +110,7 @@ wildcard descriptors and row identity on row- and column-authoritative tables;
 it is not a covering-index path and does not avoid full-row materialization.
 Mixed wildcard projections and unsupported index/filter/order shapes retain
 their existing fallback. The focused equivalence witness is
-[`should_use_ordered_scalar_index_for_quoted_wildcard_pages_in_both_storage_modes`](../tests/storage_indexes/read_paths/scalar_read_equivalence.rs).
+[`should_use_ordered_scalar_index_for_quoted_wildcard_pages_in_both_storage_modes`](../crates/cassie-e2e/tests/storage_indexes/read_paths/scalar_read_equivalence.rs).
 
 ### Rebuilding scalar indexes
 

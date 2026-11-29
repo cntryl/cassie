@@ -936,7 +936,10 @@ impl RuntimeState {
     ///
     /// Panics if an internal invariant required by this operation is violated.
     pub fn set_schema_epoch(&self, schema_epoch: u64) {
-        self.schema_epoch.store(schema_epoch, Ordering::SeqCst);
+        // Monotonic: a late, lower publication from a concurrent bump must not regress it.
+        if self.schema_epoch.fetch_max(schema_epoch, Ordering::SeqCst) >= schema_epoch {
+            return;
+        }
         self.fulltext_index_options
             .lock()
             .expect("fulltext index options")

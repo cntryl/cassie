@@ -149,3 +149,90 @@ fn should_preserve_returned_result_ownership_after_cache_retirement() {
     assert!(cache.entries.is_empty());
     assert!(cache.order.is_empty());
 }
+
+#[test]
+fn should_keep_the_highest_data_epoch_when_a_late_publication_arrives() {
+    // Arrange
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+
+    // Act
+    runtime.set_data_epoch(6);
+    runtime.set_data_epoch(5);
+
+    // Assert
+    assert_eq!(runtime.data_epoch(), 6);
+}
+
+#[test]
+fn should_keep_the_highest_schema_epoch_when_a_late_publication_arrives() {
+    // Arrange
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+
+    // Act
+    runtime.set_schema_epoch(6);
+    runtime.set_schema_epoch(5);
+
+    // Assert
+    assert_eq!(runtime.schema_epoch(), 6);
+}
+
+#[test]
+fn should_not_invalidate_result_cache_when_a_stale_data_epoch_is_published() {
+    // Arrange
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    runtime.set_data_epoch(6);
+    let mut current = key(1);
+    current.data_epoch = 6;
+    runtime.execution_result_cache_store(&current, result(8));
+
+    // Act
+    runtime.set_data_epoch(5);
+
+    // Assert
+    assert_payload(&runtime, &current, 8);
+}
+
+#[test]
+fn should_not_store_result_keyed_at_an_older_data_epoch_than_the_runtime() {
+    // Arrange
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    runtime.set_data_epoch(6);
+    let mut stale = key(1);
+    stale.data_epoch = 5;
+
+    // Act
+    runtime.execution_result_cache_store(&stale, result(8));
+
+    // Assert
+    assert!(runtime.execution_result_cache_lookup(&stale).is_none());
+}
+
+#[test]
+fn should_not_store_result_keyed_at_an_older_schema_epoch_than_the_runtime() {
+    // Arrange
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    runtime.set_schema_epoch(3);
+    let mut stale = key(1);
+    stale.schema_epoch = 2;
+
+    // Act
+    runtime.execution_result_cache_store(&stale, result(8));
+
+    // Assert
+    assert!(runtime.execution_result_cache_lookup(&stale).is_none());
+}
+
+#[test]
+fn should_store_result_keyed_at_the_current_data_epoch() {
+    // Arrange
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    runtime.set_data_epoch(6);
+    let mut current = key(1);
+    current.data_epoch = 6;
+
+    // Act
+    runtime.execution_result_cache_store(&current, result(8));
+
+    // Assert
+    assert_payload(&runtime, &current, 8);
+}

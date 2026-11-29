@@ -87,6 +87,13 @@ impl RuntimeState {
             .execution_result_cache
             .lock()
             .expect("execution result cache");
+        // Epochs advance before invalidation takes this lock, so a key older than the
+        // current epochs was computed from a pre-commit snapshot and must not be retained.
+        if key.data_epoch < self.data_epoch() || key.schema_epoch < self.schema_epoch() {
+            drop(cache);
+            self.record_execution_result_cache_bypass("stale_epoch");
+            return;
+        }
         if let Some(entry) = cache.entries.get_mut(key) {
             let previous_bytes = entry.bytes;
             entry.result = result;

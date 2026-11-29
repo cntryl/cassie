@@ -33,7 +33,6 @@ pub(crate) fn try_execute(
     let Some(spec) = eligible_spec(cassie, session, plan, params, controls)? else {
         return Ok(None);
     };
-    controls.record_column_vector_top_k();
     if spec.limit == 0 {
         return Ok(Some(Vec::new()));
     }
@@ -84,6 +83,7 @@ pub(crate) fn try_execute(
     }
     check_timeout(controls)?;
     let rows = finish(top, &spec, controls, heap_memory)?;
+    controls.record_column_vector_top_k();
     cassie
         .runtime
         .record_read_path_column_vector_top_k(spec.collection, rows.len());

@@ -230,6 +230,7 @@ existing path.
 
 `EXPLAIN` reports `ordered_top_k_plan=column_vector_candidate` as an admission
 candidate. `EXPLAIN ANALYZE` reports `actual_column_vector_top_k=true` only when
-that statement selected the typed operator; the general `column_vector` token
-continues to describe scan eligibility. These tokens do not qualify #1602's
-matched benchmark acceptance or #1360's quiet-host performance gate.
+that statement completed an authoritative typed scan; a zero limit performs no
+scan and leaves the flag false. The general `column_vector` token continues to
+describe scan eligibility. These tokens do not qualify #1602's matched
+benchmark acceptance or #1360's quiet-host performance gate.

@@ -33,7 +33,7 @@ pub(super) fn try_execute_authoritative_fact_join(
     let Some(plan) = eligible_plan(env, spec, cte_context)? else {
         return Ok(None);
     };
-    let Some(mut fact_stream) = TypedScanStream::open_with_traversal(
+    let Some(mut fact_stream) = TypedScanStream::open_authoritative(
         env.cassie,
         env.session,
         &plan.fact_collection,
@@ -44,10 +44,6 @@ pub(super) fn try_execute_authoritative_fact_join(
     else {
         return Ok(None);
     };
-    if !fact_stream.is_authoritative() {
-        return Ok(None);
-    }
-
     let (dimension_batches, _) = super::super::super::execute_query_source_with_traversal(
         env,
         spec.right,

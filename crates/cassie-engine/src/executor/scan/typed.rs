@@ -86,6 +86,31 @@ impl<'a> TypedScanStream<'a> {
         traversal: crate::midge::adapter::RowTraversal,
         controls: &'a QueryExecutionControls,
     ) -> Result<Option<Self>, QueryError> {
+        Self::open_with_policy(cassie, session, collection, fields, traversal, controls, false)
+    }
+
+    /// Opens only a native authoritative column source. Declines before opening
+    /// a row cursor when the column source is unavailable.
+    pub(crate) fn open_authoritative(
+        cassie: &'a Cassie,
+        session: Option<&CassieSession>,
+        collection: &str,
+        fields: &[String],
+        traversal: crate::midge::adapter::RowTraversal,
+        controls: &'a QueryExecutionControls,
+    ) -> Result<Option<Self>, QueryError> {
+        Self::open_with_policy(cassie, session, collection, fields, traversal, controls, true)
+    }
+
+    fn open_with_policy(
+        cassie: &'a Cassie,
+        session: Option<&CassieSession>,
+        collection: &str,
+        fields: &[String],
+        traversal: crate::midge::adapter::RowTraversal,
+        controls: &'a QueryExecutionControls,
+        authoritative_only: bool,
+    ) -> Result<Option<Self>, QueryError> {
         conversion::check_controls(controls)?;
         let (catalog_schema, _catalog_memory) = cassie
             .catalog
@@ -113,7 +138,8 @@ impl<'a> TypedScanStream<'a> {
             };
             schema.push((field.clone(), data_type));
         }
-        if !session.is_some_and(|session| session.has_collection_changes(collection))
+        if !authoritative_only
+            && !session.is_some_and(|session| session.has_collection_changes(collection))
             && fields
                 .iter()
                 .all(|field| !is_identity_reference(field, catalog_schema.declares_id()))
@@ -160,6 +186,9 @@ impl<'a> TypedScanStream<'a> {
                 controls,
                 _schema_memory: memory,
             }));
+        }
+        if authoritative_only {
+            return Ok(None);
         }
         let Some(cursor) = cassie
             .open_session_row_cursor_with_traversal(

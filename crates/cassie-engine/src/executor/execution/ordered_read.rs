@@ -17,7 +17,7 @@ mod tests;
 #[path = "ordered_read/column_top_k.rs"]
 mod column_top_k;
 
-pub(super) fn column_vector_top_k_candidate(
+pub(crate) fn column_vector_top_k_candidate(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     plan: &LogicalPlan,

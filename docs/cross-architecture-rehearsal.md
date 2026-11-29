@@ -12,7 +12,7 @@ kernel, filesystem, deployment profile, fixture size, operator, UTC start/end ti
 exact commands. Do not combine amd64 and arm64 results into one artifact.
 
 The [Publish workflow](../.github/workflows/release.yml) calls the reusable
-[Containers workflow](../.github/workflows/container-images.yml) to build both release architectures.
+[Containers workflow](../.github/workflows/containers.yml) to build both release architectures.
 Run this rehearsal only after resolving the immutable image digest from that workflow and recording
 the digest in the evidence bundle. Standalone prerelease container runs do not create release tags.
 

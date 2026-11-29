@@ -13,7 +13,7 @@ permissions:
 jobs:
   containers:
     name: Publish containers
-    uses: ./.github/workflows/container-images.yml
+    uses: ./.github/workflows/containers.yml
     with:
       release: true
     permissions:

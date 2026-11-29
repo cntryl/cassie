@@ -70,7 +70,7 @@ impl Cassie {
         snapshot_dir: impl AsRef<Path>,
         options: CassieSnapshotOptions,
     ) -> Result<CassieSnapshotManifest, CassieError> {
-        Self::create_snapshot_with_copy_hook(
+        Self::create_snapshot_with_after_copy_hook(
             data_dir.as_ref(),
             snapshot_dir.as_ref(),
             options,
@@ -82,11 +82,11 @@ impl Cassie {
     ///
     /// Returns an error when the snapshot source is invalid, copying fails, or source generation
     /// changes during the copy.
-    fn create_snapshot_with_copy_hook<F>(
+    fn create_snapshot_with_after_copy_hook<F>(
         data_dir: &Path,
         snapshot_dir: &Path,
         options: CassieSnapshotOptions,
-        during_copy: F,
+        after_copy: F,
     ) -> Result<CassieSnapshotManifest, CassieError>
     where
         F: FnOnce(&Path) -> Result<(), CassieError>,
@@ -111,9 +111,8 @@ impl Cassie {
                 build_snapshot_manifest(&midge, options)?
             };
             let copied_midge_dir = snapshot_dir.join(SNAPSHOT_MIDGE_DIR);
-            let mut copy_hook = Some(during_copy);
-            let mut during_copy = |_: &Path| copy_hook.take().map_or(Ok(()), |hook| hook(data_dir));
-            copy_dir_recursive_with_hook(data_dir, &copied_midge_dir, &mut during_copy)?;
+            copy_dir_recursive(data_dir, &copied_midge_dir)?;
+            after_copy(data_dir)?;
             let copied_generation = {
                 let midge = Midge::new_strict_with_data_dir(data_dir)?;
                 midge.ensure_families_ready()?;
@@ -466,15 +465,6 @@ fn prepare_restore_target(path: &Path) -> Result<(), CassieError> {
 }
 
 fn copy_dir_recursive(source: &Path, target: &Path) -> Result<(), CassieError> {
-    let mut no_hook = |_path: &Path| Ok(());
-    copy_dir_recursive_with_hook(source, target, &mut no_hook)
-}
-
-fn copy_dir_recursive_with_hook(
-    source: &Path,
-    target: &Path,
-    hook: &mut dyn FnMut(&Path) -> Result<(), CassieError>,
-) -> Result<(), CassieError> {
     if !source.is_dir() {
         return Err(CassieError::NotFound(format!(
             "source directory not found: {}",
@@ -490,11 +480,10 @@ fn copy_dir_recursive_with_hook(
             .file_type()
             .map_err(|error| io_error("read file type", &error))?;
         if file_type.is_dir() {
-            copy_dir_recursive_with_hook(&source_path, &target_path, hook)?;
+            copy_dir_recursive(&source_path, &target_path)?;
         } else if file_type.is_file() {
             fs::copy(&source_path, &target_path)
                 .map_err(|error| io_error("copy snapshot file", &error))?;
-            hook(&source_path)?;
         } else {
             return Err(CassieError::Unsupported(format!(
                 "snapshot copy does not support special file: {}",
@@ -514,7 +503,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn should_invoke_snapshot_copy_hook_during_recursive_copy() {
+    fn should_copy_all_files_recursively() {
         // Arrange
         let source = std::env::temp_dir().join(format!(
             "cassie-snapshot-hook-source-{}",
@@ -525,28 +514,27 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(&source).expect("create hook source");
+        fs::create_dir_all(source.join("nested")).expect("create nested source directory");
         fs::write(source.join("first-file"), b"first").expect("seed first file");
         fs::write(source.join("second-file"), b"second").expect("seed second file");
-        let mut hook_calls = 0usize;
-
+        fs::write(source.join("nested/third-file"), b"third").expect("seed nested file");
         // Act
-        copy_dir_recursive_with_hook(&source, &target, &mut |_path| {
-            hook_calls += 1;
-            Ok(())
-        })
-        .expect("copy source");
+        copy_dir_recursive(&source, &target).expect("copy source");
 
         // Assert
-        assert_eq!(hook_calls, 2);
         assert_eq!(fs::read(target.join("first-file")).unwrap(), b"first");
         assert_eq!(fs::read(target.join("second-file")).unwrap(), b"second");
+        assert_eq!(
+            fs::read(target.join("nested/third-file")).unwrap(),
+            b"third"
+        );
 
         let _ = fs::remove_dir_all(source);
         let _ = fs::remove_dir_all(target);
     }
 
     #[test]
-    fn should_reject_snapshot_when_source_mutates_during_copy() {
+    fn should_reject_snapshot_when_source_generation_changes_after_copy() {
         // Arrange
         let source = std::env::temp_dir().join(format!(
             "cassie-snapshot-mutation-source-{}",
@@ -575,53 +563,46 @@ mod tests {
             .expect("seed source table");
         drop(cassie);
 
-        let (start_writer, writer_started) = std::sync::mpsc::channel();
-        let (writer_finished, writer_done) = std::sync::mpsc::channel();
-        let (copy_continue, wait_for_copy) = std::sync::mpsc::channel();
-        let writer_source = source.clone();
-        let writer = std::thread::spawn(move || {
-            let () = crate::runtime::test_sync::recv_test(&writer_started, "snapshot writer start");
-            let cassie = Cassie::new_with_data_dir(&writer_source).expect("open writer Cassie");
-            cassie.startup().expect("start writer Cassie");
-            let session = cassie.create_session("writer", None);
-            cassie
-                .execute_sql(
-                    &session,
-                    "INSERT INTO snapshot_mutation_docs (title) VALUES ('during-copy')",
-                    Vec::new(),
-                )
-                .expect("mutate source during copy");
-            drop(cassie);
-            writer_finished.send(()).expect("report source mutation");
-            let () =
-                crate::runtime::test_sync::recv_test(&wait_for_copy, "snapshot copy completion");
-        });
-
         // Act
-        let error = Cassie::create_snapshot_with_copy_hook(
+        let error = Cassie::create_snapshot_with_after_copy_hook(
             &source,
             &snapshot,
             CassieSnapshotOptions {
                 generated_ms: Some(7_913),
             },
-            |_source| {
-                start_writer
-                    .send(())
-                    .map_err(|error| CassieError::Storage(error.to_string()))?;
-                let () =
-                    crate::runtime::test_sync::recv_test(&writer_done, "snapshot source mutation");
-                copy_continue
-                    .send(())
-                    .map_err(|error| CassieError::Storage(error.to_string()))
+            |source_dir| {
+                let writer = Cassie::new_with_data_dir(source_dir)?;
+                writer.startup()?;
+                let session = writer.create_session("writer", None);
+                writer.execute_sql(
+                    &session,
+                    "INSERT INTO snapshot_mutation_docs (title) VALUES ('after-copy')",
+                    Vec::new(),
+                )?;
+                let result = writer.execute_sql(
+                    &session,
+                    "SELECT title FROM snapshot_mutation_docs ORDER BY title",
+                    Vec::new(),
+                )?;
+                assert_eq!(
+                    result.rows(),
+                    &[
+                        vec![crate::types::Value::String("after-copy".to_owned())],
+                        vec![crate::types::Value::String("before".to_owned())],
+                    ]
+                );
+                drop(writer);
+                Ok(())
             },
         )
         .expect_err("source mutation must invalidate snapshot");
-        let () = crate::runtime::test_sync::join_test_thread(writer, "snapshot writer");
 
         // Assert
-        assert!(error
-            .to_string()
-            .contains("snapshot source changed while copying"));
+        let message = error.to_string();
+        assert!(
+            message.contains("snapshot source changed while copying"),
+            "expected source generation mismatch, got: {message}"
+        );
         assert!(!snapshot.exists());
 
         let _ = fs::remove_dir_all(source);

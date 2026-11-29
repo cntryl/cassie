@@ -609,7 +609,7 @@ fn ordered_top_k_fixture() -> OrderedTopKFixture {
             } else if id % 13 == 0 {
                 None
             } else {
-                Some(i64::try_from(id % 101).expect("score fits i64"))
+                Some(i64::from(id % 101))
             };
             (
                 format!("row-{id:04}"),

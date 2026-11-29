@@ -82,10 +82,23 @@ fn admit(
         Participation::Transaction(waits, owner) => (waits, owner, false),
         Participation::Statement(waits) => (waits, Uuid::new_v4(), true),
     };
+    claim_with_wait(waits, owner, table, &ids, temporary, controls)
+}
+
+/// Claim `ids` for `owner`, waiting for other owners first. A temporary claim is
+/// returned as a guard that releases it when dropped.
+pub(super) fn claim_with_wait(
+    waits: Arc<TransactionUniqueWaits>,
+    owner: Uuid,
+    table: &str,
+    ids: &BTreeSet<String>,
+    temporary: bool,
+    controls: &QueryExecutionControls,
+) -> Result<Option<RowClaim>, QueryError> {
     loop {
         controls.check_interruption().map_err(QueryError::from)?;
         match waits
-            .claim_row_keys(owner, table, &ids)
+            .claim_row_keys(owner, table, ids)
             .map_err(QueryError::from)?
         {
             RowKeyClaim::Claimed => {

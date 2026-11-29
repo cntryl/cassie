@@ -168,3 +168,27 @@ fn should_wait_for_merge_owner_before_explicit_update_on_keyed_table() {
     // Assert
     assert_eq!(rows, vec![row(1, 2)]);
 }
+
+#[test]
+fn should_wait_for_update_owner_before_autocommit_update_on_keyless_table() {
+    // Arrange
+    let (ddl, owner, waiter) = (KEYLESS, UPDATE_INCREMENT, UPDATE_INCREMENT);
+
+    // Act
+    let rows = run_blocked_writer(ddl, owner, waiter, false);
+
+    // Assert
+    assert_eq!(rows, vec![row(1, 2)]);
+}
+
+#[test]
+fn should_wait_for_update_owner_before_autocommit_update_on_keyed_table() {
+    // Arrange
+    let (ddl, owner, waiter) = (KEYED, UPDATE_INCREMENT, UPDATE_INCREMENT);
+
+    // Act
+    let rows = run_blocked_writer(ddl, owner, waiter, false);
+
+    // Assert
+    assert_eq!(rows, vec![row(1, 2)]);
+}

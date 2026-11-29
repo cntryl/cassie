@@ -12,6 +12,8 @@ pub(in crate::executor::execution) struct AdmittedUpdateRows {
     pub(super) ids: BTreeSet<String>,
     pub(super) joined_source: Option<super::dml_joined::SourceRows>,
     expression_read: Option<std::sync::Arc<crate::app::StatementDataRead>>,
+    /// Temporary claim of an autocommit statement, released when the statement ends.
+    claim: Option<super::dml_row_claims::RowClaim>,
 }
 
 impl AdmittedUpdateRows {
@@ -204,15 +206,28 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<AdmittedUpdateRows>, QueryError> {
-    let Some(session) = session
-        .filter(|session| session.is_transaction_active() && !session.is_repeatable_read_write())
-    else {
+    let Some(session) = session else {
         return Ok(None);
     };
-    session
-        .attach_transaction_unique_waits(std::sync::Arc::clone(&cassie.transaction_unique_waits));
-    let Some(waits) = session.transaction_unique_waits() else {
+    let temporary = !session.is_transaction_active();
+    if session.is_repeatable_read_write() {
         return Ok(None);
+    }
+    let waits = if temporary {
+        // Autocommit waits only when some transaction already owns rows.
+        let waits = std::sync::Arc::clone(&cassie.transaction_unique_waits);
+        if !waits.has_row_owners() {
+            return Ok(None);
+        }
+        waits
+    } else {
+        session.attach_transaction_unique_waits(std::sync::Arc::clone(
+            &cassie.transaction_unique_waits,
+        ));
+        let Some(waits) = session.transaction_unique_waits() else {
+            return Ok(None);
+        };
+        waits
     };
     let expression_controls = expression_needs_snapshot(statement)
         .then(|| {
@@ -259,7 +274,8 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
             .collect::<Result<_, _>>()?;
         (ids, None)
     };
-    let initial = AdmittedUpdateRows {
+    let mut initial = AdmittedUpdateRows {
+        claim: None,
         ids,
         joined_source,
         expression_read: expression_controls
@@ -270,22 +286,20 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     if initial.ids.is_empty() {
         return Ok(Some(initial));
     }
-    let owner = session.transaction_unique_owner_id();
-    loop {
-        controls.check_interruption().map_err(QueryError::from)?;
-        match waits
-            .claim_row_keys(owner, &statement.table, &initial.ids)
-            .map_err(QueryError::from)?
-        {
-            crate::app::RowKeyClaim::Claimed => return Ok(Some(initial)),
-            claim @ crate::app::RowKeyClaim::Wait { .. } => {
-                let (collection, id, blocker, wait_id) = claim.into_wait().expect("row wait claim");
-                waits
-                    .wait_for_row(owner, blocker, &collection, &id, wait_id, controls)
-                    .map_err(QueryError::from)?;
-            }
-        }
-    }
+    let owner = if temporary {
+        uuid::Uuid::new_v4()
+    } else {
+        session.transaction_unique_owner_id()
+    };
+    initial.claim = super::dml_row_claims::claim_with_wait(
+        waits,
+        owner,
+        &statement.table,
+        &initial.ids,
+        temporary,
+        controls,
+    )?;
+    Ok(Some(initial))
 }
 
 pub(super) fn matched_dml_rows(

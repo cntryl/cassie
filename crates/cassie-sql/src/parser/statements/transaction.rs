@@ -131,6 +131,29 @@ fn parse_end_tokens<'a>(mut tokens: impl Iterator<Item = &'a str>) -> Option<boo
     tokens.next().is_none().then_some(chain)
 }
 
+/// Parses a `transaction_mode [, ...]` list shared by `SET TRANSACTION`.
+///
+/// # Errors
+///
+/// Returns a syntax error when the list is empty or contains an unsupported mode.
+pub fn parse_transaction_modes(
+    text: &str,
+) -> Result<(Option<TransactionIsolation>, TransactionModes), SqlError> {
+    let normalized = text.replace(',', " , ").to_ascii_lowercase();
+    let tokens = normalized.split_whitespace().collect::<Vec<_>>();
+    let mut statement = TransactionStatement {
+        action: TransactionAction::Begin,
+        isolation: None,
+        modes: TransactionModes::default(),
+        chain: false,
+    };
+    if tokens.is_empty() {
+        return Err(invalid_transaction());
+    }
+    parse_modes(&tokens, &mut statement)?;
+    Ok((statement.isolation, statement.modes))
+}
+
 fn parse_modes(mut tokens: &[&str], statement: &mut TransactionStatement) -> Result<(), SqlError> {
     while !tokens.is_empty() {
         let consumed = match tokens {

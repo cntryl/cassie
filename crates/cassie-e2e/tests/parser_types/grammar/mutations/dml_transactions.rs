@@ -410,14 +410,40 @@ fn should_parse_selected_set_transaction_isolation_levels() {
 }
 
 #[test]
+fn should_parse_set_transaction_mode_lists() {
+    // Arrange
+    let cases = [
+        (
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+            "isolation level repeatable read, read only",
+        ),
+        ("SET TRANSACTION READ ONLY", "read only"),
+        ("SET TRANSACTION READ WRITE", "read write"),
+        (
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ WRITE NOT DEFERRABLE",
+            "isolation level read committed read write not deferrable",
+        ),
+    ];
+
+    // Act
+    let parsed = cases.map(|(sql, _)| parse_statement(sql).expect("supported SET TRANSACTION"));
+
+    // Assert
+    for (parsed, (_, expected)) in parsed.into_iter().zip(cases) {
+        let QueryStatement::Set(statement) = parsed.statement else {
+            panic!("expected SET statement");
+        };
+        assert_eq!(statement.variable, "transaction_modes");
+        assert_eq!(statement.value.as_deref(), Some(expected));
+    }
+}
+
+#[test]
 fn should_reject_unselected_set_transaction_mode_forms() {
     // Arrange
     let cases = [
-        "SET TRANSACTION READ ONLY",
-        "SET TRANSACTION READ WRITE",
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ WRITE",
-        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ DEFERRABLE",
+        "SET TRANSACTION",
+        "SET TRANSACTION ISOLATION LEVEL SNAPSHOT, READ ONLY",
         "SET LOCAL TRANSACTION ISOLATION LEVEL REPEATABLE READ",
         "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ",
         "SET transaction_isolation = 'repeatable read'",

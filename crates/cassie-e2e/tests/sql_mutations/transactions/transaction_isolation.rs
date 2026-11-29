@@ -330,3 +330,97 @@ fn should_retain_write_authority_for_a_restorable_savepoint_mode() {
     ));
     assert_eq!(fixture.session.transaction_status(), "idle");
 }
+
+#[test]
+fn should_apply_set_transaction_mode_list_given_isolation_and_read_only() {
+    // Arrange
+    let fixture = sql_fixture(
+        "set-transaction-mode-list",
+        &["CREATE TABLE mode_list_rows (id INT PRIMARY KEY)"],
+    );
+    fixture
+        .execute("BEGIN")
+        .expect("begin explicit transaction");
+
+    // Act
+    fixture
+        .execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .expect("pg_dump style mode list");
+    let isolation = fixture
+        .execute("SHOW transaction_isolation")
+        .expect("read isolation");
+    let read_only = fixture
+        .execute("SHOW transaction_read_only")
+        .expect("read mode");
+    let write = fixture.execute("INSERT INTO mode_list_rows VALUES (1)");
+    fixture.execute("ROLLBACK").expect("roll back");
+
+    // Assert
+    assert_eq!(
+        isolation.rows(),
+        &[vec![Value::String("repeatable read".into())]]
+    );
+    assert_eq!(read_only.rows(), &[vec![Value::String("on".into())]]);
+    assert!(matches!(
+        write,
+        Err(CassieError::Transaction {
+            kind: cassie::app::TransactionErrorKind::ReadOnlyTransaction,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn should_apply_set_transaction_read_only_and_read_write_modes() {
+    // Arrange
+    let fixture = sql_fixture("set-transaction-read-modes", &[]);
+    fixture
+        .execute("BEGIN")
+        .expect("begin explicit transaction");
+
+    // Act
+    fixture
+        .execute("SET TRANSACTION READ ONLY")
+        .expect("read only mode");
+    let read_only = fixture
+        .execute("SHOW transaction_read_only")
+        .expect("read mode");
+    fixture
+        .execute("SET TRANSACTION READ WRITE NOT DEFERRABLE")
+        .expect("read write mode before any query");
+    let read_write = fixture
+        .execute("SHOW transaction_read_only")
+        .expect("read mode");
+    let deferrable = fixture
+        .execute("SHOW transaction_deferrable")
+        .expect("read deferrable");
+
+    // Assert
+    assert_eq!(read_only.rows(), &[vec![Value::String("on".into())]]);
+    assert_eq!(read_write.rows(), &[vec![Value::String("off".into())]]);
+    assert_eq!(deferrable.rows(), &[vec![Value::String("off".into())]]);
+}
+
+#[test]
+fn should_reject_set_transaction_isolation_mode_after_a_query() {
+    // Arrange
+    let fixture = sql_fixture("set-transaction-mode-after-query", &[]);
+    fixture
+        .execute("BEGIN")
+        .expect("begin explicit transaction");
+    fixture.execute("SELECT 1").expect("first query");
+
+    // Act
+    let error = fixture
+        .execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .expect_err("isolation after the first query");
+
+    // Assert
+    assert!(matches!(
+        error,
+        CassieError::Transaction {
+            kind: cassie::app::TransactionErrorKind::ActiveTransaction,
+            ..
+        }
+    ));
+}

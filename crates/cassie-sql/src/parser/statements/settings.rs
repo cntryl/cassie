@@ -187,24 +187,36 @@ fn parse_set_transaction_isolation(
     sql: &str,
     argument: &str,
 ) -> Result<Option<ParsedStatement>, SqlError> {
-    let Some(end) = lexical::pattern_end(argument, 0, "TRANSACTION ISOLATION LEVEL") else {
+    let Some(modes_start) = lexical::pattern_end(argument, 0, "TRANSACTION ") else {
         return Ok(None);
     };
-    let isolation = match argument[end..].trim().to_ascii_lowercase().as_str() {
-        "read committed" => "read committed",
-        "read uncommitted" => "read uncommitted",
-        "repeatable read" => "repeatable read",
-        "serializable" => "serializable",
-        _ => {
-            return Err(SqlError::unsupported(
-                "unsupported transaction isolation level".into(),
-            ));
+    let modes = argument[modes_start..].trim();
+    if let Some(end) = lexical::pattern_end(modes, 0, "ISOLATION LEVEL") {
+        let bare = match modes[end..].trim().to_ascii_lowercase().as_str() {
+            "read committed" => Some("read committed"),
+            "read uncommitted" => Some("read uncommitted"),
+            "repeatable read" => Some("repeatable read"),
+            "serializable" => Some("serializable"),
+            _ => None,
+        };
+        if let Some(isolation) = bare {
+            return Ok(Some(parsed(
+                sql,
+                "transaction_isolation",
+                Some(isolation.to_owned()),
+                SettingAction::Set,
+            )));
         }
-    };
+    }
+    if super::transaction::parse_transaction_modes(modes).is_err() {
+        return Err(SqlError::unsupported(
+            "unsupported transaction isolation level".into(),
+        ));
+    }
     Ok(Some(parsed(
         sql,
-        "transaction_isolation",
-        Some(isolation.to_owned()),
+        "transaction_modes",
+        Some(modes.to_ascii_lowercase()),
         SettingAction::Set,
     )))
 }

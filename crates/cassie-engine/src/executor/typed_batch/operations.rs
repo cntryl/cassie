@@ -8,7 +8,7 @@ use super::{check_controls, invalid, owner_bytes, Cell, Column, QueryError, Type
 use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
-use crate::runtime::QueryExecutionControls;
+use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
 
@@ -37,6 +37,8 @@ impl TypedBatch {
         check_controls(controls)?;
         let native =
             capability::expression(expression, self.schema(), params) == Capability::NativeTyped;
+        let (date_literals, literal_memory) =
+            prepared_date_literals(controls, expression, self.schema(), native)?;
         let env = Environment {
             controls,
             params,
@@ -49,7 +51,13 @@ impl TypedBatch {
         for lane in 0..self.len() {
             check_controls(controls)?;
             let selected = if native {
-                truth(native_value(self, lane, expression, params)?)?
+                truth(native_value_with_date_literals(
+                    self,
+                    lane,
+                    expression,
+                    params,
+                    &date_literals,
+                )?)?
             } else {
                 let value = env.evaluate(self, lane, expression)?;
                 truth(Cell::Scalar(value.get()))?
@@ -59,6 +67,8 @@ impl TypedBatch {
             }
         }
         let selection = super::admitted(positions, memory);
+        drop(date_literals);
+        drop(literal_memory);
         Ok(Self {
             schema: Arc::clone(&self.schema),
             columns: Arc::clone(&self.columns),
@@ -142,10 +152,18 @@ impl TypedBatch {
                     let mut values = Vec::with_capacity(self.len());
                     let native = capability::expression(expr, self.schema(), params)
                         == Capability::NativeTyped;
+                    let (date_literals, literal_memory) =
+                        prepared_date_literals(controls, expr, self.schema(), native)?;
                     for lane in 0..self.len() {
                         check_controls(controls)?;
                         if native {
-                            let value = native_value(self, lane, expr, params)?;
+                            let value = native_value_with_date_literals(
+                                self,
+                                lane,
+                                expr,
+                                params,
+                                &date_literals,
+                            )?;
                             memory.try_grow(super::scalar::cell_heap(value)?)?;
                             values.push(value.to_owned());
                         } else {
@@ -154,6 +172,8 @@ impl TypedBatch {
                             values.push(value.get().clone());
                         }
                     }
+                    drop(date_literals);
+                    drop(literal_memory);
                     columns.push(Column::from_values(controls, type_owner.get(), &values)?);
                     schema.push((
                         alias.clone().unwrap_or_else(|| expr.implicit_output_name()),
@@ -189,6 +209,16 @@ pub(super) fn native_value<'a>(
     expr: &'a Expr,
     params: &'a [Value],
 ) -> Result<Cell<'a>, QueryError> {
+    native_value_with_date_literals(batch, lane, expr, params, &[])
+}
+
+fn native_value_with_date_literals<'a>(
+    batch: &'a TypedBatch,
+    lane: usize,
+    expr: &'a Expr,
+    params: &'a [Value],
+    date_literals: &'a [(usize, Value)],
+) -> Result<Cell<'a>, QueryError> {
     match expr {
         Expr::Column(name) => batch.cell(
             batch
@@ -200,24 +230,50 @@ pub(super) fn native_value<'a>(
         Expr::IntegerLiteral(value) => Ok(Cell::Integer(*value)),
         Expr::NumberLiteral(value) => Ok(Cell::Float(*value)),
         Expr::BoolLiteral(value) => Ok(Cell::Boolean(*value)),
-        Expr::StringLiteral(value) => Ok(Cell::Text(value)),
+        Expr::StringLiteral(value) => {
+            let identity = expr as *const Expr as usize;
+            Ok(date_literals
+                .binary_search_by_key(&identity, |(key, _)| *key)
+                .ok()
+                .map_or(Cell::Text(value), |index| {
+                    Cell::Scalar(&date_literals[index].1)
+                }))
+        }
         Expr::Null => Ok(Cell::Null),
         Expr::TruthTest {
             expr,
             truth: target,
             negated,
         } => Ok(Cell::Boolean(target.evaluate(
-            truth(native_value(batch, lane, expr, params)?)?,
+            truth(native_value_with_date_literals(
+                batch,
+                lane,
+                expr,
+                params,
+                date_literals,
+            )?)?,
             *negated,
         ))),
         Expr::IsNull { expr, negated } => Ok(Cell::Boolean(
-            is_null(native_value(batch, lane, expr, params)?) != *negated,
+            is_null(native_value_with_date_literals(
+                batch,
+                lane,
+                expr,
+                params,
+                date_literals,
+            )?) != *negated,
         )),
-        Expr::Not { expr } => Ok(truth(native_value(batch, lane, expr, params)?)?
-            .map_or(Cell::Null, |value| Cell::Boolean(!value))),
+        Expr::Not { expr } => Ok(truth(native_value_with_date_literals(
+            batch,
+            lane,
+            expr,
+            params,
+            date_literals,
+        )?)?
+        .map_or(Cell::Null, |value| Cell::Boolean(!value))),
         Expr::Binary { left, op, right } => {
-            let left = native_value(batch, lane, left, params)?;
-            let right = native_value(batch, lane, right, params)?;
+            let left = native_value_with_date_literals(batch, lane, left, params, date_literals)?;
+            let right = native_value_with_date_literals(batch, lane, right, params, date_literals)?;
             if matches!(op, BinaryOp::And | BinaryOp::Or) {
                 let (left, right) = (truth(left)?, truth(right)?);
                 let value = match (op, left, right) {
@@ -234,11 +290,11 @@ pub(super) fn native_value<'a>(
             }
             if matches!(op, BinaryOp::IsDistinctFrom | BinaryOp::IsNotDistinctFrom) {
                 // Two NULLs are not distinct and one NULL is distinct; otherwise
-                // the same numeric equality as native `=` decides.
+                // the same admitted primitive/date order as native `=` decides.
                 let equal = match (is_null(left), is_null(right)) {
                     (true, true) => true,
                     (true, false) | (false, true) => false,
-                    (false, false) => numeric_order(left, right)?.is_eq(),
+                    (false, false) => comparison_order(left, right)?.is_eq(),
                 };
                 return Ok(Cell::Boolean(
                     equal == matches!(op, BinaryOp::IsNotDistinctFrom),
@@ -247,7 +303,7 @@ pub(super) fn native_value<'a>(
             if is_null(left) || is_null(right) {
                 return Ok(Cell::Null);
             }
-            let order = numeric_order(left, right)?;
+            let order = comparison_order(left, right)?;
             Ok(Cell::Boolean(match op {
                 BinaryOp::Eq => order.is_eq(),
                 BinaryOp::NotEq => !order.is_eq(),
@@ -262,9 +318,78 @@ pub(super) fn native_value<'a>(
     }
 }
 
+fn date_literal_count(expr: &Expr, schema: &[(String, crate::types::DataType)]) -> usize {
+    let own = matches!(expr, Expr::Binary { left, right, .. }
+        if capability::date_literal_pair(left, right, schema).is_some());
+    let mut count = usize::from(own);
+    expr.for_each_child(|child| count = count.saturating_add(date_literal_count(child, schema)));
+    count
+}
+
+fn prepared_date_literals(
+    controls: &QueryExecutionControls,
+    expr: &Expr,
+    schema: &[(String, crate::types::DataType)],
+    native: bool,
+) -> Result<(Vec<(usize, Value)>, QueryMemoryReservation), QueryError> {
+    let count = native
+        .then(|| date_literal_count(expr, schema))
+        .unwrap_or(0);
+    let memory = controls.reserve_query_memory(mul(count, size_of::<(usize, Value)>())?)?;
+    let mut literals = Vec::with_capacity(count);
+    if native {
+        collect_date_literals(expr, schema, &mut literals)?;
+        literals.sort_unstable_by_key(|(identity, _)| *identity);
+    }
+    debug_assert_eq!(literals.len(), count);
+    Ok((literals, memory))
+}
+
+fn collect_date_literals(
+    expr: &Expr,
+    schema: &[(String, crate::types::DataType)],
+    output: &mut Vec<(usize, Value)>,
+) -> Result<(), QueryError> {
+    if let Expr::Binary { left, right, .. } = expr {
+        if let Some((literal, text)) = capability::date_literal_pair(left, right, schema) {
+            let days = crate::types::extended::temporal::parse_date(
+                text,
+                crate::types::extended::temporal::default_session(),
+            )
+            .map_err(crate::app::CassieError::from)
+            .map_err(QueryError::from)?;
+            output.push((
+                literal as *const Expr as usize,
+                Value::Typed(crate::types::typed::TypedValue::Date(days)),
+            ));
+        }
+    }
+    let mut result = Ok(());
+    expr.for_each_child(|child| {
+        if result.is_ok() {
+            result = collect_date_literals(child, schema, output);
+        }
+    });
+    result
+}
+
 fn numeric_order(left: Cell<'_>, right: Cell<'_>) -> Result<std::cmp::Ordering, QueryError> {
     crate::executor::semantic::compare_numeric_values(&numeric(left)?, &numeric(right)?)
         .ok_or_else(|| invalid("native comparison requires numeric values"))
+}
+
+fn comparison_order(left: Cell<'_>, right: Cell<'_>) -> Result<std::cmp::Ordering, QueryError> {
+    match (date_day(left), date_day(right)) {
+        (Some(left), Some(right)) => Ok(left.cmp(&right)),
+        _ => numeric_order(left, right),
+    }
+}
+
+fn date_day(value: Cell<'_>) -> Option<i32> {
+    match value {
+        Cell::Scalar(Value::Typed(crate::types::typed::TypedValue::Date(days))) => Some(*days),
+        _ => None,
+    }
 }
 
 fn is_null(value: Cell<'_>) -> bool {

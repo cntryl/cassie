@@ -68,8 +68,9 @@ pub(crate) fn expression(
                 | BinaryOp::Lte
                 | BinaryOp::Gt
                 | BinaryOp::Gte
-                    if numeric_type(left, schema, params)
-                        && numeric_type(right, schema, params) =>
+                    if (numeric_type(left, schema, params)
+                        && numeric_type(right, schema, params))
+                        || date_comparison(left, right, schema, params) =>
                 {
                     Capability::NativeTyped
                 }
@@ -94,6 +95,7 @@ fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
             Some(Value::Int64(_)) => Some(DataType::BigInt),
             Some(Value::Float64(_)) => Some(DataType::Float),
             Some(Value::Bool(_)) => Some(DataType::Boolean),
+            Some(Value::Typed(value)) => Some(value.extended_data_type()),
             Some(Value::Null) | None => Some(DataType::Null),
             _ => None,
         },
@@ -130,6 +132,72 @@ fn numeric_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
                 | DataType::Null
         )
     )
+}
+
+fn date_comparison(
+    left: &Expr,
+    right: &Expr,
+    schema: &[(String, DataType)],
+    params: &[Value],
+) -> bool {
+    let left_date = operand_type(left, schema, params).is_some_and(is_date_type);
+    let right_date = operand_type(right, schema, params).is_some_and(is_date_type);
+    if left_date && right_date {
+        return true;
+    }
+    if (left_date && operand_type(right, schema, params) == Some(DataType::Null))
+        || (right_date && operand_type(left, schema, params) == Some(DataType::Null))
+    {
+        return true;
+    }
+    date_literal_pair(left, right, schema).is_some_and(|(_, text)| {
+        crate::types::temporal::canonical_date(text).is_ok_and(|canonical| canonical == text)
+    })
+}
+
+pub(crate) fn date_literal_pair<'a>(
+    left: &'a Expr,
+    right: &'a Expr,
+    schema: &[(String, DataType)],
+) -> Option<(&'a Expr, &'a str)> {
+    // The binder canonicalizes only a direct DATE-column/string-literal pair.
+    // `date_comparison` admits the pair only when that canonical form is stable.
+    let (literal, text) = if date_column(left, schema) {
+        (
+            right,
+            match right {
+                Expr::StringLiteral(text) => text,
+                _ => return None,
+            },
+        )
+    } else if date_column(right, schema) {
+        (
+            left,
+            match left {
+                Expr::StringLiteral(text) => text,
+                _ => return None,
+            },
+        )
+    } else {
+        return None;
+    };
+    Some((literal, text))
+}
+
+fn is_date_type(data_type: DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::Date | DataType::Extended(crate::types::extended::ExtendedType::Date)
+    )
+}
+
+fn date_column(expr: &Expr, schema: &[(String, DataType)]) -> bool {
+    let Expr::Column(name) = expr else {
+        return false;
+    };
+    schema
+        .iter()
+        .any(|(column, data_type)| column == name && matches!(data_type, DataType::Date))
 }
 
 fn boolean_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {

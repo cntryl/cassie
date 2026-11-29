@@ -1,5 +1,5 @@
 use super::super::capability::Capability;
-use super::super::{TypedBatch, capability, operations};
+use super::super::{capability, operations, TypedBatch};
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr};
@@ -48,17 +48,14 @@ fn should_compare_date_parameters_with_native_day_order() {
         BinaryOp::Gte,
     ];
 
-    // Act / Assert
+    // Act
     for op in operators {
         let expression = Expr::Binary {
             left: Box::new(Expr::Column("d".to_owned())),
             op,
             right: Box::new(Expr::Param(0)),
         };
-        assert_eq!(
-            capability::expression(&expression, batch.schema(), &params),
-            Capability::NativeTyped
-        );
+        let capability = capability::expression(&expression, batch.schema(), &params);
         for lane in 0..batch.len() {
             let scalar = environment
                 .evaluate(&batch, lane, &expression)
@@ -66,6 +63,8 @@ fn should_compare_date_parameters_with_native_day_order() {
             let native = operations::native_value(&batch, lane, &expression, &params)
                 .expect("native DATE comparison")
                 .to_owned();
+            // Assert
+            assert_eq!(capability, Capability::NativeTyped);
             assert_eq!(
                 &native,
                 scalar.get(),

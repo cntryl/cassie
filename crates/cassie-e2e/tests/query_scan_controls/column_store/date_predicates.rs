@@ -1,7 +1,7 @@
 use cassie::app::Cassie;
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
-use cassie::types::Value;
 use cassie::types::typed::TypedValue;
+use cassie::types::Value;
 
 fn fixture() -> (Cassie, cassie::app::CassieSession) {
     // Arrange
@@ -37,7 +37,7 @@ fn fixture() -> (Cassie, cassie::app::CassieSession) {
     (cassie, session)
 }
 
-fn ids(result: &cassie::executor::QueryResult) -> Vec<Value> {
+fn ids(result: &cassie::app::QueryResult) -> Vec<Value> {
     result.rows().iter().map(|row| row[0].clone()).collect()
 }
 
@@ -51,14 +51,14 @@ fn should_execute_date_equality_on_column_batches() {
     let column = cassie
         .execute_sql(
             &session,
-            "SELECT id FROM date_column WHERE d = '2000-01-02' ORDER BY id",
+            "SELECT id FROM date_column WHERE '2000-01-02' = d ORDER BY id",
             vec![],
         )
         .expect("column DATE equality");
     let row = cassie
         .execute_sql(
             &session,
-            "SELECT id FROM date_row WHERE d = '2000-01-02' ORDER BY id",
+            "SELECT id FROM date_row WHERE '2000-01-02' = d ORDER BY id",
             vec![],
         )
         .expect("row DATE equality oracle");
@@ -138,5 +138,40 @@ fn should_execute_bound_date_equality_with_a_date_parameter() {
     assert!(
         vector_delta.batches > 0,
         "DATE parameter must use typed batches"
+    );
+}
+
+#[test]
+fn should_filter_date_count_using_column_batches() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let before = cassie.midge.column_vector_reads_for_diagnostics();
+
+    // Act
+    let column = cassie
+        .execute_sql(
+            &session,
+            "SELECT COUNT(*) FROM date_column WHERE d >= '2000-01-01' AND d < 'infinity'",
+            vec![],
+        )
+        .expect("column filtered count");
+    let row = cassie
+        .execute_sql(
+            &session,
+            "SELECT COUNT(*) FROM date_row WHERE d >= '2000-01-01' AND d < 'infinity'",
+            vec![],
+        )
+        .expect("row filtered count oracle");
+    let vector_delta = cassie
+        .midge
+        .column_vector_reads_for_diagnostics()
+        .since(before);
+
+    // Assert
+    assert_eq!(column.rows(), &[vec![Value::Int64(3)]]);
+    assert_eq!(column.rows(), row.rows());
+    assert!(
+        vector_delta.batches > 0,
+        "DATE filtered count must consume typed batches"
     );
 }

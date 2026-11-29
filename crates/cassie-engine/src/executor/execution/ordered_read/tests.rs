@@ -493,8 +493,65 @@ fn should_reserve_ordered_column_heap_capacity_before_retaining_candidates() {
 }
 
 #[test]
-fn should_use_authoritative_column_batches_for_filtered_top_k_with_ties_nulls_and_offset() {
+fn should_preserve_cross_batch_top_k_ordering() {
     // Arrange
+    let fixture = ordered_top_k_fixture();
+    let sql = "SELECT note FROM ordered_top_k_column WHERE active = true \
+               ORDER BY score DESC NULLS LAST LIMIT 20 OFFSET 5";
+    let heap_sql = sql.replace("ordered_top_k_column", "ordered_top_k_row");
+    let expected_desc = expected_ordered_page(&fixture.rows, true, false, 20, 5);
+    let expected_nulls = expected_ordered_page(&fixture.rows, false, true, 5, 0);
+    let before = fixture.cassie.midge.column_vector_reads_for_diagnostics();
+
+    // Act
+    let column_rows = fixture
+        .cassie
+        .execute_sql(&fixture.session, sql, vec![])
+        .expect("column ordered page")
+        .rows()
+        .to_vec();
+    let vector_delta = fixture
+        .cassie
+        .midge
+        .column_vector_reads_for_diagnostics()
+        .since(before);
+    let null_rows = fixture
+        .cassie
+        .execute_sql(
+            &fixture.session,
+            "SELECT note FROM ordered_top_k_column WHERE active = true \
+             ORDER BY score ASC NULLS FIRST LIMIT 5",
+            vec![],
+        )
+        .expect("NULL-first ordered page")
+        .rows()
+        .to_vec();
+    let heap_rows = fixture
+        .cassie
+        .execute_sql(&fixture.session, &heap_sql, vec![])
+        .expect("heap ordered-page oracle")
+        .rows()
+        .to_vec();
+
+    // Assert
+    assert_eq!(column_rows, expected_desc);
+    assert_eq!(column_rows, heap_rows);
+    assert_eq!(column_rows.len(), 20);
+    assert!(
+        vector_delta.batches > 1,
+        "must consume multiple typed batches"
+    );
+    assert_eq!(vector_delta.row_documents_built, 0);
+    assert_eq!(null_rows, expected_nulls);
+}
+
+struct OrderedTopKFixture {
+    cassie: Cassie,
+    session: CassieSession,
+    rows: Vec<(String, bool, Option<i64>, String)>,
+}
+
+fn ordered_top_k_fixture() -> OrderedTopKFixture {
     let mut config = crate::config::CassieRuntimeConfig::default();
     config.limits.query_timeout_ms = 0;
     config.limits.parallel_scan_workers = 1;
@@ -554,49 +611,11 @@ fn should_use_authoritative_column_batches_for_filtered_top_k_with_ties_nulls_an
             )
             .expect("seed rows");
     }
-    let sql = "SELECT note FROM ordered_top_k_column WHERE active = true \
-               ORDER BY score DESC NULLS LAST LIMIT 20 OFFSET 5";
-    let heap_sql = sql.replace("ordered_top_k_column", "ordered_top_k_row");
-    let expected_desc = expected_ordered_page(&source_rows, true, false, 20, 5);
-    let expected_nulls = expected_ordered_page(&source_rows, false, true, 5, 0);
-    let before = cassie.midge.column_vector_reads_for_diagnostics();
-
-    // Act
-    let column_rows = cassie
-        .execute_sql(&session, sql, vec![])
-        .expect("column ordered page")
-        .rows()
-        .to_vec();
-    let vector_delta = cassie
-        .midge
-        .column_vector_reads_for_diagnostics()
-        .since(before);
-    let null_rows = cassie
-        .execute_sql(
-            &session,
-            "SELECT note FROM ordered_top_k_column WHERE active = true \
-             ORDER BY score ASC NULLS FIRST LIMIT 5",
-            vec![],
-        )
-        .expect("NULL-first ordered page")
-        .rows()
-        .to_vec();
-    let heap_rows = cassie
-        .execute_sql(&session, &heap_sql, vec![])
-        .expect("heap ordered-page oracle")
-        .rows()
-        .to_vec();
-
-    // Assert
-    assert_eq!(column_rows, expected_desc);
-    assert_eq!(column_rows, heap_rows);
-    assert_eq!(column_rows.len(), 20);
-    assert!(
-        vector_delta.batches > 1,
-        "the page must consume multiple typed batches"
-    );
-    assert_eq!(vector_delta.row_documents_built, 0);
-    assert_eq!(null_rows, expected_nulls);
+    OrderedTopKFixture {
+        cassie,
+        session,
+        rows: source_rows,
+    }
 }
 
 #[test]

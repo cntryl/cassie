@@ -70,18 +70,16 @@ pub(crate) fn try_execute(
         let identity_index = batch
             .column_index(crate::types::row_identity::ROW_IDENTITY_COLUMN)
             .ok_or_else(|| QueryError::General("validated row identity missing".to_owned()))?;
-        retain_batch_candidates(
-            &mut top,
-            &batch,
+        let context = CandidateBatchContext {
             order_index,
             identity_index,
-            &spec,
+            spec: &spec,
             params,
             functions,
             session,
             controls,
-            &mut heap_memory,
-        )?;
+        };
+        retain_batch_candidates(&mut top, &batch, &context, &mut heap_memory)?;
     }
     check_timeout(controls)?;
     let rows = finish(top, &spec, controls, heap_memory)?;
@@ -114,54 +112,16 @@ fn eligible_spec<'a>(
     if super::super::super::order_alias_shadow::order_alias_shadows_source(cassie, plan) {
         return Ok(None);
     }
-    if plan.command.is_some()
-        || !plan.ctes.is_empty()
-        || plan.distinct
-        || !plan.distinct_on.is_empty()
-        || !plan.group_by.is_empty()
-        || plan.having.is_some()
-        || plan.set.is_some()
-        || plan.order.len() != 1
-        || plan.projection.is_empty()
-        || plan
-            .projection
-            .iter()
-            .any(|item| !matches!(item, SelectItem::Column { .. }))
-    {
+    if !simple_plan_shape(plan) {
         return Ok(None);
     }
     let Some(collection) = crate::sql::physical_collection(&plan.source) else {
         return Ok(None);
     };
-    if !cassie
-        .catalog
-        .collection_storage_mode(collection)
-        .is_some_and(crate::catalog::collections::CollectionStorageMode::uses_column_store_storage)
-    {
+    if !column_source_without_overlay(cassie, session, collection) {
         return Ok(None);
     }
-    if session.is_some_and(|session| session.has_collection_changes(collection)) {
-        // Keep staged overwrite/delete ordering on the established route until
-        // its complete source parity is covered by a focused probe.
-        return Ok(None);
-    }
-    let Some(limit_value) = plan.limit_value() else {
-        return Ok(None);
-    };
-    if limit_value < 0 {
-        return Ok(None);
-    }
-    let offset_value = plan.offset_value().unwrap_or(0);
-    if offset_value < 0 {
-        return Ok(None);
-    }
-    let (Some(limit), Some(offset)) = (
-        usize::try_from(limit_value).ok(),
-        usize::try_from(offset_value).ok(),
-    ) else {
-        return Ok(None);
-    };
-    let Some(top_needed) = limit.checked_add(offset) else {
+    let Some((limit, offset, top_needed)) = finite_window(plan) else {
         return Ok(None);
     };
     let Expr::Column(order_column) = &plan.order[0].expr else {
@@ -177,65 +137,15 @@ fn eligible_spec<'a>(
     let Some(schema) = schema else {
         return Ok(None);
     };
-    let Some(order_type) = declared_field_type(&schema, order_column) else {
+    if !supported_rank_type(&schema, order_column) {
+        return Ok(None);
+    }
+    let Some(scan_fields) = ordered_scan_fields(plan, &schema, order_column, params) else {
         return Ok(None);
     };
-    if !matches!(
-        order_type,
-        DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float | DataType::Boolean
-    ) {
+    if has_covering_column_route(cassie, collection, &schema, &scan_fields) {
         return Ok(None);
     }
-
-    let mut scan_fields = Vec::new();
-    push_field(
-        &mut scan_fields,
-        crate::types::row_identity::ROW_IDENTITY_COLUMN,
-    );
-    push_field(&mut scan_fields, order_column);
-    for item in &plan.projection {
-        if let SelectItem::Column { name, .. } = item {
-            if !crate::types::row_identity::is_identity_reference(name, schema.declares_id())
-                && declared_field_type(&schema, name).is_none()
-            {
-                return Ok(None);
-            }
-            push_field(&mut scan_fields, name);
-        }
-    }
-    if let Some(filter) = &plan.filter {
-        collect_columns(filter, &mut scan_fields);
-    }
-    let filter_schema = typed_schema(&schema);
-    if plan.filter.as_ref().is_some_and(|filter| {
-        crate::executor::typed_batch::capability::expression(filter, &filter_schema, params)
-            != crate::executor::typed_batch::capability::Capability::NativeTyped
-    }) {
-        return Ok(None);
-    }
-    if scan_fields.iter().any(|name| {
-        if crate::types::row_identity::is_identity_reference(name, schema.declares_id()) {
-            return false;
-        }
-        declared_field_type(&schema, name).is_none_or(|data_type| {
-            !crate::executor::typed_batch::column_vector_eligibility::supports_type(&data_type)
-        })
-    }) {
-        return Ok(None);
-    }
-
-    // Preserve the existing covering-column route before opening this source.
-    let selected_fields = scan_fields
-        .iter()
-        .filter(|field| {
-            !crate::types::row_identity::is_identity_reference(field, schema.declares_id())
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    if crate::executor::scan::has_covering_column_index(cassie, collection, &selected_fields) {
-        return Ok(None);
-    }
-
     Ok(Some(Spec {
         collection,
         order_column,
@@ -248,6 +158,112 @@ fn eligible_spec<'a>(
         offset,
         top_needed,
     }))
+}
+
+fn simple_plan_shape(plan: &LogicalPlan) -> bool {
+    plan.command.is_none()
+        && plan.ctes.is_empty()
+        && !plan.distinct
+        && plan.distinct_on.is_empty()
+        && plan.group_by.is_empty()
+        && plan.having.is_none()
+        && plan.set.is_none()
+        && plan.order.len() == 1
+        && !plan.projection.is_empty()
+        && plan
+            .projection
+            .iter()
+            .all(|item| matches!(item, SelectItem::Column { .. }))
+}
+
+fn column_source_without_overlay(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    collection: &str,
+) -> bool {
+    cassie
+        .catalog
+        .collection_storage_mode(collection)
+        .is_some_and(crate::catalog::collections::CollectionStorageMode::uses_column_store_storage)
+        && !session.is_some_and(|session| session.has_collection_changes(collection))
+}
+
+fn finite_window(plan: &LogicalPlan) -> Option<(usize, usize, usize)> {
+    let limit = usize::try_from(plan.limit_value()?).ok()?;
+    let offset = usize::try_from(plan.offset_value().unwrap_or(0)).ok()?;
+    let top_needed = limit.checked_add(offset)?;
+    Some((limit, offset, top_needed))
+}
+
+fn supported_rank_type(schema: &CollectionSchema, column: &str) -> bool {
+    matches!(
+        declared_field_type(schema, column),
+        Some(
+            DataType::SmallInt
+                | DataType::Int
+                | DataType::BigInt
+                | DataType::Float
+                | DataType::Boolean
+        )
+    )
+}
+
+fn ordered_scan_fields(
+    plan: &LogicalPlan,
+    schema: &CollectionSchema,
+    order_column: &str,
+    params: &[Value],
+) -> Option<Vec<String>> {
+    let mut fields = vec![crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned()];
+    push_field(&mut fields, order_column);
+    for item in &plan.projection {
+        let SelectItem::Column { name, .. } = item else {
+            return None;
+        };
+        if !crate::types::row_identity::is_identity_reference(name, schema.declares_id())
+            && declared_field_type(schema, name).is_none()
+        {
+            return None;
+        }
+        push_field(&mut fields, name);
+    }
+    if let Some(filter) = &plan.filter {
+        collect_columns(filter, &mut fields);
+    }
+    let filter_schema = typed_schema(schema);
+    if plan.filter.as_ref().is_some_and(|filter| {
+        crate::executor::typed_batch::capability::expression(filter, &filter_schema, params)
+            != crate::executor::typed_batch::capability::Capability::NativeTyped
+    }) || !supported_scan_fields(schema, &fields)
+    {
+        return None;
+    }
+    Some(fields)
+}
+
+fn supported_scan_fields(schema: &CollectionSchema, fields: &[String]) -> bool {
+    fields.iter().all(|name| {
+        crate::types::row_identity::is_identity_reference(name, schema.declares_id())
+            || declared_field_type(schema, name).is_some_and(|data_type| {
+                crate::executor::typed_batch::column_vector_eligibility::supports_type(&data_type)
+            })
+    })
+}
+
+fn has_covering_column_route(
+    cassie: &Cassie,
+    collection: &str,
+    schema: &CollectionSchema,
+    fields: &[String],
+) -> bool {
+    let selected = fields
+        .iter()
+        .filter(|field| {
+            !crate::types::row_identity::is_identity_reference(field, schema.declares_id())
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    crate::executor::scan::has_covering_column_index(cassie, collection, &selected)
 }
 
 fn declared_field_type(schema: &CollectionSchema, name: &str) -> Option<DataType> {
@@ -366,106 +382,156 @@ fn compare_candidate_parts(
         .then_with(|| identity.cmp(&other.identity))
 }
 
+struct CandidateBatchContext<'a, 'plan> {
+    order_index: usize,
+    identity_index: usize,
+    spec: &'a Spec<'plan>,
+    params: &'a [Value],
+    functions: &'a std::collections::HashMap<String, FunctionMeta>,
+    session: Option<&'a CassieSession>,
+    controls: &'a QueryExecutionControls,
+}
+
 fn retain_batch_candidates(
     top: &mut BinaryHeap<Candidate>,
     input: &TypedBatch,
-    order_index: usize,
-    identity_index: usize,
-    spec: &Spec<'_>,
-    params: &[Value],
-    functions: &std::collections::HashMap<String, FunctionMeta>,
-    session: Option<&CassieSession>,
-    controls: &QueryExecutionControls,
+    context: &CandidateBatchContext<'_, '_>,
     heap_memory: &mut QueryMemoryReservation,
 ) -> Result<(), QueryError> {
     let mut projected = None;
     for lane in 0..input.len() {
-        check_timeout(controls)?;
-        let order_cell = input.cell(order_index, lane)?;
-        let order_value = order_cell.to_owned();
-        let identity_cell = input.cell(identity_index, lane)?;
-        let identity_cell_bytes = crate::executor::typed_batch::scalar::cell_heap(identity_cell)?;
-        let identity = match identity_cell {
-            Cell::Text(identity) => identity,
-            Cell::Scalar(Value::String(identity)) => identity.as_str(),
-            _ => return Err(QueryError::General("row identity is not text".to_owned())),
-        };
-        if top.len() == spec.top_needed
-            && top.peek().is_some_and(|worst| {
-                compare_candidate_parts(
-                    &order_value,
-                    identity,
-                    worst,
-                    &spec.direction,
-                    spec.nulls.clone(),
-                ) != Ordering::Less
-            })
-        {
+        context.controls.check_interruption()?;
+        let order_value = input.cell(context.order_index, lane)?.to_owned();
+        let identity_cell = input.cell(context.identity_index, lane)?;
+        let identity = identity_text(identity_cell)?;
+        if !candidate_would_enter(top, &order_value, identity, context.spec) {
             continue;
         }
         if projected.is_none() {
-            projected =
-                Some(input.project(controls, spec.projection, params, functions, session)?);
+            projected = Some(input.project(
+                context.controls,
+                context.spec.projection,
+                context.params,
+                context.functions,
+                context.session,
+            )?);
         }
         let projected = projected
             .as_ref()
             .expect("projection initialized for winner");
-        let order_bytes = crate::executor::typed_batch::scalar::cell_heap(order_cell)?;
-        let mut row_bytes = add(
-            size_of::<Candidate>() + size_of::<BatchRow>(),
-            add(
-                mul(projected.schema().len(), size_of::<(String, Value)>())?,
-                add(
-                    mul(projected.schema().len(), size_of::<DataType>())?,
-                    add(
-                        add(identity_cell_bytes, order_bytes)?,
-                        size_of::<Vec<DataType>>()
-                            + size_of::<QueryMemoryReservation>()
-                            + 4 * size_of::<usize>(),
-                    )?,
-                )?,
-            )?,
-        )?;
-        for (column, (name, data_type)) in projected.schema().iter().enumerate() {
-            row_bytes = add(
-                row_bytes,
-                add(name.len(), data_type_clone_bytes(data_type)?)?,
-            )?;
-            row_bytes = add(
-                row_bytes,
-                crate::executor::typed_batch::scalar::cell_heap(projected.cell(column, lane)?)?,
-            )?;
-        }
-        let row_memory = controls.reserve_query_memory(row_bytes)?;
-        let identity_value = identity_cell.to_owned();
-        let Value::String(identity) = identity_value else {
-            return Err(QueryError::General("row identity is not text".to_owned()));
-        };
-        let order_value = order_cell.to_owned();
-        let mut values = Vec::with_capacity(projected.schema().len());
-        let mut row_types = Vec::with_capacity(projected.schema().len());
-        for (column, (name, data_type)) in projected.schema().iter().enumerate() {
-            values.push((name.clone(), projected.cell(column, lane)?.to_owned()));
-            row_types.push(data_type.clone());
-        }
-        let mut row = BatchRow::from_projected_values(values);
-        row.set_data_types(Arc::new(row_types));
-        row = row.with_query_memory(Some(Arc::new(row_memory)));
-        let candidate = Candidate {
-            row,
-            order_value,
-            identity,
-            direction: spec.direction.clone(),
-            nulls: spec.nulls.clone(),
-        };
-        if top.len() < spec.top_needed {
-            grow_heap(top, heap_memory, spec.top_needed)?;
-            top.push(candidate);
-        } else {
-            top.pop();
-            top.push(candidate);
-        }
+        let candidate = materialize_candidate(input, projected, lane, context)?;
+        retain_candidate(top, candidate, context.spec.top_needed, heap_memory)?;
     }
+    Ok(())
+}
+
+fn identity_text<'a>(cell: Cell<'a>) -> Result<&'a str, QueryError> {
+    match cell {
+        Cell::Text(identity) => Ok(identity),
+        Cell::Scalar(Value::String(identity)) => Ok(identity.as_str()),
+        _ => Err(QueryError::General("row identity is not text".to_owned())),
+    }
+}
+
+fn candidate_would_enter(
+    top: &BinaryHeap<Candidate>,
+    order_value: &Value,
+    identity: &str,
+    spec: &Spec<'_>,
+) -> bool {
+    top.len() < spec.top_needed
+        || top.peek().is_some_and(|worst| {
+            compare_candidate_parts(
+                order_value,
+                identity,
+                worst,
+                &spec.direction,
+                spec.nulls.clone(),
+            ) == Ordering::Less
+        })
+}
+
+fn materialize_candidate(
+    input: &TypedBatch,
+    projected: &TypedBatch,
+    lane: usize,
+    context: &CandidateBatchContext<'_, '_>,
+) -> Result<Candidate, QueryError> {
+    let order_cell = input.cell(context.order_index, lane)?;
+    let identity_cell = input.cell(context.identity_index, lane)?;
+    let row_memory =
+        candidate_memory(projected, lane, order_cell, identity_cell, context.controls)?;
+    let Value::String(identity) = identity_cell.to_owned() else {
+        return Err(QueryError::General("row identity is not text".to_owned()));
+    };
+    let order_value = order_cell.to_owned();
+    let mut values = Vec::with_capacity(projected.schema().len());
+    let mut row_types = Vec::with_capacity(projected.schema().len());
+    for (column, (name, data_type)) in projected.schema().iter().enumerate() {
+        values.push((name.clone(), projected.cell(column, lane)?.to_owned()));
+        row_types.push(data_type.clone());
+    }
+    let mut row = BatchRow::from_projected_values(values);
+    row.set_data_types(Arc::new(row_types));
+    row = row.with_query_memory(Some(Arc::new(row_memory)));
+    Ok(Candidate {
+        row,
+        order_value,
+        identity,
+        direction: context.spec.direction.clone(),
+        nulls: context.spec.nulls.clone(),
+    })
+}
+
+fn candidate_memory(
+    projected: &TypedBatch,
+    lane: usize,
+    order_cell: Cell<'_>,
+    identity_cell: Cell<'_>,
+    controls: &QueryExecutionControls,
+) -> Result<QueryMemoryReservation, QueryError> {
+    let mut bytes = add(
+        size_of::<Candidate>() + size_of::<BatchRow>(),
+        add(
+            mul(projected.schema().len(), size_of::<(String, Value)>())?,
+            add(
+                mul(projected.schema().len(), size_of::<DataType>())?,
+                size_of::<Vec<DataType>>()
+                    + size_of::<QueryMemoryReservation>()
+                    + 4 * size_of::<usize>(),
+            )?,
+        )?,
+    )?;
+    bytes = add(
+        bytes,
+        crate::executor::typed_batch::scalar::cell_heap(order_cell)?,
+    )?;
+    bytes = add(
+        bytes,
+        crate::executor::typed_batch::scalar::cell_heap(identity_cell)?,
+    )?;
+    for (column, (name, data_type)) in projected.schema().iter().enumerate() {
+        bytes = add(bytes, add(name.len(), data_type_clone_bytes(data_type)?)?)?;
+        bytes = add(
+            bytes,
+            crate::executor::typed_batch::scalar::cell_heap(projected.cell(column, lane)?)?,
+        )?;
+    }
+    Ok(controls.reserve_query_memory(bytes)?)
+}
+
+fn retain_candidate(
+    top: &mut BinaryHeap<Candidate>,
+    candidate: Candidate,
+    top_needed: usize,
+    heap_memory: &mut QueryMemoryReservation,
+) -> Result<(), QueryError> {
+    if top.len() < top_needed {
+        grow_heap(top, heap_memory, top_needed)?;
+    } else {
+        top.pop();
+    }
+    top.push(candidate);
     Ok(())
 }
 

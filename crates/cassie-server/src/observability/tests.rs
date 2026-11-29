@@ -1,4 +1,13 @@
 use super::*;
+use std::sync::{Mutex, MutexGuard};
+
+static SUBSCRIBER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn subscriber_test_lock() -> MutexGuard<'static, ()> {
+    SUBSCRIBER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 #[test]
 fn should_keep_otlp_disabled_without_an_explicit_opt_in() {
@@ -56,6 +65,8 @@ fn should_reject_an_endpoint_with_a_credential_or_non_grpc_path() {
 
 #[test]
 fn should_keep_otel_only_spans_disabled_under_the_normal_log_subscriber() {
+    let _subscriber_lock = subscriber_test_lock();
+
     // Arrange
     let subscriber = tracing_subscriber::registry()
         .with(tracing_subscriber::fmt::layer().with_filter(log_filter()));
@@ -104,6 +115,8 @@ impl TraceService for Recorder {
 
 #[test]
 fn should_export_only_allowlisted_transport_trace_data() {
+    let _subscriber_lock = subscriber_test_lock();
+
     // Arrange
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

@@ -116,7 +116,13 @@ impl<'a> TypedScanStream<'a> {
         authoritative_only: bool,
     ) -> Result<Option<Self>, QueryError> {
         conversion::check_controls(controls)?;
-        let Some((schema, memory)) = projected_schema(cassie, collection, fields, controls)? else {
+        let (catalog_schema, _catalog_memory) = cassie
+            .catalog
+            .clone_schema_with_controls(collection, controls)?;
+        let Some(catalog_schema) = catalog_schema else {
+            return Ok(None);
+        };
+        let Some((schema, memory)) = projected_schema(&catalog_schema, fields, controls)? else {
             return Ok(None);
         };
         if !authoritative_only
@@ -344,18 +350,13 @@ struct ProfileLanes {
     json: usize,
 }
 
+type ProjectedSchema = (Vec<(String, DataType)>, QueryMemoryReservation);
+
 fn projected_schema(
-    cassie: &Cassie,
-    collection: &str,
+    catalog_schema: &crate::catalog::CollectionSchema,
     fields: &[String],
     controls: &QueryExecutionControls,
-) -> Result<Option<(Vec<(String, DataType)>, QueryMemoryReservation)>, QueryError> {
-    let (catalog_schema, _catalog_memory) = cassie
-        .catalog
-        .clone_schema_with_controls(collection, controls)?;
-    let Some(catalog_schema) = catalog_schema else {
-        return Ok(None);
-    };
+) -> Result<Option<ProjectedSchema>, QueryError> {
     let bytes = fields.iter().try_fold(512, |bytes, field| {
         add(
             bytes,

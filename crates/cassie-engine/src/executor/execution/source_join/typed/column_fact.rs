@@ -225,9 +225,7 @@ fn eligible_sources(
     ) else {
         return None;
     };
-    let Some(mut fact_fields) = collection_scan_fields(env, fact_collection) else {
-        return None;
-    };
+    let mut fact_fields = collection_scan_fields(env, fact_collection)?;
     fact_fields.push(crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned());
     if !env
         .cassie
@@ -250,9 +248,7 @@ fn eligible_sources(
     {
         return None;
     }
-    let Some(fact_schema) = env.cassie.catalog.get_schema(fact_collection) else {
-        return None;
-    };
+    let fact_schema = env.cassie.catalog.get_schema(fact_collection)?;
     if crate::executor::typed_batch::column_vector_eligibility::type_eligibility(
         fact_schema.fields.iter().map(|field| &field.data_type),
     ) != crate::executor::typed_batch::ColumnVectorEligibility::Eligible

@@ -259,10 +259,16 @@ fn bind_join_keys(
     let Some(fact_schema) = env.cassie.catalog.get_schema(&sources.fact_collection) else {
         return Ok(None);
     };
+    let Some(fact_qualifier) = source_qualifier(spec.left) else {
+        return Ok(None);
+    };
     let mut left_columns =
         collection_join_columns(env, &sources.fact_collection).unwrap_or_default();
-    if let QuerySource::Aliased { alias, .. } = spec.left {
-        left_columns.extend(qualify_column_names(sources.fact_fields.clone(), alias));
+    if matches!(spec.left, QuerySource::Aliased { .. }) {
+        left_columns.extend(qualify_column_names(
+            sources.fact_fields.clone(),
+            &fact_qualifier,
+        ));
     }
     let right_columns = qualify_column_names(
         dimension_fields
@@ -312,9 +318,6 @@ fn bind_join_keys(
     {
         return Ok(None);
     }
-    let Some(fact_qualifier) = source_qualifier(spec.left) else {
-        return Ok(None);
-    };
     Ok(Some(FactJoinBinding {
         fact_key,
         fact_qualifier,

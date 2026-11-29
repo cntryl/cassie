@@ -77,7 +77,7 @@ fn should_execute_date_equality_on_column_batches() {
 }
 
 #[test]
-fn should_execute_date_ranges_with_null_and_infinity_on_column_batches() {
+fn should_preserve_date_range_boundaries_on_column_batches() {
     // Arrange
     let (cassie, session) = fixture();
     let before = cassie.midge.column_vector_reads_for_diagnostics();
@@ -173,5 +173,9 @@ fn should_filter_date_count_using_column_batches() {
     assert!(
         vector_delta.batches > 0,
         "DATE filtered count must consume typed batches"
+    );
+    assert_eq!(
+        vector_delta.row_documents_built, 0,
+        "DATE filtered count must not rebuild full row documents"
     );
 }

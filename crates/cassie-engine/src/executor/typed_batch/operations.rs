@@ -140,45 +140,16 @@ impl TypedBatch {
                     columns.push(self.project_column(controls, index)?);
                 }
                 SelectItem::Expr { expr, alias } => {
-                    let type_owner = env.result_type(self, expr)?;
-                    scratch.try_grow(add(
-                        alias
-                            .as_ref()
-                            .map_or_else(|| expr.implicit_output_name().len(), String::len),
-                        data_type_clone_bytes(type_owner.get())?,
-                    )?)?;
-                    let mut memory =
-                        controls.reserve_query_memory(mul(self.len(), size_of::<Value>())?)?;
-                    let mut values = Vec::with_capacity(self.len());
-                    let native = capability::expression(expr, self.schema(), params)
-                        == Capability::NativeTyped;
-                    let (date_literals, literal_memory) =
-                        prepared_date_literals(controls, expr, self.schema(), native)?;
-                    for lane in 0..self.len() {
-                        check_controls(controls)?;
-                        if native {
-                            let value = native_value_with_date_literals(
-                                self,
-                                lane,
-                                expr,
-                                params,
-                                &date_literals,
-                            )?;
-                            memory.try_grow(super::scalar::cell_heap(value)?)?;
-                            values.push(value.to_owned());
-                        } else {
-                            let value = env.evaluate(self, lane, expr)?;
-                            memory.try_grow(value_clone_bytes(value.get())?)?;
-                            values.push(value.get().clone());
-                        }
-                    }
-                    drop(date_literals);
-                    drop(literal_memory);
-                    columns.push(Column::from_values(controls, type_owner.get(), &values)?);
-                    schema.push((
-                        alias.clone().unwrap_or_else(|| expr.implicit_output_name()),
-                        type_owner.get().clone(),
-                    ));
+                    let (column, label, data_type) = self.project_expression(
+                        controls,
+                        expr,
+                        alias.as_deref(),
+                        params,
+                        &env,
+                        &mut scratch,
+                    )?;
+                    columns.push(column);
+                    schema.push((label, data_type));
                 }
                 _ => {
                     return Err(invalid(
@@ -188,6 +159,45 @@ impl TypedBatch {
             }
         }
         Self::from_views(controls, &schema, &columns, self.len(), None)
+    }
+
+    fn project_expression(
+        &self,
+        controls: &QueryExecutionControls,
+        expr: &Expr,
+        alias: Option<&str>,
+        params: &[Value],
+        env: &Environment<'_>,
+        scratch: &mut QueryMemoryReservation,
+    ) -> Result<(Column, String, crate::types::DataType), QueryError> {
+        let type_owner = env.result_type(self, expr)?;
+        scratch.try_grow(add(
+            alias.map_or_else(|| expr.implicit_output_name().len(), str::len),
+            data_type_clone_bytes(type_owner.get())?,
+        )?)?;
+        let mut memory = controls.reserve_query_memory(mul(self.len(), size_of::<Value>())?)?;
+        let mut values = Vec::with_capacity(self.len());
+        let native = capability::expression(expr, self.schema(), params) == Capability::NativeTyped;
+        let (date_literals, literal_memory) =
+            prepared_date_literals(controls, expr, self.schema(), native)?;
+        for lane in 0..self.len() {
+            check_controls(controls)?;
+            if native {
+                let value =
+                    native_value_with_date_literals(self, lane, expr, params, &date_literals)?;
+                memory.try_grow(super::scalar::cell_heap(value)?)?;
+                values.push(value.to_owned());
+            } else {
+                let value = env.evaluate(self, lane, expr)?;
+                memory.try_grow(value_clone_bytes(value.get())?)?;
+                values.push(value.get().clone());
+            }
+        }
+        drop(date_literals);
+        drop(literal_memory);
+        let column = Column::from_values(controls, type_owner.get(), &values)?;
+        let label = alias.map_or_else(|| expr.implicit_output_name(), str::to_owned);
+        Ok((column, label, type_owner.get().clone()))
     }
 
     fn project_column(
@@ -203,6 +213,7 @@ impl TypedBatch {
     }
 }
 
+#[cfg(test)]
 pub(super) fn native_value<'a>(
     batch: &'a TypedBatch,
     lane: usize,
@@ -274,48 +285,54 @@ fn native_value_with_date_literals<'a>(
         Expr::Binary { left, op, right } => {
             let left = native_value_with_date_literals(batch, lane, left, params, date_literals)?;
             let right = native_value_with_date_literals(batch, lane, right, params, date_literals)?;
-            if matches!(op, BinaryOp::And | BinaryOp::Or) {
-                let (left, right) = (truth(left)?, truth(right)?);
-                let value = match (op, left, right) {
-                    (BinaryOp::And, Some(false), _) | (BinaryOp::And, _, Some(false)) => {
-                        Some(false)
-                    }
-                    (BinaryOp::And, Some(true), Some(true))
-                    | (BinaryOp::Or, Some(true), _)
-                    | (BinaryOp::Or, _, Some(true)) => Some(true),
-                    (BinaryOp::Or, Some(false), Some(false)) => Some(false),
-                    _ => None,
-                };
-                return Ok(value.map_or(Cell::Null, Cell::Boolean));
-            }
-            if matches!(op, BinaryOp::IsDistinctFrom | BinaryOp::IsNotDistinctFrom) {
-                // Two NULLs are not distinct and one NULL is distinct; otherwise
-                // the same admitted primitive/date order as native `=` decides.
-                let equal = match (is_null(left), is_null(right)) {
-                    (true, true) => true,
-                    (true, false) | (false, true) => false,
-                    (false, false) => comparison_order(left, right)?.is_eq(),
-                };
-                return Ok(Cell::Boolean(
-                    equal == matches!(op, BinaryOp::IsNotDistinctFrom),
-                ));
-            }
-            if is_null(left) || is_null(right) {
-                return Ok(Cell::Null);
-            }
-            let order = comparison_order(left, right)?;
-            Ok(Cell::Boolean(match op {
-                BinaryOp::Eq => order.is_eq(),
-                BinaryOp::NotEq => !order.is_eq(),
-                BinaryOp::Lt => order.is_lt(),
-                BinaryOp::Lte => !order.is_gt(),
-                BinaryOp::Gt => order.is_gt(),
-                BinaryOp::Gte => !order.is_lt(),
-                _ => return Err(invalid("unqualified native binary kernel")),
-            }))
+            native_binary(*op, left, right)
         }
         _ => Err(invalid("unqualified native expression kernel")),
     }
+}
+
+fn native_binary<'a>(
+    op: BinaryOp,
+    left: Cell<'a>,
+    right: Cell<'a>,
+) -> Result<Cell<'a>, QueryError> {
+    if matches!(op, BinaryOp::And | BinaryOp::Or) {
+        let (left, right) = (truth(left)?, truth(right)?);
+        let value = match (op, left, right) {
+            (BinaryOp::And, Some(false), _) | (BinaryOp::And, _, Some(false)) => Some(false),
+            (BinaryOp::And, Some(true), Some(true))
+            | (BinaryOp::Or, Some(true), _)
+            | (BinaryOp::Or, _, Some(true)) => Some(true),
+            (BinaryOp::Or, Some(false), Some(false)) => Some(false),
+            _ => None,
+        };
+        return Ok(value.map_or(Cell::Null, Cell::Boolean));
+    }
+    if matches!(op, BinaryOp::IsDistinctFrom | BinaryOp::IsNotDistinctFrom) {
+        // Two NULLs are not distinct and one NULL is distinct; otherwise
+        // the same admitted primitive/date order as native `=` decides.
+        let equal = match (is_null(left), is_null(right)) {
+            (true, true) => true,
+            (true, false) | (false, true) => false,
+            (false, false) => comparison_order(left, right)?.is_eq(),
+        };
+        return Ok(Cell::Boolean(
+            equal == matches!(op, BinaryOp::IsNotDistinctFrom),
+        ));
+    }
+    if is_null(left) || is_null(right) {
+        return Ok(Cell::Null);
+    }
+    let order = comparison_order(left, right)?;
+    Ok(Cell::Boolean(match op {
+        BinaryOp::Eq => order.is_eq(),
+        BinaryOp::NotEq => !order.is_eq(),
+        BinaryOp::Lt => order.is_lt(),
+        BinaryOp::Lte => !order.is_gt(),
+        BinaryOp::Gt => order.is_gt(),
+        BinaryOp::Gte => !order.is_lt(),
+        _ => return Err(invalid("unqualified native binary kernel")),
+    }))
 }
 
 fn date_literal_count(expr: &Expr, schema: &[(String, crate::types::DataType)]) -> usize {
@@ -337,7 +354,7 @@ fn prepared_date_literals(
         .unwrap_or(0);
     let memory = controls.reserve_query_memory(mul(count, size_of::<(usize, Value)>())?)?;
     let mut literals = Vec::with_capacity(count);
-    if native {
+    if count > 0 {
         collect_date_literals(expr, schema, &mut literals)?;
         literals.sort_unstable_by_key(|(identity, _)| *identity);
     }

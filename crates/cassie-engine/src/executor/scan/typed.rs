@@ -369,7 +369,7 @@ fn projected_schema(
         let data_type = if is_identity_reference(field, catalog_schema.declares_id()) {
             DataType::Text
         } else {
-            let Some(data_type) = field_data_type(Some(&catalog_schema), field) else {
+            let Some(data_type) = field_data_type(Some(catalog_schema), field) else {
                 return Ok(None);
             };
             memory.try_grow(data_type_clone_bytes(data_type)?)?;

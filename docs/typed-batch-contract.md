@@ -252,6 +252,18 @@ CBC1 numeric predicate/aggregate handoffs under #758. Grouped, DISTINCT output,
 expression and other excluded combinations retain their documented existing
 boundaries. The contract records each assigned invariant and its focused probes.
 
+### Direct DATE predicates
+
+The selected #1602/#1603 DATE slice compares direct DATE operands and same-domain
+typed DATE binds with the existing signed day key. It also admits NULL-aware
+comparisons and binder-canonicalized string literals beside direct DATE columns;
+the prepared literal key is reused within each filter batch. DATE-filtered
+ungrouped COUNT uses the typed aggregate's shared predicate capability gate.
+Explicit DATE casts, DATE/TIMESTAMP comparisons, `BETWEEN`, non-direct
+expressions and broader DATE aggregate forms keep their existing scalar
+boundaries. This finite slice does not qualify the 1M-row/default-10MiB memory
+target assigned to #1603.
+
 Common encoded transport reuses existing metadata/generation, row-ID and complete
 field-frame validators and retains immutable source bytes with admitted metadata.
 Numeric CBC1 fields now expose primitive nullable decoded owners through the

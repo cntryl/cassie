@@ -269,7 +269,7 @@ fn bind_join_keys(
             .iter()
             .map(|field| field.name.clone())
             .collect(),
-        &dimension.alias,
+        &sources.dimension.alias,
     );
     let Some(keys) = merge_join_keys(spec.on, &left_columns, &right_columns) else {
         return Ok(None);

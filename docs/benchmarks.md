@@ -39,10 +39,10 @@ manual dispatch also runs registered timed and product smoke owners.
 
 | Workflow | Profiles | Trigger |
 | --- | --- | --- |
-| **Benchmark Tiers 1–3** (`benchmark-tiers.yml`) | `smoke`, `standard`, `full` | Manual or daily |
-| **Benchmark Integration** (`integration.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
-| **Benchmark Endurance** (`endurance.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
-| **Benchmark Soak** (`soak.yml`) | `smoke`, `full` | Manual or monthly |
+| **Benchmark Tiers 1–3** (`benchmark-tiers-1-3.yml`) | `smoke`, `standard`, `full` | Manual or daily |
+| **Benchmark Integration** (`benchmark-integration.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
+| **Benchmark Endurance** (`benchmark-endurance.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
+| **Benchmark Soak** (`benchmark-soak.yml`) | `smoke`, `full` | Manual or monthly |
 
 Scheduled Tiers 1–3, Integration, and Endurance runs use `standard`. Scheduled Soak uses
 `full`. Manual Tier dispatches can select one

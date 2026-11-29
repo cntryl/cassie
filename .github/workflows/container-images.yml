@@ -26,7 +26,7 @@ env:
 
 jobs:
   version:
-    uses: ./.github/workflows/version.yml
+    uses: ./.github/workflows/resolve-version.yml
     permissions:
       contents: read
 

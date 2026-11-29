@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   bench:
-    uses: ./.github/workflows/run-registered-benchmarks.yml
+    uses: ./.github/workflows/benchmark-owner-runner.yml
     with:
       tiers: '6'
       profile: ${{ inputs.profile || 'full' }}

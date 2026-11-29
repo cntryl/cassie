@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   bench:
-    uses: ./.github/workflows/run-registered-benchmarks.yml
+    uses: ./.github/workflows/benchmark-owner-runner.yml
     with:
       tiers: ${{ inputs.tier == 'tier1' && '1' || inputs.tier == 'tier2' && '2' || inputs.tier == 'tier3' && '3' || '1,2,3' }}
       profile: ${{ inputs.profile || 'standard' }}

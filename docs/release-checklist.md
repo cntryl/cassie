@@ -44,7 +44,7 @@ repository permission readback reports Actions enabled, but that setting does no
 no-dispatch instruction.
 
 1. Dispatch the `Publish` workflow from `main` only. Its called `Containers` workflow uses
-   `version.yml` to calculate the release SemVer and refuses to continue if the corresponding
+   `resolve-version.yml` to calculate the release SemVer and refuses to continue if the corresponding
    `v<semver>` repository tag already exists.
 2. Confirm the called `Containers` workflow published the multi-architecture
    `ghcr.io/cntryl/cassie:<semver>` manifest. That tag is immutable: publishing different image

@@ -123,7 +123,7 @@ Tier config overridable via `BENCH_TIER*` env vars (see `crates/cassie-e2e/bench
 ## Containers
 
 Multi-arch image published to `ghcr.io/cntryl/cassie`. The publishing workflow
-is configured in `.github/workflows/containers.yml`. GitHub Actions should remain
+is configured in `.github/workflows/container-images.yml`. GitHub Actions should remain
 enabled; normal push and pull-request workflows are authorized. The publishing
 workflow builds:
 `linux/amd64` and `linux/arm64`, tagged with the `cassie` package SemVer (`main` builds use the stable
@@ -132,7 +132,7 @@ version; branch builds add a `-<branch>.<run>` prerelease suffix).
 ## Versioning
 
 The version is `[package].version` in `crates/cassie-server/Cargo.toml`. The workflow at
-`.github/workflows/version.yml` reads it through Cargo metadata and derives the branch prerelease suffix.
+`.github/workflows/resolve-version.yml` reads it through Cargo metadata and derives the branch prerelease suffix.
 
 ## Constraints
 

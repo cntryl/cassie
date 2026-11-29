@@ -24,7 +24,7 @@ struct FactJoinPlan {
     key_domain: crate::sql::numeric_comparison::NumericComparisonDomain,
 }
 
-pub(super) fn try_execute_authoritative_fact_join(
+pub(in crate::executor::execution::source_join) fn try_execute_authoritative_fact_join(
     env: &SourceExecutionEnv<'_>,
     spec: &JoinExecutionSpec<'_>,
     cte_context: &mut CteContext,

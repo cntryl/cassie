@@ -29,9 +29,6 @@ mod kernels;
 #[path = "source_join/typed.rs"]
 mod typed;
 
-#[path = "source_join/typed/column_fact.rs"]
-mod column_fact;
-
 #[path = "source_join/output.rs"]
 mod output;
 
@@ -44,7 +41,6 @@ use output::finish_retained_join;
 mod retention;
 
 use retention::{JoinResult, JoinRetentionContext, JoinRetentionPhase, PendingJoinDiagnostic};
-pub(super) use column_fact::try_execute_authoritative_fact_join;
 
 #[cfg(test)]
 #[path = "source_join/active_controls_tests.rs"]
@@ -109,7 +105,7 @@ pub(super) fn execute_join_source<'a>(
         {
             return finish_retained_join(env, joined);
         }
-        if let Some(joined) = try_execute_authoritative_fact_join(
+        if let Some(joined) = typed::try_execute_authoritative_fact_join(
             env,
             &spec,
             cte_context,

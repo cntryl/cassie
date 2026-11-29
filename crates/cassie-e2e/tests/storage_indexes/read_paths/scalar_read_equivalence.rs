@@ -1,6 +1,73 @@
 use super::support_read_equivalence::{sql, with_fixture};
 use cassie::types::Value;
 
+fn assert_wildcard_index_result(
+    table: &str,
+    baseline: &cassie::executor::QueryResult,
+    indexed: &cassie::executor::QueryResult,
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+) {
+    assert_eq!(indexed.columns(), baseline.columns(), "{table}");
+    assert_eq!(indexed.rows(), baseline.rows(), "{table}");
+    let field_position = |name: &str| {
+        baseline
+            .columns()
+            .iter()
+            .position(|column| column.name == name)
+            .unwrap_or_else(|| panic!("missing wildcard field {name}"))
+    };
+    let record_id_position = field_position("record_id");
+    let camel_position = field_position("Camel");
+    let dotted_position = field_position("Full.Name");
+    assert_eq!(
+        baseline
+            .rows()
+            .iter()
+            .map(|row| row[record_id_position].clone())
+            .collect::<Vec<_>>(),
+        vec![
+            Value::String("record-004".into()),
+            Value::String("record-003".into())
+        ]
+    );
+    assert_eq!(
+        baseline.rows()[0][camel_position],
+        Value::String("camel-4".into())
+    );
+    assert_eq!(
+        baseline.rows()[0][dotted_position],
+        Value::String("dotted-4".into())
+    );
+    assert_eq!(
+        after["read_paths"]["ordered_bounded_scans"]
+            .as_u64()
+            .unwrap()
+            - before["read_paths"]["ordered_bounded_scans"]
+                .as_u64()
+                .unwrap(),
+        1,
+        "{table} should execute one ordered index scan"
+    );
+    assert_eq!(
+        after["read_paths"]["ordered_rows"].as_u64().unwrap()
+            - before["read_paths"]["ordered_rows"].as_u64().unwrap(),
+        2,
+        "{table} should visit only the requested page"
+    );
+    let expected_index = format!("postgres.public.{table}_page_idx");
+    assert_eq!(
+        after["read_paths"]["last_index_scan_index"].as_str(),
+        Some(expected_index.as_str()),
+        "{table} should visit its selected scalar index"
+    );
+    assert_eq!(
+        after["read_paths"]["collection_scan_rows"].as_u64(),
+        before["read_paths"]["collection_scan_rows"].as_u64(),
+        "{table} should not reconstruct a collection scan"
+    );
+}
+
 fn ids(
     cassie: &cassie::app::Cassie,
     session: &cassie::app::CassieSession,
@@ -247,7 +314,7 @@ fn should_preserve_timestamp_text_expression_index_ordering() {
 }
 
 #[test]
-fn should_use_ordered_scalar_index_for_wildcard_pages_in_both_storage_modes() {
+fn should_use_ordered_scalar_index_for_quoted_wildcard_pages_in_both_storage_modes() {
     // Arrange
     with_fixture("wildcard_index_pages", |cassie, session| {
         let owner = "00112233-4455-6677-8899-aabbccddeeff";
@@ -259,14 +326,14 @@ fn should_use_ordered_scalar_index_for_wildcard_pages_in_both_storage_modes() {
                 cassie,
                 session,
                 &format!(
-                    "CREATE TABLE {table} (partition_key TEXT NOT NULL, owner_id UUID NOT NULL, record_id TEXT NOT NULL, seq INT NOT NULL, payload TEXT) WITH (storage = {storage})"
+                    "CREATE TABLE {table} (partition_key TEXT NOT NULL, owner_id UUID NOT NULL, record_id TEXT NOT NULL, seq INT NOT NULL, payload TEXT, \"Camel\" TEXT NOT NULL, \"Full.Name\" TEXT NOT NULL) WITH (storage = {storage})"
                 ),
             );
             sql(
                 cassie,
                 session,
                 &format!(
-                    "INSERT INTO {table} VALUES ('p1','{owner}','record-001',1,'first'),('p1','{owner}','record-002',2,'second'),('p1','{owner}','record-003',3,'third'),('p1','{owner}','record-004',4,'fourth'),('p1','ffeeddcc-bbaa-9988-7766-554433221100','other-owner',5,'other owner'),('p2','{owner}','other-partition',6,'other partition')"
+                "INSERT INTO {table} VALUES ('p1','{owner}','record-001',1,'first','camel-1','dotted-1'),('p1','{owner}','record-002',2,'second','camel-2','dotted-2'),('p1','{owner}','record-003',3,'third','camel-3','dotted-3'),('p1','{owner}','record-004',4,'fourth','camel-4','dotted-4'),('p1','ffeeddcc-bbaa-9988-7766-554433221100','other-owner',5,'other owner','camel-x','dotted-x'),('p2','{owner}','other-partition',6,'other partition','camel-y','dotted-y')"
                 ),
             );
 
@@ -290,61 +357,7 @@ fn should_use_ordered_scalar_index_for_wildcard_pages_in_both_storage_modes() {
             let after = cassie.metrics();
 
             // Assert
-            assert_eq!(
-                baseline
-                    .columns()
-                    .iter()
-                    .map(|column| column.name.as_str())
-                    .collect::<Vec<_>>(),
-                vec![
-                    "_id",
-                    "partition_key",
-                    "owner_id",
-                    "record_id",
-                    "seq",
-                    "payload"
-                ]
-            );
-            assert_eq!(result.columns(), baseline.columns(), "{table}");
-            assert_eq!(result.rows(), baseline.rows(), "{table}");
-            assert_eq!(
-                baseline
-                    .rows()
-                    .iter()
-                    .map(|row| row[3].clone())
-                    .collect::<Vec<_>>(),
-                vec![
-                    Value::String("record-004".into()),
-                    Value::String("record-003".into())
-                ]
-            );
-            assert_eq!(
-                after["read_paths"]["ordered_bounded_scans"]
-                    .as_u64()
-                    .unwrap()
-                    - before["read_paths"]["ordered_bounded_scans"]
-                        .as_u64()
-                        .unwrap(),
-                1,
-                "{table} should execute one ordered index scan"
-            );
-            assert_eq!(
-                after["read_paths"]["ordered_rows"].as_u64().unwrap()
-                    - before["read_paths"]["ordered_rows"].as_u64().unwrap(),
-                2,
-                "{table} should visit only the requested page"
-            );
-            let expected_index = format!("postgres.public.{table}_page_idx");
-            assert_eq!(
-                after["read_paths"]["last_index_scan_index"].as_str(),
-                Some(expected_index.as_str()),
-                "{table} should visit its selected scalar index"
-            );
-            assert_eq!(
-                after["read_paths"]["collection_scan_rows"].as_u64(),
-                before["read_paths"]["collection_scan_rows"].as_u64(),
-                "{table} should not reconstruct a collection scan"
-            );
+            assert_wildcard_index_result(table, &baseline, &result, &before, &after);
         }
     });
 }

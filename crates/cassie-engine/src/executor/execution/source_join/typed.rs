@@ -10,6 +10,10 @@ use super::{
     JoinRows, PendingJoinDiagnostic, QueryError, SourceExecutionEnv, VectorizedJoinSpec,
 };
 
+#[path = "typed/column_fact.rs"]
+mod column_fact;
+pub(super) use column_fact::try_execute_authoritative_fact_join;
+
 pub(super) fn try_execute(
     env: &SourceExecutionEnv<'_>,
     spec: VectorizedJoinSpec<'_>,

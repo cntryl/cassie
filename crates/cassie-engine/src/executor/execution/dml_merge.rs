@@ -150,7 +150,7 @@ pub(in crate::executor::execution) fn execute_merge(
     )
 }
 
-fn prepare_merge_statement(
+pub(super) fn prepare_merge_statement(
     scope: &ExecutionScope<'_>,
     statement: &MergeStatement,
     outer_qualifiers: &HashSet<String>,

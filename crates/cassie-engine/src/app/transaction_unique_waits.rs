@@ -168,6 +168,10 @@ pub(crate) struct TransactionUniqueWaits {
 }
 
 impl TransactionUniqueWaits {
+    pub(crate) fn has_row_owners(&self) -> bool {
+        !self.state.lock().row_owners.is_empty()
+    }
+
     pub(crate) fn waiting_count(&self) -> usize {
         self.state.lock().waits_for.len()
     }

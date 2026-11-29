@@ -771,6 +771,14 @@ fn execute_delete_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
+        let _row_claim = super::dml::admit_delete_rows(
+            cassie,
+            session,
+            statement,
+            params,
+            user_functions,
+            controls,
+        )?;
         let result = execute_atomic_dml(
             cassie,
             session,
@@ -803,6 +811,14 @@ fn execute_merge_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
+        let _row_claim = super::dml::admit_merge_rows(
+            cassie,
+            session,
+            statement,
+            params,
+            user_functions,
+            controls,
+        )?;
         let result = execute_atomic_dml(
             cassie,
             session,

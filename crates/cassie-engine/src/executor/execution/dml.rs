@@ -27,6 +27,8 @@ mod dml_returning;
 #[cfg(test)]
 #[path = "dml_returning_tests.rs"]
 mod dml_returning_tests;
+#[path = "dml_row_claims.rs"]
+mod dml_row_claims;
 #[path = "dml_row_subquery.rs"]
 mod dml_row_subquery;
 #[path = "dml_subqueries.rs"]
@@ -46,6 +48,7 @@ pub(crate) use dml_insert::{repeatable_conflict_failure, resolve_transaction_con
 pub(crate) use dml_joined::joined_returning_schema;
 pub(crate) use dml_joined_update::{delete_is_joined, update_is_joined};
 pub(super) use dml_merge::execute_merge;
+pub(super) use dml_row_claims::{admit_delete_rows, admit_merge_rows};
 pub(super) use dml_truncate::execute_truncate;
 pub(super) use dml_update::admit_read_committed_update_rows;
 pub(super) use dml_update::execute_update;

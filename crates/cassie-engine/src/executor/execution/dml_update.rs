@@ -288,7 +288,7 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     }
 }
 
-fn matched_dml_rows(
+pub(super) fn matched_dml_rows(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     table: &str,

@@ -95,21 +95,66 @@ pub(in crate::executor::execution::source::source_join) fn try_execute_authorita
         |_| retention.before(JoinRetentionPhase::HashBuild),
     )?;
     let mut joined = JoinRows::try_new(env.controls)?;
+    let probe_metrics = probe_fact_batches(
+        env,
+        &mut fact_stream,
+        &plan,
+        &dimension_rows,
+        &build,
+        retention,
+        &mut joined,
+    )?;
+
+    Ok(Some(JoinResult::new(
+        joined,
+        PendingJoinDiagnostic::Typed {
+            input_rows: crate::runtime::VectorizedJoinInputRows {
+                left: probe_metrics.fact_rows,
+                right: dimension_rows.len(),
+                build: build.build_rows(),
+                probe: probe_metrics.fact_rows,
+            },
+            matched_rows: probe_metrics.matched_rows,
+            batch_size: probe_metrics.batch_size,
+            batches: probe_metrics.output_batches,
+        },
+    )))
+}
+
+struct FactProbeMetrics {
+    fact_rows: usize,
+    output_batches: usize,
+    matched_rows: usize,
+    batch_size: usize,
+}
+
+fn probe_fact_batches(
+    env: &SourceExecutionEnv<'_>,
+    fact_stream: &mut TypedScanStream<'_>,
+    plan: &FactJoinPlan,
+    dimension_rows: &[BatchRow],
+    build: &HashJoinBuild<'_>,
+    retention: &JoinRetentionContext<'_>,
+    joined: &mut JoinRows,
+) -> Result<FactProbeMetrics, QueryError> {
     let batch_size = env
         .cassie
         .runtime
         .limits()
         .vectorized_join_batch_size
         .max(1);
-    let mut fact_rows = 0usize;
-    let mut output_batches = 0usize;
-    let mut matched_rows = 0usize;
+    let mut metrics = FactProbeMetrics {
+        fact_rows: 0,
+        output_batches: 0,
+        matched_rows: 0,
+        batch_size,
+    };
     while let Some(fact_batch) = fact_stream.next_batch_bounded(batch_size)? {
         check_timeout(env.controls)?;
-        fact_rows = fact_rows.saturating_add(fact_batch.len());
+        metrics.fact_rows = metrics.fact_rows.saturating_add(fact_batch.len());
         let mut probe = build.probe_batch(&fact_batch, plan.fact_key, false, batch_size)?;
         while let Some(output) = probe.next_batch(usize::MAX)? {
-            output_batches = output_batches.saturating_add(1);
+            metrics.output_batches = metrics.output_batches.saturating_add(1);
             check_timeout(env.controls)?;
             for lane in 0..output.batch.len() {
                 check_timeout(env.controls)?;
@@ -130,25 +175,11 @@ pub(in crate::executor::execution::source::source_join) fn try_execute_authorita
                     check_timeout(env.controls)?;
                     super::row_from_output(&output.batch, lane, &fact_row, dimension_row).map(Some)
                 })?;
-                matched_rows = matched_rows.saturating_add(1);
+                metrics.matched_rows = metrics.matched_rows.saturating_add(1);
             }
         }
     }
-
-    Ok(Some(JoinResult::new(
-        joined,
-        PendingJoinDiagnostic::Typed {
-            input_rows: crate::runtime::VectorizedJoinInputRows {
-                left: fact_rows,
-                right: dimension_rows.len(),
-                build: build.build_rows(),
-                probe: fact_rows,
-            },
-            matched_rows,
-            batch_size,
-            batches: output_batches,
-        },
-    )))
+    Ok(metrics)
 }
 
 fn eligible_plan(
@@ -156,7 +187,7 @@ fn eligible_plan(
     spec: &JoinExecutionSpec<'_>,
     cte_context: &CteContext,
 ) -> Result<Option<FactJoinPlan>, QueryError> {
-    let Some(sources) = eligible_sources(env, spec)? else {
+    let Some(sources) = eligible_sources(env, spec) else {
         return Ok(None);
     };
     let Some(binding) = bind_join_keys(env, spec, cte_context, &sources)? else {
@@ -176,7 +207,7 @@ fn eligible_plan(
 fn eligible_sources(
     env: &SourceExecutionEnv<'_>,
     spec: &JoinExecutionSpec<'_>,
-) -> Result<Option<FactJoinSources>, QueryError> {
+) -> Option<FactJoinSources> {
     let limits = env.cassie.runtime.limits();
     if !limits.vectorized_joins_enabled
         || limits.operator_switching_enabled.is_enabled()
@@ -186,16 +217,16 @@ fn eligible_sources(
         || !matches!(spec.traversal, RowTraversal::CompleteSource)
         || super::super::source_contains_lateral(spec.right)
     {
-        return Ok(None);
+        return None;
     }
     let (Some(fact_collection), Some(dimension)) = (
         crate::sql::physical_collection(spec.left),
         filtered_heap_dimension(spec.right),
     ) else {
-        return Ok(None);
+        return None;
     };
     let Some(mut fact_fields) = collection_scan_fields(env, fact_collection) else {
-        return Ok(None);
+        return None;
     };
     fact_fields.push(crate::types::row_identity::ROW_IDENTITY_COLUMN.to_owned());
     if !env
@@ -217,22 +248,22 @@ fn eligible_sources(
             &fact_fields,
         )
     {
-        return Ok(None);
+        return None;
     }
     let Some(fact_schema) = env.cassie.catalog.get_schema(fact_collection) else {
-        return Ok(None);
+        return None;
     };
     if crate::executor::typed_batch::column_vector_eligibility::type_eligibility(
         fact_schema.fields.iter().map(|field| &field.data_type),
     ) != crate::executor::typed_batch::ColumnVectorEligibility::Eligible
     {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(FactJoinSources {
+    Some(FactJoinSources {
         fact_collection: fact_collection.to_owned(),
         fact_fields,
         dimension,
-    }))
+    })
 }
 
 fn bind_join_keys(

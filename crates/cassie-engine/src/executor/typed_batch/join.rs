@@ -33,6 +33,7 @@ pub(crate) struct HashJoinBuild<'a> {
     _memory: QueryMemoryReservation,
 }
 
+#[derive(Default)]
 struct ProbeCursor {
     left_lane: usize,
     right_lane: Option<usize>,
@@ -273,17 +274,6 @@ impl HashJoinProbe<'_, '_> {
         probe: impl Fn(),
     ) -> Result<Option<MatchBatch>, QueryError> {
         self.build.next_batch(&mut self.probe, remaining, probe)
-    }
-}
-
-impl Default for ProbeCursor {
-    fn default() -> Self {
-        Self {
-            left_lane: 0,
-            right_lane: None,
-            probing: false,
-            matched: false,
-        }
     }
 }
 

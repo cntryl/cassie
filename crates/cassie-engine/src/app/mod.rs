@@ -204,7 +204,12 @@ mod schema_cleanup;
 mod snapshots;
 mod statement_mutation;
 mod transaction_error;
+mod composite_unique_keys;
 mod transaction_unique_waits;
+pub(crate) use composite_unique_keys::{
+    collect_composite_upsert_unique_keys, collect_written_composite_unique_keys,
+    composite_arbiter_index,
+};
 #[cfg(test)]
 pub(crate) use transaction_unique_waits::install_row_wait_observer;
 pub(crate) use transaction_unique_waits::{

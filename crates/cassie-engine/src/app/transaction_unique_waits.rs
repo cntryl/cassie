@@ -99,10 +99,10 @@ fn observe_row_wait() {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct UniqueTransactionKey {
-    relation: String,
-    constraint: String,
-    field: String,
-    value: String,
+    pub(super) relation: String,
+    pub(super) constraint: String,
+    pub(super) field: String,
+    pub(super) value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

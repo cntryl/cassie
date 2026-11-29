@@ -236,6 +236,203 @@ fn should_restore_transactional_conflict_intent_with_savepoint_rollback() {
     let _ = std::fs::remove_dir_all(path);
 }
 
+const COMPOSITE_CLAIM_SQL: &str = "INSERT INTO composite_claims (owner_id, claim_key, value) VALUES ('00000000-0000-0000-0000-000000000001', 'job', {value})";
+
+fn composite_claim_cassie() -> (cassie::app::Cassie, cassie::app::CassieSession) {
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
+    cassie.startup().expect("startup");
+    let setup = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &setup,
+            "CREATE TABLE composite_claims (owner_id UUID, claim_key TEXT, value INT, PRIMARY KEY (owner_id, claim_key))",
+            vec![],
+        )
+        .expect("create composite claim table");
+    (cassie, setup)
+}
+
+fn composite_claim_sql(value: i32, conflict: &str) -> String {
+    format!(
+        "{} {conflict}",
+        COMPOSITE_CLAIM_SQL.replace("{value}", &value.to_string())
+    )
+}
+
+fn assert_single_composite_claim(cassie: &cassie::app::Cassie, setup: &cassie::app::CassieSession) {
+    let rows = cassie
+        .execute_sql(setup, "SELECT value FROM composite_claims", vec![])
+        .expect("read claim rows");
+    assert_eq!(rows.rows(), vec![vec![cassie::types::Value::Int64(1)]]);
+}
+
+#[test]
+fn should_report_zero_rows_for_transactional_composite_do_nothing_loser() {
+    // Arrange
+    let (cassie, setup) = composite_claim_cassie();
+    let first = cassie.create_session("tester", None);
+    let second = cassie.create_session("tester", None);
+    for session in [&first, &second] {
+        cassie
+            .execute_sql(session, "BEGIN", vec![])
+            .expect("begin transaction");
+    }
+    let conflict = "ON CONFLICT (owner_id, claim_key) DO NOTHING";
+    let staged = cassie
+        .execute_sql(&first, &composite_claim_sql(1, conflict), vec![])
+        .expect("stage owner claim");
+
+    // Act
+    let loser = finish_waiting_upsert(&cassie, &first, &second, &composite_claim_sql(2, conflict));
+    cassie
+        .execute_sql(&second, "COMMIT", vec![])
+        .expect("commit loser");
+
+    // Assert
+    assert_eq!(staged.command(), "INSERT 0 1");
+    assert_eq!(loser.command(), "INSERT 0 0");
+    assert_single_composite_claim(&cassie, &setup);
+}
+
+#[test]
+fn should_report_zero_rows_for_autocommit_composite_do_nothing_loser() {
+    // Arrange
+    let (cassie, setup) = composite_claim_cassie();
+    let owner = cassie.create_session("tester", None);
+    let waiter = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(&owner, "BEGIN", vec![])
+        .expect("begin owner");
+    let conflict = "ON CONFLICT (owner_id, claim_key) DO NOTHING";
+    cassie
+        .execute_sql(&owner, &composite_claim_sql(1, conflict), vec![])
+        .expect("stage owner claim");
+
+    // Act
+    let loser = finish_waiting_upsert(&cassie, &owner, &waiter, &composite_claim_sql(2, conflict));
+
+    // Assert
+    assert_eq!(loser.command(), "INSERT 0 0");
+    assert_single_composite_claim(&cassie, &setup);
+}
+
+#[test]
+fn should_report_zero_rows_for_targetless_composite_do_nothing_loser() {
+    // Arrange
+    let (cassie, setup) = composite_claim_cassie();
+    let first = cassie.create_session("tester", None);
+    let second = cassie.create_session("tester", None);
+    for session in [&first, &second] {
+        cassie
+            .execute_sql(session, "BEGIN", vec![])
+            .expect("begin transaction");
+    }
+    let conflict = "ON CONFLICT DO NOTHING";
+    cassie
+        .execute_sql(&first, &composite_claim_sql(1, conflict), vec![])
+        .expect("stage owner claim");
+
+    // Act
+    let loser = finish_waiting_upsert(&cassie, &first, &second, &composite_claim_sql(2, conflict));
+    cassie
+        .execute_sql(&second, "COMMIT", vec![])
+        .expect("commit loser");
+
+    // Assert
+    assert_eq!(loser.command(), "INSERT 0 0");
+    assert_single_composite_claim(&cassie, &setup);
+}
+
+#[test]
+fn should_not_block_composite_do_nothing_on_a_different_key_tuple() {
+    // Arrange
+    let (cassie, setup) = composite_claim_cassie();
+    let owner = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(&owner, "BEGIN", vec![])
+        .expect("begin owner");
+    cassie
+        .execute_sql(
+            &owner,
+            &composite_claim_sql(1, "ON CONFLICT (owner_id, claim_key) DO NOTHING"),
+            vec![],
+        )
+        .expect("stage owner claim");
+
+    // Act
+    let other = cassie
+        .execute_sql(
+            &setup,
+            "INSERT INTO composite_claims (owner_id, claim_key, value) VALUES ('00000000-0000-0000-0000-000000000001', 'other', 2) ON CONFLICT (owner_id, claim_key) DO NOTHING",
+            vec![],
+        )
+        .expect("disjoint tuple does not wait");
+
+    // Assert
+    assert_eq!(other.command(), "INSERT 0 1");
+    cassie
+        .execute_sql(&owner, "COMMIT", vec![])
+        .expect("commit owner");
+}
+
+#[test]
+fn should_let_exactly_one_racing_composite_do_nothing_report_a_row() {
+    // Arrange
+    let (cassie, setup) = composite_claim_cassie();
+    let cassie = Arc::new(cassie);
+    let barrier = Arc::new(Barrier::new(3));
+    let workers = [1, 2]
+        .into_iter()
+        .map(|value| {
+            let cassie = cassie.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let session = cassie.create_session("tester", None);
+                barrier.wait();
+                cassie.execute_sql(
+                    &session,
+                    &composite_claim_sql(value, "ON CONFLICT (owner_id, claim_key) DO NOTHING"),
+                    vec![],
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+
+    // Act
+    barrier.wait();
+    let commands = workers
+        .into_iter()
+        .map(|worker| {
+            worker
+                .join()
+                .expect("worker")
+                .expect("racing upsert")
+                .command()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|command| command.as_str() == "INSERT 0 1")
+            .count(),
+        1
+    );
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|command| command.as_str() == "INSERT 0 0")
+            .count(),
+        1
+    );
+    let rows = cassie
+        .execute_sql(&setup, "SELECT value FROM composite_claims", vec![])
+        .expect("read claim rows");
+    assert_eq!(rows.rows().len(), 1);
+}
+
 fn finish_waiting_upsert(
     cassie: &cassie::app::Cassie,
     owner: &cassie::app::CassieSession,

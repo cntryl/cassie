@@ -66,7 +66,7 @@ pub fn run_wire(fixture: &Fixture, cycles: Vec<Vec<Vec<u8>>>) -> Vec<Frames> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("private address");
         let address = listener.local_addr().expect("listener address");
         drop(listener);
-        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let shutdown = Arc::new(cassie::shutdown::Shutdown::new());
         let server = tokio::spawn(cassie::pgwire::server::run_with_shutdown(
             address.to_string(),
             fixture.cassie.clone(),
@@ -97,7 +97,7 @@ pub fn run_wire(fixture: &Fixture, cycles: Vec<Vec<Vec<u8>>>) -> Vec<Frames> {
         }
         drop(writer);
         drop(reader);
-        shutdown.notify_one();
+        shutdown.request();
         server.await.expect("server task").expect("server shutdown");
         let started = Instant::now();
         while Arc::strong_count(&fixture.cassie) != 1 {

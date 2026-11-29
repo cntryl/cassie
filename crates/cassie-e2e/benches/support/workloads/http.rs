@@ -22,10 +22,10 @@ use cassie::planner::{logical, physical};
 use cassie::rest::{documents, search};
 use cassie::runtime::ExecutionMode;
 use cassie::search::{bm25, tokenizer};
+use cassie::shutdown::Shutdown;
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
 use serde_json::json;
-use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::context::{BenchContext, QueryBreakdownMicros};
@@ -40,7 +40,7 @@ pub struct HttpBenchContext {
     database: String,
     client: reqwest::Client,
     session_cookie: String,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     server: Option<tokio::task::JoinHandle<Result<(), CassieError>>>,
 }
 
@@ -131,7 +131,7 @@ fn remove_env_if_matches(key: &str, generated_path: &Path) {
 
 impl Drop for HttpBenchContext {
     fn drop(&mut self) {
-        self.shutdown.notify_waiters();
+        self.shutdown.request();
         if let Some(server) = self.server.take() {
             server.abort();
         }
@@ -140,7 +140,7 @@ impl Drop for HttpBenchContext {
 
 pub async fn http_transport_context(ctx: &BenchContext) -> Result<HttpBenchContext, CassieError> {
     let addr = reserve_local_addr().map_err(|error| CassieError::Execution(error.to_string()))?;
-    let shutdown = Arc::new(Notify::new());
+    let shutdown = Arc::new(Shutdown::new());
     let server = tokio::spawn(cassie::rest::router::run_with_shutdown(
         addr.clone(),
         ctx.cassie.as_ref().clone(),
@@ -179,7 +179,7 @@ impl HttpBenchContext {
     }
 
     pub async fn shutdown(mut self) -> Result<(), CassieError> {
-        self.shutdown.notify_waiters();
+        self.shutdown.request();
         let Some(mut server) = self.server.take() else {
             return Ok(());
         };

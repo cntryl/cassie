@@ -4,18 +4,18 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 1917 |
-| Rust files | 1874 |
-| Rust test declarations | 11813 |
+| Files under `tests/` | 1909 |
+| Rust files | 1870 |
+| Rust test declarations | 11822 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 11840 |
+| Static Rust registration instances | 11849 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
 | Unresolved module paths | 0 |
 | Duplicate registered test identities | 0 |
 | Repeated module registrations | 0 |
-| Files with a reviewed physical placement | 1264 |
+| Files with a reviewed physical placement | 1263 |
 | Existing files over their line limit | 0 |
 | Destination name conflicts | 0 |
 
@@ -32,7 +32,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [bench_operations](inventory/bench_operations.md) | 16 | 0 |
 | [catalog_security](inventory/catalog_security.md) | 663 | 0 |
 | [columnar_surface](inventory/columnar_surface.md) | 89 | 0 |
-| [compatibility](inventory/compatibility.md) | 531 | 0 |
+| [compatibility](inventory/compatibility.md) | 526 | 0 |
 | [composite_types](inventory/composite_types.md) | 234 | 0 |
 | [configuration_isolated](inventory/configuration_isolated.md) | 19 | 0 |
 | [constraint_ingress](inventory/constraint_ingress.md) | 3 | 0 |
@@ -49,10 +49,10 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [metrics](inventory/metrics.md) | 58 | 0 |
 | [native_wal_background](inventory/native_wal_background.md) | 1 | 1 |
 | [null_safe_predicates](inventory/null_safe_predicates.md) | 65 | 0 |
-| [parser_types](inventory/parser_types.md) | 404 | 0 |
+| [parser_types](inventory/parser_types.md) | 405 | 0 |
 | [pg18_parity](inventory/pg18_parity.md) | 16 | 0 |
 | [pgwire_catalogs](inventory/pgwire_catalogs.md) | 605 | 0 |
-| [pgwire_core](inventory/pgwire_core.md) | 84 | 0 |
+| [pgwire_core](inventory/pgwire_core.md) | 90 | 0 |
 | [pgwire_extended](inventory/pgwire_extended.md) | 1001 | 0 |
 | [pgwire_grammar](inventory/pgwire_grammar.md) | 1241 | 8 |
 | [pgwire_types](inventory/pgwire_types.md) | 1251 | 0 |
@@ -64,11 +64,11 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [sql_contextual_literals](inventory/sql_contextual_literals.md) | 7 | 0 |
 | [sql_derived_sources](inventory/sql_derived_sources.md) | 7 | 0 |
 | [sql_exists_subqueries](inventory/sql_exists_subqueries.md) | 61 | 0 |
-| [sql_mutations](inventory/sql_mutations.md) | 803 | 0 |
+| [sql_mutations](inventory/sql_mutations.md) | 811 | 0 |
 | [sql_queries](inventory/sql_queries.md) | 2137 | 0 |
 | [sql_relation_identifiers](inventory/sql_relation_identifiers.md) | 8 | 0 |
 | [sql_set_operations](inventory/sql_set_operations.md) | 12 | 0 |
-| [storage_indexes](inventory/storage_indexes.md) | 296 | 0 |
+| [storage_indexes](inventory/storage_indexes.md) | 295 | 0 |
 | [support](inventory/support.md) | 27 | 0 |
 | [temporal_predicate_literals](inventory/temporal_predicate_literals.md) | 1 | 0 |
 | [test_inventory](inventory/test_inventory.md) | 6 | 0 |

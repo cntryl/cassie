@@ -174,6 +174,27 @@ impl CassieSession {
     }
 
     pub(crate) fn set_transaction_isolation(&self, value: &str) -> Result<(), CassieError> {
+        self.apply_set_transaction(Some(value), TransactionModes::default())
+    }
+
+    /// Applies `SET TRANSACTION transaction_mode [, ...]` to the open explicit transaction.
+    pub(crate) fn set_transaction_modes(&self, value: &str) -> Result<(), CassieError> {
+        let (isolation, modes) = crate::sql::parser::parse_transaction_modes(value)
+            .map_err(|error| CassieError::Unsupported(error.message().to_owned()))?;
+        let isolation = isolation.map(|level| match level {
+            crate::sql::ast::TransactionIsolation::ReadUncommitted => "read uncommitted",
+            crate::sql::ast::TransactionIsolation::ReadCommitted => "read committed",
+            crate::sql::ast::TransactionIsolation::RepeatableRead => "repeatable read",
+            crate::sql::ast::TransactionIsolation::Serializable => "serializable",
+        });
+        self.apply_set_transaction(isolation, modes)
+    }
+
+    fn apply_set_transaction(
+        &self,
+        isolation: Option<&str>,
+        modes: TransactionModes,
+    ) -> Result<(), CassieError> {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
         if transaction.status == SessionTransactionStatus::Idle || transaction.implicit {
@@ -186,44 +207,70 @@ impl CassieSession {
         if transaction.status == SessionTransactionStatus::Failed {
             return Err(CassieError::failed_transaction());
         }
-        if transaction.has_query {
+        if isolation.is_some() && transaction.has_query {
             return Err(CassieError::Transaction {
                 kind: TransactionErrorKind::ActiveTransaction,
                 message: "SET TRANSACTION ISOLATION LEVEL must be called before any query"
                     .to_owned(),
             });
         }
-        if !transaction.savepoints.is_empty() {
+        if modes.deferrable.is_some() && transaction.has_query {
+            return Err(CassieError::Transaction {
+                kind: TransactionErrorKind::ActiveTransaction,
+                message: "SET TRANSACTION [NOT] DEFERRABLE must be called before any query"
+                    .to_owned(),
+            });
+        }
+        if isolation.is_some() && !transaction.savepoints.is_empty() {
             return Err(CassieError::Transaction {
                 kind: TransactionErrorKind::ActiveTransaction,
                 message: "SET TRANSACTION ISOLATION LEVEL must not be called in a subtransaction"
                     .to_owned(),
             });
         }
-
-        let isolation = match value.trim().to_ascii_lowercase().as_str() {
-            "read committed" => TransactionIsolation::ReadCommitted,
-            "read uncommitted" => TransactionIsolation::ReadUncommitted,
-            "repeatable read" => TransactionIsolation::RepeatableRead,
-            "serializable" => {
-                return Err(CassieError::Unsupported(
-                    "SERIALIZABLE transaction isolation is unsupported".to_owned(),
-                ));
-            }
-            _ => {
-                return Err(CassieError::Unsupported(
-                    "unsupported transaction isolation level".to_owned(),
-                ));
-            }
-        };
-        if isolation == TransactionIsolation::RepeatableRead
-            && transaction.modes.deferrable == Some(true)
+        if modes.read_only == Some(false)
+            && transaction.modes.read_only == Some(true)
+            && (transaction.has_query
+                || transaction
+                    .savepoints
+                    .iter()
+                    .any(|savepoint| savepoint.modes.read_only == Some(true)))
         {
+            return Err(CassieError::Transaction {
+                kind: TransactionErrorKind::ActiveTransaction,
+                message: "transaction read-write mode must be set before any query".to_string(),
+            });
+        }
+
+        let isolation = match isolation.map(|value| value.trim().to_ascii_lowercase()) {
+            None => None,
+            Some(value) => Some(match value.as_str() {
+                "read committed" => TransactionIsolation::ReadCommitted,
+                "read uncommitted" => TransactionIsolation::ReadUncommitted,
+                "repeatable read" => TransactionIsolation::RepeatableRead,
+                "serializable" => {
+                    return Err(CassieError::Unsupported(
+                        "SERIALIZABLE transaction isolation is unsupported".to_owned(),
+                    ));
+                }
+                _ => {
+                    return Err(CassieError::Unsupported(
+                        "unsupported transaction isolation level".to_owned(),
+                    ));
+                }
+            }),
+        };
+        let deferrable = modes.deferrable.or(transaction.modes.deferrable);
+        if isolation == Some(TransactionIsolation::RepeatableRead) && deferrable == Some(true) {
             return Err(CassieError::Unsupported(
                 "DEFERRABLE REPEATABLE READ is unsupported".to_owned(),
             ));
         }
-        transaction.isolation = Some(isolation);
+        if isolation.is_some() {
+            transaction.isolation = isolation;
+        }
+        transaction.modes.read_only = modes.read_only.or(transaction.modes.read_only);
+        transaction.modes.deferrable = deferrable;
         Ok(())
     }
 

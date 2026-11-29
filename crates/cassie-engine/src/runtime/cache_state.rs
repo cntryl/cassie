@@ -136,18 +136,20 @@ impl RuntimeState {
     }
 
     pub fn bump_data_epoch(&self) {
-        let epoch = self
-            .data_epoch
-            .fetch_add(1, Ordering::SeqCst)
-            .wrapping_add(1);
-        self.data_epoch.store(epoch, Ordering::SeqCst);
+        self.data_epoch.fetch_add(1, Ordering::SeqCst);
         self.invalidate_execution_result_cache();
     }
 
-    /// Installs the durable epoch loaded from storage and invalidates stale cache entries.
+    /// Publishes a committed or recovered storage epoch.
+    ///
+    /// Publication is monotonic: writers to different collections commit under different
+    /// gates and may publish out of order, so a late, lower epoch must never regress the
+    /// runtime epoch. Result-cache entries are invalidated only when the epoch advances.
+    /// No caller lowers the epoch; the runtime starts at zero and open/recovery only raises it.
     pub fn set_data_epoch(&self, epoch: u64) {
-        self.data_epoch.store(epoch, Ordering::SeqCst);
-        self.invalidate_execution_result_cache();
+        if self.data_epoch.fetch_max(epoch, Ordering::SeqCst) < epoch {
+            self.invalidate_execution_result_cache();
+        }
     }
 
     pub fn index_feedback_epoch(&self) -> u64 {

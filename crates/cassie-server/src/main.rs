@@ -1,6 +1,6 @@
+use cassie::shutdown::Shutdown;
 use cassie::{Cassie, CassieError, CassieRuntimeConfig};
 use std::sync::Arc;
-use tokio::sync::Notify;
 
 mod observability;
 
@@ -29,7 +29,7 @@ async fn run(cassie: Arc<Cassie>, config: CassieRuntimeConfig) -> Result<(), Cas
         return Err(error);
     }
 
-    let shutdown = Arc::new(Notify::new());
+    let shutdown = Arc::new(Shutdown::new());
     let mut pgwire = tokio::spawn(cassie::pgwire::server::run_with_shutdown(
         config.pgwire_listen.clone(),
         cassie.clone(),
@@ -46,7 +46,7 @@ async fn run(cassie: Arc<Cassie>, config: CassieRuntimeConfig) -> Result<(), Cas
     let result = async {
         tokio::select! {
             pgwire_result = &mut pgwire => {
-                shutdown.notify_waiters();
+                shutdown.request();
                 let pgwire_result = pgwire_result.map_err(|error| CassieError::Execution(error.to_string()))?;
                 let rest_result = join_server(rest).await;
                 pgwire_result?;
@@ -54,7 +54,7 @@ async fn run(cassie: Arc<Cassie>, config: CassieRuntimeConfig) -> Result<(), Cas
                 Ok(())
             }
             rest_result = &mut rest => {
-                shutdown.notify_waiters();
+                shutdown.request();
                 let rest_result = rest_result.map_err(|error| CassieError::Execution(error.to_string()))?;
                 let pgwire_result = join_server(pgwire).await;
                 rest_result?;
@@ -63,7 +63,7 @@ async fn run(cassie: Arc<Cassie>, config: CassieRuntimeConfig) -> Result<(), Cas
             }
             signal = shutdown_signal() => {
                 signal?;
-                shutdown.notify_waiters();
+                shutdown.request();
                 join_server(pgwire).await?;
                 join_server(rest).await?;
                 Ok(())

@@ -173,7 +173,7 @@ fn first_matches(matches: &[Vec<usize>], target_count: usize) -> Vec<Option<usiz
     chosen
 }
 
-fn joined_source(
+pub(super) fn joined_source(
     scope: &ExecutionScope<'_>,
     source: Option<&crate::sql::ast::MutationSource>,
 ) -> Result<SourceRows, QueryError> {
@@ -370,7 +370,7 @@ fn joined_schema(cassie: &Cassie, table: &str) -> Result<CollectionSchema, Query
         .ok_or_else(|| QueryError::General(format!("collection '{table}' not found")))
 }
 
-fn joined_schema_and_qualifier(
+pub(super) fn joined_schema_and_qualifier(
     cassie: &Cassie,
     table: &str,
     alias: Option<&str>,

@@ -140,6 +140,9 @@ pub(super) fn execute_set(
         SettingAction::Set if variable == "transaction_isolation" => {
             session.set_transaction_isolation(statement.value.as_deref().unwrap_or(""))?;
         }
+        SettingAction::Set if variable == "transaction_modes" => {
+            session.set_transaction_modes(statement.value.as_deref().unwrap_or(""))?;
+        }
         SettingAction::Set if statement.local => {
             session.set_local_setting(&variable, statement.value.as_deref().unwrap_or(""))?;
         }

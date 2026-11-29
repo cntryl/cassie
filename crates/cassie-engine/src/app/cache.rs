@@ -30,6 +30,7 @@ pub(super) struct QueryEmbeddingCacheKey {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct VectorSearchResultCacheKey {
     pub(super) catalog_version: u64,
+    pub(super) data_epoch: u64,
     pub(super) provider: String,
     pub(super) model: String,
     pub(super) dimensions: usize,

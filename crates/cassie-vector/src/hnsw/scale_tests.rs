@@ -1,13 +1,12 @@
-//! Scale-qualified HNSW validity and recall over a fixed 3,000-point profile.
-//! These cases are intentionally excluded from ordinary unit qualification.
-//! Run explicitly:
-//! `cargo test --locked --lib vector::hnsw::scale_tests -- --ignored`
+//! HNSW graph validity and recall against exact brute-force truth over a fixed
+//! 1,000-point profile (`m = 16`, so the graph still builds several layers).
+//! These run in ordinary unit qualification; larger-scale throughput belongs in benches.
 
 use super::{build_graph, graph_validity_violation, search_graph};
 use crate::types::{DistanceMetric, HnswIndexOptions, NormalizedVectorRecord};
 
 const DIMENSIONS: usize = 32;
-const POINTS: usize = 3_000;
+const POINTS: usize = 1_000;
 const QUERIES: usize = 40;
 const TOP_K: usize = 10;
 
@@ -125,8 +124,7 @@ fn recall_for(metric: DistanceMetric, distance: fn(&[f32], &[f32]) -> f64) -> f6
 }
 
 #[test]
-#[ignore = "scale qualification: fixed 3000-point HNSW L2 profile"]
-fn should_build_valid_high_recall_l2_graph_for_3000_points() {
+fn should_build_valid_high_recall_l2_graph_for_1000_points() {
     // Arrange
     let metric = DistanceMetric::L2;
 
@@ -138,8 +136,7 @@ fn should_build_valid_high_recall_l2_graph_for_3000_points() {
 }
 
 #[test]
-#[ignore = "scale qualification: fixed 3000-point HNSW cosine profile"]
-fn should_build_valid_high_recall_cosine_graph_for_3000_points() {
+fn should_build_valid_high_recall_cosine_graph_for_1000_points() {
     // Arrange
     let metric = DistanceMetric::Cosine;
 

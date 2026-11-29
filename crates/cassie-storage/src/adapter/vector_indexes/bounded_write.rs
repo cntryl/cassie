@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use super::super::failure_points::vector_batch_size;
 use super::codec::{encode_hnsw_node, encode_normalized_vector};
 use super::incremental::HnswMaintenanceSummary;
 use super::stall_retry::retry_bulk_write_stall;
@@ -26,7 +27,6 @@ use crate::adapter::schema_write_control::{
 };
 
 const SIDECAR_TX_BYTE_BUDGET: usize = 4 * 1024 * 1024;
-const SIDECAR_TX_OP_LIMIT: usize = 5_000;
 const OP_OVERHEAD_BYTES: usize = 512;
 
 /// Whether a publication also rewrites the persisted source summary.
@@ -316,7 +316,7 @@ impl Midge {
         final_ops: Vec<SidecarOp>,
     ) -> Result<(), CassieError> {
         let publishes = !final_ops.is_empty();
-        let chunks = chunk_sidecar_ops(ops, final_ops, SIDECAR_TX_BYTE_BUDGET, SIDECAR_TX_OP_LIMIT);
+        let chunks = chunk_sidecar_ops(ops, final_ops, SIDECAR_TX_BYTE_BUDGET, vector_batch_size());
         let last = chunks.len().saturating_sub(1);
         for (index, chunk) in chunks.into_iter().enumerate() {
             let bytes = chunk.iter().map(SidecarOp::cost).sum::<usize>();

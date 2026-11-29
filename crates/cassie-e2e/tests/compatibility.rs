@@ -9,10 +9,6 @@ use cassie_test_support::support_sql;
 #[path = "compatibility/clients/tokio_postgres/matrix/mod.rs"]
 mod compatibility_matrix;
 
-// Formerly tests/compatibility_sqlalchemy.rs.
-#[path = "compatibility/clients/sqlalchemy/semantics.rs"]
-mod compatibility_sqlalchemy;
-
 // Formerly tests/compatibility_diesel.rs.
 #[path = "compatibility/clients/diesel/semantics.rs"]
 mod compatibility_diesel;
@@ -20,6 +16,9 @@ mod compatibility_diesel;
 // Formerly tests/compatibility_sqlx.rs.
 #[path = "compatibility/clients/sqlx/semantics.rs"]
 mod compatibility_sqlx;
+
+#[path = "support/pg_client_tools.rs"]
+mod support_pg_client_tools;
 
 #[path = "support/desktop_trace.rs"]
 mod support_desktop_trace;

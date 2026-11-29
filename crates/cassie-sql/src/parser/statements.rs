@@ -8,8 +8,8 @@ mod settings;
 #[path = "statements/transaction.rs"]
 mod transaction;
 pub(super) use settings::{parse_reset_statement, parse_set_statement, parse_show_statement};
-pub use transaction::parse_terminal_transaction_control;
 pub(super) use transaction::parse_transaction_statement;
+pub use transaction::{parse_terminal_transaction_control, parse_transaction_modes};
 
 use super::expr::{parse_expr_token, split_csv};
 use super::schema::{

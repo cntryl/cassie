@@ -434,7 +434,8 @@ pub(crate) use failure_points::{
 pub use failure_points::{
     document_write_failure_point_test_guard, document_write_storage_failures_remaining,
     set_document_write_conflicts_remaining, set_document_write_failure_point,
-    set_document_write_storage_failures, DocumentWriteFailurePoint, DocumentWriteStorageFailure,
+    set_document_write_storage_failures, set_vector_batch_size_for_tests,
+    DocumentWriteFailurePoint, DocumentWriteStorageFailure,
 };
 mod fresh_documents;
 mod key_encoding;

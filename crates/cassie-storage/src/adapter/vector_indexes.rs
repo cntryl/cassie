@@ -38,17 +38,13 @@ use self::codec::{
     PersistedIvfManifest, PersistedVectorIndexState,
 };
 
-const VECTOR_INDEX_BUILD_WRITE_BATCH_SIZE: usize = 5_000;
+use super::failure_points::vector_batch_size;
 
 #[cfg(test)]
 fn vector_index_build_batch_lengths(item_count: usize) -> Vec<usize> {
     (0..item_count)
-        .step_by(VECTOR_INDEX_BUILD_WRITE_BATCH_SIZE)
-        .map(|start| {
-            item_count
-                .saturating_sub(start)
-                .min(VECTOR_INDEX_BUILD_WRITE_BATCH_SIZE)
-        })
+        .step_by(vector_batch_size())
+        .map(|start| item_count.saturating_sub(start).min(vector_batch_size()))
         .collect()
 }
 
@@ -331,18 +327,14 @@ impl Midge {
         for prefix in prefixes {
             loop {
                 let keys = self
-                    .raw_scan_prefix_page_for_collection(
-                        collection,
-                        prefix,
-                        VECTOR_INDEX_BUILD_WRITE_BATCH_SIZE,
-                    )?
+                    .raw_scan_prefix_page_for_collection(collection, prefix, vector_batch_size())?
                     .into_iter()
                     .map(|(key, _)| key)
                     .collect::<Vec<_>>();
                 if keys.is_empty() {
                     break;
                 }
-                for keys in keys.chunks(VECTOR_INDEX_BUILD_WRITE_BATCH_SIZE) {
+                for keys in keys.chunks(vector_batch_size()) {
                     let mut tx = self.begin_data_rw_tx_for(collection)?;
                     for key in keys {
                         tx.delete(key.clone()).map_err(CassieError::from)?;

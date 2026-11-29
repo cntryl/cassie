@@ -16,7 +16,7 @@ pub(super) struct AdmittedVectorResultKey {
 
 impl AdmittedVectorResultKey {
     pub(super) fn new(
-        catalog_version: u64,
+        (catalog_version, data_epoch): (u64, u64),
         provider: &str,
         model: &str,
         dimensions: usize,
@@ -38,6 +38,7 @@ impl AdmittedVectorResultKey {
         )?;
         let key = VectorSearchResultCacheKey {
             catalog_version,
+            data_epoch,
             provider: copy_text(provider, controls)?,
             model: copy_text(model, controls)?,
             dimensions,
@@ -116,11 +117,11 @@ impl VectorResultCache {
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
         controls.check_interruption()?;
-        let version = admitted.key.catalog_version;
+        let (version, epoch) = (admitted.key.catalog_version, admitted.key.data_epoch);
         let valid = self
             .entries
             .iter()
-            .filter(|entry| entry.key.catalog_version == version);
+            .filter(|entry| entry.key.catalog_version == version && entry.key.data_epoch == epoch);
         let count = valid.clone().count();
         let first = valid.clone().next();
         let evicts_first = count >= 256;
@@ -137,7 +138,7 @@ impl VectorResultCache {
         }
         // Preserve the previous BTreeMap policy, including first-key eviction on replacement.
         self.entries
-            .retain(|entry| entry.key.catalog_version == version);
+            .retain(|entry| entry.key.catalog_version == version && entry.key.data_epoch == epoch);
         if self.entries.len() >= 256 {
             self.entries.remove(0);
         }

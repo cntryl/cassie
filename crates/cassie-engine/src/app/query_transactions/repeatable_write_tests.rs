@@ -4,7 +4,7 @@ use super::*;
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
 
-struct RowWaitWorkerGuard<T> {
+pub(super) struct RowWaitWorkerGuard<T> {
     cassie: Cassie,
     owner: CassieSession,
     worker: Option<std::thread::JoinHandle<T>>,
@@ -13,13 +13,13 @@ struct RowWaitWorkerGuard<T> {
 }
 
 impl<T> RowWaitWorkerGuard<T> {
-    fn is_finished(&self) -> bool {
+    pub(super) fn is_finished(&self) -> bool {
         self.worker
             .as_ref()
             .is_some_and(std::thread::JoinHandle::is_finished)
     }
 
-    fn join(mut self) -> std::thread::Result<T> {
+    pub(super) fn join(mut self) -> std::thread::Result<T> {
         let worker = self.worker.take().expect("row wait worker still armed");
         match worker.join() {
             Ok(result) => {
@@ -46,7 +46,7 @@ impl<T> Drop for RowWaitWorkerGuard<T> {
     }
 }
 
-fn wait_for_row_or_cleanup<T: Send + 'static>(
+pub(super) fn wait_for_row_or_cleanup<T: Send + 'static>(
     wait_reached_rx: &std::sync::mpsc::Receiver<()>,
     cassie: &Cassie,
     owner: &CassieSession,

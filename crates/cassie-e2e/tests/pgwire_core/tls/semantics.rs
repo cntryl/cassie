@@ -79,7 +79,7 @@ fn should_execute_pgwire_query_over_negotiated_tls() {
             pgwire_tls_key_file: Some(key_path.to_string_lossy().to_string()),
             ..CassieRuntimeConfig::default()
         };
-        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let shutdown = Arc::new(cassie::shutdown::Shutdown::new());
         let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
             listener,
             Arc::new(cassie),
@@ -105,7 +105,7 @@ fn should_execute_pgwire_query_over_negotiated_tls() {
             Some(b"I".as_slice())
         );
 
-        shutdown.notify_waiters();
+        shutdown.request();
         server.await.expect("server task").expect("server shutdown");
     });
 

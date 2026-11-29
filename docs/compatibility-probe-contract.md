@@ -13,7 +13,7 @@ runtime profile.
 
 The [archived workflow at the frozen baseline](https://github.com/cntryl/cassie/blob/5f9bfd807d4e647401fbb8a587429c48425af61e/.github/workflows/compatibility-probes.yml) records this external dispatch interface. Current local coverage runs through `cargo test --locked --test compatibility`; externally provisioned runners retain the manifests specified below. The archived inputs are:
 
-- `probe`: `native`, `sqlx`, `diesel`, `prisma`, `sqlalchemy`, `psql`, `pgadmin-9.16`,
+- `probe` (the Prisma and SQLAlchemy lanes have since been removed from the repository): `native`, `sqlx`, `diesel`, `prisma`, `sqlalchemy`, `psql`, `pgadmin-9.16`,
   `dbeaver-26.1.3`, or `catalog`;
 - `run_external`: `true` only when the required client tools are available;
 - `source_revision`: the full Cassie commit SHA being tested; the workflow fails unless it exactly
@@ -27,11 +27,9 @@ secret-free stdout/stderr and the generated manifest.
 
 | Probe | Pinned client/tool | Current repository status |
 | --- | --- | --- |
-| sqlx | sqlx `0.8.3`, PostgreSQL driver `0.8.3` | Dedicated opt-in fixture; support is limited to the workflow below and requires retained passing evidence |
-| Diesel | Diesel `2.2.6`, PostgreSQL backend `2.2.6` | Dedicated opt-in fixture; support is limited to the workflow below and requires retained passing evidence |
-| Prisma | Prisma CLI `6.1.0` | Opt-in probe in `compatibility_matrix.rs` |
-| SQLAlchemy | SQLAlchemy `2.0.36`, psycopg `3.2.3` | Opt-in probe in `compatibility_sqlalchemy.rs` |
-| psql | `postgres:16.6-bookworm` image | Opt-in probe in `compatibility_matrix.rs` |
+| sqlx | sqlx `0.9` (dev-dependency of `cassie-e2e`) | In-process test `should_validate_sqlx_read_model_probe`; runs in the normal compatibility suite |
+| Diesel | Diesel `2.2.6` with bundled libpq (`pq-sys 0.6.3`) | In-process test `should_validate_diesel_read_model_probe`; runs in the normal compatibility suite |
+| psql | PostgreSQL 18 client utilities | `should_validate_psql_read_model_probe`; runs in the normal compatibility suite and fails when `psql` is not installed |
 | pgAdmin | pgAdmin `9.16` | Pinned normalized trace replay; live desktop gate is not provisioned or certified |
 | DBeaver | DBeaver `26.1.3`, PostgreSQL JDBC `42.7.11` | Pinned normalized trace replay; live desktop gate is not provisioned or certified |
 
@@ -64,8 +62,7 @@ full PostgreSQL wire parity.
 
 ## sqlx workflow
 
-The `sqlx` lane builds the isolated, locked fixture in `tests/fixtures/sqlx_probe` and connects
-over loopback pgwire. It verifies supported information-schema discovery, prepared positional
+The `sqlx` lane runs in process against an owned loopback pgwire listener. It verifies supported information-schema discovery, prepared positional
 parameters, a committed parameterized write, a parameterized join, rollback visibility,
 and deterministic `23505` and `42P01` SQLSTATE mapping. It checks a successful read
 on the same backend session after each error in idle/autocommit mode. It does not
@@ -74,8 +71,6 @@ It also creates a named schema with a same-named `public` relation, switches the
 held connection to `search_path = compat_sqlx_named, public`, verifies scoped
 discovery and named-schema resolution, then restores `public` and verifies the
 public relation and backend identity.
-The retained manifest records the requested Cassie
-revision and the exact `rustc` toolchain; it contains no connection URL or credentials.
 
 This probe does not certify sqlx migrations, compile-time query macros, COPY, LISTEN/NOTIFY,
 PostgreSQL extensions or internal catalogs, non-default isolation modes, replication, or full
@@ -83,8 +78,7 @@ PostgreSQL compatibility. A client-version change requires a new retained probe 
 
 ## Diesel workflow
 
-The `diesel` lane builds the isolated, locked fixture in `tests/fixtures/diesel_probe` and
-connects over loopback pgwire. It verifies supported information-schema discovery, bound SQL
+The `diesel` lane runs in process against an owned loopback pgwire listener. It verifies supported information-schema discovery, bound SQL
 queries, a committed write, a parameterized join, rollback visibility, unique-violation
 mapping, and deterministic missing-relation behavior. It checks a successful read on
 the same backend session after each error in idle/autocommit mode. It does not
@@ -93,9 +87,6 @@ It also creates a named schema with a same-named `public` relation, switches the
 same connection to a named-first search path, checks schema-filtered discovery
 and unqualified resolution, then restores `public` and checks both resolution
 and backend identity.
-The retained manifest records the requested Cassie
-revision, exact `rustc` toolchain, Diesel version, profile, protocol mode, and outcome without
-credentials.
 
 This probe does not certify Diesel migrations, schema generation, Diesel's typed query DSL,
 COPY, LISTEN/NOTIFY, PostgreSQL extensions or internal catalogs, non-default isolation modes,

@@ -490,10 +490,6 @@
       "suite": "compatibility",
       "category": "clients/dump_restore"
     },
-    "tests/compatibility/clients/sqlalchemy/semantics.rs": {
-      "suite": "compatibility",
-      "category": "clients/sqlalchemy"
-    },
     "tests/compatibility/clients/sqlx/semantics.rs": {
       "suite": "compatibility",
       "category": "clients/sqlx"

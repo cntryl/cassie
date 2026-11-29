@@ -11,7 +11,7 @@ The `hnsw_indexes`, `vector_query_stability`, and `vector_ann_concurrency` modul
 restart hydration, exact source-row reranking, deletion visibility, generation fencing,
 cancellation, memory exhaustion, provider/model/dimension mismatches, and explicit fallback for
 missing, stale, or corrupt graphs. `should_clean_batched_hnsw_sidecars_after_failed_publication_retry`
-injects failure before manifest publication, proves the incomplete graph is unpublished, retries
+lowers the vector batch bound (5,000 rows in production) to 8 rows so 17 rows span three batches, injects failure before manifest publication, proves the incomplete graph is unpublished, retries
 the build, and proves index deletion removes both normalized-vector and graph-node sidecars.
 
 ## Representative Matrix

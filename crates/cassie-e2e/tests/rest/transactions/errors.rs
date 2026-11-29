@@ -3,21 +3,21 @@
 use std::sync::Arc;
 
 use cassie::app::{Cassie, CassieError};
+use cassie::shutdown::Shutdown;
 use reqwest::{Client, StatusCode};
-use tokio::sync::Notify;
 
 async fn spawn_rest_server(
     cassie: Cassie,
 ) -> (
     String,
-    Arc<Notify>,
+    Arc<Shutdown>,
     tokio::task::JoinHandle<Result<(), CassieError>>,
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind listener");
     let address = listener.local_addr().expect("listener address");
-    let shutdown = Arc::new(Notify::new());
+    let shutdown = Arc::new(Shutdown::new());
     let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
         listener,
         cassie,
@@ -81,7 +81,7 @@ fn should_map_idle_savepoint_controls_to_rest_bad_requests() {
                 .expect("error payload");
             responses.push((status, payload["error"].as_str().map(str::to_string)));
         }
-        shutdown.notify_waiters();
+        shutdown.request();
         let _ = server.await;
         responses
     });

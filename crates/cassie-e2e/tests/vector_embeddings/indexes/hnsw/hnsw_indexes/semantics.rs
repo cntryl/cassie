@@ -1,10 +1,12 @@
 #[test]
-#[ignore = "scale qualification: fixed 5001-row batched HNSW publication profile"]
-// Run explicitly:
-// `cargo test --locked --test vector_embeddings should_clean_batched_hnsw_sidecars_after_failed_publication_retry -- --ignored`
 fn should_clean_batched_hnsw_sidecars_after_failed_publication_retry() {
     // Arrange
+    // The production vector batch bound is 5,000 rows; lowering it to 8 makes 17 rows span
+    // three transactions (8 + 8 + 1), so the same last-batch boundary is crossed.
+    const BATCH_ROWS: usize = 8;
+    const ROWS: usize = 2 * BATCH_ROWS + 1;
     let _failpoint_guard = document_write_failure_point_test_guard();
+    set_vector_batch_size_for_tests(Some(BATCH_ROWS));
     let path = data_dir("hnsw_batched_build_retry");
     let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
     crate::support_sql::install_vector_extension(&cassie);
@@ -12,7 +14,7 @@ fn should_clean_batched_hnsw_sidecars_after_failed_publication_retry() {
     let collection = "hnsw_batched_build_retry";
     register_hnsw_collection(&cassie, collection);
     let canonical_collection = canonical_hnsw_collection(collection);
-    let documents = (0..5_001)
+    let documents = (0..ROWS)
         .map(|index| {
             let ordinate = f64::from(u32::try_from(index % 97).expect("small ordinate")) + 1.0;
             (
@@ -72,14 +74,14 @@ fn should_clean_batched_hnsw_sidecars_after_failed_publication_retry() {
     let failed = failed.expect_err("manifest publication should fail");
     assert!(failed.to_string().contains("injected test failure"));
     assert!(unpublished.is_none());
-    assert_eq!(staged_nodes.len(), 5_001);
+    assert_eq!(staged_nodes.len(), ROWS);
     assert_eq!(
         published
             .metadata
             .hnsw_graph
             .expect("published graph")
             .row_count,
-        5_001
+        ROWS
     );
     assert_eq!(
         remaining_normalized,
@@ -90,6 +92,7 @@ fn should_clean_batched_hnsw_sidecars_after_failed_publication_retry() {
         [] as [(std::vec::Vec<u8>, std::vec::Vec<u8>); 0]
     );
 
+    set_vector_batch_size_for_tests(None);
     let _ = std::fs::remove_dir_all(path);
 }
 

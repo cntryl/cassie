@@ -223,7 +223,7 @@ dependencies; mapped source/tests and issue closure do not establish support.
 
 ## Compatibility Depth
 
-- Expand opt-in sqlx, Diesel, Prisma, SQLAlchemy, psql, and pgAdmin workflow probes without implying full PostgreSQL parity.
+- Expand sqlx, Diesel, psql, and pgAdmin workflow probes without implying full PostgreSQL parity.
 - Add catalog rows or protocol behavior only for documented read-model client workflows.
 - Keep unsupported isolation, extension, distributed, trigger, and business-procedure behavior explicit.
 

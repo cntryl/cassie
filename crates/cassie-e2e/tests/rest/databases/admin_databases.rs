@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use cassie::app::{Cassie, CassieError};
 use cassie::catalog::canonical_schema_name;
+use cassie::shutdown::Shutdown;
 use reqwest::{Client, StatusCode};
-use tokio::sync::Notify;
 use uuid::Uuid;
 
 fn data_dir(label: &str) -> PathBuf {
@@ -15,7 +15,7 @@ async fn spawn_rest_server(
     cassie: Cassie,
 ) -> (
     String,
-    Arc<Notify>,
+    Arc<Shutdown>,
     tokio::task::JoinHandle<Result<(), CassieError>>,
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -23,7 +23,7 @@ async fn spawn_rest_server(
         .expect("bind listener");
     let address = listener.local_addr().expect("listener address");
 
-    let shutdown = Arc::new(Notify::new());
+    let shutdown = Arc::new(Shutdown::new());
     let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
         listener,
         cassie,
@@ -34,10 +34,10 @@ async fn spawn_rest_server(
 }
 
 async fn stop_rest_server(
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     server: tokio::task::JoinHandle<Result<(), CassieError>>,
 ) {
-    shutdown.notify_waiters();
+    shutdown.request();
     let _ = server.await;
 }
 

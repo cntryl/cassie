@@ -34,7 +34,7 @@ fn should_serve_authenticated_queries_given_an_owned_listener_when_clients_conne
             .await
             .expect("bind listener");
         let address = listener.local_addr().expect("listener address");
-        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let shutdown = Arc::new(cassie::shutdown::Shutdown::new());
 
         // Act
         let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
@@ -51,7 +51,7 @@ fn should_serve_authenticated_queries_given_an_owned_listener_when_clients_conne
         wire::write_frames(&mut writer, vec![wire::simple_query_frame("SELECT 7")]).await;
         let frames =
             wire::read_frames_until_ready_within(&mut reader, Duration::from_secs(5)).await;
-        shutdown.notify_one();
+        shutdown.request();
         let stopped = tokio::time::timeout(Duration::from_secs(5), server)
             .await
             .expect("shutdown completes")

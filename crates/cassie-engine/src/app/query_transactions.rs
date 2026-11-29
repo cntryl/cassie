@@ -421,3 +421,7 @@ mod output_admission_tests;
 #[cfg(test)]
 #[path = "query_transactions/repeatable_write_tests.rs"]
 mod repeatable_write_tests;
+
+#[cfg(test)]
+#[path = "query_transactions/row_claim_dml_tests.rs"]
+mod row_claim_dml_tests;

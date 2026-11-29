@@ -141,8 +141,9 @@ produces `(1, 10, 20)`, and two overlapping
 `UPDATE l SET a = a + 1` statements produce `a = 2`. A row that no concurrent
 transaction changed retains the existing staged-payload result.
 
-This contract applies only to explicit READ COMMITTED row updates. Autocommit
-updates retain their existing statement-time collection-gate serialization.
+This contract applies to READ COMMITTED row updates. An autocommit `UPDATE` waits for
+any transaction that already owns a target row and holds only a temporary claim for the
+statement; it adds no cost when no transaction owns rows.
 REPEATABLE READ does not wait-and-reapply: its retained row fence remains the
 first-committer-wins check and returns SQLSTATE `40001` with
 `could not serialize access due to concurrent update`. The row ownership wait
@@ -152,6 +153,20 @@ The registry remains Cassie-side and in-memory; no Midge engine or published
 Midge API change is selected. Runtime implementation and qualification remain
 pending the focused regressions `should_preserve_concurrent_read_committed_column_updates`
 and `should_apply_overlapping_read_committed_increments_twice`.
+
+### Row ownership for DELETE and MERGE
+
+`DELETE` (including `DELETE ... USING`) and `MERGE` use the same row admission as
+`UPDATE`, independent of any PRIMARY KEY or UNIQUE constraint, so keyless tables are
+covered. An explicit READ COMMITTED statement claims the target rows it matched before
+taking collection gates and waits for any other transaction that owns one of them. After
+the wait it reads fresh committed data: a row removed by the owner is not resurrected, and
+an increment committed by the owner is observed, not overwritten. `MERGE` claims the
+target rows its `ON` condition matches, or every target row when it has a
+`WHEN NOT MATCHED BY SOURCE` clause. Claims are retained until the transaction resolves.
+An autocommit `DELETE` or `MERGE` waits for existing owners and holds a temporary claim
+only for the statement, as autocommit `UPDATE` does. Focused regressions are in
+`crates/cassie-engine/src/app/query_transactions/row_claim_dml_tests.rs`.
 
 ## Projector concurrency boundary for v0.1.0
 

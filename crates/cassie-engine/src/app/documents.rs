@@ -7,6 +7,8 @@ use super::{
 };
 
 mod canonical_values;
+#[cfg(test)]
+pub(crate) mod commit_window_pause;
 mod controlled;
 mod payload_keys;
 
@@ -88,6 +90,8 @@ impl Cassie {
         self.runtime
             .record_projection_write_batch(collection.to_string(), &stats);
         self.refresh_runtime_data_epoch()?;
+        #[cfg(test)]
+        commit_window_pause::reach();
         self.refresh_document_write_metadata(collection, row_delta, &stats)?;
         Ok(row_id)
     }

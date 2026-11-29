@@ -71,6 +71,7 @@ fn parameter_status_values(session: &CassieSession) -> io::Result<Vec<(String, S
                 | "idle_session_timeout"
                 | "lock_timeout"
                 | "row_security"
+                | "synchronize_seqscans"
                 | "statement_timeout"
                 | "transaction_timeout"
                 | "xmloption"

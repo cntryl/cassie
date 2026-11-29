@@ -11,7 +11,7 @@ mod wire_failure_boundary_tests;
 #[cfg(test)]
 mod wire_failure_test_hooks;
 
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 use crate::app::{Cassie, CassieError, CassieSession};
@@ -41,6 +41,7 @@ mod copy;
 mod errors;
 #[path = "connection/extended.rs"]
 mod extended;
+mod idle_timeout;
 mod portal_reads;
 #[path = "connection/readers.rs"]
 mod readers;
@@ -496,10 +497,14 @@ async fn handle_ready(
     state: &mut SessionState,
     awaiting_sync: &mut bool,
 ) -> ConnectionStep {
-    let next_tag = match reader.fill_buf().await {
-        Ok(buffer) if !buffer.is_empty() => buffer[0],
-        _ => return ConnectionStep::Break,
-    };
+    let next_tag =
+        match idle_timeout::wait_for_next_message(reader, write_half, state.session.as_ref()).await
+        {
+            idle_timeout::IdleWait::Tag(tag) => tag,
+            idle_timeout::IdleWait::Closed | idle_timeout::IdleWait::TimedOut => {
+                return ConnectionStep::Break;
+            }
+        };
     let Some(session) = state.session.clone() else {
         runtime.record_pgwire_protocol_error();
         let _ = write_error_response(

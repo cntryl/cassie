@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::shutdown::Shutdown;
 use bytes::{Bytes, BytesMut};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::{
@@ -15,7 +16,7 @@ use hyper::{
     header::{HeaderValue, ALLOW, CONNECTION, CONTENT_TYPE, RETRY_AFTER},
     Method, Request, Response, StatusCode,
 };
-use tokio::{net::TcpListener, sync::Notify};
+use tokio::net::TcpListener;
 use tracing::Instrument as _;
 
 use crate::app::Cassie;
@@ -57,7 +58,7 @@ pub(super) const REST_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 ///
 /// Returns an error when validation, storage, or execution fails.
 pub async fn run(addr: String, cassie: Cassie) -> Result<(), crate::app::CassieError> {
-    run_with_shutdown(addr, cassie, Arc::new(Notify::new())).await
+    run_with_shutdown(addr, cassie, Arc::new(Shutdown::new())).await
 }
 
 /// # Errors
@@ -66,7 +67,7 @@ pub async fn run(addr: String, cassie: Cassie) -> Result<(), crate::app::CassieE
 pub async fn run_with_shutdown(
     addr: String,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
 ) -> Result<(), crate::app::CassieError> {
     run_with_shutdown_and_admin_ui_dir(addr, cassie, shutdown, default_admin_ui_dir()).await
 }
@@ -77,7 +78,7 @@ pub async fn run_with_shutdown(
 pub async fn run_with_shutdown_and_admin_ui_dir(
     addr: String,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
 ) -> Result<(), crate::app::CassieError> {
     request_execution::run_server(addr, cassie, shutdown, admin_ui_dir).await
@@ -93,7 +94,7 @@ pub async fn run_with_listener(
     listener: TcpListener,
     cassie: Cassie,
 ) -> Result<(), crate::app::CassieError> {
-    run_with_listener_and_shutdown(listener, cassie, Arc::new(Notify::new())).await
+    run_with_listener_and_shutdown(listener, cassie, Arc::new(Shutdown::new())).await
 }
 
 /// Serve an already bound REST listener until shutdown is requested.
@@ -105,7 +106,7 @@ pub async fn run_with_listener(
 pub async fn run_with_listener_and_shutdown(
     listener: TcpListener,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
 ) -> Result<(), crate::app::CassieError> {
     run_with_listener_and_admin_ui_dir(listener, cassie, shutdown, default_admin_ui_dir()).await
 }
@@ -119,7 +120,7 @@ pub async fn run_with_listener_and_shutdown(
 pub async fn run_with_listener_and_admin_ui_dir(
     listener: TcpListener,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
 ) -> Result<(), crate::app::CassieError> {
     request_execution::run_bound_server(listener, cassie, shutdown, admin_ui_dir).await
@@ -969,3 +970,6 @@ fn default_admin_ui_dir() -> PathBuf {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod shutdown_tests;

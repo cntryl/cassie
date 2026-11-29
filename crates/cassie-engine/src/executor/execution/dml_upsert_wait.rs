@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 #[path = "dml_upsert_wait_tests.rs"]
 mod tests;
 
-pub(super) fn arbiter(cassie: &Cassie, statement: &InsertStatement) -> Option<String> {
+pub(super) fn arbiter(cassie: &Cassie, statement: &InsertStatement) -> Option<Vec<String>> {
     let clause = statement.on_conflict.as_ref()?;
     if clause.constraint.is_some()
         || clause.target_predicate.is_some()
@@ -21,49 +21,87 @@ pub(super) fn arbiter(cassie: &Cassie, statement: &InsertStatement) -> Option<St
     {
         return None;
     }
-    let field = match clause.target_fields.as_slice() {
-        [field] => field.clone(),
+    let fields = match clause.target_fields.as_slice() {
         [] if matches!(&clause.action, InsertConflictAction::DoNothing) => {
-            targetless_do_nothing_primary_key(cassie, &statement.table)?
+            targetless_do_nothing_arbiter(cassie, &statement.table)?
         }
-        _ => return None,
+        [] => return None,
+        fields => fields.to_vec(),
     };
     if let InsertConflictAction::DoUpdate { assignments, .. } = &clause.action {
-        if assignments.iter().any(|(name, _)| name == &field) {
+        if assignments.iter().any(|(name, _)| fields.contains(name)) {
             return None;
         }
     }
-    let constraints = cassie.catalog.get_constraints(&statement.table);
-    if !constraints.iter().any(|constraint| {
-        constraint.field == field
-            && crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
-    }) {
-        return None;
+    if let [field] = fields.as_slice() {
+        let constraints = cassie.catalog.get_constraints(&statement.table);
+        if !constraints.iter().any(|constraint| {
+            constraint.field == *field
+                && crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
+        }) {
+            return None;
+        }
+    } else {
+        crate::app::composite_arbiter_index(&cassie.catalog, &statement.table, &fields)?;
     }
     let schema = cassie.catalog.get_schema(&statement.table)?;
-    let kind = &schema
-        .fields
-        .iter()
-        .find(|column| column.name == field)?
-        .data_type;
-    if !matches!(
-        kind,
-        DataType::SmallInt
-            | DataType::Int
-            | DataType::BigInt
-            | DataType::Boolean
-            | DataType::Text
-            | DataType::Varchar { .. }
-            | DataType::Uuid
-            | DataType::Bytea
-    ) || !cassie
+    for field in &fields {
+        let kind = &schema
+            .fields
+            .iter()
+            .find(|column| column.name == *field)?
+            .data_type;
+        if !matches!(
+            kind,
+            DataType::SmallInt
+                | DataType::Int
+                | DataType::BigInt
+                | DataType::Boolean
+                | DataType::Text
+                | DataType::Varchar { .. }
+                | DataType::Uuid
+                | DataType::Bytea
+        ) {
+            return None;
+        }
+    }
+    if !cassie
         .catalog
         .list_vector_indexes(&statement.table)
         .is_empty()
     {
         return None;
     }
-    Some(field.clone())
+    Some(fields)
+}
+
+fn targetless_do_nothing_arbiter(cassie: &Cassie, table: &str) -> Option<Vec<String>> {
+    targetless_do_nothing_primary_key(cassie, table)
+        .map(|field| vec![field])
+        .or_else(|| targetless_do_nothing_composite_key(cassie, table))
+}
+
+/// The sole unique index of a table without single-column unique constraints,
+/// when it is a plain multi-column index.
+fn targetless_do_nothing_composite_key(cassie: &Cassie, table: &str) -> Option<Vec<String>> {
+    let constraints = cassie.catalog.get_constraints(table);
+    if constraints.iter().any(|constraint| {
+        crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
+    }) {
+        return None;
+    }
+    let unique_indexes = cassie
+        .catalog
+        .list_indexes(table)
+        .into_iter()
+        .filter(|index| index.unique && index.kind == crate::catalog::IndexKind::Scalar)
+        .collect::<Vec<_>>();
+    let [index] = unique_indexes.as_slice() else {
+        return None;
+    };
+    let fields = index.normalized_fields();
+    crate::app::composite_arbiter_index(&cassie.catalog, table, &fields)?;
+    Some(fields)
 }
 
 fn targetless_do_nothing_primary_key(cassie: &Cassie, table: &str) -> Option<String> {
@@ -104,7 +142,7 @@ pub(super) struct UpsertRequest<'a> {
     pub(super) params: &'a [Value],
     pub(super) functions: &'a HashMap<String, FunctionMeta>,
     pub(super) controls: &'a QueryExecutionControls,
-    pub(super) arbiter: &'a str,
+    pub(super) arbiter: &'a [String],
 }
 
 #[derive(Default)]
@@ -198,13 +236,23 @@ impl PendingUpsert {
         let controls = &statement_controls;
         let working_cassie = cassie.with_statement_metadata_writer(batch.session())?;
         let keys = keys.get_or_insert_with(|| {
-            crate::app::collect_upsert_unique_keys(
-                &cassie.catalog,
-                &cassie.midge,
-                &statement.table,
-                arbiter,
-                prepared.as_ref().expect("prepared candidates").payloads(),
-            )
+            let payloads = prepared.as_ref().expect("prepared candidates").payloads();
+            match arbiter {
+                [field] => crate::app::collect_upsert_unique_keys(
+                    &cassie.catalog,
+                    &cassie.midge,
+                    &statement.table,
+                    field,
+                    payloads,
+                ),
+                fields => crate::app::collect_composite_upsert_unique_keys(
+                    &cassie.catalog,
+                    &cassie.midge,
+                    &statement.table,
+                    fields,
+                    payloads,
+                ),
+            }
         });
         let previous = previous.get_or_insert_with(|| {
             cassie
@@ -279,7 +327,7 @@ fn publish_prepared_upsert(
         params,
         functions,
         controls: _,
-        arbiter: _,
+        arbiter,
     } = request;
     let result = super::dml::execute_prepared_insert(
         working_cassie,
@@ -290,7 +338,17 @@ fn publish_prepared_upsert(
         controls,
         prepared.take().expect("prepared candidates"),
     )?;
-    let actual = crate::app::collect_unique_keys(&cassie.catalog, &cassie.midge, batch.session());
+    let mut actual =
+        crate::app::collect_unique_keys(&cassie.catalog, &cassie.midge, batch.session());
+    if arbiter.len() > 1 {
+        actual.extend(crate::app::collect_written_composite_unique_keys(
+            &cassie.catalog,
+            &cassie.midge,
+            batch.session(),
+            &statement.table,
+            arbiter,
+        ));
+    }
     let mut retained = previous.clone();
     retained.extend(keys.intersection(&actual).cloned());
     cassie.publish_statement_batch(session, batch, controls)?;

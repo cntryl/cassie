@@ -108,7 +108,7 @@ pub use session::CassieSession;
 pub(crate) use session::PrivateOutputs;
 pub(crate) use session::{is_projection_write_mode, ProjectionCommitPolicy};
 #[doc(hidden)]
-pub use session::{BoundReadScope, BoundReadView, SessionTransactionStatus};
+pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransactionStatus};
 pub(crate) use session::{
     CommandCatalogScope, CopyBindingContext, SessionRandom, SessionReadScope, StagedWriteSnapshot,
     StatementDataRead, StatementMutationBatch, StatementReadScope, TransactionConflictIntent,
@@ -200,11 +200,16 @@ mod roles;
 pub use external_role::ExternalRoleAuthority;
 #[doc(hidden)]
 pub use iam_roles::AwsIamLoginAttempt;
+mod composite_unique_keys;
 mod schema_cleanup;
 mod snapshots;
 mod statement_mutation;
 mod transaction_error;
 mod transaction_unique_waits;
+pub(crate) use composite_unique_keys::{
+    collect_composite_upsert_unique_keys, collect_written_composite_unique_keys,
+    composite_arbiter_index,
+};
 #[cfg(test)]
 pub(crate) use transaction_unique_waits::install_row_wait_observer;
 pub(crate) use transaction_unique_waits::{

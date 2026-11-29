@@ -1,4 +1,4 @@
-pub use statements::parse_terminal_transaction_control;
+pub use statements::{parse_terminal_transaction_control, parse_transaction_modes};
 use std::fmt;
 
 #[path = "parser/aggregate_call.rs"]
@@ -418,9 +418,7 @@ fn parse_query_or_dml_statement(
         || trimmed.starts_with('(')
     {
         Ok(Some(parse_select_statement(trimmed, Vec::new(), false)?))
-    } else if lower == "set transaction isolation level"
-        || lower.starts_with("set transaction isolation level ")
-    {
+    } else if lower == "set transaction" || lower.starts_with("set transaction ") {
         Ok(Some(parse_set_statement(trimmed)?))
     } else if is_transaction_control_statement(lower) {
         Ok(Some(parse_transaction_statement(trimmed)?))

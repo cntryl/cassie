@@ -10,8 +10,8 @@ use crate::app::network_sessions::{
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::midge::StorageFamily;
+use crate::shutdown::Shutdown;
 use reqwest::{Client, StatusCode};
-use tokio::sync::Notify;
 
 fn test_root_password() -> &'static str {
     static TEST_ROOT_PASSWORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -207,7 +207,7 @@ async fn observe(cassie: &Cassie, change: Transition) -> Observations {
     let address = listener.local_addr().expect("listener address");
     drop(listener);
     let base_url = format!("http://{address}");
-    let shutdown = Arc::new(Notify::new());
+    let shutdown = Arc::new(Shutdown::new());
     let server = tokio::spawn(crate::rest::router::run_with_shutdown(
         address.to_string(),
         cassie.clone(),
@@ -245,7 +245,7 @@ async fn observe(cassie: &Cassie, change: Transition) -> Observations {
             None
         };
     drop(client);
-    shutdown.notify_one();
+    shutdown.request();
     tokio::time::timeout(Duration::from_secs(5), server)
         .await
         .expect("server stops")

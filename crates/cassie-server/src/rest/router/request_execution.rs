@@ -4,13 +4,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::shutdown::Shutdown;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Semaphore;
 use tokio::task;
 use tokio_rustls::TlsAcceptor;
 
@@ -28,7 +29,7 @@ const REST_TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) async fn run_server(
     addr: String,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
 ) -> Result<(), CassieError> {
     let listen: SocketAddr = addr.parse().map_err(|error| {
@@ -45,7 +46,7 @@ pub(super) async fn run_server(
 pub(super) async fn run_bound_server(
     listener: TcpListener,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
 ) -> Result<(), CassieError> {
     let tls_config = rest_tls_config(&cassie)?;
@@ -62,7 +63,7 @@ pub(in crate::rest) async fn run_oidc_test_listener(
     serve(
         listener,
         cassie,
-        Arc::new(Notify::new()),
+        Arc::new(Shutdown::new()),
         super::default_admin_ui_dir(),
         None,
         Some(oidc),
@@ -78,7 +79,7 @@ fn rest_tls_config(cassie: &Cassie) -> Result<Option<Arc<rustls::ServerConfig>>,
 async fn serve(
     listener: TcpListener,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
     tls_config: Option<Arc<rustls::ServerConfig>>,
     oidc: Option<Arc<super::Oidc>>,
@@ -96,7 +97,7 @@ async fn serve(
     loop {
         tokio::select! {
             biased;
-            () = shutdown.notified() => {
+            () = shutdown.wait() => {
                 tracing::info!(target: "rest", address = %actual_addr, "shutdown requested");
                 break;
             }
@@ -304,16 +305,22 @@ impl RestRequestExecution {
         });
         queued();
         let deadline = tokio::time::Instant::from_std(self.deadline);
+        // Cancels the worker if hyper drops this future when the client disconnects.
+        let mut disconnect = CancelOnDrop(Some(cancellation.clone()));
 
         tokio::select! {
-            result = &mut worker => finish_worker(
-                &runtime,
-                operation_name,
-                started_at,
-                result,
-                false,
-            ),
+            result = &mut worker => {
+                disconnect.0 = None;
+                finish_worker(
+                    &runtime,
+                    operation_name,
+                    started_at,
+                    result,
+                    false,
+                )
+            }
             () = tokio::time::sleep_until(deadline) => {
+                disconnect.0 = None;
                 cancellation.cancel();
                 finish_worker(
                     &runtime,
@@ -323,6 +330,16 @@ impl RestRequestExecution {
                     true,
                 )
             }
+        }
+    }
+}
+
+struct CancelOnDrop(Option<QueryCancellationHandle>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if let Some(cancellation) = &self.0 {
+            cancellation.cancel();
         }
     }
 }
@@ -610,5 +627,107 @@ mod tests {
             metrics["query"]["current_accounted_memory_bytes"].as_u64(),
             Some(0)
         );
+    }
+
+    async fn cancellation_probe(
+        cassie: Arc<Cassie>,
+        execution: RestRequestExecution,
+        started: tokio::sync::oneshot::Sender<()>,
+        observed: std::sync::mpsc::Sender<bool>,
+    ) {
+        let _ = execution
+            .run_blocking(
+                cassie,
+                "rest_disconnect_test",
+                move |_cassie, cancellation| {
+                    started.send(()).expect("started receiver");
+                    let hang_guard = Instant::now() + Duration::from_secs(10);
+                    while !cancellation.is_canceled() && Instant::now() < hang_guard {
+                        std::thread::yield_now();
+                    }
+                    observed
+                        .send(cancellation.is_canceled())
+                        .expect("observed receiver");
+                    Err::<(), _>(CassieError::QueryCanceled)
+                },
+            )
+            .await;
+    }
+
+    #[test]
+    fn should_cancel_worker_when_request_future_is_dropped() {
+        // Arrange
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let cassie = cassie("future-dropped");
+        let execution = RestRequestExecution::new(Duration::from_secs(30));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (observed_tx, observed_rx) = std::sync::mpsc::channel();
+
+        // Act
+        let observed = runtime.block_on(async {
+            let request = tokio::spawn(cancellation_probe(
+                cassie,
+                execution,
+                started_tx,
+                observed_tx,
+            ));
+            started_rx.await.expect("worker started");
+            request.abort();
+            let _ = request.await;
+            observed_rx.recv_timeout(Duration::from_secs(15))
+        });
+
+        // Assert
+        assert_eq!(observed, Ok(true));
+    }
+
+    #[test]
+    fn should_cancel_worker_when_http_client_disconnects() {
+        // Arrange
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let cassie = cassie("client-disconnect");
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (observed_tx, observed_rx) = std::sync::mpsc::channel();
+        let slots = Arc::new(std::sync::Mutex::new(Some((started_tx, observed_tx))));
+
+        // Act
+        let observed = runtime.block_on(async {
+            let (mut client, server) = tokio::io::duplex(4096);
+            let service = service_fn(move |_request: Request<hyper::body::Incoming>| {
+                let cassie = Arc::clone(&cassie);
+                let (started, observed) = slots.lock().expect("slots").take().expect("one request");
+                async move {
+                    cancellation_probe(
+                        cassie,
+                        RestRequestExecution::new(Duration::from_secs(30)),
+                        started,
+                        observed,
+                    )
+                    .await;
+                    Ok::<_, Infallible>(hyper::Response::new(String::new()))
+                }
+            });
+            let connection =
+                tokio::spawn(http1::Builder::new().serve_connection(TokioIo::new(server), service));
+            tokio::io::AsyncWriteExt::write_all(
+                &mut client,
+                b"GET /query HTTP/1.1\r\nHost: cassie\r\n\r\n",
+            )
+            .await
+            .expect("send request");
+            started_rx.await.expect("worker started");
+            drop(client);
+            let _ = connection.await;
+            observed_rx.recv_timeout(Duration::from_secs(15))
+        });
+
+        // Assert
+        assert_eq!(observed, Ok(true));
     }
 }

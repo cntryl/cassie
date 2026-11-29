@@ -1,7 +1,7 @@
 use super::{
     batch, check_timeout, compare_query_values, scan, BatchRow, BinaryHeap, BinaryOp, Cassie,
-    CassieSession, CmpOrdering, CollectionSchema, DataType, Expr, LogicalPlan, QueryError,
-    SelectItem, SortDirection, Value,
+    CassieSession, CmpOrdering, CollectionSchema, DataType, Expr, FunctionMeta, HashMap,
+    LogicalPlan, QueryError, SelectItem, SortDirection, Value,
 };
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::midge::adapter::{DocumentRef, OrderedRowBound, RowDecode};
@@ -17,6 +17,17 @@ mod tests;
 #[path = "ordered_read/column_top_k.rs"]
 mod column_top_k;
 
+pub(crate) fn column_vector_top_k_candidate(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    plan: &LogicalPlan,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+) -> Result<bool, QueryError> {
+    column_top_k::typed::eligible_for_explain(cassie, session, plan, params, controls)
+}
+
+#[cfg(test)]
 pub(super) fn execute_ordered_column_top_k(
     cassie: &Cassie,
     session: Option<&CassieSession>,
@@ -24,6 +35,29 @@ pub(super) fn execute_ordered_column_top_k(
     plan: &LogicalPlan,
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    execute_ordered_column_top_k_with_functions(
+        cassie,
+        session,
+        params,
+        plan,
+        &HashMap::new(),
+        controls,
+    )
+}
+
+pub(super) fn execute_ordered_column_top_k_with_functions(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    params: &[Value],
+    plan: &LogicalPlan,
+    functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    if let Some(rows) =
+        column_top_k::typed::try_execute(cassie, session, plan, params, functions, controls)?
+    {
+        return Ok(Some(rows));
+    }
     execute_ordered_column_top_k_with_projection_probe(
         cassie,
         session,

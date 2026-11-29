@@ -129,3 +129,21 @@ All probes preserve the final output and return query memory to zero.
 Final scenario-specific Jev review selected handoff (0.65; remaining probe
 0.12, fix 0.14). Full ordered repository gates and exact integrated revision
 qualification remain the parent delivery queue obligations.
+
+## Authoritative column fact to filtered heap dimension slice
+
+The selected source route is limited to vectorized joins enabled by runtime
+configuration, an eligible direct column-store fact source, a compatible
+unbudgeted complete INNER join, and a supported filtered plain-collection heap
+dimension. It builds the filtered dimension hash state once and probes it with
+successive authoritative fact batches. The complete joined output is still
+retained and charged separately, so output size remains a query-memory limit;
+this is not a claim that total join memory is independent of result size.
+Unsupported shapes and disabled vectorized joins keep their existing route.
+
+The existing planned `column_vector` EXPLAIN token describes generic scan
+eligibility and is not a join-path selection proof. `EXPLAIN ANALYZE` vector
+batch and row-document values are observed statement deltas; interpret them as
+join evidence only with an isolated query whose actual source is established.
+This slice does not close its tracked issue or qualify a paired performance
+benchmark.

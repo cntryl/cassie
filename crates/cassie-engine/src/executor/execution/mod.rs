@@ -213,6 +213,7 @@ mod index_probe_canonicalization;
 mod index_read;
 mod order_alias_shadow;
 mod ordered_read;
+pub(crate) use ordered_read::column_vector_top_k_candidate;
 mod projected_read;
 mod projection_handoff;
 mod scalar_equality_probe;

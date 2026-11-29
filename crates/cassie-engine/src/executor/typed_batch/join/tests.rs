@@ -1,4 +1,4 @@
-use super::HashJoin;
+use super::{HashJoin, HashJoinBuild};
 use crate::executor::typed_batch::TypedBatch;
 use crate::runtime::QueryExecutionControls;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
@@ -79,6 +79,108 @@ fn should_preserve_typed_join_row_semantics_in_capped_batches() {
             (Value::String("unmatched".into()), Value::Null),
         ]
     );
+}
+
+#[test]
+fn should_reuse_one_dimension_build_across_fact_probe_batches() {
+    // Arrange
+    let controls = controls();
+    let dimension_schema = [
+        ("key".to_owned(), DataType::BigInt),
+        ("label".to_owned(), DataType::Text),
+    ];
+    let dimension = TypedBatch::from_columns(
+        &controls,
+        &dimension_schema,
+        &[
+            vec![Value::Int64(10), Value::Int64(10), Value::Int64(20)],
+            vec![
+                Value::String("first".to_owned()),
+                Value::String("second".to_owned()),
+                Value::String("third".to_owned()),
+            ],
+        ],
+        3,
+        None,
+    )
+    .expect("filtered dimension batch");
+    let fact_schema = [
+        ("key".to_owned(), DataType::BigInt),
+        ("id".to_owned(), DataType::BigInt),
+    ];
+    let first_facts = TypedBatch::from_columns(
+        &controls,
+        &fact_schema,
+        &[vec![Value::Int64(99)], vec![Value::Int64(1)]],
+        1,
+        None,
+    )
+    .expect("first fact batch");
+    let later_facts = TypedBatch::from_columns(
+        &controls,
+        &fact_schema,
+        &[
+            vec![Value::Int64(10), Value::Int64(20)],
+            vec![Value::Int64(2), Value::Int64(3)],
+        ],
+        2,
+        None,
+    )
+    .expect("later fact batch");
+    let build_visits = std::cell::Cell::new(0);
+    let build = HashJoinBuild::new(
+        &controls,
+        &dimension,
+        0,
+        NumericComparisonDomain::Exact,
+        false,
+        |_| {
+            build_visits.set(build_visits.get() + 1);
+            Ok(())
+        },
+    )
+    .expect("one admitted dimension build");
+    assert_eq!(build_visits.get(), dimension.len());
+
+    // Act
+    let mut first_probe = build
+        .probe_batch(&first_facts, 0, false, 1)
+        .expect("first probe");
+    let first_outputs = collect_join_pairs(&mut first_probe);
+    let mut later_probe = build
+        .probe_batch(&later_facts, 0, false, 1)
+        .expect("later probe");
+    let later_outputs = collect_join_pairs(&mut later_probe);
+
+    // Assert
+    assert_eq!(
+        first_outputs,
+        [] as [(Value, Value); 0],
+        "the first fact probe has no matches"
+    );
+    assert_eq!(
+        later_outputs,
+        vec![
+            (Value::Int64(2), Value::String("first".to_owned())),
+            (Value::Int64(2), Value::String("second".to_owned())),
+            (Value::Int64(3), Value::String("third".to_owned())),
+        ]
+    );
+    assert_eq!(build.build_rows(), 3);
+    assert_eq!(build_visits.get(), dimension.len());
+}
+
+fn collect_join_pairs(probe: &mut super::HashJoinProbe<'_, '_>) -> Vec<(Value, Value)> {
+    let mut pairs = Vec::new();
+    while let Some(output) = probe.next_batch(usize::MAX).expect("probe output batch") {
+        for lane in 0..output.batch.len() {
+            pairs.push((
+                output.batch.value(1, lane).expect("fact id"),
+                output.batch.value(3, lane).expect("dimension label"),
+            ));
+        }
+    }
+    pairs
 }
 
 #[test]

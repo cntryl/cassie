@@ -9,6 +9,9 @@ use super::{
     QueryError, QueryExecutionControls, QueryMemoryReservation, RowDecode, SelectItem, Value,
 };
 
+#[path = "column_top_k/typed.rs"]
+pub(super) mod typed;
+
 struct PreparedRead {
     schema: Option<CollectionSchema>,
     projection: AccountedVec<OrderedProjectionColumn>,

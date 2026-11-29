@@ -74,6 +74,7 @@ pub(crate) struct ExplainAnalyzeReport {
     pub(crate) deltas: ExplainAnalyzeDeltas,
     /// Column vector reader work of the statement.
     pub(crate) vector: crate::midge::adapter::ColumnVectorReadSnapshot,
+    pub(crate) column_vector_top_k: bool,
 }
 
 pub(crate) struct ExplainAnalyzeDeltas {
@@ -292,7 +293,7 @@ pub(crate) fn append_explain_analyze(
     let deltas = &report.deltas;
     let runtime = &deltas.runtime;
     allocation.format(format_args!(
-        " analyze=true actual_rows={} actual_ms={} operator_actuals={} diagnostics=plan_cache_hits_delta:{},plan_cache_misses_delta:{},storage_reads_delta:{},storage_writes_delta:{},temp_writes_delta:{},candidate_count_delta:{},result_count_delta:{},parallel_aggregations_delta:{},parallel_aggregation_fallback_delta:{},parallel_aggregation_workers_delta:{},parallel_aggregation_groups_delta:{},adaptive_plan_decisions_delta:{},adaptive_plan_selected_delta:{},operator_switch_attempts_delta:{},operator_switch_success_delta:{},operator_switch_skips_delta:{},operator_switch_fallbacks_delta:{}",
+        " analyze=true actual_rows={} actual_ms={} operator_actuals={} diagnostics=plan_cache_hits_delta:{},plan_cache_misses_delta:{},storage_reads_delta:{},storage_writes_delta:{},temp_writes_delta:{},candidate_count_delta:{},result_count_delta:{},parallel_aggregations_delta:{},parallel_aggregation_fallback_delta:{},parallel_aggregation_workers_delta:{},parallel_aggregation_groups_delta:{},adaptive_plan_decisions_delta:{},adaptive_plan_selected_delta:{},operator_switch_attempts_delta:{},operator_switch_success_delta:{},operator_switch_skips_delta:{},operator_switch_fallbacks_delta:{} actual_column_vector_top_k={}",
         report.result.row_count(),
         report.elapsed_ms,
         actual_operators,
@@ -312,7 +313,8 @@ pub(crate) fn append_explain_analyze(
         deltas.operator_switch_attempts,
         deltas.operator_switch_successes,
         deltas.operator_switch_skips,
-        deltas.operator_switch_fallbacks
+        deltas.operator_switch_fallbacks,
+        report.column_vector_top_k
     ))
     })?;
     plan.try_append(controls, |allocation| {

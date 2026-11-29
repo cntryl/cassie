@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::app::Cassie;
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::runtime::QueryExecutionControls;
 use crate::types::DataType;
@@ -183,6 +183,127 @@ fn should_separate_typed_join_loaded_inputs_from_capped_kernel_work() {
         drop(batches);
         drop(input);
     });
+}
+
+#[test]
+fn should_join_authoritative_fact_batches_to_a_filtered_heap_dimension() {
+    // Arrange
+    let (cassie, session) = authoritative_fact_join_fixture();
+    let column_vector_before = cassie.midge.column_vector_reads_for_diagnostics();
+    let query = |fact: &str| {
+        format!(
+            "SELECT f.id, d.label FROM {fact} AS f INNER JOIN \
+             (SELECT join_key, label FROM join_dimension WHERE active = TRUE) AS d \
+             ON f.join_key = d.join_key ORDER BY f.id, d.label"
+        )
+    };
+    let joins_before = cassie.runtime.snapshot().joins;
+
+    // Act
+    let mut column_rows = cassie
+        .execute_sql(&session, &query("join_fact_column"), vec![])
+        .expect("column fact join")
+        .rows()
+        .to_vec();
+    let column_vector_reads = cassie
+        .midge
+        .column_vector_reads_for_diagnostics()
+        .since(column_vector_before);
+    let joins_after = cassie.runtime.snapshot().joins;
+    let mut heap_rows = cassie
+        .execute_sql(&session, &query("join_fact_heap"), vec![])
+        .expect("heap oracle join")
+        .rows()
+        .to_vec();
+    column_rows.sort_by_key(|row| format!("{row:?}"));
+    heap_rows.sort_by_key(|row| format!("{row:?}"));
+
+    // Assert
+    assert_eq!(column_rows, heap_rows);
+    assert_eq!(
+        column_rows,
+        vec![
+            vec![
+                Value::Int64(
+                    i64::try_from(crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS)
+                        .expect("batch size fits BIGINT")
+                ),
+                Value::String("first".to_owned()),
+            ],
+            vec![
+                Value::Int64(
+                    i64::try_from(crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS)
+                        .expect("batch size fits BIGINT")
+                ),
+                Value::String("second".to_owned()),
+            ],
+        ]
+    );
+    assert!(column_vector_reads.batches > 1);
+    assert_eq!(column_vector_reads.row_documents_built, 0);
+    let build_rows = joins_after
+        .vectorized_build_rows_total
+        .saturating_sub(joins_before.vectorized_build_rows_total);
+    assert_eq!(
+        joins_after.vectorized_joins,
+        joins_before.vectorized_joins + 1
+    );
+    assert_eq!(joins_after.last_strategy, "typed_hash");
+    assert_eq!(build_rows, 3, "active dimension build rows");
+}
+
+fn authoritative_fact_join_fixture() -> (Cassie, CassieSession) {
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.vectorized_joins_enabled = true;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    config.limits.operator_switching_enabled = crate::config::OperatorSwitchingEnabled::disabled();
+    config.limits.parallel_scan_workers = 1;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    for sql in [
+        concat!(
+            "CREATE TABLE join_fact_column (id BIGINT, join_key BIGINT) ",
+            "WITH (storage = column_store)"
+        ),
+        "CREATE TABLE join_fact_heap (id BIGINT, join_key BIGINT)",
+        "CREATE TABLE join_dimension (join_key BIGINT, active BOOLEAN, label TEXT)",
+        concat!(
+            "INSERT INTO join_dimension VALUES ",
+            "(10, TRUE, 'first'), (10, TRUE, 'second'), ",
+            "(10, FALSE, 'filtered'), (20, TRUE, 'third')"
+        ),
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("fixture SQL");
+    }
+    let fact_ids = (0..=crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS).collect::<Vec<_>>();
+    for rows in fact_ids.chunks(250) {
+        let values = rows
+            .iter()
+            .map(|id| {
+                let join_key = if *id == crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS {
+                    10
+                } else {
+                    99
+                };
+                format!("({id}, {join_key})")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        for table in ["join_fact_column", "join_fact_heap"] {
+            cassie
+                .execute_sql(
+                    &session,
+                    &format!("INSERT INTO {table} VALUES {values}"),
+                    vec![],
+                )
+                .expect("fact rows");
+        }
+    }
+    (cassie, session)
 }
 
 #[test]

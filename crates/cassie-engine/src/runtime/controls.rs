@@ -158,6 +158,7 @@ pub(crate) struct OrderedJoinCounts {
 struct OrderedReadObservation {
     join: Option<OrderedJoinCounts>,
     proof: Option<(usize, &'static str)>,
+    column_vector_top_k: bool,
 }
 
 type ExecutorCache = parking_lot::Mutex<Option<Box<dyn std::any::Any + Send>>>;
@@ -317,6 +318,19 @@ impl QueryExecutionControls {
             .ordered_join
             .as_ref()
             .and_then(|slot| slot.lock().proof)
+    }
+
+    pub(crate) fn record_column_vector_top_k(&self) {
+        if let Some(slot) = &self.statement_state.ordered_join {
+            slot.lock().column_vector_top_k = true;
+        }
+    }
+
+    pub(crate) fn column_vector_top_k_executed(&self) -> bool {
+        self.statement_state
+            .ordered_join
+            .as_ref()
+            .is_some_and(|slot| slot.lock().column_vector_top_k)
     }
 
     pub(crate) fn record_ordered_join(&self, counts: OrderedJoinCounts) {

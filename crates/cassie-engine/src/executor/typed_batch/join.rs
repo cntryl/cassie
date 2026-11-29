@@ -16,22 +16,42 @@ enum NullEquality {
 }
 
 pub(crate) struct HashJoin<'a> {
-    left: &'a TypedBatch,
+    build: HashJoinBuild<'a>,
+    probe: ProbeContext<'a>,
+}
+
+/// Retained dimension-side hash state reusable by successive fact batches.
+pub(crate) struct HashJoinBuild<'a> {
     right: &'a TypedBatch,
-    left_key: usize,
+    right_key: usize,
     domain: NumericComparisonDomain,
     null_equality: NullEquality,
-    outer: bool,
-    batch_size: usize,
     controls: QueryExecutionControls,
     build: KeyedMap<SemanticValue, (usize, usize)>,
     next: Vec<Option<usize>>,
     build_rows: usize,
+    _memory: QueryMemoryReservation,
+}
+
+#[derive(Default)]
+struct ProbeCursor {
     left_lane: usize,
     right_lane: Option<usize>,
     probing: bool,
     matched: bool,
-    _memory: QueryMemoryReservation,
+}
+
+struct ProbeContext<'a> {
+    left: &'a TypedBatch,
+    left_key: usize,
+    outer: bool,
+    batch_size: usize,
+    cursor: ProbeCursor,
+}
+
+pub(crate) struct HashJoinProbe<'build, 'dimension> {
+    build: &'build HashJoinBuild<'dimension>,
+    probe: ProbeContext<'build>,
 }
 
 pub(crate) struct MatchBatch {
@@ -52,13 +72,59 @@ impl<'a> HashJoin<'a> {
         build_probe: impl Fn(usize) -> Result<(), QueryError>,
     ) -> Result<Self, QueryError> {
         check_controls(controls)?;
-        let null_equality = if keys.3 {
+        if !supports_keys(left, right, (keys.0, keys.1)) {
+            return Err(invalid("unsupported typed join key domains"));
+        }
+        let build = HashJoinBuild::new(controls, right, keys.1, keys.2, keys.3, build_probe)?;
+        Ok(Self {
+            build,
+            probe: ProbeContext {
+                left,
+                left_key: keys.0,
+                outer,
+                batch_size: batch_size.max(1),
+                cursor: ProbeCursor::default(),
+            },
+        })
+    }
+
+    pub(crate) const fn build_rows(&self) -> usize {
+        self.build.build_rows
+    }
+
+    pub(crate) fn next_batch(
+        &mut self,
+        remaining: usize,
+    ) -> Result<Option<MatchBatch>, QueryError> {
+        self.next_batch_with_probe(remaining, || {})
+    }
+
+    pub(crate) fn next_batch_with_probe(
+        &mut self,
+        remaining: usize,
+        probe: impl Fn(),
+    ) -> Result<Option<MatchBatch>, QueryError> {
+        self.build.next_batch(&mut self.probe, remaining, probe)
+    }
+}
+
+impl<'a> HashJoinBuild<'a> {
+    pub(crate) fn new(
+        controls: &QueryExecutionControls,
+        right: &'a TypedBatch,
+        right_key: usize,
+        domain: NumericComparisonDomain,
+        nulls_equal: bool,
+        build_probe: impl Fn(usize) -> Result<(), QueryError>,
+    ) -> Result<Self, QueryError> {
+        check_controls(controls)?;
+        let null_equality = if nulls_equal {
             NullEquality::NotDistinct
         } else {
             NullEquality::Distinct
         };
-        if !supports_keys(left, right, (keys.0, keys.1)) {
-            return Err(invalid("unsupported typed join key domains"));
+        if !supports_build_key(right, right_key) {
+            return Err(invalid("unsupported typed join build key domain"));
         }
         // One key is normalized at a time. This live scratch reservation also
         // covers temporary FLOAT8 integer formatting before the inline semantic key.
@@ -77,7 +143,7 @@ impl<'a> HashJoin<'a> {
             check_controls(controls)?;
             build_probe(lane)?;
             check_controls(controls)?;
-            if let Some(key) = key(right.cell(keys.1, lane)?, keys.2, null_equality)? {
+            if let Some(key) = key(right.cell(right_key, lane)?, domain, null_equality)? {
                 build_rows += 1;
                 if let Some((_, tail)) = build.get_mut(&key) {
                     next[*tail] = Some(lane);
@@ -88,21 +154,14 @@ impl<'a> HashJoin<'a> {
             }
         }
         Ok(Self {
-            left,
             right,
-            left_key: keys.0,
-            domain: keys.2,
+            right_key,
+            domain,
             null_equality,
-            outer,
-            batch_size: batch_size.max(1),
             controls: controls.clone(),
             build,
             next,
             build_rows,
-            left_lane: 0,
-            right_lane: None,
-            probing: false,
-            matched: false,
             _memory: memory,
         })
     }
@@ -111,6 +170,97 @@ impl<'a> HashJoin<'a> {
         self.build_rows
     }
 
+    pub(crate) fn probe_batch<'build>(
+        &'build self,
+        left: &'build TypedBatch,
+        left_key: usize,
+        outer: bool,
+        batch_size: usize,
+    ) -> Result<HashJoinProbe<'build, 'a>, QueryError> {
+        check_controls(&self.controls)?;
+        if !supports_keys(left, self.right, (left_key, self.right_key)) {
+            return Err(invalid("unsupported typed join probe key domain"));
+        }
+        Ok(HashJoinProbe {
+            build: self,
+            probe: ProbeContext {
+                left,
+                left_key,
+                outer,
+                batch_size: batch_size.max(1),
+                cursor: ProbeCursor::default(),
+            },
+        })
+    }
+
+    fn next_batch(
+        &self,
+        probe_context: &mut ProbeContext<'_>,
+        remaining: usize,
+        probe: impl Fn(),
+    ) -> Result<Option<MatchBatch>, QueryError> {
+        check_controls(&self.controls)?;
+        let left_batch = probe_context.left;
+        let left_key = probe_context.left_key;
+        let outer = probe_context.outer;
+        let batch_size = probe_context.batch_size;
+        let cursor = &mut probe_context.cursor;
+        if remaining == 0 || cursor.left_lane >= left_batch.len() {
+            return Ok(None);
+        }
+        let count = batch_size.min(remaining);
+        let memory = self.controls.reserve_query_memory(mul(
+            count,
+            add(size_of::<usize>(), size_of::<Option<usize>>())?,
+        )?)?;
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        left.try_reserve_exact(count)
+            .map_err(|error| allocation_error(&error))?;
+        right
+            .try_reserve_exact(count)
+            .map_err(|error| allocation_error(&error))?;
+        while left.len() < count && cursor.left_lane < left_batch.len() {
+            probe();
+            check_controls(&self.controls)?;
+            if !cursor.probing {
+                cursor.right_lane = key(
+                    left_batch.cell(left_key, cursor.left_lane)?,
+                    self.domain,
+                    self.null_equality,
+                )?
+                .and_then(|key| self.build.get(&key).map(|(head, _)| *head));
+                cursor.probing = true;
+                cursor.matched = cursor.right_lane.is_some();
+            }
+            if let Some(lane) = cursor.right_lane {
+                left.push(cursor.left_lane);
+                right.push(Some(lane));
+                cursor.right_lane = self.next[lane];
+            } else {
+                if outer && !cursor.matched {
+                    left.push(cursor.left_lane);
+                    right.push(None);
+                }
+                cursor.left_lane += 1;
+                cursor.probing = false;
+            }
+        }
+        if left.is_empty() {
+            return Ok(None);
+        }
+        let batch = gather_output(&self.controls, left_batch, self.right, &left, &right)?;
+        check_controls(&self.controls)?;
+        Ok(Some(MatchBatch {
+            batch,
+            left,
+            right,
+            _memory: memory,
+        }))
+    }
+}
+
+impl HashJoinProbe<'_, '_> {
     pub(crate) fn next_batch(
         &mut self,
         remaining: usize,
@@ -123,60 +273,15 @@ impl<'a> HashJoin<'a> {
         remaining: usize,
         probe: impl Fn(),
     ) -> Result<Option<MatchBatch>, QueryError> {
-        check_controls(&self.controls)?;
-        if remaining == 0 || self.left_lane >= self.left.len() {
-            return Ok(None);
-        }
-        let count = self.batch_size.min(remaining);
-        let memory = self.controls.reserve_query_memory(mul(
-            count,
-            add(size_of::<usize>(), size_of::<Option<usize>>())?,
-        )?)?;
-        let mut left = Vec::new();
-        let mut right = Vec::new();
-        left.try_reserve_exact(count)
-            .map_err(|error| allocation_error(&error))?;
-        right
-            .try_reserve_exact(count)
-            .map_err(|error| allocation_error(&error))?;
-        while left.len() < count && self.left_lane < self.left.len() {
-            probe();
-            check_controls(&self.controls)?;
-            if !self.probing {
-                self.right_lane = key(
-                    self.left.cell(self.left_key, self.left_lane)?,
-                    self.domain,
-                    self.null_equality,
-                )?
-                .and_then(|key| self.build.get(&key).map(|(head, _)| *head));
-                self.probing = true;
-                self.matched = self.right_lane.is_some();
-            }
-            if let Some(lane) = self.right_lane {
-                left.push(self.left_lane);
-                right.push(Some(lane));
-                self.right_lane = self.next[lane];
-            } else {
-                if self.outer && !self.matched {
-                    left.push(self.left_lane);
-                    right.push(None);
-                }
-                self.left_lane += 1;
-                self.probing = false;
-            }
-        }
-        if left.is_empty() {
-            return Ok(None);
-        }
-        let batch = gather_output(&self.controls, self.left, self.right, &left, &right)?;
-        check_controls(&self.controls)?;
-        Ok(Some(MatchBatch {
-            batch,
-            left,
-            right,
-            _memory: memory,
-        }))
+        self.build.next_batch(&mut self.probe, remaining, probe)
     }
+}
+
+pub(crate) fn supports_build_key(right: &TypedBatch, right_key: usize) -> bool {
+    right.schema().get(right_key).is_some_and(|(_, data_type)| {
+        super::capability::join_keys(data_type, data_type)
+            == super::capability::Capability::NativeTyped
+    })
 }
 
 pub(crate) fn supports_keys(left: &TypedBatch, right: &TypedBatch, keys: (usize, usize)) -> bool {
@@ -193,7 +298,7 @@ fn key(
 ) -> Result<Option<SemanticValue>, QueryError> {
     let value = match cell {
         super::Cell::Null if matches!(null_equality, NullEquality::NotDistinct) => {
-            return Ok(Some(SemanticValue::Null))
+            return Ok(Some(SemanticValue::Null));
         }
         super::Cell::Integer(value) => Value::Int64(value),
         super::Cell::Float(value) => Value::Float64(value),

@@ -195,7 +195,10 @@ fn should_return_a_leading_match_when_the_first_summary_slot_is_missing() {
             assert_eq!(pruned, unpruned);
             assert_eq!(pruned.len(), 1, "the leading a = 0 row is returned");
             assert!(delta.batches > 0);
-            assert!(delta.segments_pruned > 0, "later verified summaries still prune");
+            assert!(
+                delta.segments_pruned > 0,
+                "later verified summaries still prune"
+            );
             assert_eq!(delta.parallel_scans, 0);
             assert_eq!(delta.last_serial_label, "column-vector-worker-limit-one");
             assert_eq!(delta.row_documents_built, 0);

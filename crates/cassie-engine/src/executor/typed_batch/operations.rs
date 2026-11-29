@@ -242,7 +242,7 @@ fn native_value_with_date_literals<'a>(
         Expr::NumberLiteral(value) => Ok(Cell::Float(*value)),
         Expr::BoolLiteral(value) => Ok(Cell::Boolean(*value)),
         Expr::StringLiteral(value) => {
-            let identity = expr as *const Expr as usize;
+            let identity = std::ptr::from_ref(expr) as usize;
             Ok(date_literals
                 .binary_search_by_key(&identity, |(key, _)| *key)
                 .ok()
@@ -299,11 +299,12 @@ fn native_binary<'a>(
     if matches!(op, BinaryOp::And | BinaryOp::Or) {
         let (left, right) = (truth(left)?, truth(right)?);
         let value = match (op, left, right) {
-            (BinaryOp::And, Some(false), _) | (BinaryOp::And, _, Some(false)) => Some(false),
+            (BinaryOp::And, Some(false), _)
+            | (BinaryOp::And, _, Some(false))
+            | (BinaryOp::Or, Some(false), Some(false)) => Some(false),
             (BinaryOp::And, Some(true), Some(true))
             | (BinaryOp::Or, Some(true), _)
             | (BinaryOp::Or, _, Some(true)) => Some(true),
-            (BinaryOp::Or, Some(false), Some(false)) => Some(false),
             _ => None,
         };
         return Ok(value.map_or(Cell::Null, Cell::Boolean));
@@ -349,9 +350,11 @@ fn prepared_date_literals(
     schema: &[(String, crate::types::DataType)],
     native: bool,
 ) -> Result<(Vec<(usize, Value)>, QueryMemoryReservation), QueryError> {
-    let count = native
-        .then(|| date_literal_count(expr, schema))
-        .unwrap_or(0);
+    let count = if native {
+        date_literal_count(expr, schema)
+    } else {
+        0
+    };
     let memory = controls.reserve_query_memory(mul(count, size_of::<(usize, Value)>())?)?;
     let mut literals = Vec::with_capacity(count);
     if count > 0 {
@@ -376,7 +379,7 @@ fn collect_date_literals(
             .map_err(crate::app::CassieError::from)
             .map_err(QueryError::from)?;
             output.push((
-                literal as *const Expr as usize,
+                std::ptr::from_ref(literal) as usize,
                 Value::Typed(crate::types::typed::TypedValue::Date(days)),
             ));
         }

@@ -140,8 +140,12 @@ fn date_comparison(
     schema: &[(String, DataType)],
     params: &[Value],
 ) -> bool {
-    let left_date = operand_type(left, schema, params).is_some_and(is_date_type);
-    let right_date = operand_type(right, schema, params).is_some_and(is_date_type);
+    let left_date = operand_type(left, schema, params)
+        .as_ref()
+        .is_some_and(is_date_type);
+    let right_date = operand_type(right, schema, params)
+        .as_ref()
+        .is_some_and(is_date_type);
     if left_date && right_date {
         return true;
     }
@@ -184,7 +188,7 @@ pub(crate) fn date_literal_pair<'a>(
     Some((literal, text))
 }
 
-fn is_date_type(data_type: DataType) -> bool {
+fn is_date_type(data_type: &DataType) -> bool {
     matches!(
         data_type,
         DataType::Date | DataType::Extended(crate::types::extended::ExtendedType::Date)

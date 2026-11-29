@@ -10,7 +10,8 @@ use super::{
     IndexMeta, Midge, Query, VectorIndexRecord,
 };
 
-const STAGING_BATCH_SIZE: usize = 5_000;
+use super::failure_points::vector_batch_size;
+
 /// Staging transactions are bounded by bytes as well as rows: at 768 dimensions a 5,000-row
 /// batch is about 50 MB, which floods the memtable and stalls the writes that follow.
 const STAGING_TX_BYTE_BUDGET: usize = 4 * 1024 * 1024;
@@ -134,7 +135,7 @@ impl Midge {
                 .saturating_add(key.len())
                 .saturating_add(value.len());
             if !staged.is_empty()
-                && (staged.len() >= STAGING_BATCH_SIZE
+                && (staged.len() >= vector_batch_size()
                     || staged_bytes.saturating_add(cost) > STAGING_TX_BYTE_BUDGET)
             {
                 self.commit_backfill_staging(&index.collection, &staged)?;
@@ -413,7 +414,7 @@ impl Midge {
             .map_err(CassieError::from)?,
         )?;
         drop(tx);
-        for chunk in rows.chunks(STAGING_BATCH_SIZE) {
+        for chunk in rows.chunks(vector_batch_size()) {
             let mut tx = self.begin_data_rw_tx_for(collection)?;
             for (key, _) in chunk {
                 tx.delete(key.clone()).map_err(CassieError::from)?;
@@ -465,7 +466,7 @@ impl Midge {
                 .into_iter()
                 .filter(|(key, _)| !prefixes.iter().any(|prefix| key.starts_with(prefix)))
                 .collect::<Vec<_>>();
-            for chunk in orphaned.chunks(STAGING_BATCH_SIZE) {
+            for chunk in orphaned.chunks(vector_batch_size()) {
                 let mut tx = self.begin_raw_database_adapter_tx(
                     &database,
                     cntryl_midge::TransactionMode::ReadWrite,
@@ -481,7 +482,7 @@ impl Midge {
                 .iter()
                 .map(|id| key_encoding::vector_backfill_applied_key(id))
                 .collect::<HashSet<_>>();
-            for chunk in markers.chunks(STAGING_BATCH_SIZE) {
+            for chunk in markers.chunks(vector_batch_size()) {
                 let mut tx = self.begin_raw_database_adapter_tx(
                     &database,
                     cntryl_midge::TransactionMode::ReadWrite,

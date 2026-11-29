@@ -7,6 +7,7 @@ static DOCUMENT_WRITE_FAILPOINT_TEST_GUARD: OnceLock<parking_lot::Mutex<()>> = O
 
 thread_local! {
     static DOCUMENT_WRITE_FAILPOINT: Cell<u8> = const { Cell::new(0) };
+    static VECTOR_BATCH_SIZE_OVERRIDE: Cell<usize> = const { Cell::new(0) };
     static DOCUMENT_WRITE_STORAGE_FAILURES_REMAINING: Cell<u8> = const { Cell::new(0) };
     static DOCUMENT_WRITE_STORAGE_FAILURE: Cell<DocumentWriteStorageFailure> =
         const { Cell::new(DocumentWriteStorageFailure::WriteConflict) };
@@ -139,6 +140,24 @@ pub(crate) fn check_document_write_storage_failure_injection() -> Result<(), Cas
     }
 
     Ok(())
+}
+
+/// Production row bound for vector staging, sidecar build and sidecar cleanup transactions.
+pub(super) const VECTOR_BATCH_SIZE: usize = 5_000;
+
+/// Row bound for vector staging and sidecar transactions on the current thread.
+pub(super) fn vector_batch_size() -> usize {
+    match VECTOR_BATCH_SIZE_OVERRIDE.with(Cell::get) {
+        0 => VECTOR_BATCH_SIZE,
+        size => size,
+    }
+}
+
+/// Lowers the vector batch row bound on the current thread so tests cross a batch boundary
+/// with a small fixture. `None` restores the production bound.
+#[doc(hidden)]
+pub fn set_vector_batch_size_for_tests(size: Option<usize>) {
+    VECTOR_BATCH_SIZE_OVERRIDE.with(|override_size| override_size.set(size.unwrap_or(0)));
 }
 
 #[cfg(test)]

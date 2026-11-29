@@ -5,7 +5,7 @@ use cassie::embeddings::{
 };
 use cassie::midge::adapter::{
     document_write_failure_point_test_guard, set_document_write_failure_point,
-    DocumentWriteFailurePoint, StorageFamily,
+    set_vector_batch_size_for_tests, DocumentWriteFailurePoint, StorageFamily,
 };
 use cassie::types::{DataType, FieldSchema, Schema, Value};
 

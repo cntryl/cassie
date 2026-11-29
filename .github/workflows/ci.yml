@@ -44,11 +44,33 @@ jobs:
       - name: Lint all workspace targets and features
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic
 
+  backend-packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      crates: ${{ steps.packages.outputs.crates }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Discover workspace crates
+        id: packages
+        shell: bash
+        run: |
+          crates="$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -ce '[.packages[].name | select(. != "cassie-e2e")] | sort | select(length > 0)')"
+          echo "crates=$crates" >> "$GITHUB_OUTPUT"
+
   backend-crates:
+    needs: backend-packages
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        crate: ${{ fromJSON(needs.backend-packages.outputs.crates) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -60,18 +82,24 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.crate }}
 
       - name: Build Cassie binaries
+        if: matrix.crate == 'cassie'
         run: cargo build --locked -p cassie --bins
 
-      - name: Test workspace crates and doctests
-        run: cargo test --locked --workspace --exclude cassie-e2e --all-features
+      - name: Test crate and doctests
+        env:
+          CRATE: ${{ matrix.crate }}
+        run: cargo test --locked -p "$CRATE" --all-features
 
   backend-e2e:
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        suite: [pgwire, remaining]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -83,6 +111,8 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.suite }}
 
       - name: Install PostgreSQL 18 client tools
         run: |
@@ -91,12 +121,34 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-18
 
-      - name: Test end-to-end package
-        run: cargo test --locked --all-features -p cassie-e2e
+      - name: Test end-to-end suite
+        env:
+          SUITE: ${{ matrix.suite }}
+        shell: bash
+        run: |
+          # The pgwire suites accounted for about half of the prior end-to-end test time.
+          targets="$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er --arg suite "$SUITE" '
+              .packages[] | select(.name == "cassie-e2e")
+              | [.targets[] | select(.kind == ["test"] and .test) | .name
+                | select(startswith("pgwire_") == ($suite == "pgwire"))]
+              | select(length > 0) | .[]')"
+          args=()
+          while IFS= read -r target; do
+            args+=(--test "$target")
+          done <<< "$targets"
+          if [[ "$SUITE" == remaining ]]; then
+            args+=(--lib)
+          fi
+          cargo test --locked --all-features -p cassie-e2e "${args[@]}"
+
+      - name: Test end-to-end doctests
+        if: matrix.suite == 'remaining'
+        run: cargo test --locked --all-features -p cassie-e2e --doc
 
   backend:
     if: always()
-    needs: [backend-checks, backend-crates, backend-e2e]
+    needs: [backend-checks, backend-packages, backend-crates, backend-e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -1,4 +1,4 @@
-//! A finite native numeric predicate subset feeds admitted typed selections.
+//! Finite native predicates feed admitted typed aggregate selections.
 use super::{PreparedSpecs, QueryError};
 use crate::catalog::CollectionSchema;
 use crate::executor::retained_memory::{add, mul};
@@ -63,6 +63,7 @@ fn collect(
                     | DataType::BigInt
                     | DataType::Float
                     | DataType::Boolean
+                    | DataType::Date
             ) {
                 return Ok(false);
             }
@@ -77,6 +78,7 @@ fn collect(
         }
         Expr::IntegerLiteral(_)
         | Expr::NumberLiteral(_)
+        | Expr::StringLiteral(_)
         | Expr::BoolLiteral(_)
         | Expr::Param(_)
         | Expr::Null => Ok(true),

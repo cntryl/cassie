@@ -16,6 +16,9 @@ pub(super) mod families;
 #[path = "tests/null_safe.rs"]
 mod null_safe;
 
+#[path = "tests/date_predicates.rs"]
+mod date_predicates;
+
 use super::TypedBatch;
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;

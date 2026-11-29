@@ -103,6 +103,15 @@ Supported predicate shapes include:
 - A modifier-bearing key list that mixes field and expression keys is rejected with SQLSTATE `0A000`; the current scalar index metadata does not preserve that mixed key order.
 - For compatibility with the existing Cassie catalog surface, `pg_index.indexrelid` and `indrelid` are text display labels; `indexrelid_oid` and `indrelid_oid` provide their numeric OIDs. This does not claim PostgreSQL's native `pg_index` column types.
 
+For the bounded #1604 scalar-index page shape, an exact singleton `SELECT *`
+may use an otherwise eligible scalar index, then fetch each matching full row
+through the ordinary document decoder. This preserves stored field spelling,
+wildcard descriptors and row identity on row- and column-authoritative tables;
+it is not a covering-index path and does not avoid full-row materialization.
+Mixed wildcard projections and unsupported index/filter/order shapes retain
+their existing fallback. The focused equivalence witness is
+[`should_use_ordered_scalar_index_for_quoted_wildcard_pages_in_both_storage_modes`](../crates/cassie-e2e/tests/storage_indexes/read_paths/scalar_read_equivalence.rs).
+
 ### Rebuilding scalar indexes
 
 `REINDEX INDEX name` rebuilds one existing scalar index from stored rows.

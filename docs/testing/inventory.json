@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1909,
-    "rust_files": 1870,
-    "rust_test_declarations": 11822,
+    "files": 1910,
+    "rust_files": 1871,
+    "rust_test_declarations": 11827,
     "python_test_declarations": 22,
-    "registered_rust_instances": 11849,
+    "registered_rust_instances": 11854,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -239986,6 +239986,130 @@
       }
     },
     {
+      "id": "tests/query_scan_controls/column_store/date_predicates.rs::should_execute_date_equality_on_column_batches",
+      "name": "should_execute_date_equality_on_column_batches",
+      "current_file": "tests/query_scan_controls/column_store/date_predicates.rs",
+      "line": 53,
+      "end_line": 85,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "query_scan_controls",
+          "name": "date_predicates::should_execute_date_equality_on_column_batches"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "query_scan_controls",
+        "category": "predicates",
+        "directory": "tests/query_scan_controls/predicates",
+        "file": "tests/query_scan_controls/predicates/date_predicates.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/query_scan_controls/column_store/date_predicates.rs::should_preserve_date_range_boundaries_on_column_batches",
+      "name": "should_preserve_date_range_boundaries_on_column_batches",
+      "current_file": "tests/query_scan_controls/column_store/date_predicates.rs",
+      "line": 88,
+      "end_line": 120,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "query_scan_controls",
+          "name": "date_predicates::should_preserve_date_range_boundaries_on_column_batches"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "query_scan_controls",
+        "category": "predicates",
+        "directory": "tests/query_scan_controls/predicates",
+        "file": "tests/query_scan_controls/predicates/date_predicates.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/query_scan_controls/column_store/date_predicates.rs::should_execute_bound_date_equality_with_a_date_parameter",
+      "name": "should_execute_bound_date_equality_with_a_date_parameter",
+      "current_file": "tests/query_scan_controls/column_store/date_predicates.rs",
+      "line": 123,
+      "end_line": 147,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "query_scan_controls",
+          "name": "date_predicates::should_execute_bound_date_equality_with_a_date_parameter"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "query_scan_controls",
+        "category": "predicates",
+        "directory": "tests/query_scan_controls/predicates",
+        "file": "tests/query_scan_controls/predicates/date_predicates.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/query_scan_controls/column_store/date_predicates.rs::should_filter_date_count_using_column_batches",
+      "name": "should_filter_date_count_using_column_batches",
+      "current_file": "tests/query_scan_controls/column_store/date_predicates.rs",
+      "line": 150,
+      "end_line": 186,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "query_scan_controls",
+          "name": "date_predicates::should_filter_date_count_using_column_batches"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "query_scan_controls",
+        "category": "predicates",
+        "directory": "tests/query_scan_controls/predicates",
+        "file": "tests/query_scan_controls/predicates/date_predicates.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/query_scan_controls/column_store/row_limits.rs::should_stop_encoded_projection_at_limit_before_retaining_later_segments",
       "name": "should_stop_encoded_projection_at_limit_before_retaining_later_segments",
       "current_file": "tests/query_scan_controls/column_store/row_limits.rs",
@@ -353852,8 +353976,8 @@
       "id": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs::should_preserve_constant_expression_bounds_after_scalar_index_creation",
       "name": "should_preserve_constant_expression_bounds_after_scalar_index_creation",
       "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
-      "line": 19,
-      "end_line": 74,
+      "line": 86,
+      "end_line": 141,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -353883,8 +354007,8 @@
       "id": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs::should_preserve_constant_bounds_across_scalar_index_shapes",
       "name": "should_preserve_constant_bounds_across_scalar_index_shapes",
       "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
-      "line": 77,
-      "end_line": 152,
+      "line": 144,
+      "end_line": 219,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -353914,8 +354038,8 @@
       "id": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs::should_preserve_exact_integer_bounds_on_float_indexes",
       "name": "should_preserve_exact_integer_bounds_on_float_indexes",
       "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
-      "line": 155,
-      "end_line": 199,
+      "line": 222,
+      "end_line": 266,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -353945,8 +354069,8 @@
       "id": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs::should_preserve_timestamp_varchar_index_comparisons",
       "name": "should_preserve_timestamp_varchar_index_comparisons",
       "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
-      "line": 202,
-      "end_line": 223,
+      "line": 269,
+      "end_line": 290,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -353976,8 +354100,8 @@
       "id": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs::should_preserve_timestamp_text_expression_index_ordering",
       "name": "should_preserve_timestamp_text_expression_index_ordering",
       "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
-      "line": 226,
-      "end_line": 247,
+      "line": 293,
+      "end_line": 314,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -354004,11 +354128,42 @@
       }
     },
     {
+      "id": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs::should_use_ordered_scalar_index_for_quoted_wildcard_pages_in_both_storage_modes",
+      "name": "should_use_ordered_scalar_index_for_quoted_wildcard_pages_in_both_storage_modes",
+      "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
+      "line": 317,
+      "end_line": 363,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "scalar_read_equivalence::should_use_ordered_scalar_index_for_quoted_wildcard_pages_in_both_storage_modes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "read_paths",
+        "directory": "tests/storage_indexes/read_paths",
+        "file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs::should_preserve_timestamp_text_expression_index_comparisons",
       "name": "should_preserve_timestamp_text_expression_index_comparisons",
       "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
-      "line": 250,
-      "end_line": 275,
+      "line": 366,
+      "end_line": 391,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -354038,8 +354193,8 @@
       "id": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs::should_preserve_canonical_timestamp_text_comparisons_after_index_creation",
       "name": "should_preserve_canonical_timestamp_text_comparisons_after_index_creation",
       "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
-      "line": 278,
-      "end_line": 331,
+      "line": 394,
+      "end_line": 447,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -386180,6 +386335,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/query_scan_controls/column_store/date_predicates.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 186,
+      "sha256": "ba05b45bba39b20a167bb952c9788402b08042895a9f7ae86d6643dfd3e4abf0",
+      "test_declarations": 4,
+      "registered_suites": [
+        "query_scan_controls"
+      ],
+      "destinations": [
+        "tests/query_scan_controls/predicates/date_predicates.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/query_scan_controls/column_store/row_limits.rs",
       "role": "test_module",
       "action": "keep",
@@ -386349,8 +386519,8 @@
       "current_file": "tests/query_scan_controls.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 61,
-      "sha256": "83ef374f867eda886735e9828e481e159b6610575b013d08d2a7a0fd1d10c156",
+      "lines": 64,
+      "sha256": "cac8588b0c01957c8f44c9fc7c79f768123d6da54554372d8353780c89f174d3",
       "test_declarations": 0,
       "registered_suites": [
         "query_scan_controls"
@@ -393221,9 +393391,9 @@
       "current_file": "tests/storage_indexes/read_paths/scalar_read_equivalence.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 331,
-      "sha256": "9494ab65cfa33a8af7ef372a46872742932206fe6dc0fd0db5d1eaeec3f2dd18",
-      "test_declarations": 7,
+      "lines": 447,
+      "sha256": "ce5133b1a3d7141f376dd0d4fcc8ef1a22390a946d6d4091387e5f5d80cf0fd1",
+      "test_declarations": 8,
       "registered_suites": [
         "storage_indexes"
       ],

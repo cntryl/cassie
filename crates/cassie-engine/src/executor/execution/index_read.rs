@@ -107,10 +107,11 @@ fn execute_scalar_spec(
     }
     let schema = cassie.catalog.get_schema(&spec.collection);
     let mut rows = Vec::with_capacity(hits.len());
+    let wildcard_projection = matches!(plan.projection.as_slice(), [SelectItem::Wildcard]);
 
     for hit in hits {
         check_timeout(controls)?;
-        let document = if spec.covered {
+        let document = if spec.covered && !wildcard_projection {
             DocumentRef {
                 id: hit.id,
                 payload: serde_json::Value::Object(hit.fields),
@@ -124,7 +125,11 @@ fn execute_scalar_spec(
             };
             document
         };
-        let row = scan::projected_document_to_row(&document, &spec.scan_fields, schema.as_ref());
+        let row = if wildcard_projection {
+            scan::document_to_row(&document, schema.as_ref())
+        } else {
+            scan::projected_document_to_row(&document, &spec.scan_fields, schema.as_ref())
+        };
         rows.push(scan::hydrate_character_arrays(row, controls)?);
     }
 
@@ -133,7 +138,7 @@ fn execute_scalar_spec(
     let access_plan = crate::planner::physical::partial_index::access_plan(plan, &spec.index);
     let plan = access_plan.as_ref();
     let mut batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
-    let index_usage = if spec.covered {
+    let index_usage = if spec.covered && !wildcard_projection {
         projected_read::ProjectedReadIndexUsage::CoveringScalarIndex
     } else {
         projected_read::ProjectedReadIndexUsage::SelectedScalarIndexFallback
@@ -566,17 +571,7 @@ fn expression_index_read_spec(
     }
 
     let collection = crate::sql::physical_collection(&plan.source)?;
-    let projection_columns = plan
-        .projection
-        .iter()
-        .map(|item| match item {
-            SelectItem::Column { name, .. } => Some(name.clone()),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    if projection_columns.is_empty() {
-        return None;
-    }
+    let projection_columns = scalar_index_projection_columns(plan)?;
 
     let mut scan_fields = projection_columns
         .into_iter()
@@ -591,6 +586,20 @@ fn expression_index_read_spec(
         scan_fields,
         scan_limit: None,
     })
+}
+
+fn scalar_index_projection_columns(plan: &LogicalPlan) -> Option<Vec<String>> {
+    let columns: Vec<String> = match plan.projection.as_slice() {
+        [SelectItem::Wildcard] => return Some(Vec::new()),
+        projection => projection
+            .iter()
+            .map(|item| match item {
+                SelectItem::Column { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    (!columns.is_empty()).then_some(columns)
 }
 
 fn collect_expression_columns(expr: &Expr, fields: &mut Vec<String>) {

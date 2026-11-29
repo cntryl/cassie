@@ -48,6 +48,9 @@ mod specialized_query_controls_retrieval;
 #[path = "query_scan_controls/column_store/row_limits.rs"]
 mod column_limit;
 
+#[path = "query_scan_controls/column_store/date_predicates.rs"]
+mod date_predicates;
+
 #[path = "query_scan_controls/column_store/vector_waves.rs"]
 mod vector_waves;
 

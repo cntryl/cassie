@@ -188,8 +188,13 @@ fn should_separate_typed_join_loaded_inputs_from_capped_kernel_work() {
 #[test]
 fn should_join_authoritative_fact_batches_to_a_filtered_heap_dimension() {
     // Arrange
-    let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default())
-        .expect("memory fixture");
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.vectorized_joins_enabled = true;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    config.limits.operator_switching_enabled = crate::config::OperatorSwitchingEnabled::disabled();
+    config.limits.parallel_scan_workers = 1;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
     cassie.startup().expect("startup");
     let session = cassie.create_session("root", None);
     for sql in [
@@ -205,7 +210,9 @@ fn should_join_authoritative_fact_batches_to_a_filtered_heap_dimension() {
             "(10, FALSE, 'filtered'), (20, TRUE, 'third')"
         ),
     ] {
-        cassie.execute_sql(&session, sql, vec![]).expect("fixture SQL");
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("fixture SQL");
     }
     let fact_ids = (0..=crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS).collect::<Vec<_>>();
     for rows in fact_ids.chunks(250) {
@@ -236,7 +243,7 @@ fn should_join_authoritative_fact_batches_to_a_filtered_heap_dimension() {
         format!(
             "SELECT f.id, d.label FROM {fact} AS f INNER JOIN \
              (SELECT join_key, label FROM join_dimension WHERE active = TRUE) AS d \
-             ON f.join_key = d.join_key"
+             ON f.join_key = d.join_key ORDER BY f.id, d.label"
         )
     };
     let joins_before = cassie.runtime.snapshot().joins;
@@ -286,8 +293,12 @@ fn should_join_authoritative_fact_batches_to_a_filtered_heap_dimension() {
     let build_rows = joins_after
         .vectorized_build_rows_total
         .saturating_sub(joins_before.vectorized_build_rows_total);
-    assert!(build_rows > 0);
-    assert!(build_rows <= 4, "dimension build repeated: {build_rows} rows");
+    assert_eq!(
+        joins_after.vectorized_joins,
+        joins_before.vectorized_joins + 1
+    );
+    assert_eq!(joins_after.last_strategy, "typed_hash");
+    assert_eq!(build_rows, 3, "active dimension build rows");
 }
 
 #[test]

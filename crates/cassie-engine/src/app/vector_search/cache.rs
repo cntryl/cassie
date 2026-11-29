@@ -116,7 +116,9 @@ impl Cassie {
         result: &crate::executor::QueryResult,
         controls: &QueryExecutionControls,
     ) {
-        if self.catalog.version() != key.key.catalog_version {
+        if self.catalog.version() != key.key.catalog_version
+            || self.runtime.data_epoch() != key.key.data_epoch
+        {
             return;
         }
         let stored = self

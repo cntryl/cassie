@@ -186,7 +186,7 @@ fn cached_result_key(
     producer: &QueryExecutionControls,
 ) -> super::AdmittedVectorResultKey {
     super::AdmittedVectorResultKey::new(
-        cassie.catalog.version(),
+        (cassie.catalog.version(), cassie.runtime.data_epoch()),
         "local",
         "cached-controls",
         3,

@@ -24,6 +24,8 @@ pub(super) use result_cache::VectorResultCache;
 #[cfg(test)]
 mod cache_ownership_tests;
 #[cfg(test)]
+mod commit_window_tests;
+#[cfg(test)]
 mod tests;
 
 use accounting::{
@@ -155,13 +157,14 @@ impl Cassie {
         let metric = input.metric.unwrap_or(index.metadata.metric);
         let top_needed = checked_add(input.limit, input.offset)?;
         let catalog_version = self.catalog.version();
+        let data_epoch = self.runtime.data_epoch();
         let result_cache_enabled =
             self.vector_search_result_cache_enabled(input.collection, input.vector_field, &index);
         let result_cache = if result_cache_enabled {
             let provider = self.embedding_provider.provider_name();
             let model = self.embedding_provider.model_name();
             let key = AdmittedVectorResultKey::new(
-                catalog_version,
+                (catalog_version, data_epoch),
                 provider,
                 model,
                 self.embedding_provider.dimensions(),

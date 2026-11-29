@@ -66,7 +66,7 @@ fn result(controls: &QueryExecutionControls) -> QueryResult {
 
 fn key(cassie: &Cassie, controls: &QueryExecutionControls, query: &str) -> AdmittedVectorResultKey {
     AdmittedVectorResultKey::new(
-        cassie.catalog.version(),
+        (cassie.catalog.version(), cassie.runtime.data_epoch()),
         "local",
         "ownership",
         3,

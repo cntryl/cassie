@@ -9,6 +9,10 @@ version that implements this contract before downgrading a database with pending
 
 ## Preparation
 
+When the vector publisher receives optional SQL index metadata, its collection,
+vector field and index kind must agree with the vector descriptor. Validate
+these inputs before staging rows or writing a journal.
+
 Hold the collection and referential write gates while scanning existing rows. Preserve
 explicit vectors and skip NULL source values. Generate every required embedding before
 publication, then prepare each new payload with schema, CHECK, uniqueness and foreign-key
@@ -31,6 +35,25 @@ Unreferenced staging records are disposable and are removed during startup clean
 Missing, malformed, duplicate-identity, digest-mismatched or extra staged rows fail closed.
 
 ## Publication And Recovery
+
+Each new pending publication records the collection's durable relation identity,
+including vector indexes created through REST. During replay, Cassie takes the
+collection write gate and reads the journal again. It skips entries that another
+worker has finished or replaced. SQL `DROP TABLE` and direct collection drop
+reject a matching pending publication before unlinking the relation. An explicit
+transaction checks again when it commits a staged drop. Direct vector publication
+holds the collection gate from journal preparation through publication. After
+recovery finishes, the table can be dropped and its name reused.
+
+A journal with a known relation identity belongs only to that relation. If the
+relation is gone or its name now identifies a different relation, recovery
+retires the obsolete journal and any staging belonging to its publication ID.
+An older REST vector journal can lack a relation identity. When recovery cannot
+establish which relation owns it, recovery returns an error naming the affected
+publication and preserves its journal and staging. Preserve the data directory
+for investigation or restore a verified snapshot from before the interrupted
+index build. Recovery must establish ownership before it publishes index metadata
+or applies staged rows.
 
 1. Verify the captured collection generation before applying prepared payloads.
 2. Commit all prepared rows through the normal document batch path in one database-family

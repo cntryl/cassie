@@ -1,5 +1,7 @@
 //! Unlink collection names separately from deferred physical relation cleanup.
 
+use crate::adapter::schema_cleanup::{PendingSchemaCleanup, PendingSchemaCleanupAction};
+
 use super::{
     check_collection_drop_failure_point, collect_scan, key_encoding, CassieError, Midge, Query,
     RetentionPolicyMeta,
@@ -14,21 +16,48 @@ impl Midge {
         let name = name_storage.as_str();
         let write_gate = self.collection_write_gate(name);
         let _write_guard = write_gate.lock();
+        self.ensure_no_pending_table_publication(name, true)?;
         let relation_id = self.unlink_collection_metadata(name)?;
         check_collection_drop_failure_point()?;
         self.delete_collection_data(name, relation_id)
     }
 
-    /// Only the private DDL overlay loses the name; published readers retain it.
-    pub(in crate::adapter) fn unlink_transactional_collection_name(
+    /// # Errors
+    ///
+    /// Returns an error when validation, storage, or execution fails.
+    pub fn defer_drop_collection(
         &self,
-        name: &str,
+        table: &str,
+        blocked_by_epoch: u64,
     ) -> Result<(), CassieError> {
-        let name = self.canonical_collection_name(name);
-        let write_gate = self.collection_write_gate(&name);
-        let _write_guard = write_gate.lock();
-        self.unlink_collection_metadata(&name)?;
-        self.delete_collection_data_parts(&name, None, true)
+        let table = self.canonical_collection_name(table);
+        let gate = self.collection_write_gate(&table);
+        let _guard = gate.lock();
+        self.ensure_no_pending_table_publication(&table, true)?;
+        if self.collection_schema(&table).is_none() {
+            return Err(CassieError::CollectionNotFound(table));
+        }
+        let relation_id = self.row_schema(&table)?.relation_id;
+        if relation_id == 0 {
+            return Err(CassieError::Unsupported(
+                "deferred collection drop requires a persisted relation identity".to_string(),
+            ));
+        }
+        self.save_pending_schema_cleanup(&PendingSchemaCleanup {
+            cleanup_id: uuid::Uuid::new_v4().to_string(),
+            blocked_by_epoch,
+            action: PendingSchemaCleanupAction::Table {
+                table: table.clone(),
+                relation_id,
+            },
+        })?;
+        if self.has_staged_transactional_ddl_scope() {
+            // Free the private name for a new identity without reclaiming the
+            // retired relation's physical data before its readers finish.
+            self.unlink_collection_metadata(&table)?;
+            self.delete_collection_data_parts(&table, None, true)?;
+        }
+        Ok(())
     }
 
     /// Frees `name` when a deferred `DROP TABLE` still owns its storage metadata.
@@ -47,7 +76,7 @@ impl Midge {
         let drop_pending = self.pending_schema_cleanups()?.iter().any(|cleanup| {
             matches!(
                 &cleanup.action,
-                super::super::schema_cleanup::PendingSchemaCleanupAction::Table {
+                PendingSchemaCleanupAction::Table {
                     table,
                     relation_id,
                 } if *relation_id == current
@@ -55,6 +84,7 @@ impl Midge {
             )
         });
         if drop_pending {
+            self.ensure_no_pending_table_publication(name, true)?;
             self.unlink_collection_metadata(name)?;
             self.delete_collection_data_parts(name, None, true)?;
         }

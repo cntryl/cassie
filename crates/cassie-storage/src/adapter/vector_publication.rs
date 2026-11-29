@@ -29,6 +29,26 @@ pub(super) struct PendingVectorBackfill {
     record_materialized_projection_maintenance_debt: bool,
 }
 
+impl PendingVectorBackfill {
+    pub(super) fn validate(
+        &self,
+        publication: &PendingIndexPublication,
+    ) -> Result<(), CassieError> {
+        if self.version != 1
+            || self.vector_index.collection != publication.index.collection
+            || publication.index.kind != IndexKind::Vector
+            || self.vector_index.field != publication.index.field
+            || self.source_generation != publication.target_generation
+            || uuid::Uuid::parse_str(&self.publication_id).is_err()
+        {
+            return Err(CassieError::Parse(
+                "invalid vector backfill publication version or identity".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct BackfillRow {
     id: String,
@@ -46,13 +66,35 @@ impl Midge {
         rows: Vec<(String, serde_json::Value)>,
         options: &DocumentWriteBatchOptions,
     ) -> Result<DocumentWriteBatchReport, CassieError> {
-        let mut index = index.clone();
-        index.collection = self.canonical_collection_name(&index.collection);
+        let collection = self.canonical_collection_name(&index.collection);
+        if sql_index.is_some_and(|metadata| {
+            self.canonical_collection_name(&metadata.collection) != collection
+                || metadata.field != index.field
+                || metadata.kind != IndexKind::Vector
+        }) {
+            return Err(CassieError::Parse(
+                "SQL index metadata must match the vector collection, field, and kind".to_owned(),
+            ));
+        }
+        self.with_collection_write_gates(std::slice::from_ref(&collection), || {
+            let mut index = index.clone();
+            index.collection.clone_from(&collection);
+            self.publish_vector_backfill_locked(index, sql_index, rows, options)
+        })
+    }
+
+    fn publish_vector_backfill_locked(
+        &self,
+        index: VectorIndexRecord,
+        sql_index: Option<&IndexMeta>,
+        rows: Vec<(String, serde_json::Value)>,
+        options: &DocumentWriteBatchOptions,
+    ) -> Result<DocumentWriteBatchReport, CassieError> {
         self.ensure_no_pending_vector_publication(&index.collection)?;
         let publication_id = uuid::Uuid::new_v4().to_string();
         let metadata = sql_index.map_or_else(
             || {
-                Ok(IndexMeta {
+                let mut metadata = IndexMeta {
                     definition_semantics_version: 0,
                     collection: index.collection.clone(),
                     name: format!("__rest_vector_{publication_id}"),
@@ -64,7 +106,9 @@ impl Midge {
                     kind: IndexKind::Vector,
                     unique: false,
                     options: BTreeMap::new(),
-                })
+                };
+                metadata.set_relation_id(self.index_publication_relation_id(&index.collection)?);
+                Ok(metadata)
             },
             |metadata| self.prepare_index_metadata(metadata),
         )?;
@@ -129,6 +173,8 @@ impl Midge {
         .map_err(CassieError::from)?;
         tx.commit(self.write_options_sync())
             .map_err(CassieError::from)?;
+        #[cfg(test)]
+        super::index_publication::replay_tests::after_vector_journal();
         super::check_index_publication_failure_point()
             .and_then(|()| self.publish_pending_vector_index(&publication))
             .map_err(|error| {
@@ -177,17 +223,7 @@ impl Midge {
             .vector_backfill
             .as_ref()
             .ok_or_else(|| CassieError::Parse("missing vector backfill publication".to_string()))?;
-        if pending.version != 1
-            || pending.vector_index.collection != publication.index.collection
-            || publication.index.kind != IndexKind::Vector
-            || pending.vector_index.field != publication.index.field
-            || pending.source_generation != publication.target_generation
-            || uuid::Uuid::parse_str(&pending.publication_id).is_err()
-        {
-            return Err(CassieError::Parse(
-                "invalid vector backfill publication version or identity".to_string(),
-            ));
-        }
+        pending.validate(publication)?;
         let rows = self.load_vector_backfill_rows(pending)?;
         let marker = key_encoding::vector_backfill_applied_key(&pending.publication_id);
         let tx = self.begin_data_readonly_tx_for(&pending.vector_index.collection)?;
@@ -290,6 +326,18 @@ impl Midge {
         tx.commit(self.write_options_sync())
             .map_err(CassieError::from)?;
         Ok(())
+    }
+
+    pub(super) fn discard_vector_backfill_staging(
+        &self,
+        collection: &str,
+        pending: &PendingVectorBackfill,
+    ) -> Result<(), CassieError> {
+        self.delete_vector_backfill_rows(collection, &pending.publication_id)?;
+        self.delete_vector_backfill_marker(
+            collection,
+            key_encoding::vector_backfill_applied_key(&pending.publication_id),
+        )
     }
 
     fn delete_vector_backfill_marker(

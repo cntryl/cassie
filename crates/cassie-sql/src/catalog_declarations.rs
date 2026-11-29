@@ -220,11 +220,16 @@ impl IndexMeta {
             .and_then(|value| value.parse().ok())
     }
 
-    pub fn set_storage_ids(&mut self, relation_id: u64, storage_id: u64) {
+    /// Records the table that owns this index or pending publication.
+    pub fn set_relation_id(&mut self, relation_id: u64) {
         self.options.insert(
             Self::RELATION_ID_OPTION.to_string(),
             relation_id.to_string(),
         );
+    }
+
+    pub fn set_storage_ids(&mut self, relation_id: u64, storage_id: u64) {
+        self.set_relation_id(relation_id);
         self.options
             .insert(Self::STORAGE_ID_OPTION.to_string(), storage_id.to_string());
     }

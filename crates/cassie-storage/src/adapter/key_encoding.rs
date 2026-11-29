@@ -453,6 +453,10 @@ pub(super) fn index_publication_key(collection: &str, index: &str) -> Vec<u8> {
     scoped_key(FAMILY_INDEX_PUBLICATION, collection, &[index.as_bytes()])
 }
 
+pub(super) fn index_publication_collection_prefix(collection: &str) -> Vec<u8> {
+    scoped_prefix(FAMILY_INDEX_PUBLICATION, collection, &[])
+}
+
 pub(super) fn index_publication_prefix() -> Vec<u8> {
     prefix(FAMILY_INDEX_PUBLICATION, &[])
 }

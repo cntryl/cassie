@@ -79,6 +79,44 @@ impl Midge {
         self.find_prepared_index_publication(collection, name, false)
     }
 
+    pub(super) fn ensure_no_pending_table_publication(
+        &self,
+        collection: &str,
+        include_overlay: bool,
+    ) -> Result<(), CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let tx = self.publication_guard_read(&collection, include_overlay)?;
+        let prefix = super::key_encoding::index_publication_collection_prefix(&collection);
+        let mut scan = tx
+            .scan(&Query::new().prefix(prefix.into()))
+            .map_err(CassieError::from)?;
+        if scan
+            .next()
+            .transpose()
+            .map_err(CassieError::from)?
+            .is_some()
+        {
+            return Err(CassieError::Unsupported(format!(
+                "pending index publication requires recovery before dropping table '{collection}'"
+            )));
+        }
+        Ok(())
+    }
+
+    fn publication_guard_read(
+        &self,
+        collection: &str,
+        include_overlay: bool,
+    ) -> Result<super::AdapterTransaction, CassieError> {
+        let database = crate::catalog::relation_database_name(collection)
+            .unwrap_or_else(|| self.default_database.clone());
+        if include_overlay {
+            self.begin_database_adapter_tx(&database, super::TransactionMode::ReadOnly)
+        } else {
+            self.begin_raw_database_adapter_tx(&database, super::TransactionMode::ReadOnly)
+        }
+    }
+
     fn find_prepared_index_publication(
         &self,
         collection: &str,
@@ -86,13 +124,7 @@ impl Midge {
         include_overlay: bool,
     ) -> Result<bool, CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let database = crate::catalog::relation_database_name(&collection)
-            .unwrap_or_else(|| self.default_database.clone());
-        let tx = if include_overlay {
-            self.begin_database_adapter_tx(&database, super::TransactionMode::ReadOnly)?
-        } else {
-            self.begin_raw_database_adapter_tx(&database, super::TransactionMode::ReadOnly)?
-        };
+        let tx = self.publication_guard_read(&collection, include_overlay)?;
         let controls = super::NativePublicationControlScope::current_request_controls();
         let request = controls.as_ref().map(super::NativeRequestControls::context);
         let scan = tx
@@ -129,7 +161,7 @@ impl Midge {
 
     /// Completes a prepared publication that an earlier, failed attempt to
     /// create this index left behind, instead of re-preparing it. The caller
-    /// owns the collection's write gate. Returns whether a journal was found.
+    /// owns the collection's write gate. Returns whether the index for the current relation was recovered.
     ///
     /// # Errors
     ///
@@ -140,6 +172,7 @@ impl Midge {
         name: &str,
     ) -> Result<bool, CassieError> {
         let collection = self.canonical_collection_name(collection);
+        let _fresh_reads = super::NativeStatementReadScope::enter(None, None);
         for (_key, raw) in self.scan_database_families(&Self::index_publication_prefix())? {
             let pending =
                 serde_json::from_slice::<PendingIndexPublication>(&raw).map_err(|error| {
@@ -150,8 +183,7 @@ impl Midge {
                 .eq_ignore_ascii_case(&collection)
                 && pending.index.name.eq_ignore_ascii_case(name)
             {
-                self.publish_prepared_index_locked(pending)?;
-                return Ok(true);
+                return self.recover_prepared_index_locked(pending);
             }
         }
         Ok(false)
@@ -195,25 +227,30 @@ impl Midge {
     ///
     /// Returns an error when a pending record cannot be read, rebuilt, or published.
     pub fn replay_pending_index_publications(&self) -> Result<(), CassieError> {
+        let _fresh_reads = super::NativeStatementReadScope::enter(None, None);
         let entries = self.scan_database_families(&Self::index_publication_prefix())?;
         let mut pending = entries
             .into_iter()
             .map(|(_, raw)| {
-                serde_json::from_slice::<PendingIndexPublication>(&raw).map_err(|error| {
-                    CassieError::Parse(format!("invalid index publication: {error}"))
-                })
+                let publication =
+                    serde_json::from_slice::<PendingIndexPublication>(&raw).map_err(|error| {
+                        CassieError::Parse(format!("invalid index publication: {error}"))
+                    })?;
+                Ok::<_, CassieError>((publication, raw))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        pending.sort_by(|left, right| {
+        pending.sort_by(|(left, _), (right, _)| {
             left.index
                 .collection
                 .cmp(&right.index.collection)
                 .then_with(|| left.index.name.cmp(&right.index.name))
         });
-        for publication in pending {
+        #[cfg(test)]
+        replay_tests::after_snapshot(&pending);
+        for (publication, snapshot) in pending {
             let collection = publication.index.collection.clone();
             let name = publication.index.name.clone();
-            match self.publish_prepared_index(publication) {
+            match self.replay_current_index_publication(publication, &snapshot) {
                 Err(error) if is_deterministic_publication_failure(&error) => {
                     // The failed publication already discarded its own record.
                     tracing::warn!(
@@ -229,14 +266,48 @@ impl Midge {
         Ok(())
     }
 
-    fn publish_prepared_index(
+    fn replay_current_index_publication(
         &self,
         publication: PendingIndexPublication,
+        snapshot: &[u8],
     ) -> Result<(), CassieError> {
-        let collections = vec![publication.index.collection.clone()];
-        self.with_collection_write_gates(&collections, || {
-            self.publish_prepared_index_locked(publication)
+        let collection = publication.index.collection.clone();
+        self.with_collection_write_gates(std::slice::from_ref(&collection), || {
+            let tx = self.publication_guard_read(&collection, false)?;
+            let key = Self::index_publication_key(&collection, &publication.index.name);
+            if tx.get(&key).map_err(CassieError::from)?.as_deref() != Some(snapshot) {
+                return Ok(());
+            }
+            drop(tx);
+            self.recover_prepared_index_locked(publication).map(|_| ())
         })
+    }
+
+    fn recover_prepared_index_locked(
+        &self,
+        publication: PendingIndexPublication,
+    ) -> Result<bool, CassieError> {
+        let index = &publication.index;
+        let current = self
+            .collection_metadata(&index.collection)?
+            .map(|table| table.storage_id);
+        let owner = index.relation_id().filter(|id| *id != 0);
+        if owner.is_none() || current == Some(0) {
+            return Err(CassieError::Storage(format!(
+                "index recovery cannot establish the relation identity for '{}.{}'. Preserve the data directory for investigation or restore a verified snapshot of the original relation",
+                index.collection, index.name
+            )));
+        }
+        if owner != current {
+            if let Some(backfill) = &publication.vector_backfill {
+                backfill.validate(&publication)?;
+                self.discard_vector_backfill_staging(&index.collection, backfill)?;
+            }
+            self.discard_prepared_index_publication(&index.collection, &index.name)?;
+            return Ok(false);
+        }
+        self.publish_prepared_index_locked(publication)?;
+        Ok(true)
     }
 
     /// Publishes a prepared index; the caller owns the collection's write gate.
@@ -362,3 +433,7 @@ fn is_deterministic_publication_failure(error: &CassieError) -> bool {
         CassieError::UniqueViolation { .. } | CassieError::CollectionNotFound(_)
     )
 }
+
+#[cfg(test)]
+#[path = "index_publication_replay_tests.rs"]
+pub(super) mod replay_tests;

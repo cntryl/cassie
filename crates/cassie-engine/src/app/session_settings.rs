@@ -102,6 +102,11 @@ pub(crate) const SETTINGS: &[SettingSpec] = &[
         kind: SettingKind::Mutable,
     },
     SettingSpec {
+        name: "synchronize_seqscans",
+        default: "on",
+        kind: SettingKind::Mutable,
+    },
+    SettingSpec {
         name: "row_security",
         default: "on",
         kind: SettingKind::Mutable,

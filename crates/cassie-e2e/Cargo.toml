@@ -73,6 +73,10 @@ rcgen.workspace = true
 tokio-postgres.workspace = true
 # A second real PostgreSQL driver for the graph type round trips (plaintext local connection).
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
+# Diesel's synchronous libpq-based client for the Diesel compatibility probe; libpq is bundled
+# (without OpenSSL) so the test needs no system library.
+diesel = { version = "=2.2.6", default-features = false, features = ["postgres"] }
+pq-sys = { version = "=0.6.3", features = ["bundled_without_openssl"] }
 
 [[test]]
 name = "analytics"

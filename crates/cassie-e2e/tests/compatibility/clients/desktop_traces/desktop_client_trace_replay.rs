@@ -124,27 +124,3 @@ fn should_replay_pinned_dbeaver_trace() {
     // Assert
     result.expect("DBeaver trace should replay");
 }
-
-#[test]
-#[ignore = "selected via CASSIE_DESKTOP_TRACE_CLIENT"]
-fn should_replay_selected_desktop_trace() {
-    // Arrange
-    let selected = std::env::var("CASSIE_DESKTOP_TRACE_CLIENT")
-        .expect("CASSIE_DESKTOP_TRACE_CLIENT must select a pinned client");
-    let (source, client) = match selected.as_str() {
-        "pgadmin-9.16" => (PGADMIN_TRACE, DesktopClient::PgAdmin),
-        "dbeaver-26.1.3" => (DBEAVER_TRACE, DesktopClient::Dbeaver),
-        other => panic!("unsupported desktop trace client '{other}'"),
-    };
-    let trace = parse_pinned_trace(source, client).expect("valid selected pinned fixture");
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
-
-    // Act
-    let result = runtime.block_on(replay_trace(&trace));
-
-    // Assert
-    result.expect("selected desktop trace should replay");
-}

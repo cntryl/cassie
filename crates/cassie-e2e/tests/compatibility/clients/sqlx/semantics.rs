@@ -1,19 +1,10 @@
 use std::net::SocketAddr;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
 
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
-
-struct ProbeOutput {
-    success: bool,
-    timed_out: bool,
-    status_code: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
+use sqlx::postgres::PgPoolOptions;
+use sqlx::Connection;
 
 struct CompatibilityServer {
     addr: SocketAddr,
@@ -44,54 +35,151 @@ impl CompatibilityServer {
     }
 }
 
-fn run_external_probe(mut command: Command, timeout: Duration) -> Result<ProbeOutput, String> {
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("spawn sqlx probe: {error}"))?;
-    let started = Instant::now();
-    loop {
-        if child
-            .try_wait()
-            .map_err(|error| format!("poll sqlx probe: {error}"))?
-            .is_some()
-        {
-            let output = child
-                .wait_with_output()
-                .map_err(|error| format!("collect sqlx probe output: {error}"))?;
-            return Ok(ProbeOutput {
-                success: output.status.success(),
-                timed_out: false,
-                status_code: output.status.code(),
-                stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-            });
-        }
-        if started.elapsed() >= timeout {
-            let _ = child.kill();
-            let output = child
-                .wait_with_output()
-                .map_err(|error| format!("collect timed-out sqlx probe output: {error}"))?;
-            return Ok(ProbeOutput {
-                success: false,
-                timed_out: true,
-                status_code: output.status.code(),
-                stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-            });
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
+async fn backend_pid(connection: &mut sqlx::PgConnection) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT pg_backend_pid()::BIGINT")
+        .fetch_one(connection)
+        .await
+}
+
+async fn read_probe_title(connection: &mut sqlx::PgConnection) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT title FROM compat_sqlx_probe WHERE id = $1")
+        .bind(1_i32)
+        .fetch_one(connection)
+        .await
+}
+
+async fn prepare_named_schema(connection: &mut sqlx::PgConnection) -> Result<String, sqlx::Error> {
+    sqlx::query("CREATE SCHEMA compat_sqlx_named")
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query(
+        "CREATE TABLE public.compat_sqlx_probe (id INT PRIMARY KEY, title TEXT NOT NULL UNIQUE)",
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query("INSERT INTO public.compat_sqlx_probe (id, title) VALUES ($1, $2)")
+        .bind(1_i32)
+        .bind("public-shadow")
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("SET search_path = compat_sqlx_named, public")
+        .execute(&mut *connection)
+        .await?;
+    let current_schema: String = sqlx::query_scalar("SELECT current_schema()::TEXT")
+        .fetch_one(&mut *connection)
+        .await?;
+    sqlx::query("CREATE TABLE compat_sqlx_probe (id INT PRIMARY KEY, title TEXT NOT NULL UNIQUE)")
+        .execute(&mut *connection)
+        .await?;
+    Ok(current_schema)
+}
+
+async fn restore_public_schema(
+    connection: &mut sqlx::PgConnection,
+) -> Result<(String, String, i64), sqlx::Error> {
+    sqlx::query("SET search_path = public")
+        .execute(&mut *connection)
+        .await?;
+    let restored_schema: String = sqlx::query_scalar("SELECT current_schema()::TEXT")
+        .fetch_one(&mut *connection)
+        .await?;
+    let public_shadow = read_probe_title(connection).await?;
+    let backend_after_restore = backend_pid(connection).await?;
+    Ok((restored_schema, public_shadow, backend_after_restore))
+}
+
+fn sqlstate(error: &sqlx::Error) -> String {
+    error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code)
+        .map_or_else(String::new, std::borrow::Cow::into_owned)
+}
+
+async fn run_sqlx_probe(url: &str) -> Result<Vec<String>, sqlx::Error> {
+    let pool = PgPoolOptions::new().max_connections(1).connect(url).await?;
+    let mut connection = pool.acquire().await?;
+    let pid = backend_pid(&mut connection).await?;
+    assert!(pid > 0, "backend identity must be nonzero");
+    let current_schema = prepare_named_schema(&mut connection).await?;
+
+    let mut transaction = connection.begin().await?;
+    sqlx::query("INSERT INTO compat_sqlx_probe (id, title) VALUES ($1, $2)")
+        .bind(1_i32)
+        .bind("alpha")
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+
+    let (catalog, named_catalog): (String, String) = sqlx::query_as(
+        "SELECT table_name, table_schema FROM information_schema.tables \
+         WHERE table_name = $1 AND table_schema = $2",
+    )
+    .bind("compat_sqlx_probe")
+    .bind("compat_sqlx_named")
+    .fetch_one(&mut *connection)
+    .await?;
+    let prepared = read_probe_title(&mut connection).await?;
+    let named_shadow = read_probe_title(&mut connection).await?;
+
+    let mut rolled_back = connection.begin().await?;
+    sqlx::query("INSERT INTO compat_sqlx_probe (id, title) VALUES ($1, $2)")
+        .bind(2_i32)
+        .bind("beta")
+        .execute(&mut *rolled_back)
+        .await?;
+    rolled_back.rollback().await?;
+    let row_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM compat_sqlx_probe")
+        .fetch_one(&mut *connection)
+        .await?;
+
+    let joined: String = sqlx::query_scalar(
+        "SELECT left_row.title FROM compat_sqlx_probe AS left_row \
+         JOIN compat_sqlx_probe AS right_row ON left_row.id = right_row.id \
+         WHERE right_row.id = $1",
+    )
+    .bind(1_i32)
+    .fetch_one(&mut *connection)
+    .await?;
+
+    let duplicate = sqlx::query("INSERT INTO compat_sqlx_probe (id, title) VALUES ($1, $2)")
+        .bind(3_i32)
+        .bind("alpha")
+        .execute(&mut *connection)
+        .await
+        .expect_err("duplicate unique value should fail");
+    let after_duplicate = read_probe_title(&mut connection).await?;
+    assert_eq!(pid, backend_pid(&mut connection).await?);
+    let missing = sqlx::query("SELECT title FROM compat_sqlx_missing")
+        .execute(&mut *connection)
+        .await
+        .expect_err("missing relation should fail");
+    let after_missing = read_probe_title(&mut connection).await?;
+    assert_eq!(pid, backend_pid(&mut connection).await?);
+    let (restored_schema, public_shadow, backend_after_restore) =
+        restore_public_schema(&mut connection).await?;
+    assert_eq!(pid, backend_after_restore);
+
+    Ok(vec![
+        format!("sqlx_catalog={catalog}"),
+        format!("sqlx_prepared={prepared}"),
+        format!("sqlx_transaction_row_count={row_count}"),
+        format!("sqlx_duplicate_sqlstate={}", sqlstate(&duplicate)),
+        format!("sqlx_missing_sqlstate={}", sqlstate(&missing)),
+        format!("sqlx_joined={joined}"),
+        format!("sqlx_after_duplicate={after_duplicate}"),
+        format!("sqlx_after_missing={after_missing}"),
+        "sqlx_same_session=true".to_owned(),
+        format!("sqlx_current_schema={current_schema}"),
+        format!("sqlx_named_catalog={named_catalog}"),
+        format!("sqlx_named_shadow={named_shadow}"),
+        format!("sqlx_public_shadow={public_shadow}"),
+        format!("sqlx_restored_schema={restored_schema}"),
+    ])
 }
 
 #[test]
-#[ignore = "requires the pinned external sqlx fixture"]
-fn should_validate_sqlx_read_model_probe_when_enabled() {
+fn should_validate_sqlx_read_model_probe() {
     // Arrange
-    if std::env::var("CASSIE_RUN_SQLX_COMPAT").ok().as_deref() != Some("1") {
-        eprintln!("set CASSIE_RUN_SQLX_COMPAT=1 to run the optional sqlx probe");
-        return;
-    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -99,44 +187,21 @@ fn should_validate_sqlx_read_model_probe_when_enabled() {
 
     runtime.block_on(async {
         let server = CompatibilityServer::start().await;
-        let connection = format!(
-            "postgresql://root:postgres@127.0.0.1:{}/postgres",
+        let url = format!(
+            "postgresql://root:{}@127.0.0.1:{}/postgres",
+            crate::support_sql::test_root_password(),
             server.addr.port()
         );
 
         // Act
-        let output = tokio::task::spawn_blocking(move || {
-            let mut command = Command::new("cargo");
-            command.args([
-                "run",
-                "--quiet",
-                "--locked",
-                "--manifest-path",
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/fixtures/sqlx_probe/Cargo.toml"
-                ),
-                "--",
-                &connection,
-            ]);
-            run_external_probe(command, Duration::from_secs(120))
-        })
-        .await
-        .expect("sqlx probe blocking task should complete")
-        .expect("run sqlx compatibility probe");
+        let result =
+            tokio::time::timeout(std::time::Duration::from_secs(60), run_sqlx_probe(&url)).await;
         server.shutdown().await;
 
         // Assert
-        assert!(
-            !output.timed_out,
-            "sqlx probe timed out\nstdout:\n{}\nstderr:\n{}",
-            output.stdout, output.stderr
-        );
-        assert!(
-            output.success,
-            "sqlx probe failed with status {:?}\nstdout:\n{}\nstderr:\n{}",
-            output.status_code, output.stdout, output.stderr
-        );
+        let observed = result
+            .expect("sqlx probe should finish before the hang guard")
+            .unwrap_or_else(|error| panic!("sqlx probe failed: {error}"));
         let expected = [
             "sqlx_catalog=compat_sqlx_probe",
             "sqlx_prepared=alpha",
@@ -153,14 +218,6 @@ fn should_validate_sqlx_read_model_probe_when_enabled() {
             "sqlx_public_shadow=public-shadow",
             "sqlx_restored_schema=public",
         ];
-        for marker in &expected {
-            assert!(
-                output.stdout.lines().any(|line| line == *marker),
-                "missing SQLx probe result: {marker}"
-            );
-        }
-        for marker in expected {
-            println!("{marker}");
-        }
+        assert_eq!(observed, expected);
     });
 }

@@ -363,12 +363,9 @@ tests. The Cassie server runtime does not read them.
 | `CASSIE_BENCH_SOAK_DURATION_SECONDS` | Positive seconds | `3600` | Tier 6 benchmark duration; the command-line option takes precedence. |
 | `CASSIE_BENCH_DEPLOYMENT_PROFILE_ID` | Deployment-profile identifier | Unset | Benchmark evidence metadata. |
 | `CASSIE_BENCH_RUN_ID` | Unique run identifier | Unset | Groups complete benchmark evidence. |
-| `CASSIE_RUN_PSQL_COMPAT` | Exactly `1` | Unset | Enables the ignored local `psql` compatibility probe. |
-| `CASSIE_PSQL_BIN` | Executable path/name | `psql` | `psql` executable used by the compatibility probe. |
-| `CASSIE_RUN_PRISMA_COMPAT` | Exactly `1` | Unset | Enables the ignored local Prisma compatibility probe. |
-| `CASSIE_PRISMA_BIN` | Executable path/name | `prisma` | Prisma executable used by the compatibility probe. |
-| `CASSIE_RUN_SQLALCHEMY_COMPAT` | Exactly `1` | Unset | Enables the ignored SQLAlchemy compatibility probe. |
-| `CASSIE_SQLALCHEMY_PYTHON` | Executable path/name | `python3` | Python executable used by the SQLAlchemy probe. |
+| `CASSIE_PSQL_BIN` | Executable path | Unset | Overrides the `psql` the compatibility test runs. Without it the test searches the PostgreSQL 18 install directories, then `PATH`, and fails if absent. |
+| `CASSIE_PG_DUMP_BIN` | Executable path | Unset | Same lookup for `pg_dump` in the dump/restore compatibility test. |
+| `CASSIE_PG_RESTORE_BIN` | Executable path | Unset | Same lookup for `pg_restore` in the dump/restore compatibility test. |
 
 ## Removed or Unsupported Variables
 

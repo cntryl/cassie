@@ -35,7 +35,7 @@ pub(super) fn canonical(name: &str, value: &str) -> Option<Result<String, Cassie
         | "idle_in_transaction_session_timeout"
         | "idle_session_timeout"
         | "transaction_timeout" => milliseconds(name, trimmed).map(show_milliseconds),
-        "check_function_bodies" | "row_security" => boolean(name, trimmed),
+        "check_function_bodies" | "row_security" | "synchronize_seqscans" => boolean(name, trimmed),
         "standard_conforming_strings" => boolean(name, trimmed).and_then(|value| {
             if value == "on" {
                 Ok(value)

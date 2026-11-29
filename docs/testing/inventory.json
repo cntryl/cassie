@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1917,
-    "rust_files": 1874,
-    "rust_test_declarations": 11813,
+    "files": 1909,
+    "rust_files": 1870,
+    "rust_test_declarations": 11809,
     "python_test_declarations": 22,
-    "registered_rust_instances": 11840,
+    "registered_rust_instances": 11836,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -303,7 +303,7 @@
         "test_declarations": 13
       }
     ],
-    "reviewed_layout_files": 1264,
+    "reviewed_layout_files": 1263,
     "placement_status": "Reviewed physical placements are recorded in layout-decisions.json; remaining placements are proposals. No test result is inferred."
   },
   "tests": [
@@ -31382,43 +31382,11 @@
       }
     },
     {
-      "id": "tests/compatibility/clients/desktop_traces/desktop_client_trace_replay.rs::should_replay_selected_desktop_trace",
-      "name": "should_replay_selected_desktop_trace",
-      "current_file": "tests/compatibility/clients/desktop_traces/desktop_client_trace_replay.rs",
-      "line": 130,
-      "end_line": 150,
-      "inline_modules": [],
-      "inline_module_lines": 0,
-      "language": "rust",
-      "registration": "registered",
-      "instances": [
-        {
-          "suite": "compatibility",
-          "name": "desktop_client_trace_replay::should_replay_selected_desktop_trace"
-        }
-      ],
-      "attributes": [
-        "#[test]",
-        "#[ignore = \"selected via CASSIE_DESKTOP_TRACE_CLIENT\"]"
-      ],
-      "ignored": true,
-      "execution_status": "not_assessed",
-      "placement": {
-        "suite": "compatibility",
-        "category": "clients/desktop_traces",
-        "directory": "tests/compatibility/clients/desktop_traces",
-        "file": "tests/compatibility/clients/desktop_traces/desktop_client_trace_replay.rs",
-        "basis": "reviewed_physical_layout",
-        "review": "selected",
-        "migration": "keep"
-      }
-    },
-    {
-      "id": "tests/compatibility/clients/diesel/semantics.rs::should_validate_diesel_read_model_probe_when_enabled",
-      "name": "should_validate_diesel_read_model_probe_when_enabled",
+      "id": "tests/compatibility/clients/diesel/semantics.rs::should_validate_diesel_read_model_probe",
+      "name": "should_validate_diesel_read_model_probe",
       "current_file": "tests/compatibility/clients/diesel/semantics.rs",
-      "line": 89,
-      "end_line": 167,
+      "line": 297,
+      "end_line": 344,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -31426,14 +31394,13 @@
       "instances": [
         {
           "suite": "compatibility",
-          "name": "compatibility_diesel::should_validate_diesel_read_model_probe_when_enabled"
+          "name": "compatibility_diesel::should_validate_diesel_read_model_probe"
         }
       ],
       "attributes": [
-        "#[test]",
-        "#[ignore = \"requires the pinned external Diesel fixture\"]"
+        "#[test]"
       ],
-      "ignored": true,
+      "ignored": false,
       "execution_status": "not_assessed",
       "placement": {
         "suite": "compatibility",
@@ -31449,8 +31416,8 @@
       "id": "tests/compatibility/clients/dump_restore/pg_dump_restore.rs::should_round_trip_a_postgresql_18_6_dump_through_pgwire",
       "name": "should_round_trip_a_postgresql_18_6_dump_through_pgwire",
       "current_file": "tests/compatibility/clients/dump_restore/pg_dump_restore.rs",
-      "line": 170,
-      "end_line": 210,
+      "line": 171,
+      "end_line": 206,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -31462,10 +31429,9 @@
         }
       ],
       "attributes": [
-        "#[test]",
-        "#[ignore = \"requires pinned PostgreSQL 18.6 client utilities; run with CASSIE_RUN_PG_DUMP_COMPAT=1 cargo test --locked --test compatibility compatibility::pg_dump_restore::should_round_trip_a_postgresql_18_6_dump_through_pgwire -- --ignored --nocapture\"]"
+        "#[test]"
       ],
-      "ignored": true,
+      "ignored": false,
       "execution_status": "not_assessed",
       "placement": {
         "suite": "compatibility",
@@ -31478,43 +31444,11 @@
       }
     },
     {
-      "id": "tests/compatibility/clients/sqlalchemy/semantics.rs::should_validate_sqlalchemy_read_model_probe_when_enabled",
-      "name": "should_validate_sqlalchemy_read_model_probe_when_enabled",
-      "current_file": "tests/compatibility/clients/sqlalchemy/semantics.rs",
-      "line": 165,
-      "end_line": 227,
-      "inline_modules": [],
-      "inline_module_lines": 0,
-      "language": "rust",
-      "registration": "registered",
-      "instances": [
-        {
-          "suite": "compatibility",
-          "name": "compatibility_sqlalchemy::should_validate_sqlalchemy_read_model_probe_when_enabled"
-        }
-      ],
-      "attributes": [
-        "#[test]",
-        "#[ignore = \"requires external SQLAlchemy compatibility harness\"]"
-      ],
-      "ignored": true,
-      "execution_status": "not_assessed",
-      "placement": {
-        "suite": "compatibility",
-        "category": "clients/sqlalchemy",
-        "directory": "tests/compatibility/clients/sqlalchemy",
-        "file": "tests/compatibility/clients/sqlalchemy/semantics.rs",
-        "basis": "reviewed_physical_layout",
-        "review": "selected",
-        "migration": "keep"
-      }
-    },
-    {
-      "id": "tests/compatibility/clients/sqlx/semantics.rs::should_validate_sqlx_read_model_probe_when_enabled",
-      "name": "should_validate_sqlx_read_model_probe_when_enabled",
+      "id": "tests/compatibility/clients/sqlx/semantics.rs::should_validate_sqlx_read_model_probe",
+      "name": "should_validate_sqlx_read_model_probe",
       "current_file": "tests/compatibility/clients/sqlx/semantics.rs",
-      "line": 89,
-      "end_line": 166,
+      "line": 181,
+      "end_line": 223,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -31522,14 +31456,13 @@
       "instances": [
         {
           "suite": "compatibility",
-          "name": "compatibility_sqlx::should_validate_sqlx_read_model_probe_when_enabled"
+          "name": "compatibility_sqlx::should_validate_sqlx_read_model_probe"
         }
       ],
       "attributes": [
-        "#[test]",
-        "#[ignore = \"requires the pinned external sqlx fixture\"]"
+        "#[test]"
       ],
-      "ignored": true,
+      "ignored": false,
       "execution_status": "not_assessed",
       "placement": {
         "suite": "compatibility",
@@ -31821,11 +31754,11 @@
       }
     },
     {
-      "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_validate_psql_read_model_probe_when_enabled",
-      "name": "should_validate_psql_read_model_probe_when_enabled",
+      "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_validate_psql_read_model_probe",
+      "name": "should_validate_psql_read_model_probe",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 171,
-      "end_line": 209,
+      "line": 170,
+      "end_line": 205,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -31833,78 +31766,13 @@
       "instances": [
         {
           "suite": "compatibility",
-          "name": "compatibility_matrix::should_validate_psql_read_model_probe_when_enabled"
+          "name": "compatibility_matrix::should_validate_psql_read_model_probe"
         }
       ],
       "attributes": [
-        "#[test]",
-        "#[ignore = \"requires local psql; run with CASSIE_RUN_PSQL_COMPAT=1 cargo test --locked --test compatibility compatibility_matrix::should_validate_psql_read_model_probe_when_enabled -- --ignored --nocapture\"]"
+        "#[test]"
       ],
-      "ignored": true,
-      "execution_status": "not_assessed",
-      "placement": {
-        "suite": "compatibility",
-        "category": "clients/tokio_postgres/matrix",
-        "directory": "tests/compatibility/clients/tokio_postgres/matrix",
-        "file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-        "basis": "reviewed_physical_layout",
-        "review": "selected",
-        "migration": "keep"
-      }
-    },
-    {
-      "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_validate_prisma_introspection_probe_when_enabled",
-      "name": "should_validate_prisma_introspection_probe_when_enabled",
-      "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 213,
-      "end_line": 302,
-      "inline_modules": [],
-      "inline_module_lines": 0,
-      "language": "rust",
-      "registration": "registered",
-      "instances": [
-        {
-          "suite": "compatibility",
-          "name": "compatibility_matrix::should_validate_prisma_introspection_probe_when_enabled"
-        }
-      ],
-      "attributes": [
-        "#[test]",
-        "#[ignore = \"requires local Prisma CLI; run with CASSIE_RUN_PRISMA_COMPAT=1 cargo test --locked --test compatibility compatibility_matrix::should_validate_prisma_introspection_probe_when_enabled -- --ignored --nocapture\"]"
-      ],
-      "ignored": true,
-      "execution_status": "not_assessed",
-      "placement": {
-        "suite": "compatibility",
-        "category": "clients/tokio_postgres/matrix",
-        "directory": "tests/compatibility/clients/tokio_postgres/matrix",
-        "file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-        "basis": "reviewed_physical_layout",
-        "review": "selected",
-        "migration": "keep"
-      }
-    },
-    {
-      "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_execute_prisma_7_generated_queries_against_cassie",
-      "name": "should_execute_prisma_7_generated_queries_against_cassie",
-      "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 306,
-      "end_line": 315,
-      "inline_modules": [],
-      "inline_module_lines": 0,
-      "language": "rust",
-      "registration": "registered",
-      "instances": [
-        {
-          "suite": "compatibility",
-          "name": "compatibility_matrix::should_execute_prisma_7_generated_queries_against_cassie"
-        }
-      ],
-      "attributes": [
-        "#[test]",
-        "#[ignore = \"requires isolated Node v24.21.0 and Prisma 7.10.0 toolchain; setup and invocation are documented in this test's helper\"]"
-      ],
-      "ignored": true,
+      "ignored": false,
       "execution_status": "not_assessed",
       "placement": {
         "suite": "compatibility",
@@ -31920,8 +31788,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_preserve_session_search_path_with_tokio_postgres",
       "name": "should_preserve_session_search_path_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 318,
-      "end_line": 389,
+      "line": 208,
+      "end_line": 279,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -31951,8 +31819,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_accept_pgadmin_date_style_session_setup",
       "name": "should_accept_pgadmin_date_style_session_setup",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 392,
-      "end_line": 419,
+      "line": 282,
+      "end_line": 309,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -31982,8 +31850,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_accept_pgadmin_client_min_messages_session_setup",
       "name": "should_accept_pgadmin_client_min_messages_session_setup",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 422,
-      "end_line": 442,
+      "line": 312,
+      "end_line": 332,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32013,8 +31881,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_accept_missing_search_path_schema_with_tokio_postgres",
       "name": "should_accept_missing_search_path_schema_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 445,
-      "end_line": 482,
+      "line": 335,
+      "end_line": 372,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32044,8 +31912,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_read_show_search_path_through_prepared_query_with_tokio_postgres",
       "name": "should_read_show_search_path_through_prepared_query_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 485,
-      "end_line": 519,
+      "line": 375,
+      "end_line": 409,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32075,8 +31943,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_name_prepared_show_columns_like_postgres_with_tokio_postgres",
       "name": "should_name_prepared_show_columns_like_postgres_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 522,
-      "end_line": 558,
+      "line": 412,
+      "end_line": 448,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32106,8 +31974,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_query_prepared_statement_with_tokio_postgres",
       "name": "should_query_prepared_statement_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 561,
-      "end_line": 590,
+      "line": 451,
+      "end_line": 480,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32137,8 +32005,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_round_trip_ddl_dml_with_tokio_postgres",
       "name": "should_round_trip_ddl_dml_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 593,
-      "end_line": 640,
+      "line": 483,
+      "end_line": 530,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32168,8 +32036,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_create_call_user_defined_function_with_tokio_postgres",
       "name": "should_create_call_user_defined_function_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 643,
-      "end_line": 678,
+      "line": 533,
+      "end_line": 568,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32199,8 +32067,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_create_call_procedure_with_tokio_postgres",
       "name": "should_create_call_procedure_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 681,
-      "end_line": 725,
+      "line": 571,
+      "end_line": 615,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32230,8 +32098,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_run_on_conflict_upsert_with_tokio_postgres",
       "name": "should_run_on_conflict_upsert_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 728,
-      "end_line": 768,
+      "line": 618,
+      "end_line": 658,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32261,8 +32129,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_enforce_foreign_keys_with_tokio_postgres",
       "name": "should_enforce_foreign_keys_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 771,
-      "end_line": 830,
+      "line": 661,
+      "end_line": 720,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -32292,8 +32160,8 @@
       "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_run_recursive_cte_with_tokio_postgres",
       "name": "should_run_recursive_cte_with_tokio_postgres",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
-      "line": 833,
-      "end_line": 876,
+      "line": 723,
+      "end_line": 766,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43670,7 +43538,7 @@
       "name": "should_accept_postgresql_dump_session_preamble_settings",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
       "line": 230,
-      "end_line": 301,
+      "end_line": 306,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43700,8 +43568,8 @@
       "id": "tests/compatibility/lifecycle/sessions/set_session.rs::should_apply_statement_timeout_from_pgwire_startup_options",
       "name": "should_apply_statement_timeout_from_pgwire_startup_options",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
-      "line": 304,
-      "end_line": 340,
+      "line": 309,
+      "end_line": 345,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43731,8 +43599,8 @@
       "id": "tests/compatibility/lifecycle/sessions/set_session.rs::should_reset_all_session_settings_to_connection_startup_defaults",
       "name": "should_reset_all_session_settings_to_connection_startup_defaults",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
-      "line": 343,
-      "end_line": 394,
+      "line": 348,
+      "end_line": 399,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43762,8 +43630,8 @@
       "id": "tests/compatibility/lifecycle/sessions/set_session.rs::should_restore_session_override_after_reset_all_rollback",
       "name": "should_restore_session_override_after_reset_all_rollback",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
-      "line": 397,
-      "end_line": 448,
+      "line": 402,
+      "end_line": 453,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43793,8 +43661,8 @@
       "id": "tests/compatibility/lifecycle/sessions/set_session.rs::should_reject_discard_all_inside_transaction_without_clearing_state",
       "name": "should_reject_discard_all_inside_transaction_without_clearing_state",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
-      "line": 451,
-      "end_line": 500,
+      "line": 456,
+      "end_line": 505,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43824,8 +43692,8 @@
       "id": "tests/compatibility/lifecycle/sessions/set_session.rs::should_restore_connection_startup_value_given_setting_override_when_reset_or_set_default_runs",
       "name": "should_restore_connection_startup_value_given_setting_override_when_reset_or_set_default_runs",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
-      "line": 503,
-      "end_line": 574,
+      "line": 508,
+      "end_line": 579,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43855,8 +43723,8 @@
       "id": "tests/compatibility/lifecycle/sessions/set_session.rs::should_preserve_current_transaction_mode_given_reset_all_when_read_only_transaction_is_active",
       "name": "should_preserve_current_transaction_mode_given_reset_all_when_read_only_transaction_is_active",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
-      "line": 577,
-      "end_line": 621,
+      "line": 582,
+      "end_line": 626,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43886,8 +43754,8 @@
       "id": "tests/compatibility/lifecycle/sessions/set_session.rs::should_reject_read_write_mode_given_prior_query_when_read_only_transaction_changes_mode",
       "name": "should_reject_read_write_mode_given_prior_query_when_read_only_transaction_changes_mode",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
-      "line": 624,
-      "end_line": 645,
+      "line": 629,
+      "end_line": 650,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43917,8 +43785,8 @@
       "id": "tests/compatibility/lifecycle/sessions/set_session.rs::should_reject_ordinary_table_mutations_given_read_only_transaction_when_commands_execute",
       "name": "should_reject_ordinary_table_mutations_given_read_only_transaction_when_commands_execute",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
-      "line": 648,
-      "end_line": 701,
+      "line": 653,
+      "end_line": 706,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -43948,8 +43816,8 @@
       "id": "tests/compatibility/lifecycle/sessions/set_session.rs::should_enforce_transaction_modes_given_postgresql_boolean_prefixes_when_settings_change",
       "name": "should_enforce_transaction_modes_given_postgresql_boolean_prefixes_when_settings_change",
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
-      "line": 704,
-      "end_line": 769,
+      "line": 709,
+      "end_line": 774,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -264363,8 +264231,8 @@
       "id": "tests/sql_mutations/ddl/failed_index_publication.rs::should_start_after_prepared_unique_index_fails_validation",
       "name": "should_start_after_prepared_unique_index_fails_validation",
       "current_file": "tests/sql_mutations/ddl/failed_index_publication.rs",
-      "line": 91,
-      "end_line": 105,
+      "line": 86,
+      "end_line": 100,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -264391,11 +264259,11 @@
       }
     },
     {
-      "id": "tests/sql_mutations/ddl/failed_index_publication.rs::should_start_after_prepared_index_table_was_dropped",
-      "name": "should_start_after_prepared_index_table_was_dropped",
+      "id": "tests/sql_mutations/ddl/failed_index_publication.rs::should_reject_table_drop_while_index_publication_is_pending",
+      "name": "should_reject_table_drop_while_index_publication_is_pending",
       "current_file": "tests/sql_mutations/ddl/failed_index_publication.rs",
-      "line": 108,
-      "end_line": 122,
+      "line": 103,
+      "end_line": 134,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -264403,7 +264271,7 @@
       "instances": [
         {
           "suite": "sql_mutations",
-          "name": "failed_index_publication::should_start_after_prepared_index_table_was_dropped"
+          "name": "failed_index_publication::should_reject_table_drop_while_index_publication_is_pending"
         }
       ],
       "attributes": [
@@ -369781,9 +369649,9 @@
       "current_file": "tests/compatibility/clients/desktop_traces/desktop_client_trace_replay.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 150,
-      "sha256": "c2bbbf67f9febead8010a88c1477a2099eb1498961fbc8ad6a8d566d3d6a250c",
-      "test_declarations": 7,
+      "lines": 126,
+      "sha256": "94b1a77ccbd815ae0f6eba5eace4f6c7d33439a6274feecbc7866b77fffd34be",
+      "test_declarations": 6,
       "registered_suites": [
         "compatibility"
       ],
@@ -369796,8 +369664,8 @@
       "current_file": "tests/compatibility/clients/diesel/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 167,
-      "sha256": "a2736b93ae97edb74ac4e00324abaa56f097ea2b0bc4fc86bede85f1c2eb37a9",
+      "lines": 344,
+      "sha256": "4ec0c28146c98bacd9006e6b0d50e68ad2619ca8d8a72866e853a00e30716643",
       "test_declarations": 1,
       "registered_suites": [
         "compatibility"
@@ -369811,8 +369679,8 @@
       "current_file": "tests/compatibility/clients/dump_restore/pg_dump_restore.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 210,
-      "sha256": "3f7f0030300c63cbf9290fe85e2645748ebb32c4da3f2590042df5b6dfbd03ed",
+      "lines": 206,
+      "sha256": "c8cc5f9401226011a3b759d481636ca925f2b43f768e0ff74f14d658137fc35d",
       "test_declarations": 1,
       "registered_suites": [
         "compatibility"
@@ -369823,56 +369691,11 @@
       "line_limit": 1000
     },
     {
-      "current_file": "tests/compatibility/clients/prisma/generated_queries/runtime.rs",
-      "role": "test_support",
-      "action": "keep",
-      "lines": 322,
-      "sha256": "94ade5853a1c5817a2eff480ae340582926c82d490d35fc369811abcfe4c57f1",
-      "test_declarations": 0,
-      "registered_suites": [
-        "compatibility"
-      ],
-      "destinations": [
-        "tests/compatibility/clients/prisma/generated_queries/runtime.rs"
-      ],
-      "line_limit": 1000
-    },
-    {
-      "current_file": "tests/compatibility/clients/prisma/generated_queries.rs",
-      "role": "module_registration",
-      "action": "keep",
-      "lines": 844,
-      "sha256": "444aa78ad186785e4afa32d6ede894b1c392e630b0df49d6706d84535bcade18",
-      "test_declarations": 0,
-      "registered_suites": [
-        "compatibility"
-      ],
-      "destinations": [
-        "tests/compatibility/clients/prisma/generated_queries.rs"
-      ],
-      "line_limit": 1000
-    },
-    {
-      "current_file": "tests/compatibility/clients/sqlalchemy/semantics.rs",
-      "role": "test_module",
-      "action": "keep",
-      "lines": 227,
-      "sha256": "085ae6ce4ef03ed716053c748de3da0477b7536b78237bde687b56b4fb97700f",
-      "test_declarations": 1,
-      "registered_suites": [
-        "compatibility"
-      ],
-      "destinations": [
-        "tests/compatibility/clients/sqlalchemy/semantics.rs"
-      ],
-      "line_limit": 1000
-    },
-    {
       "current_file": "tests/compatibility/clients/sqlx/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 166,
-      "sha256": "c29333a4ba954448ba3917ba915956fac607ffa17212dce45e1b81a45aa6396f",
+      "lines": 223,
+      "sha256": "78da430374caf424d9129d21d120d8fc99edcbaac0cb13997b2384bde9f17f32",
       "test_declarations": 1,
       "registered_suites": [
         "compatibility"
@@ -369901,8 +369724,8 @@
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/mod.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 163,
-      "sha256": "e879e70a60e6be0c88f576d2f1def346d8b945d23ee86b4891ccdb95960bfe71",
+      "lines": 152,
+      "sha256": "40270399d2da360856dd3aabe0cdfe08b61e1e025683388b288dada651b4cae0",
       "test_declarations": 0,
       "registered_suites": [
         "compatibility"
@@ -369946,9 +369769,9 @@
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 876,
-      "sha256": "5093a6f2dbb2b6b3c6ffc04187259abdf7ebcefb27ad556e07c15f4712bde99f",
-      "test_declarations": 16,
+      "lines": 766,
+      "sha256": "3a6fb7e319f606ef312bf2e387d5cdb469ce95f362bf50f12b0c62364b3854f8",
+      "test_declarations": 14,
       "registered_suites": [
         "compatibility"
       ],
@@ -371665,8 +371488,8 @@
       "current_file": "tests/compatibility/lifecycle/sessions/set_session.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 769,
-      "sha256": "4f87396774dccab243adb1d8e3c713363b263eb33af9760afacc13377b8e8c34",
+      "lines": 774,
+      "sha256": "a78ad4ab7ef9db12f33515755f3f99bb559cbdb25a0c320c8bede7e0bbf89169",
       "test_declarations": 15,
       "registered_suites": [
         "compatibility"
@@ -372235,8 +372058,8 @@
       "current_file": "tests/compatibility.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 37,
-      "sha256": "28d3b9d22fb9eed79a65d3210f07498173ab4548851d18c750b21ffce42917be",
+      "lines": 36,
+      "sha256": "c9b36ec7e414fa1f715db0cde01077467adeaaf6a9869606e18bfbcf69b6c7fd",
       "test_declarations": 0,
       "registered_suites": [
         "compatibility"
@@ -374228,45 +374051,6 @@
       "line_limit": null
     },
     {
-      "current_file": "tests/fixtures/diesel_probe/Cargo.lock",
-      "role": "external_client_fixture",
-      "action": "keep",
-      "lines": 225,
-      "sha256": "ee6a63d690ead8c8943e2d85e803157d730a0848cd50688364facf71da72b422",
-      "test_declarations": 0,
-      "registered_suites": [],
-      "destinations": [
-        "tests/fixtures/diesel_probe/Cargo.lock"
-      ],
-      "line_limit": null
-    },
-    {
-      "current_file": "tests/fixtures/diesel_probe/Cargo.toml",
-      "role": "external_client_fixture",
-      "action": "keep",
-      "lines": 11,
-      "sha256": "1f9ccf1182f293658f03e65be8b3124dda345fab4aeca08304f09e3d53a54315",
-      "test_declarations": 0,
-      "registered_suites": [],
-      "destinations": [
-        "tests/fixtures/diesel_probe/Cargo.toml"
-      ],
-      "line_limit": null
-    },
-    {
-      "current_file": "tests/fixtures/diesel_probe/src/main.rs",
-      "role": "external_client_fixture",
-      "action": "keep",
-      "lines": 262,
-      "sha256": "4be28b25e22a24435fb944cdd988ca58da08aa681e2cc51773d5d25ce9d3987a",
-      "test_declarations": 0,
-      "registered_suites": [],
-      "destinations": [
-        "tests/fixtures/diesel_probe/src/main.rs"
-      ],
-      "line_limit": 1000
-    },
-    {
       "current_file": "tests/fixtures/math/README.md",
       "role": "external_client_fixture",
       "action": "keep",
@@ -374317,45 +374101,6 @@
         "tests/fixtures/math/power-near-one-positive-pg18.6.txt"
       ],
       "line_limit": null
-    },
-    {
-      "current_file": "tests/fixtures/sqlx_probe/Cargo.lock",
-      "role": "external_client_fixture",
-      "action": "keep",
-      "lines": 1518,
-      "sha256": "3a79b6f968dfade46eafeae3cf34980f1042b3fcb1391e222b91bba1e76f11e6",
-      "test_declarations": 0,
-      "registered_suites": [],
-      "destinations": [
-        "tests/fixtures/sqlx_probe/Cargo.lock"
-      ],
-      "line_limit": null
-    },
-    {
-      "current_file": "tests/fixtures/sqlx_probe/Cargo.toml",
-      "role": "external_client_fixture",
-      "action": "keep",
-      "lines": 11,
-      "sha256": "dd60392d815f45ffdccc1139b5bb0304f0f8a043b3dda5357969da3995cb1de8",
-      "test_declarations": 0,
-      "registered_suites": [],
-      "destinations": [
-        "tests/fixtures/sqlx_probe/Cargo.toml"
-      ],
-      "line_limit": null
-    },
-    {
-      "current_file": "tests/fixtures/sqlx_probe/src/main.rs",
-      "role": "external_client_fixture",
-      "action": "keep",
-      "lines": 159,
-      "sha256": "8f824efd6258357b514e6590fdaec5a0005168beae3c99f9a19f7dbade601063",
-      "test_declarations": 0,
-      "registered_suites": [],
-      "destinations": [
-        "tests/fixtures/sqlx_probe/src/main.rs"
-      ],
-      "line_limit": 1000
     },
     {
       "current_file": "tests/graph_guide/coverage.rs",
@@ -388141,8 +387886,8 @@
       "current_file": "tests/sql_mutations/ddl/failed_index_publication.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 122,
-      "sha256": "d558254d05bbc202130d26b5e2d6e8509e718697ed431e73b26f4df8560191f5",
+      "lines": 134,
+      "sha256": "1d7d275fba716e6c1f5ae097dd14ee09c590c11b21cbd31606bc99aa41eee874",
       "test_declarations": 4,
       "registered_suites": [
         "sql_mutations"
@@ -394150,6 +393895,21 @@
       ],
       "destinations": [
         "tests/support/parameter_signature_wire.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/support/pg_client_tools.rs",
+      "role": "shared_support",
+      "action": "keep",
+      "lines": 46,
+      "sha256": "f83a20b6cfb7a270f2161a0ce204ef398c50936bf6d02dbce05579fe3d6a01c8",
+      "test_declarations": 0,
+      "registered_suites": [
+        "compatibility"
+      ],
+      "destinations": [
+        "tests/support/pg_client_tools.rs"
       ],
       "line_limit": 1000
     },

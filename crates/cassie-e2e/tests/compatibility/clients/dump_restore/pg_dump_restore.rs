@@ -52,7 +52,8 @@ async fn run_pg_dump(pg_dump_bin: &str, dump_path: &Path) -> Result<ProbeOutput,
     drop(client);
 
     let connection_url = format!(
-        "postgresql://root:postgres@127.0.0.1:{}/postgres",
+        "postgresql://root:{}@127.0.0.1:{}/postgres",
+        crate::support_sql::test_root_password(),
         server.addr.port()
     );
     let mut command = Command::new(pg_dump_bin);
@@ -66,7 +67,7 @@ async fn run_pg_dump(pg_dump_bin: &str, dump_path: &Path) -> Result<ProbeOutput,
             "--dbname",
             &connection_url,
         ])
-        .env("PGPASSWORD", "postgres")
+        .env("PGPASSWORD", crate::support_sql::test_root_password())
         .env("PGCONNECT_TIMEOUT", "5");
     let dump = run_probe(command, Duration::from_secs(30)).await;
     server.shutdown(connection).await;
@@ -77,7 +78,8 @@ async fn run_pg_restore(pg_restore_bin: &str, dump_path: &Path) -> RestoreProbe 
     let target = CompatibilityServer::start("pg_dump_target").await;
     let (target_client, target_connection) = target.connect().await;
     let target_url = format!(
-        "postgresql://root:postgres@127.0.0.1:{}/postgres",
+        "postgresql://root:{}@127.0.0.1:{}/postgres",
+        crate::support_sql::test_root_password(),
         target.addr.port()
     );
     let mut command = Command::new(pg_restore_bin);
@@ -90,7 +92,7 @@ async fn run_pg_restore(pg_restore_bin: &str, dump_path: &Path) -> RestoreProbe 
             &target_url,
             dump_path.to_str().expect("dump path should be UTF-8"),
         ])
-        .env("PGPASSWORD", "postgres")
+        .env("PGPASSWORD", crate::support_sql::test_root_password())
         .env("PGCONNECT_TIMEOUT", "5");
     let output = run_probe(command, Duration::from_secs(30)).await;
     let rows = if output
@@ -146,8 +148,8 @@ fn assert_version(binary: &str, version: Result<ProbeOutput, String>) {
     let version = version.unwrap_or_else(|error| panic!("{binary} version probe failed: {error}"));
     assert!(version.success, "{binary} --version: {}", version.stderr);
     assert!(
-        version.stdout.contains("18.6"),
-        "expected pinned {binary} 18.6, got {}",
+        version.stdout.contains("(PostgreSQL) 18."),
+        "expected PostgreSQL 18 {binary}, got {}",
         version.stdout
     );
 }
@@ -166,16 +168,10 @@ fn assert_probe_succeeded(binary: &str, probe: &ProbeOutput) {
 }
 
 #[test]
-#[ignore = "requires pinned PostgreSQL 18.6 client utilities; run with CASSIE_RUN_PG_DUMP_COMPAT=1 cargo test --locked --test compatibility compatibility::pg_dump_restore::should_round_trip_a_postgresql_18_6_dump_through_pgwire -- --ignored --nocapture"]
 fn should_round_trip_a_postgresql_18_6_dump_through_pgwire() {
     // Arrange
-    if std::env::var("CASSIE_RUN_PG_DUMP_COMPAT").ok().as_deref() != Some("1") {
-        eprintln!("set CASSIE_RUN_PG_DUMP_COMPAT=1 to run the PostgreSQL 18.6 dump probe");
-        return;
-    }
-    let pg_dump_bin = std::env::var("CASSIE_PG_DUMP_BIN").unwrap_or_else(|_| "pg_dump".into());
-    let pg_restore_bin =
-        std::env::var("CASSIE_PG_RESTORE_BIN").unwrap_or_else(|_| "pg_restore".into());
+    let pg_dump_bin = crate::support_pg_client_tools::locate_pg_client_tool("pg_dump");
+    let pg_restore_bin = crate::support_pg_client_tools::locate_pg_client_tool("pg_restore");
     let artifact_dir = std::env::temp_dir().join(format!("cassie-pg18-dump-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&artifact_dir).expect("create dump artifact directory");
     let _artifact_dir = ArtifactDir(artifact_dir.clone());

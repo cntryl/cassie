@@ -249,6 +249,11 @@ fn should_accept_postgresql_dump_session_preamble_settings() {
             ("xmloption", "SET xmloption = content", "content"),
             ("row_security", "SET row_security = off", "off"),
             (
+                "synchronize_seqscans",
+                "SET synchronize_seqscans TO off",
+                "off",
+            ),
+            (
                 "default_table_access_method",
                 "SET default_table_access_method = heap",
                 "heap",

@@ -3,21 +3,10 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{fs, path::PathBuf};
 
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
 use tokio_postgres::{error::DbError, NoTls, SimpleQueryMessage};
-use uuid::Uuid;
-
-#[path = "../../prisma/generated_queries.rs"]
-mod prisma7_generated_query;
-
-fn temp_dir(label: &str) -> PathBuf {
-    let mut path = std::env::temp_dir();
-    path.push(format!("cassie-compatibility-{}-{}", label, Uuid::new_v4()));
-    path
-}
 
 pub(super) struct CompatibilityServer {
     pub(super) addr: SocketAddr,

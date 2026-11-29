@@ -4,18 +4,18 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 1917 |
-| Rust files | 1874 |
-| Rust test declarations | 11813 |
+| Files under `tests/` | 1909 |
+| Rust files | 1870 |
+| Rust test declarations | 11809 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 11840 |
+| Static Rust registration instances | 11836 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
 | Unresolved module paths | 0 |
 | Duplicate registered test identities | 0 |
 | Repeated module registrations | 0 |
-| Files with a reviewed physical placement | 1264 |
+| Files with a reviewed physical placement | 1263 |
 | Existing files over their line limit | 0 |
 | Destination name conflicts | 0 |
 
@@ -32,7 +32,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [bench_operations](inventory/bench_operations.md) | 16 | 0 |
 | [catalog_security](inventory/catalog_security.md) | 663 | 0 |
 | [columnar_surface](inventory/columnar_surface.md) | 89 | 0 |
-| [compatibility](inventory/compatibility.md) | 531 | 0 |
+| [compatibility](inventory/compatibility.md) | 527 | 0 |
 | [composite_types](inventory/composite_types.md) | 234 | 0 |
 | [configuration_isolated](inventory/configuration_isolated.md) | 19 | 0 |
 | [constraint_ingress](inventory/constraint_ingress.md) | 3 | 0 |

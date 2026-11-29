@@ -24,7 +24,21 @@ struct FactJoinPlan {
     key_domain: crate::sql::numeric_comparison::NumericComparisonDomain,
 }
 
-pub(in crate::executor::execution::source_join) fn try_execute_authoritative_fact_join(
+struct FactJoinSources {
+    fact_collection: String,
+    fact_fields: Vec<String>,
+    dimension: FilteredHeapDimension,
+}
+
+struct FactJoinBinding {
+    fact_key: usize,
+    fact_qualifier: String,
+    dimension_fields: Vec<crate::types::FieldSchema>,
+    dimension_key: usize,
+    key_domain: crate::sql::numeric_comparison::NumericComparisonDomain,
+}
+
+pub(super) fn try_execute_authoritative_fact_join(
     env: &SourceExecutionEnv<'_>,
     spec: &JoinExecutionSpec<'_>,
     cte_context: &mut CteContext,
@@ -142,6 +156,27 @@ fn eligible_plan(
     spec: &JoinExecutionSpec<'_>,
     cte_context: &CteContext,
 ) -> Result<Option<FactJoinPlan>, QueryError> {
+    let Some(sources) = eligible_sources(env, spec)? else {
+        return Ok(None);
+    };
+    let Some(binding) = bind_join_keys(env, spec, cte_context, &sources)? else {
+        return Ok(None);
+    };
+    Ok(Some(FactJoinPlan {
+        fact_collection: sources.fact_collection,
+        fact_fields: sources.fact_fields,
+        fact_key: binding.fact_key,
+        fact_qualifier: binding.fact_qualifier,
+        dimension_fields: binding.dimension_fields,
+        dimension_key: binding.dimension_key,
+        key_domain: binding.key_domain,
+    }))
+}
+
+fn eligible_sources(
+    env: &SourceExecutionEnv<'_>,
+    spec: &JoinExecutionSpec<'_>,
+) -> Result<Option<FactJoinSources>, QueryError> {
     let limits = env.cassie.runtime.limits();
     if !limits.vectorized_joins_enabled
         || limits.operator_switching_enabled.is_enabled()
@@ -193,7 +228,20 @@ fn eligible_plan(
     {
         return Ok(None);
     }
-    let namespace = super::super::super::cte::context_fields(cte_context, env.controls)?;
+    Ok(Some(FactJoinSources {
+        fact_collection: fact_collection.to_owned(),
+        fact_fields,
+        dimension,
+    }))
+}
+
+fn bind_join_keys(
+    env: &SourceExecutionEnv<'_>,
+    spec: &JoinExecutionSpec<'_>,
+    cte_context: &CteContext,
+    sources: &FactJoinSources,
+) -> Result<Option<FactJoinBinding>, QueryError> {
+    let namespace = crate::executor::execution::cte::context_fields(cte_context, env.controls)?;
     let dimension_fields = crate::sql::binder::source_row_fields(
         spec.right,
         &namespace,
@@ -208,9 +256,13 @@ fn eligible_plan(
     {
         return Ok(None);
     }
-    let mut left_columns = collection_join_columns(env, fact_collection).unwrap_or_default();
+    let Some(fact_schema) = env.cassie.catalog.get_schema(&sources.fact_collection) else {
+        return Ok(None);
+    };
+    let mut left_columns =
+        collection_join_columns(env, &sources.fact_collection).unwrap_or_default();
     if let QuerySource::Aliased { alias, .. } = spec.left {
-        left_columns.extend(qualify_column_names(fact_fields.clone(), alias));
+        left_columns.extend(qualify_column_names(sources.fact_fields.clone(), alias));
     }
     let right_columns = qualify_column_names(
         dimension_fields
@@ -225,7 +277,7 @@ fn eligible_plan(
     if keys.nulls_equal {
         return Ok(None);
     }
-    let Some(fact_key) = key_schema_index(&fact_fields, &keys.left) else {
+    let Some(fact_key) = key_schema_index(&sources.fact_fields, &keys.left) else {
         return Ok(None);
     };
     let Some(dimension_key) = key_schema_index(
@@ -263,9 +315,7 @@ fn eligible_plan(
     let Some(fact_qualifier) = source_qualifier(spec.left) else {
         return Ok(None);
     };
-    Ok(Some(FactJoinPlan {
-        fact_collection: fact_collection.to_owned(),
-        fact_fields,
+    Ok(Some(FactJoinBinding {
         fact_key,
         fact_qualifier,
         dimension_fields,
@@ -318,8 +368,8 @@ fn filtered_heap_dimension(source: &QuerySource) -> Option<FilteredHeapDimension
     })
 }
 
-fn is_boolean_equality_filter(expression: &crate::sql::Expr) -> bool {
-    let crate::sql::Expr::Binary {
+fn is_boolean_equality_filter(expression: &crate::sql::ast::Expr) -> bool {
+    let crate::sql::ast::Expr::Binary {
         left,
         op: crate::sql::ast::BinaryOp::Eq,
         right,
@@ -330,11 +380,11 @@ fn is_boolean_equality_filter(expression: &crate::sql::Expr) -> bool {
     matches!(
         (left.as_ref(), right.as_ref()),
         (
-            crate::sql::Expr::Column(_),
-            crate::sql::Expr::BoolLiteral(_)
+            crate::sql::ast::Expr::Column(_),
+            crate::sql::ast::Expr::BoolLiteral(_)
         ) | (
-            crate::sql::Expr::BoolLiteral(_),
-            crate::sql::Expr::Column(_)
+            crate::sql::ast::Expr::BoolLiteral(_),
+            crate::sql::ast::Expr::Column(_)
         )
     )
 }
@@ -359,7 +409,7 @@ fn has_source_overlay(env: &SourceExecutionEnv<'_>, collection: &str) -> bool {
 fn source_qualifier(source: &QuerySource) -> Option<String> {
     match source {
         QuerySource::Aliased { alias, .. } => Some(crate::sql::binder::alias_row_qualifier(alias)),
-        QuerySource::Collection(name) => Some(name.clone()),
+        QuerySource::Collection(name) => Some(name.to_string()),
         _ => None,
     }
 }

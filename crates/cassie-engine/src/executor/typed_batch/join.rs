@@ -199,13 +199,11 @@ impl<'a> HashJoinBuild<'a> {
         probe: impl Fn(),
     ) -> Result<Option<MatchBatch>, QueryError> {
         check_controls(&self.controls)?;
-        let ProbeContext {
-            left: left_batch,
-            left_key,
-            outer,
-            batch_size,
-            cursor,
-        } = probe_context;
+        let left_batch = probe_context.left;
+        let left_key = probe_context.left_key;
+        let outer = probe_context.outer;
+        let batch_size = probe_context.batch_size;
+        let cursor = &mut probe_context.cursor;
         if remaining == 0 || cursor.left_lane >= left_batch.len() {
             return Ok(None);
         }

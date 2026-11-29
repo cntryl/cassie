@@ -165,10 +165,12 @@ fn should_keep_the_original_table_until_its_prepared_index_has_recovered() {
         .get_index(table, &index.name)
         .expect("replacement indexes")
         .is_none());
-    assert!(sql("SELECT tag FROM recovery_target")
-        .expect("replacement is readable")
-        .rows()
-        .is_empty());
+    assert_eq!(
+        sql("SELECT tag FROM recovery_target")
+            .expect("replacement is readable")
+            .rows(),
+        &[] as &[Vec<crate::types::Value>]
+    );
 }
 
 #[test]

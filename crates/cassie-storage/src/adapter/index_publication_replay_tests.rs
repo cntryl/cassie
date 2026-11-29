@@ -249,9 +249,9 @@ fn should_reject_vector_publication_when_sql_metadata_targets_another_collection
     let target_before = publication_table_snapshot(&midge, target, "sentinel", index_name);
     let artifacts_before = publication_artifacts(&midge);
     let object_id_counter_before = object_id_counter(&midge);
-    assert!(artifacts_before.journals.is_empty());
-    assert!(artifacts_before.staging.is_empty());
-    assert!(artifacts_before.applied_markers.is_empty());
+    assert_eq!(artifacts_before.journals, []);
+    assert_eq!(artifacts_before.staging, []);
+    assert_eq!(artifacts_before.applied_markers, []);
 
     // Act
     let result = midge.publish_vector_index_with_backfill(
@@ -285,9 +285,9 @@ fn should_reject_vector_publication_when_sql_metadata_targets_another_field_befo
     let table_before = publication_table_snapshot(&midge, table, "row", index_name);
     let artifacts_before = publication_artifacts(&midge);
     let object_id_counter_before = object_id_counter(&midge);
-    assert!(artifacts_before.journals.is_empty());
-    assert!(artifacts_before.staging.is_empty());
-    assert!(artifacts_before.applied_markers.is_empty());
+    assert_eq!(artifacts_before.journals, []);
+    assert_eq!(artifacts_before.staging, []);
+    assert_eq!(artifacts_before.applied_markers, []);
 
     // Act
     let result = midge.publish_vector_index_with_backfill(
@@ -317,9 +317,9 @@ fn should_reject_vector_publication_when_sql_metadata_has_a_non_vector_kind_befo
     let table_before = publication_table_snapshot(&midge, table, "row", index_name);
     let artifacts_before = publication_artifacts(&midge);
     let object_id_counter_before = object_id_counter(&midge);
-    assert!(artifacts_before.journals.is_empty());
-    assert!(artifacts_before.staging.is_empty());
-    assert!(artifacts_before.applied_markers.is_empty());
+    assert_eq!(artifacts_before.journals, []);
+    assert_eq!(artifacts_before.staging, []);
+    assert_eq!(artifacts_before.applied_markers, []);
 
     // Act
     let result = midge.publish_vector_index_with_backfill(
@@ -843,18 +843,24 @@ fn assert_stale_vector_retirement_preserved_replacement(
     journal: &StaleVectorJournal,
     replacement: &StaleVectorReplacement,
 ) {
-    assert!(midge
-        .scan_database_families(&Midge::index_publication_prefix())
-        .expect("read journals after retirement")
-        .is_empty());
-    assert!(midge
-        .scan_database_families(&replacement.staging_prefix)
-        .expect("read staging after retirement")
-        .is_empty());
-    assert!(midge
-        .scan_database_families(&crate::adapter::key_encoding::vector_backfill_applied_prefix())
-        .expect("read markers after retirement")
-        .is_empty());
+    assert_eq!(
+        midge
+            .scan_database_families(&Midge::index_publication_prefix())
+            .expect("read journals after retirement"),
+        []
+    );
+    assert_eq!(
+        midge
+            .scan_database_families(&replacement.staging_prefix)
+            .expect("read staging after retirement"),
+        []
+    );
+    assert_eq!(
+        midge
+            .scan_database_families(&crate::adapter::key_encoding::vector_backfill_applied_prefix())
+            .expect("read markers after retirement"),
+        []
+    );
     assert_eq!(
         publication_table_snapshot(midge, table, "sentinel", &journal.index_name),
         replacement.snapshot
@@ -886,7 +892,7 @@ fn assert_stale_vector_retirement_preserved_replacement(
 }
 
 #[test]
-fn should_idempotently_retire_partially_removed_staging_for_a_stale_vector_publication() {
+fn should_retire_a_stale_vector_publication_after_partial_staging_cleanup() {
     // Arrange
     let table = "stale_vector_retirement";
     let (midge, vector, payload) = vector_fixture(table);
@@ -894,16 +900,31 @@ fn should_idempotently_retire_partially_removed_staging_for_a_stale_vector_publi
     let replacement = replace_relation_with_partial_stale_artifacts(&midge, table, &journal);
 
     // Act
-    let first_replay = midge.replay_pending_index_publications();
+    let replay = midge.replay_pending_index_publications();
 
     // Assert
-    first_replay.expect("retire only the stale publication's private artifacts");
+    replay.expect("retire only the stale publication's private artifacts");
     assert_stale_vector_retirement_preserved_replacement(&midge, table, &journal, &replacement);
+}
+
+#[test]
+fn should_no_op_when_a_stale_vector_publication_was_already_retired() {
+    // Arrange
+    let table = "stale_vector_retirement_retry";
+    let (midge, vector, payload) = vector_fixture(table);
+    let journal = prepare_stale_vector_journal(&midge, &vector, payload, table);
+    let replacement = replace_relation_with_partial_stale_artifacts(&midge, table, &journal);
+    midge
+        .replay_pending_index_publications()
+        .expect("complete the prior retirement attempt");
+    assert_stale_vector_retirement_preserved_replacement(&midge, table, &journal, &replacement);
+    let artifacts_before = publication_artifacts(&midge);
 
     // Act
-    let second_replay = midge.replay_pending_index_publications();
+    let replay = midge.replay_pending_index_publications();
 
     // Assert
-    second_replay.expect("repeat retirement is an idempotent no-op");
+    replay.expect("repeat retirement is an idempotent no-op");
+    assert_eq!(publication_artifacts(&midge), artifacts_before);
     assert_stale_vector_retirement_preserved_replacement(&midge, table, &journal, &replacement);
 }

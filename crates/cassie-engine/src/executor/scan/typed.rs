@@ -116,32 +116,9 @@ impl<'a> TypedScanStream<'a> {
         authoritative_only: bool,
     ) -> Result<Option<Self>, QueryError> {
         conversion::check_controls(controls)?;
-        let (catalog_schema, _catalog_memory) = cassie
-            .catalog
-            .clone_schema_with_controls(collection, controls)?;
-        let Some(catalog_schema) = catalog_schema else {
+        let Some((schema, memory)) = projected_schema(cassie, collection, fields, controls)? else {
             return Ok(None);
         };
-        let bytes = fields.iter().try_fold(512, |bytes, field| {
-            add(
-                bytes,
-                add(mul(field.len(), 64)?, size_of::<(String, DataType)>())?,
-            )
-        })?;
-        let mut memory = controls.reserve_query_memory(bytes)?;
-        let mut schema = Vec::with_capacity(fields.len());
-        for field in fields {
-            let data_type = if is_identity_reference(field, catalog_schema.declares_id()) {
-                DataType::Text
-            } else {
-                let Some(data_type) = field_data_type(Some(&catalog_schema), field) else {
-                    return Ok(None);
-                };
-                memory.try_grow(data_type_clone_bytes(data_type)?)?;
-                data_type.clone()
-            };
-            schema.push((field.clone(), data_type));
-        }
         if !authoritative_only
             && !session.is_some_and(|session| session.has_collection_changes(collection))
             && fields
@@ -365,6 +342,41 @@ struct ProfileLanes {
     numeric: usize,
     boolean: usize,
     json: usize,
+}
+
+fn projected_schema(
+    cassie: &Cassie,
+    collection: &str,
+    fields: &[String],
+    controls: &QueryExecutionControls,
+) -> Result<Option<(Vec<(String, DataType)>, QueryMemoryReservation)>, QueryError> {
+    let (catalog_schema, _catalog_memory) = cassie
+        .catalog
+        .clone_schema_with_controls(collection, controls)?;
+    let Some(catalog_schema) = catalog_schema else {
+        return Ok(None);
+    };
+    let bytes = fields.iter().try_fold(512, |bytes, field| {
+        add(
+            bytes,
+            add(mul(field.len(), 64)?, size_of::<(String, DataType)>())?,
+        )
+    })?;
+    let mut memory = controls.reserve_query_memory(bytes)?;
+    let mut schema = Vec::with_capacity(fields.len());
+    for field in fields {
+        let data_type = if is_identity_reference(field, catalog_schema.declares_id()) {
+            DataType::Text
+        } else {
+            let Some(data_type) = field_data_type(Some(&catalog_schema), field) else {
+                return Ok(None);
+            };
+            memory.try_grow(data_type_clone_bytes(data_type)?)?;
+            data_type.clone()
+        };
+        schema.push((field.clone(), data_type));
+    }
+    Ok(Some((schema, memory)))
 }
 
 fn profile_batch(source: &'static str, batch: &TypedBatch, lanes: ProfileLanes) {

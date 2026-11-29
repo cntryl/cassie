@@ -546,7 +546,7 @@ fn should_preserve_cross_batch_top_k_ordering() {
 }
 
 #[test]
-fn should_explain_planned_and_actual_column_vector_top_k_paths() {
+fn should_report_column_vector_top_k_execution() {
     // Arrange
     let fixture = ordered_top_k_fixture();
 

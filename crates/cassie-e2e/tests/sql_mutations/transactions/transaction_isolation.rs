@@ -371,7 +371,7 @@ fn should_apply_set_transaction_mode_list_given_isolation_and_read_only() {
 }
 
 #[test]
-fn should_apply_set_transaction_read_only_and_read_write_modes() {
+fn should_apply_set_transaction_read_write_mode_after_read_only() {
     // Arrange
     let fixture = sql_fixture("set-transaction-read-modes", &[]);
     fixture

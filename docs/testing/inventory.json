@@ -186,9 +186,9 @@
     ],
     "files": 1909,
     "rust_files": 1870,
-    "rust_test_declarations": 11809,
+    "rust_test_declarations": 11813,
     "python_test_declarations": 22,
-    "registered_rust_instances": 11836,
+    "registered_rust_instances": 11840,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -100419,11 +100419,42 @@
       }
     },
     {
+      "id": "tests/parser_types/grammar/mutations/dml_transactions.rs::should_parse_set_transaction_mode_lists",
+      "name": "should_parse_set_transaction_mode_lists",
+      "current_file": "tests/parser_types/grammar/mutations/dml_transactions.rs",
+      "line": 413,
+      "end_line": 439,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "parser_types",
+          "name": "parser_dml_transactions::should_parse_set_transaction_mode_lists"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "parser_types",
+        "category": "grammar/mutations",
+        "directory": "tests/parser_types/grammar/mutations",
+        "file": "tests/parser_types/grammar/mutations/dml_transactions.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/parser_types/grammar/mutations/dml_transactions.rs::should_reject_unselected_set_transaction_mode_forms",
       "name": "should_reject_unselected_set_transaction_mode_forms",
       "current_file": "tests/parser_types/grammar/mutations/dml_transactions.rs",
-      "line": 413,
-      "end_line": 433,
+      "line": 442,
+      "end_line": 459,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -100453,8 +100484,8 @@
       "id": "tests/parser_types/grammar/mutations/dml_transactions.rs::should_reject_two_phase_transaction_control",
       "name": "should_reject_two_phase_transaction_control",
       "current_file": "tests/parser_types/grammar/mutations/dml_transactions.rs",
-      "line": 436,
-      "end_line": 446,
+      "line": 462,
+      "end_line": 472,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -100484,8 +100515,8 @@
       "id": "tests/parser_types/grammar/mutations/dml_transactions.rs::should_preserve_characteristics_given_multiple_begin_modes_when_transaction_sql_is_parsed",
       "name": "should_preserve_characteristics_given_multiple_begin_modes_when_transaction_sql_is_parsed",
       "current_file": "tests/parser_types/grammar/mutations/dml_transactions.rs",
-      "line": 449,
-      "end_line": 473,
+      "line": 475,
+      "end_line": 499,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -100515,8 +100546,8 @@
       "id": "tests/parser_types/grammar/mutations/dml_transactions.rs::should_distinguish_chain_given_end_controls_when_transaction_sql_is_parsed",
       "name": "should_distinguish_chain_given_end_controls_when_transaction_sql_is_parsed",
       "current_file": "tests/parser_types/grammar/mutations/dml_transactions.rs",
-      "line": 476,
-      "end_line": 498,
+      "line": 502,
+      "end_line": 524,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -100546,8 +100577,8 @@
       "id": "tests/parser_types/grammar/mutations/dml_transactions.rs::should_reject_incomplete_modes_given_begin_options_when_transaction_sql_is_parsed",
       "name": "should_reject_incomplete_modes_given_begin_options_when_transaction_sql_is_parsed",
       "current_file": "tests/parser_types/grammar/mutations/dml_transactions.rs",
-      "line": 501,
-      "end_line": 522,
+      "line": 527,
+      "end_line": 548,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -278116,6 +278147,99 @@
       }
     },
     {
+      "id": "tests/sql_mutations/transactions/transaction_isolation.rs::should_apply_set_transaction_mode_list_given_isolation_and_read_only",
+      "name": "should_apply_set_transaction_mode_list_given_isolation_and_read_only",
+      "current_file": "tests/sql_mutations/transactions/transaction_isolation.rs",
+      "line": 335,
+      "end_line": 371,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transaction_isolation::should_apply_set_transaction_mode_list_given_isolation_and_read_only"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/transaction_isolation.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/transaction_isolation.rs::should_apply_set_transaction_read_write_mode_after_read_only",
+      "name": "should_apply_set_transaction_read_write_mode_after_read_only",
+      "current_file": "tests/sql_mutations/transactions/transaction_isolation.rs",
+      "line": 374,
+      "end_line": 402,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transaction_isolation::should_apply_set_transaction_read_write_mode_after_read_only"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/transaction_isolation.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/transaction_isolation.rs::should_reject_set_transaction_isolation_mode_after_a_query",
+      "name": "should_reject_set_transaction_isolation_mode_after_a_query",
+      "current_file": "tests/sql_mutations/transactions/transaction_isolation.rs",
+      "line": 405,
+      "end_line": 426,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transaction_isolation::should_reject_set_transaction_isolation_mode_after_a_query"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/transaction_isolation.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/transactions/transaction_semantics.rs::should_reject_unselected_stronger_begin_modes",
       "name": "should_reject_unselected_stronger_begin_modes",
       "current_file": "tests/sql_mutations/transactions/transaction_semantics.rs",
@@ -376302,9 +376426,9 @@
       "current_file": "tests/parser_types/grammar/mutations/dml_transactions.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 522,
-      "sha256": "72b8e74b40bb3746b8875609a3aff6ed4fc745d54b3ba2b6b2b463e5a9161bd2",
-      "test_declarations": 21,
+      "lines": 548,
+      "sha256": "d67923099fd1471c8f45aee5e73ba54bf1aa4c75c100b532878421d8e35f05ca",
+      "test_declarations": 22,
       "registered_suites": [
         "parser_types"
       ],
@@ -388831,9 +388955,9 @@
       "current_file": "tests/sql_mutations/transactions/transaction_isolation.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 332,
-      "sha256": "33a28878b44b4fd05086a6ebe093793c61263769c19e4f7bb45d03525d76d294",
-      "test_declarations": 9,
+      "lines": 426,
+      "sha256": "5222a506956fe79e3592ad63ebff9d30c10dc2a2f3bd180c35e705d6bb62b1ba",
+      "test_declarations": 12,
       "registered_suites": [
         "sql_mutations"
       ],

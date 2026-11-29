@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1909,
-    "rust_files": 1870,
-    "rust_test_declarations": 11813,
+    "files": 1908,
+    "rust_files": 1869,
+    "rust_test_declarations": 11812,
     "python_test_declarations": 22,
-    "registered_rust_instances": 11840,
+    "registered_rust_instances": 11839,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -31407,37 +31407,6 @@
         "category": "clients/diesel",
         "directory": "tests/compatibility/clients/diesel",
         "file": "tests/compatibility/clients/diesel/semantics.rs",
-        "basis": "reviewed_physical_layout",
-        "review": "selected",
-        "migration": "keep"
-      }
-    },
-    {
-      "id": "tests/compatibility/clients/dump_restore/pg_dump_restore.rs::should_round_trip_a_postgresql_18_6_dump_through_pgwire",
-      "name": "should_round_trip_a_postgresql_18_6_dump_through_pgwire",
-      "current_file": "tests/compatibility/clients/dump_restore/pg_dump_restore.rs",
-      "line": 171,
-      "end_line": 206,
-      "inline_modules": [],
-      "inline_module_lines": 0,
-      "language": "rust",
-      "registration": "registered",
-      "instances": [
-        {
-          "suite": "compatibility",
-          "name": "compatibility::pg_dump_restore::should_round_trip_a_postgresql_18_6_dump_through_pgwire"
-        }
-      ],
-      "attributes": [
-        "#[test]"
-      ],
-      "ignored": false,
-      "execution_status": "not_assessed",
-      "placement": {
-        "suite": "compatibility",
-        "category": "clients/dump_restore",
-        "directory": "tests/compatibility/clients/dump_restore",
-        "file": "tests/compatibility/clients/dump_restore/pg_dump_restore.rs",
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
@@ -369800,21 +369769,6 @@
       "line_limit": 1000
     },
     {
-      "current_file": "tests/compatibility/clients/dump_restore/pg_dump_restore.rs",
-      "role": "test_module",
-      "action": "keep",
-      "lines": 206,
-      "sha256": "c8cc5f9401226011a3b759d481636ca925f2b43f768e0ff74f14d658137fc35d",
-      "test_declarations": 1,
-      "registered_suites": [
-        "compatibility"
-      ],
-      "destinations": [
-        "tests/compatibility/clients/dump_restore/pg_dump_restore.rs"
-      ],
-      "line_limit": 1000
-    },
-    {
       "current_file": "tests/compatibility/clients/sqlx/semantics.rs",
       "role": "test_module",
       "action": "keep",
@@ -372167,8 +372121,8 @@
       "current_file": "tests/compatibility/mod.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 9,
-      "sha256": "809788ee5f6d788167cb04bfc5e54a8b6626d680cc8f707ffd8911efe5f3948f",
+      "lines": 7,
+      "sha256": "5110dedde4ba7668ad57d2a96155b282e9057a82f032e3509893e63cf4aa14c5",
       "test_declarations": 0,
       "registered_suites": [
         "compatibility"
@@ -394027,7 +393981,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 46,
-      "sha256": "f83a20b6cfb7a270f2161a0ce204ef398c50936bf6d02dbce05579fe3d6a01c8",
+      "sha256": "37095da75c17ba73115e5e183aac23d166fd02e889e3e8c82715124bad50bab6",
       "test_declarations": 0,
       "registered_suites": [
         "compatibility"

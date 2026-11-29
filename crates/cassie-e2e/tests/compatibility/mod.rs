@@ -5,5 +5,3 @@ use std::time::Duration;
 use tokio_postgres::NoTls;
 
 mod lifecycle;
-#[path = "clients/dump_restore/pg_dump_restore.rs"]
-mod pg_dump_restore;

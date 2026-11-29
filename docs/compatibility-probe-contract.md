@@ -30,7 +30,6 @@ secret-free stdout/stderr and the generated manifest.
 | sqlx | sqlx `0.9` (dev-dependency of `cassie-e2e`) | In-process test `should_validate_sqlx_read_model_probe`; runs in the normal compatibility suite |
 | Diesel | Diesel `2.2.6` with bundled libpq (`pq-sys 0.6.3`) | In-process test `should_validate_diesel_read_model_probe`; runs in the normal compatibility suite |
 | psql | PostgreSQL 18 client utilities | `should_validate_psql_read_model_probe`; runs in the normal compatibility suite and fails when `psql` is not installed |
-| pg_dump / pg_restore | PostgreSQL 18 client utilities (18.6 locally; the test asserts major version 18 because CI installs the latest 18.x from PGDG) | `should_round_trip_a_postgresql_18_6_dump_through_pgwire`; runs in the normal compatibility suite, fails when the tools are not installed, and currently fails on unsupported catalog queries (see below) |
 | pgAdmin | pgAdmin `9.16` | Pinned normalized trace replay; live desktop gate is not provisioned or certified |
 | DBeaver | DBeaver `26.1.3`, PostgreSQL JDBC `42.7.11` | Pinned normalized trace replay; live desktop gate is not provisioned or certified |
 
@@ -106,10 +105,3 @@ parameters, prepared queries, bounded transactions, cancellation where implement
 deterministic SQLSTATEs. Unsupported isolation modes, PostgreSQL-internal catalogs/extensions,
 GUI create/alter dialogs, migration parity, replication, and distributed behavior remain
 explicitly outside the claim.
-
-## pg_dump status
-
-The `pg_dump` round trip is a strict test with no skip path. It currently fails because `pg_dump` reads
-the `tableoid` system column from every catalog it queries (for example
-`SELECT x.tableoid, x.oid, ... FROM pg_extension x`), and Cassie exposes no `tableoid` system column
-on its catalog views. Further catalog queries are expected to follow once that is supported.

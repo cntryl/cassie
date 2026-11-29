@@ -1,4 +1,4 @@
-//! Locates the PostgreSQL 18 client utilities (`psql`, `pg_dump`, `pg_restore`).
+//! Locates the PostgreSQL 18 client utilities (currently `psql`).
 //!
 //! Lookup order: the `CASSIE_<TOOL>_BIN` override, the known PostgreSQL 18 install
 //! directories, then `PATH`. A missing tool fails the calling test; it never skips it.

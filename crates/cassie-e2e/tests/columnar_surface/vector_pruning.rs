@@ -55,7 +55,8 @@ fn remove_first_summary(pair: &Pair) {
         Some(&[1_u8][..]),
         "the first summary key represents the None start"
     );
-    midge.raw_delete(StorageFamily::Data, first_key)
+    midge
+        .raw_delete(StorageFamily::Data, first_key)
         .expect("remove first summary slot");
 }
 
@@ -228,8 +229,14 @@ fn should_read_the_missing_leading_range_in_parallel() {
             assert_eq!(pruned.len(), heap.len(), "all matching rows are returned");
             assert_eq!(pruned, heap);
             assert_eq!(pruned, unpruned);
-            assert!(delta.parallel_scans > 0, "the vector scan uses parallel workers");
-            assert!(delta.partitions > 1, "the vector scan reads multiple ranges");
+            assert!(
+                delta.parallel_scans > 0,
+                "the vector scan uses parallel workers"
+            );
+            assert!(
+                delta.partitions > 1,
+                "the vector scan reads multiple ranges"
+            );
             assert_eq!(delta.row_documents_built, 0);
         },
     );

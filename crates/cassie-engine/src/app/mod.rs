@@ -108,7 +108,7 @@ pub use session::CassieSession;
 pub(crate) use session::PrivateOutputs;
 pub(crate) use session::{is_projection_write_mode, ProjectionCommitPolicy};
 #[doc(hidden)]
-pub use session::{BoundReadScope, BoundReadView, SessionTransactionStatus};
+pub use session::{BoundReadScope, BoundReadView, IdleTimeoutKind, SessionTransactionStatus};
 pub(crate) use session::{
     CommandCatalogScope, CopyBindingContext, SessionRandom, SessionReadScope, StagedWriteSnapshot,
     StatementDataRead, StatementMutationBatch, StatementReadScope, TransactionConflictIntent,

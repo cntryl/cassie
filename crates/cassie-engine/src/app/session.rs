@@ -45,6 +45,7 @@ mod owned_setting;
 mod random_state;
 pub(crate) use random_state::SessionRandom;
 mod setting_control;
+pub use setting_control::IdleTimeoutKind;
 mod setting_writes;
 mod sql_objects;
 pub(crate) use sql_objects::{

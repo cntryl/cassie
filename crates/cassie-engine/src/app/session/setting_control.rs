@@ -89,4 +89,42 @@ impl CassieSession {
                 .map_or(deadline, |current| current.min(deadline)),
         );
     }
+
+    /// Idle limit that currently applies while the session waits for its next
+    /// client message: `idle_in_transaction_session_timeout` inside an open or
+    /// aborted transaction, otherwise `idle_session_timeout`. `0` disables it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn idle_timeout(&self) -> Option<(std::time::Duration, IdleTimeoutKind)> {
+        let (name, kind) = match self.transaction_status_snapshot() {
+            super::SessionTransactionStatus::Idle => {
+                ("idle_session_timeout", IdleTimeoutKind::Session)
+            }
+            _ => (
+                "idle_in_transaction_session_timeout",
+                IdleTimeoutKind::InTransaction,
+            ),
+        };
+        let millis = self
+            .settings
+            .lock()
+            .get_ref(name)
+            .ok()
+            .and_then(|value| {
+                crate::app::session_settings::parse_milliseconds_setting(name, value).ok()
+            })
+            .and_then(|millis| u64::try_from(millis).ok())
+            .filter(|millis| *millis > 0)?;
+        Some((std::time::Duration::from_millis(millis), kind))
+    }
+}
+
+/// Which idle limit applies to a waiting session.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdleTimeoutKind {
+    /// `idle_session_timeout`: idle outside a transaction.
+    Session,
+    /// `idle_in_transaction_session_timeout`: idle inside a transaction.
+    InTransaction,
 }

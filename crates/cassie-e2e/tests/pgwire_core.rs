@@ -62,6 +62,10 @@ mod pgwire_startup;
 #[path = "pgwire_core/tls/semantics.rs"]
 mod pgwire_tls;
 
+// Server-enforced idle session and idle-in-transaction timeouts.
+#[path = "pgwire_core/transactions/idle_timeouts.rs"]
+mod pgwire_idle_timeouts;
+
 // Formerly tests/pgwire_transaction_semantics.rs.
 #[path = "pgwire_core/transactions/transaction_semantics.rs"]
 mod pgwire_transaction_semantics;

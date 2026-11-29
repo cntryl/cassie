@@ -111,12 +111,22 @@ names belong in `CASSIE_STORAGE_PROVIDER`, never in `CASSIE_STORAGE_MODE`.
 | `CASSIE_STORAGE_CLOUD_DURABILITY` | `background` or `strict` | `background` | Cloud commit durability. `background` acknowledges after the local barrier and uploads asynchronously; `strict` waits for cloud-provider acknowledgement. Used only when `CASSIE_STORAGE_MODE=cloud`. |
 | `CASSIE_STORAGE_PREFIX` | Object-key prefix | Empty | Optional namespace prefix for cloud objects. |
 | `CASSIE_STORAGE_CACHE_PATH` | Directory path | `./.cassie-cloud-cache` | Local cache for cloud-backed storage. |
+| `CASSIE_STORAGE_WRITER_GENERATION` | Positive unsigned integer | Unset | Enables Midge's generation-ordered writer handoff for shared local or cloud storage. Supply a strictly higher generation for every replacement, including rollback to an older Cassie image; Cassie never generates a process-local value. |
+| `CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS` | Unsigned integer milliseconds | 250 ms (Midge default) | Optional Midge transaction-drain grace. Valid only when `CASSIE_STORAGE_WRITER_GENERATION` is set. Unset preserves Midge's default. |
 | `CASSIE_STORAGE_BUCKET` | Bucket name | Unset | Required by bucket-shaped providers unless an emulator default applies. |
 | `CASSIE_STORAGE_CONTAINER` | Container name | Unset | Required by Azure Blob unless an emulator default applies. |
 | `CASSIE_STORAGE_ENDPOINT` | URL | Unset | Custom or emulator provider endpoint. |
 | `CASSIE_STORAGE_REGION` | Region name | Unset | Provider region. AWS also accepts `AWS_REGION` or `AWS_DEFAULT_REGION`. |
 | `CASSIE_STORAGE_NAMESPACE` | Namespace name | Unset | Required by `oci-s3`. |
 | `CASSIE_STORAGE_FORCE_PATH_STYLE` | Boolean | Provider-specific | Controls path-style addressing for S3-compatible providers. Defaults to `true` for `s3-compatible` and `false` for `oci-s3`. |
+
+Writer handoff is disabled unless `CASSIE_STORAGE_WRITER_GENERATION` is set.
+Empty, malformed, zero, overflowed, or partial settings fail startup. Handoff
+is not supported for memory storage, including explicit in-memory constructors.
+For the first migration from a legacy Midge writer, stop the old writer cleanly
+before starting Cassie with a generation. Later replacements use Midge's
+prepare/promote flow against the same shared local or cloud storage. Always
+increase the generation for a rollback as well as a forward deployment.
 
 These two native-memory options apply at the Cassie constructor boundary to
 both explicit in-memory construction

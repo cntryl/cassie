@@ -257,6 +257,7 @@ fn should_reopen_an_upgraded_store_after_no_feature_was_published() {
                 .expect("local options"),
             "postgres",
             crate::adapter::storage_config::WritePolicy::Local,
+            false,
         )
         .expect("local store")
     };

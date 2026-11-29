@@ -49,6 +49,16 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        crate:
+          - cassie
+          - cassie-bench-support
+          - cassie-core
+          - cassie-embeddings
+          - cassie-engine
+          - cassie-search
+          - cassie-sql
+          - cassie-storage
+          - cassie-vector
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -60,18 +70,24 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.crate }}
 
       - name: Build Cassie binaries
+        if: matrix.crate == 'cassie'
         run: cargo build --locked -p cassie --bins
 
-      - name: Test workspace crates and doctests
-        run: cargo test --locked --workspace --exclude cassie-e2e --all-features
+      - name: Test crate and doctests
+        env:
+          CRATE: ${{ matrix.crate }}
+        run: cargo test --locked -p "$CRATE" --all-features
 
   backend-e2e:
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        suite: [pgwire, remaining]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -83,6 +99,8 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.suite }}
 
       - name: Install PostgreSQL 18 client tools
         run: |
@@ -91,8 +109,64 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-18
 
-      - name: Test end-to-end package
-        run: cargo test --locked --all-features -p cassie-e2e
+      # Add each new cassie-e2e integration target to one suite.
+      - name: Test pgwire integration targets
+        if: matrix.suite == 'pgwire'
+        run: >-
+          cargo test --locked --all-features -p cassie-e2e
+          --test pgwire_catalogs
+          --test pgwire_core
+          --test pgwire_extended
+          --test pgwire_grammar
+          --test pgwire_types
+
+      - name: Test remaining integration targets and library
+        if: matrix.suite == 'remaining'
+        run: >-
+          cargo test --locked --all-features -p cassie-e2e --lib
+          --test analytics
+          --test bench_diagnostics
+          --test bench_operations
+          --test catalog_security
+          --test columnar_surface
+          --test compatibility
+          --test composite_types
+          --test configuration_isolated
+          --test constraint_ingress
+          --test domain_models
+          --test domain_types
+          --test enum_types
+          --test executor
+          --test expression_index_upsert
+          --test graph_guide
+          --test graph_table
+          --test graph_types
+          --test graph_weighted
+          --test json_writes
+          --test metrics
+          --test native_wal_background
+          --test null_safe_predicates
+          --test parser_types
+          --test planner_controls
+          --test query_scan_controls
+          --test relational_qualification
+          --test rest
+          --test search
+          --test sql_contextual_literals
+          --test sql_derived_sources
+          --test sql_exists_subqueries
+          --test sql_mutations
+          --test sql_queries
+          --test sql_relation_identifiers
+          --test sql_set_operations
+          --test storage_indexes
+          --test temporal_predicate_literals
+          --test time_series_float_partitions
+          --test vector_embeddings
+
+      - name: Test end-to-end doctests
+        if: matrix.suite == 'remaining'
+        run: cargo test --locked --all-features -p cassie-e2e --doc
 
   backend:
     if: always()

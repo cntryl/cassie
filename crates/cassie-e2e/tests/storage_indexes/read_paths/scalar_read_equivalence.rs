@@ -250,6 +250,7 @@ fn should_preserve_timestamp_text_expression_index_ordering() {
 fn should_use_ordered_scalar_index_for_wildcard_pages_in_both_storage_modes() {
     // Arrange
     with_fixture("wildcard_index_pages", |cassie, session| {
+        let owner = "00112233-4455-6677-8899-aabbccddeeff";
         for (table, storage) in [
             ("wildcard_row", "row_store"),
             ("wildcard_column", "column_store"),
@@ -258,72 +259,80 @@ fn should_use_ordered_scalar_index_for_wildcard_pages_in_both_storage_modes() {
                 cassie,
                 session,
                 &format!(
-                    "CREATE TABLE {table} (id TEXT PRIMARY KEY, partition_key TEXT, owner_id TEXT, seq INT, payload TEXT) WITH (storage = {storage})"
+                    "CREATE TABLE {table} (partition_key TEXT NOT NULL, owner_id UUID NOT NULL, record_id TEXT NOT NULL, seq INT NOT NULL, payload TEXT) WITH (storage = {storage})"
                 ),
             );
             sql(
                 cassie,
                 session,
                 &format!(
-                    "INSERT INTO {table} VALUES ('a','p1','owner-a',1,'first'),('b','p1','owner-a',2,'second'),('c','p1','owner-b',3,'other owner'),('d','p2','owner-a',4,'other partition')"
+                    "INSERT INTO {table} VALUES ('p1','{owner}','record-001',1,'first'),('p1','{owner}','record-002',2,'second'),('p1','{owner}','record-003',3,'third'),('p1','{owner}','record-004',4,'fourth'),('p1','ffeeddcc-bbaa-9988-7766-554433221100','other-owner',5,'other owner'),('p2','{owner}','other-partition',6,'other partition')"
                 ),
             );
-            sql(
-                cassie,
-                session,
-                &format!(
-                    "CREATE INDEX {table}_page_idx ON {table} (partition_key, owner_id, seq DESC)"
-                ),
-            );
-        }
 
-        // Act
-        for table in ["wildcard_row", "wildcard_column"] {
-            let before = cassie.metrics();
             let statement = format!(
-                "SELECT * FROM {table} WHERE partition_key = 'p1' AND owner_id = $1::TEXT ORDER BY seq DESC LIMIT 2"
+                "SELECT * FROM {table} WHERE partition_key = 'p1' AND owner_id = $1 ORDER BY seq DESC LIMIT 2"
             );
+            let baseline = cassie
+                .execute_sql(session, &statement, vec![Value::String(owner.into())])
+                .expect(&statement);
+
+            // Act
+            sql(
+                cassie,
+                session,
+                &format!("CREATE INDEX {table}_page_idx ON {table} (partition_key, owner_id, seq)"),
+            );
+            let before = cassie.metrics();
             let result = cassie
-                .execute_sql(session, &statement, vec![Value::String("owner-a".into())])
+                .execute_sql(session, &statement, vec![Value::String(owner.into())])
                 .expect(&statement);
             let after = cassie.metrics();
 
             // Assert
             assert_eq!(
-                result
+                baseline
                     .columns()
                     .iter()
                     .map(|column| column.name.as_str())
                     .collect::<Vec<_>>(),
-                vec!["id", "partition_key", "owner_id", "seq", "payload"]
-            );
-            assert_eq!(
-                result.rows(),
                 vec![
-                    vec![
-                        Value::String("b".into()),
-                        Value::String("p1".into()),
-                        Value::String("owner-a".into()),
-                        Value::Int64(2),
-                        Value::String("second".into()),
-                    ],
-                    vec![
-                        Value::String("a".into()),
-                        Value::String("p1".into()),
-                        Value::String("owner-a".into()),
-                        Value::Int64(1),
-                        Value::String("first".into()),
-                    ],
+                    "_id",
+                    "partition_key",
+                    "owner_id",
+                    "record_id",
+                    "seq",
+                    "payload"
                 ]
             );
-            assert!(
+            assert_eq!(result.columns(), baseline.columns(), "{table}");
+            assert_eq!(result.rows(), baseline.rows(), "{table}");
+            assert_eq!(
+                baseline
+                    .rows()
+                    .iter()
+                    .map(|row| row[3].clone())
+                    .collect::<Vec<_>>(),
+                vec![
+                    Value::String("record-004".into()),
+                    Value::String("record-003".into())
+                ]
+            );
+            assert_eq!(
                 after["read_paths"]["ordered_bounded_scans"]
                     .as_u64()
                     .unwrap()
-                    > before["read_paths"]["ordered_bounded_scans"]
+                    - before["read_paths"]["ordered_bounded_scans"]
                         .as_u64()
                         .unwrap(),
-                "{table} should use its ordered scalar index"
+                1,
+                "{table} should execute one ordered index scan"
+            );
+            assert_eq!(
+                after["read_paths"]["ordered_rows"].as_u64().unwrap()
+                    - before["read_paths"]["ordered_rows"].as_u64().unwrap(),
+                2,
+                "{table} should visit only the requested page"
             );
             let expected_index = format!("postgres.public.{table}_page_idx");
             assert_eq!(

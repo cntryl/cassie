@@ -11,7 +11,7 @@ fn fixture() -> (Cassie, crate::app::CassieSession) {
     (cassie, session)
 }
 
-fn targetless_arbiter(cassie: &Cassie, table: &str) -> Option<String> {
+fn targetless_arbiter(cassie: &Cassie, table: &str) -> Option<Vec<String>> {
     let parsed = crate::sql::parse_statement(&format!(
         "INSERT INTO {table} VALUES (1) ON CONFLICT DO NOTHING"
     ))

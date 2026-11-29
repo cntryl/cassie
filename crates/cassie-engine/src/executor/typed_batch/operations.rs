@@ -285,14 +285,14 @@ fn native_value_with_date_literals<'a>(
         Expr::Binary { left, op, right } => {
             let left = native_value_with_date_literals(batch, lane, left, params, date_literals)?;
             let right = native_value_with_date_literals(batch, lane, right, params, date_literals)?;
-            native_binary(*op, left, right)
+            native_binary(op, left, right)
         }
         _ => Err(invalid("unqualified native expression kernel")),
     }
 }
 
 fn native_binary<'a>(
-    op: BinaryOp,
+    op: &BinaryOp,
     left: Cell<'a>,
     right: Cell<'a>,
 ) -> Result<Cell<'a>, QueryError> {

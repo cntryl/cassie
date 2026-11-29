@@ -674,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn should_ignore_stale_registration_and_guard_cleanup_for_a_replacement_entry() {
+    fn should_ignore_stale_registration_cleanup_for_a_replacement_entry() {
         // Arrange
         let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
         let stale = runtime.register_pgwire_backend();
@@ -703,8 +703,46 @@ mod tests {
 
         // Act
         stale.clear_query(&replacement_handle);
-        drop(stale_query);
         drop(stale);
+
+        // Assert
+        assert!(!stale_handle.is_canceled());
+        assert!(!runtime.cancel_pgwire_backend(process_id, stale_secret));
+        assert!(!replacement_handle.is_canceled());
+        assert!(runtime.cancel_pgwire_backend(process_id, replacement_secret));
+        assert!(replacement_handle.is_canceled());
+    }
+
+    #[test]
+    fn should_ignore_stale_query_guard_cleanup_for_a_replacement_entry() {
+        // Arrange
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let stale = runtime.register_pgwire_backend();
+        let stale_query = stale.begin_query();
+        let stale_handle = stale_query.handle();
+        let process_id = stale.process_id();
+        let stale_secret = stale.secret_key();
+        // Simulate a registry that handed out the same ID to a replacement.
+        let replacement_generation = stale.generation + 1;
+        let replacement_secret = stale.secret_key().wrapping_add(1);
+        let replacement_handle = QueryCancellationHandle::new();
+        runtime
+            .pgwire_backends
+            .entries
+            .lock()
+            .expect("pgwire backend registry")
+            .insert(
+                process_id,
+                RegisteredBackend {
+                    generation: replacement_generation,
+                    secret_key: replacement_secret,
+                    cancellation: Some(replacement_handle.clone()),
+                    aggregate_pause: None,
+                },
+            );
+
+        // Act
+        drop(stale_query);
 
         // Assert
         assert!(!stale_handle.is_canceled());

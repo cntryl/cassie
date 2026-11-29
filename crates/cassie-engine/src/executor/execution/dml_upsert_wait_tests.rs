@@ -77,7 +77,7 @@ fn should_reject_targetless_do_nothing_with_multiple_or_unsupported_unique_arbit
 }
 
 #[test]
-fn should_select_composite_primary_key_for_targeted_and_targetless_arbiters() {
+fn should_select_composite_primary_key_for_targeted_arbiter() {
     // Arrange
     let (cassie, session) = fixture();
     cassie
@@ -95,7 +95,6 @@ fn should_select_composite_primary_key_for_targeted_and_targetless_arbiters() {
         &cassie,
         &format!("{insert} ON CONFLICT (claim_key, owner_id) DO NOTHING"),
     );
-    let targetless = sql_arbiter(&cassie, &format!("{insert} ON CONFLICT DO NOTHING"));
     let update = sql_arbiter(
         &cassie,
         &format!("{insert} ON CONFLICT (owner_id, claim_key) DO UPDATE SET value = excluded.value"),
@@ -104,8 +103,28 @@ fn should_select_composite_primary_key_for_targeted_and_targetless_arbiters() {
     // Assert
     let expected = Some(vec!["claim_key".to_owned(), "owner_id".to_owned()]);
     assert_eq!(targeted, expected);
-    assert_eq!(targetless.map(|fields| Vec::len(&fields)), Some(2));
     assert_eq!(update.map(|fields| Vec::len(&fields)), Some(2));
+}
+
+#[test]
+fn should_select_composite_primary_key_for_targetless_arbiter() {
+    // Arrange
+    let (cassie, session) = fixture();
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE composite_claims (owner_id UUID, claim_key TEXT, value INT, PRIMARY KEY (owner_id, claim_key))",
+            Vec::new(),
+        )
+        .expect("create composite-key table");
+    let insert =
+        "INSERT INTO composite_claims VALUES ('00000000-0000-0000-0000-000000000001', 'job', 1)";
+
+    // Act
+    let targetless = sql_arbiter(&cassie, &format!("{insert} ON CONFLICT DO NOTHING"));
+
+    // Assert
+    assert_eq!(targetless.map(|fields| Vec::len(&fields)), Some(2));
 }
 
 #[test]

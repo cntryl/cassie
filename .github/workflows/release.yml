@@ -1,4 +1,4 @@
-name: Publish
+name: Publish Cassie release
 
 on:
   workflow_dispatch:

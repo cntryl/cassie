@@ -1,7 +1,6 @@
-name: Version
+name: Resolve Cassie version
 
 on:
-  workflow_dispatch:
   workflow_call:
     outputs:
       semver:
@@ -20,9 +19,10 @@ jobs:
       semver: ${{ steps.version.outputs.semver }}
 
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout repository
+        uses: actions/checkout@v7
 
-      - name: Determine version
+      - name: Read package version and resolve SemVer
         id: version
         env:
           REF: ${{ github.ref }}

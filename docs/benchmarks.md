@@ -59,7 +59,8 @@ job and upload an owner-named artifact retained for 90 days. At most two owner
 jobs run concurrently, and a failure does not cancel the others.
 
 Benchmark target names are unchanged. Timed artifacts retain their owner
-identities; product artifacts include the owner in the artifact name. The
+identities; the five non-vector product artifacts include their owner in the
+artifact name. The
 internal registry tiers 4, 5, and 6 map to Integration, Endurance, and Soak,
 respectively.
 

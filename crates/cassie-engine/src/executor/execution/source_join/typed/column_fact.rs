@@ -44,6 +44,9 @@ pub(super) fn try_execute_authoritative_fact_join(
     else {
         return Ok(None);
     };
+    if !fact_stream.is_authoritative() {
+        return Ok(None);
+    }
 
     let (dimension_batches, _) = super::super::super::execute_query_source_with_traversal(
         env,

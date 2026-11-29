@@ -1,13 +1,17 @@
 use super::{Arc, AtomicI32, HashMap, Mutex, Ordering, QueryCancellationHandle, RuntimeState};
 
+const FIRST_PROCESS_ID: i32 = 1_000;
+
 #[derive(Debug)]
 pub(super) struct PgwireBackendRegistry {
     next_process_id: AtomicI32,
+    next_generation: std::sync::atomic::AtomicU64,
     entries: Mutex<HashMap<i32, RegisteredBackend>>,
 }
 
 #[derive(Debug, Clone)]
 struct RegisteredBackend {
+    generation: u64,
     secret_key: i32,
     cancellation: Option<QueryCancellationHandle>,
     aggregate_pause: Option<Arc<super::aggregate_test_pause::QueryAggregateTestPause>>,
@@ -16,7 +20,8 @@ struct RegisteredBackend {
 impl Default for PgwireBackendRegistry {
     fn default() -> Self {
         Self {
-            next_process_id: AtomicI32::new(1_000),
+            next_process_id: AtomicI32::new(FIRST_PROCESS_ID),
+            next_generation: std::sync::atomic::AtomicU64::new(1),
             entries: Mutex::new(HashMap::new()),
         }
     }
@@ -28,6 +33,7 @@ pub struct PgwireBackendRegistration {
     runtime: Arc<RuntimeState>,
     process_id: i32,
     secret_key: i32,
+    generation: u64,
 }
 
 impl PgwireBackendRegistration {
@@ -73,6 +79,7 @@ impl PgwireBackendRegistration {
             .lock()
             .expect("pgwire backend registry")
             .get_mut(&self.process_id)
+            .filter(|backend| backend.generation == self.generation)
         {
             if backend
                 .cancellation
@@ -96,6 +103,7 @@ impl PgwireBackendRegistration {
             .lock()
             .expect("pgwire backend registry")
             .get_mut(&self.process_id)
+            .filter(|backend| backend.generation == self.generation)
         {
             if claim_pause
                 && backend.aggregate_pause.as_ref().is_some_and(|pause| {
@@ -109,6 +117,7 @@ impl PgwireBackendRegistration {
         PgwireQueryCancellationGuard {
             runtime: Arc::clone(&self.runtime),
             process_id: self.process_id,
+            generation: self.generation,
             cancellation,
         }
     }
@@ -118,6 +127,7 @@ impl PgwireBackendRegistration {
 pub struct PgwireQueryCancellationGuard {
     runtime: Arc<RuntimeState>,
     process_id: i32,
+    generation: u64,
     cancellation: QueryCancellationHandle,
 }
 
@@ -145,6 +155,7 @@ impl Drop for PgwireQueryCancellationGuard {
             .lock()
             .expect("pgwire backend registry")
             .get_mut(&self.process_id)
+            .filter(|backend| backend.generation == self.generation)
         {
             backend.cancellation = None;
         }
@@ -153,7 +164,8 @@ impl Drop for PgwireQueryCancellationGuard {
 
 impl Drop for PgwireBackendRegistration {
     fn drop(&mut self) {
-        self.runtime.unregister_pgwire_backend(self.process_id);
+        self.runtime
+            .unregister_pgwire_backend(self.process_id, self.generation);
     }
 }
 
@@ -173,27 +185,38 @@ impl RuntimeState {
     /// Panics if the pgwire backend registry is poisoned.
     #[doc(hidden)]
     pub fn register_pgwire_backend(self: &Arc<Self>) -> PgwireBackendRegistration {
-        let process_id = self
-            .pgwire_backends
-            .next_process_id
-            .fetch_add(1, Ordering::Relaxed);
         let secret_key = pgwire_secret_key();
-        self.pgwire_backends
-            .entries
-            .lock()
-            .expect("pgwire backend registry")
-            .insert(
-                process_id,
-                RegisteredBackend {
-                    secret_key,
-                    cancellation: None,
-                    aggregate_pause: None,
-                },
-            );
+        let registry = &self.pgwire_backends;
+        let mut entries = registry.entries.lock().expect("pgwire backend registry");
+        // Allocation holds the registry lock, so skipping live IDs and inserting is atomic.
+        let process_id = loop {
+            let candidate = registry.next_process_id.fetch_add(1, Ordering::Relaxed);
+            if candidate < FIRST_PROCESS_ID {
+                registry
+                    .next_process_id
+                    .store(FIRST_PROCESS_ID, Ordering::Relaxed);
+                continue;
+            }
+            if !entries.contains_key(&candidate) {
+                break candidate;
+            }
+        };
+        let generation = registry.next_generation.fetch_add(1, Ordering::Relaxed);
+        entries.insert(
+            process_id,
+            RegisteredBackend {
+                generation,
+                secret_key,
+                cancellation: None,
+                aggregate_pause: None,
+            },
+        );
+        drop(entries);
         PgwireBackendRegistration {
             runtime: Arc::clone(self),
             process_id,
             secret_key,
+            generation,
         }
     }
 
@@ -282,12 +305,18 @@ impl RuntimeState {
         true
     }
 
-    fn unregister_pgwire_backend(&self, process_id: i32) {
-        self.pgwire_backends
+    fn unregister_pgwire_backend(&self, process_id: i32, generation: u64) {
+        let mut entries = self
+            .pgwire_backends
             .entries
             .lock()
-            .expect("pgwire backend registry")
-            .remove(&process_id);
+            .expect("pgwire backend registry");
+        if entries
+            .get(&process_id)
+            .is_some_and(|backend| backend.generation == generation)
+        {
+            entries.remove(&process_id);
+        }
     }
 
     /// # Panics
@@ -601,5 +630,114 @@ mod tests {
         // Assert
         assert!(!canceled);
         assert!(!cancellation.is_canceled());
+    }
+
+    #[test]
+    fn should_not_overwrite_live_backend_when_process_id_counter_reuses_it() {
+        // Arrange
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let first = runtime.register_pgwire_backend();
+        let live_id = first.process_id();
+        runtime
+            .pgwire_backends
+            .next_process_id
+            .store(live_id, Ordering::Relaxed);
+
+        // Act
+        let second = runtime.register_pgwire_backend();
+
+        // Assert
+        assert_ne!(second.process_id(), live_id);
+        let first_query = first.begin_query();
+        let second_query = second.begin_query();
+        assert!(runtime.cancel_pgwire_backend(live_id, first.secret_key()));
+        assert!(first_query.handle().is_canceled());
+        assert!(!second_query.handle().is_canceled());
+    }
+
+    #[test]
+    fn should_skip_non_positive_process_ids_after_counter_wrap() {
+        // Arrange
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        runtime
+            .pgwire_backends
+            .next_process_id
+            .store(i32::MAX, Ordering::Relaxed);
+
+        // Act
+        let last = runtime.register_pgwire_backend();
+        let wrapped = runtime.register_pgwire_backend();
+
+        // Assert
+        assert_eq!(last.process_id(), i32::MAX);
+        assert_eq!(wrapped.process_id(), FIRST_PROCESS_ID);
+    }
+
+    #[test]
+    fn should_ignore_stale_registration_and_guard_cleanup_for_a_replacement_entry() {
+        // Arrange
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let stale = runtime.register_pgwire_backend();
+        let stale_query = stale.begin_query();
+        let stale_handle = stale_query.handle();
+        let process_id = stale.process_id();
+        let stale_secret = stale.secret_key();
+        // Simulate a registry that handed out the same ID to a replacement.
+        let replacement_generation = stale.generation + 1;
+        let replacement_secret = stale.secret_key().wrapping_add(1);
+        let replacement_handle = QueryCancellationHandle::new();
+        runtime
+            .pgwire_backends
+            .entries
+            .lock()
+            .expect("pgwire backend registry")
+            .insert(
+                process_id,
+                RegisteredBackend {
+                    generation: replacement_generation,
+                    secret_key: replacement_secret,
+                    cancellation: Some(replacement_handle.clone()),
+                    aggregate_pause: None,
+                },
+            );
+
+        // Act
+        stale.clear_query(&replacement_handle);
+        drop(stale_query);
+        drop(stale);
+
+        // Assert
+        assert!(!stale_handle.is_canceled());
+        assert!(!runtime.cancel_pgwire_backend(process_id, stale_secret));
+        assert!(!replacement_handle.is_canceled());
+        assert!(runtime.cancel_pgwire_backend(process_id, replacement_secret));
+        assert!(replacement_handle.is_canceled());
+    }
+
+    #[test]
+    fn should_not_cancel_replacement_with_stale_secret_key() {
+        // Arrange
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let stale = runtime.register_pgwire_backend();
+        let stale_secret = stale.secret_key();
+        let process_id = stale.process_id();
+        drop(stale);
+        runtime
+            .pgwire_backends
+            .next_process_id
+            .store(process_id, Ordering::Relaxed);
+        let replacement = runtime.register_pgwire_backend();
+        let replacement_query = replacement.begin_query();
+
+        // Act
+        let stale_result = runtime.cancel_pgwire_backend(process_id, stale_secret);
+        let matching_result =
+            runtime.cancel_pgwire_backend(replacement.process_id(), replacement.secret_key());
+
+        // Assert
+        assert_eq!(replacement.process_id(), process_id);
+        assert!(!stale_result || stale_secret == replacement.secret_key());
+        assert!(matching_result);
+        assert!(replacement_query.handle().is_canceled());
     }
 }

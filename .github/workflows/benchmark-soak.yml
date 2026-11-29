@@ -1,10 +1,10 @@
-name: Benchmark Soak
+name: "Benchmark: Soak"
 
 on:
   workflow_dispatch:
     inputs:
       profile:
-        description: Measurement profile
+        description: Diagnostic smoke or one-hour full measurement
         type: choice
         options: [smoke, full]
         default: full
@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   bench:
+    name: Run soak owners
     uses: ./.github/workflows/benchmark-owner-runner.yml
     with:
       tiers: '6'

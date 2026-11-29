@@ -34,15 +34,19 @@ measured wire value decoding, now covered by `bind_parameter_decode` in the
 server's `tier2_subsystem_protocol_handlers` benchmark.
 
 GitHub Actions uses `ubuntu-24.04-arm` and the repository-pinned Rust 1.100.0.
-Benchmark smoke compiles workspace bench targets on relevant pull requests;
-manual dispatch also runs registered timed and product smoke owners.
+The pull-request build workflow checks the shared benchmark registry and
+compiles every workspace benchmark target in the optimized profile. It does
+not run measurements. Smoke profiles are available from measurement workflows
+for diagnostic runs.
 
 | Workflow | Profiles | Trigger |
 | --- | --- | --- |
-| **Benchmark Tiers 1–3** (`benchmark-tiers-1-3.yml`) | `smoke`, `standard`, `full` | Manual or daily |
-| **Benchmark Integration** (`benchmark-integration.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
-| **Benchmark Endurance** (`benchmark-endurance.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
-| **Benchmark Soak** (`benchmark-soak.yml`) | `smoke`, `full` | Manual or monthly |
+| **Benchmark: Build targets** (`benchmark-build.yml`) | — | Pull request |
+| **Benchmark: Tiers 1–3** (`benchmark-tiers-1-3.yml`) | `smoke`, `standard`, `full` | Manual or daily |
+| **Benchmark: Integration** (`benchmark-integration.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
+| **Benchmark: Endurance** (`benchmark-endurance.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
+| **Benchmark: Soak** (`benchmark-soak.yml`) | `smoke`, `full` | Manual or monthly |
+| **Benchmark: Product** (`benchmark-product.yml`) | `smoke`, `full` | Manual |
 
 Scheduled Tiers 1–3, Integration, and Endurance runs use `standard`. Scheduled Soak uses
 `full`. Manual Tier dispatches can select one
@@ -50,24 +54,26 @@ tier or all three. Integration runs end-to-end transport and system scenarios.
 Endurance runs larger sustained-pressure workloads. Soak runs mixed, transport,
 and indexed-recovery workloads for one hour of measurement in `full`, within
 a six-hour job limit. Smoke results are diagnostic. Each timed owner gets its
-own job and report. Manual benchmark smoke runs each timed and product owner
-once at the smoke profile.
+own job and report. The five non-vector product owners each run in a separate
+job and upload an owner-named artifact retained for 90 days. At most two owner
+jobs run concurrently, and a failure does not cancel the others.
 
-Existing benchmark target names and artifact identities are preserved. The
+Benchmark target names are unchanged. Timed artifacts retain their owner
+identities; product artifacts include the owner in the artifact name. The
 internal registry tiers 4, 5, and 6 map to Integration, Endurance, and Soak,
 respectively.
 
 The registry classifies `relevance_cranfield`, `tier3_replay_durability`, and
-`tier4_pgwire_fixture_profile` as diagnostics. The smoke workflow compiles
+`tier4_pgwire_fixture_profile` as diagnostics. The build workflow compiles
 those targets and the measurement workflows leave them for direct Cargo runs.
 
 The product workflow is manually dispatched from `main` on the same Linux
-arm64 runner. It runs non-vector owners serially. A vector run selects one of
+arm64 runner. A vector run selects one of
 `exact`, `hnsw-1`, `hnsw-2`, `ivfflat-1`, or `ivfflat-2` and one half-open
 query-ID range such as `0..250`; repeat the dispatch for other ranges and
 configurations. Full vector runs require the private
 `CASSIE_BENCH_VECTOR_INPUT_URL` HTTPS archive and verify pinned input hashes in
 the benchmark owner. Corpus inputs and the downloaded archive are never
-uploaded as workflow artifacts; only product results are retained. Missing
+uploaded as workflow artifacts. Missing
 private input blocks hosted full vector measurement without affecting other
 product or timed runs.

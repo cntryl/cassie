@@ -1,4 +1,4 @@
-name: Benchmark Tiers 1–3
+name: "Benchmark: Tiers 1–3"
 
 on:
   schedule:
@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       tier:
-        description: Benchmark tier to run
+        description: Run one tier or all of tiers 1–3
         type: choice
         options: [all, tier1, tier2, tier3]
         default: all
       profile:
-        description: Measurement profile
+        description: Diagnostic smoke, standard run, or full run
         type: choice
         options: [smoke, standard, full]
         default: standard
@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   bench:
+    name: Run selected tier owners
     uses: ./.github/workflows/benchmark-owner-runner.yml
     with:
       tiers: ${{ inputs.tier == 'tier1' && '1' || inputs.tier == 'tier2' && '2' || inputs.tier == 'tier3' && '3' || '1,2,3' }}

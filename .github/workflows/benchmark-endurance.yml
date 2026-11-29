@@ -1,10 +1,10 @@
-name: Benchmark Endurance
+name: "Benchmark: Endurance"
 
 on:
   workflow_dispatch:
     inputs:
       profile:
-        description: Measurement profile
+        description: Diagnostic smoke, standard run, or full run
         type: choice
         options: [smoke, standard, full]
         default: standard
@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   bench:
+    name: Run endurance owners
     uses: ./.github/workflows/benchmark-owner-runner.yml
     with:
       tiers: '5'

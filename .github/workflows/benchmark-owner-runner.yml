@@ -1,4 +1,4 @@
-name: Run registered benchmarks
+name: "Benchmark: Run registered owners"
 
 on:
   workflow_call:
@@ -22,22 +22,21 @@ env:
 
 jobs:
   registry:
+    name: Check registry and select owners
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     outputs:
       owners: ${{ steps.owners.outputs.matrix }}
     steps:
-      - &checkout
-        name: Checkout repository
+      - name: Check out repository
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - &install_rust
-        name: Install Rust
+      - name: Install Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
-      - name: Select benchmark owners
+      - name: Validate registry and select owners
         id: owners
         env:
           BENCH_TIERS: ${{ inputs.tiers }}
@@ -50,6 +49,7 @@ jobs:
 
   bench:
     needs: registry
+    name: "Run ${{ matrix.owner }}"
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ inputs.tiers == '5' && 360 || inputs.tiers == '6' && 360 || 120 }}
     strategy:
@@ -63,19 +63,23 @@ jobs:
       CASSIE_BENCH_SOURCE_COMMIT: ${{ github.sha }}
       CASSIE_BENCH_JOB_ID: ${{ matrix.owner }}
     steps:
-      - *checkout
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - *install_rust
+      - name: Install Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: bench-release-workspace
 
-      - name: Run benchmark
+      - name: Run registered owner
         run: python3 tools/benchmark_workflows.py run "$BENCH_OWNER" --profile "$BENCH_PROFILE" --output-dir target/stress
 
-      - name: Upload benchmark reports
+      - name: Upload benchmark owner report
         if: always()
         uses: actions/upload-artifact@v7
         with:

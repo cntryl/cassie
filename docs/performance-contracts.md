@@ -1001,17 +1001,19 @@ names from the shared registry and retains raw `cntryl-stress` artifacts below
 `target/stress`. See [Benchmark navigation](benchmarks.md) for local and hosted
 run instructions.
 
-GitHub Actions runs the suite on native Linux arm64. Benchmark smoke compiles
-all workspace bench targets and runs registered timed and product smoke owners.
-The nightly lane runs Tier 1–4 owners serially. Manual dispatch supports one
-tier or all six; Tier 5 is split by owner and each Tier 6 soak runs in its own
-job with a six-hour limit and at least 3,600 measured seconds in full mode.
-The separate product workflow runs non-vector metrics serially and permits one
-selected vector configuration and query range per dispatch. Full hosted vector
-runs need the configured private HTTPS corpus input; verify the recorded input
-hashes before treating a run as product evidence. Smoke runs and incomplete
-vector shards remain diagnostic. Uploads contain raw benchmark results, never
-the private corpus.
+GitHub Actions runs benchmark workflows on native Linux arm64. The
+pull-request build workflow checks the registry and compiles all workspace
+benchmark targets; it does not run measurements. Timed benchmark workflows
+remain separate and have their own schedules. The Tier 1–3 workflow can select
+one tier or all three. Tier 5 is split by owner and each Tier 6 soak runs in its
+own job with a six-hour limit and at least 3,600 measured seconds in full mode.
+The Product workflow runs five non-vector owners as separate jobs with
+`fail-fast: false` and `max-parallel: 2`, so one failure does not cancel other
+owners. It permits one selected vector configuration and query range per
+dispatch. Full hosted vector runs need the configured private HTTPS corpus
+input; verify the recorded input hashes before treating a run as product
+evidence. Smoke runs and incomplete vector shards remain diagnostic. Uploads
+contain raw benchmark results, never the private corpus.
 
 ## Benchmark Scope Boundary
 

@@ -37,8 +37,16 @@ fn fixture() -> (Cassie, cassie::app::CassieSession) {
     (cassie, session)
 }
 
-fn ids(rows: &[Vec<Value>]) -> Vec<Value> {
-    rows.iter().map(|row| row[0].clone()).collect()
+fn ids(rows: &[Vec<Value>]) -> Vec<i64> {
+    let mut ids = rows
+        .iter()
+        .map(|row| match &row[0] {
+            Value::Int64(id) => *id,
+            _ => panic!("expected integer id"),
+        })
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids
 }
 
 #[test]
@@ -51,14 +59,14 @@ fn should_execute_date_equality_on_column_batches() {
     let column = cassie
         .execute_sql(
             &session,
-            "SELECT id FROM date_column WHERE '2000-01-02' = d ORDER BY id",
+            "SELECT id FROM date_column WHERE '2000-01-02' = d",
             vec![],
         )
         .expect("column DATE equality");
     let row = cassie
         .execute_sql(
             &session,
-            "SELECT id FROM date_row WHERE '2000-01-02' = d ORDER BY id",
+            "SELECT id FROM date_row WHERE '2000-01-02' = d",
             vec![],
         )
         .expect("row DATE equality oracle");
@@ -68,7 +76,7 @@ fn should_execute_date_equality_on_column_batches() {
         .since(before);
 
     // Assert
-    assert_eq!(ids(column.rows()), vec![Value::Int64(3)]);
+    assert_eq!(ids(column.rows()), vec![3]);
     assert_eq!(ids(column.rows()), ids(row.rows()));
     assert!(
         vector_delta.batches > 0,
@@ -86,14 +94,14 @@ fn should_preserve_date_range_boundaries_on_column_batches() {
     let column = cassie
         .execute_sql(
             &session,
-            "SELECT id FROM date_column WHERE d >= '2000-01-01' AND d < 'infinity' ORDER BY id",
+            "SELECT id FROM date_column WHERE d >= '2000-01-01' AND d < 'infinity'",
             vec![],
         )
         .expect("column DATE range");
     let row = cassie
         .execute_sql(
             &session,
-            "SELECT id FROM date_row WHERE d >= '2000-01-01' AND d < 'infinity' ORDER BY id",
+            "SELECT id FROM date_row WHERE d >= '2000-01-01' AND d < 'infinity'",
             vec![],
         )
         .expect("row DATE range oracle");
@@ -103,10 +111,7 @@ fn should_preserve_date_range_boundaries_on_column_batches() {
         .since(before);
 
     // Assert
-    assert_eq!(
-        ids(column.rows()),
-        vec![Value::Int64(2), Value::Int64(3), Value::Int64(4)]
-    );
+    assert_eq!(ids(column.rows()), vec![2, 3, 4]);
     assert_eq!(ids(column.rows()), ids(row.rows()));
     assert!(
         vector_delta.batches > 0,
@@ -124,7 +129,7 @@ fn should_execute_bound_date_equality_with_a_date_parameter() {
     let column = cassie
         .execute_sql(
             &session,
-            "SELECT id FROM date_column WHERE d = $1 ORDER BY id",
+            "SELECT id FROM date_column WHERE d = $1",
             vec![Value::Typed(TypedValue::Date(0))],
         )
         .expect("column bound DATE equality");
@@ -134,7 +139,7 @@ fn should_execute_bound_date_equality_with_a_date_parameter() {
         .since(before);
 
     // Assert
-    assert_eq!(ids(column.rows()), vec![Value::Int64(2)]);
+    assert_eq!(ids(column.rows()), vec![2]);
     assert!(
         vector_delta.batches > 0,
         "DATE parameter must use typed batches"

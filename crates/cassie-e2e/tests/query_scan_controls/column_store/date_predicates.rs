@@ -37,8 +37,8 @@ fn fixture() -> (Cassie, cassie::app::CassieSession) {
     (cassie, session)
 }
 
-fn ids(result: &cassie::app::QueryResult) -> Vec<Value> {
-    result.rows().iter().map(|row| row[0].clone()).collect()
+fn ids(rows: &[Vec<Value>]) -> Vec<Value> {
+    rows.iter().map(|row| row[0].clone()).collect()
 }
 
 #[test]
@@ -68,8 +68,8 @@ fn should_execute_date_equality_on_column_batches() {
         .since(before);
 
     // Assert
-    assert_eq!(ids(&column), vec![Value::Int64(3)]);
-    assert_eq!(ids(&column), ids(&row));
+    assert_eq!(ids(column.rows()), vec![Value::Int64(3)]);
+    assert_eq!(ids(column.rows()), ids(row.rows()));
     assert!(
         vector_delta.batches > 0,
         "DATE equality must use typed batches"
@@ -104,10 +104,10 @@ fn should_preserve_date_range_boundaries_on_column_batches() {
 
     // Assert
     assert_eq!(
-        ids(&column),
+        ids(column.rows()),
         vec![Value::Int64(2), Value::Int64(3), Value::Int64(4)]
     );
-    assert_eq!(ids(&column), ids(&row));
+    assert_eq!(ids(column.rows()), ids(row.rows()));
     assert!(
         vector_delta.batches > 0,
         "DATE ranges must use typed batches"
@@ -134,7 +134,7 @@ fn should_execute_bound_date_equality_with_a_date_parameter() {
         .since(before);
 
     // Assert
-    assert_eq!(ids(&column), vec![Value::Int64(2)]);
+    assert_eq!(ids(column.rows()), vec![Value::Int64(2)]);
     assert!(
         vector_delta.batches > 0,
         "DATE parameter must use typed batches"

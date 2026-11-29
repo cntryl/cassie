@@ -234,8 +234,9 @@ fn should_join_authoritative_fact_batches_to_a_filtered_heap_dimension() {
     let column_vector_before = cassie.midge.column_vector_reads_for_diagnostics();
     let query = |fact: &str| {
         format!(
-            "SELECT f.id, d.label FROM {fact} AS f INNER JOIN join_dimension AS d \
-             ON f.join_key = d.join_key WHERE d.active = TRUE"
+            "SELECT f.id, d.label FROM {fact} AS f INNER JOIN \
+             (SELECT join_key, label FROM join_dimension WHERE active = TRUE) AS d \
+             ON f.join_key = d.join_key"
         )
     };
     let joins_before = cassie.runtime.snapshot().joins;

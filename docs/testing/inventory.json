@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1908,
-    "rust_files": 1869,
-    "rust_test_declarations": 11812,
+    "files": 1909,
+    "rust_files": 1870,
+    "rust_test_declarations": 11822,
     "python_test_declarations": 22,
-    "registered_rust_instances": 11839,
+    "registered_rust_instances": 11849,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -108147,6 +108147,192 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_core/transactions/idle_timeouts.rs::should_roll_back_transaction_when_idle_in_transaction_session_terminated",
+      "name": "should_roll_back_transaction_when_idle_in_transaction_session_terminated",
+      "current_file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+      "line": 56,
+      "end_line": 105,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_idle_timeouts::should_roll_back_transaction_when_idle_in_transaction_session_terminated"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "transactions",
+        "directory": "tests/pgwire_core/transactions",
+        "file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_core/transactions/idle_timeouts.rs::should_terminate_idle_aborted_transaction_session",
+      "name": "should_terminate_idle_aborted_transaction_session",
+      "current_file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+      "line": 108,
+      "end_line": 142,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_idle_timeouts::should_terminate_idle_aborted_transaction_session"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "transactions",
+        "directory": "tests/pgwire_core/transactions",
+        "file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_core/transactions/idle_timeouts.rs::should_terminate_idle_session_outside_transaction",
+      "name": "should_terminate_idle_session_outside_transaction",
+      "current_file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+      "line": 145,
+      "end_line": 171,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_idle_timeouts::should_terminate_idle_session_outside_transaction"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "transactions",
+        "directory": "tests/pgwire_core/transactions",
+        "file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_core/transactions/idle_timeouts.rs::should_not_apply_idle_session_timeout_inside_transaction",
+      "name": "should_not_apply_idle_session_timeout_inside_transaction",
+      "current_file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+      "line": 174,
+      "end_line": 207,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_idle_timeouts::should_not_apply_idle_session_timeout_inside_transaction"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "transactions",
+        "directory": "tests/pgwire_core/transactions",
+        "file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_core/transactions/idle_timeouts.rs::should_keep_session_open_when_idle_timeouts_are_zero",
+      "name": "should_keep_session_open_when_idle_timeouts_are_zero",
+      "current_file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+      "line": 210,
+      "end_line": 242,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_idle_timeouts::should_keep_session_open_when_idle_timeouts_are_zero"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "transactions",
+        "directory": "tests/pgwire_core/transactions",
+        "file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_core/transactions/idle_timeouts.rs::should_not_terminate_session_while_query_is_running",
+      "name": "should_not_terminate_session_while_query_is_running",
+      "current_file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+      "line": 245,
+      "end_line": 267,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_idle_timeouts::should_not_terminate_session_while_query_is_running"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "transactions",
+        "directory": "tests/pgwire_core/transactions",
+        "file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -256168,11 +256354,166 @@
       }
     },
     {
+      "id": "tests/sql_mutations/conflicts/upsert_concurrency.rs::should_report_zero_rows_for_transactional_composite_do_nothing_loser",
+      "name": "should_report_zero_rows_for_transactional_composite_do_nothing_loser",
+      "current_file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+      "line": 270,
+      "end_line": 295,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "integration_sql_upsert_concurrency::should_report_zero_rows_for_transactional_composite_do_nothing_loser"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "conflicts",
+        "directory": "tests/sql_mutations/conflicts",
+        "file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/conflicts/upsert_concurrency.rs::should_report_zero_rows_for_autocommit_composite_do_nothing_loser",
+      "name": "should_report_zero_rows_for_autocommit_composite_do_nothing_loser",
+      "current_file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+      "line": 298,
+      "end_line": 317,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "integration_sql_upsert_concurrency::should_report_zero_rows_for_autocommit_composite_do_nothing_loser"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "conflicts",
+        "directory": "tests/sql_mutations/conflicts",
+        "file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/conflicts/upsert_concurrency.rs::should_report_zero_rows_for_targetless_composite_do_nothing_loser",
+      "name": "should_report_zero_rows_for_targetless_composite_do_nothing_loser",
+      "current_file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+      "line": 320,
+      "end_line": 344,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "integration_sql_upsert_concurrency::should_report_zero_rows_for_targetless_composite_do_nothing_loser"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "conflicts",
+        "directory": "tests/sql_mutations/conflicts",
+        "file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/conflicts/upsert_concurrency.rs::should_not_block_composite_do_nothing_on_a_different_key_tuple",
+      "name": "should_not_block_composite_do_nothing_on_a_different_key_tuple",
+      "current_file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+      "line": 347,
+      "end_line": 376,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "integration_sql_upsert_concurrency::should_not_block_composite_do_nothing_on_a_different_key_tuple"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "conflicts",
+        "directory": "tests/sql_mutations/conflicts",
+        "file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/conflicts/upsert_concurrency.rs::should_let_exactly_one_racing_composite_do_nothing_report_a_row",
+      "name": "should_let_exactly_one_racing_composite_do_nothing_report_a_row",
+      "current_file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+      "line": 379,
+      "end_line": 434,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "integration_sql_upsert_concurrency::should_let_exactly_one_racing_composite_do_nothing_report_a_row"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "conflicts",
+        "directory": "tests/sql_mutations/conflicts",
+        "file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/conflicts/upsert_concurrency.rs::should_keep_the_highest_committed_entity_revision_in_both_writer_orders",
       "name": "should_keep_the_highest_committed_entity_revision_in_both_writer_orders",
       "current_file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
-      "line": 278,
-      "end_line": 351,
+      "line": 475,
+      "end_line": 548,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -354035,43 +354376,11 @@
       }
     },
     {
-      "id": "tests/storage_indexes/snapshots/snapshot_restore.rs::should_restore_operational_snapshot_selected_by_environment",
-      "name": "should_restore_operational_snapshot_selected_by_environment",
-      "current_file": "tests/storage_indexes/snapshots/snapshot_restore.rs",
-      "line": 217,
-      "end_line": 236,
-      "inline_modules": [],
-      "inline_module_lines": 0,
-      "language": "rust",
-      "registration": "registered",
-      "instances": [
-        {
-          "suite": "storage_indexes",
-          "name": "snapshot_restore::should_restore_operational_snapshot_selected_by_environment"
-        }
-      ],
-      "attributes": [
-        "#[test]",
-        "#[ignore = \"restores workflow-selected operational data for a fresh container\"]"
-      ],
-      "ignored": true,
-      "execution_status": "not_assessed",
-      "placement": {
-        "suite": "storage_indexes",
-        "category": "snapshots",
-        "directory": "tests/storage_indexes/snapshots",
-        "file": "tests/storage_indexes/snapshots/snapshot_restore.rs",
-        "basis": "reviewed_physical_layout",
-        "review": "selected",
-        "migration": "keep"
-      }
-    },
-    {
       "id": "tests/storage_indexes/snapshots/snapshot_restore.rs::should_reject_v2_snapshot_manifest_after_v1_rebaseline",
       "name": "should_reject_v2_snapshot_manifest_after_v1_rebaseline",
       "current_file": "tests/storage_indexes/snapshots/snapshot_restore.rs",
-      "line": 239,
-      "end_line": 275,
+      "line": 216,
+      "end_line": 252,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -354101,8 +354410,8 @@
       "id": "tests/storage_indexes/snapshots/snapshot_restore.rs::should_reject_restore_when_manifest_epoch_does_not_match_copied_state",
       "name": "should_reject_restore_when_manifest_epoch_does_not_match_copied_state",
       "current_file": "tests/storage_indexes/snapshots/snapshot_restore.rs",
-      "line": 278,
-      "end_line": 315,
+      "line": 255,
+      "end_line": 292,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -354132,8 +354441,8 @@
       "id": "tests/storage_indexes/snapshots/snapshot_restore.rs::should_remove_partial_snapshot_after_copy_error",
       "name": "should_remove_partial_snapshot_after_copy_error",
       "current_file": "tests/storage_indexes/snapshots/snapshot_restore.rs",
-      "line": 319,
-      "end_line": 348,
+      "line": 296,
+      "end_line": 325,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -354164,8 +354473,8 @@
       "id": "tests/storage_indexes/snapshots/snapshot_restore.rs::should_remove_partial_restore_after_copy_error",
       "name": "should_remove_partial_restore_after_copy_error",
       "current_file": "tests/storage_indexes/snapshots/snapshot_restore.rs",
-      "line": 352,
-      "end_line": 387,
+      "line": 329,
+      "end_line": 364,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -354196,8 +354505,8 @@
       "id": "tests/storage_indexes/snapshots/snapshot_restore.rs::should_reject_snapshot_destination_through_a_symlink_into_the_source",
       "name": "should_reject_snapshot_destination_through_a_symlink_into_the_source",
       "current_file": "tests/storage_indexes/snapshots/snapshot_restore.rs",
-      "line": 391,
-      "end_line": 411,
+      "line": 368,
+      "end_line": 388,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -354228,8 +354537,8 @@
       "id": "tests/storage_indexes/snapshots/snapshot_restore.rs::should_reject_restore_target_that_contains_the_snapshot",
       "name": "should_reject_restore_target_that_contains_the_snapshot",
       "current_file": "tests/storage_indexes/snapshots/snapshot_restore.rs",
-      "line": 414,
-      "end_line": 433,
+      "line": 391,
+      "end_line": 410,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -361725,8 +362034,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_clean_batched_hnsw_sidecars_after_failed_publication_retry",
       "name": "should_clean_batched_hnsw_sidecars_after_failed_publication_retry",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 5,
-      "end_line": 94,
+      "line": 2,
+      "end_line": 97,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -361738,10 +362047,9 @@
         }
       ],
       "attributes": [
-        "#[test]",
-        "#[ignore = \"scale qualification: fixed 5001-row batched HNSW publication profile\"]"
+        "#[test]"
       ],
-      "ignored": true,
+      "ignored": false,
       "execution_status": "not_assessed",
       "placement": {
         "suite": "vector_embeddings",
@@ -361757,8 +362065,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_store_hnsw_graph_state_in_the_data_family",
       "name": "should_store_hnsw_graph_state_in_the_data_family",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 97,
-      "end_line": 128,
+      "line": 100,
+      "end_line": 131,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -361788,8 +362096,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_refresh_hnsw_graph_after_document_mutations",
       "name": "should_refresh_hnsw_graph_after_document_mutations",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 131,
-      "end_line": 165,
+      "line": 134,
+      "end_line": 168,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -361819,8 +362127,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_keep_hnsw_reads_safe_during_concurrent_mutation",
       "name": "should_keep_hnsw_reads_safe_during_concurrent_mutation",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 168,
-      "end_line": 229,
+      "line": 171,
+      "end_line": 232,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -361850,8 +362158,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_not_use_a_vector_index_on_a_case_distinct_sibling_field",
       "name": "should_not_use_a_vector_index_on_a_case_distinct_sibling_field",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 232,
-      "end_line": 311,
+      "line": 235,
+      "end_line": 314,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -361881,8 +362189,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_use_hnsw_graph_for_an_other_case_vector_field",
       "name": "should_use_hnsw_graph_for_an_other_case_vector_field",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 314,
-      "end_line": 346,
+      "line": 317,
+      "end_line": 349,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -361912,8 +362220,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_fall_back_deterministically_when_hnsw_graph_is_missing",
       "name": "should_fall_back_deterministically_when_hnsw_graph_is_missing",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 349,
-      "end_line": 387,
+      "line": 352,
+      "end_line": 390,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -361943,8 +362251,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_fall_back_when_same_row_count_hnsw_graph_fingerprint_is_stale",
       "name": "should_fall_back_when_same_row_count_hnsw_graph_fingerprint_is_stale",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 390,
-      "end_line": 414,
+      "line": 393,
+      "end_line": 417,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -361974,8 +362282,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_fall_back_when_hnsw_graph_neighbor_reference_is_corrupt",
       "name": "should_fall_back_when_hnsw_graph_neighbor_reference_is_corrupt",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 417,
-      "end_line": 441,
+      "line": 420,
+      "end_line": 444,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -362005,8 +362313,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_omit_names_from_hnsw_hot_keys",
       "name": "should_omit_names_from_hnsw_hot_keys",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 444,
-      "end_line": 461,
+      "line": 447,
+      "end_line": 464,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -362036,8 +362344,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_scale_hnsw_query_reads_with_reachable_nodes_not_corpus_size",
       "name": "should_scale_hnsw_query_reads_with_reachable_nodes_not_corpus_size",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 464,
-      "end_line": 501,
+      "line": 467,
+      "end_line": 504,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -362067,8 +362375,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_remove_hnsw_point_nodes_when_index_is_dropped",
       "name": "should_remove_hnsw_point_nodes_when_index_is_dropped",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 504,
-      "end_line": 532,
+      "line": 507,
+      "end_line": 535,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -364517,8 +364825,8 @@
       "id": "tests/vector_embeddings/vectors/sql_ann_metric_recall.rs::should_reach_recall_floor_for_scale_hnsw_l2",
       "name": "should_reach_recall_floor_for_scale_hnsw_l2",
       "current_file": "tests/vector_embeddings/vectors/sql_ann_metric_recall.rs",
-      "line": 171,
-      "end_line": 173,
+      "line": 170,
+      "end_line": 172,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -364530,10 +364838,9 @@
         }
       ],
       "attributes": [
-        "#[test]",
-        "#[ignore = \"scale qualification: fixed 10000-row HNSW L2 recall profile\"]"
+        "#[test]"
       ],
-      "ignored": true,
+      "ignored": false,
       "execution_status": "not_assessed",
       "placement": {
         "suite": "vector_embeddings",
@@ -364549,8 +364856,8 @@
       "id": "tests/vector_embeddings/vectors/sql_ann_metric_recall.rs::should_reach_recall_floor_for_scale_hnsw_cosine",
       "name": "should_reach_recall_floor_for_scale_hnsw_cosine",
       "current_file": "tests/vector_embeddings/vectors/sql_ann_metric_recall.rs",
-      "line": 177,
-      "end_line": 179,
+      "line": 175,
+      "end_line": 177,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -364562,10 +364869,9 @@
         }
       ],
       "attributes": [
-        "#[test]",
-        "#[ignore = \"scale qualification: fixed 10000-row HNSW cosine recall profile\"]"
+        "#[test]"
       ],
-      "ignored": true,
+      "ignored": false,
       "execution_status": "not_assessed",
       "placement": {
         "suite": "vector_embeddings",
@@ -364581,8 +364887,8 @@
       "id": "tests/vector_embeddings/vectors/sql_ann_metric_recall.rs::should_reach_recall_floor_for_scale_hnsw_dot",
       "name": "should_reach_recall_floor_for_scale_hnsw_dot",
       "current_file": "tests/vector_embeddings/vectors/sql_ann_metric_recall.rs",
-      "line": 183,
-      "end_line": 185,
+      "line": 180,
+      "end_line": 182,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -364594,10 +364900,9 @@
         }
       ],
       "attributes": [
-        "#[test]",
-        "#[ignore = \"scale qualification: fixed 10000-row HNSW dot recall profile\"]"
+        "#[test]"
       ],
-      "ignored": true,
+      "ignored": false,
       "execution_status": "not_assessed",
       "placement": {
         "suite": "vector_embeddings",
@@ -369344,7 +369649,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 184,
-      "sha256": "41dd36e6a0cdc861e5dde49a7d12f5666c338247aa63aa80174962dc5dca21e0",
+      "sha256": "09b56b4a457de2c04515aae0e64961862117b8b32ad9846ac9ce96954ee09a9a",
       "test_declarations": 2,
       "registered_suites": [
         "catalog_security"
@@ -375901,7 +376206,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 101,
-      "sha256": "2575b19fb9595c833b8d660bc15f38e93424bad7edec9189cfc08adb89220e49",
+      "sha256": "b9e47fdc5a67fd1d8d127b57aed55b9e192650e7c9fc335c3a5365b632ded563",
       "test_declarations": 1,
       "registered_suites": [
         "parser_types"
@@ -377211,7 +377516,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 122,
-      "sha256": "bcb8a4f1d319a9de1bebf69636c4190f701da2e2cf31790143cb7ad730fda373",
+      "sha256": "194f86ca24cd47f165c011fe8cde50683c92b77aeef8c737b097dd6641b349e8",
       "test_declarations": 3,
       "registered_suites": [
         "pgwire_core"
@@ -377241,13 +377546,28 @@
       "role": "test_module",
       "action": "keep",
       "lines": 203,
-      "sha256": "a6ad813175961c6c78582691d2f81d1982290c5a0b1d66e3cee7485220725525",
+      "sha256": "ff792c9f3f67ed123446d2780793909b0e94ba68039de91814872ed7c2555036",
       "test_declarations": 3,
       "registered_suites": [
         "pgwire_core"
       ],
       "destinations": [
         "tests/pgwire_core/tls/semantics.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/pgwire_core/transactions/idle_timeouts.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 267,
+      "sha256": "699aa6b4223e061e0228f4865a01b5e74588addc2d4b2e54c33665293905c8af",
+      "test_declarations": 6,
+      "registered_suites": [
+        "pgwire_core"
+      ],
+      "destinations": [
+        "tests/pgwire_core/transactions/idle_timeouts.rs"
       ],
       "line_limit": 1000
     },
@@ -377285,8 +377605,8 @@
       "current_file": "tests/pgwire_core.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 71,
-      "sha256": "a5fdee0e3d8a1434c3440ad3ddf8dac44eabfe9c428b6891cec61df4f77f5b92",
+      "lines": 75,
+      "sha256": "031084267a95e62bf2165a6d4c90eb8e44ca6cad0a76c0edbc8833d1b5379366",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire_core"
@@ -386300,7 +386620,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 384,
-      "sha256": "c3c934bc9f362d968b9d2c8582a05d8dd49641b17aa4cedc2bd87f279dd5a8df",
+      "sha256": "4a7357a4aa4d6e085e226a5393eac4c2a995daf4aa85c20a2507ab92465f6f56",
       "test_declarations": 11,
       "registered_suites": [
         "rest"
@@ -386315,7 +386635,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 279,
-      "sha256": "fadaaa03b379b4bd910db81da9140eb064c0dab7daa0a4f92c5274f5b40b4e40",
+      "sha256": "9ae23d635468868635eabfa174ebcc5e6d4e8aa7b20683bc37bb74b5d7aac49e",
       "test_declarations": 1,
       "registered_suites": [
         "rest"
@@ -386330,7 +386650,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 395,
-      "sha256": "0c306048e9a4bfeb57ece20d8081657d08eacc002d9a790363b68efaeb7c70a6",
+      "sha256": "98917d9091d04a6e714f6afbca07d3c09a9b1d39ff89a3375b1a866d5f9bb00f",
       "test_declarations": 6,
       "registered_suites": [
         "rest"
@@ -386465,7 +386785,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 221,
-      "sha256": "b900c6001261e7cef044586294aa9daca709b38349528a3edacea196af77e48b",
+      "sha256": "908307bf2b04db586c6483542087a99a20b9e462eb4637e4bfd6e84c61198145",
       "test_declarations": 0,
       "registered_suites": [
         "rest"
@@ -386510,7 +386830,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 107,
-      "sha256": "f0ba1c39dc9d246b240b55a36dc06451cac3825c1ef2a2dc67bef8d619f3b833",
+      "sha256": "d0f49fa9ec7e5d95fae5d59e40ecc99d48f16ce7931d4ec872538eec532aedfd",
       "test_declarations": 1,
       "registered_suites": [
         "rest"
@@ -386600,7 +386920,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 490,
-      "sha256": "776a434071273355b63e160e1ee0ab024b25dc78497dd58dbcc2a930f26a4b3f",
+      "sha256": "2934fe3e8320d71b9a785a92d82012f56c7ab63e2192688d924f1e2d8e97c4a3",
       "test_declarations": 8,
       "registered_suites": [
         "rest"
@@ -386615,7 +386935,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 806,
-      "sha256": "9240ba9f47b9db974c428fd546527e7836513208ac94caee7ac26c92320f1e84",
+      "sha256": "452af282604c38c6de00ee7d8ef7545710eccf40c0bb22d675ccf553dc6d0a78",
       "test_declarations": 14,
       "registered_suites": [
         "rest"
@@ -386630,7 +386950,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 100,
-      "sha256": "16c16b5d35ae0535d3da5e5a96ba02987929d6cb09529ba6a5fd3bef756853e2",
+      "sha256": "b972d71312a839a8d3827a6c50971b9e0af95e8c2a1e7bce168e8d1da6195bdd",
       "test_declarations": 1,
       "registered_suites": [
         "rest"
@@ -387499,9 +387819,9 @@
       "current_file": "tests/sql_mutations/conflicts/upsert_concurrency.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 351,
-      "sha256": "e29191683ce6d69c6aa429afda60257aafbdc82c8e226cb87b0fd75cd83fa39f",
-      "test_declarations": 6,
+      "lines": 548,
+      "sha256": "2f04d132e4142a6ba5bd35262be25502b3592ff4178195f9dff7b46d40cd2bd1",
+      "test_declarations": 11,
       "registered_suites": [
         "sql_mutations"
       ],
@@ -392931,9 +393251,9 @@
       "current_file": "tests/storage_indexes/snapshots/snapshot_restore.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 433,
-      "sha256": "9375a7f5764a4d277a75c8a17ef791fa7397845acaa5b702cc27f32e5548bc78",
-      "test_declarations": 10,
+      "lines": 410,
+      "sha256": "ec0c29fa416988f407b50ff72f335f423a63caec4cc7146d882ccd70eb1659aa",
+      "test_declarations": 9,
       "registered_suites": [
         "storage_indexes"
       ],
@@ -394310,7 +394630,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 112,
-      "sha256": "eb78ee4082c9af3616f0a2773c738092af474500dc89b56f38ea23538bc922b3",
+      "sha256": "d56d901f20b87446d954818c4ad2e9bfb351a7f83b78ede9bda6d40c413c9557",
       "test_declarations": 0,
       "registered_suites": [
         "relational_qualification"
@@ -395282,7 +395602,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 226,
-      "sha256": "59125c6bf9046131d3c6fb4995570215fe0d0ea055579b3ea0ae2385ac548d69",
+      "sha256": "fc63146e4439fc4162675c44b2edc0a37a42aa818ba97e21c671de14b6465839",
       "test_declarations": 0,
       "registered_suites": [
         "vector_embeddings"
@@ -395341,8 +395661,8 @@
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 532,
-      "sha256": "92d9fe471bd585f7f83e83a120e3f760d3f62dea9edd8bdd7d3456c90944fb63",
+      "lines": 535,
+      "sha256": "d4f1ed499291ef7951f100c70fc7db4156641b5636d77092fbe63d57df7870ab",
       "test_declarations": 12,
       "registered_suites": [
         "vector_embeddings"
@@ -395541,8 +395861,8 @@
       "current_file": "tests/vector_embeddings/vectors/sql_ann_metric_recall.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 185,
-      "sha256": "90ab6cba9d1e0ac9ac2b012144e16419e92eaabe2c10e15446e1f6a4166c779b",
+      "lines": 182,
+      "sha256": "b20c1fffdae0f9338d844d45688c3f6c32c24b9eaf8c4544d74f4536205402d2",
       "test_declarations": 9,
       "registered_suites": [
         "vector_embeddings"

@@ -91,6 +91,8 @@ All config via `CASSIE_*` env vars (see `crates/cassie-engine/src/config.rs`):
 | `CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN` | `0` | Set `1` only for a trusted private hop behind a TLS-terminating reverse proxy or load balancer |
 | `CASSIE_STORAGE_MODE` | `local` | `memory`, `local`, or `cloud` |
 | `CASSIE_STORAGE_PATH` | `./.cassie` | Persistent path used in local mode |
+| `CASSIE_STORAGE_WRITER_GENERATION` | Unset | Positive, operator-supplied Midge writer-handoff generation for shared local or cloud storage |
+| `CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS` | Midge default (250 ms) | Optional unsigned transaction drain grace; requires a writer generation |
 | `CASSIE_STORAGE_PROVIDER` | — | Cloud provider; valid values are documented in `docs/environment-variables.md` |
 | `CASSIE_ROOT_PASSWORD` | Required for server startup | Password for the fixed `root` administrative identity |
 | `CASSIE_EMBEDDINGS_PROVIDER` | `disabled` | `openai`, `ollama`, `tei`, `openai_compatible`, `voyage`, `cohere`, `local` |
@@ -102,8 +104,8 @@ The administrative username is always `root`; set its password with `CASSIE_ROOT
 
 - **Midge** is the only storage layer. No second abstraction.
 - **PostgreSQL wire protocol** is the primary query interface. REST is secondary and administrative.
-- `cntryl-midge` is an external dependency published on crates.io.
-- Midge engine source changes remain off the table. The user explicitly authorized updating the published `cntryl-midge` dependency to the latest release, verified as 0.5.2 on 2026-11-04, while closing the three existing PRs. Use its published API through Cassie-side adapters; do not edit upstream engine source or introduce another storage layer. Include this boundary in Jev decisions and record exact API blockers instead of inventing capabilities or weakening contracts.
+- `cntryl-midge` is an external dependency published on crates.io; this workspace uses published version 0.7.0.
+- Midge engine source changes remain off the table. Use its published API through Cassie-side adapters; do not edit upstream engine source or introduce another storage layer. Include this boundary in Jev decisions and record exact API blockers instead of inventing capabilities or weakening contracts.
 
 ## Benchmarks
 

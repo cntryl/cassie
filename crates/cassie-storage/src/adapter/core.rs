@@ -14,6 +14,30 @@ use cassie_core::types::{DataType, Schema, Value};
 
 use super::StorageError;
 
+const STORAGE_WRITER_HANDOFF_TIMEOUT: Duration = Duration::from_secs(90);
+
+pub(super) fn open_midge_engine(
+    options: cntryl_midge::OpenOptions,
+    writer_handoff_enabled: bool,
+) -> Result<Engine, CassieError> {
+    let result = if writer_handoff_enabled {
+        match Engine::open(options.clone()) {
+            Ok(engine) => Ok(engine),
+            Err(cntryl_midge::MidgeError::LeaseHeld(_)) => {
+                match Engine::prepare_replacement(options.clone(), STORAGE_WRITER_HANDOFF_TIMEOUT) {
+                    Ok(prepared) => prepared.promote(STORAGE_WRITER_HANDOFF_TIMEOUT),
+                    Err(cntryl_midge::MidgeError::LeaseUnavailable(_)) => Engine::open(options),
+                    Err(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        Engine::open(options)
+    };
+    result.map_err(CassieError::from)
+}
+
 #[doc(hidden)]
 pub type ScalarExpressionEvaluator =
     fn(&str, &str, &[(String, Value)]) -> Result<Value, StorageError>;
@@ -179,7 +203,12 @@ impl Midge {
         default_database: impl Into<String>,
     ) -> Result<Self, CassieError> {
         let config = super::storage_config::open_config(data_dir.as_ref())?;
-        Self::open_with_write_policy(config.open_options, default_database, config.write_policy)
+        Self::open_with_write_policy(
+            config.open_options,
+            default_database,
+            config.write_policy,
+            config.writer_handoff.is_some(),
+        )
     }
 
     /// Opens local storage with the requested native memory limits.
@@ -194,7 +223,12 @@ impl Midge {
     ) -> Result<Self, CassieError> {
         let config =
             super::storage_config::open_config_with_memory_limits(data_dir, budget, memtable)?;
-        Self::open_with_write_policy(config.open_options, database, config.write_policy)
+        Self::open_with_write_policy(
+            config.open_options,
+            database,
+            config.write_policy,
+            config.writer_handoff.is_some(),
+        )
     }
 
     /// Opens an in-memory Midge instance.
@@ -202,6 +236,7 @@ impl Midge {
     /// # Errors
     /// Returns an error if Midge cannot initialize its in-memory store.
     pub fn new_in_memory(default_database: impl Into<String>) -> Result<Self, CassieError> {
+        super::storage_config::reject_handoff_for_memory_storage()?;
         let options = cntryl_midge::OpenOptions::in_memory()
             .build()
             .map_err(CassieError::from)?;
@@ -209,6 +244,7 @@ impl Midge {
             options,
             default_database,
             super::storage_config::WritePolicy::Local,
+            false,
         )
     }
 
@@ -224,11 +260,13 @@ impl Midge {
         if budget.is_none() && memtable.is_none() {
             return Self::new_in_memory(default_database);
         }
+        super::storage_config::reject_handoff_for_memory_storage()?;
         let options = super::native_memory::in_memory_options(budget, memtable)?;
         Self::open_with_write_policy(
             options,
             default_database,
             super::storage_config::WritePolicy::Local,
+            false,
         )
     }
 
@@ -236,10 +274,11 @@ impl Midge {
         options: cntryl_midge::OpenOptions,
         default_database: impl Into<String>,
         write_policy: super::storage_config::WritePolicy,
+        writer_handoff_enabled: bool,
     ) -> Result<Self, CassieError> {
         let native_memory_configuration = NativeMemoryConfiguration::from_options(&options);
         Ok(Self {
-            engine: Engine::open(options).map_err(CassieError::from)?,
+            engine: open_midge_engine(options, writer_handoff_enabled)?,
             native_memory_configuration,
             write_policy,
             compatibility_gate: Mutex::new(()),
@@ -333,7 +372,7 @@ impl Midge {
         } else {
             super::storage_config::WritePolicy::CloudBackground
         };
-        Self::open_with_write_policy(options, default_database, write_policy)
+        Self::open_with_write_policy(options, default_database, write_policy, false)
     }
 
     #[cfg(any(test, feature = "storage-test-hooks"))]
@@ -365,13 +404,18 @@ impl Midge {
         data_dir: impl AsRef<Path>,
         default_database: impl Into<String>,
     ) -> Result<Self, CassieError> {
-        let options = cntryl_midge::OpenOptions::local(data_dir.as_ref())
-            .build()
-            .map_err(CassieError::from)?;
+        let writer_handoff = super::storage_config::writer_handoff_from_process_env()?;
+        let builder = cntryl_midge::OpenOptions::local(data_dir.as_ref());
+        let builder = match writer_handoff {
+            Some(handoff) => builder.writer_handoff(handoff.midge_config()),
+            None => builder,
+        };
+        let options = builder.build().map_err(CassieError::from)?;
         Self::open_with_write_policy(
             options,
             default_database,
             super::storage_config::WritePolicy::Local,
+            writer_handoff.is_some(),
         )
     }
 
@@ -408,6 +452,7 @@ impl Midge {
             options,
             default_database,
             super::storage_config::WritePolicy::Local,
+            false,
         )
     }
 
@@ -896,7 +941,7 @@ mod tests {
             .build()
             .expect("simulated cloud options");
         let midge =
-            Midge::open_with_write_policy(options, "postgres", WritePolicy::CloudBackground)
+            Midge::open_with_write_policy(options, "postgres", WritePolicy::CloudBackground, false)
                 .expect("open simulated cloud");
 
         // Act

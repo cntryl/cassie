@@ -1,5 +1,7 @@
 use std::env;
+use std::num::NonZeroU64;
 use std::path::Path;
+use std::time::Duration;
 
 use cntryl_midge::{
     AzureBlobConfig, AzureCredentialSource, CloudProviderConfig, CloudStorageLocation, GcsConfig,
@@ -13,11 +15,30 @@ const DEFAULT_SQRZL_ENDPOINT: &str = "http://127.0.0.1:9000";
 const DEFAULT_SQRZL_ACCESS_KEY: &str = "admin";
 const DEFAULT_SQRZL_SECRET_KEY: &str = "sqrzl-secret";
 const DEFAULT_SQRZL_BUCKET: &str = "cassie";
+const ENV_WRITER_GENERATION: &str = "CASSIE_STORAGE_WRITER_GENERATION";
+const ENV_WRITER_DRAIN_GRACE_MS: &str = "CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct StorageWriterHandoff {
+    pub(super) generation: NonZeroU64,
+    pub(super) transaction_drain_grace: Option<Duration>,
+}
+
+impl StorageWriterHandoff {
+    pub(super) fn midge_config(self) -> cntryl_midge::WriterHandoffConfig {
+        let config = cntryl_midge::WriterHandoffConfig::new(self.generation.get());
+        match self.transaction_drain_grace {
+            Some(grace) => config.transaction_drain_grace(grace),
+            None => config,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct StorageConfig {
     pub(super) open_options: OpenOptions,
     pub(super) write_policy: WritePolicy,
+    pub(super) writer_handoff: Option<StorageWriterHandoff>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,14 +111,21 @@ fn open_config_from_with_memory_limits(
     budget: Option<usize>,
     memtable: Option<usize>,
 ) -> Result<StorageConfig, CassieError> {
+    let writer_handoff = writer_handoff_from_env(read_env)?;
     let mode = env_non_empty(read_env, "CASSIE_STORAGE_MODE")
         .unwrap_or_else(|| "local".to_string())
         .to_ascii_lowercase();
     let (builder, write_policy) = match mode.as_str() {
         "memory" => {
+            if writer_handoff.is_some() {
+                return Err(unsupported(
+                    "Midge writer handoff requires local or cloud storage; memory storage does not support it".to_string(),
+                ));
+            }
             return Ok(StorageConfig {
                 open_options: super::native_memory::in_memory_options(budget, memtable)?,
                 write_policy: WritePolicy::Local,
+                writer_handoff: None,
             });
         }
         "local" => (OpenOptions::local(data_dir), WritePolicy::Local),
@@ -120,10 +148,91 @@ fn open_config_from_with_memory_limits(
             )))
         }
     };
+    let builder = match writer_handoff {
+        Some(handoff) => builder.writer_handoff(handoff.midge_config()),
+        None => builder,
+    };
     Ok(StorageConfig {
         open_options: builder.build().map_err(CassieError::from)?,
         write_policy,
+        writer_handoff,
     })
+}
+
+fn writer_handoff_from_env(
+    read_env: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<StorageWriterHandoff>, CassieError> {
+    let generation = optional_env_value(read_env, ENV_WRITER_GENERATION)?;
+    let drain_grace_ms = optional_env_value(read_env, ENV_WRITER_DRAIN_GRACE_MS)?;
+    match (generation, drain_grace_ms) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(unsupported(format!(
+            "{ENV_WRITER_DRAIN_GRACE_MS} requires {ENV_WRITER_GENERATION}"
+        ))),
+        (Some(generation), drain_grace_ms) => {
+            let generation = generation
+                .parse::<u64>()
+                .ok()
+                .and_then(NonZeroU64::new)
+                .ok_or_else(|| {
+                    unsupported(format!(
+                        "{ENV_WRITER_GENERATION} must be a positive unsigned integer"
+                    ))
+                })?;
+            let transaction_drain_grace = drain_grace_ms
+                .map(|value| {
+                    value
+                        .parse::<u64>()
+                        .map(Duration::from_millis)
+                        .map_err(|_| {
+                            unsupported(format!(
+                                "{ENV_WRITER_DRAIN_GRACE_MS} must be an unsigned millisecond count"
+                            ))
+                        })
+                })
+                .transpose()?;
+            Ok(Some(StorageWriterHandoff {
+                generation,
+                transaction_drain_grace,
+            }))
+        }
+    }
+}
+
+pub(super) fn reject_handoff_for_memory_storage() -> Result<(), CassieError> {
+    reject_handoff_for_memory_storage_from(&|key| env::var(key).ok())
+}
+
+pub(super) fn writer_handoff_from_process_env() -> Result<Option<StorageWriterHandoff>, CassieError>
+{
+    writer_handoff_from_env(&|key| env::var(key).ok())
+}
+
+fn reject_handoff_for_memory_storage_from(
+    read_env: &impl Fn(&str) -> Option<String>,
+) -> Result<(), CassieError> {
+    let writer_handoff = writer_handoff_from_env(read_env)?;
+    if writer_handoff.is_some() {
+        return Err(unsupported(
+            "Midge writer handoff requires local or cloud storage; memory storage does not support it".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn optional_env_value(
+    read_env: &impl Fn(&str) -> Option<String>,
+    key: &str,
+) -> Result<Option<String>, CassieError> {
+    read_env(key)
+        .map(|value| {
+            let value = value.trim();
+            if value.is_empty() {
+                return Err(unsupported(format!("{key} must not be empty when set")));
+            }
+            Ok(value.to_string())
+        })
+        .transpose()
 }
 
 fn cloud_write_policy(
@@ -507,6 +616,257 @@ mod tests {
         assert_eq!(topology.wal().prefix(), "tenant/cassie");
         assert_eq!(topology.sst().prefix(), "tenant/cassie");
         assert_eq!(topology.control().prefix(), "tenant/cassie");
+    }
+
+    #[test]
+    fn should_configure_writer_generation_from_environment() {
+        // Arrange
+        let values = HashMap::from([
+            ("CASSIE_STORAGE_MODE", "local"),
+            ("CASSIE_STORAGE_WRITER_GENERATION", "17"),
+        ]);
+
+        // Act
+        let config = open_config_from(Path::new("./unused"), &reader(values))
+            .expect("writer-handoff config");
+
+        // Assert
+        let handoff = config.writer_handoff.expect("enabled writer handoff");
+        assert_eq!(handoff.generation.get(), 17);
+        assert_eq!(handoff.transaction_drain_grace, None);
+    }
+
+    #[test]
+    fn should_configure_transaction_drain_grace_from_environment() {
+        // Arrange
+        let values = HashMap::from([
+            ("CASSIE_STORAGE_MODE", "local"),
+            ("CASSIE_STORAGE_WRITER_GENERATION", "17"),
+            ("CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS", "700"),
+        ]);
+
+        // Act
+        let config = open_config_from(Path::new("./unused"), &reader(values))
+            .expect("writer-handoff config");
+
+        // Assert
+        let handoff = config.writer_handoff.expect("enabled writer handoff");
+        assert_eq!(
+            handoff.transaction_drain_grace,
+            Some(std::time::Duration::from_millis(700))
+        );
+    }
+
+    #[test]
+    fn should_leave_writer_handoff_disabled_when_generation_is_unset() {
+        // Arrange
+        let read = reader(HashMap::from([("CASSIE_STORAGE_MODE", "local")]));
+
+        // Act
+        let config = open_config_from(Path::new("./unused"), &read).expect("local config");
+
+        // Assert
+        assert!(config.writer_handoff.is_none());
+    }
+
+    #[test]
+    fn should_preserve_midge_default_drain_grace_when_unset() {
+        // Arrange
+        let read = reader(HashMap::from([("CASSIE_STORAGE_WRITER_GENERATION", "21")]));
+
+        // Act
+        let config = open_config_from(Path::new("./unused"), &read).expect("writer-handoff config");
+
+        // Assert
+        assert_eq!(
+            config
+                .writer_handoff
+                .expect("enabled writer handoff")
+                .transaction_drain_grace,
+            None
+        );
+    }
+
+    #[test]
+    fn should_reject_writer_drain_grace_without_generation() {
+        // Arrange
+        let read = reader(HashMap::from([(
+            "CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS",
+            "700",
+        )]));
+
+        // Act
+        let error = open_config_from(Path::new("./unused"), &read)
+            .expect_err("partial writer-handoff config must fail");
+
+        // Assert
+        assert!(error.to_string().contains(
+            "CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS requires CASSIE_STORAGE_WRITER_GENERATION"
+        ));
+    }
+
+    #[test]
+    fn should_reject_zero_writer_generation() {
+        // Arrange
+        let read = reader(HashMap::from([("CASSIE_STORAGE_WRITER_GENERATION", "0")]));
+
+        // Act
+        let error = open_config_from(Path::new("./unused"), &read)
+            .expect_err("zero writer generation must fail");
+
+        // Assert
+        assert!(error
+            .to_string()
+            .contains("CASSIE_STORAGE_WRITER_GENERATION must be a positive unsigned integer"));
+    }
+
+    #[test]
+    fn should_reject_malformed_writer_drain_grace() {
+        // Arrange
+        let read = reader(HashMap::from([
+            ("CASSIE_STORAGE_WRITER_GENERATION", "1"),
+            ("CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS", "later"),
+        ]));
+
+        // Act
+        let error = open_config_from(Path::new("./unused"), &read)
+            .expect_err("malformed writer drain grace must fail");
+
+        // Assert
+        assert!(error.to_string().contains(
+            "CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS must be an unsigned millisecond count"
+        ));
+    }
+
+    #[test]
+    fn should_reject_overflowed_writer_drain_grace() {
+        // Arrange
+        let read = reader(HashMap::from([
+            ("CASSIE_STORAGE_WRITER_GENERATION", "1"),
+            (
+                "CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS",
+                "18446744073709551616",
+            ),
+        ]));
+
+        // Act
+        let error = open_config_from(Path::new("./unused"), &read)
+            .expect_err("overflowed writer drain grace must fail");
+
+        // Assert
+        assert!(error.to_string().contains(
+            "CASSIE_STORAGE_WRITER_DRAIN_GRACE_MS must be an unsigned millisecond count"
+        ));
+    }
+
+    #[test]
+    fn should_reject_writer_handoff_in_memory_storage_mode() {
+        // Arrange
+        let read = reader(HashMap::from([
+            ("CASSIE_STORAGE_MODE", "memory"),
+            ("CASSIE_STORAGE_WRITER_GENERATION", "1"),
+        ]));
+
+        // Act
+        let error = open_config_from(Path::new("./unused"), &read)
+            .expect_err("memory mode cannot configure writer handoff");
+
+        // Assert
+        assert!(error
+            .to_string()
+            .contains("Midge writer handoff requires local or cloud storage"));
+    }
+
+    #[test]
+    fn should_reject_writer_handoff_for_explicit_memory_constructors() {
+        // Arrange
+        let read = reader(HashMap::from([("CASSIE_STORAGE_WRITER_GENERATION", "1")]));
+
+        // Act
+        let error = super::reject_handoff_for_memory_storage_from(&read)
+            .expect_err("explicit memory constructor must reject handoff config");
+
+        // Assert
+        assert!(error
+            .to_string()
+            .contains("Midge writer handoff requires local or cloud storage"));
+    }
+
+    #[test]
+    fn should_reject_empty_writer_generation() {
+        // Arrange
+        let read = reader(HashMap::from([("CASSIE_STORAGE_WRITER_GENERATION", "")]));
+
+        // Act
+        let error = open_config_from(Path::new("./unused"), &read)
+            .expect_err("empty writer generation must fail");
+
+        // Assert
+        assert!(error
+            .to_string()
+            .contains("CASSIE_STORAGE_WRITER_GENERATION must not be empty when set"));
+    }
+
+    #[test]
+    fn should_reject_overflowed_writer_generation() {
+        // Arrange
+        let read = reader(HashMap::from([(
+            "CASSIE_STORAGE_WRITER_GENERATION",
+            "18446744073709551616",
+        )]));
+
+        // Act
+        let error = open_config_from(Path::new("./unused"), &read)
+            .expect_err("overflowed writer generation must fail");
+
+        // Assert
+        assert!(error
+            .to_string()
+            .contains("CASSIE_STORAGE_WRITER_GENERATION must be a positive unsigned integer"));
+    }
+
+    #[test]
+    fn should_replace_local_writer_from_a_higher_environment_generation() {
+        // Arrange
+        let directory =
+            std::env::temp_dir().join(format!("cassie-writer-handoff-{}", uuid::Uuid::new_v4()));
+        let first_values = HashMap::from([
+            ("CASSIE_STORAGE_MODE", "local"),
+            ("CASSIE_STORAGE_WRITER_GENERATION", "1"),
+        ]);
+        let first_config =
+            open_config_from(&directory, &reader(first_values)).expect("generation one config");
+        let first_handoff_enabled = first_config.writer_handoff.is_some();
+        let first = crate::adapter::core::open_midge_engine(
+            first_config.open_options,
+            first_handoff_enabled,
+        )
+        .expect("open generation one");
+        let replacement_values = HashMap::from([
+            ("CASSIE_STORAGE_MODE", "local"),
+            ("CASSIE_STORAGE_WRITER_GENERATION", "2"),
+        ]);
+        let replacement_config = open_config_from(&directory, &reader(replacement_values))
+            .expect("generation two config");
+
+        // Act
+        let mut replacement = crate::adapter::core::open_midge_engine(
+            replacement_config.open_options,
+            replacement_config.writer_handoff.is_some(),
+        )
+        .expect("promote generation two");
+
+        // Assert
+        assert_eq!(first.writer_state(), cntryl_midge::WriterState::Retired);
+        assert_eq!(
+            replacement.writer_state(),
+            cntryl_midge::WriterState::Serving
+        );
+        drop(first);
+        replacement
+            .shutdown(std::time::Duration::from_secs(5))
+            .expect("shutdown replacement");
+        std::fs::remove_dir_all(&directory).expect("remove local storage directory");
     }
 
     #[test]

@@ -671,6 +671,91 @@ fn should_fail_the_complete_ordered_page_when_a_late_losing_payload_is_corrupt()
     assert!(error.to_string().contains("row-z-loser"), "{error}");
 }
 
+#[test]
+fn should_not_reserve_a_large_top_k_window_for_a_small_column_source() {
+    // Arrange
+    const TABLE: &str = "ordered_top_k_large_window";
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.query_timeout_ms = 0;
+    config.limits.parallel_scan_workers = 1;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory Cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            &format!(
+                "CREATE TABLE {TABLE} (score INT, note TEXT) \
+                 WITH (storage = column_store)"
+            ),
+            vec![],
+        )
+        .expect("column table");
+    cassie
+        .midge
+        .put_documents(
+            TABLE,
+            vec![
+                (
+                    Some("row-c".to_owned()),
+                    serde_json::json!({"score": 3, "note": "three"}),
+                ),
+                (
+                    Some("row-a".to_owned()),
+                    serde_json::json!({"score": 1, "note": "one"}),
+                ),
+                (
+                    Some("row-b".to_owned()),
+                    serde_json::json!({"score": 2, "note": "two"}),
+                ),
+            ],
+        )
+        .expect("small source");
+    let statement = crate::sql::parse_statement(&format!(
+        "SELECT note FROM {TABLE} ORDER BY score \
+         LIMIT 9223372036854775807"
+    ))
+    .expect("large finite window statement");
+    let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
+        .expect("ordered logical plan");
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_timeout_ms: 0,
+            query_memory_budget_bytes: 256 * 1024,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+
+    // Act
+    let rows = super::column_top_k::typed::try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("bounded ordered execution")
+    .expect("eligible authoritative path");
+
+    // Assert
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.get("note").cloned().expect("projected note"))
+            .collect::<Vec<_>>(),
+        vec![
+            Value::String("one".to_owned()),
+            Value::String("two".to_owned()),
+            Value::String("three".to_owned()),
+        ]
+    );
+    drop(rows);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
 fn expected_ordered_page(
     rows: &[(String, bool, Option<i64>, String)],
     descending: bool,

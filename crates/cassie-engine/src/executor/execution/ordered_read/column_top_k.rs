@@ -2,12 +2,16 @@ use crate::app::{CassieError, SessionRowCursor};
 use crate::runtime::accounted::AccountedVec;
 
 use super::{
+    BatchRow, BinaryHeap, Cassie, CassieSession, CollectionSchema, DocumentRef,
+    OrderedColumnCandidate, OrderedColumnTopKSpec, OrderedProjectionColumn, QueryError,
+    QueryExecutionControls, QueryMemoryReservation, RowDecode, SelectItem, Value,
     accounted_ordered_projection, batch, check_timeout, compare_ordered_column_candidates,
     ordered_accounting_overflow, ordered_column_heap, ordered_projection_row,
-    push_ordered_column_top_k, scan, BatchRow, BinaryHeap, Cassie, CassieSession, CollectionSchema,
-    DocumentRef, OrderedColumnCandidate, OrderedColumnTopKSpec, OrderedProjectionColumn,
-    QueryError, QueryExecutionControls, QueryMemoryReservation, RowDecode, SelectItem, Value,
+    push_ordered_column_top_k, scan,
 };
+
+#[path = "column_top_k/typed.rs"]
+pub(super) mod typed;
 
 struct PreparedRead {
     schema: Option<CollectionSchema>,

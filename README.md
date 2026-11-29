@@ -58,6 +58,9 @@ The Tier 1-6 ownership, timing, fixture, evidence, and full-suite acceptance rul
 
 ## Container
 
+Pushes to `main` trigger the `Containers` workflow to build `linux/amd64` and
+`linux/arm64` images and publish the rolling `:main` and `:latest` tags.
+
 The `Release` workflow releases `ghcr.io/cntryl/cassie` from `main`. Its called
 `Containers` workflow publishes the immutable `:<semver>` manifest plus
 `:main` and `:latest`, then `Release` creates the matching annotated `v<semver>` source

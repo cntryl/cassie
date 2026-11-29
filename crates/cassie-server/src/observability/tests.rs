@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::{Mutex, MutexGuard};
 
+// Tracing caches callsite interest across active subscribers.
 static SUBSCRIBER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn subscriber_test_lock() -> MutexGuard<'static, ()> {
@@ -118,7 +119,7 @@ fn should_export_only_allowlisted_transport_trace_data() {
     let _subscriber_lock = subscriber_test_lock();
 
     // Arrange
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
@@ -164,14 +165,15 @@ async fn export_transport_traces() -> Vec<Span> {
         sample_ratio: 1.0,
     })
     .unwrap();
-    tracing_subscriber::registry()
+    let subscriber = tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
                 .with_writer(std::io::sink)
                 .with_filter(log_filter()),
         )
-        .with(trace_layer(provider.tracer("cassie-test")))
-        .init();
+        .with(trace_layer(provider.tracer("cassie-test")));
+    // The current-thread runtime keeps the transport tasks under this subscriber.
+    let _subscriber = tracing::subscriber::set_default(subscriber);
 
     drive_database_transports().await;
     tokio::task::spawn_blocking(move || provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT))

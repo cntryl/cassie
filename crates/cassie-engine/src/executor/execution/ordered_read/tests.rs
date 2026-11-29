@@ -496,7 +496,7 @@ fn should_reserve_ordered_column_heap_capacity_before_retaining_candidates() {
 fn should_preserve_cross_batch_top_k_ordering() {
     // Arrange
     let fixture = ordered_top_k_fixture();
-    let sql = "SELECT note FROM ordered_top_k_column WHERE active = true \
+    let sql = "SELECT note FROM ordered_top_k_column WHERE active \
                ORDER BY score DESC NULLS LAST LIMIT 20 OFFSET 5";
     let heap_sql = sql.replace("ordered_top_k_column", "ordered_top_k_row");
     let expected_desc = expected_ordered_page(&fixture.rows, true, false, 20, 5);
@@ -519,7 +519,7 @@ fn should_preserve_cross_batch_top_k_ordering() {
         .cassie
         .execute_sql(
             &fixture.session,
-            "SELECT note FROM ordered_top_k_column WHERE active = true \
+            "SELECT note FROM ordered_top_k_column WHERE active \
              ORDER BY score ASC NULLS FIRST LIMIT 5",
             vec![],
         )
@@ -677,7 +677,7 @@ fn should_fail_the_complete_ordered_page_when_a_late_losing_payload_is_corrupt()
         .raw_put(StorageFamily::Data, &corrupt_key, &[u8::MAX])
         .expect("corrupt only the losing row's selected note field");
     let sql = format!(
-        "SELECT note FROM {TABLE} WHERE active = true \
+        "SELECT note FROM {TABLE} WHERE active \
          ORDER BY score DESC NULLS LAST LIMIT 1"
     );
 

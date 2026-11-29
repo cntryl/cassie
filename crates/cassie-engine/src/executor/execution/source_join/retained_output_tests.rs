@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::app::Cassie;
+use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::runtime::QueryExecutionControls;
 use crate::types::DataType;
@@ -188,56 +188,7 @@ fn should_separate_typed_join_loaded_inputs_from_capped_kernel_work() {
 #[test]
 fn should_join_authoritative_fact_batches_to_a_filtered_heap_dimension() {
     // Arrange
-    let mut config = CassieRuntimeConfig::default();
-    config.limits.vectorized_joins_enabled = true;
-    config.limits.execution_result_cache_enabled =
-        crate::config::ExecutionResultCacheEnabled::disabled();
-    config.limits.operator_switching_enabled = crate::config::OperatorSwitchingEnabled::disabled();
-    config.limits.parallel_scan_workers = 1;
-    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
-    cassie.startup().expect("startup");
-    let session = cassie.create_session("root", None);
-    for sql in [
-        concat!(
-            "CREATE TABLE join_fact_column (id BIGINT, join_key BIGINT) ",
-            "WITH (storage = column_store)"
-        ),
-        "CREATE TABLE join_fact_heap (id BIGINT, join_key BIGINT)",
-        "CREATE TABLE join_dimension (join_key BIGINT, active BOOLEAN, label TEXT)",
-        concat!(
-            "INSERT INTO join_dimension VALUES ",
-            "(10, TRUE, 'first'), (10, TRUE, 'second'), ",
-            "(10, FALSE, 'filtered'), (20, TRUE, 'third')"
-        ),
-    ] {
-        cassie
-            .execute_sql(&session, sql, vec![])
-            .expect("fixture SQL");
-    }
-    let fact_ids = (0..=crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS).collect::<Vec<_>>();
-    for rows in fact_ids.chunks(250) {
-        let values = rows
-            .iter()
-            .map(|id| {
-                let join_key = if *id == crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS {
-                    10
-                } else {
-                    99
-                };
-                format!("({id}, {join_key})")
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        for table in ["join_fact_column", "join_fact_heap"] {
-            cassie
-                .execute_sql(
-                    &session,
-                    &format!("INSERT INTO {table} VALUES {values}"),
-                    vec![],
-                )
-                .expect("fact rows");
-        }
-    }
+    let (cassie, session) = authoritative_fact_join_fixture();
     let column_vector_before = cassie.midge.column_vector_reads_for_diagnostics();
     let query = |fact: &str| {
         format!(
@@ -299,6 +250,60 @@ fn should_join_authoritative_fact_batches_to_a_filtered_heap_dimension() {
     );
     assert_eq!(joins_after.last_strategy, "typed_hash");
     assert_eq!(build_rows, 3, "active dimension build rows");
+}
+
+fn authoritative_fact_join_fixture() -> (Cassie, CassieSession) {
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.vectorized_joins_enabled = true;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    config.limits.operator_switching_enabled = crate::config::OperatorSwitchingEnabled::disabled();
+    config.limits.parallel_scan_workers = 1;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    for sql in [
+        concat!(
+            "CREATE TABLE join_fact_column (id BIGINT, join_key BIGINT) ",
+            "WITH (storage = column_store)"
+        ),
+        "CREATE TABLE join_fact_heap (id BIGINT, join_key BIGINT)",
+        "CREATE TABLE join_dimension (join_key BIGINT, active BOOLEAN, label TEXT)",
+        concat!(
+            "INSERT INTO join_dimension VALUES ",
+            "(10, TRUE, 'first'), (10, TRUE, 'second'), ",
+            "(10, FALSE, 'filtered'), (20, TRUE, 'third')"
+        ),
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("fixture SQL");
+    }
+    let fact_ids = (0..=crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS).collect::<Vec<_>>();
+    for rows in fact_ids.chunks(250) {
+        let values = rows
+            .iter()
+            .map(|id| {
+                let join_key = if *id == crate::midge::adapter::COLUMN_VECTOR_BATCH_ROWS {
+                    10
+                } else {
+                    99
+                };
+                format!("({id}, {join_key})")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        for table in ["join_fact_column", "join_fact_heap"] {
+            cassie
+                .execute_sql(
+                    &session,
+                    &format!("INSERT INTO {table} VALUES {values}"),
+                    vec![],
+                )
+                .expect("fact rows");
+        }
+    }
+    (cassie, session)
 }
 
 #[test]

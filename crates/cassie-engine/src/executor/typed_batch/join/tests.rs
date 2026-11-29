@@ -153,7 +153,11 @@ fn should_reuse_one_dimension_build_across_fact_probe_batches() {
     let later_outputs = collect_join_pairs(&mut later_probe);
 
     // Assert
-    assert!(first_outputs.is_empty());
+    assert_eq!(
+        first_outputs,
+        [] as [(Value, Value); 0],
+        "the first fact probe has no matches"
+    );
     assert_eq!(
         later_outputs,
         vec![

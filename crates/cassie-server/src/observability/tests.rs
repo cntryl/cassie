@@ -73,7 +73,7 @@ fn should_keep_otel_only_spans_disabled_under_the_normal_log_subscriber() {
     assert!(!normal_disabled);
 }
 
-use crate::shutdown::Shutdown;
+use cassie::shutdown::Shutdown;
 use opentelemetry_proto::tonic::{
     collector::trace::v1::{
         trace_service_server::{TraceService, TraceServiceServer},

@@ -1,0 +1,142 @@
+use cassie::app::Cassie;
+use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie::types::Value;
+use cassie::types::typed::TypedValue;
+
+fn fixture() -> (Cassie, cassie::app::CassieSession) {
+    // Arrange
+    let mut config = CassieRuntimeConfig::from_env().expect("configuration");
+    config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    config.limits.parallel_scan_workers = 1;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory Cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for (table, storage) in [
+        ("date_row", ""),
+        ("date_column", " WITH (storage = column_store)"),
+    ] {
+        cassie
+            .execute_sql(
+                &session,
+                &format!("CREATE TABLE {table} (d DATE, id INT){storage}"),
+                vec![],
+            )
+            .expect("table");
+        cassie
+            .execute_sql(
+                &session,
+                &format!(
+                    "INSERT INTO {table} VALUES \
+                     ('1999-12-31', 1), ('2000-01-01', 2), ('2000-01-02', 3), \
+                     ('2000-01-03', 4), ('infinity', 5), (NULL, 6)"
+                ),
+                vec![],
+            )
+            .expect("seed DATE rows");
+    }
+    (cassie, session)
+}
+
+fn ids(result: &cassie::executor::QueryResult) -> Vec<Value> {
+    result.rows().iter().map(|row| row[0].clone()).collect()
+}
+
+#[test]
+fn should_execute_date_equality_on_column_batches() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let before = cassie.midge.column_vector_reads_for_diagnostics();
+
+    // Act
+    let column = cassie
+        .execute_sql(
+            &session,
+            "SELECT id FROM date_column WHERE d = '2000-01-02' ORDER BY id",
+            vec![],
+        )
+        .expect("column DATE equality");
+    let row = cassie
+        .execute_sql(
+            &session,
+            "SELECT id FROM date_row WHERE d = '2000-01-02' ORDER BY id",
+            vec![],
+        )
+        .expect("row DATE equality oracle");
+    let vector_delta = cassie
+        .midge
+        .column_vector_reads_for_diagnostics()
+        .since(before);
+
+    // Assert
+    assert_eq!(ids(&column), vec![Value::Int64(3)]);
+    assert_eq!(ids(&column), ids(&row));
+    assert!(
+        vector_delta.batches > 0,
+        "DATE equality must use typed batches"
+    );
+}
+
+#[test]
+fn should_execute_date_ranges_with_null_and_infinity_on_column_batches() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let before = cassie.midge.column_vector_reads_for_diagnostics();
+
+    // Act
+    let column = cassie
+        .execute_sql(
+            &session,
+            "SELECT id FROM date_column WHERE d >= '2000-01-01' AND d < 'infinity' ORDER BY id",
+            vec![],
+        )
+        .expect("column DATE range");
+    let row = cassie
+        .execute_sql(
+            &session,
+            "SELECT id FROM date_row WHERE d >= '2000-01-01' AND d < 'infinity' ORDER BY id",
+            vec![],
+        )
+        .expect("row DATE range oracle");
+    let vector_delta = cassie
+        .midge
+        .column_vector_reads_for_diagnostics()
+        .since(before);
+
+    // Assert
+    assert_eq!(
+        ids(&column),
+        vec![Value::Int64(2), Value::Int64(3), Value::Int64(4)]
+    );
+    assert_eq!(ids(&column), ids(&row));
+    assert!(
+        vector_delta.batches > 0,
+        "DATE ranges must use typed batches"
+    );
+}
+
+#[test]
+fn should_execute_bound_date_equality_with_a_date_parameter() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let before = cassie.midge.column_vector_reads_for_diagnostics();
+
+    // Act
+    let column = cassie
+        .execute_sql(
+            &session,
+            "SELECT id FROM date_column WHERE d = $1 ORDER BY id",
+            vec![Value::Typed(TypedValue::Date(0))],
+        )
+        .expect("column bound DATE equality");
+    let vector_delta = cassie
+        .midge
+        .column_vector_reads_for_diagnostics()
+        .since(before);
+
+    // Assert
+    assert_eq!(ids(&column), vec![Value::Int64(2)]);
+    assert!(
+        vector_delta.batches > 0,
+        "DATE parameter must use typed batches"
+    );
+}

@@ -161,7 +161,7 @@ fn eligible_spec<'a>(
         collection,
         order_column,
         direction: plan.order[0].direction.clone(),
-        nulls: plan.order[0].nulls.clone(),
+        nulls: plan.order[0].nulls,
         projection: &plan.projection,
         filter: plan.filter.as_ref(),
         scan_fields,
@@ -436,7 +436,7 @@ fn retain_batch_candidates(
     Ok(())
 }
 
-fn identity_text<'a>(cell: Cell<'a>) -> Result<&'a str, QueryError> {
+fn identity_text(cell: Cell<'_>) -> Result<&str, QueryError> {
     match cell {
         Cell::Text(identity) => Ok(identity),
         Cell::Scalar(Value::String(identity)) => Ok(identity.as_str()),
@@ -452,13 +452,8 @@ fn candidate_would_enter(
 ) -> bool {
     top.len() < spec.top_needed
         || top.peek().is_some_and(|worst| {
-            compare_candidate_parts(
-                order_value,
-                identity,
-                worst,
-                &spec.direction,
-                spec.nulls.clone(),
-            ) == Ordering::Less
+            compare_candidate_parts(order_value, identity, worst, &spec.direction, spec.nulls)
+                == Ordering::Less
         })
 }
 
@@ -490,7 +485,7 @@ fn materialize_candidate(
         order_value,
         identity,
         direction: context.spec.direction.clone(),
-        nulls: context.spec.nulls.clone(),
+        nulls: context.spec.nulls,
     })
 }
 

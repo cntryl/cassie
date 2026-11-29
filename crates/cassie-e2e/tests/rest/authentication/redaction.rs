@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
+use cassie::shutdown::Shutdown;
 use reqwest::{Client, StatusCode};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::support_authentication_redaction::{
@@ -88,9 +88,9 @@ async fn rest_attempt(
 
 async fn stop_server(
     mut server: JoinHandle<Result<(), CassieError>>,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
 ) -> bool {
-    shutdown.notify_one();
+    shutdown.request();
     match tokio::time::timeout(DEADLINE, &mut server).await {
         Ok(Ok(Ok(()))) => true,
         Ok(_) => false,
@@ -111,8 +111,8 @@ async fn observe(cassie: &Cassie, config: CassieRuntimeConfig, password: &str) -
         .expect("bind REST listener");
     let wire_address = wire_listener.local_addr().expect("wire address");
     let rest_address = rest_listener.local_addr().expect("REST address");
-    let wire_shutdown = Arc::new(Notify::new());
-    let rest_shutdown = Arc::new(Notify::new());
+    let wire_shutdown = Arc::new(Shutdown::new());
+    let rest_shutdown = Arc::new(Shutdown::new());
     let wire_server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
         wire_listener,
         Arc::new(cassie.clone()),

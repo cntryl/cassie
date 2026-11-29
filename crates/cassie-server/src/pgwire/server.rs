@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
-use tokio::sync::{Notify, Semaphore};
+use crate::shutdown::Shutdown;
+use tokio::sync::Semaphore;
 
 /// # Errors
 ///
@@ -12,7 +13,7 @@ pub async fn run(
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
 ) -> Result<(), crate::app::CassieError> {
-    run_with_shutdown(addr, cassie, config, Arc::new(Notify::new())).await
+    run_with_shutdown(addr, cassie, config, Arc::new(Shutdown::new())).await
 }
 
 /// # Errors
@@ -22,7 +23,7 @@ pub async fn run_with_shutdown(
     addr: String,
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
 ) -> Result<(), crate::app::CassieError> {
     if let Ok(requested_address) = addr.parse::<std::net::SocketAddr>() {
         cassie.validate_network_listener(requested_address)?;
@@ -48,7 +49,7 @@ pub async fn run_with_listener(
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
 ) -> Result<(), crate::app::CassieError> {
-    run_with_listener_and_shutdown(listener, cassie, config, Arc::new(Notify::new())).await
+    run_with_listener_and_shutdown(listener, cassie, config, Arc::new(Shutdown::new())).await
 }
 
 /// Serve an already bound listener until shutdown is requested.
@@ -63,7 +64,7 @@ pub async fn run_with_listener_and_shutdown(
     listener: tokio::net::TcpListener,
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
 ) -> Result<(), crate::app::CassieError> {
     let address = listener
         .local_addr()
@@ -82,7 +83,7 @@ async fn serve(
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
     tls_config: Option<Arc<rustls::ServerConfig>>,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
 ) -> Result<(), crate::app::CassieError> {
     let listen_address = listener
         .local_addr()
@@ -98,7 +99,7 @@ async fn serve(
     loop {
         tokio::select! {
             biased;
-            () = shutdown.notified() => {
+            () = shutdown.wait() => {
                 tracing::info!(target: "pgwire", address = %listen_address, "shutdown requested");
                 break;
             }
@@ -147,3 +148,6 @@ async fn serve(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod shutdown_tests;

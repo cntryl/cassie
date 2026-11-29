@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use cassie::app::{Cassie, CassieError, CassieSession};
 use cassie::config::CassieRuntimeConfig;
+use cassie::shutdown::Shutdown;
 use reqwest::{Client, StatusCode};
-use tokio::sync::Notify;
 use tokio_postgres::NoTls;
 
 fn fixture(_label: &str) -> (Cassie, CassieSession) {
@@ -52,14 +52,14 @@ async fn spawn_rest_server(
     cassie: Cassie,
 ) -> (
     String,
-    Arc<Notify>,
+    Arc<Shutdown>,
     tokio::task::JoinHandle<Result<(), CassieError>>,
 ) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind REST");
     let address = listener.local_addr().expect("REST address");
-    let shutdown = Arc::new(Notify::new());
+    let shutdown = Arc::new(Shutdown::new());
     let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
         listener,
         cassie,
@@ -178,7 +178,7 @@ fn should_revalidate_database_connect_for_an_active_rest_session() {
         assert_eq!(granted.status(), StatusCode::OK);
         assert_eq!(revoked.status(), StatusCode::FORBIDDEN);
         assert_eq!(restored.status(), StatusCode::OK);
-        shutdown.notify_waiters();
+        shutdown.request();
         let _ = server.await;
     });
 }

@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use cassie::app::CassieError;
+use cassie::shutdown::Shutdown;
 use reqwest::StatusCode;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::Notify;
 
 use super::support_pgwire as support;
 
@@ -48,7 +48,7 @@ fn should_apply_the_same_parser_complexity_limit_given_rest_pgwire_and_direct_sq
             .await
             .expect("bind REST");
         let rest_addr = listener.local_addr().expect("REST address");
-        let shutdown = Arc::new(Notify::new());
+        let shutdown = Arc::new(Shutdown::new());
         let rest = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
             listener,
             cassie,
@@ -85,7 +85,7 @@ fn should_apply_the_same_parser_complexity_limit_given_rest_pgwire_and_direct_sq
             .await
             .expect("REST query")
             .status();
-        shutdown.notify_waiters();
+        shutdown.request();
         let _ = rest.await;
         pgwire.stop().await;
         (pgwire_fields, rest_status)

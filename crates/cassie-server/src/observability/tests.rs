@@ -73,6 +73,7 @@ fn should_keep_otel_only_spans_disabled_under_the_normal_log_subscriber() {
     assert!(!normal_disabled);
 }
 
+use crate::shutdown::Shutdown;
 use opentelemetry_proto::tonic::{
     collector::trace::v1::{
         trace_service_server::{TraceService, TraceServiceServer},
@@ -81,7 +82,7 @@ use opentelemetry_proto::tonic::{
     trace::v1::Span,
 };
 use std::sync::Arc;
-use tokio::{net::TcpListener, sync::Notify};
+use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status};
 
@@ -186,7 +187,7 @@ async fn drive_database_transports() {
     };
     let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
     cassie.startup().unwrap();
-    let shutdown = Arc::new(Notify::new());
+    let shutdown = Arc::new(Shutdown::new());
     let rest = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let rest_address = rest.local_addr().unwrap();
     let rest_server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
@@ -237,7 +238,7 @@ async fn drive_database_transports() {
         .unwrap();
     drop(client);
     connection.await.unwrap().unwrap();
-    shutdown.notify_waiters();
+    shutdown.request();
     rest_server.await.unwrap().unwrap();
     pgwire_server.await.unwrap().unwrap();
 }

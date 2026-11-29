@@ -4,13 +4,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::shutdown::Shutdown;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Semaphore;
 use tokio::task;
 use tokio_rustls::TlsAcceptor;
 
@@ -28,7 +29,7 @@ const REST_TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) async fn run_server(
     addr: String,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
 ) -> Result<(), CassieError> {
     let listen: SocketAddr = addr.parse().map_err(|error| {
@@ -45,7 +46,7 @@ pub(super) async fn run_server(
 pub(super) async fn run_bound_server(
     listener: TcpListener,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
 ) -> Result<(), CassieError> {
     let tls_config = rest_tls_config(&cassie)?;
@@ -62,7 +63,7 @@ pub(in crate::rest) async fn run_oidc_test_listener(
     serve(
         listener,
         cassie,
-        Arc::new(Notify::new()),
+        Arc::new(Shutdown::new()),
         super::default_admin_ui_dir(),
         None,
         Some(oidc),
@@ -78,7 +79,7 @@ fn rest_tls_config(cassie: &Cassie) -> Result<Option<Arc<rustls::ServerConfig>>,
 async fn serve(
     listener: TcpListener,
     cassie: Cassie,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
     tls_config: Option<Arc<rustls::ServerConfig>>,
     oidc: Option<Arc<super::Oidc>>,
@@ -96,7 +97,7 @@ async fn serve(
     loop {
         tokio::select! {
             biased;
-            () = shutdown.notified() => {
+            () = shutdown.wait() => {
                 tracing::info!(target: "rest", address = %actual_addr, "shutdown requested");
                 break;
             }

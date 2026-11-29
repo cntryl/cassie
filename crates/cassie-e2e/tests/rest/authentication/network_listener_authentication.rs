@@ -145,11 +145,11 @@ fn should_rotate_persisted_passwordless_role_before_pgwire_listener_startup() {
 
         // Assert
         assert!(authenticated.is_ok());
-        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let shutdown = Arc::new(cassie::shutdown::Shutdown::new());
         let shutdown_signal = shutdown.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            shutdown_signal.notify_waiters();
+            shutdown_signal.request();
         });
         cassie::pgwire::server::run_with_shutdown(
             "127.0.0.1:0".to_string(),
@@ -186,11 +186,11 @@ fn should_rotate_persisted_passwordless_role_before_rest_listener_startup() {
 
         // Assert
         assert!(authenticated.is_ok());
-        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let shutdown = Arc::new(cassie::shutdown::Shutdown::new());
         let shutdown_signal = shutdown.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            shutdown_signal.notify_waiters();
+            shutdown_signal.request();
         });
         cassie::rest::router::run_with_shutdown("127.0.0.1:0".to_string(), cassie, shutdown)
             .await
@@ -255,7 +255,7 @@ fn should_allow_an_actual_http_rest_listener_with_external_https() {
             .await
             .expect("bind private HTTP target");
         let port = listener.local_addr().expect("listener address").port();
-        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let shutdown = Arc::new(cassie::shutdown::Shutdown::new());
         let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
             listener,
             cassie,
@@ -272,7 +272,7 @@ fn should_allow_an_actual_http_rest_listener_with_external_https() {
             .get(format!("http://127.0.0.1:{port}/health"))
             .send()
             .await;
-        shutdown.notify_one();
+        shutdown.request();
         let shutdown_result = tokio::time::timeout(Duration::from_secs(2), server).await;
 
         // Assert
@@ -323,7 +323,7 @@ fn should_authenticate_non_empty_password_on_loopback_pgwire_listener() {
             listener,
             Arc::new(cassie),
             config,
-            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(cassie::shutdown::Shutdown::new()),
         ));
         let socket = tokio::net::TcpStream::connect(address)
             .await
@@ -365,7 +365,7 @@ fn should_keep_pgwire_authentication_envelope_generic_when_throttled() {
             address.to_string(),
             Arc::new(cassie),
             config,
-            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(cassie::shutdown::Shutdown::new()),
         ));
         tokio::time::sleep(Duration::from_millis(50)).await;
 

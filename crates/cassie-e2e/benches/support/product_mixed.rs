@@ -68,13 +68,13 @@ use std::time::{Duration, Instant};
 
 use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
+use cassie::shutdown::Shutdown;
 use serde::Serialize;
-use tokio::sync::Notify;
 use tokio_postgres::NoTls;
 
 pub struct PgwireFixture {
     pub port: u16,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     server: tokio::task::JoinHandle<Result<(), CassieError>>,
 }
 
@@ -90,7 +90,7 @@ impl PgwireFixture {
             .expect("bind pgwire fixture listener");
         let address = listener.local_addr().expect("pgwire fixture address");
         let port = address.port();
-        let shutdown = Arc::new(Notify::new());
+        let shutdown = Arc::new(Shutdown::new());
         let config = CassieRuntimeConfig::from_env().expect("pgwire runtime configuration");
         let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
             listener,
@@ -178,7 +178,7 @@ impl PgwireFixture {
     ///
     /// Panics if the server fails or does not stop within the timeout.
     pub async fn shutdown(self) {
-        self.shutdown.notify_waiters();
+        self.shutdown.request();
         tokio::time::timeout(Duration::from_secs(2), self.server)
             .await
             .expect("pgwire server shuts down")

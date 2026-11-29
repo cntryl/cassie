@@ -20,11 +20,12 @@ use cassie::planner::{logical, physical};
 use cassie::rest::{documents, search};
 use cassie::runtime::ExecutionMode;
 use cassie::search::{bm25, tokenizer};
+use cassie::shutdown::Shutdown;
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::Mutex;
 use tokio_postgres::NoTls;
 use uuid::Uuid;
 
@@ -52,7 +53,7 @@ pub struct PgwireTransportBenchContext {
     portal_statement: tokio_postgres::Statement,
     binary_client: Option<Mutex<BinaryPgwireClient>>,
     port: u16,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     server: Option<tokio::task::JoinHandle<Result<(), CassieError>>>,
     connection: Option<tokio::task::JoinHandle<()>>,
 }
@@ -119,7 +120,7 @@ impl PgwireClientPool {
 
 impl Drop for PgwireTransportBenchContext {
     fn drop(&mut self) {
-        self.shutdown.notify_waiters();
+        self.shutdown.request();
         if let Some(server) = self.server.take() {
             server.abort();
         }
@@ -149,7 +150,7 @@ impl PgwireTransportBenchContext {
             binary_client.into_inner().shutdown().await?;
         }
         drop(self.client.take());
-        self.shutdown.notify_waiters();
+        self.shutdown.request();
 
         if let Some(mut server) = self.server.take() {
             if let Ok(result) = tokio::time::timeout(Duration::from_secs(2), &mut server).await {
@@ -598,7 +599,7 @@ pub async fn pgwire_concurrent_connections(ctx: &BenchContext, concurrency: usiz
 
 struct PgwireServerContext {
     port: u16,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     server: tokio::task::JoinHandle<Result<(), CassieError>>,
 }
 
@@ -610,7 +611,7 @@ async fn spawn_pgwire_server(ctx: &BenchContext) -> Result<PgwireServerContext, 
         .ok_or_else(|| CassieError::Execution(format!("invalid benchmark address '{addr}'")))?;
     let config = CassieRuntimeConfig::from_env()
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
-    let shutdown = Arc::new(Notify::new());
+    let shutdown = Arc::new(Shutdown::new());
     let server = tokio::spawn(cassie::pgwire::server::run_with_shutdown(
         addr,
         ctx.cassie.clone(),

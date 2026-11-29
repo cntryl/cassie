@@ -2,9 +2,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cassie::shutdown::Shutdown;
 use cassie::{app::Cassie, config::CassieRuntimeConfig, types::Value};
 use tokio::net::TcpListener;
-use tokio::sync::Notify;
 use tokio_postgres::{Client, NoTls};
 
 #[path = "support/fixture_dir.rs"]
@@ -22,7 +22,7 @@ const OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 struct Fixture {
     cassie: Arc<Cassie>,
     address: std::net::SocketAddr,
-    shutdown: Arc<Notify>,
+    shutdown: Arc<Shutdown>,
     server: tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>,
 }
 
@@ -36,7 +36,7 @@ impl Fixture {
         cassie.startup().expect("recover indexed soak database");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind pgwire");
         let address = listener.local_addr().expect("pgwire address");
-        let shutdown = Arc::new(Notify::new());
+        let shutdown = Arc::new(Shutdown::new());
         let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
             listener,
             cassie.clone(),
@@ -68,7 +68,7 @@ impl Fixture {
     }
 
     async fn shutdown(self) {
-        self.shutdown.notify_one();
+        self.shutdown.request();
         tokio::time::timeout(OPERATION_TIMEOUT, self.server)
             .await
             .expect("pgwire shutdown deadline")

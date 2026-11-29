@@ -71,7 +71,7 @@ fn assert_wire_copy_policy(sequence_default: bool, mode: &str, expected: &str) {
         cassie.execute_sql(&observer, rows_ddl, vec![]).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let shutdown = Arc::new(tokio::sync::Notify::new());
+        let shutdown = Arc::new(crate::shutdown::Shutdown::new());
         let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(listener, Arc::clone(&cassie), config.clone(), Arc::clone(&shutdown)));
         let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
         tokio::time::timeout(Duration::from_secs(10), authenticate(&mut client, &config.password)).await.unwrap();
@@ -97,7 +97,7 @@ fn assert_wire_copy_policy(sequence_default: bool, mode: &str, expected: &str) {
         let checkpoint = cassie.execute_sql(&observer, "SELECT position FROM copy_policy_checkpoint", vec![]).unwrap();
         let assigned = sequence_default.then(|| cassie.execute_sql(&observer, "SELECT id FROM copy_policy_rows", vec![]).unwrap());
         send_frame(&mut client, b'X', &[]).await;
-        shutdown.notify_one();
+        shutdown.request();
         server.await.unwrap().unwrap();
 
         // Assert

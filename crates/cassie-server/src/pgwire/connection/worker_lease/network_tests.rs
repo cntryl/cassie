@@ -66,7 +66,7 @@ fn should_retain_a_copy_where_connection_slot_until_worker_retirement() {
                 .unwrap();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
-            let shutdown = Arc::new(tokio::sync::Notify::new());
+            let shutdown = Arc::new(crate::shutdown::Shutdown::new());
             let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
                 listener,
                 Arc::clone(&cassie),
@@ -111,7 +111,7 @@ fn should_retain_a_copy_where_connection_slot_until_worker_retirement() {
                 tokio::time::timeout(Duration::from_secs(10), frame(&mut rejected))
                     .await
                     .unwrap();
-            shutdown.notify_one();
+            shutdown.request();
             tokio::time::timeout(Duration::from_secs(10), server)
                 .await
                 .unwrap()

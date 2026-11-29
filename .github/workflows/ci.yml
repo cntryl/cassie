@@ -16,21 +16,18 @@ concurrency:
 permissions:
   contents: read
 
+# Runtime behavior is tested on both published architectures (x86_64 and arm64).
+# Formatting, lint, and UI checks are architecture-neutral.
 jobs:
   backend-checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    env:
-      RUSTUP_TOOLCHAIN: "1.100.0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install verified Rust toolchain
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+      - name: Install Rust
+        run: rustup toolchain install
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -48,16 +45,18 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic
 
   backend-crates:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    env:
-      RUSTUP_TOOLCHAIN: "1.100.0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install verified Rust toolchain
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Install Rust
+        run: rustup toolchain install
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -69,16 +68,18 @@ jobs:
         run: cargo test --locked --workspace --exclude cassie-e2e --all-features
 
   backend-e2e:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    env:
-      RUSTUP_TOOLCHAIN: "1.100.0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install verified Rust toolchain
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Install Rust
+        run: rustup toolchain install
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -89,22 +90,15 @@ jobs:
   backend:
     if: always()
     needs: [backend-checks, backend-crates, backend-e2e]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require all backend jobs to pass
-        env:
-          CHECKS_RESULT: ${{ needs.backend-checks.result }}
-          CRATES_RESULT: ${{ needs.backend-crates.result }}
-          E2E_RESULT: ${{ needs.backend-e2e.result }}
-        run: |
-          if [[ "$CHECKS_RESULT" != "success" || "$CRATES_RESULT" != "success" || "$E2E_RESULT" != "success" ]]; then
-            echo "Backend checks did not all succeed (checks=$CHECKS_RESULT, crates=$CRATES_RESULT, e2e=$E2E_RESULT)."
-            exit 1
-          fi
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
 
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:

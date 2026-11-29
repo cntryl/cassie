@@ -1,4 +1,5 @@
-FROM rust:slim AS chef
+# Keep the Rust tag on the toolchain pinned in rust-toolchain.toml.
+FROM rust:1.100.0-slim AS chef
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \

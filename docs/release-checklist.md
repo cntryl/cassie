@@ -43,9 +43,9 @@ These steps remain blocked until the user explicitly authorizes workflow executi
 repository permission readback reports Actions enabled, but that setting does not override the
 no-dispatch instruction.
 
-1. Dispatch the `Publish` workflow from `main` only. Its called `Containers` workflow uses
-   `version.yml` to calculate the release SemVer and refuses to continue if the corresponding
-   `v<semver>` repository tag already exists.
+1. Dispatch the `Release` workflow from `main` only. Its called `Containers` workflow reads the
+   release SemVer from the `cassie` package in Cargo metadata and refuses to continue if the
+   corresponding `v<semver>` repository tag already exists.
 2. Confirm the called `Containers` workflow published the multi-architecture
    `ghcr.io/cntryl/cassie:<semver>` manifest. That tag is immutable: publishing different image
    content under the same SemVer fails.

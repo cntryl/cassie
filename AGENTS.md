@@ -131,8 +131,10 @@ version; branch builds add a `-<branch>.<run>` prerelease suffix).
 
 ## Versioning
 
-The version is `[package].version` in `crates/cassie-server/Cargo.toml`. The workflow at
-`.github/workflows/version.yml` reads it through Cargo metadata and derives the branch prerelease suffix.
+The version is `[package].version` in `crates/cassie-server/Cargo.toml`. The `validate` job in
+`.github/workflows/containers.yml` reads it through Cargo metadata and derives the branch prerelease suffix.
+The `Release` workflow (`.github/workflows/release.yml`) publishes the stable image and tags the source.
+The Rust toolchain is pinned in `rust-toolchain.toml`; keep the `Dockerfile` Rust image tag on the same version.
 
 ## Constraints
 

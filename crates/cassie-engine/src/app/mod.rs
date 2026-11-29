@@ -200,11 +200,11 @@ mod roles;
 pub use external_role::ExternalRoleAuthority;
 #[doc(hidden)]
 pub use iam_roles::AwsIamLoginAttempt;
+mod composite_unique_keys;
 mod schema_cleanup;
 mod snapshots;
 mod statement_mutation;
 mod transaction_error;
-mod composite_unique_keys;
 mod transaction_unique_waits;
 pub(crate) use composite_unique_keys::{
     collect_composite_upsert_unique_keys, collect_written_composite_unique_keys,

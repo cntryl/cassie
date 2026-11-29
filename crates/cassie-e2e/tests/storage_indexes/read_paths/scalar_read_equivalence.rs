@@ -247,6 +247,100 @@ fn should_preserve_timestamp_text_expression_index_ordering() {
 }
 
 #[test]
+fn should_use_ordered_scalar_index_for_wildcard_pages_in_both_storage_modes() {
+    // Arrange
+    with_fixture("wildcard_index_pages", |cassie, session| {
+        for (table, storage) in [
+            ("wildcard_row", "row_store"),
+            ("wildcard_column", "column_store"),
+        ] {
+            sql(
+                cassie,
+                session,
+                &format!(
+                    "CREATE TABLE {table} (id TEXT PRIMARY KEY, partition_key TEXT, owner_id TEXT, seq INT, payload TEXT) WITH (storage = {storage})"
+                ),
+            );
+            sql(
+                cassie,
+                session,
+                &format!(
+                    "INSERT INTO {table} VALUES ('a','p1','owner-a',1,'first'),('b','p1','owner-a',2,'second'),('c','p1','owner-b',3,'other owner'),('d','p2','owner-a',4,'other partition')"
+                ),
+            );
+            sql(
+                cassie,
+                session,
+                &format!(
+                    "CREATE INDEX {table}_page_idx ON {table} (partition_key, owner_id, seq DESC)"
+                ),
+            );
+        }
+
+        // Act
+        for table in ["wildcard_row", "wildcard_column"] {
+            let before = cassie.metrics();
+            let statement = format!(
+                "SELECT * FROM {table} WHERE partition_key = 'p1' AND owner_id = $1::TEXT ORDER BY seq DESC LIMIT 2"
+            );
+            let result = cassie
+                .execute_sql(session, &statement, vec![Value::String("owner-a".into())])
+                .expect(&statement);
+            let after = cassie.metrics();
+
+            // Assert
+            assert_eq!(
+                result
+                    .columns()
+                    .iter()
+                    .map(|column| column.name.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["id", "partition_key", "owner_id", "seq", "payload"]
+            );
+            assert_eq!(
+                result.rows(),
+                vec![
+                    vec![
+                        Value::String("b".into()),
+                        Value::String("p1".into()),
+                        Value::String("owner-a".into()),
+                        Value::Int64(2),
+                        Value::String("second".into()),
+                    ],
+                    vec![
+                        Value::String("a".into()),
+                        Value::String("p1".into()),
+                        Value::String("owner-a".into()),
+                        Value::Int64(1),
+                        Value::String("first".into()),
+                    ],
+                ]
+            );
+            assert!(
+                after["read_paths"]["ordered_bounded_scans"]
+                    .as_u64()
+                    .unwrap()
+                    > before["read_paths"]["ordered_bounded_scans"]
+                        .as_u64()
+                        .unwrap(),
+                "{table} should use its ordered scalar index"
+            );
+            let expected_index = format!("postgres.public.{table}_page_idx");
+            assert_eq!(
+                after["read_paths"]["last_index_scan_index"].as_str(),
+                Some(expected_index.as_str()),
+                "{table} should visit its selected scalar index"
+            );
+            assert_eq!(
+                after["read_paths"]["collection_scan_rows"].as_u64(),
+                before["read_paths"]["collection_scan_rows"].as_u64(),
+                "{table} should not reconstruct a collection scan"
+            );
+        }
+    });
+}
+
+#[test]
 fn should_preserve_timestamp_text_expression_index_comparisons() {
     // Arrange
     with_fixture(

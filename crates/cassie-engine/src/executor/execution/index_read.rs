@@ -218,7 +218,7 @@ fn scalar_index_read_spec(
     for_ordered_join: bool,
 ) -> Result<Option<ScalarIndexReadSpec>, QueryError> {
     let Some(projected) = projected_read::projected_filtered_read_spec(plan)
-        .or_else(|| expression_index_read_spec(plan))
+        .or_else(|| expression_index_read_spec(cassie, plan))
     else {
         return Ok(None);
     };
@@ -552,6 +552,7 @@ fn constraint_position_is_represented(
 }
 
 fn expression_index_read_spec(
+    cassie: &Cassie,
     plan: &LogicalPlan,
 ) -> Option<projected_read::ProjectedFilteredReadSpec> {
     if plan.command.is_some()
@@ -566,17 +567,7 @@ fn expression_index_read_spec(
     }
 
     let collection = crate::sql::physical_collection(&plan.source)?;
-    let projection_columns = plan
-        .projection
-        .iter()
-        .map(|item| match item {
-            SelectItem::Column { name, .. } => Some(name.clone()),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    if projection_columns.is_empty() {
-        return None;
-    }
+    let projection_columns = scalar_index_projection_columns(cassie, plan, &collection)?;
 
     let mut scan_fields = projection_columns
         .into_iter()
@@ -591,6 +582,30 @@ fn expression_index_read_spec(
         scan_fields,
         scan_limit: None,
     })
+}
+
+fn scalar_index_projection_columns(
+    cassie: &Cassie,
+    plan: &LogicalPlan,
+    collection: &str,
+) -> Option<Vec<String>> {
+    let columns: Vec<String> = match plan.projection.as_slice() {
+        [SelectItem::Wildcard] => cassie
+            .catalog
+            .get_schema(collection)?
+            .fields
+            .into_iter()
+            .map(|field| field.name)
+            .collect(),
+        projection => projection
+            .iter()
+            .map(|item| match item {
+                SelectItem::Column { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    (!columns.is_empty()).then_some(columns)
 }
 
 fn collect_expression_columns(expr: &Expr, fields: &mut Vec<String>) {

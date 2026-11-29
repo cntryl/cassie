@@ -4,17 +4,17 @@ use std::time::Instant;
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use crate::midge::adapter::{
-    query_scan_control_test_guard, set_query_scan_cancellation_after_entries, StorageFamily,
+    StorageFamily, query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
 };
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, ReadPathSnapshot};
 use crate::types::Value;
 
 use super::{
-    execute_ordered_column_top_k, execute_ordered_column_top_k_with_projection_probe,
+    OrderedColumnCandidate, OrderedReadPathMode, execute_ordered_column_top_k,
+    execute_ordered_column_top_k_with_projection_probe,
     execute_ordered_row_id_page_with_projection_probe, ordered_column_heap,
-    ordered_column_top_k_spec, ordered_row_id_page_spec, OrderedColumnCandidate,
-    OrderedReadPathMode,
+    ordered_column_top_k_spec, ordered_row_id_page_spec,
 };
 
 const COLLECTION: &str = "ordered_operator_controls";
@@ -512,9 +512,7 @@ fn should_use_authoritative_column_batches_for_filtered_top_k_with_ties_nulls_an
         cassie
             .execute_sql(
                 &session,
-                &format!(
-                    "CREATE TABLE {table} (active BOOLEAN, score INT, note TEXT){storage}"
-                ),
+                &format!("CREATE TABLE {table} (active BOOLEAN, score INT, note TEXT){storage}"),
                 vec![],
             )
             .expect("table");
@@ -531,7 +529,12 @@ fn should_use_authoritative_column_batches_for_filtered_top_k_with_ties_nulls_an
             } else {
                 Some(i64::try_from(id % 101).expect("score fits i64"))
             };
-            (format!("row-{id:04}"), active, score, format!("note-{id:04}"))
+            (
+                format!("row-{id:04}"),
+                active,
+                score,
+                format!("note-{id:04}"),
+            )
         })
         .collect::<Vec<_>>();
     for table in ["ordered_top_k_row", "ordered_top_k_column"] {
@@ -594,6 +597,78 @@ fn should_use_authoritative_column_batches_for_filtered_top_k_with_ties_nulls_an
     );
     assert_eq!(vector_delta.row_documents_built, 0);
     assert_eq!(null_rows, expected_nulls);
+}
+
+#[test]
+fn should_fail_the_complete_ordered_page_when_a_late_losing_payload_is_corrupt() {
+    // Arrange
+    const TABLE: &str = "ordered_top_k_corrupt_payload";
+    const CANARY: &str = "late-losing-canary";
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.query_timeout_ms = 0;
+    config.limits.parallel_scan_workers = 1;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory Cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            &format!(
+                "CREATE TABLE {TABLE} (active BOOLEAN, score INT, note TEXT) \
+                 WITH (storage = column_store)"
+            ),
+            vec![],
+        )
+        .expect("column table");
+    cassie
+        .midge
+        .put_documents(
+            TABLE,
+            vec![
+                (
+                    Some("row-a-winner".to_owned()),
+                    serde_json::json!({"active": true, "score": 100, "note": "first"}),
+                ),
+                (
+                    Some("row-b-winner".to_owned()),
+                    serde_json::json!({"active": true, "score": 90, "note": "second"}),
+                ),
+                (
+                    Some("row-z-loser".to_owned()),
+                    serde_json::json!({"active": true, "score": -1, "note": CANARY}),
+                ),
+            ],
+        )
+        .expect("seed ordered candidates with fixed storage IDs");
+    let (corrupt_key, _) = cassie
+        .midge
+        .raw_scan_prefix_for_collection(TABLE, &[])
+        .expect("column entries")
+        .into_iter()
+        .find(|(_, value)| {
+            value
+                .windows(CANARY.len())
+                .any(|bytes| bytes == CANARY.as_bytes())
+        })
+        .expect("unique late losing payload key");
+    cassie
+        .midge
+        .raw_put(StorageFamily::Data, &corrupt_key, &[u8::MAX])
+        .expect("corrupt only the losing row's selected note field");
+    let sql = format!(
+        "SELECT note FROM {TABLE} WHERE active = true \
+         ORDER BY score DESC NULLS LAST LIMIT 1"
+    );
+
+    // Act
+    let result = cassie.execute_sql(&session, &sql, vec![]);
+
+    // Assert
+    let error = result.expect_err("complete ordered source must reject the corrupt loser");
+    assert_eq!(error.sql_state(), "XX001", "{error}");
+    assert!(error.to_string().contains("row-z-loser"), "{error}");
 }
 
 fn expected_ordered_page(

@@ -105,6 +105,14 @@ pub(super) fn execute_join_source<'a>(
         {
             return finish_retained_join(env, joined);
         }
+        if let Some(joined) = typed::try_execute_authoritative_fact_join(
+            env,
+            &spec,
+            cte_context,
+            &JoinRetentionContext::default(),
+        )? {
+            return finish_retained_join(env, joined);
+        }
     }
 
     let left_row_budget = if matches!(spec.kind, JoinKind::Left | JoinKind::Cross) {

@@ -924,6 +924,7 @@ impl Cassie {
             elapsed_ms,
             deltas,
             vector,
+            column_vector_top_k: controls.column_vector_top_k_executed(),
         })
     }
 

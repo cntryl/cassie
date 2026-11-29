@@ -8,6 +8,7 @@ use crate::midge::adapter::{
 };
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, ReadPathSnapshot};
+use crate::types::Value;
 
 use super::{
     execute_ordered_column_top_k, execute_ordered_column_top_k_with_projection_probe,
@@ -489,4 +490,355 @@ fn should_reserve_ordered_column_heap_capacity_before_retaining_candidates() {
     assert!(controls.current_query_memory_bytes() <= controls.query_memory_budget_bytes);
     drop((heap, memory));
     assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_preserve_cross_batch_top_k_ordering() {
+    // Arrange
+    let fixture = ordered_top_k_fixture();
+    let sql = "SELECT note FROM ordered_top_k_column WHERE active \
+               ORDER BY score DESC NULLS LAST LIMIT 20 OFFSET 5";
+    let heap_sql = sql.replace("ordered_top_k_column", "ordered_top_k_row");
+    let expected_desc = expected_ordered_page(&fixture.rows, true, false, 20, 5);
+    let expected_nulls = expected_ordered_page(&fixture.rows, false, true, 5, 0);
+    let before = fixture.cassie.midge.column_vector_reads_for_diagnostics();
+
+    // Act
+    let column_rows = fixture
+        .cassie
+        .execute_sql(&fixture.session, sql, vec![])
+        .expect("column ordered page")
+        .rows()
+        .to_vec();
+    let vector_delta = fixture
+        .cassie
+        .midge
+        .column_vector_reads_for_diagnostics()
+        .since(before);
+    let null_rows = fixture
+        .cassie
+        .execute_sql(
+            &fixture.session,
+            "SELECT note FROM ordered_top_k_column WHERE active \
+             ORDER BY score ASC NULLS FIRST LIMIT 5",
+            vec![],
+        )
+        .expect("NULL-first ordered page")
+        .rows()
+        .to_vec();
+    let heap_rows = fixture
+        .cassie
+        .execute_sql(&fixture.session, &heap_sql, vec![])
+        .expect("heap ordered-page oracle")
+        .rows()
+        .to_vec();
+
+    // Assert
+    assert_eq!(column_rows, expected_desc);
+    assert_eq!(column_rows, heap_rows);
+    assert_eq!(column_rows.len(), 20);
+    assert!(
+        vector_delta.batches > 1,
+        "must consume multiple typed batches"
+    );
+    assert_eq!(vector_delta.row_documents_built, 0);
+    assert_eq!(null_rows, expected_nulls);
+}
+
+#[test]
+fn should_report_column_vector_top_k_execution() {
+    // Arrange
+    let fixture = ordered_top_k_fixture();
+
+    // Act
+    let report = fixture
+        .cassie
+        .execute_sql(
+            &fixture.session,
+            "EXPLAIN ANALYZE SELECT note FROM ordered_top_k_column WHERE active \
+             ORDER BY score DESC NULLS LAST LIMIT 20 OFFSET 5",
+            vec![],
+        )
+        .expect("analyzed column Top-K plan");
+
+    // Assert
+    let plan = match &report.rows()[0][0] {
+        Value::String(plan) => plan,
+        value => panic!("expected text query plan, got {value:?}"),
+    };
+    assert!(plan.contains("ordered_top_k_plan=column_vector_candidate"));
+    assert!(plan.contains("actual_column_vector_top_k=true"));
+}
+
+struct OrderedTopKFixture {
+    cassie: Cassie,
+    session: CassieSession,
+    rows: Vec<(String, bool, Option<i64>, String)>,
+}
+
+fn ordered_top_k_fixture() -> OrderedTopKFixture {
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.query_timeout_ms = 0;
+    config.limits.parallel_scan_workers = 1;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory Cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for table in ["ordered_top_k_row", "ordered_top_k_column"] {
+        let storage = if table.ends_with("column") {
+            " WITH (storage = column_store)"
+        } else {
+            ""
+        };
+        cassie
+            .execute_sql(
+                &session,
+                &format!("CREATE TABLE {table} (active BOOLEAN, score INT, note TEXT){storage}"),
+                vec![],
+            )
+            .expect("table");
+    }
+    let source_rows = (0..1_030)
+        .map(|id| {
+            let active = id % 11 != 0 || (1_018..=1_028).contains(&id) || id == 1_029;
+            let score = if id == 1_029 {
+                Some(100_000_i64)
+            } else if (1_018..=1_028).contains(&id) {
+                Some(900_i64)
+            } else if id % 13 == 0 {
+                None
+            } else {
+                Some(i64::from(id % 101))
+            };
+            (
+                format!("row-{id:04}"),
+                active,
+                score,
+                format!("note-{id:04}"),
+            )
+        })
+        .collect::<Vec<_>>();
+    for table in ["ordered_top_k_row", "ordered_top_k_column"] {
+        cassie
+            .midge
+            .put_documents(
+                table,
+                source_rows
+                    .iter()
+                    .map(|(id, active, score, note)| {
+                        (
+                            Some(id.clone()),
+                            serde_json::json!({"active": active, "score": score, "note": note}),
+                        )
+                    })
+                    .collect(),
+            )
+            .expect("seed rows");
+    }
+    OrderedTopKFixture {
+        cassie,
+        session,
+        rows: source_rows,
+    }
+}
+
+#[test]
+fn should_fail_the_complete_ordered_page_when_a_late_losing_payload_is_corrupt() {
+    // Arrange
+    const TABLE: &str = "ordered_top_k_corrupt_payload";
+    const CANARY: &str = "late-losing-canary";
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.query_timeout_ms = 0;
+    config.limits.parallel_scan_workers = 1;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory Cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            &format!(
+                "CREATE TABLE {TABLE} (active BOOLEAN, score INT, note TEXT) \
+                 WITH (storage = column_store)"
+            ),
+            vec![],
+        )
+        .expect("column table");
+    cassie
+        .midge
+        .put_documents(
+            TABLE,
+            vec![
+                (
+                    Some("row-a-winner".to_owned()),
+                    serde_json::json!({"active": true, "score": 100, "note": "first"}),
+                ),
+                (
+                    Some("row-b-winner".to_owned()),
+                    serde_json::json!({"active": true, "score": 90, "note": "second"}),
+                ),
+                (
+                    Some("row-z-loser".to_owned()),
+                    serde_json::json!({"active": true, "score": -1, "note": CANARY}),
+                ),
+            ],
+        )
+        .expect("seed ordered candidates with fixed storage IDs");
+    let (corrupt_key, _) = cassie
+        .midge
+        .raw_scan_prefix_for_collection(TABLE, &[])
+        .expect("column entries")
+        .into_iter()
+        .find(|(_, value)| {
+            value
+                .windows(CANARY.len())
+                .any(|bytes| bytes == CANARY.as_bytes())
+        })
+        .expect("unique late losing payload key");
+    cassie
+        .midge
+        .raw_put(StorageFamily::Data, &corrupt_key, &[u8::MAX])
+        .expect("corrupt only the losing row's selected note field");
+    let sql = format!(
+        "SELECT note FROM {TABLE} WHERE active \
+         ORDER BY score DESC NULLS LAST LIMIT 1"
+    );
+
+    // Act
+    let result = cassie.execute_sql(&session, &sql, vec![]);
+
+    // Assert
+    let error = result.expect_err("complete ordered source must reject the corrupt loser");
+    assert_eq!(error.sql_state(), "XX001", "{error}");
+    assert!(error.to_string().contains("row-z-loser"), "{error}");
+}
+
+#[test]
+fn should_not_reserve_a_large_top_k_window_for_a_small_column_source() {
+    // Arrange
+    const TABLE: &str = "ordered_top_k_large_window";
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.query_timeout_ms = 0;
+    config.limits.parallel_scan_workers = 1;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory Cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            &format!(
+                "CREATE TABLE {TABLE} (score INT, note TEXT) \
+                 WITH (storage = column_store)"
+            ),
+            vec![],
+        )
+        .expect("column table");
+    cassie
+        .midge
+        .put_documents(
+            TABLE,
+            vec![
+                (
+                    Some("row-c".to_owned()),
+                    serde_json::json!({"score": 3, "note": "three"}),
+                ),
+                (
+                    Some("row-a".to_owned()),
+                    serde_json::json!({"score": 1, "note": "one"}),
+                ),
+                (
+                    Some("row-b".to_owned()),
+                    serde_json::json!({"score": 2, "note": "two"}),
+                ),
+            ],
+        )
+        .expect("small source");
+    let statement = crate::sql::parse_statement(&format!(
+        "SELECT note FROM {TABLE} ORDER BY score \
+         LIMIT 9223372036854775807"
+    ))
+    .expect("large finite window statement");
+    let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
+        .expect("ordered logical plan");
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_timeout_ms: 0,
+            query_memory_budget_bytes: 256 * 1024,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+
+    // Act
+    let rows = super::column_top_k::typed::try_execute(
+        &cassie,
+        Some(&session),
+        &plan,
+        &[],
+        &std::collections::HashMap::new(),
+        &controls,
+    )
+    .expect("bounded ordered execution")
+    .expect("eligible authoritative path");
+
+    // Assert
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.get("note").cloned().expect("projected note"))
+            .collect::<Vec<_>>(),
+        vec![
+            Value::String("one".to_owned()),
+            Value::String("two".to_owned()),
+            Value::String("three".to_owned()),
+        ]
+    );
+    drop(rows);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+fn expected_ordered_page(
+    rows: &[(String, bool, Option<i64>, String)],
+    descending: bool,
+    nulls_first: bool,
+    limit: usize,
+    offset: usize,
+) -> Vec<Vec<Value>> {
+    let mut eligible = rows.iter().filter(|row| row.1).collect::<Vec<_>>();
+    eligible.sort_by(|left, right| {
+        let order = match (left.2, right.2) {
+            (Some(left), Some(right)) => {
+                if descending {
+                    right.cmp(&left)
+                } else {
+                    left.cmp(&right)
+                }
+            }
+            (None, Some(_)) => {
+                if nulls_first {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Greater
+                }
+            }
+            (Some(_), None) => {
+                if nulls_first {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Less
+                }
+            }
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        order.then_with(|| left.0.cmp(&right.0))
+    });
+    eligible
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|(_, _, _, note)| vec![Value::String(note.clone())])
+        .collect()
 }

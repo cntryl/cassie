@@ -84,6 +84,12 @@ impl RuntimeState {
         });
     }
 
+    pub fn record_read_path_column_vector_top_k(&self, collection: &str, rows: usize) {
+        self.record_ordered_read_path(collection, rows, "column_vector_top_k", |metrics| {
+            metrics.read_paths.column_vector_top_k_scans += 1;
+        });
+    }
+
     fn record_ordered_read_path<F>(&self, collection: &str, rows: usize, mode: &str, update: F)
     where
         F: FnOnce(&mut RuntimeMetricsState),

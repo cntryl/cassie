@@ -13,9 +13,12 @@ pub(super) fn plan_line(
     runtime: (Option<&CassieSession>, &[Value]),
     allocation: &mut PlanAllocation<'_>,
 ) -> Result<String, CassieError> {
-    let mut sections = allocation.vector(12)?;
+    let mut sections = allocation.vector(13)?;
     sections.push(read_plan_section(cassie, physical, allocation)?);
     sections.push(super::column_vector::section(
+        cassie, physical, runtime, allocation,
+    )?);
+    sections.push(ordered_top_k_plan_section(
         cassie, physical, runtime, allocation,
     )?);
     sections.push(cte_section(physical, allocation)?);
@@ -33,6 +36,30 @@ pub(super) fn plan_line(
         sections.push(allocation.join(graph.iter().map(String::as_str), " ")?);
     }
     allocation.join(sections.iter().map(String::as_str), " ")
+}
+
+fn ordered_top_k_plan_section(
+    cassie: &Cassie,
+    physical: &crate::planner::physical::PhysicalPlan,
+    runtime: (Option<&CassieSession>, &[Value]),
+    allocation: &mut PlanAllocation<'_>,
+) -> Result<String, CassieError> {
+    let candidate = crate::executor::column_vector_top_k_candidate(
+        cassie,
+        runtime.0,
+        &physical.logical,
+        runtime.1,
+        allocation.controls(),
+    )
+    .map_err(CassieError::from)?;
+    allocation.format(format_args!(
+        "ordered_top_k_plan={}",
+        if candidate {
+            "column_vector_candidate"
+        } else {
+            "not_applicable"
+        }
+    ))
 }
 
 /// Reports which ANN index and metric a native vector top-k statement selects,

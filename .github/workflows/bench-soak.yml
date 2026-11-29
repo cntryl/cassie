@@ -1,4 +1,5 @@
-name: Benchmark Soak
+name: Bench Soak
+run-name: Bench Soak (${{ inputs.profile || 'full' }})
 
 on:
   workflow_dispatch:
@@ -15,13 +16,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: soak-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+# Tier 6: one job per registered soak owner.
 jobs:
   bench:
-    uses: ./.github/workflows/run-registered-benchmarks.yml
+    uses: ./.github/workflows/bench-run.yml
     with:
-      tiers: '6'
+      tiers: "6"
       profile: ${{ inputs.profile || 'full' }}
-      max_parallel: 2
+      max-parallel: 2
+      timeout-minutes: 360

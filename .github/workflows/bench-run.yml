@@ -1,23 +1,29 @@
-name: Run registered benchmarks
+name: Bench Run
 
+# Shared runner for the timed benchmark workflows: one job per registered owner
+# in the requested tiers, on the native Linux arm64 deployment profile.
 on:
   workflow_call:
     inputs:
       tiers:
+        description: Comma-separated registry tiers, such as 1,2,3
         type: string
         required: true
       profile:
+        description: smoke, standard, or full
         type: string
         required: true
-      max_parallel:
+      max-parallel:
         type: number
         required: true
+      timeout-minutes:
+        type: number
+        default: 120
 
 permissions:
   contents: read
 
 env:
-  RUSTUP_TOOLCHAIN: "1.100.0"
   CASSIE_BENCH_DEPLOYMENT_PROFILE_ID: native-linux-arm64-disk
 
 jobs:
@@ -25,59 +31,46 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     outputs:
-      owners: ${{ steps.owners.outputs.matrix }}
+      owners: ${{ steps.owners.outputs.owners }}
     steps:
-      - &checkout
-        name: Checkout repository
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - &install_rust
-        name: Install Rust
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-
+      - run: rustup toolchain install
       - name: Select benchmark owners
         id: owners
         env:
           BENCH_TIERS: ${{ inputs.tiers }}
         run: |
           cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
-          owners="$(python3 tools/benchmark_workflows.py list --tiers "$BENCH_TIERS")"
-          test -n "$owners"
-          matrix="$(printf '%s\n' "$owners" | python3 -c 'import json, sys; print(json.dumps(sys.stdin.read().splitlines()))')"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          owners="$(python3 tools/benchmark_workflows.py list --tiers "$BENCH_TIERS" | jq -Rsc 'split("\n") | map(select(. != ""))')"
+          echo "owners=$owners" >> "$GITHUB_OUTPUT"
 
   bench:
+    name: ${{ matrix.owner }}
     needs: registry
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ inputs.tiers == '5' && 360 || inputs.tiers == '6' && 360 || 120 }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ inputs.max_parallel }}
+      max-parallel: ${{ inputs.max-parallel }}
       matrix:
         owner: ${{ fromJSON(needs.registry.outputs.owners) }}
     env:
       BENCH_OWNER: ${{ matrix.owner }}
       BENCH_PROFILE: ${{ inputs.profile }}
-      CASSIE_BENCH_SOURCE_COMMIT: ${{ github.sha }}
       CASSIE_BENCH_JOB_ID: ${{ matrix.owner }}
     steps:
-      - *checkout
-
-      - *install_rust
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
         with:
           shared-key: bench-release-workspace
-
-      - name: Run benchmark
-        run: python3 tools/benchmark_workflows.py run "$BENCH_OWNER" --profile "$BENCH_PROFILE" --output-dir target/stress
-
-      - name: Upload benchmark reports
+      - run: python3 tools/benchmark_workflows.py run "$BENCH_OWNER" --profile "$BENCH_PROFILE" --output-dir target/stress
+      - uses: actions/upload-artifact@v7
         if: always()
-        uses: actions/upload-artifact@v7
         with:
           name: benchmark-${{ matrix.owner }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

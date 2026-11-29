@@ -1,0 +1,93 @@
+name: Bench Product
+run-name: Bench Product (${{ inputs.metric }}, ${{ inputs.profile }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      metric:
+        description: Run all product owners, only the five non-vector owners, or one vector shard
+        type: choice
+        default: all
+        options: [all, non-vector, vector]
+      profile:
+        description: Smoke uses deterministic small fixtures; full uses pinned inputs
+        type: choice
+        default: full
+        options: [smoke, full]
+      vector_configuration:
+        description: One registered vector configuration for this vector shard
+        type: choice
+        default: exact
+        options: [exact, hnsw-1, hnsw-2, ivfflat-1, ivfflat-2]
+      vector_query_range:
+        description: Half-open range within each 1,000-ID split, such as 0..250
+        type: string
+        default: "0..250"
+
+permissions:
+  contents: read
+
+env:
+  BENCH_PROFILE: ${{ inputs.profile }}
+  CASSIE_BENCH_DEPLOYMENT_PROFILE_ID: native-linux-arm64-disk
+
+# Product owners run only from main.
+jobs:
+  product-non-vector:
+    if: github.ref == 'refs/heads/main' && inputs.metric != 'vector'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Run non-vector owners serially
+        run: |
+          for owner in tier5_product_projection tier5_product_fulltext tier5_product_time_series tier3_product_column tier3_product_graph; do
+            python3 tools/benchmark_workflows.py run "$owner" --category product --profile "$BENCH_PROFILE" --output-dir target/product
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-product-non-vector-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/product/
+            Cargo.lock
+          if-no-files-found: warn
+          retention-days: 90
+
+  product-vector:
+    if: github.ref == 'refs/heads/main' && inputs.metric != 'non-vector'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    env:
+      CASSIE_BENCH_PRODUCT_VECTOR_CONFIGURATION: ${{ inputs.vector_configuration }}
+      CASSIE_BENCH_PRODUCT_VECTOR_QUERY_RANGE: ${{ inputs.vector_query_range }}
+      CASSIE_BENCH_PRODUCT_OUTPUT_DIR: ${{ github.workspace }}/target/product/vector
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Fetch the private pinned vector input
+        if: inputs.profile == 'full'
+        env:
+          VECTOR_INPUT_URL: ${{ secrets.CASSIE_BENCH_VECTOR_INPUT_URL }}
+        run: |
+          curl --fail --location --silent --show-error --proto '=https' "$VECTOR_INPUT_URL" --output target/vector-input.zip --create-dirs
+          unzip -q target/vector-input.zip -d target/embeddings
+          echo "CASSIE_BENCH_EMBEDDINGS_DIR=$PWD/target/embeddings" >> "$GITHUB_ENV"
+      - name: Run one vector configuration and query range
+        run: |
+          python3 tools/benchmark_workflows.py validate-vector "$CASSIE_BENCH_PRODUCT_VECTOR_CONFIGURATION" "$CASSIE_BENCH_PRODUCT_VECTOR_QUERY_RANGE"
+          python3 tools/benchmark_workflows.py run tier5_embedding_workloads --category product --profile "$BENCH_PROFILE" --output-dir target/product
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: benchmark-product-${{ inputs.metric }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/product/
+            Cargo.lock
+          if-no-files-found: warn
+          retention-days: 90

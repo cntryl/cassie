@@ -6,12 +6,11 @@ on:
     inputs:
       release:
         description: Publish a stable SemVer image from main
-        required: false
         type: boolean
         default: false
     outputs:
       semver:
-        description: SemVer calculated for the workflow
+        description: Cassie package version from Cargo.toml
         value: ${{ jobs.version.outputs.semver }}
 
 permissions: {}
@@ -21,211 +20,125 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  # main uses the cassie package version; branches add a -<branch>.<run> prerelease suffix.
   version:
-    uses: ./.github/workflows/version.yml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
-
-  validate:
-    name: Validate publish request
-    needs: version
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    env:
-      RELEASE: ${{ inputs.release }}
-      SEMVER: ${{ needs.version.outputs.semver }}
-
+    outputs:
+      semver: ${{ steps.version.outputs.semver }}
     steps:
-      - name: Require a version
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - id: version
+        env:
+          RELEASE: ${{ inputs.release }}
         run: |
-          if [[ -z "${SEMVER}" ]]; then
-            echo "Version workflow returned an empty SemVer" >&2
-            exit 1
+          set -o pipefail
+          semver="$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "cassie") | .version')"
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            semver="$semver-$(tr -c 'a-zA-Z0-9-' '-' <<< "$GITHUB_REF_NAME" | tr 'A-Z' 'a-z' | sed 's/--*/-/g; s/^-//; s/-$//').$GITHUB_RUN_NUMBER"
           fi
-
-          if [[ "${RELEASE}" != "true" && "${GITHUB_REF_TYPE}" != "branch" ]]; then
-            echo "Standalone container publishing requires a branch ref" >&2
-            exit 1
+          if [[ "$RELEASE" == true ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "Releases run only from main" >&2
+              exit 1
+            fi
+            if git ls-remote --exit-code --tags origin "refs/tags/v$semver" > /dev/null; then
+              echo "Tag v$semver already exists" >&2
+              exit 1
+            fi
           fi
-
-      - name: Checkout release source
-        if: ${{ inputs.release }}
-        uses: actions/checkout@v7
-
-      - name: Require main and an unused version tag
-        if: ${{ inputs.release }}
-        run: |
-          if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
-            echo "Publishing is allowed only from main; received ${GITHUB_REF}" >&2
-            exit 1
-          fi
-
-          tag="v${SEMVER}"
-          existing="$(git ls-remote --tags origin "refs/tags/${tag}")"
-          if [[ -n "${existing}" ]]; then
-            echo "Refusing to publish existing repository tag ${tag}" >&2
-            exit 1
-          fi
+          echo "semver=$semver" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.platform }}
-    needs: validate
+    needs: version
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: linux/amd64
-            runner: ubuntu-latest
+            pair: linux-amd64
+            runner: ubuntu-24.04
           - platform: linux/arm64
+            pair: linux-arm64
             runner: ubuntu-24.04-arm
-
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
       contents: read
       packages: write
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set platform pair
-        id: platform
-        run: echo "platform_pair=${{ matrix.platform }}" | tr '/' '-' >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push container image by digest
-        id: build
+      - id: build
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ./Dockerfile
           platforms: ${{ matrix.platform }}
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=${{ steps.platform.outputs.platform_pair }}
-          cache-to: type=gha,mode=min,scope=${{ steps.platform.outputs.platform_pair }}
-
-      - name: Export digest
-        run: |
-          mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
-
-      - name: Upload digest
-        uses: actions/upload-artifact@v7
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.pair }}
+          cache-to: type=gha,mode=min,scope=${{ matrix.pair }}
+      - env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: mkdir -p digests && touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v7
         with:
-          name: digests-${{ steps.platform.outputs.platform_pair }}
-          path: /tmp/digests/*
+          name: digests-${{ matrix.pair }}
+          path: digests/*
           if-no-files-found: error
           retention-days: 1
 
+  # SemVer tags are immutable. Stable versions publish only through the Release workflow;
+  # main also moves :main and :latest.
   merge:
     name: Merge multi-arch manifest
-    needs:
-      - version
-      - build
-    runs-on: ubuntu-latest
+    needs: [version, build]
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: read
       packages: write
-
     steps:
-      - name: Download digests
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8
         with:
-          path: /tmp/digests
+          path: digests
           pattern: digests-*
           merge-multiple: true
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Create manifest list and push
-        id: manifest
-        working-directory: /tmp/digests
-        env:
-          REF: ${{ github.ref }}
+      - env:
           RELEASE: ${{ inputs.release }}
           SEMVER: ${{ needs.version.outputs.semver }}
+        working-directory: digests
         run: |
-          image="${REGISTRY}/${IMAGE_NAME}"
           tags=()
-          semver_tag=""
-          inspect_tag=""
-
-          if [[ "${RELEASE}" == "true" || "${SEMVER}" == *-* ]]; then
-            semver_tag="${image}:${SEMVER}"
-          else
-            echo "Skipping stable SemVer alias ${SEMVER}; use the Publish workflow to release it"
-          fi
-
-          if [[ "${REF}" == "refs/heads/main" ]]; then
-            tags+=(-t "${image}:main" -t "${image}:latest")
-            inspect_tag="latest"
-          fi
-
-          sources=()
-          for digest in *; do
-            sources+=("${image}@sha256:${digest}")
-          done
-
-          if [[ -n "${semver_tag}" ]]; then
-            inspect_tag="${SEMVER}"
-            docker buildx imagetools create --dry-run "${sources[@]}" > /tmp/proposed-manifest.json
-
-            if docker buildx imagetools inspect --raw "${semver_tag}" > /tmp/published-manifest.json 2>/dev/null; then
-              jq --sort-keys --compact-output . /tmp/proposed-manifest.json > /tmp/proposed-manifest.canonical.json
-              jq --sort-keys --compact-output . /tmp/published-manifest.json > /tmp/published-manifest.canonical.json
-
-              if ! cmp --silent /tmp/proposed-manifest.canonical.json /tmp/published-manifest.canonical.json; then
-                echo "Refusing to replace immutable SemVer tag ${semver_tag}" >&2
-                exit 1
-              fi
-              echo "SemVer tag ${semver_tag} already points at this manifest"
-            else
-              tags+=(-t "${semver_tag}")
+          if [[ "$RELEASE" == true || "$SEMVER" == *-* ]]; then
+            if docker buildx imagetools inspect "$IMAGE:$SEMVER" > /dev/null 2>&1; then
+              echo "Refusing to replace immutable tag $IMAGE:$SEMVER" >&2
+              exit 1
             fi
+            tags+=(-t "$IMAGE:$SEMVER")
           fi
-
-          if [[ -z "${inspect_tag}" ]]; then
-            echo "No publishable container tag for ${REF}" >&2
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tags+=(-t "$IMAGE:main" -t "$IMAGE:latest")
+          fi
+          if (( ${#tags[@]} == 0 )); then
+            echo "Nothing to publish for $GITHUB_REF" >&2
             exit 1
           fi
-
-          if (( ${#tags[@]} > 0 )); then
-            docker buildx imagetools create \
-              "${tags[@]}" \
-              "${sources[@]}"
-          fi
-
-          echo "inspect_tag=${inspect_tag}" >> "${GITHUB_OUTPUT}"
-
-      - name: Inspect image
-        env:
-          INSPECT_TAG: ${{ steps.manifest.outputs.inspect_tag }}
-        run: docker buildx imagetools inspect "${REGISTRY}/${IMAGE_NAME}:${INSPECT_TAG}"
+          docker buildx imagetools create "${tags[@]}" $(printf "$IMAGE@sha256:%s " *)

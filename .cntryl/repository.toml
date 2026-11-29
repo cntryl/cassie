@@ -12,7 +12,12 @@ exclude_paths = ["ui"]
 
 [benchmarks]
 documentation = []
-workflow = ".github/workflows/bench.yml"
+workflow = ".github/workflows/bench-tiers.yml"
+additional_workflows = [
+  ".github/workflows/bench-integration.yml",
+  ".github/workflows/bench-endurance.yml",
+  ".github/workflows/bench-soak.yml",
+]
 
 [module_sizes]
 warn_lines = 900

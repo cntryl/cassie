@@ -1,0 +1,30 @@
+name: Bench Endurance
+run-name: Bench Endurance (${{ inputs.profile || 'standard' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Measurement profile
+        type: choice
+        options: [smoke, standard, full]
+        default: standard
+  schedule:
+    - cron: "17 3 * * 3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# Tier 5: one job per registered endurance owner.
+jobs:
+  bench:
+    uses: ./.github/workflows/bench-run.yml
+    with:
+      tiers: "5"
+      profile: ${{ inputs.profile || 'standard' }}
+      max-parallel: 4
+      timeout-minutes: 360

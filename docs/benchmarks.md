@@ -33,16 +33,20 @@ admission during binding, while the historical `perf.sql.parameter_binding.128`
 measured wire value decoding, now covered by `bind_parameter_decode` in the
 server's `tier2_subsystem_protocol_handlers` benchmark.
 
-GitHub Actions uses `ubuntu-24.04-arm` and the repository-pinned Rust 1.100.0.
-Benchmark smoke compiles workspace bench targets on relevant pull requests;
+GitHub Actions uses `ubuntu-24.04-arm` and the Rust 1.100.0 toolchain pinned in
+`rust-toolchain.toml`. Bench Smoke (`bench-smoke.yml`) compiles workspace bench targets on relevant pull requests;
 manual dispatch also runs registered timed and product smoke owners.
 
 | Workflow | Profiles | Trigger |
 | --- | --- | --- |
-| **Benchmark Tiers 1–3** (`benchmark-tiers.yml`) | `smoke`, `standard`, `full` | Manual or daily |
-| **Benchmark Integration** (`integration.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
-| **Benchmark Endurance** (`endurance.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
-| **Benchmark Soak** (`soak.yml`) | `smoke`, `full` | Manual or monthly |
+| **Bench Tiers 1–3** (`bench-tiers.yml`) | `smoke`, `standard`, `full` | Manual or daily |
+| **Bench Integration** (`bench-integration.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
+| **Bench Endurance** (`bench-endurance.yml`) | `smoke`, `standard`, `full` | Manual or weekly |
+| **Bench Soak** (`bench-soak.yml`) | `smoke`, `full` | Manual or monthly |
+| **Bench Product** (`bench-product.yml`) | `smoke`, `full` | Manual from `main` |
+
+The four timed workflows call the shared `bench-run.yml` runner, which checks the
+registry, selects the owners for the requested tiers, and runs one owner per job.
 
 Scheduled Tiers 1–3, Integration, and Endurance runs use `standard`. Scheduled Soak uses
 `full`. Manual Tier dispatches can select one
@@ -50,7 +54,7 @@ tier or all three. Integration runs end-to-end transport and system scenarios.
 Endurance runs larger sustained-pressure workloads. Soak runs mixed, transport,
 and indexed-recovery workloads for one hour of measurement in `full`, within
 a six-hour job limit. Smoke results are diagnostic. Each timed owner gets its
-own job and report. Manual benchmark smoke runs each timed and product owner
+own job and report. Manual Bench Smoke runs each timed and product owner
 once at the smoke profile.
 
 Existing benchmark target names and artifact identities are preserved. The

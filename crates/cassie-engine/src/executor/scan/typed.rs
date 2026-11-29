@@ -86,7 +86,9 @@ impl<'a> TypedScanStream<'a> {
         traversal: crate::midge::adapter::RowTraversal,
         controls: &'a QueryExecutionControls,
     ) -> Result<Option<Self>, QueryError> {
-        Self::open_with_policy(cassie, session, collection, fields, traversal, controls, false)
+        Self::open_with_policy(
+            cassie, session, collection, fields, traversal, controls, false,
+        )
     }
 
     /// Opens only a native authoritative column source. Declines before opening
@@ -99,7 +101,9 @@ impl<'a> TypedScanStream<'a> {
         traversal: crate::midge::adapter::RowTraversal,
         controls: &'a QueryExecutionControls,
     ) -> Result<Option<Self>, QueryError> {
-        Self::open_with_policy(cassie, session, collection, fields, traversal, controls, true)
+        Self::open_with_policy(
+            cassie, session, collection, fields, traversal, controls, true,
+        )
     }
 
     fn open_with_policy(

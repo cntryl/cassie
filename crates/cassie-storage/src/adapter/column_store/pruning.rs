@@ -320,11 +320,12 @@ impl ColumnPruning {
         Ok(last_key)
     }
 
-    /// Plans the id ranges a vector scan reads: one per segment, omitting each
-    /// segment whose verified summary excludes the filter. A segment that holds
-    /// an id the open transaction staged is never omitted, and a summary that
-    /// cannot be trusted leaves its segment in. `None` means the table has no
-    /// summaries, so the scan reads one whole range.
+    /// Plans the id ranges a vector scan reads: one per segment, plus an
+    /// uncovered leading range when the first surviving summary has a non-null
+    /// start. Omits each segment whose verified summary excludes the filter. A
+    /// segment that holds an id the open transaction staged is never omitted,
+    /// and a summary that cannot be trusted leaves its segment in. `None` means
+    /// the table has no summaries, so the scan reads one whole range.
     pub(in crate::adapter) fn plan_ranges(
         &mut self,
         midge: &Midge,
@@ -342,7 +343,14 @@ impl ColumnPruning {
             return Ok(None);
         }
         let segments = index.records.len();
-        let mut ranges = Vec::with_capacity(segments);
+        let has_uncovered_leading_range = matches!(index.starts.first(), Some(Some(_)));
+        let mut ranges = Vec::with_capacity(segments + usize::from(has_uncovered_leading_range));
+        if let Some(Some(first_start)) = index.starts.first() {
+            ranges.push(super::ColumnIdRange {
+                start: None,
+                end: Some(first_start.clone()),
+            });
+        }
         let (mut pruned, mut untrusted) = (0_u64, 0_u64);
         for segment in 0..segments {
             check_controls(controls)?;

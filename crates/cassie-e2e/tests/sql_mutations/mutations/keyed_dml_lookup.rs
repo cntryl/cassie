@@ -176,6 +176,39 @@ fn should_point_read_the_row_identity() {
 }
 
 #[test]
+fn should_upsert_one_full_primary_key_row_at_large_table_scale() {
+    // Arrange
+    let fixture = fixture("keyed_upsert_scale", None);
+    fixture
+        .execute("CREATE TABLE keyed_upsert (id INT PRIMARY KEY, payload TEXT NOT NULL)")
+        .unwrap();
+    for start in (1..=20_000).step_by(500) {
+        let values = (start..=start + 499)
+            .map(|id| format!("({id}, 'payload-{id}')"))
+            .collect::<Vec<_>>()
+            .join(",");
+        fixture
+            .execute(&format!(
+                "INSERT INTO keyed_upsert (id, payload) VALUES {values}"
+            ))
+            .unwrap();
+    }
+
+    // Act
+    let result = fixture.execute(
+        "INSERT INTO keyed_upsert (id, payload) VALUES (19_999, 'updated') \
+         ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload",
+    );
+
+    // Assert
+    assert!(result.is_ok(), "large keyed upsert failed: {result:?}");
+    assert_eq!(
+        fixture.rows("SELECT payload FROM keyed_upsert WHERE id = 19999"),
+        vec![vec![Value::String("updated".to_string())]]
+    );
+}
+
+#[test]
 fn should_intersect_two_indexes_with_a_residual_filter() {
     // Arrange
     let fixture = fixture("keyed_intersection", None);

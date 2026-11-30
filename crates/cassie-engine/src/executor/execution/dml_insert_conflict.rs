@@ -3,6 +3,11 @@
 use super::{json_to_value, Cassie, CassieSession, CollectionSchema, HashMap, QueryError, Value};
 use crate::midge::scalar_expression;
 
+enum TargetIndexLookup {
+    NoIndex,
+    Resolved(Option<String>),
+}
+
 fn find_target_field_conflict_row_id(
     cassie: &Cassie,
     session: Option<&CassieSession>,
@@ -16,14 +21,132 @@ fn find_target_field_conflict_row_id(
         let Some(value) = object.get(field) else {
             return Ok(None);
         };
-        if crate::app::field_value_is_sql_null(Some(value), Some(schema), field) {
-            return Ok(None);
-        }
         values.push((field.as_str(), value));
+    }
+    match find_target_fields_by_unique_index(cassie, session, table, target_fields, object, schema)?
+    {
+        TargetIndexLookup::Resolved(id) => return Ok(id),
+        TargetIndexLookup::NoIndex => {}
     }
     cassie
         .find_document_id_by_fields(session, table, &values, None)
         .map_err(QueryError::from)
+}
+
+fn find_target_fields_by_unique_index(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    table: &str,
+    target_fields: &[String],
+    object: &serde_json::Map<String, serde_json::Value>,
+    schema: &CollectionSchema,
+) -> Result<TargetIndexLookup, QueryError> {
+    let row_schema = cassie.midge.row_schema(table).map_err(QueryError::from)?;
+    let index = cassie
+        .catalog
+        .list_indexes(table)
+        .into_iter()
+        .find(|candidate| {
+            candidate.unique
+                && candidate.kind == crate::catalog::IndexKind::Scalar
+                && candidate.predicate.is_none()
+                && candidate.normalized_expressions().is_empty()
+                && candidate.normalized_fields().len() == target_fields.len()
+                && candidate.normalized_fields().iter().all(|field| {
+                    target_fields.iter().any(|target| {
+                        crate::sql::ColumnIdentifierPath::stored_field_key(target)
+                            == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+                    })
+                })
+        });
+    let Some(index) = index else {
+        return Ok(TargetIndexLookup::NoIndex);
+    };
+
+    let mut key = Vec::with_capacity(index.normalized_fields().len());
+    for field in &index.normalized_fields() {
+        let stored = crate::sql::ColumnIdentifierPath::stored_field_key(field);
+        let Some(value) = object.get(stored.as_str()) else {
+            return Ok(TargetIndexLookup::Resolved(None));
+        };
+        if crate::app::field_value_is_sql_null(Some(value), Some(schema), stored.as_str())
+            && !index.nulls_not_distinct()
+        {
+            return Ok(TargetIndexLookup::Resolved(None));
+        }
+        key.push(crate::midge::adapter::index_key_field_value(
+            &row_schema,
+            stored.as_str(),
+            value,
+        ));
+    }
+    let staged = session.map(|session| {
+        session
+            .staged_write_snapshot(table)
+            .ordered_changes()
+            .clone()
+    });
+    let owner = cassie
+        .midge
+        .unique_scalar_index_reservation_owner(table, &index, &key)
+        .map_err(QueryError::from)?;
+    let mut committed_owner_is_visible = staged.is_none();
+    if let Some(owner) = owner.as_deref() {
+        if let Some(changes) = staged.as_ref() {
+            if let Some(change) = changes.get(owner) {
+                match change {
+                    crate::app::TransactionRowChange::Upsert(payload) => {
+                        if target_key_matches(&index, payload, &row_schema, &key) {
+                            return Ok(TargetIndexLookup::Resolved(Some(owner.to_owned())));
+                        }
+                        committed_owner_is_visible = false;
+                    }
+                    crate::app::TransactionRowChange::Delete => {
+                        committed_owner_is_visible = false;
+                    }
+                }
+            } else {
+                committed_owner_is_visible = true;
+            }
+        }
+    }
+    if let Some(changes) = staged.as_ref() {
+        for (id, change) in changes {
+            let crate::app::TransactionRowChange::Upsert(payload) = change else {
+                continue;
+            };
+            if target_key_matches(&index, payload, &row_schema, &key) {
+                return Ok(TargetIndexLookup::Resolved(Some(id.clone())));
+            }
+        }
+    }
+    Ok(TargetIndexLookup::Resolved(
+        committed_owner_is_visible.then_some(owner).flatten(),
+    ))
+}
+
+fn target_key_matches(
+    index: &crate::catalog::IndexMeta,
+    payload: &serde_json::Value,
+    row_schema: &crate::midge::row_blob::RowSchema,
+    key: &[serde_json::Value],
+) -> bool {
+    let Some(object) = payload.as_object() else {
+        return false;
+    };
+    let mut actual = Vec::with_capacity(index.normalized_fields().len());
+    for field in &index.normalized_fields() {
+        let stored = crate::sql::ColumnIdentifierPath::stored_field_key(field);
+        let Some(value) = object.get(stored.as_str()) else {
+            return false;
+        };
+        actual.push(crate::midge::adapter::index_key_field_value(
+            row_schema,
+            stored.as_str(),
+            value,
+        ));
+    }
+    actual.as_slice() == key
 }
 
 pub(super) fn find_insert_conflict_row_id(
@@ -265,14 +388,21 @@ fn find_any_unique_conflict(
         let Some(value) = object.get(&constraint.field) else {
             continue;
         };
-        if crate::app::field_value_is_sql_null(Some(value), Some(schema), &constraint.field) {
+        if crate::app::field_value_is_sql_null(Some(value), Some(schema), &constraint.field)
+            && constraint.unique_null_policy != crate::catalog::UniqueNullPolicy::NotDistinct
+        {
             continue;
         }
-        if let Some(id) = cassie
-            .find_document_id_by_fields(session, table, &[(&constraint.field, value)], None)
-            .map_err(QueryError::from)?
-        {
-            return Ok(Some(id));
+        match find_target_fields_by_unique_index(
+            cassie,
+            session,
+            table,
+            std::slice::from_ref(&constraint.field),
+            object,
+            schema,
+        )? {
+            TargetIndexLookup::Resolved(Some(id)) => return Ok(Some(id)),
+            TargetIndexLookup::Resolved(None) | TargetIndexLookup::NoIndex => {}
         }
     }
 
@@ -289,27 +419,25 @@ fn find_any_unique_conflict(
             }
             continue;
         }
-        let mut values = Vec::with_capacity(fields.len());
         let mut complete = true;
         for field in &fields {
             let Some(value) = object.get(field) else {
                 complete = false;
                 break;
             };
-            if crate::app::field_value_is_sql_null(Some(value), Some(schema), field) {
+            if crate::app::field_value_is_sql_null(Some(value), Some(schema), field)
+                && !index.nulls_not_distinct()
+            {
                 complete = false;
                 break;
             }
-            values.push((field.as_str(), value));
         }
         if !complete {
             continue;
         }
-        if let Some(id) = cassie
-            .find_document_id_by_fields(session, table, &values, None)
-            .map_err(QueryError::from)?
-        {
-            return Ok(Some(id));
+        match find_target_fields_by_unique_index(cassie, session, table, &fields, object, schema)? {
+            TargetIndexLookup::Resolved(Some(id)) => return Ok(Some(id)),
+            TargetIndexLookup::Resolved(None) | TargetIndexLookup::NoIndex => {}
         }
     }
 

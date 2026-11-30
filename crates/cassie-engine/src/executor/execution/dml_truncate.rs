@@ -8,8 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::{
-    batch, check_timeout, ensure_query_memory_budget, row_id_from_batch_row, scan, Cassie,
-    CassieSession, QueryError, QueryExecutionControls, QueryResult,
+    check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls, QueryResult,
 };
 use crate::app::DiagnosticError;
 use crate::executor::execution::{command_output, materialized_projection, rollups};
@@ -144,27 +143,16 @@ fn delete_every_row(
     table: &str,
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
-    let read_controls = crate::executor::execution::entrypoints::statement_read_controls(
-        cassie,
-        Some(working),
-        controls,
-    )?;
-    let row_ids = {
-        let (_read_scope, _overlay_scope) =
-            crate::executor::execution::entrypoints::enter_statement_read(&read_controls);
-        let batches = scan::scan(cassie, Some(working), table, &read_controls)?;
-        ensure_query_memory_budget(&read_controls, &batches)?;
-        batch::flatten_batches(batches)
-            .iter()
-            .map(row_id_from_batch_row)
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    for row_id in row_ids {
-        check_timeout(controls)?;
-        cassie
-            .delete_document_for_session(Some(working), table, &row_id)
-            .map_err(QueryError::from)?;
-    }
+    check_timeout(controls)?;
+    let ranges = cassie
+        .midge
+        .collection_truncate_ranges(table)
+        .map_err(QueryError::from)?;
+    working.discard_staged_writes_for_truncated_relation(table);
+    let overlay = working
+        .transaction_storage_overlay()
+        .map_err(QueryError::from)?;
+    overlay.lock().stage_ranges(ranges);
     Ok(())
 }
 

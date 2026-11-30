@@ -35,6 +35,9 @@ mod sql_boolean_ddl_predicates;
 mod sql_boolean_mutations;
 use cassie_test_support::support_sql_fixture;
 
+#[path = "sql_mutations/mutations/bulk_memory.rs"]
+mod bulk_memory;
+
 #[path = "sql_mutations/types/json/json_array_copy.rs"]
 mod type_json_array_copy;
 

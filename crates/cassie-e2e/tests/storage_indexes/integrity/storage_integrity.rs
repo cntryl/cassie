@@ -172,6 +172,7 @@ fn should_retry_a_document_write_batch_after_a_transient_write_stall() {
     let cassie = crate::support_sql::new_in_memory_cassie().expect("create Cassie");
     cassie.startup().expect("start Cassie");
     let collection = register_collection(&cassie, "write_stall_retry");
+    cassie.midge.reset_write_stall_clear_waits_for_test();
     set_document_write_storage_failures(DocumentWriteStorageFailure::WriteStall, 2);
 
     // Act
@@ -188,6 +189,11 @@ fn should_retry_a_document_write_batch_after_a_transient_write_stall() {
     assert_eq!(
         unconsumed_failures, 0,
         "injected write stalls were not all consumed"
+    );
+    assert_eq!(
+        cassie.midge.write_stall_clear_waits_for_test(),
+        2,
+        "each transient write stall waited for native stall clearance"
     );
     assert!(cassie
         .midge

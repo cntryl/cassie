@@ -6,7 +6,7 @@ use super::{
 use parking_lot::RwLock;
 use parking_lot::{Mutex, ReentrantMutex};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -132,6 +132,7 @@ pub struct Midge {
     referential_write_gate: ReentrantMutex<()>,
     pub(super) publication: super::publication::PublicationCoordinator,
     query_scan_entries: AtomicU64,
+    write_stall_clear_waits: AtomicUsize,
     graph_reference_reads: AtomicU64,
     column_validation_reads: AtomicU64,
     column_field_reads: super::ColumnFieldReadCounters,
@@ -159,6 +160,20 @@ mod value_hook_tests {
     use cassie_core::types::Schema;
 
     #[test]
+    fn should_wait_for_database_write_stall_clear() {
+        // Arrange
+        let midge = super::super::Midge::new_in_memory("postgres").expect("memory Midge");
+
+        // Act
+        let cleared = midge
+            .wait_for_write_stall_clear("postgres", std::time::Duration::from_millis(1))
+            .expect("stall clear wait");
+
+        // Assert
+        assert!(cleared);
+    }
+
+    #[test]
     fn should_reject_graph_validation_without_engine_policy_hooks() {
         // Arrange
         let hooks = StorageValueHooks::default();
@@ -174,6 +189,36 @@ mod value_hook_tests {
 }
 
 impl Midge {
+    #[cfg(any(test, feature = "storage-test-hooks"))]
+    #[doc(hidden)]
+    pub fn reset_write_stall_clear_waits_for_test(&self) {
+        self.write_stall_clear_waits.store(0, Ordering::Relaxed);
+    }
+
+    #[cfg(any(test, feature = "storage-test-hooks"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn write_stall_clear_waits_for_test(&self) -> usize {
+        self.write_stall_clear_waits.load(Ordering::Relaxed)
+    }
+
+    /// Waits for Midge native write pressure to clear for a logical database.
+    ///
+    /// # Errors
+    ///
+    /// Returns storage errors if the database family or native wait cannot be resolved.
+    pub(crate) fn wait_for_write_stall_clear(
+        &self,
+        database: &str,
+        timeout: std::time::Duration,
+    ) -> Result<bool, CassieError> {
+        self.write_stall_clear_waits.fetch_add(1, Ordering::Relaxed);
+        let family = self.database_family(database)?.id();
+        self.engine
+            .wait_for_write_stall_clear(family, timeout)
+            .map_err(CassieError::from)
+    }
+
     /// # Errors
     /// Returns an error if the requested budget cannot be installed.
     pub fn configure_repeatable_history_budget(&self, bytes: usize) -> Result<(), CassieError> {
@@ -290,6 +335,7 @@ impl Midge {
             referential_write_gate: ReentrantMutex::new(()),
             publication: super::publication::PublicationCoordinator::default(),
             query_scan_entries: AtomicU64::new(0),
+            write_stall_clear_waits: AtomicUsize::new(0),
             graph_reference_reads: AtomicU64::new(0),
             column_validation_reads: AtomicU64::new(0),
             column_field_reads: super::ColumnFieldReadCounters::default(),

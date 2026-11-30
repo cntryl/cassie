@@ -1,7 +1,7 @@
 use super::{
     check_document_write_failure_point, encode_row, key_encoding, CassieError, DataType,
     DocumentRef, DocumentWriteFailurePoint, FieldConstraint, IndexKind, IndexMeta, Midge,
-    RowSchema, Schema, Uuid,
+    RowSchema, Schema, StorageRetryKind, Uuid,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -439,6 +439,11 @@ impl Midge {
                 Err(error) if options.replay.is_some() => return Err(error),
                 Err(error) => match commit::document_write_retry_delay(&error, attempts) {
                     Some(delay) => {
+                        if error.storage_retry_kind() == Some(StorageRetryKind::WriteStall) {
+                            let wait = std::time::Duration::from_millis(100)
+                                .saturating_mul(u32::from(attempts));
+                            let _cleared = self.wait_for_write_stall_clear(&database, wait)?;
+                        }
                         // Releases only this attempt's own guards. The gates are
                         // reentrant, so any gates an outer caller already holds
                         // stay held during the backoff.

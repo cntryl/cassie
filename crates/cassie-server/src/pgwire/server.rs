@@ -32,6 +32,8 @@ pub async fn run_with_shutdown(
     let tls_config = crate::pgwire::tls::load_server_config(
         config.pgwire_tls_cert_file.as_deref(),
         config.pgwire_tls_key_file.as_deref(),
+        config.pgwire_tls_cert_pem.as_deref(),
+        config.pgwire_tls_key_pem.as_deref(),
     )?;
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
@@ -74,6 +76,8 @@ pub async fn run_with_listener_and_shutdown(
     let tls_config = crate::pgwire::tls::load_server_config(
         config.pgwire_tls_cert_file.as_deref(),
         config.pgwire_tls_key_file.as_deref(),
+        config.pgwire_tls_cert_pem.as_deref(),
+        config.pgwire_tls_key_pem.as_deref(),
     )?;
     serve(listener, cassie, config, tls_config, shutdown).await
 }
@@ -108,6 +112,14 @@ async fn serve(
                     Ok((socket, peer)) => {
                         let peer_addr = format!("{peer}");
                         tracing::info!(target: "pgwire", peer = %peer_addr, "accepted");
+                        if let Err(error) = socket.set_nodelay(true) {
+                            tracing::warn!(
+                                target: "pgwire",
+                                peer = %peer_addr,
+                                %error,
+                                "failed to disable TCP Nagle buffering"
+                            );
+                        }
                         let Ok(permit) = admission.clone().try_acquire_owned() else {
                             tracing::warn!(target: "pgwire", peer = %peer_addr, "connection admission rejected");
                             if require_tls {

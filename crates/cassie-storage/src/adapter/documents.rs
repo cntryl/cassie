@@ -402,7 +402,7 @@ impl Midge {
         }
         let canonical_writes = self.canonicalize_document_writes(writes);
 
-        let mut attempts = 0u8;
+        let mut attempts = 0u32;
         loop {
             attempts = attempts.saturating_add(1);
 
@@ -482,8 +482,8 @@ impl Midge {
                 Err(error) => match commit::document_write_retry_delay(&error, attempts) {
                     Some(delay) => {
                         if error.storage_retry_kind() == Some(StorageRetryKind::WriteStall) {
-                            let wait = std::time::Duration::from_millis(100)
-                                .saturating_mul(u32::from(attempts));
+                            let wait =
+                                std::time::Duration::from_millis(100).saturating_mul(attempts);
                             let _cleared = self.wait_for_write_stall_clear(&database, wait)?;
                         }
                         // Releases only this attempt's own guards. The gates are

@@ -86,12 +86,16 @@ pub struct CassieRuntimeConfig {
     pub pgwire_listen: String,
     pub pgwire_tls_cert_file: Option<String>,
     pub pgwire_tls_key_file: Option<String>,
+    pub pgwire_tls_cert_pem: Option<String>,
+    pub pgwire_tls_key_pem: Option<String>,
     pub pgwire_aws_iam_trust_file: Option<String>,
     pub pgwire_workload_trust_file: Option<String>,
     pub pgwire_workload_env: Option<PgwireWorkloadEnv>,
     pub rest_listen: String,
     pub rest_tls_cert_file: Option<String>,
     pub rest_tls_key_file: Option<String>,
+    pub rest_tls_cert_pem: Option<String>,
+    pub rest_tls_key_pem: Option<String>,
     pub rest_external_https: bool,
     pub allow_insecure_non_loopback_listen: bool,
     pub admin_ui_dir: String,
@@ -222,12 +226,16 @@ impl Default for CassieRuntimeConfig {
             pgwire_listen: "127.0.0.1:5432".to_string(),
             pgwire_tls_cert_file: None,
             pgwire_tls_key_file: None,
+            pgwire_tls_cert_pem: None,
+            pgwire_tls_key_pem: None,
             pgwire_aws_iam_trust_file: None,
             pgwire_workload_trust_file: None,
             pgwire_workload_env: None,
             rest_listen: "127.0.0.1:8080".to_string(),
             rest_tls_cert_file: None,
             rest_tls_key_file: None,
+            rest_tls_cert_pem: None,
+            rest_tls_key_pem: None,
             rest_external_https: false,
             allow_insecure_non_loopback_listen: false,
             admin_ui_dir: "./ui/dist".to_string(),
@@ -357,6 +365,8 @@ impl CassieRuntimeConfig {
         }
         config.pgwire_tls_cert_file = env_reader("CASSIE_PGWIRE_TLS_CERT_FILE");
         config.pgwire_tls_key_file = env_reader("CASSIE_PGWIRE_TLS_KEY_FILE");
+        config.pgwire_tls_cert_pem = env_reader("CASSIE_PGWIRE_TLS_CERT_PEM");
+        config.pgwire_tls_key_pem = env_reader("CASSIE_PGWIRE_TLS_KEY_PEM");
         config.pgwire_aws_iam_trust_file = env_reader("CASSIE_PGWIRE_AWS_IAM_TRUST_FILE");
         config.pgwire_workload_trust_file = env_reader("CASSIE_PGWIRE_WORKLOAD_TRUST_FILE");
         config.pgwire_workload_env = workload::from_env(&env_reader)?;
@@ -365,6 +375,8 @@ impl CassieRuntimeConfig {
         }
         config.rest_tls_cert_file = env_reader("CASSIE_REST_TLS_CERT_FILE");
         config.rest_tls_key_file = env_reader("CASSIE_REST_TLS_KEY_FILE");
+        config.rest_tls_cert_pem = env_reader("CASSIE_REST_TLS_CERT_PEM");
+        config.rest_tls_key_pem = env_reader("CASSIE_REST_TLS_KEY_PEM");
         config.rest_external_https =
             parse_bool_from(&env_reader, "CASSIE_REST_EXTERNAL_HTTPS", false);
         config.allow_insecure_non_loopback_listen = parse_bool_from(

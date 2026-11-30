@@ -210,8 +210,10 @@ impl Midge {
     }
 }
 
-const DOCUMENT_WRITE_BATCH_ATTEMPTS: u8 = 8;
-const WRITE_STALL_BACKOFF_STEP: Duration = Duration::from_millis(2);
+const DOCUMENT_WRITE_BATCH_ATTEMPTS: u32 = 400;
+const WRITE_CONFLICT_ATTEMPTS: u32 = 8;
+const WRITE_STALL_BACKOFF_STEP: Duration = Duration::from_millis(5);
+const WRITE_STALL_MAX_DELAY: Duration = Duration::from_millis(250);
 
 /// Returns how long to wait before retrying a failed document write batch, or
 /// `None` when the failure must be returned to the caller.
@@ -224,24 +226,42 @@ const WRITE_STALL_BACKOFF_STEP: Duration = Duration::from_millis(2);
 /// require reconciliation after recovery before the caller considers a retry.
 pub(in crate::adapter) fn document_write_retry_delay(
     error: &CassieError,
-    attempts: u8,
+    attempts: u32,
 ) -> Option<Duration> {
-    if attempts >= DOCUMENT_WRITE_BATCH_ATTEMPTS {
-        return None;
-    }
     match error.storage_retry_kind()? {
-        StorageRetryKind::WriteConflict => Some(Duration::ZERO),
-        StorageRetryKind::WriteStall => {
-            Some(WRITE_STALL_BACKOFF_STEP.saturating_mul(u32::from(attempts)))
+        StorageRetryKind::WriteConflict => {
+            (attempts < WRITE_CONFLICT_ATTEMPTS).then_some(Duration::ZERO)
         }
+        StorageRetryKind::WriteStall => (attempts < DOCUMENT_WRITE_BATCH_ATTEMPTS).then(|| {
+            WRITE_STALL_BACKOFF_STEP
+                .saturating_mul(attempts)
+                .min(WRITE_STALL_MAX_DELAY)
+        }),
         StorageRetryKind::Fenced | StorageRetryKind::Unavailable => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{document_write_retry_delay, Duration, DOCUMENT_WRITE_BATCH_ATTEMPTS};
+    use super::{
+        document_write_retry_delay, Duration, DOCUMENT_WRITE_BATCH_ATTEMPTS,
+        WRITE_CONFLICT_ATTEMPTS,
+    };
     use crate::adapter::CassieError;
+
+    #[test]
+    fn should_keep_a_write_stall_retry_window_long_enough_for_flush_recovery() {
+        // Arrange
+        let error = CassieError::from(cntryl_midge::MidgeError::WriteStall(
+            "flush in progress".to_string(),
+        ));
+
+        // Act
+        let delay = document_write_retry_delay(&error, 100);
+
+        // Assert
+        assert_eq!(delay, Some(Duration::from_millis(250)));
+    }
 
     #[test]
     fn should_retry_a_write_conflict_immediately() {
@@ -258,6 +278,20 @@ mod tests {
     }
 
     #[test]
+    fn should_stop_retrying_a_write_conflict_after_the_conflict_attempt_limit() {
+        // Arrange
+        let error = CassieError::from(cntryl_midge::MidgeError::WriteConflict(
+            "overlap".to_string(),
+        ));
+
+        // Act
+        let delay = document_write_retry_delay(&error, WRITE_CONFLICT_ATTEMPTS);
+
+        // Assert
+        assert_eq!(delay, None);
+    }
+
+    #[test]
     fn should_back_off_linearly_before_retrying_a_write_stall() {
         // Arrange
         let error = CassieError::from(cntryl_midge::MidgeError::WriteStall("full".to_string()));
@@ -266,7 +300,7 @@ mod tests {
         let delay = document_write_retry_delay(&error, 3);
 
         // Assert
-        assert_eq!(delay, Some(Duration::from_millis(6)));
+        assert_eq!(delay, Some(Duration::from_millis(15)));
     }
 
     #[test]

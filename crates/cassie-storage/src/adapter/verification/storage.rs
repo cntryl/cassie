@@ -14,7 +14,7 @@ pub(crate) fn write_ranges(
 pub(super) fn retry_storage_write(
     mut write: impl FnMut() -> Result<(), CassieError>,
 ) -> Result<(), CassieError> {
-    let mut attempts = 1_u8;
+    let mut attempts = 1_u32;
     loop {
         match write() {
             Ok(()) => return Ok(()),

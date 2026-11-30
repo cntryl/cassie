@@ -223,14 +223,14 @@ pub(super) async fn run_connection_with_iam(
                 }
             }
             HandshakeState::Ready => {
-                handle_ready(
+                Box::pin(handle_ready(
                     cassie.clone(),
                     &runtime,
                     &mut reader,
                     &mut write_half,
                     &mut state,
                     &mut awaiting_sync,
-                )
+                ))
                 .await
             }
         };

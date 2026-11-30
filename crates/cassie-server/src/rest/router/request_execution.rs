@@ -73,7 +73,12 @@ pub(in crate::rest) async fn run_oidc_test_listener(
 
 fn rest_tls_config(cassie: &Cassie) -> Result<Option<Arc<rustls::ServerConfig>>, CassieError> {
     let options = cassie.rest_tls_options();
-    crate::rest::tls::load_server_config(options.certificate_path, options.private_key_path)
+    crate::rest::tls::load_server_config(
+        options.certificate_path,
+        options.private_key_path,
+        options.certificate_pem,
+        options.private_key_pem,
+    )
 }
 
 async fn serve(

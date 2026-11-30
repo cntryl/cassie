@@ -39,6 +39,23 @@ pub(super) struct CommittedWriteBatch {
 }
 
 impl Cassie {
+    fn commit_empty_staged_overlay(
+        &self,
+        staging: &CassieSession,
+        transactional_ddl: Option<(&str, &crate::midge::adapter::StorageOverlay)>,
+    ) -> Result<(), CassieError> {
+        if let Some((database, overlay)) = transactional_ddl {
+            self.midge.commit_storage_overlay(database, overlay)?;
+        } else {
+            let overlay = staging.transaction_storage_overlay_snapshot();
+            if overlay.has_changes() {
+                self.midge
+                    .commit_storage_overlay(&self.default_database, &overlay)?;
+            }
+        }
+        Ok(())
+    }
+
     /// A statement's metadata side effects join its working catalog stage;
     /// descriptor reads keep the caller's separately retained immutable view.
     pub(crate) fn with_statement_metadata_writer(
@@ -145,9 +162,7 @@ impl Cassie {
         }
         if writes.is_empty() && additional_data.is_none() {
             check_publication_controls(controls)?;
-            if let Some((database, overlay)) = transactional_ddl {
-                self.midge.commit_storage_overlay(database, overlay)?;
-            }
+            self.commit_empty_staged_overlay(staging, transactional_ddl)?;
             return Ok(CommittedWriteBatch {
                 changed_collections: Vec::new(),
                 copy_finish: false,

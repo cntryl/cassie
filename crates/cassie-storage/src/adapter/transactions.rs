@@ -10,7 +10,7 @@ use crate::catalog::{
 use cntryl_midge::ConflictPolicy;
 use parking_lot::Mutex;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -70,6 +70,7 @@ pub use row_fence::RetainedRowFence;
 #[derive(Debug, Clone, Default)]
 pub struct StorageOverlay {
     pub(crate) changes: BTreeMap<Vec<u8>, StorageMutation>,
+    pub(crate) ranges: BTreeSet<(Vec<u8>, Vec<u8>)>,
     sequence_cursors: Arc<sequence_owner::SequenceOwner>,
     sequence_epochs: Option<Arc<sequence_owner::EpochSelections>>,
     sequence_fork: Option<Arc<sequence_owner::SequenceForkLease>>,
@@ -81,6 +82,7 @@ pub struct StorageOverlay {
 impl PartialEq for StorageOverlay {
     fn eq(&self, other: &Self) -> bool {
         self.changes == other.changes
+            && self.ranges == other.ranges
             && self.restarted_sequences == other.restarted_sequences
             && self.sequence_epochs.as_deref().map(|owner| &owner.epochs)
                 == other.sequence_epochs.as_deref().map(|owner| &owner.epochs)
@@ -91,7 +93,16 @@ impl Eq for StorageOverlay {}
 impl StorageOverlay {
     #[must_use]
     pub fn has_changes(&self) -> bool {
-        !self.changes.is_empty()
+        !self.changes.is_empty() || !self.ranges.is_empty()
+    }
+
+    pub fn stage_ranges(&mut self, ranges: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>) {
+        for (start, end) in ranges {
+            self.changes.retain(|key, _| {
+                key.as_slice() < start.as_slice() || key.as_slice() >= end.as_slice()
+            });
+            self.ranges.insert((start, end));
+        }
     }
 
     /// Routes later allocations of a restarted published sequence through the
@@ -319,6 +330,25 @@ impl AdapterTransaction {
 
     ///
     /// # Errors
+    /// Returns an error if the native range tombstone cannot be staged.
+    pub fn delete_range(
+        &mut self,
+        start_key: Vec<u8>,
+        end_key: Vec<u8>,
+    ) -> Result<(), AdapterMutationError> {
+        self.inner_mut()
+            .delete_range(start_key.clone(), end_key.clone())
+            .map_err(AdapterMutationError::Native)?;
+        if self.stage_writes {
+            if let Some(overlay) = &self.overlay {
+                overlay.lock().ranges.insert((start_key, end_key));
+            }
+        }
+        Ok(())
+    }
+
+    ///
+    /// # Errors
     /// Returns an error if the mutation cannot be staged or applied.
     pub fn put(
         &mut self,
@@ -461,6 +491,7 @@ impl AdapterTransaction {
                             commit_native_transaction(inner, options)
                         })
                     }
+
                     #[cfg(not(all(
                         feature = "replay-benchmark-observation",
                         any(test, feature = "storage-test-hooks")
@@ -603,8 +634,12 @@ impl Midge {
                 .map_err(CassieError::from);
         }
 
-        let overlay_changes = scope.overlay.lock().changes.clone();
-        let seed_overlay = !overlay_changes.is_empty() && mode == TransactionMode::ReadOnly;
+        let overlay = scope.overlay.lock();
+        let overlay_changes = overlay.changes.clone();
+        let overlay_ranges = overlay.ranges.clone();
+        let seed_overlay = (!overlay_changes.is_empty() || !overlay_ranges.is_empty())
+            && mode == TransactionMode::ReadOnly;
+        drop(overlay);
         if !scope.stage_writes && !seed_overlay {
             return self
                 .engine
@@ -619,6 +654,9 @@ impl Midge {
             .map_err(CassieError::from)?;
         if scope.stage_writes {
             inner.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
+        }
+        for (start, end) in overlay_ranges {
+            inner.delete_range(start, end).map_err(CassieError::from)?;
         }
         for (key, change) in overlay_changes {
             if let Some(value) = change.value {
@@ -696,11 +734,15 @@ impl Midge {
         database: &str,
         overlay: &StorageOverlay,
     ) -> Result<(), CassieError> {
-        if overlay.changes.is_empty() {
+        if overlay.changes.is_empty() && overlay.ranges.is_empty() {
             return Ok(());
         }
         let mut tx = self.begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)?;
         tx.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
+        for (start, end) in &overlay.ranges {
+            tx.delete_range(start.clone(), end.clone())
+                .map_err(CassieError::from)?;
+        }
         for (key, change) in &overlay.changes {
             tx.assert_expected_value(key.clone(), &change.expected)
                 .map_err(CassieError::from)?;

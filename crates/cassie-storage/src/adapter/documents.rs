@@ -6,6 +6,8 @@ use super::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+pub type CollectionTruncateRange = (Vec<u8>, Vec<u8>);
+
 #[path = "documents/commit.rs"]
 mod commit;
 #[path = "documents/options.rs"]
@@ -77,6 +79,46 @@ struct ExistingDocumentState {
 }
 
 impl Midge {
+    /// Returns the bounded key ranges owned by a collection.
+    ///
+    /// # Errors
+    /// Returns an error if collection metadata cannot be read.
+    pub fn collection_truncate_ranges(
+        &self,
+        collection: &str,
+    ) -> Result<Vec<CollectionTruncateRange>, CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let row_schema = self.row_schema(&collection)?;
+        let mut prefixes = vec![
+            key_encoding::row_prefix(row_schema.relation_id),
+            key_encoding::column_store_collection_prefix(row_schema.relation_id),
+            key_encoding::column_batch_collection_prefix(row_schema.relation_id),
+            key_encoding::scalar_index_collection_prefix(row_schema.relation_id),
+            key_encoding::time_series_index_collection_prefix(row_schema.relation_id),
+            key_encoding::fulltext_index_collection_prefix(row_schema.relation_id),
+            key_encoding::normalized_vector_collection_prefix(row_schema.relation_id),
+            key_encoding::vector_index_collection_prefix(&collection),
+            key_encoding::vector_index_state_prefix(row_schema.relation_id),
+            key_encoding::unique_constraint_reservation_prefix(&collection),
+            key_encoding::unique_index_reservation_prefix(&collection),
+            key_encoding::generated_unique_index_reservations_prefix(&collection),
+            key_encoding::doc_prefix(&collection),
+            key_encoding::row_hash_prefix(&collection),
+            key_encoding::range_hash_prefix(&collection),
+            key_encoding::root_hash_key(&collection),
+            key_encoding::cardinality_key(&collection),
+        ];
+        prefixes.sort();
+        prefixes.dedup();
+        Ok(prefixes
+            .into_iter()
+            .map(|start| {
+                let end = cntryl_lexkey::LexKey::prefix_end(&start);
+                (start, end)
+            })
+            .collect())
+    }
+
     /// Installs a committed row for replay and durability probes.
     ///
     /// # Errors
@@ -511,6 +553,10 @@ impl Midge {
         tx: &mut crate::adapter::AdapterTransaction,
         overlay: &super::StorageOverlay,
     ) -> Result<(), CassieError> {
+        for (start, end) in &overlay.ranges {
+            tx.delete_range(start.clone(), end.clone())
+                .map_err(CassieError::from)?;
+        }
         for (key, change) in &overlay.changes {
             tx.assert_expected_value(key.clone(), &change.expected)
                 .map_err(CassieError::from)?;

@@ -3,7 +3,7 @@
 use super::{Arc, CassieError, ExpectedStorageValue, StorageMutation, StorageOverlay};
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
 use cassie_core::request::accounted::retained::{add, mul};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 // A full internal B-tree node per entry bounds sparse trees and node splits.
@@ -19,6 +19,7 @@ pub struct CopyStorageSnapshot {
 #[derive(Debug)]
 pub struct CheckpointStorageSnapshot {
     changes: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    ranges: BTreeSet<(Vec<u8>, Vec<u8>)>,
     _memory: QueryMemoryReservation,
 }
 
@@ -31,10 +32,16 @@ pub enum StagedCheckpointChange<'a> {
 impl CheckpointStorageSnapshot {
     /// The staged change for `key`, or `None` when the command did not touch it.
     pub(crate) fn get(&self, key: &[u8]) -> Option<StagedCheckpointChange<'_>> {
-        self.changes.get(key).map(|value| match value {
-            Some(bytes) => StagedCheckpointChange::Value(bytes),
-            None => StagedCheckpointChange::Deleted,
-        })
+        if let Some(value) = self.changes.get(key) {
+            return Some(match value {
+                Some(bytes) => StagedCheckpointChange::Value(bytes),
+                None => StagedCheckpointChange::Deleted,
+            });
+        }
+        self.ranges
+            .iter()
+            .any(|(start, end)| start.as_slice() <= key && key < end.as_slice())
+            .then_some(StagedCheckpointChange::Deleted)
     }
 
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&[u8], Option<&[u8]>)> {
@@ -100,7 +107,14 @@ impl StorageOverlay {
                 }
             }
         }
-        if !any {
+        let mut ranges = BTreeSet::new();
+        for (start, end) in &self.ranges {
+            controls.check_interruption()?;
+            bytes = add(bytes, add(NODE_BYTES, start.len())?)?;
+            bytes = add(bytes, add(NODE_BYTES, end.len())?)?;
+            ranges.insert((copy_bytes(start, controls)?, copy_bytes(end, controls)?));
+        }
+        if !any && self.ranges.is_empty() {
             return Ok(None);
         }
         let memory = controls.reserve_query_memory(bytes)?;
@@ -118,6 +132,7 @@ impl StorageOverlay {
         }
         Ok(Some(Arc::new(CheckpointStorageSnapshot {
             changes,
+            ranges,
             _memory: memory,
         })))
     }
@@ -170,6 +185,7 @@ impl StorageOverlay {
         }
         let mut overlay = StorageOverlay {
             changes,
+            ranges: self.ranges.clone(),
             sequence_cursors: Arc::clone(&self.sequence_cursors),
             restarted_sequences: self.restarted_sequences.clone(),
             sequence_epochs: self.sequence_epochs.clone(),
@@ -193,6 +209,7 @@ impl CopyStorageSnapshot {
     ) -> Result<bool, CassieError> {
         if !Arc::ptr_eq(&self.overlay.sequence_cursors, &other.sequence_cursors)
             || self.overlay.changes.len() != other.changes.len()
+            || self.overlay.ranges.len() != other.ranges.len()
         {
             return Ok(false);
         }
@@ -239,6 +256,16 @@ impl CopyStorageSnapshot {
                 _ => false,
             };
             if !same_value || !same_expected {
+                return Ok(false);
+            }
+        }
+        for ((left_start, left_end), (right_start, right_end)) in
+            self.overlay.ranges.iter().zip(other.ranges.iter())
+        {
+            controls.check_interruption()?;
+            if !bytes_equal(left_start, right_start, controls)?
+                || !bytes_equal(left_end, right_end, controls)?
+            {
                 return Ok(false);
             }
         }

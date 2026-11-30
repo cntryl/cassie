@@ -2,8 +2,9 @@
 //! verified summary excludes are never opened, and no segment that could hold a
 //! qualifying or staged row is skipped.
 
-use super::pair::{with_pair, Pair, COL, ROW};
+use super::pair::{with_pair, with_pair_config, Pair, COL, ROW};
 use cassie::midge::adapter::ColumnVectorReadSnapshot;
+use cassie::midge::adapter::StorageFamily;
 
 const ROWS: usize = 1_300;
 const CHUNK: usize = 260;
@@ -37,6 +38,26 @@ fn load(pair: &Pair) {
 
 fn vector(pair: &Pair) -> ColumnVectorReadSnapshot {
     pair.cassie.midge.column_vector_reads_for_diagnostics()
+}
+
+fn remove_first_summary(pair: &Pair) {
+    let midge = &pair.cassie.midge;
+    let prefix = midge
+        .column_store_summary_prefix_for_diagnostics("t_col")
+        .expect("summary prefix");
+    let summaries = midge
+        .raw_scan_prefix(StorageFamily::Data, &prefix)
+        .expect("summary scan");
+    assert!(summaries.len() > 1, "later summaries remain");
+    let (first_key, _) = summaries.first().expect("first summary slot");
+    assert_eq!(
+        first_key.strip_prefix(prefix.as_slice()),
+        Some(&[1_u8][..]),
+        "the first summary key represents the None start"
+    );
+    midge
+        .raw_delete(StorageFamily::Data, first_key)
+        .expect("remove first summary slot");
 }
 
 const SELECTIVE: &str = "SELECT a, n FROM t_col WHERE a >= 12000";
@@ -145,4 +166,82 @@ fn should_never_prune_a_segment_holding_a_row_the_open_transaction_staged() {
             "the segment holding the staged row is read"
         );
     });
+}
+
+#[test]
+fn should_return_a_leading_match_when_the_first_summary_slot_is_missing() {
+    // Arrange
+    with_pair_config(
+        |config| {
+            config.limits.parallel_aggregation_workers = 1;
+            config.limits.parallel_scan_workers = 1;
+        },
+        |pair| {
+            load(pair);
+            remove_first_summary(pair);
+            let heap = pair.sorted("SELECT a, n FROM t_row WHERE a = 0");
+            let midge = &pair.cassie.midge;
+            midge.set_column_pruning_enabled_for_diagnostics(false);
+            let unpruned = pair.sorted("SELECT a, n FROM t_col WHERE a = 0");
+            midge.set_column_pruning_enabled_for_diagnostics(true);
+            let before = vector(pair);
+
+            // Act
+            let pruned = pair.sorted("SELECT a, n FROM t_col WHERE a = 0");
+            let delta = vector(pair).since(before);
+
+            // Assert
+            assert_eq!(pruned, heap);
+            assert_eq!(pruned, unpruned);
+            assert_eq!(pruned.len(), 1, "the leading a = 0 row is returned");
+            assert!(delta.batches > 0);
+            assert!(
+                delta.segments_pruned > 0,
+                "later verified summaries still prune"
+            );
+            assert_eq!(delta.parallel_scans, 0);
+            assert_eq!(delta.last_serial_label, "column-vector-worker-limit-one");
+            assert_eq!(delta.row_documents_built, 0);
+        },
+    );
+}
+
+#[test]
+fn should_read_the_missing_leading_range_in_parallel() {
+    // Arrange
+    with_pair_config(
+        |config| {
+            config.limits.parallel_aggregation_workers = 4;
+            config.limits.parallel_scan_workers = 4;
+        },
+        |pair| {
+            load(pair);
+            remove_first_summary(pair);
+            let sql = "SELECT a, n FROM t_col WHERE a >= 0";
+            let heap = pair.sorted(&sql.replace("t_col", "t_row"));
+            let midge = &pair.cassie.midge;
+            midge.set_column_pruning_enabled_for_diagnostics(false);
+            let unpruned = pair.sorted(sql);
+            midge.set_column_pruning_enabled_for_diagnostics(true);
+            let before = vector(pair);
+
+            // Act
+            let pruned = pair.sorted(sql);
+            let delta = vector(pair).since(before);
+
+            // Assert
+            assert_eq!(pruned.len(), heap.len(), "all matching rows are returned");
+            assert_eq!(pruned, heap);
+            assert_eq!(pruned, unpruned);
+            assert!(
+                delta.parallel_scans > 0,
+                "the vector scan uses parallel workers"
+            );
+            assert!(
+                delta.partitions > 1,
+                "the vector scan reads multiple ranges"
+            );
+            assert_eq!(delta.row_documents_built, 0);
+        },
+    );
 }

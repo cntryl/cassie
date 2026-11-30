@@ -66,6 +66,37 @@ pub(crate) fn peak(world: &World) -> usize {
 }
 
 #[test]
+fn should_count_graph_paths_without_retaining_every_candidate() {
+    // Arrange
+    let world = limited(6, 208 * 1024);
+
+    // Act
+    let rows = world.fixture.rows(
+        "SELECT COUNT(*) FROM GRAPH_TABLE (g MATCH \
+         (s IS node WHERE s.num = 1) -[IS link]->{0,3} (t IS node) \
+         COLUMNS (t.num AS t)) AS graph_rows",
+    );
+    let filtered = world.fixture.rows(
+        "SELECT COUNT(*) FROM GRAPH_TABLE (g MATCH \
+         (s IS node WHERE s.num = 1) -[IS link]->{0,3} (t IS node) \
+         WHERE t.num <= 2 COLUMNS (t.num AS t)) AS graph_rows",
+    );
+    let reference = limited(6, 64 * 1024 * 1024).fixture.rows(
+        "SELECT COUNT(*) FROM (SELECT * FROM GRAPH_TABLE (g MATCH \
+         (s IS node WHERE s.num = 1) -[IS link]->{0,3} (t IS node) \
+         WHERE t.num <= 2 COLUMNS (t.num AS t)) AS graph_rows) AS retained",
+    );
+
+    // Assert
+    assert_eq!(
+        rows,
+        vec![vec![cassie::types::Value::Int64(156)]],
+        "depth-three walks from one start are 1 + 5 + 25 + 125"
+    );
+    assert_eq!(filtered, reference);
+}
+
+#[test]
 fn should_enforce_the_measured_peak_as_the_budget_boundary() {
     // Arrange
     let query = "SELECT * FROM GRAPH_TABLE (g MATCH (s IS node) -[IS link]->{1,2} (t IS node) \

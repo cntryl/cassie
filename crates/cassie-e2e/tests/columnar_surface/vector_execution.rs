@@ -133,6 +133,148 @@ fn should_report_the_vector_path_in_the_plan_output() {
 }
 
 #[test]
+fn should_read_common_type_filters_through_vector_batches() {
+    // Arrange
+    with_pair(|pair| {
+        seed_common_types(pair);
+        for query in [
+            "SELECT p FROM {t} WHERE p = 'b'",
+            "SELECT u FROM {t} WHERE u >= \
+             '00000000-0000-0000-0000-000000000002'",
+            "SELECT d FROM {t} WHERE d BETWEEN DATE '2026-01-01' AND DATE '2026-01-02'",
+            "SELECT COUNT(*) FROM {t} WHERE p IS NOT NULL",
+            "SELECT p FROM {t} WHERE p IS NOT DISTINCT FROM 'b'",
+            "SELECT p FROM {t} WHERE NOT active",
+        ] {
+            let heap = sorted(pair.run(&Pair::resolved(query, "t", "common_row")));
+            let sql = Pair::resolved(query, "t", "common_col");
+            let explained = plan(pair, &sql);
+            let before = vector(pair);
+
+            // Act
+            let column = sorted(pair.run(&sql));
+            let delta = vector(pair).since(before);
+
+            // Assert
+            assert_eq!(column, heap, "{sql}");
+            assert_eq!(
+                token(&explained, "column_vector"),
+                "eligible",
+                "{explained}"
+            );
+            assert!(delta.batches > 0, "{sql}");
+            assert_eq!(delta.row_documents_built, 0, "{sql}");
+        }
+    });
+}
+
+#[test]
+fn should_rank_common_types_through_vector_batches() {
+    // Arrange
+    with_pair(|pair| {
+        seed_common_types(pair);
+        for query in [
+            "SELECT p, d FROM {t} ORDER BY p DESC LIMIT 2",
+            "SELECT u, d FROM {t} ORDER BY u ASC LIMIT 2",
+            "SELECT p, d FROM {t} ORDER BY d DESC LIMIT 2",
+            "SELECT p, amount FROM {t} ORDER BY amount ASC LIMIT 2",
+            "SELECT p, ts FROM {t} ORDER BY ts DESC LIMIT 2",
+        ] {
+            let heap = pair.run(&Pair::resolved(query, "t", "common_row"));
+            let sql = Pair::resolved(query, "t", "common_col");
+            let explained = plan(pair, &sql);
+            let before = vector(pair);
+
+            // Act
+            let column = pair.run(&sql);
+            let delta = vector(pair).since(before);
+
+            // Assert
+            assert_eq!(column, heap, "{sql}");
+            assert_eq!(
+                token(&explained, "column_vector"),
+                "eligible",
+                "{explained}"
+            );
+            assert!(delta.batches > 0, "{sql}");
+            assert_eq!(delta.row_documents_built, 0, "{sql}");
+        }
+    });
+}
+
+fn seed_common_types(pair: &Pair) {
+    pair.run(
+        "CREATE TABLE t_common_row \
+         (p TEXT, u UUID, d DATE, amount NUMERIC(18,2), ts TIMESTAMP, active BOOLEAN)",
+    );
+    pair.run(
+        "CREATE TABLE t_common_col \
+         (p TEXT, u UUID, d DATE, amount NUMERIC(18,2), ts TIMESTAMP, active BOOLEAN) \
+         WITH (storage = column_store)",
+    );
+    for mode in [ROW, COL] {
+        pair.run(&format!(
+            "INSERT INTO t_common_{mode} VALUES \
+             ('a','00000000-0000-0000-0000-000000000001',DATE '2026-01-01',10.25, \
+              TIMESTAMP '2026-01-01 12:00:00', true), \
+             ('b','00000000-0000-0000-0000-000000000002',DATE '2026-01-02',20.50, \
+              TIMESTAMP '2026-01-02 12:00:00', false), \
+             ('c','00000000-0000-0000-0000-000000000003',DATE '2026-01-03',-3.75, \
+              TIMESTAMP '2026-01-03 12:00:00', NULL)"
+        ));
+    }
+}
+
+#[test]
+fn should_aggregate_common_types_through_vector_batches() {
+    // Arrange
+    with_pair(|pair| {
+        let columns = "u UUID, amount NUMERIC(18,2), note TEXT, active BOOLEAN";
+        pair.run(&format!("CREATE TABLE t_aggregate_row ({columns})"));
+        pair.run(&format!(
+            "CREATE TABLE t_aggregate_col ({columns}) WITH (storage = column_store)"
+        ));
+        let values = "('00000000-0000-0000-0000-000000000001', 10.25, 'a', false), \
+                      ('00000000-0000-0000-0000-000000000001', 20.50, NULL, true), \
+                      ('00000000-0000-0000-0000-000000000002', -3.75, 'b', false)";
+        for table in ["t_aggregate_row", "t_aggregate_col"] {
+            pair.run(&format!("INSERT INTO {table} VALUES {values}"));
+        }
+        for query in [
+            "SELECT SUM(amount), AVG(amount), MIN(amount), MAX(amount) FROM {t}",
+            "SELECT u, COUNT(note), SUM(amount) FROM {t} GROUP BY u",
+            "SELECT COUNT(note), COUNT(DISTINCT note) FROM {t}",
+            "SELECT COUNT(*) FILTER (WHERE amount > 10), \
+             SUM(amount) FILTER (WHERE note IS NOT NULL) FROM {t}",
+            "SELECT u, COUNT(*) FILTER (WHERE amount > 0), \
+             SUM(amount) FILTER (WHERE note IS NOT NULL) FROM {t} GROUP BY u",
+            "SELECT u FROM {t} GROUP BY u HAVING MAX(amount) > 0",
+            "SELECT u FROM {t} GROUP BY u HAVING BOOL_OR(active)",
+            "SELECT SUM(CASE WHEN note IS NOT NULL THEN amount ELSE 0 END) FROM {t}",
+        ] {
+            let heap = sorted(pair.run(&Pair::resolved(query, "t", "aggregate_row")));
+            let sql = Pair::resolved(query, "t", "aggregate_col");
+            let explained = plan(pair, &sql);
+            let before = vector(pair);
+
+            // Act
+            let column = sorted(pair.run(&sql));
+            let delta = vector(pair).since(before);
+
+            // Assert
+            assert_eq!(column, heap, "{sql}");
+            assert_eq!(
+                token(&explained, "column_vector"),
+                "eligible",
+                "{explained}"
+            );
+            assert!(delta.batches > 0, "{sql}");
+            assert_eq!(delta.row_documents_built, 0, "{sql}");
+        }
+    });
+}
+
+#[test]
 fn should_report_not_applicable_for_a_heap_table() {
     // Arrange
     with_pair(|pair| {
@@ -212,7 +354,7 @@ fn should_fall_back_with_the_unsupported_aggregate_shape_label() {
         pair.create("t", COLUMNS, ROWS);
 
         // Act
-        let observed = observe_fallback(pair, &table("SELECT COUNT(DISTINCT v) FROM {t}", COL));
+        let observed = observe_fallback(pair, &table("SELECT SUM(DISTINCT v) FROM {t}", COL));
 
         // Assert
         assert_fallback(&observed, "column-vector-unsupported-aggregate-shape");

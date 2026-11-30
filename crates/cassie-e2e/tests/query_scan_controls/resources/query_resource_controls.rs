@@ -681,3 +681,147 @@ fn should_cancel_wildcard_scan_at_the_same_controlled_storage_boundary() {
         Some(0)
     );
 }
+
+#[test]
+fn should_stream_filtered_aggregate_with_a_constant_scalar_function() {
+    // Arrange
+    let _hook_guard = query_scan_control_test_guard();
+    let cassie = configured_cassie(384 * 1_024);
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE controlled_scalar_function_aggregate (owner_id UUID, payload TEXT)",
+            vec![],
+        )
+        .expect("create table");
+    let rows = (0_u128..5_000)
+        .map(|index| {
+            (
+                Some(format!("row-{index:04}")),
+                serde_json::json!({
+                    "owner_id": format!("00000000-0000-0000-0000-{index:012x}"),
+                    "payload": "x".repeat(64),
+                }),
+            )
+        })
+        .collect();
+    cassie
+        .midge
+        .put_fresh_documents("controlled_scalar_function_aggregate", rows)
+        .expect("seed documents");
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            "SELECT COUNT(*) FROM controlled_scalar_function_aggregate \
+             WHERE owner_id = md5('0')::uuid",
+            vec![],
+        )
+        .expect("constant scalar predicate should not retain the full source");
+
+    // Assert
+    assert_eq!(result.rows(), &[vec![Value::Int64(0)]]);
+    drop(result);
+    assert_eq!(
+        cassie.metrics()["query"]["current_accounted_memory_bytes"].as_u64(),
+        Some(0),
+        "the completed aggregate releases its streaming owner"
+    );
+}
+
+#[test]
+fn should_stream_common_aggregates_across_storage_modes() {
+    // Arrange
+    let _hook_guard = query_scan_control_test_guard();
+    let cassie = configured_cassie(512 * 1_024);
+    let session = cassie.create_session("tester", None);
+    for (table, suffix) in [
+        ("controlled_row_aggregates", ""),
+        (
+            "controlled_column_aggregates",
+            " WITH (storage = column_store)",
+        ),
+    ] {
+        cassie
+            .execute_sql(
+                &session,
+                &format!(
+                    "CREATE TABLE {table} \
+                     (kind INT, owner_id UUID, day DATE, amount BIGINT, payload TEXT){suffix}"
+                ),
+                vec![],
+            )
+            .expect("create aggregate table");
+        for start in (0..5_000).step_by(500) {
+            let values = (start..start + 500)
+                .map(|index| {
+                    format!(
+                        "({}, '00000000-0000-0000-0000-{:012x}', \
+                         DATE '2026-01-15', {index}, '{}')",
+                        index % 100,
+                        index + 1,
+                        "x".repeat(64),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            cassie
+                .execute_sql(
+                    &session,
+                    &format!("INSERT INTO {table} VALUES {values}"),
+                    vec![],
+                )
+                .expect("seed aggregate table");
+        }
+
+        // Act
+        let grouped = cassie
+            .execute_sql(
+                &session,
+                &format!("SELECT kind, COUNT(*) FROM {table} GROUP BY kind"),
+                vec![],
+            )
+            .expect("grouped aggregate should stream");
+        let filtered = cassie
+            .execute_sql(
+                &session,
+                &format!(
+                    "SELECT COUNT(*), SUM(amount), MIN(amount), MAX(amount) FROM {table} \
+                     WHERE day = DATE '2026-01-15'"
+                ),
+                vec![],
+            )
+            .expect("filtered aggregate should stream");
+        let scalar = cassie
+            .execute_sql(
+                &session,
+                &format!("SELECT COUNT(*) FROM {table} WHERE owner_id = md5('0')::uuid"),
+                vec![],
+            )
+            .expect("bounded scalar predicate should stream");
+
+        // Assert
+        assert_eq!(grouped.rows().len(), 100);
+        assert!(grouped
+            .rows()
+            .iter()
+            .all(|row| row == &vec![row[0].clone(), Value::Int64(50)]));
+        assert_eq!(
+            filtered.rows(),
+            &[vec![
+                Value::Int64(5_000),
+                Value::Int64(12_497_500),
+                Value::Int64(0),
+                Value::Int64(4_999),
+            ]]
+        );
+        assert_eq!(scalar.rows(), &[vec![Value::Int64(0)]]);
+        drop((grouped, filtered, scalar));
+        assert_eq!(
+            cassie.metrics()["query"]["current_accounted_memory_bytes"].as_u64(),
+            Some(0)
+        );
+    }
+}

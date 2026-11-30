@@ -6,10 +6,10 @@
 //! integer overflow behave exactly like the row path, and groups finish in the
 //! row path's semantic key order.
 use super::group_key::{group_bytes, lane_key, supported_count_input, supported_key};
-use super::{predicate, PreparedSpecs, State};
+use super::{float_input, input_supported, predicate, PreparedSpecs, State};
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::CollectionSchema;
-use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
+use crate::executor::batch::{self, BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
 use crate::executor::execution::aggregate_exec::output_owner;
 use crate::executor::retained_memory::{add, mul, value_clone_bytes};
@@ -21,7 +21,7 @@ use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::{Entry, KeyedMap};
-use crate::types::{DataType, Value};
+use crate::types::Value;
 use std::mem::size_of;
 
 /// Dispatch label recorded when the grouped kernel serves a query.
@@ -30,18 +30,26 @@ pub(super) const DISPATCH: &str = "typed-grouped-row-order-fold";
 struct Aggregate {
     column: Option<usize>,
     template: State,
+    filter: Option<Expr>,
     /// Partials of this aggregate merge exactly (not float SUM or AVG).
     merge_safe: bool,
 }
 
 impl Aggregate {
     /// Float SUM and AVG depend on row order, so their partials do not merge.
-    fn new(column: Option<usize>, template: State, float_input: bool) -> Self {
+    fn new(
+        column: Option<usize>,
+        template: State,
+        float_input: bool,
+        filter: Option<Expr>,
+    ) -> Self {
         let merge_safe = !(matches!(template, State::Avg { .. })
-            || matches!(template, State::Sum { .. }) && float_input);
+            || matches!(template, State::Sum { .. }) && float_input)
+            && filter.is_none();
         Self {
             column,
             template,
+            filter,
             merge_safe,
         }
     }
@@ -56,11 +64,19 @@ pub(super) struct Shape {
     keys: Vec<usize>,
     aggregates: Vec<Aggregate>,
     outputs: Vec<Output>,
+    public_output_count: usize,
 }
 
 struct Group {
     values: Vec<Value>,
     states: Vec<State>,
+}
+
+#[derive(Default)]
+struct OutputPreparation {
+    aggregates: Vec<Aggregate>,
+    outputs: Vec<Output>,
+    aggregate_indices: std::collections::HashMap<String, usize>,
 }
 
 // The map must retire before the reservation that covers its groups.
@@ -119,7 +135,7 @@ pub(super) fn execute(
     if parallel.is_none() {
         while let Some(batch) = stream.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
             let batch = predicate::apply(batch, plan.filter.as_ref(), params, controls)?;
-            shape.fold(&batch, &mut groups, controls)?;
+            shape.fold(&batch, &mut groups, params, controls)?;
             drop(batch);
             #[cfg(test)]
             super::workers::cancel_after_completed_wave();
@@ -127,6 +143,24 @@ pub(super) fn execute(
     }
     check_controls(controls)?;
     let rows = shape.finish(groups, controls)?;
+    let rows = if let Some(having) = &plan.having {
+        let having = super::super::rewrite_aggregate_expr(having, &plan.group_by);
+        let filtered = crate::executor::filter::filter_batches_with_controls(
+            batch::chunk_rows(rows, DEFAULT_BATCH_SIZE),
+            &having,
+            params,
+            None,
+            &std::collections::HashMap::new(),
+            session,
+            controls,
+        )?;
+        public_rows(
+            filtered.into_iter().flatten().collect(),
+            shape.public_output_count,
+        )
+    } else {
+        rows
+    };
     check_controls(controls)?;
     if let Some(waves) = parallel.filter(|waves| waves.workers > 1) {
         cassie.runtime.record_parallel_aggregation(
@@ -146,6 +180,23 @@ pub(super) fn execute(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(rows))
+}
+
+fn public_rows(rows: Vec<BatchRow>, count: usize) -> Vec<BatchRow> {
+    rows.into_iter()
+        .map(|row| {
+            let query_memory = row.query_memory();
+            let operator_memory = row.operator_memory();
+            let data_types = row.shared_data_types();
+            let (mut entries, mut aliases) = row.into_parts();
+            entries.truncate(count);
+            aliases.retain(|(_, index)| *index < count);
+            BatchRow::with_aliases(entries, aliases)
+                .with_query_memory(query_memory)
+                .with_operator_memory(operator_memory)
+                .with_optional_data_types(data_types)
+        })
+        .collect()
 }
 
 /// The scan fields a grouped plan reads, or why it declines to the row path.
@@ -178,8 +229,24 @@ impl Shape {
         &self,
         batch: &TypedBatch,
         groups: &mut Groups,
+        params: &[Value],
         controls: &QueryExecutionControls,
     ) -> Result<(), QueryError> {
+        let mut selections = Vec::with_capacity(self.aggregates.len());
+        let mut selection_memory = controls.reserve_query_memory(0)?;
+        for aggregate in &self.aggregates {
+            let positions = if let Some(filter) = aggregate.filter.as_ref() {
+                let filtered = predicate::filter_batch(batch, filter, params, controls)?;
+                selection_memory.try_grow(mul(filtered.len(), size_of::<usize>())?)?;
+                let positions = (0..filtered.len())
+                    .map(|lane| filtered.position(lane))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Some(positions)
+            } else {
+                None
+            };
+            selections.push(positions);
+        }
         let fixed = self.group_fixed_bytes()?;
         for lane in 0..batch.len() {
             check_controls(controls)?;
@@ -199,7 +266,19 @@ impl Shape {
                     })
                 }
             };
-            for (aggregate, state) in self.aggregates.iter().zip(&mut group.states) {
+            let position = batch.position(lane)?;
+            for ((aggregate, state), selection) in self
+                .aggregates
+                .iter()
+                .zip(&mut group.states)
+                .zip(&selections)
+            {
+                if selection
+                    .as_ref()
+                    .is_some_and(|positions| positions.binary_search(&position).is_err())
+                {
+                    continue;
+                }
                 let cell = aggregate
                     .column
                     .map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
@@ -314,6 +393,68 @@ fn scan_index(prepared: &mut PreparedSpecs, field: &str) -> Result<usize, QueryE
     Ok(prepared.fields.len() - 1)
 }
 
+fn add_aggregate(
+    function: &crate::sql::ast::FunctionCall,
+    schema: &CollectionSchema,
+    prepared: &mut PreparedSpecs,
+    aggregates: &mut Vec<Aggregate>,
+    controls: &QueryExecutionControls,
+) -> Result<Option<usize>, QueryError> {
+    if function.is_distinct() || !function.order_by.is_empty() {
+        return Ok(None);
+    }
+    if let Some(filter) = function.filter.as_deref() {
+        prepared
+            .memory
+            .try_grow(crate::sql::parse_analysis::expression_clone_bytes(
+                filter, 0, controls,
+            )?)?;
+        if !predicate::collect_fields(filter, schema, &mut prepared.fields, &mut prepared.memory)? {
+            return Ok(None);
+        }
+    }
+    let Some(template) = State::new(&function.name) else {
+        return Ok(None);
+    };
+    let [Expr::Column(argument)] = function.args.as_slice() else {
+        return Ok(None);
+    };
+    let mut requires_order = false;
+    let column = match template {
+        State::Boolean(_) => {
+            let Some(field) = resolve(schema, argument) else {
+                return Ok(None);
+            };
+            if !input_supported(&template, &field.data_type) {
+                return Ok(None);
+            }
+            Some(scan_index(prepared, argument)?)
+        }
+        State::Count(_) if argument == "*" => None,
+        _ => {
+            let Some(field) = resolve(schema, argument) else {
+                return Ok(None);
+            };
+            let supported = matches!(template, State::Count(_))
+                && supported_count_input(&field.data_type)
+                || input_supported(&template, &field.data_type);
+            if !supported {
+                return Ok(None);
+            }
+            requires_order = float_input(&field.data_type);
+            Some(scan_index(prepared, argument)?)
+        }
+    };
+    let index = aggregates.len();
+    aggregates.push(Aggregate::new(
+        column,
+        template,
+        requires_order,
+        function.filter.as_deref().cloned(),
+    ));
+    Ok(Some(index))
+}
+
 /// Accepts GROUP BY bare native/text columns with COUNT, SUM, MIN, MAX and AVG.
 ///
 /// Anything else (expressions, qualified names, other key types, aggregate
@@ -347,80 +488,125 @@ fn prepare(
         keys.push(scan_index(&mut prepared, name)?);
         key_fields.push(field.name.as_str());
     }
-    let mut aggregates = Vec::new();
-    let mut outputs = Vec::with_capacity(plan.projection.len());
+    let mut output = OutputPreparation::default();
+    if !prepare_outputs(
+        plan,
+        schema,
+        controls,
+        &key_fields,
+        &mut prepared,
+        &mut output,
+    )? {
+        return Ok(None);
+    }
+    let public_output_count = output.outputs.len();
+    if plan.having.is_some()
+        && !prepare_hidden_having_outputs(plan, schema, controls, &mut prepared, &mut output)?
+    {
+        return Ok(None);
+    }
+    Ok(Some((
+        Shape {
+            keys,
+            aggregates: output.aggregates,
+            outputs: output.outputs,
+            public_output_count,
+        },
+        prepared,
+    )))
+}
+
+fn prepare_outputs(
+    plan: &LogicalPlan,
+    schema: &CollectionSchema,
+    controls: &QueryExecutionControls,
+    key_fields: &[&str],
+    prepared: &mut PreparedSpecs,
+    output: &mut OutputPreparation,
+) -> Result<bool, QueryError> {
     for item in &plan.projection {
         match item {
             SelectItem::Column { name, alias } => {
                 let Some(field) = resolve(schema, name) else {
-                    return Ok(None);
+                    return Ok(false);
                 };
                 let Some(index) = key_fields.iter().position(|key| *key == field.name) else {
-                    return Ok(None);
+                    return Ok(false);
                 };
                 let name = alias.clone().unwrap_or_else(|| {
                     crate::sql::ColumnIdentifierPath::parse(name)
                         .map_or_else(|_| name.clone(), |column| column.implicit_output_label())
                 });
                 prepared.memory.try_grow(name.len())?;
-                outputs.push(Output::Key { index, name });
+                output.outputs.push(Output::Key { index, name });
             }
             SelectItem::Function { function, alias } => {
-                if function.is_distinct()
-                    || function.filter.is_some()
-                    || !function.order_by.is_empty()
-                {
-                    return Ok(None);
-                }
-                let Some(template) = State::new(&function.name) else {
-                    return Ok(None);
-                };
-                let [Expr::Column(argument)] = function.args.as_slice() else {
-                    return Ok(None);
-                };
-                let mut float_input = false;
-                let column = match template {
-                    State::Boolean(_) => return Ok(None),
-                    State::Count(_) if argument == "*" => None,
-                    _ => {
-                        let Some(field) = resolve(schema, argument) else {
-                            return Ok(None);
-                        };
-                        let supported = if matches!(template, State::Count(_)) {
-                            supported_count_input(&field.data_type)
-                        } else {
-                            matches!(
-                                field.data_type,
-                                DataType::SmallInt
-                                    | DataType::Int
-                                    | DataType::BigInt
-                                    | DataType::Float
-                            )
-                        };
-                        if !supported {
-                            return Ok(None);
-                        }
-                        float_input = field.data_type == DataType::Float;
-                        Some(scan_index(&mut prepared, argument)?)
-                    }
+                let signature = crate::executor::execution::aggregate_signature(function);
+                let Some(index) =
+                    aggregate_index(function, &signature, schema, controls, prepared, output)?
+                else {
+                    return Ok(false);
                 };
                 let name = alias.clone().unwrap_or_else(|| function.name.clone());
                 prepared.memory.try_grow(name.len())?;
-                outputs.push(Output::Aggregate {
-                    index: aggregates.len(),
-                    name,
-                });
-                aggregates.push(Aggregate::new(column, template, float_input));
+                output.outputs.push(Output::Aggregate { index, name });
             }
-            _ => return Ok(None),
+            _ => return Ok(false),
         }
     }
-    Ok(Some((
-        Shape {
-            keys,
-            aggregates,
-            outputs,
-        },
-        prepared,
-    )))
+    Ok(true)
+}
+
+fn prepare_hidden_having_outputs(
+    plan: &LogicalPlan,
+    schema: &CollectionSchema,
+    controls: &QueryExecutionControls,
+    prepared: &mut PreparedSpecs,
+    output: &mut OutputPreparation,
+) -> Result<bool, QueryError> {
+    for spec in super::super::aggregate_specs(plan) {
+        let signature = crate::executor::execution::aggregate_signature(&spec.function);
+        let Some(index) = aggregate_index(
+            &spec.function,
+            &signature,
+            schema,
+            controls,
+            prepared,
+            output,
+        )?
+        else {
+            return Ok(false);
+        };
+        if !output
+            .outputs
+            .iter()
+            .any(|output| matches!(output, Output::Aggregate { name, .. } if name == &signature))
+        {
+            prepared.memory.try_grow(signature.len())?;
+            output.outputs.push(Output::Aggregate {
+                index,
+                name: signature,
+            });
+        }
+    }
+    Ok(true)
+}
+
+fn aggregate_index(
+    function: &crate::sql::ast::FunctionCall,
+    signature: &str,
+    schema: &CollectionSchema,
+    controls: &QueryExecutionControls,
+    prepared: &mut PreparedSpecs,
+    output: &mut OutputPreparation,
+) -> Result<Option<usize>, QueryError> {
+    if let Some(index) = output.aggregate_indices.get(signature) {
+        return Ok(Some(*index));
+    }
+    let Some(index) = add_aggregate(function, schema, prepared, &mut output.aggregates, controls)?
+    else {
+        return Ok(None);
+    };
+    output.aggregate_indices.insert(signature.to_owned(), index);
+    Ok(Some(index))
 }

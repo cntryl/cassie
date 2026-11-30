@@ -300,7 +300,7 @@ impl ScalarValue {
         }
     }
 
-    fn into_value(self) -> Value {
+    pub(crate) fn into_value(self) -> Value {
         match self {
             ScalarValue::Null => Value::Null,
             ScalarValue::Bool(value) => Value::Bool(value),

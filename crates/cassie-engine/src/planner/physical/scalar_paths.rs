@@ -157,6 +157,24 @@ fn field_index_plan_shape(
         });
     }
 
+    if equality_prefix_len > 0
+        && plan.order.is_empty()
+        && constraints
+            .keys()
+            .all(|field| fields[..equality_prefix_len].contains(field))
+    {
+        return Some(ScalarIndexPlanShape {
+            path: ScalarIndexPlanPath::PrefixScan,
+            equality_prefix_len,
+            range_field_index: None,
+            order_columns_used: order_shape.order_columns_used,
+            order_by_row_id: order_shape.order_by_row_id,
+            reverse: order_shape.reverse,
+            order_satisfied: order_shape.order_satisfied,
+            null_keys: ScalarIndexNullKeys::Excluded,
+        });
+    }
+
     if order_shape.order_columns_used > 0 && plan.limit_value().is_some() {
         if !order_shape.order_satisfied
             && (equality_prefix_len > 0

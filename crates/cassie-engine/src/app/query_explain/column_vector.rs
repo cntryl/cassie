@@ -17,6 +17,7 @@ pub(super) fn section(
 ) -> Result<String, CassieError> {
     let eligibility = crate::executor::column_vector_eligibility(
         cassie,
+        runtime.0,
         &physical.logical,
         runtime.1,
         allocation.controls(),

@@ -1,5 +1,5 @@
 //! Bounded streaming waves; each worker owns one contiguous input batch.
-use super::{consume, Spec, State};
+use super::{consume, consume_spec, Spec, State};
 use crate::app::Cassie;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::{Partitioning, TypedScanStream};
@@ -97,7 +97,7 @@ pub(super) fn consume_stream(
         diagnostic.partitions += wave.len();
         if wave.len() == 1 {
             for spec in &mut *specs {
-                consume(&mut spec.state, spec.column, &wave[0], controls)?;
+                consume_spec(spec, &wave[0], params, controls)?;
             }
         } else {
             diagnostic.workers = diagnostic.workers.max(wave.len());

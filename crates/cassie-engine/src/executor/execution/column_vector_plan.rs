@@ -8,7 +8,7 @@
 //! opens its source, so plan text and execution agree.
 
 use super::{
-    aggregate_exec, projected_read, scan, virtual_views, Cassie, LogicalPlan,
+    aggregate_exec, ordered_read, projected_read, scan, virtual_views, Cassie, LogicalPlan,
     QueryExecutionControls, Value,
 };
 use crate::executor::typed_batch::column_vector_eligibility::type_eligibility;
@@ -24,6 +24,7 @@ use crate::types::row_identity::is_row_identity_column;
 /// Returns resource-limit and cancellation errors from the planning reads.
 pub(crate) fn column_vector_eligibility(
     cassie: &Cassie,
+    session: Option<&crate::app::CassieSession>,
     plan: &LogicalPlan,
     params: &[Value],
     controls: &QueryExecutionControls,
@@ -65,6 +66,11 @@ pub(crate) fn column_vector_eligibility(
             .projection
             .iter()
             .any(|item| matches!(item, SelectItem::Function { .. }));
+    if !aggregates
+        && ordered_read::column_vector_top_k_candidate(cassie, session, plan, params, controls)?
+    {
+        return Ok(ColumnVectorEligibility::Eligible);
+    }
     let fields = if aggregates {
         match aggregate_exec::typed::explain_shape(plan, &schema, params, controls)? {
             aggregate_exec::typed::PlanShape::Fields(fields) => fields,

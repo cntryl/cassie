@@ -116,7 +116,7 @@ impl RuntimeState {
         metrics.read_paths.last_index_scan_collection = collection.to_string();
         metrics.read_paths.last_index_scan_index = index.to_string();
         metrics.read_paths.last_index_scan_mode = mode.to_string();
-        let _ = rows;
+        metrics.read_paths.last_index_scan_rows = rows as u64;
         update(&mut metrics);
     }
 }

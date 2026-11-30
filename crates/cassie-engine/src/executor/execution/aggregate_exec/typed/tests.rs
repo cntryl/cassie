@@ -626,10 +626,57 @@ fn should_handoff_encoded_numeric_predicates_to_typed_aggregates_without_objects
             .snapshot()
             .aggregate_acceleration
             .direct_scans,
-        after.aggregate_acceleration.direct_scans
+        after.aggregate_acceleration.direct_scans + 1
     );
     drop((session, cassie));
     std::fs::remove_dir_all(path).expect("cleanup");
+}
+
+#[test]
+fn should_fold_immutable_predicate_functions_once_per_statement() {
+    // Arrange
+    let config = crate::config::CassieRuntimeConfig::from_env().expect("config");
+    let cassie = Cassie::new_in_memory_with_config(config).expect("Cassie");
+    let session = cassie.create_session("tester", None);
+    cassie.startup().expect("startup");
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE folded_aggregate (owner UUID, amount INT)",
+            vec![],
+        )
+        .expect("table");
+    for start in (0..128).step_by(32) {
+        let values = (start..start + 32)
+            .map(|index| format!("('00000000-0000-0000-0000-{index:012x}', {index})"))
+            .collect::<Vec<_>>()
+            .join(",");
+        cassie
+            .execute_sql(
+                &session,
+                &format!("INSERT INTO folded_aggregate VALUES {values}"),
+                vec![],
+            )
+            .expect("rows");
+    }
+    crate::executor::filter::hash_functions::reset_md5_calls();
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            "SELECT COUNT(*) FROM folded_aggregate WHERE owner = md5('0')::uuid",
+            vec![],
+        )
+        .expect("folded aggregate");
+
+    // Assert
+    assert_eq!(result.rows(), vec![vec![Value::Int64(0)]]);
+    assert_eq!(
+        crate::executor::filter::hash_functions::md5_calls(),
+        1,
+        "the immutable subtree is evaluated once, then reused by every lane"
+    );
 }
 
 #[test]
@@ -791,29 +838,9 @@ fn should_keep_excluded_aggregate_combinations_on_existing_fallback() {
             Value::Int64(3),
         ),
         (
-            "SELECT COUNT(DISTINCT n) AS counted FROM fallback",
-            vec![],
-            Value::Int64(2),
-        ),
-        (
-            "SELECT SUM(n) FILTER (WHERE label='keep') AS total FROM fallback",
-            vec![],
-            Value::Int64(5),
-        ),
-        (
             "SELECT SUM(n ORDER BY n DESC) AS total FROM fallback",
             vec![],
             Value::Int64(7),
-        ),
-        (
-            "SELECT SUM(CASE WHEN n > 0 THEN n ELSE 0 END) AS total FROM fallback",
-            vec![],
-            Value::Int64(7),
-        ),
-        (
-            "SELECT SUM(n) AS total FROM fallback WHERE label='keep'",
-            vec![],
-            Value::Int64(5),
         ),
     ] {
         let statement = crate::sql::parse_statement(sql).expect("statement");
@@ -836,8 +863,8 @@ fn should_keep_excluded_aggregate_combinations_on_existing_fallback() {
         super::super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
             .expect("plan");
     assert!(try_execute(&cassie, Some(&session), &plan, &[], &controls)
-        .expect("group decline")
-        .is_none());
+        .expect("grouped typed aggregate")
+        .is_some());
     let grouped = cassie
         .execute_sql(&session, grouped_sql, vec![])
         .expect("grouped fallback");
@@ -926,8 +953,13 @@ fn should_preserve_session_visibility_through_encoded_aggregation() {
     assert_eq!(own.rows(), vec![vec![Value::Int64(18)]]);
     assert_eq!(committed.rows(), vec![vec![Value::Int64(7)]]);
     assert!(
-        cassie.runtime.snapshot().column_batches.scans > before.column_batches.scans,
-        "unmodified session can use encoded owner"
+        cassie
+            .runtime
+            .snapshot()
+            .aggregate_acceleration
+            .direct_scans
+            > before.aggregate_acceleration.direct_scans,
+        "unmodified session can use direct encoded aggregate acceleration"
     );
     cassie
         .execute_sql(&session, "ROLLBACK", vec![])

@@ -15,6 +15,14 @@ pub(super) fn execute(
     graph_table::execute(env, source, outer_row, qualify)
 }
 
+pub(super) fn try_execute_count(
+    env: &SourceExecutionEnv<'_>,
+    plan: &crate::planner::logical::LogicalPlan,
+    outer_row: Option<&BatchRow>,
+) -> Result<Option<Vec<BatchRow>>, super::QueryError> {
+    graph_table::try_execute_count(env, plan, outer_row)
+}
+
 pub(super) fn execute_weighted(
     env: &SourceExecutionEnv<'_>,
     name: &str,

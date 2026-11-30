@@ -12,6 +12,8 @@ use std::mem::size_of;
 mod authoritative;
 pub(crate) use authoritative::{PartitionBatches, PartitionedScan, Partitioning};
 
+const DOCUMENT_BATCH_ROWS: usize = 256;
+
 pub(crate) struct TypedScanStream<'a> {
     cassie: &'a Cassie,
     cursor: Option<SessionRowCursor>,
@@ -273,7 +275,7 @@ impl<'a> TypedScanStream<'a> {
             .expect("row source exists without encoded source")
             .next_accounted_documents(
                 &self.cassie.midge,
-                DEFAULT_BATCH_SIZE.min(max_rows),
+                DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows),
                 self.controls,
             )
             .map_err(|error| controlled_storage_error(self.cassie, error))?;

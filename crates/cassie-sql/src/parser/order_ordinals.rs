@@ -11,6 +11,7 @@ use super::{Expr, OrderExpr, SelectItem, SqlError};
 pub(super) fn resolve_order_ordinals(
     order: Vec<OrderExpr>,
     projection: &[SelectItem],
+    wildcard_columns: &[String],
 ) -> Result<Vec<OrderExpr>, SqlError> {
     order
         .into_iter()
@@ -45,7 +46,7 @@ pub(super) fn resolve_order_ordinals(
                 }
                 return Ok(item);
             };
-            let expr = output_column_at(position, projection)?;
+            let expr = output_column_at(position, projection, wildcard_columns)?;
             if !ordinal_survives_alias_capture(position, &expr, projection) {
                 return Ok(item);
             }
@@ -62,7 +63,7 @@ pub(super) fn validate_set_order_ordinals(
 ) -> Result<(), SqlError> {
     for item in order {
         if let Expr::IntegerLiteral(position) = item.expr {
-            output_column_at(position, projection)?;
+            output_column_at(position, projection, &[])?;
         }
     }
     Ok(())
@@ -113,7 +114,11 @@ fn alias_of(item: &SelectItem) -> Option<&str> {
     }
 }
 
-fn output_column_at(position: i64, projection: &[SelectItem]) -> Result<Expr, SqlError> {
+fn output_column_at(
+    position: i64,
+    projection: &[SelectItem],
+    wildcard_columns: &[String],
+) -> Result<Expr, SqlError> {
     let not_in_list = || {
         SqlError::syntax(format!(
             "ORDER BY position {position} is not in select list"
@@ -123,17 +128,40 @@ fn output_column_at(position: i64, projection: &[SelectItem]) -> Result<Expr, Sq
         .ok()
         .and_then(|position| position.checked_sub(1))
         .ok_or_else(not_in_list)?;
-    let wildcard =
-        || SqlError::unsupported("ORDER BY position is not supported with SELECT *".into());
-    if projection.iter().take(index).any(is_wildcard) {
-        return Err(wildcard());
+    if !wildcard_columns.is_empty() {
+        let mut remaining = index;
+        for item in projection {
+            if is_wildcard(item) {
+                if remaining < wildcard_columns.len() {
+                    return Ok(Expr::Column(
+                        crate::column_identifier::ColumnIdentifierPath::stored_field_key(
+                            &wildcard_columns[remaining],
+                        ),
+                    ));
+                }
+                remaining -= wildcard_columns.len();
+                continue;
+            }
+            if remaining == 0 {
+                return output_column(item);
+            }
+            remaining -= 1;
+        }
+        return Err(not_in_list());
     }
-    match projection.get(index).ok_or_else(not_in_list)? {
-        SelectItem::Wildcard => Err(wildcard()),
+    if projection.iter().take(index).any(is_wildcard) {
+        return Err(wildcard_error());
+    }
+    output_column(projection.get(index).ok_or_else(not_in_list)?)
+}
+
+fn output_column(item: &SelectItem) -> Result<Expr, SqlError> {
+    match item {
+        SelectItem::Wildcard => Err(wildcard_error()),
         SelectItem::Column { name, .. }
             if crate::column_identifier::ColumnIdentifierPath::is_qualified_wildcard(name) =>
         {
-            Err(wildcard())
+            Err(wildcard_error())
         }
         SelectItem::Column { name, alias } => Ok(Expr::Column(alias.as_deref().map_or_else(
             || name.clone(),
@@ -159,6 +187,10 @@ fn output_column_at(position: i64, projection: &[SelectItem]) -> Result<Expr, Sq
             "ORDER BY position of an unaliased window function is not supported".into(),
         )),
     }
+}
+
+fn wildcard_error() -> SqlError {
+    SqlError::unsupported("ORDER BY position is not supported with SELECT *".into())
 }
 
 fn is_wildcard(item: &SelectItem) -> bool {

@@ -10,6 +10,9 @@ use crate::executor::typed_batch::{check_controls, Cell, TypedBatch};
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
+use crate::types::semantic::SemanticKey;
+use crate::types::semantic_index::KeyedSet;
+use crate::types::typed::TypedValue;
 use crate::types::{DataType, Value};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -21,7 +24,7 @@ mod predicate;
 mod vector_waves;
 mod workers;
 
-enum State {
+pub(super) enum State {
     Boolean(BooleanState),
     Count(i64),
     Sum { sum: NumericSum, seen: bool },
@@ -79,6 +82,10 @@ impl State {
                 match cell {
                     Cell::Integer(value) => sum.add_int(value),
                     Cell::Float(value) => sum.add_float(value),
+                    Cell::Scalar(Value::Typed(TypedValue::Numeric(value))) => {
+                        sum.add_numeric(value)?;
+                    }
+                    Cell::Scalar(Value::Typed(TypedValue::Real(value))) => sum.add_real(*value),
                     _ => return Err(invalid_input()),
                 }
                 *seen = true;
@@ -87,16 +94,18 @@ impl State {
                 match cell {
                     Cell::Integer(value) => sum.add_int(value),
                     Cell::Float(value) => sum.add_float(value),
+                    Cell::Scalar(Value::Typed(TypedValue::Numeric(value))) => {
+                        sum.add_numeric(value)?;
+                    }
+                    Cell::Scalar(Value::Typed(TypedValue::Real(value))) => {
+                        sum.add_float(f64::from(*value));
+                    }
                     _ => return Err(invalid_input()),
                 }
                 *count = count.checked_add(1).ok_or_else(count_overflow)?;
             }
             Self::MinMax { selected, max } => {
-                let value = match cell {
-                    Cell::Integer(value) => Value::Int64(value),
-                    Cell::Float(value) => Value::Float64(value),
-                    _ => return Err(invalid_input()),
-                };
+                let value = cell.to_owned();
                 if selected.as_ref().is_none_or(|previous| {
                     let order = crate::executor::semantic::compare_values(&value, previous);
                     if *max {
@@ -129,6 +138,45 @@ struct Spec {
     name: String,
     state: State,
     merge_safe: bool,
+    distinct: Option<Distinct>,
+    filter: Option<Expr>,
+    expression: Option<Expr>,
+}
+
+struct Distinct {
+    keys: KeyedSet<SemanticKey>,
+    memory: crate::runtime::QueryMemoryReservation,
+}
+
+impl Distinct {
+    fn new(controls: &QueryExecutionControls) -> Result<Self, QueryError> {
+        Ok(Self {
+            keys: KeyedSet::new(Some(controls))?,
+            memory: controls.reserve_query_memory(0)?,
+        })
+    }
+
+    fn insert(
+        &mut self,
+        cell: Cell<'_>,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, QueryError> {
+        if matches!(cell, Cell::Null) {
+            return Ok(false);
+        }
+        let value = cell.to_owned();
+        let key = SemanticKey::single(&value);
+        if self.keys.contains(&key) {
+            return Ok(false);
+        }
+        self.memory.try_grow(add(
+            key.estimated_bytes(),
+            add(size_of::<SemanticKey>(), 64)?,
+        )?)?;
+        self.keys.insert(key)?;
+        controls.check_interruption()?;
+        Ok(true)
+    }
 }
 
 fn count_overflow() -> QueryError {
@@ -149,6 +197,50 @@ fn consume(
         check_controls(controls)?;
         let cell = column.map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
         state.update(cell)?;
+        controls.aggregate_input_retained()?;
+        check_controls(controls)?;
+    }
+    Ok(())
+}
+
+fn consume_spec(
+    spec: &mut Spec,
+    batch: &TypedBatch,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+) -> Result<(), QueryError> {
+    let filtered;
+    let input = if let Some(filter) = spec.filter.as_ref() {
+        filtered = predicate::filter_batch(batch, filter, params, controls)?;
+        &filtered
+    } else {
+        batch
+    };
+    let projected;
+    let (batch, column) = if let Some(expression) = spec.expression.as_ref() {
+        projected = input.project(
+            controls,
+            &[SelectItem::Expr {
+                expr: expression.clone(),
+                alias: None,
+            }],
+            params,
+            &std::collections::HashMap::new(),
+            None,
+        )?;
+        (&projected, Some(0))
+    } else {
+        (input, spec.column)
+    };
+    for lane in 0..batch.len() {
+        check_controls(controls)?;
+        let cell = column.map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
+        if let Some(distinct) = spec.distinct.as_mut() {
+            if !distinct.insert(cell, controls)? {
+                continue;
+            }
+        }
+        spec.state.update(cell)?;
         controls.aggregate_input_retained()?;
         check_controls(controls)?;
     }
@@ -318,72 +410,18 @@ fn prepare_specs(
         let SelectItem::Function { function, alias } = item else {
             return Ok(None);
         };
-        // Aggregate-local predicates, deduplication and ordering use the
-        // controlled scalar path until native per-aggregate selections exist.
-        if function.is_distinct() || function.filter.is_some() || !function.order_by.is_empty() {
-            return Ok(None);
-        }
-        let Some(state) = State::new(&function.name) else {
+        let Some(spec) = prepare_spec(
+            function,
+            alias.as_deref(),
+            schema,
+            controls,
+            &mut fields,
+            &mut memory,
+        )?
+        else {
             return Ok(None);
         };
-        let [Expr::Column(field)] = function.args.as_slice() else {
-            return Ok(None);
-        };
-        // Parsing references and formatting signatures retain bounded temporary strings.
-        memory.try_grow(mul(
-            add(
-                field.len(),
-                add(function.name.len(), alias.as_ref().map_or(0, String::len))?,
-            )?,
-            64,
-        )?)?;
-        let (column, merge_safe) = if field == "*" && matches!(state, State::Count(_)) {
-            (None, true)
-        } else {
-            let Ok(reference) = crate::sql::ColumnIdentifierPath::parse(field) else {
-                return Ok(None);
-            };
-            if reference.is_qualified() {
-                return Ok(None);
-            }
-            let Some(entry) = schema
-                .fields
-                .iter()
-                .find(|entry| reference.matches_field_name(&entry.name))
-            else {
-                return Ok(None);
-            };
-            let supported_input = if matches!(state, State::Boolean(_)) {
-                entry.data_type == DataType::Boolean
-            } else {
-                matches!(
-                    entry.data_type,
-                    DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Float
-                )
-            };
-            if !supported_input {
-                return Ok(None);
-            }
-            let index = fields
-                .iter()
-                .position(|name| name == field)
-                .unwrap_or(fields.len());
-            if index == fields.len() {
-                memory.try_grow(field.len())?;
-                fields.push(field.clone());
-            }
-            let merge_safe = !(matches!(state, State::Avg { .. })
-                || matches!(state, State::Sum { .. }) && entry.data_type == DataType::Float);
-            (Some(index), merge_safe)
-        };
-        specs.push(Spec {
-            column,
-            name: alias
-                .clone()
-                .unwrap_or_else(|| super::super::aggregate_signature(function)),
-            state,
-            merge_safe,
-        });
+        specs.push(spec);
     }
     Ok(Some(PreparedSpecs {
         specs,
@@ -392,12 +430,201 @@ fn prepare_specs(
     }))
 }
 
+fn prepare_spec(
+    function: &crate::sql::ast::FunctionCall,
+    alias: Option<&str>,
+    schema: &crate::catalog::CollectionSchema,
+    controls: &QueryExecutionControls,
+    fields: &mut Vec<String>,
+    memory: &mut crate::runtime::QueryMemoryReservation,
+) -> Result<Option<Spec>, QueryError> {
+    if !function.order_by.is_empty()
+        || function.is_distinct() && !function.name.eq_ignore_ascii_case("count")
+    {
+        return Ok(None);
+    }
+    let Some(state) = State::new(&function.name) else {
+        return Ok(None);
+    };
+    if let Some(filter) = function.filter.as_deref() {
+        memory.try_grow(crate::sql::parse_analysis::expression_clone_bytes(
+            filter, 0, controls,
+        )?)?;
+        if !predicate::collect_fields(filter, schema, fields, memory)? {
+            return Ok(None);
+        }
+    }
+    let [argument] = function.args.as_slice() else {
+        return Ok(None);
+    };
+    let direct_field = match argument {
+        Expr::Column(field) => Some(field.as_str()),
+        _ => None,
+    };
+    memory.try_grow(mul(
+        add(
+            direct_field.map_or(128, str::len),
+            add(function.name.len(), alias.map_or(0, str::len))?,
+        )?,
+        64,
+    )?)?;
+    let (column, merge_safe, expression) =
+        if direct_field == Some("*") && matches!(state, State::Count(_)) {
+            if function.is_distinct() {
+                return Ok(None);
+            }
+            (None, true, None)
+        } else if let Some(field) = direct_field {
+            let Some((column, merge_safe)) =
+                prepare_direct_field(field, &state, schema, fields, memory)?
+            else {
+                return Ok(None);
+            };
+            (Some(column), merge_safe, None)
+        } else {
+            let Some(expression) =
+                prepare_expression(argument, &state, schema, fields, memory, controls)?
+            else {
+                return Ok(None);
+            };
+            (None, false, Some(expression))
+        };
+    Ok(Some(Spec {
+        column,
+        name: alias.map_or_else(
+            || super::super::aggregate_signature(function),
+            str::to_owned,
+        ),
+        state,
+        merge_safe: merge_safe && !function.is_distinct() && function.filter.is_none(),
+        distinct: function
+            .is_distinct()
+            .then(|| Distinct::new(controls))
+            .transpose()?,
+        filter: function.filter.as_deref().cloned(),
+        expression,
+    }))
+}
+
+fn prepare_direct_field(
+    field: &str,
+    state: &State,
+    schema: &crate::catalog::CollectionSchema,
+    fields: &mut Vec<String>,
+    memory: &mut crate::runtime::QueryMemoryReservation,
+) -> Result<Option<(usize, bool)>, QueryError> {
+    let Ok(reference) = crate::sql::ColumnIdentifierPath::parse(field) else {
+        return Ok(None);
+    };
+    if reference.is_qualified() {
+        return Ok(None);
+    }
+    let Some(entry) = schema
+        .fields
+        .iter()
+        .find(|entry| reference.matches_field_name(&entry.name))
+    else {
+        return Ok(None);
+    };
+    if !input_supported(state, &entry.data_type) {
+        return Ok(None);
+    }
+    let index = fields
+        .iter()
+        .position(|name| name == field)
+        .unwrap_or(fields.len());
+    if index == fields.len() {
+        memory.try_grow(field.len())?;
+        fields.push(field.to_owned());
+    }
+    let merge_safe = !(matches!(state, State::Avg { .. })
+        || matches!(state, State::Sum { .. }) && float_input(&entry.data_type));
+    Ok(Some((index, merge_safe)))
+}
+
+fn prepare_expression(
+    expression: &Expr,
+    state: &State,
+    schema: &crate::catalog::CollectionSchema,
+    fields: &mut Vec<String>,
+    memory: &mut crate::runtime::QueryMemoryReservation,
+    controls: &QueryExecutionControls,
+) -> Result<Option<Expr>, QueryError> {
+    memory.try_grow(crate::sql::parse_analysis::expression_clone_bytes(
+        expression, 0, controls,
+    )?)?;
+    if !predicate::collect_fields(expression, schema, fields, memory)? {
+        return Ok(None);
+    }
+    let source_schema = crate::types::Schema::from_iter(
+        schema
+            .fields
+            .iter()
+            .map(|field| (field.name.clone(), field.data_type.clone())),
+    );
+    let Some(data_type) = crate::sql::binder::infer_expr_type(
+        expression,
+        &source_schema,
+        &std::collections::HashMap::new(),
+        &[],
+    ) else {
+        return Ok(None);
+    };
+    Ok(input_supported(state, &data_type).then(|| expression.clone()))
+}
+
+pub(super) fn input_supported(state: &State, data_type: &DataType) -> bool {
+    match state {
+        State::Boolean(_) => data_type == &DataType::Boolean,
+        State::Count(_) => !matches!(
+            data_type,
+            DataType::Json
+                | DataType::Jsonb
+                | DataType::JsonPath
+                | DataType::Array(_)
+                | DataType::Composite(_)
+                | DataType::Domain(_)
+                | DataType::Enum(_)
+                | DataType::Vector(_)
+        ),
+        State::Sum { .. } | State::Avg { .. } => matches!(
+            data_type,
+            DataType::SmallInt
+                | DataType::Int
+                | DataType::BigInt
+                | DataType::Float
+                | DataType::Extended(
+                    crate::types::extended::ExtendedType::Real
+                        | crate::types::extended::ExtendedType::Numeric(_)
+                )
+        ),
+        State::MinMax { .. } => !matches!(
+            data_type,
+            DataType::Json
+                | DataType::Jsonb
+                | DataType::JsonPath
+                | DataType::Array(_)
+                | DataType::Composite(_)
+                | DataType::Domain(_)
+                | DataType::Enum(_)
+                | DataType::Vector(_)
+        ),
+    }
+}
+
+pub(super) fn float_input(data_type: &DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::Float | DataType::Extended(crate::types::extended::ExtendedType::Real)
+    )
+}
+
 fn eligible(plan: &LogicalPlan) -> bool {
     !plan.projection.is_empty()
         && plan.command.is_none()
         && plan.ctes.is_empty()
         && !plan.grouping_subtotal
-        && plan.having.is_none()
+        && (plan.having.is_none() || !plan.group_by.is_empty())
         && plan.order.is_empty()
         && plan.limit.is_none()
         && plan.offset.is_none()

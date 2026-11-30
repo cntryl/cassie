@@ -5,6 +5,19 @@ use super::{QueryError, Value};
 use crate::types::typed::TypedValue;
 use md5::Digest;
 
+#[cfg(test)]
+static MD5_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn reset_md5_calls() {
+    MD5_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn md5_calls() -> usize {
+    MD5_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The argument marker the binder appends to `md5(bytea)`, selecting the
 /// binary overload over the shared string carrier.
 pub(crate) const MD5_BYTEA_MARKER: bool = true;
@@ -52,8 +65,14 @@ pub(super) fn evaluate(name: &str, args: &[Value]) -> Option<Result<Value, Query
         return Some(Ok(Value::Null));
     }
     Some(match (name, args) {
-        ("md5", [value]) => text(value).map(|text| Value::String(hex(&md5::Md5::digest(text)))),
+        ("md5", [value]) => {
+            #[cfg(test)]
+            MD5_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            text(value).map(|text| Value::String(hex(&md5::Md5::digest(text))))
+        }
         ("md5", [value, Value::Bool(MD5_BYTEA_MARKER)]) => {
+            #[cfg(test)]
+            MD5_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             bytea(value).map(|bytes| Value::String(hex(&md5::Md5::digest(bytes))))
         }
         ("crc32", [value]) => bytea(value).map(|bytes| Value::Int64(i64::from(crc32(&bytes)))),

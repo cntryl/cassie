@@ -21,6 +21,8 @@ pub struct CassieRuntimeConfigState {
 pub struct RestTlsOptions<'a> {
     pub certificate_path: Option<&'a str>,
     pub private_key_path: Option<&'a str>,
+    pub certificate_pem: Option<&'a str>,
+    pub private_key_pem: Option<&'a str>,
     pub external_https: bool,
     pub allow_insecure_non_loopback: bool,
 }
@@ -58,6 +60,8 @@ pub struct Cassie {
     pub(crate) default_database: String,
     pub(crate) rest_tls_cert_file: Option<String>,
     pub(crate) rest_tls_key_file: Option<String>,
+    pub(crate) rest_tls_cert_pem: Option<String>,
+    pub(crate) rest_tls_key_pem: Option<String>,
     pub(crate) rest_external_https: bool,
     pub(crate) allow_insecure_non_loopback_listen: bool,
     pub started: Arc<AtomicBool>,
@@ -122,7 +126,7 @@ impl Cassie {
     /// Reports whether the REST listener has a configured TLS identity.
     #[must_use]
     pub fn rest_tls_enabled(&self) -> bool {
-        self.rest_tls_cert_file.is_some()
+        self.rest_tls_cert_file.is_some() || self.rest_tls_cert_pem.is_some()
     }
 
     /// Reports whether direct TLS or the explicit external-HTTPS deployment
@@ -139,6 +143,8 @@ impl Cassie {
         RestTlsOptions {
             certificate_path: self.rest_tls_cert_file.as_deref(),
             private_key_path: self.rest_tls_key_file.as_deref(),
+            certificate_pem: self.rest_tls_cert_pem.as_deref(),
+            private_key_pem: self.rest_tls_key_pem.as_deref(),
             external_https: self.rest_external_https,
             allow_insecure_non_loopback: self.allow_insecure_non_loopback_listen,
         }

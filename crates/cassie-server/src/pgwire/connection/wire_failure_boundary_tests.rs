@@ -59,14 +59,14 @@ fn handle_frame<'a>(
         let mut reader = tokio::io::BufReader::new(read);
         client.write_all(frame).await.unwrap();
         let mut output = Vec::new();
-        let step = super::handle_ready(
+        let step = Box::pin(super::handle_ready(
             Arc::clone(cassie),
             cassie.runtime(),
             &mut reader,
             &mut output,
             state,
             awaiting_sync,
-        )
+        ))
         .await;
         assert!(matches!(
             step,

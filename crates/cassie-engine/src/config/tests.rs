@@ -283,6 +283,64 @@ fn should_parse_pgwire_tls_file_paths() {
 }
 
 #[test]
+fn should_parse_pgwire_tls_pem_values() {
+    // Arrange
+    let values = HashMap::from([
+        ("CASSIE_PGWIRE_TLS_CERT_PEM", "certificate-pem"),
+        ("CASSIE_PGWIRE_TLS_KEY_PEM", "private-key-pem"),
+    ]);
+
+    // Act
+    let config =
+        CassieRuntimeConfig::from_env_reader(env_reader(values)).expect("pgwire TLS PEM values");
+
+    // Assert
+    assert_eq!(
+        config.pgwire_tls_cert_pem.as_deref(),
+        Some("certificate-pem")
+    );
+    assert_eq!(
+        config.pgwire_tls_key_pem.as_deref(),
+        Some("private-key-pem")
+    );
+}
+
+#[test]
+fn should_accept_pgwire_pem_identity_for_non_loopback_listener() {
+    // Arrange
+    let values = HashMap::from([
+        ("CASSIE_PGWIRE_LISTEN", "0.0.0.0:5432"),
+        ("CASSIE_PGWIRE_TLS_CERT_PEM", "certificate-pem"),
+        ("CASSIE_PGWIRE_TLS_KEY_PEM", "private-key-pem"),
+    ]);
+
+    // Act
+    let config = CassieRuntimeConfig::from_env_reader(env_reader(values))
+        .expect("PEM identity should satisfy pgwire TLS policy");
+
+    // Assert
+    assert!(config.pgwire_tls_cert_pem.is_some());
+}
+
+#[test]
+fn should_reject_mixed_pgwire_tls_sources() {
+    // Arrange
+    let values = HashMap::from([
+        ("CASSIE_PGWIRE_TLS_CERT_FILE", "/tmp/cert.pem"),
+        ("CASSIE_PGWIRE_TLS_KEY_FILE", "/tmp/key.pem"),
+        ("CASSIE_PGWIRE_TLS_CERT_PEM", "certificate-pem"),
+        ("CASSIE_PGWIRE_TLS_KEY_PEM", "private-key-pem"),
+    ]);
+
+    // Act
+    let error = CassieRuntimeConfig::from_env_reader(env_reader(values))
+        .expect_err("mixed pgwire TLS sources must be rejected");
+
+    // Assert
+    assert!(error.to_string().contains("certificate and key"));
+}
+
+#[test]
 fn should_reject_non_loopback_rest_without_tls() {
     // Arrange
     let values = HashMap::from([

@@ -16,6 +16,44 @@ fn find_target_field_conflict_row_id(
     object: &serde_json::Map<String, serde_json::Value>,
     schema: &CollectionSchema,
 ) -> Result<Option<String>, QueryError> {
+    let constraints = cassie.catalog.get_constraints(table);
+    let mut indexes = crate::catalog::composite_primary_key_indexes(table, &constraints)
+        .into_iter()
+        .chain(crate::catalog::composite_unique_indexes(
+            table,
+            &constraints,
+        ))
+        .chain(crate::catalog::unique_constraint_indexes(
+            table,
+            &constraints,
+        ))
+        .chain(cassie.catalog.list_indexes(table))
+        .filter(|index| {
+            index.unique
+                && index.kind == crate::catalog::IndexKind::Scalar
+                && index.predicate.is_none()
+                && index.expressions.is_empty()
+        });
+    if let Some(index) = indexes.find(|index| {
+        index.normalized_fields().len() == target_fields.len()
+            && index
+                .normalized_fields()
+                .iter()
+                .zip(target_fields)
+                .all(|(indexed, targeted)| indexed.eq_ignore_ascii_case(targeted))
+    }) {
+        let mut key = Vec::with_capacity(target_fields.len());
+        for field in &index.normalized_fields() {
+            let Some(value) = object.get(field) else {
+                return Ok(None);
+            };
+            if crate::app::field_value_is_sql_null(Some(value), Some(schema), field) {
+                return Ok(None);
+            }
+            key.push(value.clone());
+        }
+        return find_scalar_index_conflict(cassie, session, table, &index, &key);
+    }
     let mut values = Vec::with_capacity(target_fields.len());
     for field in target_fields {
         let Some(value) = object.get(field) else {
@@ -304,6 +342,56 @@ fn excluded_entry_bytes(field: &str) -> Result<usize, crate::app::CassieError> {
         mul(field.len(), 6)?,
         std::mem::size_of::<(String, Value)>() * 4 + 64,
     )
+}
+
+fn find_scalar_index_conflict(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    table: &str,
+    index: &crate::catalog::IndexMeta,
+    key: &[serde_json::Value],
+) -> Result<Option<String>, QueryError> {
+    let staged_snapshot = session.map(|session| session.staged_write_snapshot(table));
+    let staged_changes = staged_snapshot
+        .as_ref()
+        .map(crate::app::StagedWriteSnapshot::ordered_changes);
+
+    if let Some(owner_id) = cassie
+        .midge
+        .unique_scalar_index_reservation_owner(table, index, key)?
+    {
+        match staged_changes.and_then(|changes| changes.get(&owner_id)) {
+            None => return Ok(Some(owner_id)),
+            Some(crate::app::TransactionRowChange::Upsert(owner_payload)) => {
+                let fields = index.normalized_fields();
+                if fields
+                    .iter()
+                    .zip(key)
+                    .all(|(field, value)| owner_payload.get(field) == Some(value))
+                {
+                    return Ok(Some(owner_id));
+                }
+            }
+            Some(_) => {}
+        }
+    }
+
+    if let Some(staged_changes) = staged_changes {
+        for (row_id, change) in staged_changes {
+            if let crate::app::TransactionRowChange::Upsert(payload) = change {
+                let fields = index.normalized_fields();
+                if fields
+                    .iter()
+                    .zip(key)
+                    .all(|(field, value)| payload.get(field) == Some(value))
+                {
+                    return Ok(Some(row_id.clone()));
+                }
+            }
+        }
+    }
+
+    Ok(None)
 }
 
 /// Finds the row an expression unique index says `payload` conflicts with,

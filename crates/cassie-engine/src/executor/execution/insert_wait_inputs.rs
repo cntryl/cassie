@@ -3,7 +3,7 @@ use super::{
     Cassie, CassieSession, CollectionSchema, FunctionMeta, HashMap, QueryError,
     QueryExecutionControls, QueryResult, Value,
 };
-use crate::executor::retained_memory::{add, mul, serialized_json_bytes};
+use crate::executor::retained_memory::{add, mul};
 use crate::runtime::accounted::AccountedVec;
 
 pub(in crate::executor::execution) struct WaitingInsert {
@@ -47,30 +47,40 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
         returning_read_controls.as_ref().unwrap_or(controls),
     )?;
     let defaults = cassie.catalog.get_constraints(&statement.table);
-    let mut extra = 256;
+    let mut fixed = add(
+        256,
+        mul(
+            fields.len(),
+            cassie_core::request::accounted::json::JSON_MAP_ENTRY_BYTES,
+        )?,
+    )?;
     for constraint in &defaults {
-        extra = add(extra, add(constraint.field.len(), 128)?)?;
+        fixed = add(fixed, add(constraint.field.len(), 128)?)?;
         if let Some(value) = &constraint.default_value {
-            extra = add(extra, serialized_json_bytes(value)?)?;
+            fixed = add(
+                fixed,
+                cassie_core::request::accounted::json::retained_bytes(value)
+                    .map_err(crate::app::CassieError::from)?,
+            )?;
         }
     }
     let names = fields
         .iter()
-        .try_fold(0, |bytes, field| add(bytes, mul(field.name.len(), 6)?))?;
+        .try_fold(0, |bytes, field| add(bytes, mul(field.name.len(), 2)?))?;
     let mut payloads = AccountedVec::try_new(controls)?;
     for row in rows.rows() {
         controls.check_interruption()?;
-        let bytes = row
+        let variable = row
             .iter()
-            .filter_map(super::cells::InsertValue::as_value)
-            .try_fold(add(extra, names)?, |bytes, value| {
-                add(bytes, value_bytes(value)?)
-            })?;
-        let bound = mul(
-            crate::runtime::accounted::json::serialized_decode_bytes(bytes)?,
-            2,
-        )?;
-        payloads.try_push_with_result(bound, || {
+            .zip(fields.iter())
+            .try_fold(add(fixed, names)?, |bytes, (cell, field)| {
+                let Some(value) = cell.as_value() else {
+                    return Ok(bytes);
+                };
+                add(bytes, value_bytes(value, &field.data_type)?)
+            })?
+            .saturating_sub(std::mem::size_of::<serde_json::Value>());
+        payloads.try_push_with_result(variable, || {
             let payload =
                 super::cells::payload(cassie, Some(session), &statement.table, &fields, row)
                     .map_err(crate::app::CassieError::from)?;
@@ -85,17 +95,28 @@ pub(in crate::executor::execution) fn prepare_waiting_insert(
     })
 }
 
-fn value_bytes(value: &Value) -> Result<usize, crate::app::CassieError> {
+fn value_bytes(
+    value: &Value,
+    data_type: &crate::types::DataType,
+) -> Result<usize, crate::app::CassieError> {
     use crate::types::{extended::numeric::Numeric, typed::TypedValue};
     match value {
-        Value::String(text) => add(mul(text.len(), 6)?, 16),
-        Value::Json(value) => serialized_json_bytes(value),
+        Value::String(text) if data_type.is_json() => add(
+            crate::runtime::accounted::json::serialized_decode_bytes(text.len())?,
+            text.len(),
+        ),
+        Value::String(text) => add(mul(text.len(), 2)?, 64),
+        Value::Json(value) => mul(
+            cassie_core::request::accounted::json::retained_bytes(value)
+                .map_err(crate::app::CassieError::from)?,
+            2,
+        ),
         Value::Typed(TypedValue::Numeric(Numeric::Finite { mantissa, scale })) => add(
             usize::try_from(mantissa.bits()).unwrap_or(usize::MAX),
             add(*scale as usize, 32)?,
         ),
-        Value::Typed(value) => add(mul(value.heap_bytes(), 8)?, 256),
-        Value::Vector(value) => add(mul(value.values.len(), 64)?, 16),
+        Value::Typed(value) => add(mul(value.heap_bytes(), 2)?, 256),
+        Value::Vector(value) => add(mul(value.values.len(), 16)?, 16),
         _ => Ok(64),
     }
 }

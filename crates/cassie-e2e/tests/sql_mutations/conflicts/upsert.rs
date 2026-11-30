@@ -5,6 +5,151 @@ fn data_dir(name: &str) -> PathBuf {
     crate::support_temp_dirs::data_path(&format!("upsert-{name}"))
 }
 
+fn issue_1621_rows() -> (String, String, Vec<Value>) {
+    let mut params = Vec::new();
+    let rows = (0..200)
+        .map(|index| {
+            let base = index * 10;
+            params.extend([
+                Value::String(format!("a-{index}")),
+                Value::String(format!("b-{index}")),
+                Value::String(format!("c-{index}")),
+                Value::String(format!("d-{index}")),
+                Value::String(format!("e-{index}")),
+                Value::String(format!("f-{index}")),
+                Value::Bool(base % 2 == 0),
+                Value::Bool(base % 3 == 0),
+                Value::Bool(base % 5 == 0),
+                Value::Bool(base % 7 == 0),
+            ]);
+            (base + 1..=base + 10)
+                .map(|parameter| format!("${parameter}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .map(|row| format!("({row})"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let literal_rows = (0..200)
+        .map(|index| {
+            format!(
+                "('a-{index}','b-{index}','c-{index}','d-{index}','e-{index}','f-{index}',{}, {}, {}, {})",
+                index % 2 == 0,
+                index % 3 == 0,
+                index % 5 == 0,
+                index % 7 == 0
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    (rows, literal_rows, params)
+}
+
+#[test]
+fn should_complete_multi_row_composite_key_do_nothing_within_default_budget() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("create Cassie");
+    cassie.startup().expect("start Cassie");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE issue_1621_upsert (
+                a TEXT NOT NULL, b TEXT NOT NULL, c TEXT NOT NULL,
+                d TEXT NOT NULL, e TEXT NOT NULL, f TEXT NOT NULL,
+                g BOOLEAN NOT NULL, h BOOLEAN NOT NULL, i BOOLEAN NOT NULL,
+                j BOOLEAN NOT NULL,
+                PRIMARY KEY (a, b, c, d, e, f))",
+            vec![],
+        )
+        .expect("create composite-key table");
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE INDEX issue_1621_upsert_ab ON issue_1621_upsert (a, b)",
+            vec![],
+        )
+        .expect("create secondary index");
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE INDEX issue_1621_upsert_abdf ON issue_1621_upsert (a, b, d, f)",
+            vec![],
+        )
+        .expect("create composite secondary index");
+    let (rows, literal_rows, params) = issue_1621_rows();
+
+    // Act
+    let literal_result = cassie.execute_sql(
+        &session,
+        &format!(
+            "INSERT INTO issue_1621_upsert VALUES {literal_rows} \
+             ON CONFLICT (a, b, c, d, e, f) DO NOTHING"
+        ),
+        vec![],
+    );
+    let literal_result =
+        literal_result.expect("literal multi-row composite upsert should stay within budget");
+    assert_eq!(literal_result.command(), "INSERT 0 200");
+
+    let result = cassie.execute_sql(
+        &session,
+        &format!(
+            "INSERT INTO issue_1621_upsert VALUES {rows} \
+             ON CONFLICT (a, b, c, d, e, f) DO NOTHING"
+        ),
+        params,
+    );
+
+    // Assert
+    let result = result.unwrap_or_else(|error| {
+        panic!(
+            "multi-row composite upsert should stay within budget: {error}; \
+             peak={}; current={}",
+            cassie.metrics()["query"]["peak_accounted_memory_bytes"],
+            cassie.metrics()["query"]["current_accounted_memory_bytes"]
+        )
+    });
+    assert_eq!(result.command(), "INSERT 0 0");
+    assert_eq!(
+        cassie
+            .execute_sql(&session, "SELECT COUNT(*) FROM issue_1621_upsert", vec![],)
+            .expect("count inserted rows")
+            .rows(),
+        vec![vec![Value::Int64(200)]]
+    );
+}
+
+#[test]
+fn should_admit_waiting_json_upserts_before_building_rows() {
+    // Arrange
+    let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 256 * 1_024;
+    let fixture = cassie_test_support::support_sql_fixture::sql_fixture_with_config(
+        "json-waiting-upsert-memory",
+        &["CREATE TABLE json_waiting_upsert (id INT PRIMARY KEY, doc JSONB)"],
+        config,
+    );
+    let document = (0..100)
+        .map(|index| format!("\"k{index}\":{index}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "INSERT INTO json_waiting_upsert VALUES (1, '{{{document}}}') \
+         ON CONFLICT (id) DO NOTHING"
+    );
+
+    // Act
+    let denied = fixture.execute(&sql);
+
+    // Assert
+    assert!(denied
+        .expect_err("compact JSON decode bound must be admitted first")
+        .to_string()
+        .contains("query memory budget exceeded"));
+    assert_eq!(fixture.rows("SELECT id FROM json_waiting_upsert").len(), 0);
+}
+
 #[test]
 fn should_upsert_when_conflict_key_has_a_noncanonical_input_shape() {
     // Arrange

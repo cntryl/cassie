@@ -53,6 +53,9 @@ pub(super) struct Walk<'a> {
     directions: Vec<u8>,
     step_hops: Vec<usize>,
     found: Vec<Candidate>,
+    emitted: u64,
+    retain_candidates: bool,
+    count_only: bool,
     seen: HashSet<Vec<usize>>,
     /// Start vertices fixed by an earlier pattern of the table (#1353), replacing the
     /// pattern's own start lookup.
@@ -83,6 +86,9 @@ impl<'a> Walk<'a> {
             directions: Vec::new(),
             step_hops: Vec::new(),
             found: Vec::new(),
+            emitted: 0,
+            retain_candidates: true,
+            count_only: false,
             seen: HashSet::new(),
             starts: None,
             expansions: 0,
@@ -105,6 +111,19 @@ impl<'a> Walk<'a> {
     ///
     /// Returns the paths and the number of edge hops the search took.
     pub(super) fn run(mut self) -> Result<(Vec<Candidate>, u64), QueryError> {
+        self.run_search()?;
+        Ok((self.found, self.expansions))
+    }
+
+    /// Counts emitted paths without retaining the completed candidates.
+    pub(super) fn run_count(mut self) -> Result<(u64, u64), QueryError> {
+        self.retain_candidates = false;
+        self.count_only = true;
+        self.run_search()?;
+        Ok((self.emitted, self.expansions))
+    }
+
+    fn run_search(&mut self) -> Result<(), QueryError> {
         let starts = match self.starts.take() {
             Some(starts) => starts,
             None => self
@@ -128,7 +147,7 @@ impl<'a> Walk<'a> {
                 self.search()?;
             }
         }
-        Ok((self.found, self.expansions))
+        Ok(())
     }
 
     fn search(&mut self) -> Result<(), QueryError> {
@@ -420,72 +439,102 @@ impl<'a> Walk<'a> {
             self.release(candidate_bytes);
             return Ok(());
         }
-        if self.plan.may_duplicate {
-            // Hop splits of one path are one match unless they bind a named singleton
-            // variable to different elements; then each binding is its own match.
-            #[cfg(test)]
-            crate::executor::execution::graph_memory_test_observer::record(
-                "before_seen_key",
-                self.memory.bytes(),
-            );
-            let singletons = self
-                .plan
+        if self.plan.may_duplicate && self.reject_duplicate(&candidate, candidate_bytes)? {
+            drop(candidate);
+            return Ok(());
+        }
+        if self.count_only && !self.table_hold(&candidate)? {
+            drop(candidate);
+            self.release(candidate_bytes);
+            return Ok(());
+        }
+        self.emitted = self
+            .emitted
+            .checked_add(1)
+            .ok_or_else(|| QueryError::General("graph path count overflow".to_owned()))?;
+        if self.retain_candidates {
+            grow_vec(&mut self.found, 1, self.memory)?;
+            self.found.push(candidate);
+        } else {
+            drop(candidate);
+            self.release(candidate_bytes);
+        }
+        Ok(())
+    }
+
+    fn reject_duplicate(
+        &mut self,
+        candidate: &Candidate,
+        candidate_bytes: usize,
+    ) -> Result<bool, QueryError> {
+        #[cfg(test)]
+        crate::executor::execution::graph_memory_test_observer::record(
+            "before_seen_key",
+            self.memory.bytes(),
+        );
+        let singletons = self
+            .plan
+            .variables
+            .iter()
+            .filter(|variable| !matches!(variable.source, Source::Group))
+            .count();
+        let length = add(
+            add(
+                add(candidate.vertices.len(), candidate.edges.len())?,
+                candidate.directions.len(),
+            )?,
+            singletons,
+        )?;
+        let bytes = add(mul(length, size_of::<usize>())?, 2 * size_of::<usize>())?;
+        self.memory.try_grow(bytes)?;
+        #[cfg(test)]
+        crate::executor::execution::graph_memory_test_observer::record(
+            "copy_seen_key",
+            self.memory.bytes(),
+        );
+        let mut key = Vec::with_capacity(length);
+        key.extend_from_slice(&candidate.vertices);
+        key.extend(&candidate.edges);
+        key.extend(
+            candidate
+                .directions
+                .iter()
+                .map(|direction| usize::from(*direction)),
+        );
+        key.extend(
+            self.plan
                 .variables
                 .iter()
-                .filter(|variable| !matches!(variable.source, Source::Group))
-                .count();
-            let length = add(
-                add(
-                    add(candidate.vertices.len(), candidate.edges.len())?,
-                    candidate.directions.len(),
-                )?,
-                singletons,
-            )?;
-            let bytes = add(mul(length, size_of::<usize>())?, 2 * size_of::<usize>())?;
-            self.memory.try_grow(bytes)?;
-            #[cfg(test)]
-            crate::executor::execution::graph_memory_test_observer::record(
-                "copy_seen_key",
-                self.memory.bytes(),
-            );
-            let mut key = Vec::with_capacity(length);
-            key.extend_from_slice(&candidate.vertices);
-            key.extend(&candidate.edges);
-            key.extend(candidate.directions.iter().map(|d| usize::from(*d)));
-            key.extend(
-                self.plan
-                    .variables
-                    .iter()
-                    .filter_map(|variable| match variable.source {
-                        Source::Vertex(position) => {
-                            Some(candidate.vertices[candidate.offset(position)])
-                        }
-                        Source::Edge(position) => Some(candidate.edges[candidate.offset(position)]),
-                        Source::Group => None,
-                    }),
-            );
-            #[cfg(test)]
-            crate::executor::execution::graph_memory_test_observer::record(
-                "required_seen_key",
-                key.capacity() * size_of::<usize>() + 2 * size_of::<usize>(),
-            );
-            #[cfg(test)]
-            crate::executor::execution::graph_memory_test_observer::record(
-                "charged_seen_key",
-                bytes,
-            );
-            if self.seen.contains(&key) {
-                drop(key);
-                drop(candidate);
-                self.release(add(bytes, candidate_bytes)?);
-                return Ok(());
-            }
-            reserve_set(&mut self.seen, self.memory)?;
-            self.seen.insert(key);
+                .filter_map(|variable| match variable.source {
+                    Source::Vertex(position) => {
+                        Some(candidate.vertices[candidate.offset(position)])
+                    }
+                    Source::Edge(position) => Some(candidate.edges[candidate.offset(position)]),
+                    Source::Group => None,
+                }),
+        );
+        #[cfg(test)]
+        crate::executor::execution::graph_memory_test_observer::record(
+            "required_seen_key",
+            key.capacity() * size_of::<usize>() + 2 * size_of::<usize>(),
+        );
+        #[cfg(test)]
+        crate::executor::execution::graph_memory_test_observer::record("charged_seen_key", bytes);
+        if self.seen.contains(&key) {
+            self.release(add(bytes, candidate_bytes)?);
+            return Ok(true);
         }
-        grow_vec(&mut self.found, 1, self.memory)?;
-        self.found.push(candidate);
-        Ok(())
+        reserve_set(&mut self.seen, self.memory)?;
+        self.seen.insert(key);
+        Ok(false)
+    }
+
+    fn table_hold(&self, candidate: &Candidate) -> Result<bool, QueryError> {
+        let Some(filter) = &self.plan.table.filter else {
+            return Ok(true);
+        };
+        let scalars = scalar_entries(self.env, self.plan, self.store, candidate)?;
+        self.eval.holds(filter, scalars.get())
     }
 
     /// The populated step slots and admitted bytes before a candidate is copied.

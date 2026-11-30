@@ -19,6 +19,12 @@ pub(super) fn supported_key(data_type: &DataType) -> bool {
             | DataType::Boolean
             | DataType::Text
             | DataType::Varchar { .. }
+            | DataType::Name
+            | DataType::Uuid
+            | DataType::Date
+            | DataType::Time
+            | DataType::Timestamp
+            | DataType::Extended(_)
     )
 }
 

@@ -7,7 +7,7 @@
 //! id order, so every result equals the serial fold over the same rows.
 use super::grouped::{Groups, Shape};
 use super::workers::Diagnostics;
-use super::{consume, predicate, Spec, State};
+use super::{consume, consume_spec, predicate, Spec, State};
 use crate::executor::retained_memory::mul;
 use crate::executor::scan::PartitionedScan;
 use crate::executor::typed_batch::{check_controls, TypedBatch};
@@ -74,7 +74,7 @@ pub(super) fn consume_ungrouped(
             |filtered| {
                 for batch in &filtered {
                     for spec in &mut *specs {
-                        consume(&mut spec.state, spec.column, batch, controls)?;
+                        consume_spec(spec, batch, params, controls)?;
                     }
                 }
                 Ok(())
@@ -107,7 +107,7 @@ pub(super) fn consume_grouped(
                 while let Some(batch) = batches.next()? {
                     let batch = predicate::apply(batch, predicate, params, controls)?;
                     rows.fetch_add(batch.len(), Ordering::Relaxed);
-                    shape.fold(&batch, &mut local, controls)?;
+                    shape.fold(&batch, &mut local, params, controls)?;
                 }
                 Ok(local)
             },
@@ -119,7 +119,7 @@ pub(super) fn consume_grouped(
             |batches| filtered_batches(batches, predicate, params, controls, &rows),
             |filtered| {
                 for batch in &filtered {
-                    shape.fold(batch, groups, controls)?;
+                    shape.fold(batch, groups, params, controls)?;
                 }
                 Ok(())
             },

@@ -397,6 +397,7 @@ pub struct ReadPathSnapshot {
     pub last_index_scan_collection: String,
     pub last_index_scan_index: String,
     pub last_index_scan_mode: String,
+    pub last_index_scan_rows: u64,
     pub last_ordered_scan_collection: String,
     pub last_ordered_scan_mode: String,
     /// Scalar index entries returned to graph reads.

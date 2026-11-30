@@ -7,6 +7,7 @@
 //! that a corrupt or stale summary only ever costs a normal read.
 
 use super::{env, Env};
+use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::midge::adapter::{ColumnFieldReadSnapshot, ColumnPruningSnapshot, StorageFamily};
 use cassie::types::Value;
 
@@ -104,6 +105,96 @@ pub(super) fn summary_entries(env: &Env, table: &str) -> Vec<(Vec<u8>, Vec<u8>)>
 
 fn payload_reads(segment_rows: u64, fields: u64) -> u64 {
     segment_rows * fields
+}
+
+fn parallel_env(workers: usize) -> Env {
+    let mut config = crate::support_sql::with_test_root_password(
+        CassieRuntimeConfig::from_env().expect("runtime config"),
+    );
+    config.limits.parallel_scan_workers = workers;
+    config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    let cassie = cassie::app::Cassie::new_in_memory_with_config(config).expect("Cassie");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    Env { cassie, session }
+}
+
+#[test]
+fn should_read_the_uncovered_leading_range_when_first_summary_is_missing() {
+    // Arrange
+    let env = env();
+    load(&env, TABLE, sorted_row);
+    env.run("CREATE TABLE events_heap (amount INT, tenant TEXT, note TEXT)");
+    for start in (0..ROWS).step_by(CHUNK) {
+        let values = (start..start + CHUNK)
+            .map(sorted_row)
+            .collect::<Vec<_>>()
+            .join(",");
+        env.run(&format!("INSERT INTO events_heap VALUES {values}"));
+    }
+    let leading_summary = summary_entries(&env, TABLE)
+        .into_iter()
+        .find(|(key, _)| key.last() == Some(&1))
+        .expect("leading summary")
+        .0;
+    env.cassie
+        .midge
+        .raw_delete(StorageFamily::Data, &leading_summary)
+        .expect("remove leading summary");
+    let heap = env.rows("SELECT amount, tenant FROM events_heap WHERE amount = 0");
+    let before = env.cassie.midge.column_vector_reads_for_diagnostics();
+
+    // Act
+    let pruned = env.rows("SELECT amount, tenant FROM events WHERE amount = 0");
+    let vector = env
+        .cassie
+        .midge
+        .column_vector_reads_for_diagnostics()
+        .since(before);
+    env.cassie
+        .midge
+        .set_column_pruning_enabled_for_diagnostics(false);
+    let unpruned = env.rows("SELECT amount, tenant FROM events WHERE amount = 0 + 0");
+
+    // Assert
+    assert_eq!(pruned, heap);
+    assert_eq!(unpruned, heap);
+    assert!(vector.batches > 0);
+    assert_eq!(vector.row_documents_built, 0);
+}
+
+#[test]
+fn should_read_the_uncovered_leading_range_across_parallel_partitions() {
+    // Arrange
+    let env = parallel_env(4);
+    load(&env, TABLE, sorted_row);
+    let leading_summary = summary_entries(&env, TABLE)
+        .into_iter()
+        .find(|(key, _)| key.last() == Some(&1))
+        .expect("leading summary")
+        .0;
+    env.cassie
+        .midge
+        .raw_delete(StorageFamily::Data, &leading_summary)
+        .expect("remove leading summary");
+    let before = env.cassie.midge.column_vector_reads_for_diagnostics();
+
+    // Act
+    let rows = ints(&env.rows("SELECT amount FROM events WHERE amount >= 0"), 0);
+    let parallel = env
+        .cassie
+        .midge
+        .column_vector_reads_for_diagnostics()
+        .since(before);
+
+    // Assert
+    assert_eq!(
+        rows,
+        (0..i64::try_from(ROWS).expect("fixture rows fit i64")).collect::<Vec<_>>()
+    );
+    assert!(parallel.partitions > 1);
+    assert!(parallel.parallel_scans > 0);
+    assert_eq!(parallel.row_documents_built, 0);
 }
 
 #[test]

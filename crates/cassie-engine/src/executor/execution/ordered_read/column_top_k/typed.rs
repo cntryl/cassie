@@ -151,6 +151,17 @@ fn eligible_spec<'a>(
     if !supported_rank_type(&schema, order_column) {
         return Ok(None);
     }
+    let carrier_floor = mul(
+        crate::executor::batch::DEFAULT_BATCH_SIZE,
+        size_of::<Value>(),
+    )?;
+    if controls
+        .query_memory_budget_bytes
+        .saturating_sub(controls.current_query_memory_bytes())
+        < carrier_floor
+    {
+        return Ok(None);
+    }
     let Some(scan_fields) = ordered_scan_fields(plan, &schema, order_column, params) else {
         return Ok(None);
     };
@@ -215,6 +226,22 @@ fn supported_rank_type(schema: &CollectionSchema, column: &str) -> bool {
                 | DataType::BigInt
                 | DataType::Float
                 | DataType::Boolean
+                | DataType::Text
+                | DataType::Varchar { .. }
+                | DataType::Name
+                | DataType::Uuid
+                | DataType::Date
+                | DataType::Time
+                | DataType::Timestamp
+                | DataType::Extended(
+                    crate::types::extended::ExtendedType::Real
+                        | crate::types::extended::ExtendedType::Numeric(_)
+                        | crate::types::extended::ExtendedType::Date
+                        | crate::types::extended::ExtendedType::Time { .. }
+                        | crate::types::extended::ExtendedType::TimeTz { .. }
+                        | crate::types::extended::ExtendedType::Timestamp { .. }
+                        | crate::types::extended::ExtendedType::TimestampTz { .. }
+                )
         )
     )
 }
@@ -244,7 +271,7 @@ fn ordered_scan_fields(
     let filter_schema = typed_schema(schema);
     if plan.filter.as_ref().is_some_and(|filter| {
         crate::executor::typed_batch::capability::expression(filter, &filter_schema, params)
-            != crate::executor::typed_batch::capability::Capability::NativeTyped
+            == crate::executor::typed_batch::capability::Capability::ExistingUnsupported
     }) || !supported_scan_fields(schema, &fields)
     {
         return None;

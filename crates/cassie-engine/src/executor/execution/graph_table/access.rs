@@ -179,20 +179,20 @@ impl Access {
 
 /// The equalities of an inline predicate that is exactly a conjunction of
 /// `property = constant or parameter` terms, as `(property entry, constant)`.
-fn equalities<'a>(expr: &'a Expr, out: &mut Vec<(&'a str, &'a Expr)>) -> bool {
+fn equalities<'a>(plan: &Plan<'_>, expr: &'a Expr, out: &mut Vec<(&'a str, &'a Expr)>) -> bool {
     match expr {
         Expr::Binary {
             left,
             op: BinaryOp::And,
             right,
-        } => equalities(left, out) && equalities(right, out),
+        } => equalities(plan, left, out) && equalities(plan, right, out),
         Expr::Binary {
             left,
             op: BinaryOp::Eq,
             right,
         } => match (left.as_ref(), right.as_ref()) {
             (Expr::Column(name), constant) | (constant, Expr::Column(name))
-                if is_constant(constant) =>
+                if is_anchor_value(plan, constant) =>
             {
                 out.push((name.as_str(), constant));
                 true
@@ -203,11 +203,19 @@ fn equalities<'a>(expr: &'a Expr, out: &mut Vec<(&'a str, &'a Expr)>) -> bool {
     }
 }
 
-const fn is_constant(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::Param(_) | Expr::IntegerLiteral(_) | Expr::StringLiteral(_)
-    )
+fn is_anchor_value(plan: &Plan<'_>, expr: &Expr) -> bool {
+    match expr {
+        Expr::Param(_) | Expr::IntegerLiteral(_) | Expr::StringLiteral(_) => true,
+        Expr::Column(name) => !plan.positions.iter().any(|position| {
+            position
+                .selection
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|(entry, _)| entry.eq_ignore_ascii_case(name))
+        }),
+        _ => false,
+    }
 }
 
 /// For a vertex mapping selected at the start position, the constants that fix its complete
@@ -220,7 +228,7 @@ pub(super) fn start_anchor<'a>(
 ) -> Option<Vec<&'a Expr>> {
     let filter = plan.positions.first()?.filter.as_ref()?;
     let mut terms = Vec::new();
-    if !equalities(filter.expr, &mut terms) {
+    if !equalities(plan, filter.expr, &mut terms) {
         return None;
     }
     let column_of = |entry: &str| {

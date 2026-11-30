@@ -581,3 +581,169 @@ fn should_page_tenant_filtered_rows_through_composite_range_index() {
         let _ = std::fs::remove_dir_all(path);
     });
 }
+
+#[test]
+fn should_use_composite_prefix_index_for_bounded_pages_on_both_storage_modes() {
+    // Arrange
+    let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    for (table, suffix) in [
+        ("composite_row_page", ""),
+        (
+            "composite_column_page",
+            " WITH (storage = column_store)",
+        ),
+    ] {
+        // Act
+        assert_composite_prefix_page(&cassie, &session, table, suffix);
+
+        // Assert
+        assert!(
+            cassie.metrics()["read_paths"]["prefix_scans"]
+                .as_u64()
+                .unwrap_or_default()
+                > 0
+        );
+    }
+}
+
+fn assert_composite_prefix_page(
+    cassie: &cassie::app::Cassie,
+    session: &cassie::app::CassieSession,
+    table: &str,
+    suffix: &str,
+) {
+    cassie
+        .execute_sql(
+            session,
+            &format!(
+                "CREATE TABLE {table} \
+                 (partition_key TEXT NOT NULL, owner_id UUID NOT NULL, \
+                  record_id UUID NOT NULL, seq BIGINT NOT NULL, body TEXT NOT NULL, \
+                  PRIMARY KEY (partition_key, owner_id, record_id)){suffix}"
+            ),
+            vec![],
+        )
+        .unwrap();
+    cassie
+        .execute_sql(
+            session,
+            &format!(
+                "CREATE INDEX {table}_owner_seq \
+                 ON {table} (partition_key, owner_id, seq)"
+            ),
+            vec![],
+        )
+        .unwrap();
+    let values = (0..256)
+        .map(|index| {
+            format!(
+                "('p1', '00000000-0000-0000-0000-000000000001', \
+                 '00000000-0000-0000-0000-{:012x}', {index}, 'body-{index}')",
+                index + 1
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    cassie
+        .execute_sql(session, &format!("INSERT INTO {table} VALUES {values}"), vec![])
+        .unwrap();
+    let before = cassie.metrics()["read_paths"]["last_index_scan_rows"]
+        .as_u64()
+        .unwrap_or_default();
+    assert_composite_order_page(cassie, session, table, before);
+    assert_composite_limit_prefix(cassie, session, table);
+}
+
+fn assert_composite_order_page(
+    cassie: &cassie::app::Cassie,
+    session: &cassie::app::CassieSession,
+    table: &str,
+    before: u64,
+) {
+    let result = cassie
+        .execute_sql(
+            session,
+            &format!(
+                "SELECT seq FROM {table} WHERE partition_key = 'p1' \
+                 AND owner_id = '00000000-0000-0000-0000-000000000001' \
+                 ORDER BY seq DESC LIMIT 20"
+            ),
+            vec![],
+        )
+        .unwrap();
+    let explain = cassie
+        .execute_sql(
+            session,
+            &format!(
+                "EXPLAIN SELECT seq FROM {table} WHERE partition_key = 'p1' \
+                 AND owner_id = '00000000-0000-0000-0000-000000000001' \
+                 ORDER BY seq DESC LIMIT 20"
+            ),
+            vec![],
+        )
+        .unwrap();
+    assert_eq!(
+        result.rows(),
+        (236_i64..256)
+            .rev()
+            .map(|seq| vec![Value::Int64(seq)])
+            .collect::<Vec<_>>()
+    );
+    let Value::String(plan) = &explain.rows()[0][0] else {
+        panic!("expected textual plan");
+    };
+    assert!(plan.contains(&format!("{table}_owner_seq")), "{plan}");
+    assert!(
+        plan.contains("access_path=range_scan")
+            || plan.contains("access_path=prefix_scan")
+            || plan.contains("access_path=ordered_bounded_scan"),
+        "{plan}"
+    );
+    assert!(
+        cassie.metrics()["read_paths"]["last_index_scan_rows"]
+            .as_u64()
+            .unwrap_or_default()
+            .saturating_sub(before)
+            <= 20
+    );
+}
+
+fn assert_composite_limit_prefix(
+    cassie: &cassie::app::Cassie,
+    session: &cassie::app::CassieSession,
+    table: &str,
+) {
+    let prefix = cassie
+        .execute_sql(
+            session,
+            &format!(
+                "EXPLAIN SELECT record_id FROM {table} WHERE partition_key = 'p1' \
+                 AND owner_id = '00000000-0000-0000-0000-000000000001' LIMIT 20"
+            ),
+            vec![],
+        )
+        .unwrap();
+    let Value::String(prefix_plan) = &prefix.rows()[0][0] else {
+        panic!("expected textual prefix plan");
+    };
+    assert!(prefix_plan.contains("access_path=prefix_scan"), "{prefix_plan}");
+    let result = cassie
+        .execute_sql(
+            session,
+            &format!(
+                "SELECT record_id FROM {table} WHERE partition_key = 'p1' \
+                 AND owner_id = '00000000-0000-0000-0000-000000000001' LIMIT 20"
+            ),
+            vec![],
+        )
+        .unwrap();
+    assert_eq!(result.rows().len(), 20);
+    assert_eq!(
+        cassie.metrics()["read_paths"]["last_index_scan_rows"]
+            .as_u64()
+            .unwrap_or_default(),
+        20
+    );
+}

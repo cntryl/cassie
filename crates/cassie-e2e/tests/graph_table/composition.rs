@@ -1,7 +1,7 @@
 //! `GRAPH_TABLE` as an ordinary source: joins, LATERAL, aggregates, EXISTS, views and
 //! prepared parameters.
 
-use crate::world::{ints, link, node, World};
+use crate::world::{ints, link, node, Variant, VariantGuard, World};
 use cassie::types::Value;
 
 fn world() -> World {
@@ -26,6 +26,21 @@ pub(crate) fn should_filter_a_graph_table_with_an_outer_where() {
 
     // Assert
     assert_eq!(rows, vec![vec![1, 3], vec![2, 3]]);
+}
+
+#[test]
+fn should_order_a_wildcard_graph_table_by_output_position() {
+    // Arrange
+    let world = world();
+
+    // Act
+    let rows = ints(world.fixture.rows(
+        "SELECT * FROM GRAPH_TABLE (g MATCH (s IS node) -[IS link]-> (t IS node) \
+         COLUMNS (t.num AS dst, s.num AS src)) AS paths ORDER BY 1, 2",
+    ));
+
+    // Assert
+    assert_eq!(rows, vec![vec![2, 1], vec![3, 1], vec![3, 2]]);
 }
 
 #[test]
@@ -56,6 +71,43 @@ pub(crate) fn should_correlate_a_lateral_graph_table_per_outer_row() {
 
     // Assert
     assert_eq!(rows, vec![vec![1, 2], vec![1, 3], vec![2, 3]]);
+}
+
+#[test]
+fn should_anchor_a_lateral_graph_table_start_on_the_outer_column() {
+    // Arrange
+    let _guard = VariantGuard::set(Variant {
+        exact: false,
+        endpoint_indexes: true,
+    });
+    let world = world();
+    let sql = "SELECT n.num, t.dst FROM node n, LATERAL GRAPH_TABLE (g MATCH \
+               (a IS node WHERE a.num = n.num) -[IS link]-> (b IS node) \
+               COLUMNS (b.num AS dst)) AS t";
+    let before = world.fixture.cassie.metrics();
+
+    // Act
+    let explain = world
+        .fixture
+        .rows(&format!("EXPLAIN {sql} ORDER BY n.num, t.dst"));
+    let rows = ints(world.fixture.rows(&format!("{sql} ORDER BY n.num, t.dst")));
+    let after = world.fixture.cassie.metrics();
+
+    // Assert
+    assert_eq!(rows, vec![vec![1, 2], vec![1, 3], vec![2, 3]]);
+    let Value::String(plan) = &explain[0][0] else {
+        panic!("expected textual plan");
+    };
+    assert!(plan.contains("start=anchored"), "{plan}");
+    assert_eq!(
+        after["read_paths"]["graph_full_rows"]
+            .as_u64()
+            .unwrap_or_default(),
+        before["read_paths"]["graph_full_rows"]
+            .as_u64()
+            .unwrap_or_default(),
+        "an anchored start does not scan the vertex mapping"
+    );
 }
 
 #[test]

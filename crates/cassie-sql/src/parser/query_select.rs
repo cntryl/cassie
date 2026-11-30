@@ -82,7 +82,8 @@ pub(super) fn parse_select_statement(
         .map(parse_order_by)
         .transpose()?
         .unwrap_or_default();
-    let order = resolve_order_ordinals(order, &projection)?;
+    let wildcard_columns = graph_table_wildcard_columns(&source);
+    let order = resolve_order_ordinals(order, &projection, &wildcard_columns)?;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
@@ -103,6 +104,32 @@ pub(super) fn parse_select_statement(
             set: None,
         })),
     })
+}
+
+fn graph_table_wildcard_columns(source: &QuerySource) -> Vec<String> {
+    let source = match source {
+        QuerySource::Aliased { source, .. } => source.as_ref(),
+        source => source,
+    };
+    let QuerySource::TableFunction {
+        form: Some(form), ..
+    } = source
+    else {
+        return Vec::new();
+    };
+    let crate::ast::TableFunctionForm::GraphTable(table) = form.as_ref() else {
+        return Vec::new();
+    };
+    table
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            column
+                .output_name()
+                .unwrap_or_else(|| crate::table_sources::physical_name(index))
+        })
+        .collect()
 }
 
 /// For a lone set-returning catalog call without FROM, each function row becomes

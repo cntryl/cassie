@@ -167,12 +167,17 @@ type ExecutorCache = parking_lot::Mutex<Option<Box<dyn std::any::Any + Send>>>;
 struct StatementControlState {
     // A plain SQL request needs neither the graph cache nor an EXPLAIN observer.
     executor: std::sync::OnceLock<Arc<ExecutorCache>>,
+    typed_predicates: std::sync::OnceLock<Arc<ExecutorCache>>,
     ordered_join: Option<Arc<parking_lot::Mutex<OrderedReadObservation>>>,
 }
 
 impl StatementControlState {
     fn executor(&self) -> &Arc<ExecutorCache> {
         self.executor.get_or_init(Arc::default)
+    }
+
+    fn typed_predicates(&self) -> &Arc<ExecutorCache> {
+        self.typed_predicates.get_or_init(Arc::default)
     }
 }
 
@@ -301,6 +306,7 @@ impl QueryExecutionControls {
         Self {
             statement_state: Arc::new(StatementControlState {
                 executor: Arc::clone(self.statement_state.executor()).into(),
+                typed_predicates: Arc::clone(self.statement_state.typed_predicates()).into(),
                 ordered_join: Some(Arc::default()),
             }),
             ..self.clone()
@@ -430,6 +436,7 @@ impl QueryExecutionControls {
             // Each captured read owns its cache. EXPLAIN observes the whole statement.
             statement_state: Arc::new(StatementControlState {
                 executor: std::sync::OnceLock::new(),
+                typed_predicates: std::sync::OnceLock::new(),
                 ordered_join: self.statement_state.ordered_join.clone(),
             }),
             ..self.clone()
@@ -479,6 +486,13 @@ impl QueryExecutionControls {
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
     ) -> R {
         visit(&mut self.statement_state.executor().lock())
+    }
+
+    pub(crate) fn with_typed_predicate_state<R>(
+        &self,
+        visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
+    ) -> R {
+        visit(&mut self.statement_state.typed_predicates().lock())
     }
 
     /// Installs the statement's temporal session for evaluation and output.

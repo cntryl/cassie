@@ -7,6 +7,15 @@ use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::{DataType, Value};
 use std::mem::size_of;
+use std::sync::Arc;
+
+struct Folded {
+    expression: Expr,
+    parameters: Vec<Value>,
+    _memory: crate::runtime::QueryMemoryReservation,
+}
+
+type FoldedPredicates = std::collections::HashMap<String, Arc<Folded>>;
 
 pub(super) fn prepare(
     expression: Option<&Expr>,
@@ -34,12 +43,26 @@ pub(super) fn prepare(
         typed_schema.push((name.clone(), field.data_type.clone()));
     }
     Ok(capability::expression(expression, &typed_schema, params)
-        == capability::Capability::NativeTyped)
+        != capability::Capability::ExistingUnsupported)
 }
 fn collect(
     expression: &Expr,
     schema: &CollectionSchema,
     prepared: &mut PreparedSpecs,
+) -> Result<bool, QueryError> {
+    collect_fields(
+        expression,
+        schema,
+        &mut prepared.fields,
+        &mut prepared.memory,
+    )
+}
+
+pub(super) fn collect_fields(
+    expression: &Expr,
+    schema: &CollectionSchema,
+    fields: &mut Vec<String>,
+    memory: &mut crate::runtime::QueryMemoryReservation,
 ) -> Result<bool, QueryError> {
     match expression {
         Expr::Column(name) => {
@@ -49,30 +72,17 @@ fn collect(
             if reference.is_qualified() {
                 return Ok(false);
             }
-            let Some(field) = schema
+            if !schema
                 .fields
                 .iter()
-                .find(|field| reference.matches_field_name(&field.name))
-            else {
-                return Ok(false);
-            };
-            if !matches!(
-                field.data_type,
-                DataType::SmallInt
-                    | DataType::Int
-                    | DataType::BigInt
-                    | DataType::Float
-                    | DataType::Boolean
-                    | DataType::Date
-            ) {
+                .any(|field| reference.matches_field_name(&field.name))
+            {
                 return Ok(false);
             }
-            if !prepared.fields.contains(name) {
-                prepared
-                    .memory
-                    .try_grow(add(size_of::<String>(), name.len())?)?;
-                prepared.fields.reserve_exact(1);
-                prepared.fields.push(name.clone());
+            if !fields.contains(name) {
+                memory.try_grow(add(size_of::<String>(), name.len())?)?;
+                fields.reserve_exact(1);
+                fields.push(name.clone());
             }
             Ok(true)
         }
@@ -82,8 +92,52 @@ fn collect(
         | Expr::BoolLiteral(_)
         | Expr::Param(_)
         | Expr::Null => Ok(true),
+        Expr::Function(call) => {
+            for argument in &call.args {
+                if !collect_fields(argument, schema, fields, memory)? {
+                    return Ok(false);
+                }
+            }
+            if let Some(filter) = call.filter.as_deref() {
+                if !collect_fields(filter, schema, fields, memory)? {
+                    return Ok(false);
+                }
+            }
+            for order in &call.order_by {
+                if !collect_fields(&order.expr, schema, fields, memory)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        Expr::Cast { expr, .. }
+        | Expr::Collate { expr, .. }
+        | Expr::UnaryNumeric { expr, .. }
+        | Expr::IntegerNegate { expr, .. } => collect_fields(expr, schema, fields, memory),
+        Expr::Case {
+            operand,
+            branches,
+            else_expr,
+        } => {
+            if let Some(operand) = operand.as_deref() {
+                if !collect_fields(operand, schema, fields, memory)? {
+                    return Ok(false);
+                }
+            }
+            for (condition, result) in branches {
+                if !collect_fields(condition, schema, fields, memory)?
+                    || !collect_fields(result, schema, fields, memory)?
+                {
+                    return Ok(false);
+                }
+            }
+            if let Some(otherwise) = else_expr.as_deref() {
+                return collect_fields(otherwise, schema, fields, memory);
+            }
+            Ok(true)
+        }
         Expr::IsNull { expr, .. } | Expr::TruthTest { expr, .. } | Expr::Not { expr } => {
-            collect(expr, schema, prepared)
+            collect_fields(expr, schema, fields, memory)
         }
         Expr::Binary {
             left,
@@ -99,7 +153,8 @@ fn collect(
                 | BinaryOp::And
                 | BinaryOp::Or,
             right,
-        } => Ok(collect(left, schema, prepared)? && collect(right, schema, prepared)?),
+        } => Ok(collect_fields(left, schema, fields, memory)?
+            && collect_fields(right, schema, fields, memory)?),
         _ => Ok(false),
     }
 }
@@ -110,13 +165,124 @@ pub(super) fn apply(
     controls: &QueryExecutionControls,
 ) -> Result<TypedBatch, QueryError> {
     match expression {
-        Some(expression) => batch.filter(
-            controls,
-            expression,
-            params,
-            &std::collections::HashMap::new(),
-            None,
-        ),
+        Some(expression) => filter_batch(&batch, expression, params, controls),
         None => Ok(batch),
     }
+}
+
+pub(super) fn filter_batch(
+    batch: &TypedBatch,
+    expression: &Expr,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+) -> Result<TypedBatch, QueryError> {
+    let folded = folded(expression, params, controls)?;
+    batch.filter(
+        controls,
+        &folded.expression,
+        &folded.parameters,
+        &std::collections::HashMap::new(),
+        None,
+    )
+}
+
+fn folded(
+    expression: &Expr,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+) -> Result<Arc<Folded>, QueryError> {
+    let key = serde_json::to_string(&(expression, params))
+        .map_err(|error| QueryError::General(format!("predicate cache key: {error}")))?;
+    if let Some(found) = controls.with_typed_predicate_state(|slot| {
+        slot.as_ref()
+            .and_then(|state| state.downcast_ref::<FoldedPredicates>())
+            .and_then(|cache| cache.get(&key))
+            .cloned()
+    }) {
+        return Ok(found);
+    }
+    let mut folded_expression = expression.clone();
+    let mut parameters = params.to_vec();
+    let mut memory = controls.reserve_query_memory(0)?;
+    fold_expression(
+        &mut folded_expression,
+        &mut parameters,
+        controls,
+        &mut memory,
+    )?;
+    let folded = Arc::new(Folded {
+        expression: folded_expression,
+        parameters,
+        _memory: memory,
+    });
+    controls.with_typed_predicate_state(|slot| {
+        if slot.is_none() {
+            *slot = Some(Box::<FoldedPredicates>::default());
+        }
+        slot.as_mut()
+            .and_then(|state| state.downcast_mut::<FoldedPredicates>())
+            .expect("typed predicate cache")
+            .insert(key, Arc::clone(&folded));
+    });
+    Ok(folded)
+}
+
+fn fold_expression(
+    expression: &mut Expr,
+    parameters: &mut Vec<Value>,
+    controls: &QueryExecutionControls,
+    memory: &mut crate::runtime::QueryMemoryReservation,
+) -> Result<(), QueryError> {
+    expression
+        .try_visit_children_mut(|child| fold_expression(child, parameters, controls, memory))?;
+    let (constant, reservation) =
+        crate::executor::filter::constant_scalar_with_parameters(expression, parameters, controls)?;
+    memory.absorb(reservation);
+    let constant = if constant.is_some() {
+        constant
+    } else {
+        hash_constant(expression, parameters)?
+    };
+    if let Some(constant) = constant {
+        let index = parameters.len();
+        parameters.push(constant.into_value());
+        *expression = Expr::Param(index);
+    }
+    Ok(())
+}
+
+fn hash_constant(
+    expression: &Expr,
+    parameters: &[Value],
+) -> Result<Option<crate::executor::filter::ScalarValue>, QueryError> {
+    let Expr::Function(function) = expression else {
+        return Ok(None);
+    };
+    let name = function
+        .name
+        .strip_prefix("pg_catalog.")
+        .unwrap_or(&function.name)
+        .to_ascii_lowercase();
+    if !matches!(
+        name.as_str(),
+        "md5"
+            | "crc32"
+            | "crc32c"
+            | "hashtext"
+            | "hashtextextended"
+            | "uuid_extract_version"
+            | "uuid_extract_timestamp"
+    ) {
+        return Ok(None);
+    }
+    let value = crate::executor::filter::evaluate_expr_value(
+        &crate::executor::batch::BatchRow::new(Vec::new()),
+        expression,
+        parameters,
+        None,
+        &std::collections::HashMap::new(),
+        None,
+        None,
+    )?;
+    Ok(Some(crate::executor::filter::scalar_from_value(&value)))
 }

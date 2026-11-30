@@ -196,11 +196,8 @@ fn should_leave_unsupported_grouped_shapes_on_the_row_path() {
         pair.create("m", COLUMNS, ROWS);
         for query in [
             "SELECT g, COUNT(DISTINCT v) FROM {m} GROUP BY g",
-            "SELECT g, SUM(v) FILTER (WHERE k > 0) FROM {m} GROUP BY g",
-            "SELECT g, SUM(v) FROM {m} GROUP BY g HAVING SUM(v) > 10",
             "SELECT g, SUM(v) FROM {m} GROUP BY ROLLUP (g)",
             "SELECT k + 1 AS k1, COUNT(*) FROM {m} GROUP BY k + 1",
-            "SELECT g, bool_and(b) FROM {m} GROUP BY g",
         ] {
             // Act
             pair.run(&mode_sql(query, ROW));

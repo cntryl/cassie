@@ -44,7 +44,7 @@ pub(super) fn parse(
         .map(parse_order_by)
         .transpose()?
         .unwrap_or_default();
-    let order = resolve_order_ordinals(order, &projection)?;
+    let order = resolve_order_ordinals(order, &projection, &[])?;
     Ok(ParsedStatement {
         raw_sql: sql.to_owned(),
         statement: QueryStatement::Select(Box::new(SelectStatement {

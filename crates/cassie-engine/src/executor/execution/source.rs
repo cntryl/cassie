@@ -455,15 +455,13 @@ pub(super) fn execute_source_query_with_outer_row(
             return Ok(super::owned_rows::OwnedRows::untracked(rows));
         }
     }
+    if let Some(rows) = source_graph_table::try_execute_count(env, plan, outer_row)? {
+        return Ok(super::owned_rows::OwnedRows::untracked(rows));
+    }
     if let Some(rows) = source_pull::try_execute(env, plan, cte_context, outer_row)? {
         return Ok(super::owned_rows::OwnedRows::untracked(rows));
     }
     let started_at = Instant::now();
-    if outer_row.is_none() && plan.filter.is_some() {
-        if let Some(rows) = try_typed_aggregate(env, plan)? {
-            return Ok(super::owned_rows::OwnedRows::untracked(rows));
-        }
-    }
     if let Some(rows) = aggregate_accel::try_execute_column_batch_aggregate(
         env.cassie,
         env.session,
@@ -474,7 +472,7 @@ pub(super) fn execute_source_query_with_outer_row(
     )? {
         return Ok(super::owned_rows::OwnedRows::untracked(rows));
     }
-    if outer_row.is_none() && plan.filter.is_none() {
+    if outer_row.is_none() {
         if let Some(rows) = try_typed_aggregate(env, plan)? {
             return Ok(super::owned_rows::OwnedRows::untracked(rows));
         }

@@ -35,7 +35,8 @@ use std::sync::Arc;
 
 use super::super::{batch, source_collection, BatchRow, QueryError, SourceExecutionEnv};
 use super::{finalize_source_batches, SourceExecution};
-use crate::sql::ast::{QuerySource, TableFunctionForm};
+use crate::executor::execution::aggregate_signature;
+use crate::sql::ast::{Expr, QuerySource, SelectItem, TableFunctionForm};
 use crate::types::DataType;
 
 fn failure(message: &str) -> QueryError {
@@ -124,6 +125,116 @@ pub(super) fn execute(
         .collect();
     let batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
     finalize_source_batches(env, batches, text_fields, qualify, name)
+}
+
+/// Executes a single `COUNT(*)` over default `ALL PATHS` without retaining completed
+/// candidates. Ranked selectors and multi-pattern joins retain the established path.
+pub(super) fn try_execute_count(
+    env: &SourceExecutionEnv<'_>,
+    plan: &crate::planner::logical::LogicalPlan,
+    outer_row: Option<&BatchRow>,
+) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let Some(output_name) = graph_count_output_name(plan) else {
+        return Ok(None);
+    };
+    let source = match &plan.source {
+        QuerySource::Aliased { source, .. } => source.as_ref(),
+        source => source,
+    };
+    let QuerySource::TableFunction {
+        name: _,
+        form: Some(form),
+        lateral,
+        ..
+    } = source
+    else {
+        return Ok(None);
+    };
+    let TableFunctionForm::GraphTable(table) = form.as_ref() else {
+        return Ok(None);
+    };
+    if table.effective_selector() != crate::sql::ast::GraphSelector::default()
+        || table
+            .columns
+            .iter()
+            .any(|column| !matches!(column.expr, Expr::Column(_)))
+    {
+        return Ok(None);
+    }
+    let binding = table
+        .binding
+        .as_ref()
+        .ok_or_else(|| failure("GRAPH_TABLE source was not bound"))?;
+    let graph = env
+        .cassie
+        .catalog
+        .get_property_graph(&binding.graph)
+        .ok_or_else(|| failure("the property graph of a GRAPH_TABLE no longer exists"))?;
+    let plans = plan::Plan::build_all(table, &graph)?;
+    if plans.len() != 1 {
+        return Ok(None);
+    }
+    let eval = eval::Evaluator::new(env, if *lateral { outer_row } else { None })?;
+    let (count, expansions) = {
+        let mut traversal = env.controls.reserve_query_memory(0)?;
+        let access = access::Access::choose_all(env.cassie, env.session, &plans);
+        let mut store = if access.forced_exact {
+            store::Store::load(env, &plans, &mut traversal)?
+        } else {
+            store::Store::lazy(env, &plans[0].graph, access)?
+        };
+        let walk = walk::Walk::new(env, &plans[0], &mut store, &eval, &mut traversal);
+        let (count, expansions) = walk.run_count()?;
+        store.record_reads(env, 0);
+        (count, expansions)
+    };
+    env.cassie
+        .runtime
+        .record_graph_branches(vec![expansions], vec![count]);
+    let value = i64::try_from(count)
+        .map_err(|_| QueryError::General("graph path count overflow".to_owned()))?;
+    let bytes = crate::executor::retained_memory::add(
+        std::mem::size_of::<BatchRow>() + 2 * std::mem::size_of::<usize>(),
+        output_name.len(),
+    )?;
+    let memory = Arc::new(env.controls.reserve_query_memory(bytes)?);
+    let row =
+        BatchRow::from_projected_values(vec![(output_name, crate::types::Value::Int64(value))])
+            .with_query_memory(Some(memory));
+    Ok(Some(vec![row]))
+}
+
+fn graph_count_output_name(plan: &crate::planner::logical::LogicalPlan) -> Option<String> {
+    if plan.command.is_some()
+        || !plan.ctes.is_empty()
+        || plan.filter.is_some()
+        || !plan.group_by.is_empty()
+        || plan.having.is_some()
+        || !plan.order.is_empty()
+        || plan.limit.is_some()
+        || plan.offset.is_some()
+        || plan.distinct
+        || !plan.distinct_on.is_empty()
+        || plan.set.is_some()
+    {
+        return None;
+    }
+    let [SelectItem::Function { function, alias }] = plan.projection.as_slice() else {
+        return None;
+    };
+    if !function.name.eq_ignore_ascii_case("count")
+        || function.is_distinct()
+        || function.filter.is_some()
+        || !function.order_by.is_empty()
+        || !matches!(function.args.as_slice(), [Expr::Column(name)] if name == "*")
+    {
+        return None;
+    }
+    Some(
+        alias
+            .clone()
+            .unwrap_or_else(|| aggregate_signature(function)),
+    )
 }
 
 /// The `EXPLAIN` description of every `GRAPH_TABLE` source reachable from `source`: its

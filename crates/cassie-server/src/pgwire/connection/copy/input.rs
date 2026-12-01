@@ -19,6 +19,8 @@ mod binary_float8;
 mod binary_inet;
 #[path = "input/binary_interval.rs"]
 mod binary_interval;
+#[path = "input/binary_jsonb_array_text.rs"]
+mod binary_jsonb_array_text;
 #[cfg(test)]
 #[path = "input/binary_jsonb_owner_tests.rs"]
 mod binary_jsonb_owner_tests;
@@ -393,6 +395,9 @@ fn decode_json_binary_field(
         }
         3807 => {
             use crate::runtime::accounted::json_arena::jsonb_array_output::{render, OutputError};
+            if let Some(error) = binary_jsonb_array_text::first_text_error(bytes) {
+                return Err(utf8_error(&error).into());
+            }
             match render(bytes, column_index + 1, controls) {
                 Ok(output) => output.into_parts(),
                 Err(OutputError::Control(error)) => return Err(error.into()),

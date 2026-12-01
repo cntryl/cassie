@@ -437,10 +437,19 @@ fn binary_copy_payload(field: &[u8]) -> Vec<u8> {
 }
 
 fn run_binary_copy(column_type: &str, field: &[u8]) -> Vec<WireFrame> {
+    run_binary_copy_after(&[], column_type, field)
+}
+
+fn run_binary_copy_after(setup: &[&str], column_type: &str, field: &[u8]) -> Vec<WireFrame> {
     runtime().block_on(async {
         let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
         cassie.startup().expect("startup");
         let session = cassie.create_session("tester", None);
+        for sql in setup {
+            cassie
+                .execute_sql(&session, sql, Vec::new())
+                .expect("setup");
+        }
         cassie
             .execute_sql(
                 &session,
@@ -528,5 +537,34 @@ fn should_reject_binary_copy_json_and_array_text_with_nul_or_invalid_utf8() {
 
         // Assert
         assert_copy_utf8_error(&frames, byte, column_type);
+    }
+}
+
+#[test]
+fn should_reject_binary_copy_jsonb_array_elements_with_nul_or_invalid_utf8() {
+    // Arrange
+    let nul = binary_array(1, 0, 3_802, &[(1, 1)], &[Some(b"\x01\"a\0b\"".to_vec())]);
+    let invalid = binary_array(1, 0, 3_802, &[(1, 1)], &[Some(b"\x01\"a\xff\"".to_vec())]);
+
+    for (field, byte) in [(nul, "0x00"), (invalid, "0xff")] {
+        // Act
+        let frames = run_binary_copy("JSONB[]", &field);
+
+        // Assert
+        assert_copy_utf8_error(&frames, byte, "JSONB[]");
+    }
+}
+
+#[test]
+fn should_reject_binary_copy_enum_labels_with_nul_or_invalid_utf8() {
+    // Arrange
+    let setup = ["CREATE TYPE copy_parity_mood AS ENUM ('happy', 'sad')"];
+
+    for (field, byte) in [(b"ha\0".as_slice(), "0x00"), (b"ha\xff".as_slice(), "0xff")] {
+        // Act
+        let frames = run_binary_copy_after(&setup, "copy_parity_mood", field);
+
+        // Assert
+        assert_copy_utf8_error(&frames, byte, "enum");
     }
 }

@@ -371,11 +371,13 @@ fn should_preserve_malformed_json_array_error_classification() {
 }
 
 #[test]
-fn should_ignore_a_clear_has_null_flag_like_array_recv() {
+fn should_report_documented_document_null_exclusion_when_has_null_flag_is_clear() {
     // Arrange
-    // PostgreSQL's `array_recv` only requires the flag to be 0 or 1, so the
-    // clear flag does not make the SQL NULL element malformed; the document
-    // null element is then reported as unsupported.
+    // A clear has-null flag no longer makes the SQL NULL element a malformed
+    // envelope (08P01). PostgreSQL would accept this value, but Cassie
+    // deliberately rejects JSON document-null elements inside SQL arrays with
+    // 0A000 (docs/type-contract-history.md, TYPE-002); that is a documented
+    // limitation, not PG parity.
     let mut false_null_flag = SQL_NULL_WITH_DOCUMENT_NULL.to_vec();
     false_null_flag[7] = 0;
     let cycles = vec![fixture::execute_cycle(

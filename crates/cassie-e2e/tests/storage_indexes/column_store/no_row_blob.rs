@@ -61,38 +61,47 @@ fn should_keep_column_authority_after_on_conflict_upsert() {
 #[test]
 fn should_reject_a_write_when_a_column_table_owns_any_row_authority() {
     for prefix_index in 0..2 {
-        // Arrange
-        let env = seeded();
-        let mut foreign_key = env
-            .cassie
-            .midge
-            .row_store_prefixes_for_diagnostics(TABLE)
-            .expect("row-store prefixes")
-            .remove(prefix_index);
-        foreign_key.extend_from_slice(b"foreign");
-        env.cassie
-            .midge
-            .raw_put(StorageFamily::Data, &foreign_key, b"forbidden")
-            .expect("plant foreign authority");
+        for delete in [false, true] {
+            // Arrange
+            let env = seeded();
+            let mut foreign_key = env
+                .cassie
+                .midge
+                .row_store_prefixes_for_diagnostics(TABLE)
+                .expect("row-store prefixes")
+                .remove(prefix_index);
+            foreign_key.extend_from_slice(b"foreign");
+            env.cassie
+                .midge
+                .raw_put(StorageFamily::Data, &foreign_key, b"forbidden")
+                .expect("plant foreign authority");
 
-        // Act
-        let result = env.cassie.midge.put_document(
-            TABLE,
-            Some("foreign".to_owned()),
-            serde_json::json!({"id": 9, "name": "foreign", "qty": 9}),
-        );
+            // Act
+            let result: Result<(), cassie::midge::adapter::StorageError> = if delete {
+                env.cassie.midge.delete_document(TABLE, "foreign").map(drop)
+            } else {
+                env.cassie
+                    .midge
+                    .put_document(
+                        TABLE,
+                        Some("foreign".to_owned()),
+                        serde_json::json!({"id": 9, "name": "foreign", "qty": 9}),
+                    )
+                    .map(drop)
+            };
 
-        // Assert
-        assert!(
-            matches!(
-                result,
-                Err(cassie::midge::adapter::StorageError::Diagnostic {
-                    sql_state: "XX001",
-                    ..
-                })
-            ),
-            "prefix {prefix_index}"
-        );
+            // Assert
+            assert!(
+                matches!(
+                    result,
+                    Err(cassie::midge::adapter::StorageError::Diagnostic {
+                        sql_state: "XX001",
+                        ..
+                    })
+                ),
+                "prefix {prefix_index}, delete={delete}"
+            );
+        }
     }
 }
 

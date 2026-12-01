@@ -44,7 +44,7 @@ fn should_roundtrip_native_jsonb_given_binary_parameters_when_binary_results_are
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (3802, -1, -1), 1, true);
+    fixture::assert_single_column_descriptors(&batches[0], (3802, -1, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(&batches[0]),
         vec![fixture::one_field_row(
@@ -63,7 +63,7 @@ fn should_preserve_sql_null_given_native_jsonb_parameters_when_binary_results_ar
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (3802, -1, -1), 1, true);
+    fixture::assert_single_column_descriptors(&batches[0], (3802, -1, -1), 1, 2);
     assert_eq!(wire::data_rows(&batches[0]), vec![vec![None]]);
 }
 

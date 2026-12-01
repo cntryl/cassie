@@ -23,7 +23,7 @@ fn should_finalize_unknown_empty_output_as_text_before_describe() {
     for (format, frames) in [0, 1, 0, 1].into_iter().zip(batches) {
         fixture::assert_success(&frames);
         assert_parameter_oids(&frames, &[25]);
-        fixture::assert_single_column_descriptors(&frames, (25, -1, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (25, -1, -1), format, 2);
         assert_eq!(fixture::data_row_payloads(&frames), Vec::<Vec<u8>>::new());
         assert_command(&frames, b"SELECT 0\0");
     }

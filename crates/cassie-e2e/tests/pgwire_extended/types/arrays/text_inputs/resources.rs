@@ -14,7 +14,7 @@ fn should_parse_delimited_text_array_null_tokens() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1009, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1009, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("{a,NULL,c}".to_owned())]]

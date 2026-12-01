@@ -144,7 +144,7 @@ fn should_preserve_integer_array_identity_during_text_rendering() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, 2);
     assert_eq!(
         fixture::data_row_payloads(frames),
         vec![fixture::one_field_row(b"{1,NULL,3}")]
@@ -162,7 +162,7 @@ fn should_describe_jsonb_array_with_postgresql_type_identity() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (3_807, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (3_807, -1, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![None]]);
 }
 
@@ -197,7 +197,7 @@ fn should_preserve_unsigned_json_documents_in_scalar_arrays() {
     for pair in batches.as_chunks::<2>().0 {
         for (format, frames) in [0, 1].into_iter().zip(pair) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (199, -1, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (199, -1, -1), format, 2);
             let expected = fixture::one_field_row(if format == 0 {
                 b"{18446744073709551615,NULL}"
             } else {
@@ -262,7 +262,12 @@ fn should_round_trip_integer_binary_endpoints() {
     assert_eq!(batches.len(), 32);
     for (frames, (oid, width, format, described, expected)) in batches.iter().zip(expectations) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (oid, width, -1), format, described);
+        fixture::assert_single_column_descriptors(
+            frames,
+            (oid, width, -1),
+            format,
+            2 * usize::from(described),
+        );
         assert_eq!(fixture::data_row_payloads(frames), vec![expected]);
     }
 }
@@ -300,7 +305,12 @@ fn should_round_trip_finite_time_binary_endpoints() {
     assert_eq!(batches.len(), 16);
     for (frames, (format, described, expected)) in batches.iter().zip(expectations) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (1083, 8, -1), format, described);
+        fixture::assert_single_column_descriptors(
+            frames,
+            (1083, 8, -1),
+            format,
+            2 * usize::from(described),
+        );
         assert_eq!(fixture::data_row_payloads(frames), vec![expected]);
     }
 }
@@ -377,7 +387,7 @@ fn should_encode_maximum_width_vector_nulls_in_binary_results() {
             frames,
             (fixture::VECTOR_TYPE_OID, -1, 16_000),
             i16::from(index != 3),
-            index != 0,
+            2 * usize::from(index != 0),
         );
         assert_eq!(
             fixture::data_row_payloads(frames),
@@ -386,7 +396,7 @@ fn should_encode_maximum_width_vector_nulls_in_binary_results() {
         );
     }
     fixture::assert_success(&batches[1]);
-    fixture::assert_single_column_descriptors(&batches[1], (20, 8, -1), 1, false);
+    fixture::assert_single_column_descriptors(&batches[1], (20, 8, -1), 1, 0);
     assert_eq!(
         fixture::data_row_payloads(&batches[1]),
         vec![fixture::one_field_row(&[0, 0, 0, 0, 0, 0, 0, 1])],

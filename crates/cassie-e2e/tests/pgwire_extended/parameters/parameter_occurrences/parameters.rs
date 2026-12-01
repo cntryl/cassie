@@ -30,7 +30,7 @@ fn should_preserve_declared_boolean_parameters_with_typed_nulls() {
     for ((has_row, format), frames) in requests.into_iter().zip(batches) {
         fixture::assert_success(&frames);
         assert_parameter_oids(&frames, &[16]);
-        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), format, 2);
         let expected = if has_row {
             let field = if format == 0 { &b"t"[..] } else { &[1][..] };
             vec![fixture::one_field_row(field)]

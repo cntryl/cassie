@@ -485,13 +485,10 @@ fn should_resume_suspended_portal_after_execute_limit() {
 
         // Assert
         let tags = frames.iter().map(|frame| frame.0).collect::<Vec<_>>();
-        assert_eq!(
-            tags,
-            vec![b'1', b'2', b'T', b'D', b'D', b's', b'D', b'C', b'Z']
-        );
-        assert_eq!(parse_data_row(&frames[3].1), vec![Some("1".to_string())]);
-        assert_eq!(parse_data_row(&frames[4].1), vec![Some("2".to_string())]);
-        assert_eq!(parse_data_row(&frames[6].1), vec![Some("3".to_string())]);
+        assert_eq!(tags, vec![b'1', b'2', b'D', b'D', b's', b'D', b'C', b'Z']);
+        assert_eq!(parse_data_row(&frames[2].1), vec![Some("1".to_string())]);
+        assert_eq!(parse_data_row(&frames[3].1), vec![Some("2".to_string())]);
+        assert_eq!(parse_data_row(&frames[5].1), vec![Some("3".to_string())]);
 
         drop(socket);
         server.stop().await;

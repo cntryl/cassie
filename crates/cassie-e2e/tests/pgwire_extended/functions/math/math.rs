@@ -408,7 +408,7 @@ fn should_return_positive_zero_for_negative_float8_sign_in_binary_format() {
     );
     assert_eq!(wire::error_code(&batches[2]), None);
     // The portal batch carries only its own Describe RowDescription.
-    fixture::assert_single_column_descriptors(&batches[2], (701, 8, -1), 1, false);
+    fixture::assert_single_column_descriptors(&batches[2], (701, 8, -1), 1, 1);
     assert_eq!(
         fixture::data_row_payloads(&batches[2]),
         vec![fixture::one_field_row(&[0; 8])]

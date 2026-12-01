@@ -125,7 +125,7 @@ fn assert_three_dimensional_array_values(frames: &fixture::Frames) {
 }
 
 fn assert_three_dimensional_array_binary(frames: &fixture::Frames, expected: &[u8]) {
-    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 1, true);
+    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(frames),
         vec![fixture::one_field_row(expected)]

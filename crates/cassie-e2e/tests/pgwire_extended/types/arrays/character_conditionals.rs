@@ -29,7 +29,7 @@ fn should_describe_untyped_null_coalesce_arrays_without_element_modifiers() {
     // Assert
     for ((sql, oid, value), frames) in cases.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (oid, -1, -1), 0, true);
+        fixture::assert_single_column_descriptors(frames, (oid, -1, -1), 0, 2);
         assert_eq!(
             wire::data_rows(frames),
             vec![vec![Some(value.into())]],
@@ -69,7 +69,7 @@ fn should_preserve_coalesce_array_modifiers_for_matching_typed_nulls() {
     // Assert
     for ((sql, oid, value), frames) in cases.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (oid, -1, 7), 0, true);
+        fixture::assert_single_column_descriptors(frames, (oid, -1, 7), 0, 2);
         assert_eq!(
             wire::data_rows(frames),
             vec![vec![value.map(str::to_owned)]],

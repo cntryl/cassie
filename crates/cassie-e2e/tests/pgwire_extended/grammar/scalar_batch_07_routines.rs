@@ -29,7 +29,7 @@ fn should_preserve_exact_routines_given_type_function_names_when_argument_identi
             frames,
             (23, 4, -1),
             i16::try_from(index % 2).expect("format"),
-            true,
+            2,
         );
         let value: i32 = queries[index / 2].1;
         let payload = if index % 2 == 0 {
@@ -148,7 +148,7 @@ fn should_convert_numeric_literal_type_function_inputs() {
     // PostgreSQL 18.6: text(numeric) is '1.5'; float8(0.1 + 0.2) is 0.3.
     for ((sql, descriptor, payload), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, descriptor, 1, true);
+        fixture::assert_single_column_descriptors(&frames, descriptor, 1, 2);
         assert_eq!(
             fixture::data_row_payloads(&frames),
             vec![fixture::one_field_row(&payload)],
@@ -259,7 +259,7 @@ fn should_preserve_nested_text_coercion_given_ctes_and_exists_when_text_routine_
             frames,
             (oid, if oid == 16 { 1 } else { -1 }, -1),
             i16::try_from(index % 2).expect("format"),
-            true,
+            2,
         );
         let payload: &[u8] = if oid == 16 && index % 2 == 1 {
             &[1]

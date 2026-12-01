@@ -24,7 +24,7 @@ fn should_distinguish_lax_singleton_wrap_from_strict_jsonpath_error() {
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (3_802, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(&batches[0], (3_802, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(&batches[0]),
         vec![vec![Some("[1]".to_owned())]]

@@ -28,7 +28,7 @@ fn should_return_numeric_result_for_sum_numeric_parameter() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1700, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1700, -1, -1), 0, 2);
     assert_parameter_oid(frames, 1700);
     assert_eq!(
         fixture::data_row_payloads(frames),
@@ -53,7 +53,7 @@ fn should_return_real_result_for_sum_real_parameter() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (700, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (700, 4, -1), 0, 2);
     assert_parameter_oid(frames, 700);
     assert_eq!(
         fixture::data_row_payloads(frames),
@@ -78,7 +78,7 @@ fn should_return_numeric_result_for_avg_numeric_parameter() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1700, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1700, -1, -1), 0, 2);
     assert_parameter_oid(frames, 1700);
     assert_eq!(
         fixture::data_row_payloads(frames),

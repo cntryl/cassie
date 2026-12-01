@@ -471,13 +471,13 @@ fn should_recover_ready_state_after_extended_statement_error() {
                 .iter()
                 .map(|frame| frame.0)
                 .collect::<Vec<_>>(),
-            vec![b'2', b'T', b'D', b'C', b'Z']
+            vec![b'2', b'D', b'C', b'Z']
         );
         assert_eq!(
-            parse_data_row(&recovery_frames[2].1),
+            parse_data_row(&recovery_frames[1].1),
             vec![Some("item-1".to_string())]
         );
-        assert_eq!(recovery_frames[4].1, vec![b'I']);
+        assert_eq!(recovery_frames[3].1, vec![b'I']);
 
         drop(socket);
         server.stop().await;

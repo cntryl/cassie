@@ -11,7 +11,7 @@ fn should_emit_outer_join_rows_matching_pgwire_metadata() {
             // Act
             for format in [0,1] {
                 for sql in ["SELECT * FROM wire_users LEFT JOIN wire_orders ON wire_users.user_key=wire_orders.order_key", "SELECT * FROM wire_orders RIGHT JOIN wire_users ON wire_users.user_key=wire_orders.order_key", "SELECT * FROM wire_users FULL JOIN wire_orders ON wire_users.user_key=wire_orders.order_key"] {
-                    let (frames,server)=start_extended_query(cassie.clone(),support::parse_frame("join_stmt",sql),support::bind_frame_with_formats("join_portal","join_stmt",&[],&[],&[format]),support::execute_frame("join_portal")).await;
+                    let (frames,server)=start_described_extended_query(cassie.clone(),support::parse_frame("join_stmt",sql),support::bind_frame_with_formats("join_portal","join_stmt",&[],&[],&[format]),support::execute_frame("join_portal")).await;
                     // Assert
                     assert!(!frames.iter().any(|frame| frame.0==b'E'),"{sql}: {frames:?}");
                     let description=frames.iter().find(|frame| frame.0==b'T').expect("metadata");
@@ -36,7 +36,7 @@ fn should_describe_case_result_types_over_pgwire() {
             cassie.startup().expect("startup");
 
             // Act
-            let (frames, server) = start_extended_query(
+            let (frames, server) = start_described_extended_query(
                 cassie,
                 support::parse_frame("case_stmt", "SELECT CASE WHEN true THEN CAST(2 AS INT) ELSE CAST(3 AS BIGINT) END AS n, CASE WHEN false THEN 'x' ELSE 'y' END AS t, CASE WHEN true THEN CAST(2 AS INT) ELSE 3.5 END AS widened"),
                 support::bind_frame_with_formats("case_portal", "case_stmt", &[], &[], &[1]),

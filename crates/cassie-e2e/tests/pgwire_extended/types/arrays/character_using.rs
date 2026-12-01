@@ -37,7 +37,7 @@ fn should_evaluate_numeric_using_from_logical_character_array_elements() {
     for frames in &batches {
         fixture::assert_success(frames);
     }
-    fixture::assert_single_column_descriptors(&batches[1], (1700, -1, 1_310_726), 0, true);
+    fixture::assert_single_column_descriptors(&batches[1], (1700, -1, 1_310_726), 0, 2);
     assert_eq!(
         wire::data_rows(&batches[1]),
         vec![vec![Some("3.00".into())]]

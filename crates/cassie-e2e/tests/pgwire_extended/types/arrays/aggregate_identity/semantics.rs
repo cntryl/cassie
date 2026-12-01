@@ -75,7 +75,7 @@ fn should_aggregate_integer_rows_into_a_postgresql_int4_array() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("{2}".to_owned())]]);
 }
 
@@ -105,7 +105,7 @@ fn should_order_values_in_postgresql_int4_array_aggregate() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("{1,2,3}".to_owned())]]
@@ -145,7 +145,7 @@ fn should_aggregate_array_values_into_a_higher_dimension_array() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("{{1,2},{3,4}}".to_owned())]]
@@ -178,7 +178,7 @@ fn should_distinct_array_aggregate_inputs_before_ordering() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("{3,2,1}".to_owned())]]

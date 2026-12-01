@@ -198,7 +198,7 @@ fn should_preserve_wide_numeric_oid_zero_binary_round_trip() {
     let result = &batches[2];
     assert_eq!(wire::error_code(result), None);
     // The portal batch carries only its own Describe RowDescription.
-    fixture::assert_single_column_descriptors(result, (1700, -1, -1), 1, false);
+    fixture::assert_single_column_descriptors(result, (1700, -1, -1), 1, 1);
     assert_eq!(
         fixture::data_row_payloads(result),
         vec![fixture::one_field_row(&value)]
@@ -246,7 +246,7 @@ fn should_bind_an_oid_zero_numeric_parameter_in_binary_format() {
     let result = &batches[2];
     assert_eq!(wire::error_code(result), None);
     // The portal batch carries only its own Describe RowDescription.
-    fixture::assert_single_column_descriptors(result, (1700, -1, -1), 1, false);
+    fixture::assert_single_column_descriptors(result, (1700, -1, -1), 1, 1);
     assert_eq!(
         fixture::data_row_payloads(result),
         vec![fixture::one_field_row(&value)]
@@ -425,7 +425,7 @@ fn should_decode_numeric_infinity_binary_parameters() {
         let result = &batches[index * 2 + 1];
         assert_eq!(wire::error_code(result), None, "{statement}");
         // The portal batch carries only its own Describe RowDescription.
-        fixture::assert_single_column_descriptors(result, (1_700, -1, -1), 0, false);
+        fixture::assert_single_column_descriptors(result, (1_700, -1, -1), 0, 1);
         assert_eq!(
             wire::data_rows(result),
             vec![vec![Some(expected.to_owned())]],

@@ -52,7 +52,7 @@ fn should_publish_binary_character_array_old_images_with_lower_bounds() {
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (1014, -1, 7), 1, true);
+    fixture::assert_single_column_descriptors(&batches[0], (1014, -1, 7), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(&batches[0]),
         vec![fixture::one_field_row(&binary)]

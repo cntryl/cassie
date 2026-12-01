@@ -234,18 +234,17 @@ fn assert_recovered_query_frames(frames: &[WireFrame]) {
         .collect::<String>();
     assert_eq!(
         frames.len(),
-        6,
+        5,
         "recovered query should execute normally, tags={tags}"
     );
     assert_eq!(frames[0].0, b'1');
     assert_eq!(frames[1].0, b'2');
-    assert_eq!(frames[2].0, b'T');
-    assert_eq!(frames[3].0, b'D');
-    assert_eq!(frames[4].0, b'C');
-    assert_eq!(frames[5].0, b'Z');
-    assert_eq!(frames[5].1, vec![b'I']);
+    assert_eq!(frames[2].0, b'D');
+    assert_eq!(frames[3].0, b'C');
+    assert_eq!(frames[4].0, b'Z');
+    assert_eq!(frames[4].1, vec![b'I']);
 
-    let values = parse_data_row(&frames[3].1);
+    let values = parse_data_row(&frames[2].1);
     assert_eq!(values, vec![Some("alpha".to_string())]);
 }
 

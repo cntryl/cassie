@@ -37,7 +37,12 @@ fn should_describe_reserved_identity_on_a_base_table_with_declared_id() {
     // Assert
     for ((sql, describe), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        assert_columns(&frames, &[("_id", 25, -1, -1)], 0, describe);
+        assert_columns(
+            &frames,
+            &[("_id", 25, -1, -1)],
+            0,
+            2 * usize::from(describe),
+        );
         let rows = wire::data_rows(&frames);
         assert_eq!(rows.len(), 1, "{sql}");
         assert_eq!(rows[0].len(), 1, "{sql}");
@@ -88,7 +93,7 @@ fn should_return_reserved_identity_when_insert_target_declares_id() {
     // Assert
     for ((sql, name, describe), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        assert_columns(&frames, &[(name, 25, -1, -1)], 0, describe);
+        assert_columns(&frames, &[(name, 25, -1, -1)], 0, 2 * usize::from(describe));
         let rows = wire::data_rows(&frames);
         assert_eq!(rows.len(), 1, "{sql}");
         assert_eq!(rows[0].len(), 1, "{sql}");
@@ -196,7 +201,7 @@ fn assert_scoped_wildcard_rows(
 ) {
     assert_eq!(wire::error_code(frames), None, "{sql}");
     fixture::assert_success(frames);
-    assert_columns(frames, columns, 0, true);
+    assert_columns(frames, columns, 0, 2);
     let rows = wire::data_rows(frames);
     assert_eq!(rows.len(), 1, "{sql}");
     assert_eq!(rows[0].len(), columns.len(), "{sql}");
@@ -272,7 +277,7 @@ fn should_resolve_declared_id_without_a_derived_reserved_identity_alias() {
     // Assert
     for ((sql, format), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        assert_columns(&frames, &[("id", 23, 4, -1)], format, true);
+        assert_columns(&frames, &[("id", 23, 4, -1)], format, 2);
         let expected = if format == 1 {
             fixture::one_field_row(&37_i32.to_be_bytes())
         } else {
@@ -316,7 +321,7 @@ fn should_keep_qualified_same_name_output_types_distinct() {
             (true, 700) => (("chosen", 700, 4, -1), b"2.5"),
             (true, _) => (("chosen", 1700, -1, -1), b"2.5"),
         };
-        assert_columns(&frames, &[column], 0, true);
+        assert_columns(&frames, &[column], 0, 2);
         assert_eq!(
             fixture::data_row_payloads(&frames),
             vec![fixture::one_field_row(text)],
@@ -356,7 +361,7 @@ fn should_accept_an_outer_cast_of_a_whole_set_with_numeric_output_origin() {
     // Assert
     for ((oid, format, _, value), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        assert_columns(&frames, &[("v", 701, 8, -1)], format, true);
+        assert_columns(&frames, &[("v", 701, 8, -1)], format, 2);
         assert_parameter_oid(&frames, oid);
         let first = if format == 1 {
             fixture::one_field_row(&1.0_f64.to_be_bytes())
@@ -413,7 +418,7 @@ fn should_resolve_numeric_set_metadata_over_noncontributing_inputs() {
         } else {
             ("v", 1700, -1, -1)
         };
-        assert_columns(&frames, &[column], format, true);
+        assert_columns(&frames, &[column], format, 2);
         assert_parameter_oid(&frames, oid);
         let one: &[u8] = match (format, oid) {
             (0, _) => b"1",
@@ -429,14 +434,18 @@ fn assert_columns(
     frames: &fixture::Frames,
     expected: &[(&str, i32, i16, i32)],
     format: i16,
-    described: bool,
+    descriptors: usize,
 ) {
     let descriptions = frames
         .iter()
         .filter(|(tag, _)| *tag == b'T')
         .map(|(_, payload)| wire::parse_row_description(payload))
         .collect::<Vec<_>>();
-    assert_eq!(descriptions.len(), if described { 2 } else { 1 });
+    assert_eq!(
+        descriptions.len(),
+        descriptors,
+        "RowDescription frames must equal the Describe frames the cycle sent"
+    );
     for (index, actual) in descriptions.into_iter().enumerate() {
         assert_eq!(actual.len(), expected.len());
         for (actual, (name, oid, size, modifier)) in actual.iter().zip(expected) {
@@ -451,7 +460,11 @@ fn assert_columns(
             );
             assert_eq!(
                 actual.format_code,
-                if described && index == 0 { 0 } else { format }
+                if descriptors == 2 && index == 0 {
+                    0
+                } else {
+                    format
+                }
             );
         }
     }
@@ -551,7 +564,7 @@ fn should_preserve_dml_wildcard_identity_names_across_wire_surfaces() {
                 ("n", 23, 4, -1),
             ],
             0,
-            describe,
+            2 * usize::from(describe),
         );
         let rows = wire::data_rows(&frames);
         assert_eq!(rows.len(), 1, "{sql}");
@@ -613,7 +626,7 @@ fn should_preserve_reserved_identity_with_predicate_only_parameters() {
 
     // Assert
     fixture::assert_success(&batches[0]);
-    assert_columns(&batches[0], &[("_id", 25, -1, -1)], 0, true);
+    assert_columns(&batches[0], &[("_id", 25, -1, -1)], 0, 2);
     let baseline = wire::data_rows(&batches[0]);
     assert_eq!(baseline.len(), 1);
     assert!(baseline[0][0]
@@ -621,7 +634,7 @@ fn should_preserve_reserved_identity_with_predicate_only_parameters() {
         .is_some_and(|value| !value.is_empty()));
     for ((_, describe, includes_row), frames) in cases.into_iter().zip(&batches[1..]) {
         fixture::assert_success(frames);
-        assert_columns(frames, &[("_id", 25, -1, -1)], 0, describe);
+        assert_columns(frames, &[("_id", 25, -1, -1)], 0, 2 * usize::from(describe));
         assert_eq!(
             wire::data_rows(frames),
             if includes_row {
@@ -684,7 +697,7 @@ fn should_preserve_declared_id_metadata_after_parameterized_identity_exports() {
     // owned by #761; this oracle cannot accidentally claim that owner closed.
     for frames in batches {
         fixture::assert_success(&frames);
-        assert_columns(&frames, &[("id", 23, 4, -1)], 0, true);
+        assert_columns(&frames, &[("id", 23, 4, -1)], 0, 2);
         assert_eq!(fixture::data_row_payloads(&frames), Vec::<Vec<u8>>::new());
         assert_eq!(frames.iter().filter(|(tag, _)| *tag == b'C').count(), 0);
     }
@@ -738,7 +751,7 @@ fn should_preserve_existing_dml_identity_names_when_an_alias_is_named_id() {
                 ("n", 23, 4, -1),
             ],
             format,
-            describe,
+            2 * usize::from(describe),
         );
         if parameter.is_some() && describe {
             assert_parameter_oid(&frames, 16);
@@ -808,7 +821,7 @@ fn should_preserve_dml_wildcard_results_with_boolean_parameters() {
                 ("n", 23, 4, -1),
             ],
             format,
-            describe,
+            2 * usize::from(describe),
         );
         if describe {
             assert_parameter_oid(&frames, 16);
@@ -967,7 +980,7 @@ fn should_preserve_execution_owned_projection_verification_output() {
     for (index, frames) in batches.into_iter().enumerate() {
         fixture::assert_success(&frames);
         let format = i16::from(index == 2);
-        assert_columns(&frames, &expected, format, false);
+        assert_columns(&frames, &expected, format, usize::from(index == 0));
         let rows = wire::data_rows(&frames);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].len(), 10);

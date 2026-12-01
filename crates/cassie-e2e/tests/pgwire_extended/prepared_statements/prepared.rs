@@ -189,28 +189,26 @@ async fn execute_reused_statement(
 fn assert_reused_statement_frames(frames: &[(u8, Vec<u8>)]) {
     assert_eq!(
         frames.len(),
-        10,
-        "reused prepared statements should return ten frames"
+        8,
+        "reused prepared statements should return eight frames"
     );
     assert_eq!(frames[0].0, b'1', "parse should complete first");
     assert_eq!(frames[1].0, b'2', "first bind should complete");
-    assert_eq!(frames[2].0, b'T', "first execute should describe rows");
-    assert_eq!(frames[3].0, b'D', "first execute should return a data row");
+    assert_eq!(frames[2].0, b'D', "first execute should return a data row");
     assert_eq!(
-        frames[4].0, b'C',
+        frames[3].0, b'C',
         "first execute should finish with command complete"
     );
     assert_eq!(
-        frames[5].0, b'2',
+        frames[4].0, b'2',
         "second bind should reuse the prepared statement"
     );
-    assert_eq!(frames[6].0, b'T', "second execute should describe rows");
-    assert_eq!(frames[7].0, b'D', "second execute should return a data row");
+    assert_eq!(frames[5].0, b'D', "second execute should return a data row");
     assert_eq!(
-        frames[8].0, b'C',
+        frames[6].0, b'C',
         "second execute should finish with command complete"
     );
-    assert_eq!(frames[9].0, b'Z', "sync should finish with ready-for-query");
+    assert_eq!(frames[7].0, b'Z', "sync should finish with ready-for-query");
 }
 
 async fn shutdown_pgwire_server(server: tokio::task::JoinHandle<Result<(), cassie::CassieError>>) {
@@ -248,8 +246,8 @@ fn should_reuse_prepared_statement_for_binary_extended_query_bindings() {
 
         // Assert
         assert_reused_statement_frames(&frames);
-        let first_values = parse_data_row(&frames[3].1);
-        let second_values = parse_data_row(&frames[7].1);
+        let first_values = parse_data_row(&frames[2].1);
+        let second_values = parse_data_row(&frames[5].1);
         assert_eq!(first_values, vec![Some("1".to_string())]);
         assert_eq!(second_values, vec![Some("2".to_string())]);
 

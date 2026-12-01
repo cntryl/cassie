@@ -132,6 +132,8 @@ fn should_resume_a_valid_preflighted_graph_portal_with_one_description() {
         vec![vec![Some("2".to_owned())]]
     );
     assert!(frames[1].iter().any(|(tag, _)| *tag == b's'));
-    assert!(frames[2].iter().any(|(tag, _)| *tag == b'C'));
+    // The second page exactly fills the row limit, so PostgreSQL suspends it
+    // again instead of completing.
+    assert!(frames[2].iter().any(|(tag, _)| *tag == b's'));
     assert!(!frames[2].iter().any(|(tag, _)| *tag == b'T'));
 }

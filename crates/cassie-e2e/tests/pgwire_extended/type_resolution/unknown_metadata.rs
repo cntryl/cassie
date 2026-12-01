@@ -34,7 +34,7 @@ fn should_match_unknown_carrier_lengths_across_metadata_surfaces() {
     for (format, pair) in [0, 1].into_iter().zip(batches[1..].as_chunks::<2>().0) {
         for ((_, has_row), frames) in cases.into_iter().zip(pair) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (705, -2, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (705, -2, -1), format, 2);
             let expected = if has_row {
                 vec![vec![0, 1, 255, 255, 255, 255]]
             } else {
@@ -81,7 +81,7 @@ fn should_preserve_declared_null_result_descriptors() {
     for (format, group) in [0, 1].into_iter().zip(batches.as_chunks::<6>().0) {
         for ((_, descriptor, has_row), frames) in cases.into_iter().zip(group) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, descriptor, format, true);
+            fixture::assert_single_column_descriptors(frames, descriptor, format, 2);
             let expected = if has_row {
                 vec![vec![0, 1, 255, 255, 255, 255]]
             } else {
@@ -304,7 +304,7 @@ fn should_expose_mixed_integer_set_outputs_as_bigint() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (20, 8, -1), 1, true);
+    fixture::assert_single_column_descriptors(frames, (20, 8, -1), 1, 2);
     let mut wide_integer = vec![0, 1, 0, 0, 0, 8];
     wide_integer.extend_from_slice(&9_007_199_254_740_993_i64.to_be_bytes());
     assert_eq!(
@@ -348,7 +348,7 @@ fn should_use_declared_parameter_categories_when_parsing_set_operands() {
     assert_eq!(wire::error_code(&batches[0]).as_deref(), Some("42804"));
     assert!(!batches[0].iter().any(|(tag, _)| *tag == b'1'));
     fixture::assert_success(&batches[1]);
-    fixture::assert_single_column_descriptors(&batches[1], (20, 8, -1), 0, true);
+    fixture::assert_single_column_descriptors(&batches[1], (20, 8, -1), 0, 2);
     assert_eq!(
         wire::data_rows(&batches[1]),
         vec![
@@ -404,7 +404,7 @@ fn should_preserve_declared_set_operand_types_across_query_sources() {
         );
         assert!(!rejected.iter().any(|(tag, _)| *tag == b'1'), "{sql}");
         fixture::assert_success(accepted);
-        fixture::assert_single_column_descriptors(accepted, (20, 8, -1), 0, true);
+        fixture::assert_single_column_descriptors(accepted, (20, 8, -1), 0, 2);
         assert_eq!(
             wire::data_rows(accepted),
             vec![
@@ -418,7 +418,7 @@ fn should_preserve_declared_set_operand_types_across_query_sources() {
         panic!("missing sibling result")
     };
     fixture::assert_success(accepted);
-    fixture::assert_single_column_descriptors(accepted, (23, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(accepted, (23, 4, -1), 0, 2);
     assert_eq!(
         wire::data_rows(accepted),
         vec![vec![Some("2".into())], vec![Some("3".into())]]
@@ -453,7 +453,7 @@ fn should_resolve_union_column_types_in_pairwise_grouping_order() {
     // Assert
     for (sql, frames) in accepted.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, true);
+        fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, 2);
         assert_eq!(
             wire::data_rows(frames),
             vec![vec![None], vec![Some("2".into())]],

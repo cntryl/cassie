@@ -196,7 +196,7 @@ pub fn assert_batches(frames: &[wire_fixture::Frames], expected: &[Expected]) {
                 expected.case.typmod,
             ),
             expected.format,
-            true,
+            2,
         );
         let rows = if expected.has_row {
             vec![expected.field.map_or_else(

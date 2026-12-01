@@ -42,6 +42,6 @@ fn should_apply_array_position_start_subscript_to_custom_lower_bound_arrays() {
         wire::parse_parameter_description(&parameter_description.1),
         [1_007, 23, 23]
     );
-    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("4".to_owned())]]);
 }

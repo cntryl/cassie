@@ -567,7 +567,8 @@ fn should_preserve_declared_boolean_oids_for_null_execution_without_describe() {
             );
             assert!(!frames.iter().any(|(tag, _)| *tag == b'T'));
         } else {
-            assert_eq!(result_oids(&frames), vec![16]);
+            // Execute never sends RowDescription; no Describe was sent.
+            assert!(!frames.iter().any(|(tag, _)| *tag == b'T'));
             assert_eq!(support::data_rows(&frames), vec![vec![None]]);
         }
     }

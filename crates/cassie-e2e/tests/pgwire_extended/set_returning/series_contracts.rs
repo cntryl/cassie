@@ -34,7 +34,7 @@ fn should_describe_series_native_overloads_without_retagging_supplied_parameters
             20 => 8,
             _ => -1,
         };
-        fixture::assert_single_column_descriptors(frames, (output_oid, width, -1), 0, true);
+        fixture::assert_single_column_descriptors(frames, (output_oid, width, -1), 0, 2);
         let parameters = frames
             .iter()
             .find(|(tag, _)| *tag == b't')
@@ -187,7 +187,7 @@ fn should_infer_series_inputs_from_scalar_subquery_projection_identities() {
             frames,
             (oid, if oid == 23 { 4 } else { 8 }, -1),
             0,
-            true,
+            2,
         );
         let parameters = frames
             .iter()

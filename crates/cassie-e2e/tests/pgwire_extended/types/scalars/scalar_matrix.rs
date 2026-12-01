@@ -72,7 +72,7 @@ fn should_preserve_oid_identity_across_pgwire_formats() {
     for (input_index, pair) in batches.as_chunks::<2>().0.iter().enumerate() {
         for (result_format, frames) in [0, 1].into_iter().zip(pair) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (26, 4, -1), result_format, true);
+            fixture::assert_single_column_descriptors(frames, (26, 4, -1), result_format, 2);
             assert_eq!(
                 fixture::data_row_payloads(frames),
                 vec![fixture::one_field_row(if result_format == 0 {
@@ -97,7 +97,7 @@ fn should_describe_pg_typeof_with_postgresql_regtype_identity() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (2_206, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (2_206, 4, -1), 0, 2);
     assert_eq!(
         fixture::data_row_payloads(frames),
         vec![fixture::one_field_row(b"integer")]
@@ -119,7 +119,7 @@ fn should_roundtrip_regtype_over_wire_formats() {
     assert_eq!(batches.len(), formats.len());
     for (format, frames) in formats.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (2_206, 4, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (2_206, 4, -1), format, 2);
         let value = if format == 0 {
             b"integer".as_slice()
         } else {

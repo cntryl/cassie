@@ -112,7 +112,7 @@ async fn first_page(cassie: &Cassie, client: &mut Client, scenario: Scenario) ->
     assert_eq!(wire::error_code(&frames), None, "{frames:?}");
     assert_eq!(
         frames.iter().map(|frame| frame.0).collect::<Vec<_>>(),
-        b"12TDsZ"
+        b"12DsZ"
     );
     assert_eq!(
         frames.last().map(|frame| frame.1.as_slice()),

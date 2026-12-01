@@ -10,7 +10,7 @@ fn should_encode_binary_result_codecs_with_exact_bytes() {
         seed_result_codecs(&cassie);
 
         // Act
-        let (frames, server) = start_extended_query(
+        let (frames, server) = start_described_extended_query(
             cassie,
             support::parse_frame(
                 "binary_result_stmt",
@@ -353,7 +353,7 @@ fn should_read_wide_vector_columns_in_binary_format_under_vector_oids() {
         // Act
         let mut observed = Vec::new();
         for dimension in dimensions {
-            let (frames, server) = start_extended_query(
+            let (frames, server) = start_described_extended_query(
                 cassie.clone(),
                 support::parse_frame(
                     "wide_vector_stmt",
@@ -496,7 +496,7 @@ fn should_encode_bigint_sum_as_exact_binary_numeric() {
         }
 
         // Act
-        let (frames, server) = start_extended_query(
+        let (frames, server) = start_described_extended_query(
             cassie,
             support::parse_frame("binary_sum_stmt", "SELECT SUM(wide) FROM binary_sum_docs"),
             support::bind_frame_with_formats(

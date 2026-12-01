@@ -19,7 +19,7 @@ fn should_infer_native_jsonb_inspection_parameters_given_unknown_input_when_desc
         .find(|(tag, _)| *tag == b't')
         .expect("parameter description");
     assert_eq!(wire::parse_parameter_description(&parameters.1), [3802]);
-    fixture::assert_single_column_descriptors(&batches[0], (25, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(&batches[0], (25, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(&batches[0]),
         vec![vec![Some("object".into())]]
@@ -59,7 +59,7 @@ fn should_encode_jsonb_array_lengths_given_binary_results_when_returning_int4() 
     let batches = fixture::run_cycles("jsonb-array-length-binary", &[], vec![cycle]);
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 1, true);
+    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(&batches[0]),
         vec![fixture::one_field_row(&3_i32.to_be_bytes())]

@@ -43,14 +43,18 @@ pub fn assert_single_column_descriptors(
     frames: &[(u8, Vec<u8>)],
     expected: (i32, i16, i32),
     result_format: i16,
-    described: bool,
+    descriptors: usize,
 ) {
     let descriptions = frames
         .iter()
         .filter(|(tag, _)| *tag == b'T')
         .map(|(_, body)| wire::parse_row_description(body))
         .collect::<Vec<_>>();
-    assert_eq!(descriptions.len(), if described { 2 } else { 1 });
+    assert_eq!(
+        descriptions.len(),
+        descriptors,
+        "RowDescription frames must equal the Describe frames the cycle sent"
+    );
     let mut active_vector_oid = None;
     for (index, columns) in descriptions.into_iter().enumerate() {
         assert_eq!(columns.len(), 1);
@@ -79,7 +83,7 @@ pub fn assert_single_column_descriptors(
         }
         assert_eq!(
             column.format_code,
-            if described && index == 0 {
+            if descriptors == 2 && index == 0 {
                 0
             } else {
                 result_format

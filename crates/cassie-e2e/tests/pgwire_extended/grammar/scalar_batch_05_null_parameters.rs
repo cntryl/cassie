@@ -37,7 +37,7 @@ fn should_preserve_truth_table_given_null_boolean_parameters_when_formats_are_cr
             frames,
             (16, 1, -1),
             i16::try_from(index % 2).expect("format"),
-            true,
+            2,
         );
         let expected = if index % 2 == 0 {
             if cases[index / 4].1 {

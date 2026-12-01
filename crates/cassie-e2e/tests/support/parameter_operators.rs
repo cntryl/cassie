@@ -57,11 +57,11 @@ pub fn assert_case(case: &Case, batches: &[Frames]) {
         wire::parse_parameter_description(&parameters.1),
         case.resolved
     );
-    metadata::assert_single_column_descriptors(&batches[0], case.column, 0, false);
+    metadata::assert_single_column_descriptors(&batches[0], case.column, 0, 1);
     for (index, frames) in batches[1..].iter().enumerate() {
         let output_format = i16::try_from(index % 2).expect("result format");
         metadata::assert_success(frames);
-        metadata::assert_single_column_descriptors(frames, case.column, output_format, false);
+        metadata::assert_single_column_descriptors(frames, case.column, output_format, 1);
         let output = if output_format == 0 {
             case.text_output
         } else {

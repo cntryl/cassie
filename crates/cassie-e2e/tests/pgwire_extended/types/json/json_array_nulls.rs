@@ -35,6 +35,7 @@ fn should_preserve_json_array_wire_identity_across_suspended_pages() {
         wire::describe_portal_frame(""),
         wire::execute_limited_frame("", 1),
         wire::execute_limited_frame("", 1),
+        wire::execute_limited_frame("", 1),
         wire::sync_frame(),
     ];
 
@@ -44,8 +45,10 @@ fn should_preserve_json_array_wire_identity_across_suspended_pages() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (199, -1, -1), 1, true);
-    assert_eq!(frames.iter().filter(|(tag, _)| *tag == b's').count(), 1);
+    fixture::assert_single_column_descriptors(frames, (199, -1, -1), 1, 2);
+    // The second page exactly fills the limit, so it suspends too; only the
+    // third Execute completes the portal (PostgreSQL behavior).
+    assert_eq!(frames.iter().filter(|(tag, _)| *tag == b's').count(), 2);
     assert_eq!(frames.iter().filter(|(tag, _)| *tag == b'C').count(), 1);
     assert_eq!(
         fixture::data_row_payloads(frames),
@@ -129,7 +132,7 @@ fn should_preserve_sql_null_elements_in_json_arrays() {
     for pair in batches.as_chunks::<2>().0 {
         for (format, frames) in [0, 1].into_iter().zip(pair) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (199, -1, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (199, -1, -1), format, 2);
             let expected = if format == 0 {
                 fixture::one_field_row(b"{NULL}")
             } else {
@@ -168,7 +171,7 @@ fn should_preserve_nonnull_json_array_documents_containing_null() {
     for ((body, text), pair) in cases.into_iter().zip(batches.as_chunks::<2>().0) {
         for (format, frames) in [0, 1].into_iter().zip(pair) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (199, -1, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (199, -1, -1), format, 2);
             let expected = fixture::one_field_row(if format == 0 { text } else { body });
             assert_eq!(fixture::data_row_payloads(frames), vec![expected]);
         }
@@ -200,7 +203,7 @@ fn should_distinguish_json_document_null_from_sql_null_on_wire() {
     for ((_, input), pair) in inputs.into_iter().zip(batches.as_chunks::<2>().0) {
         for (format, frames) in [0, 1].into_iter().zip(pair) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (114, -1, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (114, -1, -1), format, 2);
             let expected =
                 input.map_or_else(|| vec![0, 1, 255, 255, 255, 255], fixture::one_field_row);
             assert_eq!(fixture::data_row_payloads(frames), vec![expected]);
@@ -234,7 +237,7 @@ fn should_preserve_json_null_predicate_classification() {
     // Assert
     for ((_, _, _, expected), frames) in inputs.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), 0, true);
+        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), 0, 2);
         assert_eq!(
             fixture::data_row_payloads(&frames),
             vec![fixture::one_field_row(expected)]
@@ -272,7 +275,7 @@ fn should_preserve_json_array_text_null_slot_origin() {
     for ((text, binary), pair) in cases.into_iter().zip(batches.as_chunks::<2>().0) {
         for (format, frames) in [0, 1].into_iter().zip(pair) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (199, -1, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (199, -1, -1), format, 2);
             assert_eq!(
                 fixture::data_row_payloads(frames),
                 vec![fixture::one_field_row(if format == 0 {

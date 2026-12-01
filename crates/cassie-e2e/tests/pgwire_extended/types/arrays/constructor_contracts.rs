@@ -28,7 +28,7 @@ fn should_preserve_native_array_identity_for_multidimensional_constructors() {
     // Assert
     for (format, frames) in [0, 1].into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), format, 2);
     }
     assert_eq!(
         wire::data_rows(&batches[0]),
@@ -96,7 +96,7 @@ fn should_preserve_native_temporal_array_elements_across_wire_formats() {
     for ((_, oid, text, binary), pair) in cases.into_iter().zip(batches.as_chunks::<2>().0.iter()) {
         for (format, frames) in [0, 1].into_iter().zip(pair) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (oid, -1, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (oid, -1, -1), format, 2);
         }
         assert_eq!(wire::data_rows(&pair[0]), vec![vec![Some(text.to_owned())]]);
         assert_eq!(
@@ -246,7 +246,7 @@ fn should_resolve_unknown_array_elements_without_coercing_concrete_text_paramete
     // Assert
     for frames in &batches[..2] {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 0, true);
+        fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 0, 2);
     }
     assert_eq!(
         wire::data_rows(&batches[0]),
@@ -291,7 +291,7 @@ fn should_preserve_canonical_jsonb_array_elements_across_wire_formats() {
     // Assert
     for (format, frames) in [0, 1].into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (3807, -1, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (3807, -1, -1), format, 2);
     }
     assert_eq!(
         wire::data_rows(&batches[0]),
@@ -316,7 +316,7 @@ fn should_accumulate_native_array_subqueries_with_matching_declared_bounds() {
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (1007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(&batches[0], (1007, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(&batches[0]),
         vec![vec![Some("[1:2][-2:-1]={{1,NULL},{3,4}}".to_owned())]]
@@ -338,7 +338,7 @@ fn should_use_visible_array_subquery_aliases_when_physical_names_collide() {
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (1007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(&batches[0], (1007, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(&batches[0]),
         vec![vec![Some("{{1}}".to_owned())]]

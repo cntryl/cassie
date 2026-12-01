@@ -131,7 +131,7 @@ fn should_keep_existing_json_path_deletion_extension() {
     let frames = fixture::run_cycles("json-delete-unknown-path-extension", &[], vec![cycle]);
     // Assert
     fixture::assert_success(&frames[0]);
-    fixture::assert_single_column_descriptors(&frames[0], (114, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(&frames[0], (114, -1, -1), 0, 2);
     assert_eq!(wire::data_rows(&frames[0]), vec![vec![Some("{}".into())]]);
 }
 

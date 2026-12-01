@@ -27,7 +27,7 @@ fn should_normalize_every_boolean_binary_byte_with_declared_metadata() {
     assert_eq!(batches.len(), cases.len());
     for ((byte, format), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), format, 2);
         let parameter = frames
             .iter()
             .find(|(tag, _)| *tag == b't')
@@ -122,7 +122,7 @@ fn should_normalize_contextual_boolean_binary_parameters() {
     // Assert
     for ((_, _, populated, byte), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), 1, true);
+        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), 1, 2);
         let parameter = frames
             .iter()
             .find(|(tag, _)| *tag == b't')
@@ -212,7 +212,7 @@ fn should_preserve_named_boolean_statement_metadata_across_rebindings() {
             continue;
         }
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (16, 1, -1), format, 2);
         let parameter = frames
             .iter()
             .find(|(tag, _)| *tag == b't')
@@ -327,7 +327,7 @@ fn should_persist_boolean_binary_normalization_across_recovery_boundaries() {
     ] {
         let frames = &stages[stage][index];
         assert_eq!(wire::error_code(frames), None);
-        fixture::assert_single_column_descriptors(frames, (16, 1, -1), 1, true);
+        fixture::assert_single_column_descriptors(frames, (16, 1, -1), 1, 2);
         let expected: Vec<_> = fields
             .into_iter()
             .map(|field| fixture::one_field_row(&[field]))

@@ -82,6 +82,6 @@ fn should_compare_jsonpath_date_time_item_methods() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (16, 1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (16, 1, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("t".to_owned())]]);
 }

@@ -146,7 +146,7 @@ fn should_map_admin_query_errors_to_semantic_http_statuses() {
         assert!(malformed_payload["error"]
             .as_str()
             .expect("malformed error")
-            .contains("SELECT"));
+            .contains("missing collection in FROM"));
         assert!(missing_payload["error"]
             .as_str()
             .expect("missing error")

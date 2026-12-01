@@ -12,6 +12,8 @@ pub(super) mod record_array;
 mod temporal_error;
 #[path = "codecs/timetz_error.rs"]
 mod timetz_error;
+#[path = "codecs/utf8_text.rs"]
+pub(super) mod utf8_text;
 
 use crate::executor::ColumnMeta;
 use crate::types::builtin::{
@@ -390,12 +392,12 @@ pub(super) fn binary_to_value_with_vector(
         BinaryCodecKind::Text
         | BinaryCodecKind::Bpchar
         | BinaryCodecKind::Varchar
-        | BinaryCodecKind::Unknown => std::str::from_utf8(parameter)
-            .map(|value| Value::String(value.to_string()))
-            .map_err(|_| invalid_data(codec.name)),
+        | BinaryCodecKind::Unknown => {
+            utf8_text::decode(parameter).map(|value| Value::String(value.to_string()))
+        }
         BinaryCodecKind::Jsonb => jsonb::decode(parameter),
         BinaryCodecKind::Json => {
-            let value = std::str::from_utf8(parameter).map_err(|_| invalid_data(codec.name))?;
+            let value = utf8_text::decode(parameter)?;
             crate::runtime::accounted::json_arena::parse_value_with_optional_controls(
                 value.as_bytes(),
                 None,
@@ -410,7 +412,7 @@ pub(super) fn binary_to_value_with_vector(
             if version != 1 {
                 return Err(invalid_data(codec.name));
             }
-            let path = std::str::from_utf8(path).map_err(|_| invalid_data(codec.name))?;
+            let path = utf8_text::decode(path)?;
             sql_json_path::JsonPath::new(path)
                 .map(|path| Value::String(path.to_string()))
                 .map_err(|_| invalid_data(codec.name))
@@ -917,6 +919,15 @@ pub(super) fn temporal_copy_error(
     error: &io::Error,
 ) -> Option<crate::types::extended::TypeInputError> {
     temporal_error::copy_error(error)
+}
+
+/// The `22021` input error for binary text that is not valid UTF-8 or holds a
+/// NUL byte, in the shape COPY reports type input errors.
+pub(super) fn utf8_copy_error(error: &io::Error) -> Option<crate::types::extended::TypeInputError> {
+    let input = error
+        .get_ref()?
+        .downcast_ref::<crate::types::extended::TypeInputError>()?;
+    (input.sqlstate == "22021").then(|| input.clone())
 }
 
 pub(super) fn temporal_scalar_excess(error: &io::Error) -> bool {

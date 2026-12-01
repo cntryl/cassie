@@ -160,9 +160,7 @@ pub(in crate::pgwire::connection) fn decode_labels(
     column: EnumColumn,
 ) -> io::Result<Value> {
     if !column.is_array {
-        return std::str::from_utf8(parameter)
-            .map(|label| Value::String(label.to_string()))
-            .map_err(|_| invalid_data("enum"));
+        return super::utf8_text::decode(parameter).map(|label| Value::String(label.to_string()));
     }
     let mut cursor = 0;
     let ndim = read_i32(parameter, &mut cursor, "enum array")?;
@@ -175,23 +173,34 @@ pub(in crate::pgwire::connection) fn decode_labels(
         return Err(invalid_data("enum array"));
     }
     if ndim == 0 {
-        if has_null != 0 || cursor != parameter.len() {
+        if cursor != parameter.len() {
             return Err(invalid_data("enum array"));
         }
         return Ok(Value::Array(crate::types::SqlArray::empty()));
     }
     let mut shape = Vec::new();
     let mut count = 1_usize;
+    let mut zero_dimension = false;
     for _ in 0..ndim {
         let length = read_i32(parameter, &mut cursor, "enum array")?;
         let lower_bound = read_i32(parameter, &mut cursor, "enum array")?;
         count = count
             .checked_mul(usize::try_from(length).map_err(|_| invalid_data("enum array"))?)
             .ok_or_else(|| invalid_data("enum array"))?;
+        if length == 0 {
+            zero_dimension = true;
+        }
         shape.push(crate::types::ArrayDimension {
             length,
             lower_bound,
         });
+    }
+    if zero_dimension {
+        // Any zero-length dimension makes the value the empty array.
+        if cursor != parameter.len() {
+            return Err(invalid_data("enum array"));
+        }
+        return Ok(Value::Array(crate::types::SqlArray::empty()));
     }
     if parameter.len().saturating_sub(cursor) < count.saturating_mul(4) {
         return Err(invalid_data("enum array"));
@@ -200,9 +209,6 @@ pub(in crate::pgwire::connection) fn decode_labels(
     for _ in 0..count {
         let length = read_i32(parameter, &mut cursor, "enum array")?;
         if length == -1 {
-            if has_null == 0 {
-                return Err(invalid_data("enum array"));
-            }
             values.push(Value::Null);
             continue;
         }
@@ -213,7 +219,7 @@ pub(in crate::pgwire::connection) fn decode_labels(
             .get(cursor..end)
             .ok_or_else(|| invalid_data("enum array"))?;
         cursor = end;
-        let label = std::str::from_utf8(bytes).map_err(|_| invalid_data("enum array"))?;
+        let label = super::utf8_text::decode(bytes)?;
         values.push(Value::String(label.to_string()));
     }
     if cursor != parameter.len() {

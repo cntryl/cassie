@@ -96,18 +96,14 @@ fn should_distinguish_sql_null_document_null_with_late_envelope_errors() {
     // Act / Assert
     // Assert
     assert!(decode(&sql_null, &controls, |_| Ok::<_, ()>(false), |_| {}).is_ok());
-    assert!(matches!(
-        decode(&missing_flag, &controls, |_| Ok::<_, ()>(true), |_| {}),
-        Err(DecodeError::InvalidArray)
-    ));
+    // PostgreSQL's array_recv does not cross-check the has-null flag.
+    assert!(decode(&missing_flag, &controls, |_| Ok::<_, ()>(false), |_| {}).is_ok());
     assert!(matches!(
         decode(&json_null, &controls, |_| Ok::<_, ()>(true), |_| {}),
         Err(DecodeError::DocumentNull)
     ));
-    assert!(matches!(
-        decode(&zero_dimension, &controls, |_| Ok::<_, ()>(false), |_| {}),
-        Err(DecodeError::InvalidArray)
-    ));
+    // A zero-length dimension is the empty array, as in array_recv.
+    assert!(decode(&zero_dimension, &controls, |_| Ok::<_, ()>(false), |_| {}).is_ok());
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 

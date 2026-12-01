@@ -121,9 +121,9 @@ fn normalize_string(text: String, data_type: &DataType) -> Result<String, String
                 .expect("character input")
                 .map_err(|error| error.to_string())
         }
-        DataType::Uuid => uuid::Uuid::parse_str(text.trim())
+        DataType::Uuid => crate::types::uuid_text::parse(&text)
             .map(|uuid| uuid.to_string())
-            .map_err(|_| "invalid UUID array element".to_string()),
+            .ok_or_else(|| "invalid UUID array element".to_string()),
         DataType::Bytea => {
             crate::midge::row_blob::canonical_bytea_text(&text).map_err(|error| error.to_string())
         }

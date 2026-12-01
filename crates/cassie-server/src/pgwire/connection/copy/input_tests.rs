@@ -157,7 +157,7 @@ fn should_decode_binary_text_with_bytea_with_admitted_output() {
     let controls =
         QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     for (oid, bytes, expected) in [
-        (25, "é\0".as_bytes(), "é\0"),
+        (25, "é".as_bytes(), "é"),
         (1042, b"".as_slice(), ""),
         (1043, b"alpha".as_slice(), "alpha"),
         (17, &[0, 0x7f, 0x80, 0xff][..], "\\x007f80ff"),
@@ -186,8 +186,9 @@ fn should_preserve_invalid_binary_text_codec_error() {
         // Act
         let result = super::binary_text::decode(oid, bytes, 2, &controls);
         // Assert
+        // PostgreSQL's binary COPY reports malformed text as 22021.
         assert!(
-            matches!(result, Err(crate::app::CassieError::Parse(message)) if message == format!("COPY binary field 3 is invalid: {original}"))
+            matches!(result, Err(crate::app::CassieError::TypeInput(input)) if input.sqlstate == "22021" && input.message == original.to_string())
         );
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
@@ -228,7 +229,7 @@ fn should_preserve_binary_utf8_at_chunk_boundary_with_reject_truncated_sequence(
     bytes.pop();
     assert!(matches!(
         super::binary_text::decode(25, &bytes, 0, &controls),
-        Err(crate::app::CassieError::Parse(_))
+        Err(crate::app::CassieError::TypeInput(input)) if input.sqlstate == "22021"
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

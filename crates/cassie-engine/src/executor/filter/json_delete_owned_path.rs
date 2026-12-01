@@ -196,7 +196,10 @@ impl<F: FnMut(Progress)> Cursor<'_, F> {
         Ok(result)
     }
     fn whitespace(&mut self) -> Result<(), QueryError> {
-        while self.peek().is_some_and(char::is_whitespace) {
+        while self
+            .peek()
+            .is_some_and(crate::types::array_value::is_array_space)
+        {
             let _consumed = self.next()?;
         }
         Ok(())
@@ -243,7 +246,7 @@ impl<F: FnMut(Progress)> Cursor<'_, F> {
                         .ok_or_else(|| syntax("unterminated escape in PostgreSQL array"))?;
                     self.append(&mut output, value.encode_utf8(&mut encoded))?;
                 }
-                Some(value) if value.is_whitespace() => {
+                Some(value) if crate::types::array_value::is_array_space(value) => {
                     let _consumed = self.next()?;
                     self.append(&mut trailing, value.encode_utf8(&mut encoded))?;
                 }
@@ -294,7 +297,10 @@ fn parse_flat_observing(
 ) -> Result<Option<OwnedPath>, QueryError> {
     controls.check_interruption()?;
     let mut probe = input.chars().peekable();
-    while probe.peek().is_some_and(|ch| ch.is_whitespace()) {
+    while probe
+        .peek()
+        .is_some_and(|ch| crate::types::array_value::is_array_space(*ch))
+    {
         controls.check_interruption()?;
         let _consumed = probe.next();
     }

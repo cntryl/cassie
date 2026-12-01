@@ -96,9 +96,9 @@ pub(super) fn decode_text_parameter(
         Some(BuiltinKind::Timestamp) => {
             temporal_parameter(text, ExtendedType::Timestamp { precision: None }, controls)
         }
-        Some(BuiltinKind::Uuid) => uuid::Uuid::parse_str(text.trim())
+        Some(BuiltinKind::Uuid) => crate::types::uuid_text::parse(text)
             .map(|uuid| Value::String(uuid.to_string()))
-            .map_err(|_| ExtendedQueryError::invalid_input_syntax("uuid", text)),
+            .ok_or_else(|| ExtendedQueryError::invalid_input_syntax("uuid", text)),
         Some(BuiltinKind::Bytea) => crate::types::bytea_input::canonical(text)
             .map(Value::String)
             .map_err(|error| ExtendedQueryError::cassie(&error.into())),
@@ -119,7 +119,7 @@ fn decode_json_text_parameter(
             return Err(ExtendedQueryError::cassie(&error));
         }
         Err(crate::runtime::accounted::json_arena::ValueParseError::Invalid) if oid == OID_JSON => {
-            return Err(ExtendedQueryError::protocol("invalid JSON bind parameter"));
+            return Err(ExtendedQueryError::invalid_input_syntax("json", text));
         }
         Err(crate::runtime::accounted::json_arena::ValueParseError::Invalid) => {
             return Err(match crate::types::jsonb::canonical(text) {
@@ -147,8 +147,8 @@ fn decode_array_or_text(text: &str, oid: i32) -> Result<Value, ExtendedQueryErro
         Some(DataType::Array(element_type)) => {
             crate::types::array::parse_text_array_with_dimensions(text, &element_type)
                 .map_err(|error| match error {
-                    crate::types::array::TextArrayError::Invalid(_) => {
-                        ExtendedQueryError::protocol("invalid text array parameter")
+                    crate::types::array::TextArrayError::Invalid(detail) => {
+                        malformed_array(text, &detail)
                     }
                     crate::types::array::TextArrayError::TypeInput(error) => {
                         ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
@@ -198,6 +198,19 @@ fn decode_array_or_text(text: &str, oid: i32) -> Result<Value, ExtendedQueryErro
     }
 }
 
+/// Array text that does not parse is invalid input (`22P02`), never a
+/// protocol violation. Element-level errors keep their own message.
+fn malformed_array(text: &str, detail: &str) -> ExtendedQueryError {
+    let message = if detail.starts_with("invalid ") {
+        detail.to_string()
+    } else {
+        format!("malformed array literal: \"{text}\"")
+    };
+    ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(
+        crate::types::extended::TypeInputError::new("22P02", message),
+    ))
+}
+
 /// Accepts the spellings PostgreSQL's `boolin` accepts: any unique prefix of
 /// `true`/`false`/`yes`/`no`, `on`/`off`, and `1`/`0`, case-insensitively and
 /// with surrounding whitespace ignored.
@@ -244,7 +257,7 @@ fn parse_numeric(text: &str) -> Result<Value, ExtendedQueryError> {
     }
     text.parse::<f64>()
         .map(Value::Float64)
-        .map_err(|_| ExtendedQueryError::protocol("invalid numeric bind parameter"))
+        .map_err(|_| ExtendedQueryError::invalid_input_syntax("numeric", text))
 }
 
 #[path = "text_encoding.rs"]

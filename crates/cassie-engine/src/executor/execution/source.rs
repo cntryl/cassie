@@ -55,6 +55,7 @@ pub(super) use source_values::scratch_bytes as values_scratch_bytes;
 
 #[path = "source_join.rs"]
 mod source_join;
+pub(super) use source_join::authoritative_fact_join_eligible;
 
 #[path = "source_materialized_projection.rs"]
 mod materialized_source;

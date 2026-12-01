@@ -78,9 +78,24 @@ pub(crate) fn encode_deleted_marker(revision: u64) -> Vec<u8> {
     revision.to_be_bytes().to_vec()
 }
 
-/// Decodes a deleted-marker value; a malformed one restarts the revision.
-pub(crate) fn decode_deleted_marker(raw: &[u8]) -> u64 {
-    <[u8; REVISION_LEN]>::try_from(raw).map_or(0, u64::from_be_bytes)
+/// Decodes a deleted-marker value.
+pub(crate) fn decode_deleted_marker(
+    relation: &str,
+    id: &str,
+    raw: &[u8],
+) -> Result<u64, CassieError> {
+    <[u8; REVISION_LEN]>::try_from(raw)
+        .map(u64::from_be_bytes)
+        .map_err(|_| {
+            corrupt_row(
+                relation,
+                id,
+                &format!(
+                    "deleted marker holds {} bytes instead of {REVISION_LEN}",
+                    raw.len()
+                ),
+            )
+        })
 }
 
 /// Whether a row written at `marker_version` must store a value for `field`.
@@ -294,6 +309,31 @@ impl Midge {
                     &format!(
                         "field '{}' has a value but the row has no live marker",
                         field.name
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reject_row_store_keys_for_column_authority(
+        tx: &crate::adapter::AdapterTransaction,
+        relation: &str,
+        row_schema: &RowSchema,
+    ) -> Result<(), CassieError> {
+        for (kind, prefix) in [
+            ("row blob", Self::row_prefix(row_schema.relation_id)),
+            ("legacy document", Self::doc_prefix(relation)),
+        ] {
+            let found = collect_scan(
+                tx.scan(&Query::new().prefix(prefix.into()).limit(1))
+                    .map_err(CassieError::from)?,
+            )?;
+            if !found.is_empty() {
+                return Err(CassieError::diagnostic(
+                    CORRUPTION_SQLSTATE,
+                    format!(
+                        "column table '{relation}' owns a {kind} key, which column tables must not hold"
                     ),
                 ));
             }

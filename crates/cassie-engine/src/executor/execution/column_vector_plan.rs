@@ -35,14 +35,19 @@ pub(crate) fn column_vector_eligibility(
     if matches!(plan.source, QuerySource::Join { .. }) {
         let mut leaves = Vec::new();
         collection_leaves(&plan.source, &mut leaves);
+        if !leaves
+            .iter()
+            .any(|leaf| is_column_authoritative(cassie, leaf))
+        {
+            return Ok(ColumnVectorEligibility::NotApplicable);
+        }
         return Ok(
-            if leaves
-                .iter()
-                .any(|leaf| is_column_authoritative(cassie, leaf))
-            {
-                ColumnVectorEligibility::join()
+            if super::source::authoritative_fact_join_eligible(
+                cassie, session, plan, params, controls,
+            )? {
+                ColumnVectorEligibility::Eligible
             } else {
-                ColumnVectorEligibility::NotApplicable
+                ColumnVectorEligibility::join()
             },
         );
     }

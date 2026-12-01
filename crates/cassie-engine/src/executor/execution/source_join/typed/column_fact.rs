@@ -182,6 +182,14 @@ fn probe_fact_batches(
     Ok(metrics)
 }
 
+pub(super) fn is_eligible(
+    env: &SourceExecutionEnv<'_>,
+    spec: &JoinExecutionSpec<'_>,
+    cte_context: &CteContext,
+) -> Result<bool, QueryError> {
+    eligible_plan(env, spec, cte_context).map(|plan| plan.is_some())
+}
+
 fn eligible_plan(
     env: &SourceExecutionEnv<'_>,
     spec: &JoinExecutionSpec<'_>,

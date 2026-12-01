@@ -259,3 +259,74 @@ fn should_cancel_deleted_column_cleanup_before_copying_or_removing_residue() {
     fixture.assert_mode(CollectionStorageMode::ColumnStore);
     assert_eq!(fixture.entries(&prefix), before);
 }
+
+#[test]
+fn should_reject_forbidden_row_authority_before_converting_columns_to_rows() {
+    // Arrange
+    let fixture = Fixture::new(CollectionStorageMode::ColumnStore, true);
+    let foreign_key = Midge::row_key(fixture.relation_id, "foreign");
+    fixture
+        .midge
+        .raw_put(
+            StorageFamily::Data,
+            &foreign_key,
+            b"forbidden-row-authority",
+        )
+        .expect("plant foreign row key");
+
+    // Act
+    let result = fixture.midge.convert_collection_storage_mode(
+        "conversion_admission",
+        CollectionStorageMode::RowStore,
+        &mut |_| Ok(()),
+    );
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(CassieError::Diagnostic {
+            sql_state: "XX001",
+            ..
+        })
+    ));
+    fixture.assert_mode(CollectionStorageMode::ColumnStore);
+    assert!(fixture
+        .midge
+        .raw_get(StorageFamily::Data, &foreign_key)
+        .expect("foreign key remains on failed conversion")
+        .is_some());
+}
+
+#[test]
+fn should_reject_a_malformed_deleted_key_before_conversion_publication() {
+    // Arrange
+    let fixture = Fixture::new(CollectionStorageMode::ColumnStore, true);
+    let mut malformed = Midge::column_store_deleted_prefix(fixture.relation_id);
+    malformed.push(0xff);
+    fixture
+        .midge
+        .raw_put(StorageFamily::Data, &malformed, &1_u64.to_be_bytes())
+        .expect("plant malformed deleted key");
+
+    // Act
+    let result = fixture.midge.convert_collection_storage_mode(
+        "conversion_admission",
+        CollectionStorageMode::RowStore,
+        &mut |_| Ok(()),
+    );
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(CassieError::Diagnostic {
+            sql_state: "XX001",
+            ..
+        })
+    ));
+    fixture.assert_mode(CollectionStorageMode::ColumnStore);
+    assert!(fixture
+        .midge
+        .raw_get(StorageFamily::Data, &malformed)
+        .expect("malformed deleted key remains after rejection")
+        .is_some());
+}

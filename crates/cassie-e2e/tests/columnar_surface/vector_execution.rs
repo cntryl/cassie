@@ -376,6 +376,132 @@ fn should_fall_back_with_the_unsupported_join_label() {
 }
 
 #[test]
+fn should_report_typed_authoritative_fact_join_as_vector_eligible() {
+    // Arrange
+    with_pair_config(
+        |config| config.limits.vectorized_joins_enabled = true,
+        |pair| {
+            pair.run(
+                "CREATE TABLE fact_col (id BIGINT, join_key BIGINT) \
+                 WITH (storage = column_store)",
+            );
+            pair.run("CREATE TABLE dimension (join_key BIGINT, active BOOLEAN, label TEXT)");
+            let values = (0..=cassie::midge::adapter::COLUMN_VECTOR_BATCH_ROWS)
+                .map(|id| {
+                    let join_key = if id == cassie::midge::adapter::COLUMN_VECTOR_BATCH_ROWS {
+                        10
+                    } else {
+                        99
+                    };
+                    format!("({id}, {join_key})")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            pair.run(&format!("INSERT INTO fact_col VALUES {values}"));
+            pair.run(
+                "INSERT INTO dimension VALUES \
+                 (10, TRUE, 'first'), (10, TRUE, 'second'), \
+                 (10, FALSE, 'filtered'), (20, TRUE, 'third')",
+            );
+            let sql = "SELECT f.id, d.label FROM fact_col AS f INNER JOIN \
+                       (SELECT join_key, label FROM dimension WHERE active = TRUE) AS d \
+                       ON f.join_key = d.join_key ORDER BY f.id, d.label";
+            let explained = plan(pair, sql);
+            let before = vector(pair);
+
+            // Act
+            let rows = sorted(pair.run(sql));
+            let delta = vector(pair).since(before);
+            let joins = pair.cassie.runtime().snapshot().joins;
+
+            // Assert
+            let expected = vec![
+                vec![Value::Int64(1024), Value::String("first".to_owned())],
+                vec![Value::Int64(1024), Value::String("second".to_owned())],
+            ];
+            assert_eq!(rows, expected, "{rows:?}");
+            assert_eq!(
+                token(&explained, "column_vector"),
+                "eligible",
+                "{explained}"
+            );
+            assert_eq!(
+                token(&explained, "column_vector_reason"),
+                "none",
+                "{explained}"
+            );
+            assert!(delta.batches > 0, "{explained}\n{joins:?}");
+            assert_eq!(delta.row_documents_built, 0, "{explained}\n{joins:?}");
+            assert_eq!(joins.last_strategy, "typed_hash", "{explained}");
+
+            let unordered_sql = "SELECT f.id, d.label FROM fact_col AS f INNER JOIN \
+                 (SELECT join_key, label FROM dimension WHERE active = TRUE) AS d \
+                 ON f.join_key = d.join_key";
+            let unordered = plan(pair, unordered_sql);
+            assert_eq!(
+                token(&unordered, "column_vector"),
+                "fallback",
+                "{unordered}"
+            );
+            assert_eq!(sorted(pair.run(unordered_sql)), expected);
+            let fallback_joins = pair.cassie.runtime().snapshot().joins;
+            assert_eq!(fallback_joins.last_strategy, "vectorized");
+            assert!(fallback_joins.vectorized_joins > joins.vectorized_joins);
+
+            pair.run("BEGIN");
+            pair.run("INSERT INTO fact_col VALUES (1025, 20)");
+            let overlay = plan(pair, sql);
+            assert_eq!(token(&overlay, "column_vector"), "fallback", "{overlay}");
+            let mut overlay_expected = expected;
+            overlay_expected.push(vec![Value::Int64(1025), Value::String("third".to_owned())]);
+            overlay_expected.sort_by_key(|row| format!("{row:?}"));
+            assert_eq!(pair.run(sql), overlay_expected);
+            let overlay_joins = pair.cassie.runtime().snapshot().joins;
+            assert_ne!(overlay_joins.last_strategy, "typed_hash");
+            pair.run("ROLLBACK");
+        },
+    );
+}
+
+#[test]
+fn should_plan_typed_join_without_exceeding_the_query_budget() {
+    // Arrange
+    with_pair_config(
+        |config| {
+            config.limits.query_memory_budget_bytes = 12 * 1_024;
+            config.limits.vectorized_joins_enabled = true;
+        },
+        |pair| {
+            pair.run(
+                "CREATE TABLE fact_budget (id BIGINT, join_key BIGINT) \
+                 WITH (storage = column_store)",
+            );
+            pair.run("CREATE TABLE dimension_budget (join_key BIGINT, active BOOLEAN)");
+            pair.run("INSERT INTO fact_budget VALUES (1, 10)");
+            pair.run("INSERT INTO dimension_budget VALUES (10, TRUE)");
+            let sql = "SELECT f.id FROM fact_budget AS f INNER JOIN \
+                       (SELECT join_key FROM dimension_budget WHERE active = TRUE) AS d \
+                       ON f.join_key = d.join_key ORDER BY f.id";
+
+            // Act
+            let explained = plan(pair, sql);
+
+            // Assert
+            assert_eq!(
+                token(&explained, "column_vector"),
+                "eligible",
+                "{explained}"
+            );
+            assert_eq!(
+                token(&explained, "column_vector_reason"),
+                "none",
+                "{explained}"
+            );
+        },
+    );
+}
+
+#[test]
 fn should_fall_back_with_the_unsupported_transport_budget_label() {
     // Arrange
     with_pair_config(

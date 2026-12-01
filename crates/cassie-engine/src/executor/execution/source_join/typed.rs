@@ -15,6 +15,14 @@ mod column_fact;
 
 pub(super) use column_fact::try_execute_authoritative_fact_join;
 
+pub(super) fn authoritative_fact_join_eligible(
+    env: &SourceExecutionEnv<'_>,
+    spec: super::JoinExecutionSpec<'_>,
+    cte_context: &super::CteContext,
+) -> Result<bool, QueryError> {
+    column_fact::is_eligible(env, &spec, cte_context)
+}
+
 pub(super) fn try_execute(
     env: &SourceExecutionEnv<'_>,
     spec: VectorizedJoinSpec<'_>,

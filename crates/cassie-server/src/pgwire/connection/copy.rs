@@ -65,6 +65,9 @@ mod diagnostic_tests;
 mod stale_entry_tests;
 
 #[cfg(test)]
+#[path = "copy/input_binary_header_tests.rs"]
+mod input_binary_header_tests;
+#[cfg(test)]
 #[path = "copy/input_text_tests.rs"]
 mod input_text_tests;
 

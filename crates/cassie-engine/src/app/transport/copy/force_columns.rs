@@ -1,0 +1,52 @@
+//! `FORCE_NULL` and `FORCE_NOT_NULL` column-list validation.
+
+use super::{CopyColumn, CopyForceSelection, CopyStatement};
+use crate::app::CassieError;
+
+#[cfg(test)]
+#[path = "force_columns_tests.rs"]
+mod tests;
+
+pub(super) fn validate_force_columns(
+    statement: &CopyStatement,
+    fields: &[crate::catalog::FieldMeta],
+    selection: &CopyForceSelection,
+    option: &str,
+) -> Result<(), CassieError> {
+    let CopyForceSelection::Columns(names) = selection else {
+        return Ok(());
+    };
+    let columns = crate::app::copy_columns(statement, fields)?;
+    for name in names {
+        let copied = columns.iter().any(|column| match column {
+            CopyColumn::Field(field) => field.name == *name,
+            CopyColumn::RowId => name == "id" || name == "_id",
+        });
+        if copied {
+            continue;
+        }
+        let exists = fields.iter().any(|field| field.name == *name)
+            || crate::types::row_identity::declares_id(fields.iter().map(|f| f.name.as_str()))
+                && (name == "id" || name == "_id");
+        let (code, message) = if exists {
+            (
+                "42P10",
+                format!("{option} column \"{name}\" not referenced by COPY"),
+            )
+        } else {
+            (
+                "42703",
+                format!(
+                    "column \"{name}\" of relation \"{}\" does not exist",
+                    statement
+                        .table
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or(&statement.table)
+                ),
+            )
+        };
+        return Err(crate::app::DiagnosticError::new(code, message).into());
+    }
+    Ok(())
+}

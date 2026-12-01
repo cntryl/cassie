@@ -66,6 +66,22 @@ fn tokenize(raw: &str) -> Result<Vec<Token<'_>>, CassieError> {
                     Token::Identifier(text)
                 });
             }
+            b'E' | b'e' if bytes.get(index + 1) == Some(&b'\'') => {
+                index += 2;
+                loop {
+                    match bytes.get(index) {
+                        None => return Err(syntax_error(Some(&raw[start..]))),
+                        Some(b'\\') => index += 2,
+                        Some(b'\'') if bytes.get(index + 1) == Some(&b'\'') => index += 2,
+                        Some(b'\'') => {
+                            index += 1;
+                            break;
+                        }
+                        Some(_) => index += 1,
+                    }
+                }
+                tokens.push(Token::Literal(&raw[start..index]));
+            }
             byte if byte.is_ascii_alphanumeric() || byte == b'_' => {
                 while bytes
                     .get(index)
@@ -179,7 +195,7 @@ pub(super) fn legacy_items(raw: &str) -> Result<Vec<String>, CassieError> {
         };
         let key = word.to_ascii_uppercase();
         match key.as_str() {
-            "BINARY" | "CSV" | "HEADER" => items.push(key),
+            "BINARY" | "CSV" | "HEADER" | "FREEZE" => items.push(key),
             "DELIMITER" | "NULL" | "QUOTE" | "ESCAPE" => {
                 cursor.optional_as();
                 items.push(format!("{key} {}", cursor.literal()?));

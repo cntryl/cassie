@@ -226,3 +226,15 @@ fn should_accept_unterminated_final_csv_record_after_crlf_records() {
     // Assert
     assert_eq!(rows, vec![pair("1", "x"), pair("2", "y")]);
 }
+
+#[test]
+fn should_report_unterminated_quoted_field_with_the_postgresql_message() {
+    // Arrange
+    let payload = b"1,\"abc\n";
+
+    // Act
+    let message = parse_rows(payload).expect_err("unterminated quote");
+
+    // Assert
+    assert_eq!(message, "unterminated CSV quoted field");
+}

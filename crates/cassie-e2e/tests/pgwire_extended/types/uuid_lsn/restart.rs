@@ -59,7 +59,7 @@ fn should_preserve_uuid_binary_identity_given_inserted_and_updated_rows_when_sto
     assert_mutation(&stages[0][1], b"UPDATE 1\0");
     let text = &stages[1][0];
     fixture::assert_success(text);
-    fixture::assert_single_column_descriptors(text, (2950, 16, -1), 0, true);
+    fixture::assert_single_column_descriptors(text, (2950, 16, -1), 0, 2);
     assert_eq!(
         wire::data_rows(text),
         vec![vec![Some(
@@ -69,7 +69,7 @@ fn should_preserve_uuid_binary_identity_given_inserted_and_updated_rows_when_sto
 
     let binary = &stages[1][1];
     fixture::assert_success(binary);
-    fixture::assert_single_column_descriptors(binary, (2950, 16, -1), 1, true);
+    fixture::assert_single_column_descriptors(binary, (2950, 16, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(binary),
         vec![binary_row(&[
@@ -122,7 +122,7 @@ fn should_preserve_pg_lsn_binary_identity_given_inserted_and_updated_rows_when_s
     assert_mutation(&stages[0][1], b"UPDATE 1\0");
     let text = &stages[1][0];
     fixture::assert_success(text);
-    fixture::assert_single_column_descriptors(text, (3220, 8, -1), 0, true);
+    fixture::assert_single_column_descriptors(text, (3220, 8, -1), 0, 2);
     assert_eq!(
         wire::data_rows(text),
         vec![vec![Some("16/B374D848".to_owned())]]
@@ -130,7 +130,7 @@ fn should_preserve_pg_lsn_binary_identity_given_inserted_and_updated_rows_when_s
 
     let binary = &stages[1][1];
     fixture::assert_success(binary);
-    fixture::assert_single_column_descriptors(binary, (3220, 8, -1), 1, true);
+    fixture::assert_single_column_descriptors(binary, (3220, 8, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(binary),
         vec![binary_row(&[

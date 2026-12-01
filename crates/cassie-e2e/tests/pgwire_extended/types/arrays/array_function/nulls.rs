@@ -129,7 +129,7 @@ fn assert_array_null_results(
             &frames,
             (expectation.oid, expectation.size, -1),
             expectation.format,
-            true,
+            2,
         );
         let expected_row = expectation
             .value

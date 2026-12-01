@@ -59,7 +59,7 @@ fn should_preserve_statistical_window_result_identities_across_wire_formats() {
                 batch,
                 (oid, if oid == 1700 { -1 } else { 8 }, -1),
                 format,
-                true,
+                2,
             );
             assert_eq!(fixture::data_row_payloads(batch).len(), 1, "{call}");
         }

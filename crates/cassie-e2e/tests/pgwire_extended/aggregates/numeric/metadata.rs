@@ -138,7 +138,7 @@ fn should_preserve_numeric_aggregate_result_oids_over_wire() {
             &frames,
             (result_oid, result_size, -1),
             result_format,
-            true,
+            2,
         );
         let parameter_description = frames
             .iter()

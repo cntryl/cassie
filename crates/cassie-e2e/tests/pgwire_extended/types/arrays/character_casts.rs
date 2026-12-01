@@ -32,7 +32,7 @@ fn should_apply_explicit_character_array_modifiers_without_losing_native_descrip
     // Assert
     for ((sql, oid, typmod, expected), frames) in cases.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (oid, -1, typmod), 0, true);
+        fixture::assert_single_column_descriptors(frames, (oid, -1, typmod), 0, 2);
         assert_eq!(
             wire::data_rows(frames),
             vec![vec![Some(expected.to_owned())]],
@@ -74,7 +74,7 @@ fn should_preserve_native_character_array_parameter_values_across_wire_formats()
     // Assert
     for (format, frames) in [0, 1].into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (1014, -1, 7), format, true);
+        fixture::assert_single_column_descriptors(frames, (1014, -1, 7), format, 2);
         let parameters = frames
             .iter()
             .find(|(tag, _)| *tag == b't')
@@ -178,7 +178,7 @@ fn should_reapply_character_array_casts_to_canonical_stored_elements_without_cha
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (1014, -1, 7), 0, true);
+    fixture::assert_single_column_descriptors(&batches[0], (1014, -1, 7), 0, 2);
     assert_eq!(
         wire::data_rows(&batches[0]),
         vec![vec![Some("[-2:-1]={\"x  \",NULL}".to_owned())]]
@@ -290,7 +290,7 @@ fn should_preserve_multidimensional_binary_parameter_bounds_when_casting_charact
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (1014, -1, 7), 1, true);
+    fixture::assert_single_column_descriptors(&batches[0], (1014, -1, 7), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(&batches[0]),
         vec![fixture::one_field_row(&expected)]
@@ -360,7 +360,7 @@ fn should_retain_explicit_array_modifiers_without_inheriting_them_from_function_
     // Assert
     for ((sql, modifier, expected), frames) in cases.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (1015, -1, modifier), 0, true);
+        fixture::assert_single_column_descriptors(frames, (1015, -1, modifier), 0, 2);
         assert_eq!(
             wire::data_rows(frames),
             vec![vec![Some(expected.to_owned())]],

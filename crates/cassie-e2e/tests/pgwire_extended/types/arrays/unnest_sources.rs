@@ -195,7 +195,7 @@ fn should_bind_computed_array_sources_without_losing_native_parameter_identity()
     // Assert
     for ((_, input_oid, _, expected), frames) in cases.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, true);
+        fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, 2);
         let parameters = frames
             .iter()
             .find(|(tag, _)| *tag == b't')
@@ -254,7 +254,7 @@ fn should_drop_input_element_modifiers_from_unnest_result_descriptors() {
     // Assert
     for ((sql, oid, width, value), frames) in cases.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (oid, width, -1), 0, true);
+        fixture::assert_single_column_descriptors(frames, (oid, width, -1), 0, 2);
         assert_eq!(
             wire::data_rows(frames),
             vec![vec![Some(value.to_owned())]],
@@ -279,7 +279,7 @@ fn should_retain_parameter_identity_through_array_subquery_source_arguments() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, 2);
     let parameters = frames
         .iter()
         .find(|(tag, _)| *tag == b't')

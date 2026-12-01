@@ -794,7 +794,7 @@ fn should_concatenate_jsonb_array_scalar_shapes() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![
@@ -834,7 +834,7 @@ fn should_infer_jsonb_concat_parameter_type() {
         wire::parse_parameter_description(&parameter_types.1),
         [3802]
     );
-    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("[{\"base\": 1}, 2]".to_owned())]]
@@ -852,7 +852,7 @@ fn should_propagate_sql_null_through_jsonb_concatenation() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![None]]);
 }
 

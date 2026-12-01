@@ -40,7 +40,7 @@ fn assert_number_roundtrip(frames: &fixture::Frames, json: bool, format: i16) {
         frames,
         if json { (114, -1, -1) } else { (20, 8, -1) },
         format,
-        true,
+        2,
     );
     let bytes = if json {
         MAX_DOCUMENT

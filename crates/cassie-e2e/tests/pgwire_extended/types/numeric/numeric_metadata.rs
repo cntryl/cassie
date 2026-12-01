@@ -26,7 +26,7 @@ fn should_preserve_constrained_numeric_assignment_metadata() {
     // Assert
     for ((format, is_null), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (20, 8, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (20, 8, -1), format, 2);
         assert_parameter_oid(&frames, 1700);
         let expected = if is_null {
             vec![0, 1, 255, 255, 255, 255]
@@ -85,7 +85,7 @@ fn should_preserve_postgresql_numeric_operation_result_contracts() {
             &frames,
             (result_oid, result_size, -1),
             format,
-            true,
+            2,
         );
         assert_parameter_oid(&frames, parameter_oid);
         let expected = if count {
@@ -160,7 +160,7 @@ fn should_return_numeric_result_for_abs_numeric_parameter() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1700, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1700, -1, -1), 0, 2);
     assert_parameter_oid(frames, 1700);
     assert_eq!(
         fixture::data_row_payloads(frames),
@@ -201,7 +201,7 @@ fn should_preserve_explicit_float_boundaries_beside_generated_coercions() {
     // Assert
     for ((oid, sql, format, present), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (701, 8, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (701, 8, -1), format, 2);
         assert_parameter_oid(&frames, oid);
         let expected = if present {
             if format == 0 {
@@ -254,7 +254,7 @@ fn should_keep_count_star_fixed_with_numeric_predicate_parameters() {
     // Assert
     for ((oid, format, count), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (20, 8, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (20, 8, -1), format, 2);
         assert_parameter_oid(&frames, oid);
         let expected = if format == 1 {
             fixture::one_field_row(&count.to_be_bytes())
@@ -298,7 +298,7 @@ fn should_preserve_numeric_parameter_identity_through_pg_typeof_wire_formats() {
     // Assert
     for ((input_format, result_format), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (2_206, 4, -1), result_format, true);
+        fixture::assert_single_column_descriptors(&frames, (2_206, 4, -1), result_format, 2);
         assert_parameter_oid(&frames, 1700);
         let expected_value = if result_format == 0 {
             fixture::one_field_row(b"numeric")
@@ -452,7 +452,7 @@ fn should_return_numeric_parameters_with_their_declared_result_types() {
     // Assert
     for ((oid, sql, input, describe), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, numeric_descriptor(oid), 0, describe);
+        fixture::assert_single_column_descriptors(&frames, numeric_descriptor(oid), 0, 2 * usize::from(describe));
         let expected = if sql.contains("LIMIT 0") {
             Vec::new()
         } else {
@@ -504,7 +504,7 @@ fn should_preserve_fixed_numeric_output_across_warm_bindings() {
         } else {
             (701, 8, -1)
         };
-        fixture::assert_single_column_descriptors(&frames, descriptor, format, true);
+        fixture::assert_single_column_descriptors(&frames, descriptor, format, 2);
         assert_parameter_oid(&frames, oid);
         let expected = value.map_or_else(null_row, |text| {
             if format == 0 {
@@ -545,7 +545,7 @@ fn should_type_numeric_parameters_in_value_contributing_branches() {
     // Assert
     for ((oid, sql, input), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, numeric_descriptor(oid), 0, true);
+        fixture::assert_single_column_descriptors(&frames, numeric_descriptor(oid), 0, 2);
         let parameter = input.map_or_else(null_row, fixture::one_field_row);
         let mut expected = if sql.contains("UNION") {
             vec![fixture::one_field_row(b"1"), parameter]
@@ -629,7 +629,7 @@ fn should_revalidate_numeric_output_after_supported_float_cache_warmup() {
     // Assert
     for frames in [&batches[0], batches.last().expect("warm recovery")] {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (701, 8, -1), 1, true);
+        fixture::assert_single_column_descriptors(frames, (701, 8, -1), 1, 2);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![fixture::one_field_row(&2.5_f64.to_be_bytes())]
@@ -637,7 +637,7 @@ fn should_revalidate_numeric_output_after_supported_float_cache_warmup() {
     }
     for ((oid, value), frames) in cases.into_iter().zip(&batches[1..batches.len() - 1]) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, numeric_descriptor(oid), 0, false);
+        fixture::assert_single_column_descriptors(frames, numeric_descriptor(oid), 0, 0);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![value.map_or_else(null_row, fixture::one_field_row)]
@@ -679,7 +679,7 @@ fn should_forward_numeric_parameters_through_normalized_conditionals() {
     // Assert
     for ((oid, sql, input, describe), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, numeric_descriptor(oid), 0, describe);
+        fixture::assert_single_column_descriptors(&frames, numeric_descriptor(oid), 0, 2 * usize::from(describe));
         assert_eq!(
             fixture::data_row_payloads(&frames),
             vec![input.map_or_else(null_row, fixture::one_field_row)],
@@ -720,7 +720,7 @@ fn should_forward_real_parameters_through_forwarding_outputs() {
     // Assert
     for ((sql, format, input, describe), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (700, 4, -1), format, describe);
+        fixture::assert_single_column_descriptors(&frames, (700, 4, -1), format, 2 * usize::from(describe));
         let expected = input.map_or_else(null_row, |text| {
             if format == 0 {
                 fixture::one_field_row(text)

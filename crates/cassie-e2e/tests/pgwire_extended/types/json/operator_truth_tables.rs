@@ -144,7 +144,7 @@ fn should_construct_a_json_array_from_an_ordered_query_expression() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (114, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (114, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("[2, 5]".to_owned())]]
@@ -178,7 +178,7 @@ fn should_apply_unique_key_policy_to_json_constructor_inputs() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (114, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (114, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some(r#"{"a":1,"a":2}"#.to_owned())]]

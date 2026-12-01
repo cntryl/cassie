@@ -46,7 +46,7 @@ fn should_preserve_integer_array_text_endpoints_in_both_spellings() {
     // Assert
     for ((oid, format, expected), frames) in expectations.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (oid, -1, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (oid, -1, -1), format, 2);
         assert_eq!(
             fixture::data_row_payloads(&frames),
             vec![fixture::one_field_row(expected)]
@@ -71,7 +71,7 @@ fn should_round_trip_escaped_array_text() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1_009, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1_009, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some(
@@ -111,7 +111,7 @@ fn should_canonicalize_string_backed_array_text_elements_before_direct_output() 
     // Assert
     for ((oid, _, expected), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (oid, -1, -1), 0, true);
+        fixture::assert_single_column_descriptors(&frames, (oid, -1, -1), 0, 2);
         assert_eq!(
             fixture::data_row_payloads(&frames),
             vec![fixture::one_field_row(expected)]
@@ -145,7 +145,7 @@ fn should_preserve_declared_float_array_text_rounding() {
     for (index, frames) in batches.iter().enumerate() {
         let format = i16::try_from(index % 2).expect("format");
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (1022, -1, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (1022, -1, -1), format, 2);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![fixture::one_field_row(if format == 0 {
@@ -227,7 +227,7 @@ fn should_preserve_scalar_float_bits_in_both_array_spellings() {
     assert_eq!(batches.len(), 18);
     for ((oid, length, format, payload), frames) in expectations.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (oid, length, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (oid, length, -1), format, 2);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![fixture::one_field_row(&payload)]
@@ -311,7 +311,7 @@ fn should_preserve_finite_float_array_tokens_before_output() {
     assert_eq!(batches.len(), 61);
     for ((oid, length, payload), frames) in expectations.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (oid, length, -1), 1, true);
+        fixture::assert_single_column_descriptors(frames, (oid, length, -1), 1, 2);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![fixture::one_field_row(&payload)]
@@ -396,7 +396,7 @@ fn should_preserve_integer_array_negative_zero_in_both_spellings() {
     assert_eq!(batches.len(), 48);
     for ((oid, format, payload), frames) in expectations.into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (oid, -1, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (oid, -1, -1), format, 2);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![fixture::one_field_row(&payload)]
@@ -449,7 +449,7 @@ fn should_preserve_character_array_input_without_wire_modifiers() {
         for (index, frames) in group.iter().enumerate() {
             let format = i16::try_from(index % 2).expect("format");
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (oid, -1, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (oid, -1, -1), format, 2);
             assert_eq!(
                 fixture::data_row_payloads(frames),
                 vec![fixture::one_field_row(if format == 0 {

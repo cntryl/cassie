@@ -21,7 +21,7 @@ fn should_expand_jsonb_object_keys_as_text_rows() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("a".to_owned())], vec![Some("b".to_owned())]]

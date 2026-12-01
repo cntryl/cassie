@@ -85,7 +85,7 @@ fn should_round_trip_multidimensional_text_array_bounds() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("[0:1][4:5]={{1,2},{3,4}}".to_owned())]]
@@ -201,7 +201,7 @@ fn should_subscript_a_multidimensional_array_expression_with_custom_bounds() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("4".to_owned())]]);
 }
 

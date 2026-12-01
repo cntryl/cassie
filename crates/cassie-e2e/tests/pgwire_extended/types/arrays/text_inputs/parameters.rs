@@ -9,7 +9,7 @@ fn should_infer_integer_array_constructor_type_for_null_elements() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("{NULL,1}".to_owned())]]

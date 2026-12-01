@@ -14,7 +14,7 @@ fn should_report_two_dimensions_for_nested_arrays() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("2".to_owned())]]);
 }
 
@@ -34,7 +34,7 @@ fn should_report_one_dimension_for_nondefault_array_bounds() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("1".to_owned())]]);
 }
 

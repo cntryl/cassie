@@ -63,7 +63,7 @@ fn should_preserve_unlimited_varchar_values_across_restart() {
     // Assert
     for ((oid, format, expected), frames) in write_expectations.into_iter().zip(&stages[0]) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (oid, -1, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (oid, -1, -1), format, 2);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![expected.map_or_else(|| vec![0, 1, 255, 255, 255, 255], fixture::one_field_row,)]
@@ -78,7 +78,7 @@ fn should_preserve_unlimited_varchar_values_across_restart() {
                 frame,
                 (if scalar { 1043 } else { 1015 }, -1, -1),
                 format,
-                true,
+                2,
             );
             let values: [Option<&[u8]>; 3] = if scalar {
                 scalar_inputs

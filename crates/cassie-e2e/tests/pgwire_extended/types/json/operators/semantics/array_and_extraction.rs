@@ -24,7 +24,7 @@ fn should_count_elements_in_a_jsonb_array() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (23, 4, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("2".to_owned())]]);
 }
 
@@ -116,7 +116,7 @@ fn should_return_jsonb_text_with_the_arrow_text_operator() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("value".to_owned())]]
@@ -149,7 +149,7 @@ fn should_extract_nested_jsonb_values_with_the_path_operator() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("7".to_owned())]]);
 }
 
@@ -179,7 +179,7 @@ fn should_extract_nested_jsonb_scalars_as_text_with_the_path_text_operator() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("7".to_owned())]]);
 }
 

@@ -38,7 +38,7 @@ fn should_preserve_text_oid_given_exact_integer_casts_when_result_formats_vary()
     // Assert
     for (batch, format) in batches.iter().zip([0, 1]) {
         fixture::assert_success(batch);
-        fixture::assert_single_column_descriptors(batch, (25, -1, -1), format, true);
+        fixture::assert_single_column_descriptors(batch, (25, -1, -1), format, 2);
         assert_eq!(
             fixture::data_row_payloads(batch),
             vec![fixture::one_field_row(b"18446744073709551615")]
@@ -59,7 +59,7 @@ fn should_preserve_float8_oid_given_exact_integer_casts_when_result_formats_vary
     // Assert
     for (batch, format) in batches.iter().zip([0, 1]) {
         fixture::assert_success(batch);
-        fixture::assert_single_column_descriptors(batch, (701, 8, -1), format, true);
+        fixture::assert_single_column_descriptors(batch, (701, 8, -1), format, 2);
         let binary = 18_446_744_073_709_552_000_f64.to_be_bytes();
         let body = if format == 0 {
             b"1.8446744073709552e+19".as_slice()
@@ -135,7 +135,7 @@ fn should_preserve_varchar_typmods_given_exact_numeric_casts_when_result_formats
     // Assert
     for (batch, format) in batches.iter().zip([0, 1]) {
         fixture::assert_success(batch);
-        fixture::assert_single_column_descriptors(batch, (1043, -1, 9), format, true);
+        fixture::assert_single_column_descriptors(batch, (1043, -1, 9), format, 2);
         assert_eq!(
             fixture::data_row_payloads(batch),
             vec![fixture::one_field_row(b"92233")]
@@ -184,7 +184,7 @@ fn should_preserve_supplied_parameter_slots_given_exact_numeric_casts_when_state
         wire::parse_parameter_description(&parameters.1),
         vec![23, 20]
     );
-    fixture::assert_single_column_descriptors(&batches[2], (25, -1, -1), 1, false);
+    fixture::assert_single_column_descriptors(&batches[2], (25, -1, -1), 1, 1);
     assert_eq!(
         fixture::data_row_payloads(&batches[2]),
         vec![fixture::one_field_row(b"9223372036854775808")]

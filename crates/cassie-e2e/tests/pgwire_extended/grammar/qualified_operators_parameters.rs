@@ -41,7 +41,7 @@ fn should_preserve_signature_0_given_bytea_concatenation_when_parameter_formats_
         .find(|frame| frame.0 == b't')
         .expect("ParameterDescription");
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17, 17]);
-    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 8, 92, 120, 48, 48, 97, 98, 102, 102],
         &[0, 1, 0, 0, 0, 3, 0, 171, 255],
@@ -54,7 +54,7 @@ fn should_preserve_signature_0_given_bytea_concatenation_when_parameter_formats_
             frames,
             (17, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -98,7 +98,7 @@ fn should_preserve_signature_1_given_bytea_concatenation_when_parameter_formats_
         .find(|frame| frame.0 == b't')
         .expect("ParameterDescription");
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17, 17]);
-    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 8, 92, 120, 48, 48, 97, 98, 102, 102],
         &[0, 1, 0, 0, 0, 3, 0, 171, 255],
@@ -111,7 +111,7 @@ fn should_preserve_signature_1_given_bytea_concatenation_when_parameter_formats_
             frames,
             (17, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -155,7 +155,7 @@ fn should_preserve_signature_2_given_bytea_concatenation_when_parameter_formats_
         .find(|frame| frame.0 == b't')
         .expect("ParameterDescription");
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17, 17]);
-    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 8, 92, 120, 48, 48, 97, 98, 102, 102],
         &[0, 1, 0, 0, 0, 3, 0, 171, 255],
@@ -168,7 +168,7 @@ fn should_preserve_signature_2_given_bytea_concatenation_when_parameter_formats_
             frames,
             (17, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -209,7 +209,7 @@ fn should_preserve_signature_3_given_bytea_concatenation_when_parameter_formats_
         .find(|frame| frame.0 == b't')
         .expect("ParameterDescription");
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17, 25]);
-    fixture::assert_single_column_descriptors(&batches[0], (25, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (25, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 7, 92, 120, 48, 48, 97, 98, 116],
         &[0, 1, 0, 0, 0, 7, 92, 120, 48, 48, 97, 98, 116],
@@ -222,7 +222,7 @@ fn should_preserve_signature_3_given_bytea_concatenation_when_parameter_formats_
             frames,
             (25, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -263,7 +263,7 @@ fn should_preserve_signature_4_given_bytea_concatenation_when_parameter_formats_
         .find(|frame| frame.0 == b't')
         .expect("ParameterDescription");
     assert_eq!(wire::parse_parameter_description(&parameters.1), [25, 17]);
-    fixture::assert_single_column_descriptors(&batches[0], (25, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (25, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 5, 116, 92, 120, 102, 102],
         &[0, 1, 0, 0, 0, 5, 116, 92, 120, 102, 102],
@@ -276,7 +276,7 @@ fn should_preserve_signature_4_given_bytea_concatenation_when_parameter_formats_
             frames,
             (25, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }

@@ -24,7 +24,7 @@ fn should_return_the_jsonb_type_name_for_a_stored_document() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("object".to_owned())]]
@@ -149,7 +149,7 @@ fn should_extract_jsonb_path_text_with_the_path_function() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("7".to_owned())]]);
 }
 

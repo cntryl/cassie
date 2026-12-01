@@ -20,7 +20,7 @@ pub fn assert_case(frames: &fixture::Frames, case: &Case, output_format: i16, nu
         .map(|(_, payload)| wire::parse_parameter_description(payload))
         .collect::<Vec<_>>();
     assert_eq!(parameters, vec![vec![case.parameter_oid]], "{}", case.sql);
-    fixture::assert_single_column_descriptors(frames, case.column, output_format, true);
+    fixture::assert_single_column_descriptors(frames, case.column, output_format, 2);
     for (_, payload) in frames.iter().filter(|(tag, _)| *tag == b'T') {
         let columns = wire::parse_row_description(payload);
         assert_eq!(columns.len(), 1);

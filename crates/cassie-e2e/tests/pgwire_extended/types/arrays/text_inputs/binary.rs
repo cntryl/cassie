@@ -48,7 +48,7 @@ fn should_infer_standard_oids_for_array_binary_binds() {
             vec![*expected_oid]
         );
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (*expected_oid, -1, -1), 1, true);
+        fixture::assert_single_column_descriptors(frames, (*expected_oid, -1, -1), 1, 2);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![fixture::one_field_row(input)]
@@ -82,7 +82,7 @@ fn should_send_integer_arrays_with_postgresql_oid_binary_format() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 1, true);
+    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(frames),
         vec![fixture::one_field_row(

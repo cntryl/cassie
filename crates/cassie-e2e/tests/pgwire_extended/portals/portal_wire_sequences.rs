@@ -232,3 +232,70 @@ fn should_report_completion_given_returning_portal_page_smaller_than_limit() {
     assert_eq!(kinds(&frames), "1 2 D D C C Z");
     assert_eq!(command_tags(&frames), vec!["INSERT 0 2", "INSERT 0 0"]);
 }
+
+fn run_two_pages(label: &str, sql: &str) -> Frames {
+    run_batch(
+        label,
+        vec![
+            support::parse_frame("s", sql),
+            support::bind_frame("p", "s", &[]),
+            support::execute_limited_frame("p", 2),
+            support::execute_limited_frame("p", 2),
+            support::sync_frame(),
+        ],
+    )
+}
+
+#[test]
+fn should_report_last_page_row_count_given_materialized_select_portal_resumed() {
+    // Arrange
+    let sql = SELECT_ALL;
+
+    // Act
+    let frames = run_two_pages("portal-seq-tag-select", sql);
+
+    // Assert
+    assert_eq!(kinds(&frames), "1 2 D D s D C Z");
+    assert_eq!(command_tags(&frames), vec!["SELECT 1"]);
+}
+
+#[test]
+fn should_report_last_page_row_count_given_streaming_select_portal_resumed() {
+    // Arrange
+    let sql = "SELECT * FROM probe_t";
+
+    // Act
+    let frames = run_two_pages("portal-seq-tag-streaming", sql);
+
+    // Assert
+    assert_eq!(kinds(&frames), "1 2 D D s D C Z");
+    assert_eq!(command_tags(&frames), vec!["SELECT 1"]);
+}
+
+#[test]
+fn should_report_last_page_row_count_given_returning_dml_portals_resumed() {
+    // Arrange
+    let cases = [
+        (
+            "INSERT INTO probe_t SELECT id + 10, v FROM probe_t RETURNING id",
+            "INSERT 0 1",
+        ),
+        (
+            "UPDATE probe_t SET v = 'z' WHERE id > 0 RETURNING id",
+            "UPDATE 1",
+        ),
+        ("DELETE FROM probe_t WHERE id > 0 RETURNING id", "DELETE 1"),
+    ];
+
+    // Act
+    let observed = cases.map(|(sql, _)| {
+        let frames = run_two_pages("portal-seq-tag-dml", sql);
+        (kinds(&frames), command_tags(&frames))
+    });
+
+    // Assert
+    for ((_, expected), (sequence, tags)) in cases.iter().zip(observed) {
+        assert_eq!(sequence, "1 2 D D s D C Z");
+        assert_eq!(tags, vec![(*expected).to_string()]);
+    }
+}

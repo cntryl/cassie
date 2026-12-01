@@ -29,7 +29,7 @@ fn should_preserve_unsigned_json_numeric_predicates() {
         for (index, frames) in group.iter().enumerate() {
             let format = i16::try_from(index % 2).expect("format");
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (23, 4, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (23, 4, -1), format, 2);
             let rows = expected
                 .iter()
                 .map(|key: &i32| {
@@ -143,7 +143,7 @@ fn should_preserve_signed_json_numeric_key_normalization() {
     for (index, frames) in batches.iter().enumerate() {
         let format = i16::try_from(index % 2).expect("format");
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (20, 8, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (20, 8, -1), format, 2);
         let expected = if format == 0 {
             fixture::one_field_row(b"2")
         } else {
@@ -192,7 +192,7 @@ fn should_preserve_unsigned_json_documents_in_conflict_excluded_rows() {
                 frames,
                 (114, -1, -1),
                 i16::try_from(index % 2).expect("format"),
-                true,
+                2,
             );
             assert_eq!(
                 fixture::data_row_payloads(frames),

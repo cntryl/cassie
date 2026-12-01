@@ -146,7 +146,7 @@ impl<'a> QueryResultFrames<'a> {
     ) -> Self {
         let returned_rows =
             (!result.columns().is_empty() || result.row_count() != 0).then_some(rows);
-        let command = select_command_tag(result.command(), returned_rows);
+        let command = page_command_tag(result, returned_rows);
         Self {
             bytes: storage.bytes,
             command,
@@ -165,7 +165,7 @@ impl<'a> QueryResultFrames<'a> {
         // The SELECT tag can allocate; admit it together with the frame buffers first.
         let returned_rows =
             (!result.columns().is_empty() || result.row_count() != 0).then_some(rows.len());
-        let command = select_command_tag(result.command(), returned_rows);
+        let command = page_command_tag(result, returned_rows);
         Ok(Self {
             bytes,
             command,
@@ -267,6 +267,22 @@ impl<'a> QueryResultFrames<'a> {
 
     pub(super) fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+}
+
+/// The command tag for one page of `result`. PostgreSQL reports the rows
+/// returned by that `Execute` (for `INSERT`/`UPDATE`/`DELETE ... RETURNING`
+/// too), so a partial page rewrites the trailing count of the full-result tag.
+fn page_command_tag(result: &QueryResult, returned_rows: Option<usize>) -> Cow<'_, str> {
+    let tag = select_command_tag(result.command(), returned_rows);
+    let Some(rows) = returned_rows.filter(|rows| *rows < result.row_count()) else {
+        return tag;
+    };
+    match tag.rsplit_once(' ') {
+        Some((prefix, count)) if count.parse::<u64>().is_ok() => {
+            Cow::Owned(format!("{prefix} {rows}"))
+        }
+        _ => tag,
     }
 }
 

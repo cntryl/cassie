@@ -14,14 +14,14 @@ use crate::support_pgwire as wire;
 const SSL_REQUEST: i32 = 80_877_103;
 const GSSENC_REQUEST: i32 = 80_877_104;
 
-struct Served {
-    address: SocketAddr,
+pub(crate) struct Served {
+    pub(crate) address: SocketAddr,
     shutdown: Arc<cassie::shutdown::Shutdown>,
     server: tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>,
 }
 
 impl Served {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let config = CassieRuntimeConfig {
             password: crate::support_sql::test_root_password().to_owned(),
             ..CassieRuntimeConfig::default()
@@ -46,13 +46,13 @@ impl Served {
         }
     }
 
-    async fn connect(&self) -> tokio::net::TcpStream {
+    pub(crate) async fn connect(&self) -> tokio::net::TcpStream {
         tokio::net::TcpStream::connect(self.address)
             .await
             .expect("connect")
     }
 
-    async fn stop(self) {
+    pub(crate) async fn stop(self) {
         self.shutdown.request();
         tokio::time::timeout(Duration::from_secs(5), self.server)
             .await
@@ -62,7 +62,7 @@ impl Served {
     }
 }
 
-fn runtime() -> tokio::runtime::Runtime {
+pub(crate) fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -86,7 +86,7 @@ fn packet(code: i32, params: &[(&str, &str)]) -> Vec<u8> {
     frame
 }
 
-fn startup_with(code: i32, extra: &[(&str, &str)]) -> Vec<u8> {
+pub(crate) fn startup_with(code: i32, extra: &[(&str, &str)]) -> Vec<u8> {
     let mut params = vec![("user", "root"), ("database", "postgres")];
     params.extend_from_slice(extra);
     packet(code, &params)
@@ -98,7 +98,7 @@ fn request_frame(code: i32) -> Vec<u8> {
     frame
 }
 
-fn field(payload: &[u8], code: char) -> Option<String> {
+pub(crate) fn field(payload: &[u8], code: char) -> Option<String> {
     wire::parse_error_fields(payload)
         .into_iter()
         .find(|(kind, _)| *kind == code)
@@ -114,13 +114,13 @@ async fn read_byte(socket: &mut tokio::net::TcpStream) -> u8 {
     byte[0]
 }
 
-async fn read_frame(socket: &mut tokio::net::TcpStream) -> (u8, Vec<u8>) {
+pub(crate) async fn read_frame(socket: &mut tokio::net::TcpStream) -> (u8, Vec<u8>) {
     tokio::time::timeout(Duration::from_secs(5), wire::read_wire_frame(socket))
         .await
         .expect("frame arrives")
 }
 
-async fn finish_with_password(socket: &mut tokio::net::TcpStream) -> Vec<(u8, Vec<u8>)> {
+pub(crate) async fn finish_with_password(socket: &mut tokio::net::TcpStream) -> Vec<(u8, Vec<u8>)> {
     let challenge = read_frame(socket).await;
     assert_eq!(challenge.0, b'R');
     socket
@@ -255,14 +255,16 @@ fn should_negotiate_protocol_version_given_a_newer_minor_version() {
 
         // Act
         socket
-            .write_all(&startup_with(0x0003_0002, &[]))
+            .write_all(&startup_with(0x0003_0003, &[]))
             .await
             .expect("write startup");
         let (tag, payload) = read_frame(&mut socket).await;
 
         // Assert
         assert_eq!(tag, b'v');
-        assert_eq!(payload, [0_u8; 8], "newest minor 0 and no option names");
+        let mut expected = 0x0003_0002_i32.to_be_bytes().to_vec();
+        expected.extend_from_slice(&0_i32.to_be_bytes());
+        assert_eq!(payload, expected, "newest protocol 3.2 and no option names");
         served.stop().await;
     });
 }
@@ -274,7 +276,7 @@ fn should_complete_the_handshake_given_a_negotiated_minor_version() {
         let served = Served::start().await;
         let mut socket = served.connect().await;
         socket
-            .write_all(&startup_with(0x0003_0002, &[]))
+            .write_all(&startup_with(0x0003_0003, &[]))
             .await
             .expect("write startup");
         assert_eq!(read_frame(&mut socket).await.0, b'v');
@@ -303,7 +305,7 @@ fn should_list_protocol_options_given_unrecognized_pq_startup_parameters() {
 
         // Assert
         assert_eq!(tag, b'v');
-        let mut expected = vec![0_u8; 4];
+        let mut expected = 0x0003_0000_i32.to_be_bytes().to_vec();
         expected.extend_from_slice(&2_i32.to_be_bytes());
         expected.extend_from_slice(b"_pq_.foo\0_pq_.bar\0");
         assert_eq!(payload, expected);
@@ -330,7 +332,7 @@ fn should_reject_startup_given_an_unsupported_major_protocol() {
         assert_eq!(field(&payload, 'C').as_deref(), Some("0A000"));
         assert_eq!(
             field(&payload, 'M').as_deref(),
-            Some("unsupported frontend protocol 2.0: server supports 3.0 to 3.0")
+            Some("unsupported frontend protocol 2.0: server supports 3.0 to 3.2")
         );
         served.stop().await;
     });
@@ -431,7 +433,7 @@ fn should_reject_a_second_ssl_request_given_a_declined_first_request() {
         assert_eq!(field(&payload, 'C').as_deref(), Some("0A000"));
         assert_eq!(
             field(&payload, 'M').as_deref(),
-            Some("unsupported frontend protocol 1234.5679: server supports 3.0 to 3.0")
+            Some("unsupported frontend protocol 1234.5679: server supports 3.0 to 3.2")
         );
         served.stop().await;
     });

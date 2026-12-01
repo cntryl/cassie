@@ -4,6 +4,7 @@ use super::{
     MAX_STARTUP_MESSAGE_BYTES, MIN_STARTUP_MESSAGE_BYTES, PASSWORD_MESSAGE_TAG,
 };
 use crate::pgwire::connection::{CANCEL_REQUEST_CODE, PROTOCOL_MAJOR_3};
+use crate::runtime::PgwireSecretKey;
 use std::collections::HashMap;
 
 pub(super) async fn read_simple_query_message(
@@ -525,14 +526,15 @@ pub(super) async fn read_startup_frame(
             .ok_or_else(|| HandshakeError::Invalid("malformed startup frame".to_string()))?,
     );
 
-    if size == 16 && code == CANCEL_REQUEST_CODE {
+    if code == CANCEL_REQUEST_CODE {
+        // PostgreSQL closes a CancelRequest whose key is outside 4..=256 bytes
+        // without answering it.
+        let secret_key = payload
+            .get(8..)
+            .and_then(PgwireSecretKey::from_bytes)
+            .ok_or(HandshakeError::Closed)?;
         let process_id = i32::from_be_bytes(
             payload[4..8]
-                .try_into()
-                .map_err(|_| HandshakeError::Invalid("malformed cancel request".to_string()))?,
-        );
-        let secret_key = i32::from_be_bytes(
-            payload[8..12]
                 .try_into()
                 .map_err(|_| HandshakeError::Invalid("malformed cancel request".to_string()))?,
         );

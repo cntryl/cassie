@@ -112,24 +112,25 @@ async fn write_parameter_status(
 pub(super) async fn write_backend_key_data(
     write_half: &mut (impl AsyncWrite + Unpin),
     process_id: i32,
-    secret_key: i32,
+    secret_key: &crate::runtime::PgwireSecretKey,
 ) -> io::Result<()> {
-    let mut payload = Vec::with_capacity(8);
+    let mut payload = Vec::with_capacity(4 + secret_key.len());
     payload.extend_from_slice(&process_id.to_be_bytes());
-    payload.extend_from_slice(&secret_key.to_be_bytes());
+    payload.extend_from_slice(secret_key.as_bytes());
     write_backend_frame(write_half, b'K', &payload).await
 }
 
-/// Sends `NegotiateProtocolVersion`: the newest minor version the server
-/// supports and the startup options it does not recognize.
+/// Sends `NegotiateProtocolVersion`: the newest protocol version number the
+/// server will speak with this client (for example `0x0003_0002` for 3.2) and
+/// the startup options it does not recognize.
 pub(super) async fn write_negotiate_protocol_version(
     write_half: &mut (impl AsyncWrite + Unpin),
-    newest_minor: i32,
+    newest_protocol: i32,
     unrecognized_options: &[String],
 ) -> io::Result<()> {
     let count = i32::try_from(unrecognized_options.len()).map_err(io::Error::other)?;
     let mut payload = Vec::new();
-    payload.extend_from_slice(&newest_minor.to_be_bytes());
+    payload.extend_from_slice(&newest_protocol.to_be_bytes());
     payload.extend_from_slice(&count.to_be_bytes());
     for option in unrecognized_options {
         payload.extend_from_slice(option.as_bytes());

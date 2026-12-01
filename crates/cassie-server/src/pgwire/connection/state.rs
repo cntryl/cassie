@@ -1,6 +1,6 @@
 use super::{CassieSession, ReadyState};
 use crate::pgwire::protocol::{Portal, PreparedStatement};
-use crate::runtime::{QueryExecutionControls, RuntimeState};
+use crate::runtime::{PgwireSecretKey, QueryExecutionControls, RuntimeState};
 use std::collections::HashMap;
 
 #[path = "state/portal_owners.rs"]
@@ -25,7 +25,7 @@ pub(super) enum HandshakeState {
 pub(super) enum StartupFrame {
     CancelRequest {
         process_id: i32,
-        secret_key: i32,
+        secret_key: PgwireSecretKey,
     },
     Startup(StartupPacket),
     /// A request code that is not protocol 3.x, such as a repeated SSL or GSS
@@ -103,6 +103,8 @@ pub(super) enum DescribeTarget {
 #[derive(Debug)]
 pub(super) struct SessionState {
     pub(super) session: Option<CassieSession>,
+    /// Minor version of the protocol 3 dialect negotiated at startup.
+    pub(super) protocol_minor: i32,
     pub(super) startup_user: Option<String>,
     pub(super) startup_database: Option<String>,
     pub(super) startup_parameters: HashMap<String, String>,
@@ -141,6 +143,7 @@ impl SessionState {
         portal_memory_controls.deadline = None;
         Self {
             session: None,
+            protocol_minor: 0,
             startup_user: None,
             startup_database: None,
             startup_parameters: HashMap::new(),

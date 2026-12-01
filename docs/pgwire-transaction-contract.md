@@ -403,10 +403,23 @@ Cassie matches PostgreSQL 18.6 before authentication:
   yields the same FATAL `28P01` (`password authentication failed for user
   "<name>"`), so the two cases are indistinguishable. The AWS IAM path is
   unchanged and keeps FATAL `28000` `authentication failed`.
-- Protocol 3.x with a minor above 0, or any `_pq_.` option, receives
-  NegotiateProtocolVersion (newest supported minor 0, the unrecognized
-  options) and the connection continues as 3.0. Any other major version is
-  rejected with FATAL `0A000`.
+- Protocol 3.0, 3.1 and 3.2 are spoken natively. A startup without `_pq_.`
+  options and with a minor up to 2 receives no NegotiateProtocolVersion. A
+  minor above 2 receives NegotiateProtocolVersion carrying protocol number
+  3.2 (`0x00030002`) and the connection continues as 3.2. Any `_pq_.` option
+  is unsupported: NegotiateProtocolVersion lists it with the protocol number
+  Cassie will speak (the requested version, capped at 3.2), and the
+  connection continues. Any other major version is rejected with FATAL
+  `0A000` (`unsupported frontend protocol M.m: server supports 3.0 to 3.2`).
+- The negotiated protocol decides the cancel secret in BackendKeyData: 3.0
+  and 3.1 sessions receive a 4-byte key, 3.2 sessions a 32-byte key from the
+  operating-system CSPRNG (the length PostgreSQL 18 issues). A CancelRequest
+  carries `12 + key length` bytes, so its length is 16 up to 268 (keys of 4 to
+  256 bytes). It cancels a backend only when the process id and every key byte
+  match, including the key length: a 4-byte request never cancels a session
+  that holds a 32-byte key, even when it repeats the key's first four bytes.
+  Keys are compared in constant time. A CancelRequest of any other length, or
+  with a wrong key, is closed silently without a reply.
 - GSSENCRequest is answered `N`. At most one SSLRequest and one GSSENCRequest
   are honored before the startup packet; a repeat reaches startup parsing and
   is rejected with FATAL `0A000`.

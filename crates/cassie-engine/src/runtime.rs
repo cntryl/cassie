@@ -39,6 +39,13 @@ mod controls;
 pub use aggregate_test_pause::{
     pause_next_query_after_aggregate_input, QueryAggregateTestPauseGuard,
 };
+#[path = "runtime/pgwire_secret_key.rs"]
+mod pgwire_secret_key;
+#[doc(hidden)]
+pub use pgwire_secret_key::{
+    PgwireSecretKey, PGWIRE_SECRET_KEY_LONG_BYTES, PGWIRE_SECRET_KEY_MAX_BYTES,
+    PGWIRE_SECRET_KEY_MIN_BYTES,
+};
 #[path = "runtime/sleep_test_pause.rs"]
 mod sleep_test_pause;
 #[doc(hidden)]

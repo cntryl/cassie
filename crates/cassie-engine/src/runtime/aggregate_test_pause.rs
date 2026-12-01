@@ -71,11 +71,11 @@ impl Drop for QueryAggregateTestPauseGuard {
 pub fn pause_next_query_after_aggregate_input(
     cassie: &crate::app::Cassie,
     process_id: i32,
-    secret_key: i32,
+    secret_key: impl Into<super::PgwireSecretKey>,
 ) -> Result<(QueryAggregateTestPauseGuard, Receiver<()>, SyncSender<()>), CassieError> {
     cassie
         .runtime
-        .pause_backend_after_aggregate_input(process_id, secret_key)
+        .pause_backend_after_aggregate_input(process_id, &secret_key.into())
 }
 
 #[cfg(test)]

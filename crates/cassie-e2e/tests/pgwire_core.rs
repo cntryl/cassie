@@ -68,6 +68,8 @@ mod bound_listener;
 mod pgwire_startup;
 #[path = "pgwire_core/startup/negotiation.rs"]
 mod startup_negotiation;
+#[path = "pgwire_core/startup/protocol_3_2.rs"]
+mod startup_protocol_3_2;
 // Formerly tests/pgwire_tls.rs.
 #[path = "pgwire_core/tls/semantics.rs"]
 mod pgwire_tls;

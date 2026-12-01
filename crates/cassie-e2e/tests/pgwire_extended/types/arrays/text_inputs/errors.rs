@@ -49,7 +49,7 @@ fn should_reject_scalar_array_text_elements_outside_the_declared_domain() {
         let (oid, payload) = cases[pair_index / 2];
         assert_eq!(
             wire::error_code(&pair[0]).as_deref(),
-            Some("08P01"),
+            Some("22P02"),
             "OID {oid}, payload {payload:?}"
         );
         assert_eq!(

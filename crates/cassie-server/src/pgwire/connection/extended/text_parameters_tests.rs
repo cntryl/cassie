@@ -108,7 +108,8 @@ fn should_keep_json_bind_syntax_errors_distinct_from_control_failures() {
         Err(ExtendedQueryError {
             pg_error,
             ..
-        }) if pg_error.message == "invalid JSON bind parameter"
+        }) if pg_error.code == "22P02"
+            && pg_error.message == "invalid input syntax for type json: \"[1,]\""
     ));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

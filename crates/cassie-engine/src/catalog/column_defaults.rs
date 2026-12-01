@@ -102,9 +102,9 @@ pub fn coerce_default_literal(data_type: &DataType, value: Value) -> Result<Valu
             crate::types::temporal::canonical_timestamp,
         ),
         DataType::Uuid => coerce_text(value, "uuid", |text| {
-            uuid::Uuid::parse_str(text.trim())
+            crate::types::uuid_text::parse(text)
                 .map(|parsed| parsed.to_string())
-                .map_err(|error| error.to_string())
+                .ok_or_else(|| "invalid input syntax for type uuid".to_string())
         }),
         DataType::Json | DataType::Jsonb => Ok(match value {
             Value::String(text) => {

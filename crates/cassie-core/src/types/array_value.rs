@@ -552,11 +552,18 @@ fn enum_label(element_type: &DataType, document: &JsonValue) -> Option<String> {
         .map(|member| member.label.clone())
 }
 
+/// PostgreSQL's `array_isspace`: only these ASCII characters are array
+/// whitespace, so Unicode spaces such as NBSP are ordinary element text.
+#[must_use]
+pub const fn is_array_space(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c')
+}
+
 fn quote_array_element(value: &str) -> String {
     if value.is_empty()
         || value.eq_ignore_ascii_case("NULL")
         || value.chars().any(|character| {
-            character.is_whitespace() || matches!(character, '{' | '}' | ',' | '"' | '\\')
+            is_array_space(character) || matches!(character, '{' | '}' | ',' | '"' | '\\')
         })
     {
         let mut quoted = String::with_capacity(value.len() + 2);

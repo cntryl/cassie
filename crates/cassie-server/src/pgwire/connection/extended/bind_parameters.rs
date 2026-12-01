@@ -136,9 +136,9 @@ fn decode_enum(
         return Ok(DecodedTextParameter::unaccounted(Value::Null));
     };
     let value = if format == 0 {
-        std::str::from_utf8(parameter)
+        super::super::codecs::utf8_text::decode(parameter)
             .map(|text| Value::String(text.to_string()))
-            .map_err(|_| ExtendedQueryError::protocol("invalid enum bind parameter"))?
+            .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?
     } else {
         enum_value::decode_labels(parameter, column)
             .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?

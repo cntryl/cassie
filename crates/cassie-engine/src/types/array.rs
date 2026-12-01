@@ -62,7 +62,7 @@ pub fn parse_sql_text_array(
     input: &str,
     element_type: &DataType,
 ) -> Result<ParsedTextArray, TextArrayError> {
-    let input = input.trim();
+    let input = input.trim_matches(crate::types::array_value::is_array_space);
     let (dimensions, _) = parse_dimension_prefix(input)?;
     if !input.starts_with('{') && dimensions.is_empty() {
         return Err(TextArrayError::Invalid(
@@ -81,7 +81,7 @@ pub fn parse_text_array_with_dimensions(
     while let DataType::Array(inner) = element_type {
         element_type = inner;
     }
-    let input = input.trim();
+    let input = input.trim_matches(crate::types::array_value::is_array_space);
     let (explicit_dimensions, body) = parse_dimension_prefix(input)?;
     if explicit_dimensions.is_empty() && input.starts_with('[') {
         return parse_json_text_array(input, element_type);
@@ -353,7 +353,8 @@ fn quote_element(value: &str) -> String {
     if value.is_empty()
         || value.eq_ignore_ascii_case("NULL")
         || value.chars().any(|character| {
-            character.is_whitespace() || matches!(character, '{' | '}' | ',' | '"' | '\\')
+            crate::types::array_value::is_array_space(character)
+                || matches!(character, '{' | '}' | ',' | '"' | '\\')
         })
     {
         let mut quoted = String::with_capacity(value.len() + 2);
@@ -549,7 +550,9 @@ fn is_integer_bound(value: &str) -> bool {
 }
 
 fn skip_ascii_whitespace(input: &[u8], cursor: &mut usize) {
-    while input.get(*cursor).is_some_and(u8::is_ascii_whitespace) {
+    while input.get(*cursor).is_some_and(|byte| {
+        char::from(*byte).is_ascii() && crate::types::array_value::is_array_space(char::from(*byte))
+    }) {
         *cursor += 1;
     }
 }
@@ -594,7 +597,7 @@ fn parse_unquoted_element(
                         .ok_or_else(|| "unterminated escape in PostgreSQL array".to_string())?,
                 );
             }
-            Some(character) if character.is_whitespace() => {
+            Some(character) if crate::types::array_value::is_array_space(character) => {
                 characters.next();
                 trailing_whitespace.push(character);
             }
@@ -617,7 +620,7 @@ fn parse_unquoted_element(
 fn skip_whitespace(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
     while characters
         .peek()
-        .is_some_and(|character| character.is_whitespace())
+        .is_some_and(|character| crate::types::array_value::is_array_space(*character))
     {
         characters.next();
     }

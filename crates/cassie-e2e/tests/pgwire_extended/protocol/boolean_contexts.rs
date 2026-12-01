@@ -56,7 +56,7 @@ fn should_preserve_declared_boolean_array_bind_rejection() {
     for (input, frames) in inputs.into_iter().zip(batches) {
         assert_eq!(
             support::error_code(&frames).as_deref(),
-            Some("08P01"),
+            Some("22P02"),
             "{input}"
         );
         assert_eq!(

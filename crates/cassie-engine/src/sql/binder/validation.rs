@@ -556,8 +556,8 @@ fn validate_typed_string_comparison(
     };
     match data_type {
         Some(DataType::Uuid) => {
-            uuid::Uuid::parse_str(literal)
-                .map_err(|_| CassieError::Planner(format!("invalid UUID literal '{literal}'")))?;
+            crate::types::uuid_text::parse(literal)
+                .ok_or_else(|| CassieError::Planner(format!("invalid UUID literal '{literal}'")))?;
             Ok(true)
         }
         Some(DataType::Bytea) => {

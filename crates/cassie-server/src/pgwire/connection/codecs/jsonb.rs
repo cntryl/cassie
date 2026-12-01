@@ -37,6 +37,8 @@ pub(super) fn decode(parameter: &[u8]) -> io::Result<Value> {
             "invalid byte sequence for encoding UTF8".into(),
         ))
     })?;
+    // A raw NUL byte is not text either; it reports like PostgreSQL's receive.
+    super::utf8_text::decode(document)?;
     crate::types::jsonb::canonical(text).map_err(input_error)?;
     crate::runtime::accounted::json_arena::parse_value_with_optional_controls(text.as_bytes(), None)
         .map(|parsed| Value::Json(parsed.get().clone()))

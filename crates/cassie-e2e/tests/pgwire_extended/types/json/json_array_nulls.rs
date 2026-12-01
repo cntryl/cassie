@@ -330,15 +330,12 @@ fn should_preserve_malformed_json_array_error_classification() {
     invalid_json[12..16].copy_from_slice(&3_i32.to_be_bytes());
     invalid_json.extend_from_slice(&6_i32.to_be_bytes());
     invalid_json.extend_from_slice(b"broken");
-    let mut false_null_flag = SQL_NULL_WITH_DOCUMENT_NULL.to_vec();
-    false_null_flag[7] = 0;
     let cases = [
         (0, &br#"{"null"}junk"#[..]),
         (0, &br#"{"null","broken"}"#[..]),
         (1, trailing.as_slice()),
         (1, truncated.as_slice()),
         (1, invalid_json.as_slice()),
-        (1, false_null_flag.as_slice()),
     ];
     let cycles = cases
         .into_iter()
@@ -356,9 +353,12 @@ fn should_preserve_malformed_json_array_error_classification() {
     let batches = fixture::run_cycles("type-json-array-malformed-priority", &[], cycles);
 
     // Assert
-    assert_eq!(batches.len(), 6);
-    for frames in batches {
-        assert_eq!(wire::error_code(&frames).as_deref(), Some("08P01"));
+    assert_eq!(batches.len(), 5);
+    for (index, frames) in batches.into_iter().enumerate() {
+        // Malformed text-format array literals are invalid input (22P02);
+        // malformed binary envelopes remain protocol violations.
+        let expected = if index < 2 { "22P02" } else { "08P01" };
+        assert_eq!(wire::error_code(&frames).as_deref(), Some(expected));
         assert_eq!(frames.iter().filter(|(tag, _)| *tag == b'E').count(), 1);
         assert!(frames
             .iter()
@@ -367,5 +367,29 @@ fn should_preserve_malformed_json_array_error_classification() {
             frames.last().map(|frame| frame.1.as_slice()),
             Some(&b"I"[..])
         );
+    }
+}
+
+#[test]
+fn should_ignore_a_clear_has_null_flag_like_array_recv() {
+    // Arrange
+    // PostgreSQL's `array_recv` only requires the flag to be 0 or 1, so the
+    // clear flag does not make the SQL NULL element malformed; the document
+    // null element is then reported as unsupported.
+    let mut false_null_flag = SQL_NULL_WITH_DOCUMENT_NULL.to_vec();
+    false_null_flag[7] = 0;
+    let cycles = vec![fixture::execute_cycle(
+        "SELECT $1 AS docs",
+        Some((199, 1, Some(&false_null_flag))),
+        0,
+        false,
+    )];
+
+    // Act
+    let batches = fixture::run_cycles("type-json-array-clear-null-flag", &[], cycles);
+
+    // Assert
+    for frames in batches {
+        fixture::assert_unsupported_before_metadata(&frames);
     }
 }

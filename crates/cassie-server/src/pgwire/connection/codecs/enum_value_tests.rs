@@ -128,3 +128,75 @@ fn should_reject_a_binary_enum_array_with_a_foreign_element_oid() {
     // Assert
     assert!(decoded.is_err());
 }
+
+fn enum_array_bytes(
+    ndim: i32,
+    has_null: i32,
+    dimensions: &[(i32, i32)],
+    elements: &[Option<&[u8]>],
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for field in [ndim, has_null, i32::try_from(ELEMENT_OID).expect("oid")] {
+        bytes.extend_from_slice(&field.to_be_bytes());
+    }
+    for (length, lower_bound) in dimensions {
+        bytes.extend_from_slice(&length.to_be_bytes());
+        bytes.extend_from_slice(&lower_bound.to_be_bytes());
+    }
+    for element in elements {
+        match element {
+            Some(element) => {
+                bytes.extend_from_slice(&i32::try_from(element.len()).expect("len").to_be_bytes());
+                bytes.extend_from_slice(element);
+            }
+            None => bytes.extend_from_slice(&(-1_i32).to_be_bytes()),
+        }
+    }
+    bytes
+}
+
+#[test]
+fn should_decode_a_zero_length_enum_array_dimension_as_empty() {
+    // Arrange
+    let bytes = enum_array_bytes(1, 0, &[(0, 1)], &[]);
+
+    // Act
+    let decoded = decode_labels(&bytes, array()).ok();
+
+    // Assert
+    let Some(Value::Array(array)) = decoded else {
+        panic!("zero-length dimension should decode");
+    };
+    assert_eq!(array.elements(), []);
+}
+
+#[test]
+fn should_accept_enum_array_header_flags_that_pg_accepts() {
+    // Arrange
+    let null_without_flag = enum_array_bytes(1, 0, &[(2, 1)], &[Some(b"CA"), None]);
+    let empty_with_flag = enum_array_bytes(0, 1, &[], &[]);
+
+    // Act
+    let null_without_flag = decode_labels(&null_without_flag, array());
+    let empty_with_flag = decode_labels(&empty_with_flag, array());
+
+    // Assert
+    assert!(null_without_flag.is_ok());
+    assert!(empty_with_flag.is_ok());
+}
+
+#[test]
+fn should_reject_nul_in_enum_labels_with_22021() {
+    // Arrange
+    let scalar_label = b"C\0A";
+    let array_bytes = enum_array_bytes(1, 0, &[(1, 1)], &[Some(b"C\0A")]);
+
+    // Act
+    let scalar_error = decode_labels(scalar_label, scalar()).expect_err("scalar NUL");
+    let array_error = decode_labels(&array_bytes, array()).expect_err("array NUL");
+
+    // Assert
+    for error in [scalar_error, array_error] {
+        assert_eq!(super::super::binary_error_sqlstate(&error), Some("22021"));
+    }
+}

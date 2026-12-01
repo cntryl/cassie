@@ -318,7 +318,7 @@ fn should_preserve_finite_float_array_tokens_before_output() {
         );
     }
     for pair in batches[21..].as_chunks::<2>().0 {
-        assert_eq!(wire::error_code(&pair[0]).as_deref(), Some("08P01"));
+        assert_eq!(wire::error_code(&pair[0]).as_deref(), Some("22P02"));
         assert!(!pair[0]
             .iter()
             .any(|(tag, _)| matches!(*tag, b'T' | b'D' | b'C')));
@@ -403,7 +403,7 @@ fn should_preserve_integer_array_negative_zero_in_both_spellings() {
         );
     }
     for pair in batches[12..].as_chunks::<2>().0 {
-        assert_eq!(wire::error_code(&pair[0]).as_deref(), Some("08P01"));
+        assert_eq!(wire::error_code(&pair[0]).as_deref(), Some("22P02"));
         assert!(!pair[0]
             .iter()
             .any(|(tag, _)| matches!(*tag, b'T' | b'D' | b'C')));

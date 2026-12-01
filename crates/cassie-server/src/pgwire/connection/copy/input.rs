@@ -147,18 +147,21 @@ pub(super) fn parse_binary_payload_with_columns(
     parse_binary_rows(payload, &mut cursor, column_types, controls)
 }
 
+/// Rejects a payload that does not start with the binary COPY signature.
+pub(super) fn check_binary_signature(payload: &[u8]) -> Result<(), CassieError> {
+    if payload.starts_with(BINARY_SIGNATURE) {
+        Ok(())
+    } else {
+        Err(crate::app::DiagnosticError::new("22P04", "COPY file signature not recognized").into())
+    }
+}
+
 fn parse_binary_header(
     payload: &[u8],
     cursor: &mut usize,
 ) -> Result<(), super::filter::CopyWhereError> {
-    let signature = take(payload, cursor, BINARY_SIGNATURE.len())?;
-    if signature != BINARY_SIGNATURE {
-        return Err(crate::app::DiagnosticError::new(
-            "22P04",
-            "COPY file signature not recognized",
-        )
-        .into());
-    }
+    check_binary_signature(payload)?;
+    take(payload, cursor, BINARY_SIGNATURE.len())?;
     let flags = i32::from_be_bytes(take(payload, cursor, 4)?.try_into().map_err(|_| {
         CassieError::Parse("COPY binary payload has a truncated flags field".to_string())
     })?);

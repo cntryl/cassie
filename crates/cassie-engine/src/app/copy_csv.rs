@@ -147,11 +147,9 @@ pub fn parse_csv_payload(
         }
     }
     if in_quotes {
-        return Err(crate::app::DiagnosticError::new(
-            "22P04",
-            "COPY CSV payload has unterminated quote",
-        )
-        .into());
+        return Err(
+            crate::app::DiagnosticError::new("22P04", "unterminated CSV quoted field").into(),
+        );
     }
     if started || !row.is_empty() {
         push_field(

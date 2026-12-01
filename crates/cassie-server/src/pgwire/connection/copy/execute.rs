@@ -22,6 +22,18 @@ pub(super) fn execute_decoded_operation(
 ) -> Result<CopyCompletion, crate::app::transport::copy::CopyOperationError> {
     use crate::app::transport::copy::{CopyExecutionOptions, CopyHeaderMode};
 
+    if request.freeze {
+        if request.format == CopyWireFormat::Binary {
+            input::check_binary_signature(payload)?;
+        }
+        // Cassie has no freeze phase: refuse it with the diagnostic PostgreSQL
+        // gives outside a table created or truncated in the transaction.
+        return Err(crate::app::DiagnosticError::new(
+            "55000",
+            "cannot perform COPY FREEZE because the table was not created or truncated in the current subtransaction",
+        )
+        .into());
+    }
     let decoded_payload = payload_owner::decode_copy_payload(
         payload,
         request.format,

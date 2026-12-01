@@ -355,7 +355,7 @@ impl Cassie {
                         .reject_limit
                         .is_some_and(|limit| skipped_rows > limit)
                     {
-                        return Err(rejected.error);
+                        return Err(reject_limit_error(options.reject_limit));
                     }
                     skipped.push(rejected);
                     continue;
@@ -451,6 +451,17 @@ fn apply_autocommit_copy_rows(
         .midge
         .apply_document_write_batch_with_options(table, operations, &options)?;
     Ok((affected, Some(report), skipped))
+}
+
+fn reject_limit_error(limit: Option<usize>) -> CassieError {
+    super::DiagnosticError::new(
+        "22P02",
+        format!(
+            "skipped more than REJECT_LIMIT ({}) rows due to data type incompatibility",
+            limit.unwrap_or_default()
+        ),
+    )
+    .into()
 }
 
 fn check_copy_cancellation(
@@ -761,11 +772,7 @@ fn parse_csv_payload_with_null_policy(
     }
 
     if in_quotes {
-        return Err(super::DiagnosticError::new(
-            "22P04",
-            "COPY CSV payload has unterminated quote",
-        )
-        .into());
+        return Err(super::DiagnosticError::new("22P04", "unterminated CSV quoted field").into());
     }
     if field.started || !row.is_empty() {
         push_csv_row(

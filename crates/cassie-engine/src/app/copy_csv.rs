@@ -33,6 +33,41 @@ fn is_quote_or_escape(character: char, options: CopyCsvOptions<'_>) -> bool {
     character == options.quote || character == options.escape
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineEnding {
+    Lf,
+    Crlf,
+    Cr,
+}
+
+fn unquoted_error(what: &str, hint: &str) -> CassieError {
+    crate::app::DiagnosticError::new("22P04", format!("unquoted {what} found in data"))
+        .with_hint(format!("Use quoted CSV field to represent {hint}."))
+        .into()
+}
+
+/// Length and style of the record terminator at `index`. As in PostgreSQL the
+/// first terminator fixes the payload's style and any other unquoted newline
+/// or carriage return afterwards is an error.
+fn terminator_at(
+    payload: &[u8],
+    index: usize,
+    ending: Option<LineEnding>,
+) -> Result<(usize, LineEnding), CassieError> {
+    if payload[index] == b'\n' {
+        return match ending {
+            None | Some(LineEnding::Lf) => Ok((1, LineEnding::Lf)),
+            Some(_) => Err(unquoted_error("newline", "newline")),
+        };
+    }
+    let crlf = payload.get(index + 1) == Some(&b'\n');
+    match ending {
+        None | Some(LineEnding::Crlf) if crlf => Ok((2, LineEnding::Crlf)),
+        None | Some(LineEnding::Cr) => Ok((1, LineEnding::Cr)),
+        Some(_) => Err(unquoted_error("carriage return", "carriage return")),
+    }
+}
+
 type ParsedCsvRows = (Vec<Vec<Option<String>>>, QueryMemoryReservation);
 
 #[doc(hidden)]
@@ -53,6 +88,7 @@ pub fn parse_csv_payload(
     let mut in_quotes = false;
     let mut quoted = false;
     let mut started = false;
+    let mut ending = None;
     while index < payload.len() {
         if index >= next_check {
             controls.check_interruption()?;
@@ -76,6 +112,11 @@ pub fn parse_csv_payload(
         }
         let delimiter = character == options.delimiter && !in_quotes;
         let newline = (character == '\n' || character == '\r') && !in_quotes;
+        let terminator = if newline {
+            Some(terminator_at(payload, index, ending)?)
+        } else {
+            None
+        };
         if delimiter || newline {
             push_field(
                 &mut row,
@@ -87,8 +128,9 @@ pub fn parse_csv_payload(
                 controls,
             )?;
             index = next;
-            if newline && character == '\r' && payload.get(index) == Some(&b'\n') {
-                index += 1;
+            if let Some((length, style)) = terminator {
+                index = index - 1 + length;
+                ending = Some(style);
             }
             start = index;
             quoted = false;

@@ -664,9 +664,18 @@ fn copy_integer_value(value: &str, data_type: &DataType) -> Result<serde_json::V
     crate::types::integer::parse(value, width)
         .map(serde_json::Value::from)
         .map_err(|error| {
+            let syntax = width.syntax_message();
             let (state, message) = match error {
-                IntegerInputError::Syntax => ("22P02", width.syntax_message()),
-                IntegerInputError::Range => ("22003", width.range_message()),
+                IntegerInputError::Syntax => ("22P02", format!("{syntax}: \"{value}\"")),
+                IntegerInputError::Range => (
+                    "22003",
+                    format!(
+                        "value \"{value}\" is out of range for type {}",
+                        syntax
+                            .strip_prefix("invalid input syntax for type ")
+                            .unwrap_or(syntax)
+                    ),
+                ),
             };
             super::DiagnosticError::new(state, message).into()
         })

@@ -45,11 +45,6 @@ fn check_csv_only(options: &CopyOptions) -> Result<(), CassieError> {
     if options.force_null != ColumnSelection::None {
         return Err(requires_csv("FORCE_NULL"));
     }
-    if options.header != CopyHeader::None {
-        return Err(CassieError::Parse(
-            "HEADER and FORCE_QUOTE require FORMAT CSV".to_string(),
-        ));
-    }
     Ok(())
 }
 

@@ -753,9 +753,10 @@ fn parse_bool(raw: &str) -> Result<bool, CassieError> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "true" | "on" | "1" => Ok(true),
         "false" | "off" | "0" => Ok(false),
-        _ => Err(CassieError::Parse(format!(
-            "invalid COPY HEADER value '{raw}'"
-        ))),
+        _ => Err(diagnostic(
+            "42601",
+            "header requires a Boolean value or \"match\"",
+        )),
     }
 }
 

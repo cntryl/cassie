@@ -22,6 +22,10 @@ fn columns() -> Vec<CopyColumn> {
 }
 
 fn convert(row: Vec<Option<String>>) -> Result<(), CassieError> {
+    convert_with(&columns(), row)
+}
+
+fn convert_with(columns: &[CopyColumn], row: Vec<Option<String>>) -> Result<(), CassieError> {
     let controls =
         QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let options = CopyIngestOptions {
@@ -29,8 +33,7 @@ fn convert(row: Vec<Option<String>>) -> Result<(), CassieError> {
         on_error_ignore: false,
         reject_limit: None,
     };
-    let columns = columns();
-    convert_copy_row(&columns, row, 1, options, &controls).map(|outcome| match outcome {
+    convert_copy_row(columns, row, 1, options, &controls).map(|outcome| match outcome {
         CopyRowOutcome::Accepted(_) | CopyRowOutcome::Skipped(_) => (),
     })
 }
@@ -51,7 +54,7 @@ fn should_report_unparsable_field_before_a_missing_column() {
     // Assert
     let (state, message) = state_and_message(&error);
     assert_eq!(state, "22P02");
-    assert!(message.contains("invalid input syntax for type integer"));
+    assert_eq!(message, "invalid input syntax for type integer: \"abc\"");
 }
 
 #[test]
@@ -84,4 +87,104 @@ fn should_report_extra_data_before_converting_any_field() {
     let (state, message) = state_and_message(&error);
     assert_eq!(state, "22P04");
     assert!(message.contains("extra data after last expected column"));
+}
+
+fn first_column_failure(data_type: DataType, text: &str) -> (String, String) {
+    let row = vec![Some(text.to_owned()), Some("x".to_owned())];
+    let error = convert_with(&[column("a", data_type), column("b", DataType::Text)], row)
+        .expect_err("rejected value");
+    state_and_message(&error)
+}
+
+#[test]
+fn should_quote_the_value_in_integer_syntax_errors() {
+    // Arrange
+    let text = "1.5";
+
+    // Act
+    let failure = first_column_failure(DataType::Int, text);
+
+    // Assert
+    assert_eq!(
+        failure,
+        (
+            "22P02".into(),
+            "invalid input syntax for type integer: \"1.5\"".into()
+        )
+    );
+}
+
+#[test]
+fn should_quote_the_value_in_bigint_syntax_errors() {
+    // Arrange
+    let text = "1x";
+
+    // Act
+    let failure = first_column_failure(DataType::BigInt, text);
+
+    // Assert
+    assert_eq!(
+        failure,
+        (
+            "22P02".into(),
+            "invalid input syntax for type bigint: \"1x\"".into()
+        )
+    );
+}
+
+#[test]
+fn should_quote_the_value_in_integer_range_errors() {
+    // Arrange
+    let text = "99999999999";
+
+    // Act
+    let failure = first_column_failure(DataType::Int, text);
+
+    // Assert
+    assert_eq!(
+        failure,
+        (
+            "22003".into(),
+            "value \"99999999999\" is out of range for type integer".into()
+        )
+    );
+}
+
+#[test]
+fn should_quote_the_value_in_smallint_range_errors() {
+    // Arrange
+    let text = "99999";
+
+    // Act
+    let failure = first_column_failure(DataType::SmallInt, text);
+
+    // Assert
+    assert_eq!(
+        failure,
+        (
+            "22003".into(),
+            "value \"99999\" is out of range for type smallint".into()
+        )
+    );
+}
+
+#[test]
+fn should_quote_the_value_in_numeric_syntax_errors() {
+    // Arrange
+    let text = "abc";
+
+    // Act
+    let failure = first_column_failure(
+        DataType::Extended(crate::types::extended::ExtendedType::Numeric(None)),
+        text,
+    );
+
+    // Assert
+    assert_eq!(
+        failure,
+        (
+            "22P02".into(),
+            "invalid input syntax for type numeric: \"abc\"".into()
+        )
+    );
 }

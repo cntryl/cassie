@@ -408,3 +408,81 @@ fn should_reject_unrecognized_format_with_the_postgresql_message() {
         )
     );
 }
+
+#[test]
+fn should_accept_bare_header_in_a_parenthesized_text_option_list() {
+    // Arrange
+    let sql = "COPY t FROM STDIN (HEADER)";
+
+    // Act
+    let parsed = request(sql);
+
+    // Assert
+    assert_eq!(
+        (parsed.format, parsed.header),
+        (CopyWireFormat::Text, CopyHeader::Skip)
+    );
+}
+
+#[test]
+fn should_accept_header_true_with_explicit_text_format() {
+    // Arrange
+    let sql = "COPY t FROM STDIN WITH (FORMAT text, HEADER true)";
+
+    // Act
+    let parsed = request(sql);
+
+    // Assert
+    assert_eq!(
+        (parsed.format, parsed.header),
+        (CopyWireFormat::Text, CopyHeader::Skip)
+    );
+}
+
+#[test]
+fn should_accept_header_match_with_text_format() {
+    // Arrange
+    let sql = "COPY t FROM STDIN WITH (FORMAT text, HEADER match)";
+
+    // Act
+    let parsed = request(sql);
+
+    // Assert
+    assert_eq!(
+        (parsed.format, parsed.header),
+        (CopyWireFormat::Text, CopyHeader::Match)
+    );
+}
+
+#[test]
+fn should_accept_legacy_header_without_csv() {
+    // Arrange
+    let sql = "COPY t FROM STDIN HEADER";
+
+    // Act
+    let parsed = request(sql);
+
+    // Assert
+    assert_eq!(
+        (parsed.format, parsed.header),
+        (CopyWireFormat::Text, CopyHeader::Skip)
+    );
+}
+
+#[test]
+fn should_reject_invalid_header_value_with_the_postgresql_message() {
+    // Arrange
+    let sql = "COPY t FROM STDIN WITH (FORMAT csv, HEADER bogus)";
+
+    // Act
+    let failure = rejection(sql);
+
+    // Assert
+    assert_eq!(
+        failure,
+        (
+            "42601".into(),
+            "header requires a Boolean value or \"match\"".into()
+        )
+    );
+}

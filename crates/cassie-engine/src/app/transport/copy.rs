@@ -15,6 +15,9 @@ use crate::sql::ast::{CopyStatement, QueryStatement};
 mod binding_accounting_test_hooks;
 #[path = "copy/filter.rs"]
 mod filter;
+#[path = "copy/header.rs"]
+mod header;
+use header::validate_header;
 #[path = "copy/filter_text.rs"]
 mod filter_text;
 #[cfg(any(test, feature = "transport-test-hooks"))]
@@ -615,32 +618,6 @@ fn validate_force_columns(
             ("42703", format!("column \"{name}\" does not exist"))
         };
         return Err(crate::app::DiagnosticError::new(code, message).into());
-    }
-    Ok(())
-}
-
-fn validate_header(
-    columns: &[CopyColumn],
-    mode: CopyHeaderMode,
-    rows: &[Vec<Option<String>>],
-) -> Result<(), CopyOperationError> {
-    if mode != CopyHeaderMode::Match || rows.is_empty() {
-        return Ok(());
-    }
-    let matches = rows[0].len() == columns.len()
-        && rows[0].iter().zip(columns).all(|(header, column)| {
-            let expected = match column {
-                CopyColumn::Field(field) => field.name.as_str(),
-                CopyColumn::RowId => "id",
-            };
-            header.as_deref() == Some(expected)
-        });
-    if !matches {
-        return Err(crate::app::DiagnosticError::new(
-            "22P04",
-            "COPY CSV header does not match the target column list",
-        )
-        .into());
     }
     Ok(())
 }

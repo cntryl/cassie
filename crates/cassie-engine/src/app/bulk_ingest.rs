@@ -8,6 +8,10 @@ use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemor
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::DataType;
 
+#[path = "bulk_ingest/row.rs"]
+mod row;
+use row::{convert_copy_row, CopyInputRow, CopyRowOutcome};
+
 const COPY_NULL: &str = "\\N";
 
 #[derive(Clone, Copy)]
@@ -449,95 +453,6 @@ fn apply_autocommit_copy_rows(
     Ok((affected, Some(report), skipped))
 }
 
-struct CopyInputRow<'a> {
-    row_id: Option<String>,
-    payload: serde_json::Map<String, serde_json::Value>,
-    explicit_json_nulls: Vec<&'a str>,
-    memory: Vec<QueryMemoryReservation>,
-}
-
-enum CopyRowOutcome<'a> {
-    Accepted(CopyInputRow<'a>),
-    Skipped(CopySkippedRow),
-}
-
-fn convert_copy_row<'a>(
-    columns: &'a [CopyColumn],
-    row: Vec<Option<String>>,
-    line: usize,
-    options: CopyIngestOptions<'_>,
-    controls: &QueryExecutionControls,
-) -> Result<CopyRowOutcome<'a>, CassieError> {
-    if row.len() != columns.len() {
-        return Err(super::DiagnosticError::new(
-            "22P04",
-            format!(
-                "COPY row {line} has {} columns but target expects {}",
-                row.len(),
-                columns.len()
-            ),
-        )
-        .into());
-    }
-
-    let mut row_id = None;
-    let mut payload = serde_json::Map::new();
-    let mut explicit_json_nulls = Vec::new();
-    let mut memory = Vec::new();
-    for (column, value) in columns.iter().zip(row) {
-        match column {
-            CopyColumn::RowId => {
-                row_id = Some(value.ok_or_else(|| {
-                    CassieError::Parse(format!("COPY row {line} has NULL row id"))
-                })?);
-            }
-            CopyColumn::Field(field) => {
-                if options
-                    .default_marker
-                    .is_some_and(|marker| value.as_deref() == Some(marker))
-                {
-                    continue;
-                }
-                if value.is_none() && matches!(field.data_type, DataType::Json | DataType::Jsonb) {
-                    explicit_json_nulls.push(field.name.as_str());
-                    continue;
-                }
-                let source_value = value.clone();
-                match copy_value_to_json(value, field, controls) {
-                    Ok((value, field_memory)) => {
-                        if let Some(field_memory) = field_memory {
-                            memory.try_reserve_exact(1).map_err(|error| {
-                                crate::runtime::owned_memory::allocation_error(&error)
-                            })?;
-                            memory.push(field_memory);
-                        }
-                        payload.insert(field.name.clone(), value);
-                    }
-                    Err(error) if options.on_error_ignore && is_copy_input_error(&error) => {
-                        return Ok(CopyRowOutcome::Skipped(CopySkippedRow {
-                            line,
-                            column: field.name.clone(),
-                            value: source_value.unwrap_or_default(),
-                            error,
-                        }));
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-        }
-    }
-    Ok(CopyRowOutcome::Accepted(CopyInputRow {
-        row_id,
-        payload,
-        explicit_json_nulls,
-        memory,
-    }))
-}
-
-fn is_copy_input_error(error: &CassieError) -> bool {
-    error.descriptor().sql_state.starts_with("22")
-}
-
 fn check_copy_cancellation(
     cancellation: Option<&QueryCancellationHandle>,
 ) -> Result<(), CassieError> {
@@ -749,9 +664,18 @@ fn copy_integer_value(value: &str, data_type: &DataType) -> Result<serde_json::V
     crate::types::integer::parse(value, width)
         .map(serde_json::Value::from)
         .map_err(|error| {
+            let syntax = width.syntax_message();
             let (state, message) = match error {
-                IntegerInputError::Syntax => ("22P02", width.syntax_message()),
-                IntegerInputError::Range => ("22003", width.range_message()),
+                IntegerInputError::Syntax => ("22P02", format!("{syntax}: \"{value}\"")),
+                IntegerInputError::Range => (
+                    "22003",
+                    format!(
+                        "value \"{value}\" is out of range for type {}",
+                        syntax
+                            .strip_prefix("invalid input syntax for type ")
+                            .unwrap_or(syntax)
+                    ),
+                ),
             };
             super::DiagnosticError::new(state, message).into()
         })

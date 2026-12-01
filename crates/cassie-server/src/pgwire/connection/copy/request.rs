@@ -1,8 +1,17 @@
 use crate::app::CassieError;
 
+#[path = "request/legacy.rs"]
+mod legacy;
+#[path = "request/validate.rs"]
+mod validate;
+
 #[cfg(test)]
 #[path = "request_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "request_option_tests.rs"]
+mod option_tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CopyDirection {
@@ -76,6 +85,35 @@ struct CopyOptions {
     force_quote: ForceQuote,
     force_null: ColumnSelection,
     force_not_null: ColumnSelection,
+    quote_given: bool,
+    escape_given: bool,
+}
+
+impl CopyOptions {
+    fn defaults() -> Self {
+        Self {
+            format: CopyWireFormat::Text,
+            header: CopyHeader::None,
+            delimiter: None,
+            quote: '"',
+            escape: '"',
+            null_marker: None,
+            default_marker: None,
+            encoding: None,
+            on_error: CopyOnError::Stop,
+            reject_limit: None,
+            log_verbosity: CopyLogVerbosity::Default,
+            force_quote: ForceQuote::None,
+            force_null: ColumnSelection::None,
+            force_not_null: ColumnSelection::None,
+            quote_given: false,
+            escape_given: false,
+        }
+    }
+}
+
+fn diagnostic(state: &'static str, message: impl Into<String>) -> CassieError {
+    crate::app::DiagnosticError::new(state, message).into()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,55 +212,12 @@ pub(super) fn parse_copy_request(sql: &str) -> Result<Option<CopyRequest>, Cassi
     let (destination_options, where_clause) = split_copy_where(destination_options);
     let (options, legacy_delimiter) =
         if let Some(raw) = strip_keyword_prefix(destination_options, "USING DELIMITERS") {
-            let delimiter = parse_delimiter(Some(raw.trim()))?;
+            let delimiter = parse_single_byte("delimiter", Some(raw.trim()))?;
             (parse_options("")?, Some(delimiter))
         } else {
             (parse_options(destination_options)?, None)
         };
-    if direction == CopyDirection::FromStdin && options.force_quote != ForceQuote::None {
-        return Err(CassieError::Parse(
-            "FORCE_QUOTE is only supported for COPY TO STDOUT".to_string(),
-        ));
-    }
-    if direction == CopyDirection::ToStdout
-        && (options.force_null != ColumnSelection::None
-            || options.force_not_null != ColumnSelection::None)
-    {
-        return Err(CassieError::Diagnostic(Box::new(
-            crate::app::DiagnosticError::new(
-                "22023",
-                "COPY FORCE_NULL and FORCE_NOT_NULL cannot be used with COPY TO",
-            ),
-        )));
-    }
-    if options.format != CopyWireFormat::Csv
-        && (options.force_null != ColumnSelection::None
-            || options.force_not_null != ColumnSelection::None)
-    {
-        return Err(CassieError::Diagnostic(Box::new(
-            crate::app::DiagnosticError::new(
-                "0A000",
-                "COPY FORCE_NULL and FORCE_NOT_NULL require CSV mode",
-            ),
-        )));
-    }
-    if options.format != CopyWireFormat::Csv
-        && (options.header != CopyHeader::None || options.force_quote != ForceQuote::None)
-    {
-        return Err(CassieError::Parse(
-            "HEADER and FORCE_QUOTE require FORMAT CSV".to_string(),
-        ));
-    }
-    if options.format == CopyWireFormat::Binary
-        && (options.header != CopyHeader::None
-            || options.delimiter.is_some()
-            || options.null_marker.is_some()
-            || options.force_quote != ForceQuote::None)
-    {
-        return Err(CassieError::Parse(
-            "CSV and text options are not supported with FORMAT BINARY".to_string(),
-        ));
-    }
+    validate::validate_options(&options, direction, legacy_delimiter)?;
     Ok(Some(CopyRequest {
         target,
         direction,
@@ -348,59 +343,31 @@ fn keyword_at(bytes: &[u8], index: usize, keyword: &str) -> bool {
 
 fn parse_options(raw: &str) -> Result<CopyOptions, CassieError> {
     if raw.is_empty() {
-        return Ok(CopyOptions {
-            format: CopyWireFormat::Text,
-            header: CopyHeader::None,
-            delimiter: None,
-            quote: '"',
-            escape: '"',
-            null_marker: None,
-            default_marker: None,
-            encoding: None,
-            on_error: CopyOnError::Stop,
-            reject_limit: None,
-            log_verbosity: CopyLogVerbosity::Default,
-            force_quote: ForceQuote::None,
-            force_null: ColumnSelection::None,
-            force_not_null: ColumnSelection::None,
-        });
+        return Ok(CopyOptions::defaults());
     }
     let options = if raw.starts_with('(') {
         raw
     } else {
-        strip_keyword_prefix(raw, "WITH")
-            .ok_or_else(|| CassieError::Parse("COPY options require WITH".to_string()))?
+        strip_keyword_prefix(raw, "WITH").unwrap_or(raw)
     };
     let options = options.trim();
-    let items = if options.starts_with('(') {
+    let items: Vec<String> = if options.starts_with('(') {
         let close = matching_close(options, 0, '(', ')')
             .ok_or_else(|| CassieError::Parse("COPY options require closing ')'".into()))?;
         if !options[close + 1..].trim().is_empty() {
-            return Err(CassieError::Parse("COPY options are malformed".into()));
+            return Err(diagnostic("42601", "syntax error at or near \")\""));
         }
         split_top_level(&options[1..close], ',')
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
     } else {
-        options.split_ascii_whitespace().collect()
+        legacy::legacy_items(options)?
     };
 
-    let mut parsed = CopyOptions {
-        format: CopyWireFormat::Text,
-        header: CopyHeader::None,
-        delimiter: None,
-        quote: '"',
-        escape: '"',
-        null_marker: None,
-        default_marker: None,
-        encoding: None,
-        on_error: CopyOnError::Stop,
-        reject_limit: None,
-        log_verbosity: CopyLogVerbosity::Default,
-        force_quote: ForceQuote::None,
-        force_null: ColumnSelection::None,
-        force_not_null: ColumnSelection::None,
-    };
+    let mut parsed = CopyOptions::defaults();
     let mut seen = std::collections::HashSet::new();
-    for item in items {
+    for item in &items {
         let item = item.trim();
         if item.is_empty() {
             continue;
@@ -422,10 +389,13 @@ fn parse_option_item(
 ) -> Result<(), CassieError> {
     let (key, value) = split_option(item);
     let key = key.to_ascii_uppercase();
-    if !seen.insert(key.clone()) {
-        return Err(CassieError::Parse(format!(
-            "COPY option '{key}' is specified more than once"
-        )));
+    let identity = if value.is_none() && matches!(key.as_str(), "CSV" | "TEXT" | "BINARY") {
+        "FORMAT"
+    } else {
+        key.as_str()
+    };
+    if !seen.insert(identity.to_owned()) {
+        return Err(diagnostic("42601", "conflicting or redundant options"));
     }
     match key.as_str() {
         "FORMAT" => {
@@ -448,9 +418,15 @@ fn parse_option_item(
                 };
             }
         }
-        "DELIMITER" => options.delimiter = Some(parse_delimiter(value)?),
-        "QUOTE" => options.quote = parse_delimiter(value)?,
-        "ESCAPE" => options.escape = parse_delimiter(value)?,
+        "DELIMITER" => options.delimiter = Some(parse_single_byte("delimiter", value)?),
+        "QUOTE" => {
+            options.quote = parse_single_byte("quote", value)?;
+            options.quote_given = true;
+        }
+        "ESCAPE" => {
+            options.escape = parse_single_byte("escape", value)?;
+            options.escape_given = true;
+        }
         "NULL" => {
             options.null_marker =
                 Some(parse_string_literal(value.ok_or_else(|| {
@@ -499,9 +475,10 @@ fn parse_option_item(
             options.force_not_null = parse_column_selection("FORCE_NOT_NULL", value)?;
         }
         _ => {
-            return Err(CassieError::Unsupported(format!(
-                "unsupported COPY option '{item}'"
-            )));
+            return Err(diagnostic(
+                "42601",
+                format!("option \"{}\" not recognized", key.to_ascii_lowercase()),
+            ));
         }
     }
     Ok(())
@@ -550,22 +527,18 @@ fn split_copy_where(raw: &str) -> (&str, Option<String>) {
     (raw.trim(), None)
 }
 
-fn parse_delimiter(value: Option<&str>) -> Result<char, CassieError> {
+fn parse_single_byte(name: &str, value: Option<&str>) -> Result<char, CassieError> {
     let literal = parse_string_literal(
-        value.ok_or_else(|| CassieError::Parse("COPY DELIMITER requires a string".to_string()))?,
+        value.ok_or_else(|| CassieError::Parse(format!("COPY {name} requires a string")))?,
     )?;
-    let mut characters = literal.chars();
-    let Some(character) = characters.next() else {
-        return Err(CassieError::Parse(
-            "COPY DELIMITER must be one character".to_string(),
-        ));
-    };
-    if characters.next().is_some() {
-        return Err(CassieError::Parse(
-            "COPY DELIMITER must be one character".to_string(),
-        ));
+    let mut bytes = literal.bytes();
+    match (bytes.next(), bytes.next()) {
+        (Some(byte), None) if byte.is_ascii() => Ok(char::from(byte)),
+        _ => Err(diagnostic(
+            "0A000",
+            format!("COPY {name} must be a single one-byte character"),
+        )),
     }
-    Ok(character)
 }
 
 fn parse_force_quote(value: Option<&str>) -> Result<ForceQuote, CassieError> {
@@ -631,9 +604,13 @@ fn parse_format(raw: &str) -> Result<CopyWireFormat, CassieError> {
         "TEXT" => Ok(CopyWireFormat::Text),
         "CSV" => Ok(CopyWireFormat::Csv),
         "BINARY" => Ok(CopyWireFormat::Binary),
-        _ => Err(CassieError::Unsupported(format!(
-            "unsupported COPY format '{raw}'"
-        ))),
+        _ => Err(diagnostic(
+            "22023",
+            format!(
+                "COPY format \"{}\" not recognized",
+                raw.trim().trim_matches('"').to_ascii_lowercase()
+            ),
+        )),
     }
 }
 
@@ -776,9 +753,10 @@ fn parse_bool(raw: &str) -> Result<bool, CassieError> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "true" | "on" | "1" => Ok(true),
         "false" | "off" | "0" => Ok(false),
-        _ => Err(CassieError::Parse(format!(
-            "invalid COPY HEADER value '{raw}'"
-        ))),
+        _ => Err(diagnostic(
+            "42601",
+            "header requires a Boolean value or \"match\"",
+        )),
     }
 }
 

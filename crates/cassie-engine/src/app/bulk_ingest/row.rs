@@ -1,0 +1,106 @@
+//! Per-row conversion of decoded COPY fields into document payloads.
+
+use super::{copy_value_to_json, CopyColumn, CopyIngestOptions, CopySkippedRow};
+use crate::app::{CassieError, DiagnosticError};
+use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::types::DataType;
+
+pub(super) struct CopyInputRow<'a> {
+    pub(super) row_id: Option<String>,
+    pub(super) payload: serde_json::Map<String, serde_json::Value>,
+    pub(super) explicit_json_nulls: Vec<&'a str>,
+    pub(super) memory: Vec<QueryMemoryReservation>,
+}
+
+pub(super) enum CopyRowOutcome<'a> {
+    Accepted(CopyInputRow<'a>),
+    Skipped(CopySkippedRow),
+}
+
+pub(super) fn convert_copy_row<'a>(
+    columns: &'a [CopyColumn],
+    row: Vec<Option<String>>,
+    line: usize,
+    options: CopyIngestOptions<'_>,
+    controls: &QueryExecutionControls,
+) -> Result<CopyRowOutcome<'a>, CassieError> {
+    if row.len() > columns.len() {
+        return Err(DiagnosticError::new("22P04", "extra data after last expected column").into());
+    }
+
+    let mut row_id = None;
+    let mut payload = serde_json::Map::new();
+    let mut explicit_json_nulls = Vec::new();
+    let mut memory = Vec::new();
+    let mut values = row.into_iter();
+    for column in columns {
+        let Some(value) = values.next() else {
+            return Err(DiagnosticError::new(
+                "22P04",
+                format!("missing data for column \"{}\"", copy_column_name(column)),
+            )
+            .into());
+        };
+        match column {
+            CopyColumn::RowId => {
+                row_id = Some(value.ok_or_else(|| {
+                    CassieError::Parse(format!("COPY row {line} has NULL row id"))
+                })?);
+            }
+            CopyColumn::Field(field) => {
+                if options
+                    .default_marker
+                    .is_some_and(|marker| value.as_deref() == Some(marker))
+                {
+                    continue;
+                }
+                if value.is_none() && matches!(field.data_type, DataType::Json | DataType::Jsonb) {
+                    explicit_json_nulls.push(field.name.as_str());
+                    continue;
+                }
+                let source_value = value.clone();
+                match copy_value_to_json(value, field, controls) {
+                    Ok((value, field_memory)) => {
+                        if let Some(field_memory) = field_memory {
+                            memory.try_reserve_exact(1).map_err(|error| {
+                                crate::runtime::owned_memory::allocation_error(&error)
+                            })?;
+                            memory.push(field_memory);
+                        }
+                        payload.insert(field.name.clone(), value);
+                    }
+                    Err(error) if options.on_error_ignore && is_copy_input_error(&error) => {
+                        return Ok(CopyRowOutcome::Skipped(CopySkippedRow {
+                            line,
+                            column: field.name.clone(),
+                            value: source_value.unwrap_or_default(),
+                            error,
+                        }));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    }
+    Ok(CopyRowOutcome::Accepted(CopyInputRow {
+        row_id,
+        payload,
+        explicit_json_nulls,
+        memory,
+    }))
+}
+
+fn is_copy_input_error(error: &CassieError) -> bool {
+    error.descriptor().sql_state.starts_with("22")
+}
+
+fn copy_column_name(column: &CopyColumn) -> &str {
+    match column {
+        CopyColumn::RowId => "_id",
+        CopyColumn::Field(field) => field.name.as_str(),
+    }
+}
+
+#[cfg(test)]
+#[path = "row_tests.rs"]
+mod tests;

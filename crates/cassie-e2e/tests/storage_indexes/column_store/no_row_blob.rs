@@ -2,6 +2,7 @@
 //! table, and every live row keeps a marker plus one key per field.
 
 use super::{env, Env};
+use cassie::midge::adapter::StorageFamily;
 use cassie::sql::ast::{CopyFormat, CopyStatement};
 use cassie::types::{DataType, FieldSchema};
 
@@ -55,6 +56,39 @@ fn should_keep_column_authority_after_on_conflict_upsert() {
 
     // Assert
     env.assert_column_authority(TABLE, 4, FIELDS, "on conflict");
+}
+
+#[test]
+fn should_reject_a_write_when_a_column_table_owns_legacy_row_authority() {
+    // Arrange
+    let env = seeded();
+    let mut legacy_key = env
+        .cassie
+        .midge
+        .row_store_prefixes_for_diagnostics(TABLE)
+        .expect("row-store prefixes")
+        .remove(1);
+    legacy_key.extend_from_slice(b"foreign");
+    env.cassie
+        .midge
+        .raw_put(StorageFamily::Data, &legacy_key, b"forbidden")
+        .expect("plant legacy authority");
+
+    // Act
+    let result = env.cassie.midge.put_document(
+        TABLE,
+        Some("foreign".to_owned()),
+        serde_json::json!({"id": 9, "name": "foreign", "qty": 9}),
+    );
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(cassie::midge::adapter::StorageError::Diagnostic {
+            sql_state: "XX001",
+            ..
+        })
+    ));
 }
 
 #[test]

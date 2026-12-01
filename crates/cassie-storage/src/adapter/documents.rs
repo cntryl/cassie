@@ -720,7 +720,11 @@ impl Midge {
                 DocumentWriteOp::Put { id, payload } => {
                     super::row_id::reject_nul_row_id(&id)?;
                     Self::validate_document(&context.schema, &payload, value_hooks)?;
-                    let row_blob = encode_row(&context.row_schema, &payload)?;
+                    let row_blob = encode_prepared_row_blob(
+                        &context.row_schema,
+                        &payload,
+                        context.uses_column_store,
+                    )?;
                     let normalized_records = context
                         .vector_indexes
                         .iter()
@@ -741,7 +745,7 @@ impl Midge {
 
                     prepared.push(PreparedWrite {
                         id,
-                        row_blob: Some(row_blob),
+                        row_blob,
                         payload: Some(payload),
                         normalized_records,
                     });
@@ -781,7 +785,7 @@ impl Midge {
                 rollup_change_fields,
             );
         }
-        if prepared.row_blob.is_some() {
+        if prepared.payload.is_some() {
             return Self::apply_prepared_put(
                 tx,
                 collection,
@@ -803,6 +807,24 @@ impl Midge {
     ) -> Result<ExistingDocumentState, CassieError> {
         let legacy_key = Self::doc_key(collection, id);
         if context.uses_column_store {
+            let foreign = if tx
+                .get(&Self::row_key(context.row_schema.relation_id, id))
+                .map_err(CassieError::from)?
+                .is_some()
+            {
+                Some("row blob")
+            } else if tx.get(&legacy_key).map_err(CassieError::from)?.is_some() {
+                Some("legacy document")
+            } else {
+                None
+            };
+            if let Some(kind) = foreign {
+                return Err(super::column_store::validation::corrupt_row(
+                    collection,
+                    id,
+                    &format!("{kind} key exists for a column-authoritative row"),
+                ));
+            }
             let payload = if context.needs_existing_payload {
                 Self::load_column_store_document_from_tx(tx, collection, id, &context.row_schema)?
             } else {
@@ -858,9 +880,16 @@ impl Midge {
         existing: &ExistingDocumentState,
         report: &mut DocumentWriteBatchReport,
     ) -> Result<(), CassieError> {
-        let row_blob = prepared
-            .row_blob
-            .expect("prepared put operation must include row blob");
+        let row_blob = if context.uses_column_store {
+            None
+        } else {
+            Some(
+                prepared
+                    .row_blob
+                    .take()
+                    .expect("prepared row-store put must include row blob"),
+            )
+        };
         let payload = prepared
             .payload
             .expect("prepared put operation must include payload");
@@ -881,7 +910,6 @@ impl Midge {
             existing.payload.as_ref(),
             Some(index_payload.as_ref()),
         )?;
-        let row_key = Self::row_key(context.row_schema.relation_id, &prepared.id);
         let legacy_key = Self::doc_key(collection, &prepared.id);
         let replacing = existing.row_exists || existing.legacy_exists;
         let normalized_deleted = Self::delete_normalized_vector_keys_for_document(
@@ -894,17 +922,7 @@ impl Midge {
             .stats
             .index_deletes
             .saturating_add(u64::try_from(normalized_deleted).unwrap_or(0));
-        if context.uses_column_store {
-            Self::write_column_store_document_to_tx(
-                tx,
-                collection,
-                &prepared.id,
-                &payload,
-                &context.row_schema,
-            )?;
-        } else {
-            tx.put(row_key, row_blob, None).map_err(CassieError::from)?;
-        }
+        Self::write_prepared_authority(tx, collection, context, &prepared.id, &payload, row_blob)?;
         check_document_write_failure_point(DocumentWriteFailurePoint::Row)?;
         Self::write_document_hash_to_tx(
             tx,
@@ -955,6 +973,32 @@ impl Midge {
             report.row_delta = report.row_delta.saturating_add(1);
         }
         Ok(())
+    }
+
+    fn write_prepared_authority<A>(
+        tx: &mut crate::adapter::AdapterTransaction,
+        collection: &str,
+        context: &DocumentWriteBatchContext<A>,
+        id: &str,
+        payload: &serde_json::Value,
+        row_blob: Option<Vec<u8>>,
+    ) -> Result<(), CassieError> {
+        if context.uses_column_store {
+            Self::write_column_store_document_to_tx(
+                tx,
+                collection,
+                id,
+                payload,
+                &context.row_schema,
+            )
+        } else {
+            tx.put(
+                Self::row_key(context.row_schema.relation_id, id),
+                row_blob.expect("row-store put owns its prepared blob"),
+                None,
+            )
+            .map_err(CassieError::from)
+        }
     }
 
     fn apply_prepared_delete<A>(
@@ -1102,6 +1146,21 @@ impl Midge {
     }
 }
 
+fn encode_prepared_row_blob(
+    row_schema: &RowSchema,
+    payload: &serde_json::Value,
+    uses_column_store: bool,
+) -> Result<Option<Vec<u8>>, CassieError> {
+    if uses_column_store {
+        Ok(None)
+    } else {
+        Ok(encode_row(row_schema, payload).map(Some)?)
+    }
+}
+
 #[cfg(test)]
 #[path = "documents/nullable_vectors.rs"]
 mod nullable_vectors;
+#[cfg(test)]
+#[path = "documents/put_preparation_tests.rs"]
+mod put_preparation_tests;

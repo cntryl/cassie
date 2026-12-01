@@ -117,7 +117,8 @@ pub(crate) fn columns_from_projection_with_wildcard<S: BuildHasher>(
     parameter_type_oids: &[i32],
 ) -> Vec<ColumnMeta> {
     if projection.is_empty() {
-        return vec![ColumnMeta::from_data_type("*", &DataType::Text)];
+        // A zero-column `SELECT FROM t` describes no columns.
+        return Vec::new();
     }
 
     let source_schema = projection_source_schema(collection_schema);

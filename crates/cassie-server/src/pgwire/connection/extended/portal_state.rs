@@ -657,10 +657,10 @@ fn store_portal_state(
         if suspended.is_none() {
             // Only row-returning portals report an empty completion when
             // re-executed; PostgreSQL refuses to re-run the others.
-            portal.completed_command = Some(if completion.columns().is_empty() {
-                NOT_RERUNNABLE.to_owned()
-            } else {
+            portal.completed_command = Some(if completion.returns_rows() {
                 exhausted_command_tag(completion.command())
+            } else {
+                NOT_RERUNNABLE.to_owned()
             });
         }
         portal.suspended = suspended;

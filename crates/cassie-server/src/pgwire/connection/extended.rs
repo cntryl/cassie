@@ -177,7 +177,7 @@ async fn dispatch_message(
             }
             super::transactions::clear_owned_idle_portals(runtime, state, session);
             state.extended_cycle = super::transactions::ExtendedCycle::default();
-            let _ = write_ready_for_query(write_half, session).await;
+            let _ = write_sync_ready(write_half, state, session).await;
         }
         FrontendMessage::Terminate => return Ok(DispatchOutcome::Break),
         FrontendMessage::CopyData(_) | FrontendMessage::CopyDone | FrontendMessage::CopyFail(_) => {
@@ -200,6 +200,21 @@ async fn dispatch_message(
     }
 
     Ok(DispatchOutcome::Continue)
+}
+
+/// Reports the settings that changed during the cycle, then `ReadyForQuery`.
+async fn write_sync_ready(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    session: &CassieSession,
+) -> io::Result<()> {
+    super::writers::write_changed_parameter_statuses(
+        write_half,
+        session,
+        &mut state.parameter_statuses,
+    )
+    .await?;
+    write_ready_for_query(write_half, session).await
 }
 
 fn session_vector_oid(cassie: &Cassie, session: &CassieSession) -> Option<i32> {
@@ -241,7 +256,11 @@ async fn handle_describe(
                 }
                 None => retain_prepared_result_descriptor(state, columns, catalog_version)?,
             };
-            let row_frame = row_description_or_no_data_frame(&descriptor.columns, &[])?;
+            let row_frame = row_description_or_no_data_frame(
+                &descriptor.columns,
+                &[],
+                returns_row_set(&prepared),
+            )?;
             write_parameter_description(write_half, &prepared.parameter_types)
                 .await
                 .map_err(|error| ExtendedQueryError::write_failed(&error))?;
@@ -261,6 +280,7 @@ async fn handle_describe(
                 .ok_or_else(|| missing_portal_error(&name))?;
             let prepared = prepared_for_portal(state, &portal)?;
             let prepared_id = prepared.id;
+            let returns_row_set = returns_row_set(&prepared);
             let catalog_version = current_catalog_version(&cassie, session);
             let columns = describe_prepared(cassie, session.clone(), prepared).await?;
             reject_result_describe_in_failed_transaction(session, &columns)?;
@@ -273,8 +293,11 @@ async fn handle_describe(
                 }
                 None => retain_prepared_result_descriptor(state, columns, catalog_version)?,
             };
-            let row_frame =
-                row_description_or_no_data_frame(&descriptor.columns, &portal.result_formats)?;
+            let row_frame = row_description_or_no_data_frame(
+                &descriptor.columns,
+                &portal.result_formats,
+                returns_row_set,
+            )?;
             write_frame(write_half, &row_frame).await?;
             if let Some(portal) = state.portals.get_mut(&name) {
                 portal.described = true;
@@ -327,7 +350,7 @@ async fn execute_prepared_portal(
         max_rows,
         standalone,
     } = request;
-    let notice = super::simple_execution::missing_relation_notice(&cassie, session, &parsed);
+    let notice = super::simple_execution::statement_notice(&cassie, session, &parsed, true);
     let execution_session = session.clone();
     session.note_operation_worker_started();
     let sql = prepared.query.clone();
@@ -379,7 +402,7 @@ async fn execute_prepared_portal(
     }
     transaction_owner.close_completed(state, runtime, session);
     if let Some(notice) = notice {
-        super::writers::write_notice_response(write_half, &notice)
+        super::writers::write_wire_notice(write_half, &notice)
             .await
             .map_err(|error| ExtendedQueryError::write_failed(&error))?;
     }
@@ -401,13 +424,6 @@ async fn execute_prepared_portal(
         },
     )
     .await?;
-    super::writers::write_changed_parameter_statuses(
-        write_half,
-        session,
-        &mut state.parameter_statuses,
-    )
-    .await
-    .map_err(|error| ExtendedQueryError::write_failed(&error))?;
     if standalone && state.remove_portal(portal_name).is_some() {
         runtime.record_pgwire_portal_delta(-1);
     }
@@ -625,12 +641,21 @@ fn prepared_for_portal(
     Ok(prepared)
 }
 
+/// Whether the statement is a `SELECT`, whose `RowDescription` exists even
+/// when it declares no columns (`SELECT FROM t`).
+fn returns_row_set(prepared: &PreparedStatement) -> bool {
+    prepared.parsed.as_deref().is_some_and(|parsed| {
+        matches!(parsed.statement, crate::sql::ast::QueryStatement::Select(_))
+    })
+}
+
 fn row_description_or_no_data_frame(
     columns: &[ColumnMeta],
     result_formats: &[i16],
+    returns_row_set: bool,
 ) -> Result<Vec<u8>, ExtendedQueryError> {
     let mut frame = Vec::new();
-    if columns.is_empty() {
+    if columns.is_empty() && !returns_row_set {
         return Ok(frame);
     }
     append_row_description_frame(&mut frame, columns, result_formats)

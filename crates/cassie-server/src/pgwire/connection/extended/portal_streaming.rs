@@ -295,13 +295,6 @@ async fn execute_offset_portal_page(
         },
     )
     .await?;
-    super::super::writers::write_changed_parameter_statuses(
-        write_half,
-        request.session,
-        &mut request.state.parameter_statuses,
-    )
-    .await
-    .map_err(|error| ExtendedQueryError::write_failed(&error))?;
     Ok(())
 }
 

@@ -20,6 +20,10 @@ struct QueryResultPayload {
     columns: Vec<ColumnMeta>,
     rows: Vec<Vec<Value>>,
     command: String,
+    /// Set for a row-returning statement even when it has no columns
+    /// (`SELECT FROM t`), which a command completion cannot be told from.
+    #[serde(skip)]
+    returns_rows: bool,
     /// Binary metadata for results whose public rows contain rendered text.
     #[serde(skip)]
     binary_metadata: Vec<BinaryMetadata>,
@@ -84,6 +88,13 @@ impl QueryResult {
     #[must_use]
     pub fn rows(&self) -> &[Vec<Value>] {
         &self.payload.rows
+    }
+
+    /// Whether the statement returns a row set, which has a `RowDescription`
+    /// even when it declares no columns.
+    #[must_use]
+    pub fn returns_rows(&self) -> bool {
+        self.payload.returns_rows || !self.payload.columns.is_empty()
     }
 
     /// The OID a rendered `reg*` value in `row`/`column` names, for binary output.
@@ -153,6 +164,7 @@ impl QueryResult {
             columns: Vec::new(),
             rows: Vec::new(),
             command: String::new(),
+            returns_rows: false,
             binary_metadata: Vec::new(),
             postgres_array_text_columns: Vec::new(),
             memory,
@@ -201,7 +213,7 @@ impl QueryResult {
             controls,
             columns,
             self.rows(),
-            self.command(),
+            (self.command(), self.payload.returns_rows),
             &self.payload.binary_metadata,
             &self.payload.postgres_array_text_columns,
         )
@@ -218,7 +230,7 @@ impl QueryResult {
             controls,
             self.columns(),
             rows,
-            self.command(),
+            (self.command(), self.payload.returns_rows),
             &[],
             &self.payload.postgres_array_text_columns,
         )
@@ -238,7 +250,7 @@ impl QueryResult {
             controls,
             self.columns(),
             self.rows(),
-            command,
+            (command, self.payload.returns_rows),
             &self.payload.binary_metadata,
             &self.payload.postgres_array_text_columns,
         )
@@ -288,11 +300,12 @@ impl QueryResult {
         controls: &QueryExecutionControls,
         columns: &[ColumnMeta],
         rows: &[Vec<Value>],
-        command: &str,
+        (command, returns_rows): (&str, bool),
         binary_metadata: &[BinaryMetadata],
         postgres_array_text_columns: &[usize],
     ) -> Result<Self, CassieError> {
         let mut builder = Self::try_builder(controls)?;
+        builder.returns_rows = returns_rows;
         for column in columns {
             builder.try_push_column(column)?;
         }
@@ -323,6 +336,7 @@ pub struct QueryResultBuilder<'a> {
     columns: Vec<ColumnMeta>,
     rows: Vec<Vec<Value>>,
     command: String,
+    returns_rows: bool,
     binary_metadata: Vec<BinaryMetadata>,
     postgres_array_text_columns: Vec<usize>,
     memory: QueryMemoryReservation,
@@ -330,6 +344,11 @@ pub struct QueryResultBuilder<'a> {
 }
 
 impl QueryResultBuilder<'_> {
+    /// Marks the result as a row set even when it declares no columns.
+    pub fn set_returns_rows(&mut self) {
+        self.returns_rows = true;
+    }
+
     /// # Errors
     /// Returns an interruption or resource error before cloning a new column.
     pub fn try_push_column(&mut self, column: &ColumnMeta) -> Result<(), CassieError> {
@@ -536,6 +555,7 @@ impl QueryResultBuilder<'_> {
                 columns: self.columns,
                 rows: self.rows,
                 command: self.command,
+                returns_rows: self.returns_rows,
                 binary_metadata: self.binary_metadata,
                 postgres_array_text_columns: self.postgres_array_text_columns,
                 temporal,

@@ -157,6 +157,29 @@ fn should_reject_startup_given_no_user_parameter() {
 }
 
 #[test]
+fn should_reject_startup_given_an_empty_user_parameter() {
+    // Arrange
+    runtime().block_on(async {
+        let served = Served::start().await;
+        let mut socket = served.connect().await;
+        let startup = packet(0x0003_0000, &[("user", ""), ("database", "postgres")]);
+
+        // Act
+        socket.write_all(&startup).await.expect("write startup");
+        let (tag, payload) = read_frame(&mut socket).await;
+
+        // Assert
+        assert_eq!(tag, b'E');
+        assert_eq!(field(&payload, 'C').as_deref(), Some("28000"));
+        assert_eq!(
+            field(&payload, 'M').as_deref(),
+            Some("no PostgreSQL user name specified in startup packet")
+        );
+        served.stop().await;
+    });
+}
+
+#[test]
 fn should_name_the_root_user_given_a_wrong_password() {
     // Arrange
     runtime().block_on(async {

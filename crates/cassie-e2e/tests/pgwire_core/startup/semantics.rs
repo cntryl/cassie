@@ -144,9 +144,9 @@ fn should_validate_every_startup_parameter_regardless_of_user_value() {
             ));
             tokio::time::sleep(Duration::from_millis(50)).await;
             let cases = [
-                ("", "", vec![], "invalid startup option 'database'"),
+                ("bob", "", vec![], "invalid startup option 'database'"),
                 (
-                    "",
+                    "bob",
                     "postgres",
                     vec![("client_encoding", "LATIN1")],
                     "invalid parameter value: invalid value for parameter \"client_encoding\": \"LATIN1\"",

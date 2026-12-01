@@ -190,6 +190,13 @@ fn assert_observations(observed: &Observations, canaries: &[String]) {
         observed.wire[0].reply == observed.wire[1].reply,
         "known and throttled wire errors equal"
     );
+    let unknown = String::from_utf8_lossy(&observed.wire[2].reply.1)
+        .replace("wire_redaction_unknown", "wire_redaction_reader");
+    assert_eq!(
+        unknown,
+        String::from_utf8_lossy(&observed.wire[0].reply.1),
+        "unknown-user reply differs from the known-user reply only by the echoed name"
+    );
     assert_eq!(observed.rest.len(), 3);
     for response in &observed.rest {
         assert_secret_free(&response.body, canaries);

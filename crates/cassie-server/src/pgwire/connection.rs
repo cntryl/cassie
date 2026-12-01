@@ -288,7 +288,7 @@ async fn accept_startup_packet(
         parameters,
         protocol_options,
     } = packet;
-    let rejection = if let Some(user) = parameters.get("user") {
+    let rejection = if let Some(user) = parameters.get("user").filter(|user| !user.is_empty()) {
         state.startup_user = Some(user.clone());
         state.startup_database = parameters.get("database").cloned();
         match replication_mode(&parameters) {

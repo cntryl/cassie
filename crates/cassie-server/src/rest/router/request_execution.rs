@@ -78,6 +78,7 @@ fn rest_tls_config(cassie: &Cassie) -> Result<Option<Arc<rustls::ServerConfig>>,
         options.private_key_path,
         options.certificate_pem,
         options.private_key_pem,
+        options.refresh_interval_ms,
     )
 }
 

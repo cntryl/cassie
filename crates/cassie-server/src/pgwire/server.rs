@@ -34,6 +34,7 @@ pub async fn run_with_shutdown(
         config.pgwire_tls_key_file.as_deref(),
         config.pgwire_tls_cert_pem.as_deref(),
         config.pgwire_tls_key_pem.as_deref(),
+        config.pgwire_tls_refresh_interval_ms,
     )?;
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
@@ -78,6 +79,7 @@ pub async fn run_with_listener_and_shutdown(
         config.pgwire_tls_key_file.as_deref(),
         config.pgwire_tls_cert_pem.as_deref(),
         config.pgwire_tls_key_pem.as_deref(),
+        config.pgwire_tls_refresh_interval_ms,
     )?;
     serve(listener, cassie, config, tls_config, shutdown).await
 }

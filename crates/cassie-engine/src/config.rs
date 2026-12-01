@@ -38,6 +38,9 @@ pub enum CassieRuntimeConfigError {
     #[error("{key} must be a positive integer byte count")]
     InvalidNativeMemoryBytes { key: &'static str },
 
+    #[error("{key} must be a positive unsigned millisecond count")]
+    InvalidTlsRefreshInterval { key: &'static str },
+
     #[error("{key} must be set before starting Cassie servers")]
     PasswordEnvironmentMissing { key: &'static str },
 
@@ -88,6 +91,7 @@ pub struct CassieRuntimeConfig {
     pub pgwire_tls_key_file: Option<String>,
     pub pgwire_tls_cert_pem: Option<String>,
     pub pgwire_tls_key_pem: Option<String>,
+    pub pgwire_tls_refresh_interval_ms: u64,
     pub pgwire_aws_iam_trust_file: Option<String>,
     pub pgwire_workload_trust_file: Option<String>,
     pub pgwire_workload_env: Option<PgwireWorkloadEnv>,
@@ -96,6 +100,7 @@ pub struct CassieRuntimeConfig {
     pub rest_tls_key_file: Option<String>,
     pub rest_tls_cert_pem: Option<String>,
     pub rest_tls_key_pem: Option<String>,
+    pub rest_tls_refresh_interval_ms: u64,
     pub rest_external_https: bool,
     pub allow_insecure_non_loopback_listen: bool,
     pub admin_ui_dir: String,
@@ -228,6 +233,7 @@ impl Default for CassieRuntimeConfig {
             pgwire_tls_key_file: None,
             pgwire_tls_cert_pem: None,
             pgwire_tls_key_pem: None,
+            pgwire_tls_refresh_interval_ms: 30_000,
             pgwire_aws_iam_trust_file: None,
             pgwire_workload_trust_file: None,
             pgwire_workload_env: None,
@@ -236,6 +242,7 @@ impl Default for CassieRuntimeConfig {
             rest_tls_key_file: None,
             rest_tls_cert_pem: None,
             rest_tls_key_pem: None,
+            rest_tls_refresh_interval_ms: 30_000,
             rest_external_https: false,
             allow_insecure_non_loopback_listen: false,
             admin_ui_dir: "./ui/dist".to_string(),
@@ -367,6 +374,8 @@ impl CassieRuntimeConfig {
         config.pgwire_tls_key_file = env_reader("CASSIE_PGWIRE_TLS_KEY_FILE");
         config.pgwire_tls_cert_pem = env_reader("CASSIE_PGWIRE_TLS_CERT_PEM");
         config.pgwire_tls_key_pem = env_reader("CASSIE_PGWIRE_TLS_KEY_PEM");
+        config.pgwire_tls_refresh_interval_ms =
+            parse_positive_u64_from(&env_reader, "CASSIE_PGWIRE_TLS_REFRESH_INTERVAL_MS", 30_000)?;
         config.pgwire_aws_iam_trust_file = env_reader("CASSIE_PGWIRE_AWS_IAM_TRUST_FILE");
         config.pgwire_workload_trust_file = env_reader("CASSIE_PGWIRE_WORKLOAD_TRUST_FILE");
         config.pgwire_workload_env = workload::from_env(&env_reader)?;
@@ -377,6 +386,8 @@ impl CassieRuntimeConfig {
         config.rest_tls_key_file = env_reader("CASSIE_REST_TLS_KEY_FILE");
         config.rest_tls_cert_pem = env_reader("CASSIE_REST_TLS_CERT_PEM");
         config.rest_tls_key_pem = env_reader("CASSIE_REST_TLS_KEY_PEM");
+        config.rest_tls_refresh_interval_ms =
+            parse_positive_u64_from(&env_reader, "CASSIE_REST_TLS_REFRESH_INTERVAL_MS", 30_000)?;
         config.rest_external_https =
             parse_bool_from(&env_reader, "CASSIE_REST_EXTERNAL_HTTPS", false);
         config.allow_insecure_non_loopback_listen = parse_bool_from(
@@ -535,6 +546,21 @@ fn parse_u64_from(env_reader: &impl Fn(&str) -> Option<String>, key: &str, fallb
     env_reader(key)
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(fallback)
+}
+
+fn parse_positive_u64_from(
+    env_reader: &impl Fn(&str) -> Option<String>,
+    key: &'static str,
+    fallback: u64,
+) -> Result<u64, CassieRuntimeConfigError> {
+    let Some(value) = env_reader(key) else {
+        return Ok(fallback);
+    };
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|parsed| *parsed > 0)
+        .ok_or(CassieRuntimeConfigError::InvalidTlsRefreshInterval { key })
 }
 
 fn parse_usize_from(

@@ -23,6 +23,7 @@ pub struct RestTlsOptions<'a> {
     pub private_key_path: Option<&'a str>,
     pub certificate_pem: Option<&'a str>,
     pub private_key_pem: Option<&'a str>,
+    pub refresh_interval_ms: u64,
     pub external_https: bool,
     pub allow_insecure_non_loopback: bool,
 }
@@ -62,6 +63,7 @@ pub struct Cassie {
     pub(crate) rest_tls_key_file: Option<String>,
     pub(crate) rest_tls_cert_pem: Option<String>,
     pub(crate) rest_tls_key_pem: Option<String>,
+    pub(crate) rest_tls_refresh_interval_ms: u64,
     pub(crate) rest_external_https: bool,
     pub(crate) allow_insecure_non_loopback_listen: bool,
     pub started: Arc<AtomicBool>,
@@ -145,6 +147,7 @@ impl Cassie {
             private_key_path: self.rest_tls_key_file.as_deref(),
             certificate_pem: self.rest_tls_cert_pem.as_deref(),
             private_key_pem: self.rest_tls_key_pem.as_deref(),
+            refresh_interval_ms: self.rest_tls_refresh_interval_ms,
             external_https: self.rest_external_https,
             allow_insecure_non_loopback: self.allow_insecure_non_loopback_listen,
         }

@@ -306,6 +306,34 @@ fn should_parse_pgwire_tls_pem_values() {
 }
 
 #[test]
+fn should_parse_pgwire_tls_refresh_interval() {
+    // Arrange
+    let values = HashMap::from([("CASSIE_PGWIRE_TLS_REFRESH_INTERVAL_MS", "1250")]);
+
+    // Act
+    let config = CassieRuntimeConfig::from_env_reader(env_reader(values))
+        .expect("pgwire TLS refresh interval");
+
+    // Assert
+    assert_eq!(config.pgwire_tls_refresh_interval_ms, 1250);
+}
+
+#[test]
+fn should_reject_invalid_rest_tls_refresh_interval() {
+    // Arrange
+    let values = HashMap::from([("CASSIE_REST_TLS_REFRESH_INTERVAL_MS", "later")]);
+
+    // Act
+    let error = CassieRuntimeConfig::from_env_reader(env_reader(values))
+        .expect_err("malformed REST TLS refresh interval must fail");
+
+    // Assert
+    assert!(error
+        .to_string()
+        .contains("CASSIE_REST_TLS_REFRESH_INTERVAL_MS"));
+}
+
+#[test]
 fn should_accept_pgwire_pem_identity_for_non_loopback_listener() {
     // Arrange
     let values = HashMap::from([

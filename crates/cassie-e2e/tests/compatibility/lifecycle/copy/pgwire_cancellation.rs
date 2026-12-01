@@ -428,7 +428,7 @@ fn should_close_staged_copy_connection_after_deadline_during_partial_frame() {
 }
 
 #[test]
-fn should_close_copy_connection_for_untrusted_or_oversized_frame_length() {
+fn should_close_copy_connection_with_fatal_error_for_invalid_frame_length() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {
@@ -440,15 +440,26 @@ fn should_close_copy_connection_for_untrusted_or_oversized_frame_length() {
                 .write_all(&length.to_be_bytes())
                 .await
                 .expect("frame length");
-            let mut byte = [0_u8; 1];
-            let received = tokio::time::timeout(Duration::from_secs(5), reader.read(&mut byte))
-                .await
-                .expect("connection closes")
-                .expect("read");
+            let (tag, payload) = tokio::time::timeout(
+                Duration::from_secs(5),
+                support_pgwire::read_wire_frame(&mut reader),
+            )
+            .await
+            .expect("FATAL error before close");
+            let mut rest = Vec::new();
+            let closed =
+                tokio::time::timeout(Duration::from_secs(5), reader.read_to_end(&mut rest))
+                    .await
+                    .expect("connection closes");
             server.abort();
             // Assert
-            assert_eq!(
-                received, 0,
+            let fields = support_pgwire::parse_error_fields(&payload);
+            assert_eq!(tag, b'E');
+            assert!(fields.contains(&('S', "FATAL".to_string())));
+            assert!(fields.contains(&('C', "08P01".to_string())));
+            assert!(closed.is_ok());
+            assert!(
+                rest.is_empty(),
                 "invalid framing must not produce ReadyForQuery"
             );
         }

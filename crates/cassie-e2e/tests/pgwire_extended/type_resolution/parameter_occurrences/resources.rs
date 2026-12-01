@@ -44,7 +44,7 @@ fn should_resolve_unknown_pagination_parameter_types_from_offset_before_limit() 
         assert_parameter_oids(&frames, &[expected_oid]);
         // Unaliased expression naming is a separately retained descriptor gap.
         // This regression selects parameter ordering and numeric wire identity.
-        fixture::assert_single_column_descriptors(&frames, (23, 4, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (23, 4, -1), format, 2);
         assert_eq!(fixture::data_row_payloads(&frames), Vec::<Vec<u8>>::new());
         assert_command(&frames, b"SELECT 0\0");
     }

@@ -29,7 +29,7 @@ fn should_delete_a_jsonb_key_when_set_lax_receives_sql_null() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, 2);
     assert_eq!(
         fixture::data_row_payloads(frames),
         vec![fixture::one_field_row(b"{}")]
@@ -149,7 +149,7 @@ fn should_skip_null_values_in_strict_jsonb_object_aggregation() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("{\"c\": 1}".to_owned())]]

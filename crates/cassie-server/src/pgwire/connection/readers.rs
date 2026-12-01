@@ -32,20 +32,8 @@ pub(super) async fn read_simple_query_message(
         }
     })?;
 
-    let size = i32::from_be_bytes(length);
-    if size < 4 {
-        return Err(HandshakeError::Invalid(
-            "invalid simple query frame length".to_string(),
-        ));
-    }
-    let size = usize::try_from(size)
-        .map_err(|_| HandshakeError::Invalid("invalid simple query frame length".to_string()))?;
-    if size > MAX_FRONTEND_MESSAGE_BYTES {
-        return Err(HandshakeError::Invalid(
-            "simple query frame exceeds supported bounds".to_string(),
-        ));
-    }
-    let mut payload = vec![0u8; size - 4];
+    let payload_len = frame_payload_len(reader, i32::from_be_bytes(length)).await?;
+    let mut payload = vec![0u8; payload_len];
     reader.read_exact(&mut payload).await.map_err(|error| {
         if error.kind() == io::ErrorKind::UnexpectedEof {
             HandshakeError::Closed
@@ -63,6 +51,51 @@ pub(super) async fn read_simple_query_message(
     }
 
     Ok(sql)
+}
+
+/// PostgreSQL's largest acceptable frontend message length (`MaxAllocSize`).
+pub(super) const MAX_PROTOCOL_MESSAGE_BYTES: i64 = 0x3FFF_FFFF;
+
+/// Validates a frame's declared length and returns its payload size.
+///
+/// A length below four or above PostgreSQL's limit is unrecoverable framing
+/// corruption. A legitimate message above Cassie's own cap is read and
+/// discarded without allocating it, leaving the stream aligned.
+pub(super) async fn frame_payload_len(
+    reader: &mut (impl AsyncRead + Unpin),
+    declared: i32,
+) -> Result<usize, HandshakeError> {
+    if declared < 4 || i64::from(declared) > MAX_PROTOCOL_MESSAGE_BYTES {
+        return Err(HandshakeError::Fatal("invalid message length".to_string()));
+    }
+    let size = usize::try_from(declared)
+        .map_err(|_| HandshakeError::Fatal("invalid message length".to_string()))?;
+    if size > MAX_FRONTEND_MESSAGE_BYTES {
+        discard_bytes(reader, size - 4).await?;
+        return Err(HandshakeError::Oversize(oversize_message(size)));
+    }
+    Ok(size - 4)
+}
+
+pub(super) fn oversize_message(size: usize) -> String {
+    format!("frontend message of {size} bytes exceeds the {MAX_FRONTEND_MESSAGE_BYTES} byte limit")
+}
+
+/// Reads and drops `remaining` bytes in bounded chunks.
+pub(super) async fn discard_bytes(
+    reader: &mut (impl AsyncRead + Unpin),
+    mut remaining: usize,
+) -> Result<(), HandshakeError> {
+    let mut scratch = [0u8; 8192];
+    while remaining != 0 {
+        let chunk = remaining.min(scratch.len());
+        reader
+            .read_exact(&mut scratch[..chunk])
+            .await
+            .map_err(|_| HandshakeError::Closed)?;
+        remaining -= chunk;
+    }
+    Ok(())
 }
 
 pub(super) async fn read_frontend_message(
@@ -125,23 +158,8 @@ async fn read_frontend_payload(
         }
     })?;
 
-    let size = i32::from_be_bytes(length);
-    if size < 4 {
-        return Err(HandshakeError::Invalid(
-            "invalid frontend message length".to_string(),
-        ));
-    }
-
-    let size = usize::try_from(size).map_err(|_| {
-        HandshakeError::Invalid("frontend message length exceeds supported bounds".to_string())
-    })?;
-    if size > MAX_FRONTEND_MESSAGE_BYTES {
-        return Err(HandshakeError::Invalid(
-            "frontend message exceeds supported bounds".to_string(),
-        ));
-    }
-
-    let mut payload = vec![0u8; size - 4];
+    let payload_len = frame_payload_len(reader, i32::from_be_bytes(length)).await?;
+    let mut payload = vec![0u8; payload_len];
     read_frontend_payload_bytes(reader, tag, &mut payload)
         .await
         .map_err(|error| {
@@ -236,9 +254,16 @@ pub(super) fn decode_frontend_message(
         }
         b'H' => decode_empty_frontend_message(&payload, FrontendMessage::Flush, "flush")?,
         b'X' => decode_empty_frontend_message(&payload, FrontendMessage::Terminate, "terminate")?,
-        _ => {
+        // A simple Query arriving while the connection discards input until
+        // Sync is valid PostgreSQL framing and is skipped.
+        b'Q' => {
             cursor = payload_len;
             FrontendMessage::Unknown
+        }
+        _ => {
+            return Err(HandshakeError::Fatal(format!(
+                "invalid frontend message type {tag}"
+            )));
         }
     };
     Ok((message, cursor))
@@ -377,11 +402,8 @@ fn decode_execute_message(
 ) -> Result<FrontendMessage, HandshakeError> {
     let portal = read_null_terminated(payload, cursor)?;
     let max_rows = read_frontend_i32(payload, cursor)?;
-    if max_rows < 0 {
-        return Err(HandshakeError::Invalid(
-            "invalid execute row limit".to_string(),
-        ));
-    }
+    // PostgreSQL treats every non-positive row limit as "fetch all rows".
+    let max_rows = max_rows.max(0);
     Ok(FrontendMessage::Execute { portal, max_rows })
 }
 
@@ -596,7 +618,7 @@ pub(super) fn parse_startup_payload(
     let mut cursor = 0usize;
     let mut parameters = HashMap::new();
     while cursor < payload.len() {
-        let key = read_null_terminated(payload, &mut cursor)?;
+        let key = read_startup_string(payload, &mut cursor)?;
         if key.is_empty() {
             if cursor == payload.len() {
                 break;
@@ -606,11 +628,20 @@ pub(super) fn parse_startup_payload(
             ));
         }
 
-        let value = read_null_terminated(payload, &mut cursor)?;
+        let value = read_startup_string(payload, &mut cursor)?;
         parameters.insert(key, value);
     }
 
     Ok(parameters)
+}
+
+fn read_startup_string(payload: &[u8], cursor: &mut usize) -> Result<String, HandshakeError> {
+    read_null_terminated(payload, cursor).map_err(|error| match error {
+        HandshakeError::InvalidEncoding(_) => {
+            HandshakeError::Invalid("invalid UTF-8 in startup option".to_string())
+        }
+        other => other,
+    })
 }
 
 pub(super) fn read_null_terminated(
@@ -627,10 +658,23 @@ pub(super) fn read_null_terminated(
         .ok_or_else(|| HandshakeError::Invalid("missing null terminator".to_string()))?;
 
     let decoded = str::from_utf8(&remaining[..end])
-        .map_err(|_| HandshakeError::Invalid("invalid UTF-8 in startup option".to_string()))?;
+        .map_err(|error| invalid_utf8_error(&remaining[..end], &error))?;
 
     *cursor += end + 1;
     Ok(decoded.to_string())
+}
+
+fn invalid_utf8_error(bytes: &[u8], error: &str::Utf8Error) -> HandshakeError {
+    let start = error.valid_up_to();
+    let length = error.error_len().unwrap_or(bytes.len() - start).max(1);
+    let sequence = bytes[start..start + length]
+        .iter()
+        .map(|byte| format!("0x{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    HandshakeError::InvalidEncoding(format!(
+        "invalid byte sequence for encoding \"UTF8\": {sequence}"
+    ))
 }
 
 #[cfg(test)]

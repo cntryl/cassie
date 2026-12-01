@@ -16,9 +16,9 @@ fn fixture(sql: &str) -> (Arc<Cassie>, CassieSession, SessionState) {
         PreparedStatement {
             id: 1,
             name: "source".to_owned(),
-            query: sql.to_owned(),
+            query: sql.into(),
             sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
-            parsed: Some(parsed),
+            parsed: Some(std::sync::Arc::new(parsed)),
             parameter_count: 0,
             parameter_types: Vec::new(),
             described: false,

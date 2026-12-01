@@ -99,7 +99,7 @@ fn should_preserve_conditional_descriptors_across_wire_formats() {
     for (format, group) in [0, 1].into_iter().zip(batches.chunks(cases.len())) {
         for ((_, descriptor, text, binary), frames) in cases.iter().zip(group) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, *descriptor, format, true);
+            fixture::assert_single_column_descriptors(frames, *descriptor, format, 2);
             if format == 0 {
                 assert_eq!(
                     wire::data_rows(frames),
@@ -139,7 +139,7 @@ fn should_preserve_cast_bound_conditional_parameter_metadata() {
     // Assert
     for (format, frames) in [0, 1].into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (20, 8, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (20, 8, -1), format, 2);
         if format == 0 {
             assert_eq!(wire::data_rows(frames), vec![vec![Some("7".to_string())]]);
         } else {
@@ -166,7 +166,7 @@ fn should_preserve_conditional_normalization_during_parameter_revalidation() {
     // Assert
     for (format, frames) in [0, 1].into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, 2);
         if format == 0 {
             assert_eq!(
                 wire::data_rows(frames),

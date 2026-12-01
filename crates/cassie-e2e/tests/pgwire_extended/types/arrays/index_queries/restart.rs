@@ -37,7 +37,7 @@ fn should_preserve_nondefault_array_parameters_across_index_restart() {
     assert!(stages[0][0].iter().any(|(tag, _)| *tag == b'C'));
     let frames = &stages[1][0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("[0:2]={7,NULL,9}".to_owned())]],
@@ -91,7 +91,7 @@ fn should_round_trip_nondefault_array_bounds_across_index_restart() {
     );
     let frames = &stages[1][0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1007, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("[0:2]={7,NULL,9}".to_owned())]]

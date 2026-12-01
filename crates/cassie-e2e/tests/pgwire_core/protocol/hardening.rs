@@ -248,7 +248,7 @@ fn should_reject_duplicate_named_parse_until_sync() {
         // Assert
         assert_eq!(frames[0].0, b'1');
         assert_eq!(frames[1].0, b'E');
-        assert_eq!(error_code(&frames[1].1).as_deref(), Some("08P01"));
+        assert_eq!(error_code(&frames[1].1).as_deref(), Some("42P05"));
         assert_eq!(frames[2].0, b'Z');
 
         drop(socket);
@@ -258,7 +258,7 @@ fn should_reject_duplicate_named_parse_until_sync() {
 }
 
 #[test]
-fn should_invalidate_portals_when_unnamed_statement_is_replaced() {
+fn should_keep_portal_when_unnamed_statement_is_replaced() {
     // Arrange
     let path = data_dir("unnamed_replace");
     let runtime = runtime();
@@ -291,9 +291,10 @@ fn should_invalidate_portals_when_unnamed_statement_is_replaced() {
         assert_eq!(frames[0].0, b'1');
         assert_eq!(frames[1].0, b'2');
         assert_eq!(frames[2].0, b'1');
-        assert_eq!(frames[3].0, b'E');
-        assert_eq!(error_code(&frames[3].1).as_deref(), Some("34000"));
-        assert_eq!(frames[4].0, b'Z');
+        // PostgreSQL keeps the portal bound from the replaced statement.
+        assert_eq!(frames[3].0, b'D');
+        assert_eq!(frames[4].0, b'C');
+        assert_eq!(frames[5].0, b'Z');
 
         drop(socket);
         server.stop().await;
@@ -485,13 +486,10 @@ fn should_resume_suspended_portal_after_execute_limit() {
 
         // Assert
         let tags = frames.iter().map(|frame| frame.0).collect::<Vec<_>>();
-        assert_eq!(
-            tags,
-            vec![b'1', b'2', b'T', b'D', b'D', b's', b'D', b'C', b'Z']
-        );
-        assert_eq!(parse_data_row(&frames[3].1), vec![Some("1".to_string())]);
-        assert_eq!(parse_data_row(&frames[4].1), vec![Some("2".to_string())]);
-        assert_eq!(parse_data_row(&frames[6].1), vec![Some("3".to_string())]);
+        assert_eq!(tags, vec![b'1', b'2', b'D', b'D', b's', b'D', b'C', b'Z']);
+        assert_eq!(parse_data_row(&frames[2].1), vec![Some("1".to_string())]);
+        assert_eq!(parse_data_row(&frames[3].1), vec![Some("2".to_string())]);
+        assert_eq!(parse_data_row(&frames[5].1), vec![Some("3".to_string())]);
 
         drop(socket);
         server.stop().await;

@@ -52,7 +52,7 @@ fn should_promote_coalesce_before_arithmetic_across_wire_formats() {
     for (format, group) in [0, 1].into_iter().zip(batches.chunks(cases.len())) {
         for ((_, text, value), frames) in cases.iter().zip(group) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, 2);
             if format == 0 {
                 assert_eq!(
                     wire::data_rows(frames),
@@ -106,7 +106,7 @@ fn should_preserve_nonfinite_float_parameters_without_implicit_explicit_casts() 
     for (format, group) in [0, 1].into_iter().zip(batches.chunks(cases.len())) {
         for ((value, text), frames) in cases.iter().zip(group) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, 2);
             if format == 0 {
                 assert_eq!(wire::data_rows(frames), vec![vec![Some((*text).into())]]);
             } else {
@@ -155,7 +155,7 @@ fn should_promote_coalesce_integer_parameters_after_scoped_type_resolution() {
     for (format, group) in [0, 1].into_iter().zip(batches.chunks(cases.len())) {
         for frames in group {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, 2);
             if format == 0 {
                 assert_eq!(
                     wire::data_rows(frames),
@@ -223,7 +223,7 @@ fn should_promote_coalesce_after_inferred_integer_parameter_cast() {
     // Assert
     for (format, frames) in [0, 1].into_iter().zip(&batches) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, true);
+        fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, 2);
         let parameters = frames
             .iter()
             .find(|(tag, _)| *tag == b't')
@@ -276,7 +276,7 @@ fn should_retain_resolved_coalesce_float_domain_across_nullable_carriers() {
     for (format, group) in [0, 1].into_iter().zip(batches.chunks(cases.len())) {
         for frames in group {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, 2);
             if format == 0 {
                 assert_eq!(
                     wire::data_rows(frames),
@@ -327,7 +327,7 @@ fn should_preserve_nonfinite_values_given_explicit_float_cast_when_coalesce_sele
     for (format, group) in [0, 1].into_iter().zip(batches.chunks(cases.len())) {
         for ((value, text), frames) in cases.iter().zip(group) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (701, 8, -1), format, 2);
             if format == 0 {
                 assert_eq!(
                     wire::data_rows(frames),
@@ -404,7 +404,7 @@ fn should_keep_prepared_integer_arithmetic_exact_before_coalesce() {
     for (format, group) in [0, 1].into_iter().zip(batches.chunks(cases.len())) {
         for frames in group {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (20, 8, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (20, 8, -1), format, 2);
             if format == 0 {
                 assert_eq!(
                     wire::data_rows(frames),

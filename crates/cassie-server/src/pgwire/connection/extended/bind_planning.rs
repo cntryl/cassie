@@ -17,7 +17,7 @@ pub(super) async fn validate(
     ),
     ExtendedQueryError,
 > {
-    let Some(parsed) = prepared.parsed else {
+    let Some(parsed) = prepared.parsed.as_deref().cloned() else {
         return Ok((parameters, None));
     };
     let registration = state

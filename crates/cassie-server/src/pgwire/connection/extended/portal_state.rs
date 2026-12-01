@@ -49,6 +49,7 @@ pub(super) fn take_portal_execution(
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PortalFetchWindow {
     page_rows: usize,
+    max_rows: usize,
     reaches_result_cap: bool,
     result_cap: usize,
 }
@@ -63,6 +64,7 @@ impl PortalFetchWindow {
         };
         Self {
             page_rows,
+            max_rows,
             reaches_result_cap: page_rows == remaining,
             result_cap,
         }
@@ -70,6 +72,13 @@ impl PortalFetchWindow {
 
     pub(super) const fn page_rows(self) -> usize {
         self.page_rows
+    }
+
+    /// PostgreSQL suspends a portal whenever an `Execute` with a positive row
+    /// limit returns exactly that many rows, even when none remain; the next
+    /// `Execute` then reports completion.
+    pub(super) const fn suspends(self, page_len: usize, rows_available: usize) -> bool {
+        page_len < rows_available || (self.max_rows > 0 && page_len == self.max_rows)
     }
 
     pub(super) const fn rejects_lookahead(self, has_more: bool) -> bool {
@@ -165,6 +174,10 @@ pub(super) async fn write_materialized_result(
     }
 
     let page_len = window.page_rows().min(result.row_count());
+    // PostgreSQL also sends PortalSuspended when a page exactly fills the row
+    // limit, but nothing is retained unless rows actually remain: the next
+    // Execute completes from `completed_command` without owning the result.
+    let suspend_frame = window.suspends(page_len, result.row_count());
     let remains_suspended = page_len < result.row_count();
     // A retained page admits the complete physical payload in the connection's
     // portal budget. Advancing an offset does not release still-owned capacity.
@@ -199,7 +212,7 @@ pub(super) async fn write_materialized_result(
             rows: &result.rows()[..page_len],
             result_formats: &portal.result_formats,
             row_description_already_sent: row_description_sent,
-            remains_suspended,
+            remains_suspended: suspend_frame,
         },
         &mut frames,
         cancellation.as_ref(),
@@ -230,7 +243,7 @@ pub(super) async fn write_materialized_result(
         state,
         portal_name,
         row_description_sent,
-        completion.command(),
+        &completion,
         suspended,
     );
     if let Some(owner) = frame_owner {
@@ -288,6 +301,7 @@ pub(super) async fn write_suspended_result(
             return Err(window.overflow_error());
         }
         let page_len = window.page_rows().min(rows.len());
+        let suspend_frame = window.suspends(page_len, rows.len());
         let remains_suspended = page_len < rows.len();
         let mut frames = if let Some(owner) = &mut frame_owner {
             QueryResultFrames::from_storage(&suspended.result, page_len, owner.take_frames())
@@ -317,7 +331,7 @@ pub(super) async fn write_suspended_result(
                 rows: &rows[..page_len],
                 result_formats: &portal.result_formats,
                 row_description_already_sent: suspended.row_description_sent,
-                remains_suspended,
+                remains_suspended: suspend_frame,
             },
             &mut frames,
             cancellation.as_ref(),
@@ -327,22 +341,17 @@ pub(super) async fn write_suspended_result(
             .as_mut()
             .expect("prepared owner")
             .restore_frames(frames.into_storage());
-        suspended.row_offset += page_len;
-        suspended.row_description_sent = row_description_sent;
-        suspended.rows_emitted = suspended.rows_emitted.saturating_add(page_len);
-        let completion = suspended.result.clone();
-        let retained = remains_suspended.then_some(suspended);
-        store_portal_state(
+        finish_suspended_page(
             state,
             portal_name,
-            row_description_sent,
-            completion.command(),
-            retained,
+            SuspendedPage {
+                suspended,
+                page_len,
+                row_description_sent,
+                remains_suspended,
+            },
+            (&mut frame_owner, cancellation.as_ref()),
         );
-        publish_retained_portal_frames(state, portal_name, remains_suspended, &mut frame_owner);
-        if !remains_suspended {
-            clear_cancellation(state, cancellation.as_ref());
-        }
         Ok(())
     }
     .await;
@@ -351,6 +360,46 @@ pub(super) async fn write_suspended_result(
     }
     state.portal_frames.release_empty();
     output
+}
+
+struct SuspendedPage {
+    suspended: PortalSuspended,
+    page_len: usize,
+    row_description_sent: bool,
+    remains_suspended: bool,
+}
+
+fn finish_suspended_page(
+    state: &mut SessionState,
+    portal_name: &str,
+    page: SuspendedPage,
+    (frame_owner, cancellation): (
+        &mut Option<PortalFrameOwner>,
+        Option<&crate::runtime::QueryCancellationHandle>,
+    ),
+) {
+    let SuspendedPage {
+        mut suspended,
+        page_len,
+        row_description_sent,
+        remains_suspended,
+    } = page;
+    suspended.row_offset += page_len;
+    suspended.row_description_sent = row_description_sent;
+    suspended.rows_emitted = suspended.rows_emitted.saturating_add(page_len);
+    let completion = suspended.result.clone();
+    let retained = remains_suspended.then_some(suspended);
+    store_portal_state(
+        state,
+        portal_name,
+        row_description_sent,
+        &completion,
+        retained,
+    );
+    publish_retained_portal_frames(state, portal_name, remains_suspended, frame_owner);
+    if !remains_suspended {
+        clear_cancellation(state, cancellation);
+    }
 }
 
 fn publish_retained_portal_frames(
@@ -404,6 +453,7 @@ pub(super) async fn write_streaming_result(
     }
 
     let page_len = result.row_count().min(window.page_rows());
+    let suspend_frame = has_more || window.suspends(page_len, page_len);
     let result = if has_more {
         result
             .try_clone_for_query(&state.portal_memory_controls)
@@ -433,7 +483,7 @@ pub(super) async fn write_streaming_result(
             rows: &result.rows()[..page_len],
             result_formats: &portal.result_formats,
             row_description_already_sent: row_description_sent,
-            remains_suspended: has_more,
+            remains_suspended: suspend_frame,
         },
         cancellation.as_ref(),
     )
@@ -454,7 +504,7 @@ pub(super) async fn write_streaming_result(
         state,
         portal_name,
         row_description_sent,
-        completion.command(),
+        &completion,
         suspended,
     );
     Ok(has_more)
@@ -548,15 +598,9 @@ async fn write_prepared_portal_page_frames(
         remains_suspended,
     } = page;
     let columns = result.columns();
-    let mut row_description_sent = row_description_already_sent;
-    if !row_description_sent && !columns.is_empty() {
-        check_cancellation(cancellation)?;
-        frames
-            .description(columns, result_formats)
-            .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
-        write_frame(write_half, frames.bytes()).await?;
-        row_description_sent = true;
-    }
+    // `Execute` never sends `RowDescription`; only Describe (or a simple
+    // query) does, matching PostgreSQL.
+    let row_description_sent = row_description_already_sent;
     for (index, row) in rows.iter().enumerate() {
         check_cancellation(cancellation)?;
         frames
@@ -597,17 +641,27 @@ pub(super) async fn write_completed_portal(
     write_frame(write_half, frames.bytes()).await
 }
 
+/// `completed_command` marker for a completed portal that returned no rows and
+/// therefore cannot be executed again.
+pub(super) const NOT_RERUNNABLE: &str = "";
+
 fn store_portal_state(
     state: &mut SessionState,
     portal_name: &str,
     row_description_sent: bool,
-    command: &str,
+    completion: &QueryResult,
     suspended: Option<PortalSuspended>,
 ) {
     if let Some(portal) = state.portals.get_mut(portal_name) {
         portal.described |= row_description_sent;
         if suspended.is_none() {
-            portal.completed_command = Some(exhausted_command_tag(command));
+            // Only row-returning portals report an empty completion when
+            // re-executed; PostgreSQL refuses to re-run the others.
+            portal.completed_command = Some(if completion.columns().is_empty() {
+                NOT_RERUNNABLE.to_owned()
+            } else {
+                exhausted_command_tag(completion.command())
+            });
         }
         portal.suspended = suspended;
     } else if let Some(cancellation) = suspended

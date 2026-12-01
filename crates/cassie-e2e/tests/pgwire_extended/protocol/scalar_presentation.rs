@@ -34,7 +34,7 @@ fn should_preserve_float8_wire_identity_given_native_bit_witnesses_when_paramete
     assert_eq!(batches.len(), expected.len());
     for (batch, (case, output)) in batches.iter().zip(expected) {
         fixture::assert_success(batch);
-        fixture::assert_single_column_descriptors(batch, (701, 8, -1), output, true);
+        fixture::assert_single_column_descriptors(batch, (701, 8, -1), output, 2);
         let binary = case.bits.to_be_bytes();
         let body = if output == 0 {
             case.text.as_bytes()
@@ -69,7 +69,7 @@ fn should_format_float8_text_given_binary_inputs_when_sql_casts_keep_native_roun
     // Assert
     for (case, batch) in FLOATS.iter().zip(&batches) {
         fixture::assert_success(batch);
-        fixture::assert_single_column_descriptors(batch, (25, -1, -1), 0, true);
+        fixture::assert_single_column_descriptors(batch, (25, -1, -1), 0, 2);
         assert_eq!(
             fixture::data_row_payloads(batch),
             vec![fixture::one_field_row(case.text.as_bytes())],
@@ -109,7 +109,7 @@ fn should_format_timestamp_text_given_native_precision_cases_when_parameter_form
     assert_eq!(batches.len(), expected.len());
     for (batch, (case, output)) in batches.iter().zip(expected) {
         fixture::assert_success(batch);
-        fixture::assert_single_column_descriptors(batch, (1114, 8, -1), output, true);
+        fixture::assert_single_column_descriptors(batch, (1114, 8, -1), output, 2);
         let binary = case.micros.to_be_bytes();
         let body = if output == 0 {
             case.text.as_bytes()
@@ -263,7 +263,7 @@ fn should_preserve_time_wire_identity_given_native_fraction_cases_when_parameter
     // Assert
     for (batch, (case, output)) in batches.iter().zip(expected) {
         fixture::assert_success(batch);
-        fixture::assert_single_column_descriptors(batch, (1083, 8, -1), output, true);
+        fixture::assert_single_column_descriptors(batch, (1083, 8, -1), output, 2);
         let binary = case.micros.to_be_bytes();
         let body = if output == 0 {
             case.text.as_bytes()
@@ -389,7 +389,7 @@ fn should_preserve_float8_wire_identity_given_integer_storage_carriers_when_resu
     // Assert
     for (batch, format) in batches.iter().zip([0, 1]) {
         fixture::assert_success(batch);
-        fixture::assert_single_column_descriptors(batch, (701, 8, -1), format, true);
+        fixture::assert_single_column_descriptors(batch, (701, 8, -1), format, 2);
         let body = if format == 0 {
             b"9.007199254740992e+15".as_slice()
         } else {

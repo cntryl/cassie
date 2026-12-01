@@ -43,7 +43,7 @@ fn should_preserve_stored_identifier_identity_in_wire_output_metadata() {
         for (format, frames) in [0, 1].into_iter().zip(pair) {
             assert_eq!(wire::error_code(frames), None, "{sql}");
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, descriptor, format, true);
+            fixture::assert_single_column_descriptors(frames, descriptor, format, 2);
             for (_, description) in frames.iter().filter(|(tag, _)| *tag == b'T') {
                 assert_eq!(
                     wire::parse_row_description(description)[0].name,
@@ -141,7 +141,7 @@ fn should_emit_reg_identity_wire_contract() {
         for (format, frames) in [0, 1].into_iter().zip(pair) {
             assert_eq!(wire::error_code(frames), None, "{sql}");
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (type_oid, 4, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (type_oid, 4, -1), format, 2);
             for (_, description) in frames.iter().filter(|(tag, _)| *tag == b'T') {
                 assert_eq!(
                     wire::parse_row_description(description)[0].name,

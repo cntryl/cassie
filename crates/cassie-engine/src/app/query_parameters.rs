@@ -31,9 +31,9 @@ pub(super) fn canonicalize_string_parameters(
             continue;
         };
         let canonical = match crate::sql::binder::parameter_data_type_for_oid(oid) {
-            Some(DataType::Uuid) => uuid::Uuid::parse_str(text)
-                .ok()
-                .map(|uuid| uuid.to_string()),
+            Some(DataType::Uuid) => {
+                crate::types::uuid_text::parse(text).map(|uuid| uuid.to_string())
+            }
             Some(DataType::Bytea) => crate::midge::row_blob::canonical_bytea_text(text).ok(),
             Some(DataType::Date) => crate::types::temporal::canonical_date(text).ok(),
             Some(DataType::Time) => crate::types::temporal::canonical_time(text).ok(),

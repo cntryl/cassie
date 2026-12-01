@@ -37,7 +37,7 @@ fn should_reject_stale_bind_without_replacing_a_newer_portal() {
         PreparedStatement {
             id: 1,
             name: "source".to_owned(),
-            query: String::new(),
+            query: String::new().into(),
             parsed: None,
             sql_fingerprint: 0,
             parameter_count: 0,
@@ -108,7 +108,7 @@ fn should_publish_an_idle_bind_without_starting_a_mutation_transaction() {
         PreparedStatement {
             id: 1,
             name: "source".to_owned(),
-            query: String::new(),
+            query: String::new().into(),
             parsed: None,
             sql_fingerprint: 0,
             parameter_count: 0,
@@ -141,4 +141,59 @@ fn should_publish_an_idle_bind_without_starting_a_mutation_transaction() {
     assert!(state.portal_memory_controls.current_query_memory_bytes() > 0);
     state.remove_portal("p");
     assert_eq!(state.portal_memory_controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_share_one_statement_allocation_with_its_portal() {
+    // Arrange
+    let cassie = Arc::new(
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture"),
+    );
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let operation = session.with_new_wire_operation();
+    drop(FailureAuthority::capture_for_operation(&operation));
+    let mut state = SessionState::new(&cassie.runtime().limits());
+    state.prepared_statements.insert(
+        "source".to_owned(),
+        PreparedStatement {
+            id: 1,
+            name: "source".to_owned(),
+            query: "SELECT 1".into(),
+            parsed: None,
+            sql_fingerprint: 0,
+            parameter_count: 0,
+            parameter_types: Vec::new(),
+            described: false,
+        },
+    );
+    let named_query = state.prepared_statements["source"].query.as_ptr();
+    let mut output = Vec::new();
+
+    // Act
+    runtime()
+        .block_on(handle_bind(
+            Arc::clone(&cassie),
+            cassie.runtime(),
+            &mut output,
+            &mut state,
+            &operation,
+            BindRequest {
+                portal: "p".to_owned(),
+                statement: "source".to_owned(),
+                parameter_formats: Vec::new(),
+                parameters: Vec::new(),
+                result_formats: Vec::new(),
+            },
+        ))
+        .expect("Bind");
+    let retained = state.portal_statements["p"].query.as_ptr();
+    state.prepared_statements.remove("source");
+
+    // Assert
+    assert_eq!(
+        retained, named_query,
+        "the portal must share, not copy, the statement"
+    );
+    assert_eq!(&*state.portal_statements["p"].query, "SELECT 1");
 }

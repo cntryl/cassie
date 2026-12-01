@@ -343,3 +343,59 @@ fn should_preserve_array_character_input_without_wire_modifiers() {
         serde_json::json!(["éA  ", null])
     );
 }
+
+#[test]
+fn should_keep_non_ascii_whitespace_around_unquoted_array_elements() {
+    // Arrange
+    let element_type = crate::types::DataType::Text;
+
+    // Act
+    let parsed = super::parse_text_array_with_dimensions("{\u{a0}a\u{a0},b}", &element_type)
+        .expect("array text");
+    let array = parsed.into_sql_array(&element_type).expect("SQL array");
+
+    // Assert
+    let texts: Vec<_> = array
+        .elements()
+        .iter()
+        .map(|value| match value {
+            crate::types::Value::String(text) => text.clone(),
+            other => panic!("unexpected element {other:?}"),
+        })
+        .collect();
+    assert_eq!(texts, ["\u{a0}a\u{a0}", "b"]);
+}
+
+#[test]
+fn should_trim_ascii_whitespace_around_unquoted_array_elements() {
+    // Arrange
+    let element_type = crate::types::DataType::Text;
+
+    // Act
+    let parsed = super::parse_text_array_with_dimensions(" {\x0b a\x0c ,\tb\n} ", &element_type)
+        .expect("array text");
+    let array = parsed.into_sql_array(&element_type).expect("SQL array");
+
+    // Assert
+    let texts: Vec<_> = array
+        .elements()
+        .iter()
+        .map(|value| match value {
+            crate::types::Value::String(text) => text.clone(),
+            other => panic!("unexpected element {other:?}"),
+        })
+        .collect();
+    assert_eq!(texts, ["a", "b"]);
+}
+
+#[test]
+fn should_not_quote_non_ascii_whitespace_when_formatting_json_backed_text_arrays() {
+    // Arrange
+    let value = serde_json::json!(["a\u{a0}b", "c d"]);
+
+    // Act
+    let text = super::format_text_array(&value, &crate::types::DataType::Text);
+
+    // Assert
+    assert_eq!(text.as_deref(), Some("{a\u{a0}b,\"c d\"}"));
+}

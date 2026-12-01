@@ -404,8 +404,8 @@ fn should_preserve_jsonb_extraction_wire_descriptors() {
     // Assert
     fixture::assert_success(&batches[0]);
     fixture::assert_success(&batches[1]);
-    fixture::assert_single_column_descriptors(&batches[0], (3802, -1, -1), 1, true);
-    fixture::assert_single_column_descriptors(&batches[1], (25, -1, -1), 1, true);
+    fixture::assert_single_column_descriptors(&batches[0], (3802, -1, -1), 1, 2);
+    fixture::assert_single_column_descriptors(&batches[1], (25, -1, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(&batches[0]),
         vec![fixture::one_field_row(b"\x01[1, 2]")]

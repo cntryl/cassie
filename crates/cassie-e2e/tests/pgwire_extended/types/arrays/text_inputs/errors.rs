@@ -1,7 +1,7 @@
 #[test]
 fn should_reject_scalar_array_text_elements_outside_the_declared_domain() {
     // Arrange
-    let cases: [(i32, &[u8]); 23] = [
+    let cases: [(i32, &[u8]); 22] = [
         (1005, b"{32768}"),
         (1005, b"[32768]"),
         (1007, b"{-2147483649}"),
@@ -12,7 +12,6 @@ fn should_reject_scalar_array_text_elements_outside_the_declared_domain() {
         (1005, b"[true]"),
         (1000, b"{not-a-boolean}"),
         (1000, b"[1]"),
-        (1022, b"{NaN}"),
         (1022, b"[true]"),
         (1009, b"[1]"),
         (2951, b"{not-a-uuid}"),
@@ -47,9 +46,19 @@ fn should_reject_scalar_array_text_elements_outside_the_declared_domain() {
     // Assert
     for (pair_index, pair) in batches.as_chunks::<2>().0.iter().enumerate() {
         let (oid, payload) = cases[pair_index / 2];
+        // Out-of-range brace-form integers are 22003; everything else is
+        // invalid text representation.
+        let expected = if matches!(
+            payload,
+            b"{32768}" | b"{-2147483649}" | b"{9223372036854775808}"
+        ) {
+            "22003"
+        } else {
+            "22P02"
+        };
         assert_eq!(
             wire::error_code(&pair[0]).as_deref(),
-            Some("08P01"),
+            Some(expected),
             "OID {oid}, payload {payload:?}"
         );
         assert_eq!(

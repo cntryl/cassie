@@ -32,7 +32,7 @@ fn should_round_trip_multidimensional_nondefault_bounds_in_binary_format() {
     // Assert
     for (format, frames) in [0, 1].into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (1_007, -1, -1), format, true);
+        fixture::assert_single_column_descriptors(&frames, (1_007, -1, -1), format, 2);
         if format == 0 {
             assert_eq!(
                 wire::data_rows(&frames),

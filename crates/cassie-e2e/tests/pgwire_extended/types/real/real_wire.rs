@@ -16,13 +16,13 @@ fn should_frame_real_parameters_in_each_wire_format() {
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (700, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(&batches[0], (700, 4, -1), 0, 2);
     assert_eq!(
         fixture::data_row_payloads(&batches[0]),
         vec![fixture::one_field_row(b"2.5")]
     );
     fixture::assert_success(&batches[1]);
-    fixture::assert_single_column_descriptors(&batches[1], (700, 4, -1), 1, true);
+    fixture::assert_single_column_descriptors(&batches[1], (700, 4, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(&batches[1]),
         vec![fixture::one_field_row(&2.5_f32.to_be_bytes())]
@@ -57,7 +57,7 @@ fn should_preserve_nonfinite_real_parameter_bits_in_binary_results() {
     assert_eq!(batches.len(), inputs.len());
     for (frames, value) in batches.iter().zip(inputs) {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (700, 4, -1), 1, true);
+        fixture::assert_single_column_descriptors(frames, (700, 4, -1), 1, 2);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![fixture::one_field_row(&value.to_be_bytes())]

@@ -62,7 +62,7 @@ fn should_preserve_logical_character_padding_after_array_function_modifiers_are_
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (1014, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(&batches[0], (1014, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(&batches[0]),
         vec![vec![Some("[-2:-1]={NULL,\"x  \"}".into())]]

@@ -258,7 +258,7 @@ fn should_describe_a_domain_cast_with_the_base_oid() {
 
     // Assert
     fixture::assert_success(&batches[0]);
-    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, true);
+    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, 2);
 }
 
 #[test]

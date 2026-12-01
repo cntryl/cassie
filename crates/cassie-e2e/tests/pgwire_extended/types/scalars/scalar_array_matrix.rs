@@ -117,7 +117,12 @@ fn should_preserve_array_window_result_carriers() {
     assert_eq!(batches.len(), 16);
     for ((function, parameterized, describe, format), frames) in cases.into_iter().zip(batches) {
         fixture::assert_success(&frames);
-        fixture::assert_single_column_descriptors(&frames, (1007, -1, -1), format, describe);
+        fixture::assert_single_column_descriptors(
+            &frames,
+            (1007, -1, -1),
+            format,
+            2 * usize::from(describe),
+        );
         let (empty, populated) = if format == 1 {
             (empty_binary, populated_binary)
         } else {
@@ -148,7 +153,7 @@ fn should_sort_array_elements_with_nulls_after_non_null_values() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, 2);
     assert_eq!(
         fixture::data_row_payloads(frames),
         vec![fixture::one_field_row(b"{1,2,3,NULL}")]

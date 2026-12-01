@@ -231,6 +231,7 @@ async fn handle_describe(
                 .ok_or_else(|| missing_statement_error(&name))?;
             let catalog_version = current_catalog_version(&cassie, session);
             let columns = describe_prepared(cassie, session.clone(), prepared.clone()).await?;
+            reject_result_describe_in_failed_transaction(session, &columns)?;
             let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
             validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
             let descriptor = match previous_descriptor {
@@ -262,6 +263,7 @@ async fn handle_describe(
             let prepared_id = prepared.id;
             let catalog_version = current_catalog_version(&cassie, session);
             let columns = describe_prepared(cassie, session.clone(), prepared).await?;
+            reject_result_describe_in_failed_transaction(session, &columns)?;
             let previous_descriptor = state.prepared_result_descriptors.get(&prepared_id).cloned();
             validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
             let descriptor = match previous_descriptor {
@@ -283,6 +285,20 @@ async fn handle_describe(
         }
     }
 
+    Ok(())
+}
+
+/// PostgreSQL refuses to describe a row-returning statement or portal while
+/// the transaction is aborted; statements without a result stay describable.
+fn reject_result_describe_in_failed_transaction(
+    session: &CassieSession,
+    columns: &[ColumnMeta],
+) -> Result<(), ExtendedQueryError> {
+    if !columns.is_empty() && session.is_transaction_failed() {
+        return Err(ExtendedQueryError::cassie(
+            &CassieError::failed_transaction(),
+        ));
+    }
     Ok(())
 }
 
@@ -456,8 +472,7 @@ async fn handle_close(
                             .remove(&name)
                             .expect("checked prepared statement");
                         runtime.record_pgwire_prepared_delta(-1);
-                        state.prepared_result_descriptors.remove(&prepared.id);
-                        remove_portals_for_prepared_id(state, runtime, prepared.id);
+                        state.release_prepared_descriptor(prepared.id);
                     })
                     .map_err(|error| ExtendedQueryError::cassie(&error))?;
             }
@@ -482,7 +497,7 @@ async fn describe_prepared(
     prepared: PreparedStatement,
 ) -> Result<Vec<ColumnMeta>, ExtendedQueryError> {
     check_prepared_storage_admission(&cassie, &prepared)?;
-    let Some(parsed) = prepared.parsed else {
+    let Some(parsed) = prepared.parsed.as_deref().cloned() else {
         return Ok(Vec::new());
     };
     run_pgwire_blocking(cassie, "pgwire_describe", move |cassie| {
@@ -594,6 +609,11 @@ fn prepared_for_portal(
     state: &SessionState,
     portal: &PortalExecution,
 ) -> Result<PreparedStatement, ExtendedQueryError> {
+    if let Some(prepared) = state.portal_statements.get(&portal.name) {
+        if prepared.id == portal.prepared_id {
+            return Ok(prepared.clone());
+        }
+    }
     let prepared = state
         .prepared_statements
         .get(&portal.statement_name)
@@ -636,18 +656,6 @@ async fn write_frame(
         .flush()
         .await
         .map_err(|error| ExtendedQueryError::write_failed(&error))
-}
-
-fn remove_portals_for_prepared_id(
-    state: &mut SessionState,
-    runtime: &RuntimeState,
-    prepared_id: u64,
-) {
-    let removed = state.remove_portals_for_prepared_id(prepared_id);
-    if removed > 0 {
-        let delta = isize::try_from(removed).unwrap_or(isize::MAX);
-        runtime.record_pgwire_portal_delta(-delta);
-    }
 }
 
 fn validate_format_codes(formats: &[i16], label: &str) -> Result<(), ExtendedQueryError> {
@@ -822,13 +830,16 @@ fn decode_binary_parameter_with_vector(
 }
 
 fn missing_statement_error(name: &str) -> ExtendedQueryError {
-    ExtendedQueryError::invalid_name(format!("prepared statement '{name}' does not exist"))
+    ExtendedQueryError::sqlstate(
+        "26000",
+        format!("prepared statement \"{name}\" does not exist"),
+    )
 }
 
 fn missing_portal_error(name: &str) -> ExtendedQueryError {
     ExtendedQueryError {
         pg_error: Box::new(PgWireError::invalid_cursor_name(format!(
-            "portal '{name}' is not bound"
+            "portal \"{name}\" does not exist"
         ))),
         record_protocol_error: false,
     }
@@ -858,10 +869,10 @@ impl ExtendedQueryError {
         }
     }
 
-    fn invalid_name(message: impl Into<String>) -> Self {
+    fn sqlstate(code: &'static str, message: impl Into<String>) -> Self {
         Self {
-            pg_error: Box::new(PgWireError::invalid_sql_statement_name(message)),
-            record_protocol_error: true,
+            pg_error: Box::new(PgWireError::new(PgWireSeverity::Error, code, message)),
+            record_protocol_error: false,
         }
     }
 

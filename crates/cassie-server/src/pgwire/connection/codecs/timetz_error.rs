@@ -21,6 +21,19 @@ pub(super) fn array_error(error: io::Error, index: usize) -> io::Error {
     }
 }
 
+/// Any fixed-width element with trailing bytes is PostgreSQL's
+/// `improper binary format in array element N`.
+pub(super) fn any_array_excess(error: io::Error, index: usize) -> io::Error {
+    if error
+        .get_ref()
+        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<super::ExcessBinaryData>)
+    {
+        io::Error::new(io::ErrorKind::InvalidData, TimetzArrayExcess(index + 1))
+    } else {
+        error
+    }
+}
+
 pub(super) fn sqlstate(
     error: &(dyn std::error::Error + Send + Sync + 'static),
 ) -> Option<&'static str> {

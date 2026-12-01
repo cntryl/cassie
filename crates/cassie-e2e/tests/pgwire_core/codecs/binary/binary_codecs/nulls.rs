@@ -61,7 +61,7 @@ fn should_apply_mixed_result_formats_with_null_values() {
         seed_result_codecs(&cassie);
 
         // Act
-        let (frames, server) = start_extended_query(
+        let (frames, server) = start_described_extended_query(
             cassie,
             support::parse_frame(
                 "mixed_binary_stmt",

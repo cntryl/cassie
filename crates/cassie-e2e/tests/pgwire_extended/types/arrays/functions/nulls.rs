@@ -15,7 +15,7 @@ fn should_join_array_values_using_explicit_null_replacement() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (25, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("1,NULL,3".to_owned())]]

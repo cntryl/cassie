@@ -74,9 +74,9 @@ fn should_return_exists_without_target_evaluation_in_every_protocol_mode() {
         fixture::assert_success(frames);
     }
     assert_eq!(wire::data_rows(simple), vec![vec![Some("t".to_string())]]);
-    fixture::assert_single_column_descriptors(text, (16, 1, -1), 0, true);
+    fixture::assert_single_column_descriptors(text, (16, 1, -1), 0, 2);
     assert_eq!(wire::data_rows(text), vec![vec![Some("t".to_string())]]);
-    fixture::assert_single_column_descriptors(binary, (16, 1, -1), 1, true);
+    fixture::assert_single_column_descriptors(binary, (16, 1, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(binary),
         vec![fixture::one_field_row(&[1])]

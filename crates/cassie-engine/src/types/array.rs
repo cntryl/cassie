@@ -62,7 +62,7 @@ pub fn parse_sql_text_array(
     input: &str,
     element_type: &DataType,
 ) -> Result<ParsedTextArray, TextArrayError> {
-    let input = input.trim();
+    let input = input.trim_matches(crate::types::array_value::is_array_space);
     let (dimensions, _) = parse_dimension_prefix(input)?;
     if !input.starts_with('{') && dimensions.is_empty() {
         return Err(TextArrayError::Invalid(
@@ -81,7 +81,7 @@ pub fn parse_text_array_with_dimensions(
     while let DataType::Array(inner) = element_type {
         element_type = inner;
     }
-    let input = input.trim();
+    let input = input.trim_matches(crate::types::array_value::is_array_space);
     let (explicit_dimensions, body) = parse_dimension_prefix(input)?;
     if explicit_dimensions.is_empty() && input.starts_with('[') {
         return parse_json_text_array(input, element_type);
@@ -103,7 +103,9 @@ pub fn parse_text_array_with_dimensions(
                 let parsed = if let Some(parsed) = elements::character_input(&value, element_type) {
                     JsonValue::String(parsed.map_err(TextArrayError::TypeInput)?)
                 } else {
-                    parse_element(value, element_type).map_err(TextArrayError::Invalid)?
+                    parse_numeric_element(&value, element_type).unwrap_or_else(|| {
+                        parse_element(value, element_type).map_err(TextArrayError::Invalid)
+                    })?
                 };
                 flat_elements.push(ParsedTextArrayElement::Value(parsed.clone()));
                 parsed
@@ -353,7 +355,8 @@ fn quote_element(value: &str) -> String {
     if value.is_empty()
         || value.eq_ignore_ascii_case("NULL")
         || value.chars().any(|character| {
-            character.is_whitespace() || matches!(character, '{' | '}' | ',' | '"' | '\\')
+            crate::types::array_value::is_array_space(character)
+                || matches!(character, '{' | '}' | ',' | '"' | '\\')
         })
     {
         let mut quoted = String::with_capacity(value.len() + 2);
@@ -549,7 +552,9 @@ fn is_integer_bound(value: &str) -> bool {
 }
 
 fn skip_ascii_whitespace(input: &[u8], cursor: &mut usize) {
-    while input.get(*cursor).is_some_and(u8::is_ascii_whitespace) {
+    while input.get(*cursor).is_some_and(|byte| {
+        char::from(*byte).is_ascii() && crate::types::array_value::is_array_space(char::from(*byte))
+    }) {
         *cursor += 1;
     }
 }
@@ -594,7 +599,7 @@ fn parse_unquoted_element(
                         .ok_or_else(|| "unterminated escape in PostgreSQL array".to_string())?,
                 );
             }
-            Some(character) if character.is_whitespace() => {
+            Some(character) if crate::types::array_value::is_array_space(character) => {
                 characters.next();
                 trailing_whitespace.push(character);
             }
@@ -617,10 +622,79 @@ fn parse_unquoted_element(
 fn skip_whitespace(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
     while characters
         .peek()
-        .is_some_and(|character| character.is_whitespace())
+        .is_some_and(|character| crate::types::array_value::is_array_space(*character))
     {
         characters.next();
     }
+}
+
+/// Integer and float elements report PostgreSQL's input-function errors:
+/// `22P02` for syntax and `22003` for out-of-range values.
+fn parse_numeric_element(
+    text: &str,
+    data_type: &DataType,
+) -> Option<Result<JsonValue, TextArrayError>> {
+    use crate::types::integer::IntegerInputError;
+    let (width, name) = match data_type {
+        DataType::SmallInt => (crate::types::IntegerWidth::I16, "smallint"),
+        DataType::Int => (crate::types::IntegerWidth::I32, "integer"),
+        DataType::BigInt => (crate::types::IntegerWidth::I64, "bigint"),
+        DataType::Float => return Some(parse_float_element(text)),
+        _ => return None,
+    };
+    let input_error = |sqlstate, message| {
+        TextArrayError::TypeInput(crate::types::extended::TypeInputError::new(
+            sqlstate, message,
+        ))
+    };
+    Some(
+        crate::types::integer::parse(text, width)
+            .map(JsonValue::from)
+            .map_err(|error| match error {
+                IntegerInputError::Syntax => input_error(
+                    "22P02",
+                    format!("invalid input syntax for type {name}: \"{text}\""),
+                ),
+                IntegerInputError::Range => input_error(
+                    "22003",
+                    format!("value \"{text}\" is out of range for type {name}"),
+                ),
+            }),
+    )
+}
+
+fn parse_float_element(text: &str) -> Result<JsonValue, TextArrayError> {
+    use crate::types::FloatInputError;
+    let input_error = |sqlstate, message| {
+        TextArrayError::TypeInput(crate::types::extended::TypeInputError::new(
+            sqlstate, message,
+        ))
+    };
+    let parsed = crate::types::float_input::parse(text).map_err(|error| match error {
+        FloatInputError::Syntax => input_error(
+            "22P02",
+            format!("invalid input syntax for type double precision: \"{text}\""),
+        ),
+        FloatInputError::Range => input_error(
+            "22003",
+            format!("\"{text}\" is out of range for type double precision"),
+        ),
+    })?;
+    Ok(serde_json::Number::from_f64(parsed).map_or_else(
+        || {
+            JsonValue::String(
+                if parsed.is_nan() {
+                    "NaN"
+                } else if parsed.is_sign_positive() {
+                    "Infinity"
+                } else {
+                    "-Infinity"
+                }
+                .to_string(),
+            )
+        },
+        JsonValue::Number,
+    ))
 }
 
 fn parse_element(value: String, data_type: &DataType) -> Result<JsonValue, String> {

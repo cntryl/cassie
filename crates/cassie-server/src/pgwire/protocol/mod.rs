@@ -96,10 +96,12 @@ pub enum ReadyState {
 pub struct PreparedStatement {
     pub id: u64,
     pub name: String,
-    pub query: String,
+    /// Shared with every portal bound from this statement, so Bind bumps a
+    /// refcount instead of copying the text.
+    pub query: std::sync::Arc<str>,
     /// `None` for an empty query string (only whitespace, comments or `;`),
     /// which PostgreSQL accepts and answers with `EmptyQueryResponse`.
-    pub parsed: Option<crate::sql::ast::ParsedStatement>,
+    pub parsed: Option<std::sync::Arc<crate::sql::ast::ParsedStatement>>,
     pub sql_fingerprint: u64,
     pub parameter_count: usize,
     pub parameter_types: Vec<i32>,

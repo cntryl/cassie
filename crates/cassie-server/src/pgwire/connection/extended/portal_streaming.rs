@@ -112,7 +112,7 @@ pub(super) async fn execute_streaming_portal_page(
     write_half: &mut (impl AsyncWrite + Unpin),
     mut request: StreamingPortalPageRequest<'_>,
 ) -> Result<(), ExtendedQueryError> {
-    let Some(parsed) = request.prepared.parsed.clone() else {
+    let Some(parsed) = request.prepared.parsed.as_deref().cloned() else {
         clear_request_execution(&mut request);
         return Err(ExtendedQueryError::protocol(
             "streaming portal requires a select statement",
@@ -221,7 +221,7 @@ async fn execute_offset_portal_page(
     write_half: &mut (impl AsyncWrite + Unpin),
     mut request: StreamingPortalPageRequest<'_>,
 ) -> Result<(), ExtendedQueryError> {
-    let Some(mut parsed) = request.prepared.parsed.clone() else {
+    let Some(mut parsed) = request.prepared.parsed.as_deref().cloned() else {
         clear_request_execution(&mut request);
         return Err(ExtendedQueryError::protocol(
             "streaming portal requires a select statement",

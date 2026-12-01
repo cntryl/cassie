@@ -73,7 +73,7 @@ fn should_preserve_signature_0_given_fixed_bytea_parameters_when_wire_formats_cr
     fixture::assert_success(&batches[0]);
     let parameters = batches[0].iter().find(|frame| frame.0 == b't').unwrap();
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17, 25]);
-    fixture::assert_single_column_descriptors(&batches[0], (25, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (25, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 4, 65, 80, 56, 61],
         &[0, 1, 0, 0, 0, 4, 65, 80, 56, 61],
@@ -86,7 +86,7 @@ fn should_preserve_signature_0_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (25, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -156,7 +156,7 @@ fn should_preserve_signature_1_given_fixed_bytea_parameters_when_wire_formats_cr
     fixture::assert_success(&batches[0]);
     let parameters = batches[0].iter().find(|frame| frame.0 == b't').unwrap();
     assert_eq!(wire::parse_parameter_description(&parameters.1), [25, 25]);
-    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 8, 92, 120, 48, 48, 48, 102, 102, 102],
         &[0, 1, 0, 0, 0, 3, 0, 15, 255],
@@ -169,7 +169,7 @@ fn should_preserve_signature_1_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (17, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -239,7 +239,7 @@ fn should_preserve_signature_2_given_fixed_bytea_parameters_when_wire_formats_cr
     fixture::assert_success(&batches[0]);
     let parameters = batches[0].iter().find(|frame| frame.0 == b't').unwrap();
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17, 23]);
-    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 3, 50, 53, 53],
         &[0, 1, 0, 0, 0, 4, 0, 0, 0, 255],
@@ -252,7 +252,7 @@ fn should_preserve_signature_2_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (23, 4, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -322,7 +322,7 @@ fn should_preserve_signature_3_given_fixed_bytea_parameters_when_wire_formats_cr
     fixture::assert_success(&batches[0]);
     let parameters = batches[0].iter().find(|frame| frame.0 == b't').unwrap();
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17, 20]);
-    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 1, 49],
         &[0, 1, 0, 0, 0, 4, 0, 0, 0, 1],
@@ -335,7 +335,7 @@ fn should_preserve_signature_3_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (23, 4, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -405,7 +405,7 @@ fn should_preserve_signature_4_given_fixed_bytea_parameters_when_wire_formats_cr
     fixture::assert_success(&batches[0]);
     let parameters = batches[0].iter().find(|frame| frame.0 == b't').unwrap();
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17, 23]);
-    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 1, 49],
         &[0, 1, 0, 0, 0, 4, 0, 0, 0, 1],
@@ -418,7 +418,7 @@ fn should_preserve_signature_4_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (23, 4, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -507,7 +507,7 @@ fn should_preserve_signature_5_given_fixed_bytea_parameters_when_wire_formats_cr
         wire::parse_parameter_description(&parameters.1),
         [17, 23, 23]
     );
-    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 6, 92, 120, 102, 102, 102, 102],
         &[0, 1, 0, 0, 0, 2, 255, 255],
@@ -520,7 +520,7 @@ fn should_preserve_signature_5_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (17, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -601,7 +601,7 @@ fn should_preserve_signature_6_given_fixed_bytea_parameters_when_wire_formats_cr
         wire::parse_parameter_description(&parameters.1),
         [17, 20, 23]
     );
-    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 6, 92, 120, 48, 48, 102, 101],
         &[0, 1, 0, 0, 0, 2, 0, 254],
@@ -614,7 +614,7 @@ fn should_preserve_signature_6_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (17, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -672,7 +672,7 @@ fn should_preserve_signature_7_given_fixed_bytea_parameters_when_wire_formats_cr
     fixture::assert_success(&batches[0]);
     let parameters = batches[0].iter().find(|frame| frame.0 == b't').unwrap();
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17]);
-    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[
             0, 1, 0, 0, 0, 66, 92, 120, 98, 97, 55, 56, 49, 54, 98, 102, 56, 102, 48, 49, 99, 102,
@@ -701,7 +701,7 @@ fn should_preserve_signature_7_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (17, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -759,7 +759,7 @@ fn should_preserve_signature_8_given_fixed_bytea_parameters_when_wire_formats_cr
     fixture::assert_success(&batches[0]);
     let parameters = batches[0].iter().find(|frame| frame.0 == b't').unwrap();
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17]);
-    fixture::assert_single_column_descriptors(&batches[0], (20, 8, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (20, 8, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 1, 56],
         &[0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 8],
@@ -772,7 +772,7 @@ fn should_preserve_signature_8_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (20, 8, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -830,7 +830,7 @@ fn should_preserve_signature_9_given_fixed_bytea_parameters_when_wire_formats_cr
     fixture::assert_success(&batches[0]);
     let parameters = batches[0].iter().find(|frame| frame.0 == b't').unwrap();
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17]);
-    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (23, 4, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 1, 49],
         &[0, 1, 0, 0, 0, 4, 0, 0, 0, 1],
@@ -843,7 +843,7 @@ fn should_preserve_signature_9_given_fixed_bytea_parameters_when_wire_formats_cr
             frames,
             (23, 4, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }
@@ -901,7 +901,7 @@ fn should_preserve_signature_10_given_fixed_bytea_parameters_when_wire_formats_c
     fixture::assert_success(&batches[0]);
     let parameters = batches[0].iter().find(|frame| frame.0 == b't').unwrap();
     assert_eq!(wire::parse_parameter_description(&parameters.1), [17]);
-    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[0], (17, -1, -1), 0, 1);
     let expected: [&[u8]; 4] = [
         &[0, 1, 0, 0, 0, 8, 92, 120, 54, 48, 54, 50, 54, 51],
         &[0, 1, 0, 0, 0, 3, 96, 98, 99],
@@ -914,7 +914,7 @@ fn should_preserve_signature_10_given_fixed_bytea_parameters_when_wire_formats_c
             frames,
             (17, -1, -1),
             i16::try_from(cycle % 2).unwrap(),
-            false,
+            1,
         );
         assert_eq!(fixture::data_row_payloads(frames), vec![payload.to_vec()]);
     }

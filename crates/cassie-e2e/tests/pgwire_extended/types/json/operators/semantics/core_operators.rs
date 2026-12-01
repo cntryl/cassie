@@ -54,7 +54,7 @@ fn should_evaluate_jsonpath_match_predicates() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (16, 1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (16, 1, -1), 0, 2);
     assert_eq!(
         fixture::data_row_payloads(frames),
         vec![fixture::one_field_row(b"t")]
@@ -91,7 +91,7 @@ fn should_insert_jsonb_values_at_array_paths() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, 2);
     assert_eq!(
         fixture::data_row_payloads(frames),
         vec![fixture::one_field_row(b"[1, 2, 3]")]
@@ -144,7 +144,7 @@ fn should_preserve_ordinary_json_scalar_predicate_carriers() {
     for ((_, body), pair) in cases.into_iter().zip(batches.as_chunks::<2>().0) {
         for (format, frames) in [0, 1].into_iter().zip(pair) {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (114, -1, -1), format, true);
+            fixture::assert_single_column_descriptors(frames, (114, -1, -1), format, 2);
             assert_eq!(
                 fixture::data_row_payloads(frames),
                 vec![fixture::one_field_row(body)]
@@ -183,7 +183,7 @@ fn should_apply_jsonb_containment_with_boolean_result_identity() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (16, 1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (16, 1, -1), 0, 2);
     assert_eq!(wire::data_rows(frames), vec![vec![Some("t".to_owned())]]);
 }
 
@@ -203,7 +203,7 @@ fn should_replace_a_jsonb_object_field_without_changing_document_type() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (3802, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("{\"a\": [2]}".to_owned())]]

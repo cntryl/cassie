@@ -80,15 +80,12 @@ async fn execute(
         .await;
     }
     if let Some(command) = portal.completed_command.as_deref().filter(|_| !quarantined) {
-        super::super::transactions::capture_and_validate_protocol_owner(session)
-            .await
-            .map_err(|error| ExtendedQueryError::cassie(&error))?;
-        return write_completed_portal(write_half, command, &state.portal_memory_controls).await;
+        return rerun_completed_portal(write_half, state, session, &portal_name, command).await;
     }
 
     let prepared = prepared_for_portal(state, &portal)?;
     refresh_prepared_descriptor(&cassie, session, state, &prepared).await?;
-    let Some(parsed) = prepared.parsed.clone() else {
+    let Some(parsed) = prepared.parsed.as_deref().cloned() else {
         super::super::transactions::capture_and_validate_protocol_owner(session)
             .await
             .map_err(|error| ExtendedQueryError::cassie(&error))?;
@@ -148,6 +145,27 @@ async fn execute(
     .await;
     super::super::transactions::clear_owned_idle_portals(runtime, state, session);
     result
+}
+
+/// Re-executing a completed portal: row-returning portals report a zero count,
+/// and PostgreSQL refuses to run the others again.
+async fn rerun_completed_portal(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &SessionState,
+    session: &CassieSession,
+    portal_name: &str,
+    command: &str,
+) -> Result<(), ExtendedQueryError> {
+    super::super::transactions::capture_and_validate_protocol_owner(session)
+        .await
+        .map_err(|error| ExtendedQueryError::cassie(&error))?;
+    if command == super::portal_state::NOT_RERUNNABLE {
+        return Err(ExtendedQueryError::sqlstate(
+            "55000",
+            format!("portal \"{portal_name}\" cannot be run"),
+        ));
+    }
+    write_completed_portal(write_half, command, &state.portal_memory_controls).await
 }
 
 async fn resume_admitted_portal(
@@ -211,7 +229,7 @@ fn admit_recovery_execute(
         let parsed = state
             .portals
             .get(portal_name)
-            .and_then(|portal| state.prepared_statements.get(&portal.statement_name))
+            .and_then(|portal| state.statement_for_portal(portal))
             .and_then(|prepared| prepared.parsed.as_ref())
             .ok_or_else(|| {
                 ExtendedQueryError::cassie(

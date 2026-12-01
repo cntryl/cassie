@@ -138,6 +138,12 @@ mod pgwire_result_framing;
 #[path = "pgwire_extended/portals/row_limited_portal.rs"]
 mod pgwire_row_limited_portal;
 
+#[path = "pgwire_extended/portals/portal_wire_sequences.rs"]
+mod pgwire_portal_wire_sequences;
+
+#[path = "pgwire_extended/portals/portal_lifecycle_boundaries.rs"]
+mod pgwire_portal_lifecycle_boundaries;
+
 #[path = "pgwire_extended/empty_query/semantics.rs"]
 mod pgwire_empty_query;
 

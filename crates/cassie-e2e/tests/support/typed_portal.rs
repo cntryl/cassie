@@ -62,7 +62,7 @@ pub fn resume_after_change(staged: bool, mutation: &str) -> Pages {
         let second = exchange(&mut reader, &mut writer, vec![wire::execute_limited_frame("typed_p", i32::MAX), wire::sync_frame()]).await;
         let closed = exchange(&mut reader, &mut writer, vec![
             wire::close_statement_frame("typed_s"), wire::close_statement_frame("typed_s"),
-            wire::execute_frame("typed_p"), wire::sync_frame(),
+            wire::close_portal_frame("typed_p"), wire::execute_frame("typed_p"), wire::sync_frame(),
         ]).await;
         drop(socket);
         server.stop().await;

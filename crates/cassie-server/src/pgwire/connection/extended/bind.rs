@@ -4,8 +4,8 @@ use super::{
     bind_parameters, bind_planning, check_prepared_storage_admission, current_catalog_version,
     describe_prepared, missing_statement_error, session_vector_oid, validate_format_codes,
     validate_format_count, validate_prepared_result_types, validate_result_formats,
-    write_bind_complete, Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError, Portal,
-    RuntimeState, SessionState, MAX_PORTALS_PER_CONNECTION,
+    write_bind_complete, Arc, AsyncWrite, Cassie, CassieError, CassieSession, ExtendedQueryError,
+    Portal, RuntimeState, SessionState, MAX_PORTALS_PER_CONNECTION,
 };
 
 pub(super) struct BindRequest {
@@ -38,6 +38,17 @@ pub(super) async fn handle_bind(
         .get(&statement)
         .cloned()
         .ok_or_else(|| missing_statement_error(&statement))?;
+    if parameters.len() != prepared.parameter_count {
+        return Err(ExtendedQueryError::protocol(format!(
+            "bind message supplies {} parameters, but prepared statement \"{}\" requires {}",
+            parameters.len(),
+            prepared.name,
+            prepared.parameter_count
+        )));
+    }
+    validate_format_count(parameter_formats.len(), parameters.len(), "parameter")?;
+    ensure_bindable_in_transaction(session, &prepared)?;
+    reject_duplicate_named_portal(state, session, runtime, &portal)?;
     check_prepared_storage_admission(&cassie, &prepared)?;
     let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
     let catalog_version = current_catalog_version(&cassie, session);
@@ -63,15 +74,6 @@ pub(super) async fn handle_bind(
         validate_result_formats(columns, &result_formats)
             .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
     }
-    if parameters.len() != prepared.parameter_count {
-        return Err(ExtendedQueryError::protocol(format!(
-            "bind message supplies {} parameters, but prepared statement \"{}\" requires {}",
-            parameters.len(),
-            prepared.name,
-            prepared.parameter_count
-        )));
-    }
-    validate_format_count(parameter_formats.len(), parameters.len(), "parameter")?;
 
     let vector_oid = session_vector_oid(&cassie, session);
     let user_types = bind_parameters::user_parameters(&cassie, session, &prepared.parameter_types);
@@ -83,13 +85,15 @@ pub(super) async fn handle_bind(
 
     let prepared_id = prepared.id;
     let described = prepared.described;
+    let retained_statement = prepared.clone();
     let (values, read_view) =
         bind_planning::validate(cassie, session, state, prepared, values).await?;
 
     session
         .try_with_current_operation_owner(|identity| {
             state.reconcile_portals(identity, runtime);
-            state.publish_bound_portal(
+            let portal_name = portal.clone();
+            let published = state.publish_bound_portal(
                 Portal {
                     name: portal,
                     statement_name: statement,
@@ -105,12 +109,59 @@ pub(super) async fn handle_bind(
                 read_view,
                 runtime,
                 MAX_PORTALS_PER_CONNECTION,
-            )
+            );
+            if published.is_ok() {
+                state
+                    .portal_statements
+                    .insert(portal_name, retained_statement);
+            }
+            published
         })
         .map_err(|error| ExtendedQueryError::cassie(&error))?
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
 
     let _ = write_bind_complete(write_half).await;
+    Ok(())
+}
+
+fn ensure_bindable_in_transaction(
+    session: &CassieSession,
+    prepared: &crate::pgwire::protocol::PreparedStatement,
+) -> Result<(), ExtendedQueryError> {
+    match prepared.parsed.as_deref() {
+        Some(parsed) => Cassie::ensure_transaction_recovery(session, parsed)
+            .map_err(|error| ExtendedQueryError::cassie(&error)),
+        // An empty statement still cannot be bound in an aborted transaction.
+        None if session.is_transaction_failed() => Err(ExtendedQueryError::cassie(
+            &CassieError::failed_transaction(),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Only the unnamed portal may be replaced silently, as in PostgreSQL.
+fn reject_duplicate_named_portal(
+    state: &mut SessionState,
+    session: &CassieSession,
+    runtime: &RuntimeState,
+    portal: &str,
+) -> Result<(), ExtendedQueryError> {
+    if portal.is_empty() {
+        return Ok(());
+    }
+    // Without a captured owner nothing can be published; publication reports that.
+    let exists = session
+        .try_with_current_operation_owner(|identity| {
+            state.reconcile_portals(identity, runtime);
+            state.portals.contains_key(portal)
+        })
+        .unwrap_or(false);
+    if exists {
+        return Err(ExtendedQueryError::sqlstate(
+            "42P03",
+            format!("cursor \"{portal}\" already exists"),
+        ));
+    }
     Ok(())
 }
 

@@ -59,7 +59,7 @@ fn should_preserve_multidimensional_array_binary_framing_after_restart() {
 
     let result = &stages[1][0];
     fixture::assert_success(result);
-    fixture::assert_single_column_descriptors(result, (1_007, -1, -1), 1, true);
+    fixture::assert_single_column_descriptors(result, (1_007, -1, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(result),
         vec![fixture::one_field_row(&binary_array)]

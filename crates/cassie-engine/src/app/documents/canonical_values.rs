@@ -42,7 +42,9 @@ pub(super) fn canonicalize_typed_values(fields: &[FieldMeta], payload: &mut serd
             }
             DataType::Uuid => replace_if_ok(
                 text,
-                uuid::Uuid::parse_str(text).map(|uuid| uuid.to_string()),
+                crate::types::uuid_text::parse(text)
+                    .map(|uuid| uuid.to_string())
+                    .ok_or(()),
             ),
             DataType::Bytea => {
                 replace_if_ok(text, crate::midge::row_blob::canonical_bytea_text(text));

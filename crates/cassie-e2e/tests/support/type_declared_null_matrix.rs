@@ -40,7 +40,7 @@ pub fn assert_batches(batches: &[fixture::Frames], cases: &[CodecCase]) {
                 frames,
                 (case.oid, case.typlen, case.typmod),
                 format,
-                true,
+                2,
             );
             assert_eq!(
                 fixture::data_row_payloads(frames),

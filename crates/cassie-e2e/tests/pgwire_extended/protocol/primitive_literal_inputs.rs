@@ -235,7 +235,7 @@ fn should_preserve_boolean_oid_given_valid_text_inputs_when_result_formats_vary(
     // Assert
     for (batch, format) in batches.iter().zip([0, 1]) {
         fixture::assert_success(batch);
-        fixture::assert_single_column_descriptors(batch, (16, 1, -1), format, true);
+        fixture::assert_single_column_descriptors(batch, (16, 1, -1), format, 2);
         let body = if format == 0 { b"f".as_slice() } else { &[0] };
         assert_eq!(
             fixture::data_row_payloads(batch),
@@ -286,7 +286,7 @@ fn should_match_native_boolean_inputs_given_prefixes_and_control_characters_when
         for (batch, format) in outputs.iter().zip([0, 1]) {
             if let Some(value) = case.1 {
                 fixture::assert_success(batch);
-                fixture::assert_single_column_descriptors(batch, (16, 1, -1), format, true);
+                fixture::assert_single_column_descriptors(batch, (16, 1, -1), format, 2);
                 let binary = [u8::from(value)];
                 let body = if format == 0 {
                     if value {

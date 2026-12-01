@@ -79,7 +79,7 @@ pub fn decode<'a, E>(
         return Err(DecodeError::InvalidArray);
     }
     let count = usize::try_from(count).map_err(|_| DecodeError::InvalidArray)?;
-    if count == 0 && (null_flag != 0 || cursor != source.len()) {
+    if count == 0 && cursor != source.len() {
         return Err(DecodeError::InvalidArray);
     }
     let mut dimensions = [Dimension::default(); 6];
@@ -95,6 +95,11 @@ pub fn decode<'a, E>(
             .ok_or(DecodeError::InvalidArray)?;
         *dimension = Dimension { length, lower };
     }
+    // Any zero-length dimension makes the value PostgreSQL's empty array.
+    let zero_length = count != 0 && element_count == 0;
+    if zero_length && cursor != source.len() {
+        return Err(DecodeError::InvalidArray);
+    }
     let minimum = element_count
         .checked_mul(std::mem::size_of::<i32>())
         .ok_or(DecodeError::InvalidArray)?;
@@ -108,7 +113,6 @@ pub fn decode<'a, E>(
     let mut elements;
     (elements, memory) = crate::runtime::owned_memory::try_reserve_vec(element_count, &empty)
         .map_err(DecodeError::Control)?;
-    let mut sql_null = false;
     let mut document_null = false;
     for _ in 0..element_count {
         controls
@@ -116,7 +120,6 @@ pub fn decode<'a, E>(
             .map_err(DecodeError::Control)?;
         let length = read_i32(source, &mut cursor).ok_or(DecodeError::InvalidArray)?;
         if length == -1 {
-            sql_null = true;
             elements.push(None);
             continue;
         }
@@ -134,20 +137,14 @@ pub fn decode<'a, E>(
         elements.push(Some(cursor..end));
         cursor = end;
     }
-    if cursor != source.len() || (null_flag == 0 && sql_null) {
+    if cursor != source.len() {
         return Err(DecodeError::InvalidArray);
     }
     if document_null {
         return Err(DecodeError::DocumentNull);
     }
-    for dimension in &dimensions[..count] {
-        controls
-            .check_interruption()
-            .map_err(DecodeError::Control)?;
-        if dimension.length <= 0 || dimension.lower.checked_add(dimension.length - 1).is_none() {
-            return Err(DecodeError::InvalidArray);
-        }
-    }
+    let count = if zero_length { 0 } else { count };
+    validate_dimensions(&dimensions[..count], controls)?;
     let nonstandard = dimensions[..count]
         .iter()
         .any(|dimension| dimension.lower != 1);
@@ -167,6 +164,21 @@ pub fn decode<'a, E>(
         _memory: memory,
         compact_fallback,
     })
+}
+
+fn validate_dimensions<E>(
+    dimensions: &[Dimension],
+    controls: &QueryExecutionControls,
+) -> Result<(), DecodeError<E>> {
+    for dimension in dimensions {
+        controls
+            .check_interruption()
+            .map_err(DecodeError::Control)?;
+        if dimension.length <= 0 || dimension.lower.checked_add(dimension.length - 1).is_none() {
+            return Err(DecodeError::InvalidArray);
+        }
+    }
+    Ok(())
 }
 
 fn read_i32(source: &[u8], cursor: &mut usize) -> Option<i32> {

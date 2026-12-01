@@ -87,9 +87,9 @@ fn active_query_fixture(
     let prepared = crate::pgwire::protocol::PreparedStatement {
         id: 1,
         name: "source".to_owned(),
-        query: sql.to_owned(),
+        query: sql.into(),
         sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
-        parsed: Some(parsed),
+        parsed: Some(std::sync::Arc::new(parsed)),
         parameter_count: 0,
         parameter_types: Vec::new(),
         described: true,
@@ -600,7 +600,11 @@ fn should_keep_cancellation_registered_while_prepared_portal_pages_are_written()
                 portal_name: "retained",
                 portal: &portal,
                 prepared: &prepared,
-                parsed: prepared.parsed.clone().expect("parsed statement"),
+                parsed: prepared
+                    .parsed
+                    .as_deref()
+                    .cloned()
+                    .expect("parsed statement"),
                 max_rows,
                 standalone: false,
             },

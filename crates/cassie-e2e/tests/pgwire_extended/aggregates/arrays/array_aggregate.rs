@@ -53,7 +53,7 @@ fn should_aggregate_array_inputs_into_a_higher_dimension_in_text_wire() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 0, true);
+    fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 0, 2);
     assert_eq!(
         wire::data_rows(frames),
         vec![vec![Some("[1:2][0:1]={{1,2},{3,4}}".to_owned())]]
@@ -76,7 +76,7 @@ fn should_aggregate_array_inputs_into_a_higher_dimension_in_binary_wire() {
     // Assert
     let frames = &batches[0];
     fixture::assert_success(frames);
-    fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 1, true);
+    fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 1, 2);
     assert_eq!(
         fixture::data_row_payloads(frames),
         vec![fixture::one_field_row(&nested_array_binary_value())]
@@ -134,7 +134,7 @@ fn should_reject_typed_null_array_inputs_before_distinct_aggregation() {
             );
         } else {
             fixture::assert_success(frames);
-            fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 0, true);
+            fixture::assert_single_column_descriptors(frames, (1_007, -1, -1), 0, 2);
             assert_eq!(crate::support_pgwire::data_rows(frames), vec![vec![None]]);
         }
     }

@@ -259,6 +259,16 @@ fn should_not_rerun_insert_when_completed_insert_portal_executes_again() {
         .await;
         assert_eq!(command_tags(&first), vec!["INSERT 0 1".to_string()]);
 
+        let selected = round_trip(
+            &mut reader,
+            &mut write_half,
+            vec![support::simple_query_frame(
+                "SELECT payload FROM portal_completed_insert",
+            )],
+        )
+        .await;
+        assert_eq!(data_values(&selected), vec!["once".to_string()]);
+
         // Act
         let again = round_trip(
             &mut reader,
@@ -269,18 +279,10 @@ fn should_not_rerun_insert_when_completed_insert_portal_executes_again() {
             ],
         )
         .await;
-        let selected = round_trip(
-            &mut reader,
-            &mut write_half,
-            vec![support::simple_query_frame(
-                "SELECT payload FROM portal_completed_insert",
-            )],
-        )
-        .await;
 
-        // Assert
-        assert_eq!(command_tags(&again), vec!["INSERT 0 0".to_string()]);
-        assert_eq!(data_values(&selected), vec!["once".to_string()]);
+        // Assert: PostgreSQL refuses to run a completed non-row portal again.
+        assert_eq!(support::error_code(&again).as_deref(), Some("55000"));
+        assert_eq!(command_tags(&again), Vec::<String>::new());
 
         drop(socket);
         server.stop().await;

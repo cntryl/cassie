@@ -100,7 +100,7 @@ pub fn assert_value(
         frames,
         (case.oid, case.typlen, case.typmod),
         format,
-        true,
+        2,
     );
     let field = if format == 0 {
         case.output_text
@@ -152,7 +152,7 @@ pub fn assert_batches(batches: &[fixture::Frames], expected: &[Expected]) {
                     frames,
                     (case.oid, case.typlen, case.typmod),
                     expected.format,
-                    true,
+                    2,
                 );
                 assert_eq!(
                     fixture::data_row_payloads(frames),

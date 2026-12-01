@@ -31,7 +31,15 @@ pub(super) enum StartupFrame {
 #[derive(Debug)]
 pub(super) enum HandshakeError {
     Closed,
+    /// Content error inside a correctly framed message; the stream stays aligned.
     Invalid(String),
+    /// Text that is not valid in the client encoding (SQLSTATE 22021); recoverable.
+    InvalidEncoding(String),
+    /// A well-framed message above Cassie's size cap whose body was discarded;
+    /// reported as SQLSTATE 54000 and the stream stays aligned.
+    Oversize(String),
+    /// Unrecoverable framing error; the byte stream can no longer be trusted.
+    Fatal(String),
 }
 
 #[derive(Debug)]
@@ -90,6 +98,10 @@ pub(super) struct SessionState {
     pub(super) prepared_result_descriptors:
         HashMap<u64, std::sync::Arc<crate::pgwire::protocol::PreparedResultDescriptor>>,
     pub(super) portals: HashMap<String, Portal>,
+    /// The statement each portal was bound from. A portal keeps what it needs
+    /// to run independent of its statement's name entry (Close, re-Parse of
+    /// the unnamed statement, or SQL DEALLOCATE).
+    pub(super) portal_statements: HashMap<String, PreparedStatement>,
     pub(super) portal_owners: PortalOwners,
     pub(super) portal_cursors: HashMap<String, crate::app::transport::portal::RetainedPortal>,
     pub(super) portal_frames: super::result_frames::PortalFrameOwners,
@@ -122,6 +134,7 @@ impl SessionState {
             prepared_statements: HashMap::new(),
             prepared_result_descriptors: HashMap::new(),
             portals: HashMap::new(),
+            portal_statements: HashMap::new(),
             portal_owners: PortalOwners::default(),
             portal_cursors: HashMap::new(),
             portal_frames: super::result_frames::PortalFrameOwners::default(),
@@ -161,7 +174,29 @@ impl SessionState {
         self.clear_portal_execution(name);
         self.portal_reads.remove(name);
         self.portal_owners.remove(name);
-        self.portals.remove(name)
+        self.portal_statements.remove(name);
+        let portal = self.portals.remove(name);
+        if let Some(portal) = portal.as_ref() {
+            self.release_prepared_descriptor(portal.prepared_id);
+        }
+        portal
+    }
+
+    /// Drops the cached result descriptor of a prepared statement once neither
+    /// its name entry nor any portal bound from it remains, so a portal keeps
+    /// validating the result type it was described with after Close.
+    pub(super) fn release_prepared_descriptor(&mut self, prepared_id: u64) {
+        let named = self
+            .prepared_statements
+            .values()
+            .any(|prepared| prepared.id == prepared_id);
+        let bound = self
+            .portals
+            .values()
+            .any(|portal| portal.prepared_id == prepared_id);
+        if !named && !bound {
+            self.prepared_result_descriptors.remove(&prepared_id);
+        }
     }
 
     /// Called only inside the captured Bind owner's publication guard.
@@ -220,12 +255,13 @@ impl SessionState {
         identity: crate::app::FailureAuthorityIdentity,
         runtime: &RuntimeState,
     ) {
-        let removed = self
+        let mut removed = self
             .portals
             .keys()
             .filter(|name| !self.portal_owners.belongs_to(name, identity))
             .cloned()
             .collect::<Vec<_>>();
+        removed.extend(self.portal_owners.expire_rolled_back(identity));
         self.remove_owned_portal_names(&removed, runtime);
     }
 
@@ -252,6 +288,16 @@ impl SessionState {
         });
     }
 
+    /// The statement a portal runs: its own retained copy, else the live entry.
+    pub(super) fn statement_for_portal(&self, portal: &Portal) -> Option<&PreparedStatement> {
+        self.portal_statements.get(&portal.name).or_else(|| {
+            self.prepared_statements
+                .get(&portal.statement_name)
+                .filter(|prepared| prepared.id == portal.prepared_id)
+        })
+    }
+
+    #[cfg(test)]
     pub(super) fn remove_portals_for_prepared_id(&mut self, prepared_id: u64) -> usize {
         let names = self
             .portals
@@ -269,10 +315,9 @@ impl SessionState {
     pub(super) fn reset_unnamed_query_objects(&mut self, runtime: &RuntimeState) {
         if let Some(statement) = self.prepared_statements.remove("") {
             runtime.record_pgwire_prepared_delta(-1);
-            self.prepared_result_descriptors.remove(&statement.id);
-            let removed = self.remove_portals_for_prepared_id(statement.id);
-            record_negative_delta(removed, |delta| runtime.record_pgwire_portal_delta(delta));
+            self.release_prepared_descriptor(statement.id);
         }
+        // Named portals own the statement they were bound from and survive.
         if self.remove_portal("").is_some() {
             runtime.record_pgwire_portal_delta(-1);
         }
@@ -301,9 +346,7 @@ impl SessionState {
         for name in removed {
             if let Some(prepared) = self.prepared_statements.remove(&name) {
                 runtime.record_pgwire_prepared_delta(-1);
-                self.prepared_result_descriptors.remove(&prepared.id);
-                let portals = self.remove_portals_for_prepared_id(prepared.id);
-                record_negative_delta(portals, |delta| runtime.record_pgwire_portal_delta(delta));
+                self.release_prepared_descriptor(prepared.id);
             }
         }
     }

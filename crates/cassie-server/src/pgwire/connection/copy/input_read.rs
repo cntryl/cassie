@@ -172,15 +172,21 @@ async fn read_admitted_body(
         .read_exact(&mut length)
         .await
         .map_err(|error| AdmittedBodyError::Wire(frame_read_error(&error, "length")))?;
-    let size = i32::from_be_bytes(length);
-    if size < 4 {
+    let declared = i32::from_be_bytes(length);
+    if declared < 4 {
         return Err(AdmittedBodyError::FramingInvalid);
     }
-    let size = usize::try_from(size).map_err(|_| AdmittedBodyError::FramingInvalid)?;
-    if size > super::super::MAX_FRONTEND_MESSAGE_BYTES {
+    let size = usize::try_from(declared).map_err(|_| AdmittedBodyError::FramingInvalid)?;
+    if i64::from(declared) > super::super::readers::MAX_PROTOCOL_MESSAGE_BYTES {
         return Err(AdmittedBodyError::FramingInvalid);
     }
     let bytes = size - 4;
+    if size > super::super::MAX_FRONTEND_MESSAGE_BYTES {
+        drain_body(reader, bytes).await?;
+        return Err(AdmittedBodyError::Resource(CassieError::ResourceLimit(
+            super::super::readers::oversize_message(size),
+        )));
+    }
     // CopyFail decoding constructs a string before the input body is released.
     let admission = if tag == b'f' {
         bytes.checked_mul(2)
@@ -220,6 +226,18 @@ async fn read_admitted_body(
         payload.extend_from_slice(&scratch[..size]);
     }
     Ok((payload, memory))
+}
+
+/// PostgreSQL converts a `CopyFail` message to the server encoding, so malformed
+/// UTF-8 is an encoding error (`22021`) naming the offending bytes.
+fn invalid_copy_fail_text(bytes: &[u8]) -> AdmittedBodyError {
+    let message = super::super::codecs::utf8_text::decode(bytes)
+        .err()
+        .map_or_else(
+            || "invalid byte sequence for encoding \"UTF8\"".to_string(),
+            |error| error.to_string(),
+        );
+    AdmittedBodyError::Wire(HandshakeError::InvalidEncoding(message))
 }
 
 async fn decode_admitted_frame(
@@ -265,15 +283,10 @@ async fn decode_admitted_frame(
                 next -= 1;
             }
             if next == start {
-                return Err(AdmittedBodyError::Wire(HandshakeError::Invalid(
-                    "invalid UTF-8 in startup option".into(),
-                )));
+                return Err(invalid_copy_fail_text(&payload[start..=start]));
             }
-            let chunk = std::str::from_utf8(&payload[start..next]).map_err(|_| {
-                AdmittedBodyError::Wire(HandshakeError::Invalid(
-                    "invalid UTF-8 in startup option".into(),
-                ))
-            })?;
+            let chunk = std::str::from_utf8(&payload[start..next])
+                .map_err(|_| invalid_copy_fail_text(&payload[start..next]))?;
             text.push_str(chunk);
             start = next;
             tokio::task::yield_now().await;

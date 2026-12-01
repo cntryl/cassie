@@ -346,7 +346,12 @@ async fn handle_startup(
             ConnectionStep::Break
         }
         Err(HandshakeError::Closed) => ConnectionStep::Break,
-        Err(HandshakeError::Invalid(_)) => {
+        Err(
+            HandshakeError::Invalid(_)
+            | HandshakeError::InvalidEncoding(_)
+            | HandshakeError::Oversize(_)
+            | HandshakeError::Fatal(_),
+        ) => {
             runtime.record_pgwire_protocol_error();
             let _ = write_error_response(
                 write_half,
@@ -477,7 +482,12 @@ async fn handle_password(
             }
         }
         Err(HandshakeError::Closed) => ConnectionStep::Break,
-        Err(HandshakeError::Invalid(error)) => {
+        Err(
+            HandshakeError::Invalid(error)
+            | HandshakeError::InvalidEncoding(error)
+            | HandshakeError::Oversize(error)
+            | HandshakeError::Fatal(error),
+        ) => {
             runtime.record_pgwire_protocol_error();
             let _ = write_error_response(
                 write_half,
@@ -527,7 +537,10 @@ async fn handle_ready(
         .await;
     }
     if next_tag == b'Q' {
-        return handle_simple_query(cassie, runtime, reader, write_half, state).await;
+        return Box::pin(handle_simple_query(
+            cassie, runtime, reader, write_half, state,
+        ))
+        .await;
     }
     extended::handle_frontend_message(
         cassie,
@@ -539,6 +552,17 @@ async fn handle_ready(
         &session,
     )
     .await
+}
+
+/// Reports an unrecoverable framing error as FATAL 08P01 and ends the connection.
+async fn fatal_framing_step(
+    runtime: &crate::runtime::RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    message: &str,
+) -> ConnectionStep {
+    runtime.record_pgwire_protocol_error();
+    let _ = write_error_response(write_half, &PgWireError::fatal_protocol(message)).await;
+    ConnectionStep::Break
 }
 
 async fn handle_sync_wait(
@@ -553,7 +577,16 @@ async fn handle_sync_wait(
     let message = match read_frontend_message(reader).await {
         Ok(message) => message,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
-        Err(HandshakeError::Invalid(_)) => return ConnectionStep::Continue(HandshakeState::Ready),
+        Err(HandshakeError::Fatal(message)) => {
+            return fatal_framing_step(runtime, write_half, &message).await;
+        }
+        Err(
+            HandshakeError::Invalid(_)
+            | HandshakeError::InvalidEncoding(_)
+            | HandshakeError::Oversize(_),
+        ) => {
+            return ConnectionStep::Continue(HandshakeState::Ready);
+        }
     };
     match message {
         state::FrontendMessage::Sync => {
@@ -587,6 +620,32 @@ async fn handle_sync_wait(
     ConnectionStep::Continue(HandshakeState::Ready)
 }
 
+async fn reject_simple_query_read(
+    runtime: &crate::runtime::RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    session: &CassieSession,
+    error: HandshakeError,
+) -> ConnectionStep {
+    let pg_error = match error {
+        HandshakeError::Closed => return ConnectionStep::Break,
+        HandshakeError::Fatal(message) => {
+            return fatal_framing_step(runtime, write_half, &message).await;
+        }
+        HandshakeError::InvalidEncoding(message) => {
+            PgWireError::new(PgWireSeverity::Error, "22021", message)
+        }
+        HandshakeError::Oversize(message) => {
+            PgWireError::new(PgWireSeverity::Error, "54000", message)
+        }
+        HandshakeError::Invalid(error) => {
+            runtime.record_pgwire_protocol_error();
+            PgWireError::protocol(format!("invalid simple query message: {error}"))
+        }
+    };
+    write_simple_query_error(runtime, write_half, state, session, pg_error).await
+}
+
 async fn handle_simple_query(
     cassie: Arc<Cassie>,
     runtime: &crate::runtime::RuntimeState,
@@ -608,15 +667,10 @@ async fn handle_simple_query(
     let sql = match read_simple_query_message(reader).await {
         Ok(sql) => sql,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
-        Err(HandshakeError::Invalid(error)) => {
-            runtime.record_pgwire_protocol_error();
-            return write_simple_query_error(
-                runtime,
-                write_half,
-                state,
-                &session,
-                PgWireError::protocol(format!("invalid simple query message: {error}")),
-            )
+        Err(error) => {
+            return Box::pin(reject_simple_query_read(
+                runtime, write_half, state, &session, error,
+            ))
             .await;
         }
     };

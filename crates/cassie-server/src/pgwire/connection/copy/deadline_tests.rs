@@ -315,10 +315,21 @@ fn should_reject_copy_fail_with_missing_null_or_invalid_utf8() {
             let outcome =
                 super::read_admitted_copy_message(None, None, &controls, &mut reader).await;
             // Assert
-            assert!(matches!(
-                outcome,
-                CopyReadOutcome::AdmittedMessage(Err(super::HandshakeError::Invalid(_)))
-            ));
+            // A missing terminator is a framing error; malformed UTF-8 is an
+            // encoding error (22021), as in PostgreSQL.
+            if payload == b"x" {
+                assert!(matches!(
+                    outcome,
+                    CopyReadOutcome::AdmittedMessage(Err(super::HandshakeError::Invalid(_)))
+                ));
+            } else {
+                assert!(matches!(
+                    outcome,
+                    CopyReadOutcome::AdmittedMessage(Err(super::HandshakeError::InvalidEncoding(
+                        _
+                    )))
+                ));
+            }
             assert_eq!(controls.current_query_memory_bytes(), 0);
         }
     });
@@ -342,8 +353,10 @@ fn should_report_invalid_utf8_before_trailing_bytes_in_copy_fail() {
         let outcome = super::read_admitted_copy_message(None, None, &controls, &mut reader).await;
         // Assert
         match outcome {
-            CopyReadOutcome::AdmittedMessage(Err(super::HandshakeError::Invalid(message))) => {
-                assert_eq!(message, "invalid UTF-8 in startup option");
+            CopyReadOutcome::AdmittedMessage(Err(super::HandshakeError::InvalidEncoding(
+                message,
+            ))) => {
+                assert_eq!(message, "invalid byte sequence for encoding \"UTF8\": 0xff");
             }
             _ => panic!("expected invalid UTF-8"),
         }

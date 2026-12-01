@@ -60,13 +60,22 @@ fn should_parse_binary_json_as_ordinary_json_with_preserved_error_mapping() {
         drop((rows, memory));
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
-    for field in [b"\x7bbad".as_slice(), b"true trailing", b"{bad\xff}"] {
+    for field in [b"\x7bbad".as_slice(), b"true trailing"] {
         let result = super::parse_binary_payload(&payload(field), &cassie, &statement, &controls);
         assert!(
             matches!(result, Err(super::super::filter::CopyWhereError::Cassie(CassieError::Parse(message))) if message == "COPY binary field 1 is invalid: invalid binary json value")
         );
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
+    // Malformed UTF-8 is a PostgreSQL text-receive error, not a JSON syntax error.
+    let result =
+        super::parse_binary_payload(&payload(b"{bad\xff}"), &cassie, &statement, &controls);
+    assert!(matches!(
+        result,
+        Err(super::super::filter::CopyWhereError::Cassie(CassieError::TypeInput(input)))
+            if input.sqlstate == "22021"
+    ));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
     let mut sql_null = payload(&[]);
     let field_length = b"PGCOPY\n\xff\r\n\0".len() + 8 + 2;
     sql_null[field_length..field_length + 4].copy_from_slice(&(-1_i32).to_be_bytes());

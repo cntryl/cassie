@@ -18,9 +18,11 @@ pub(super) fn decode_array(parameter: &[u8], expected_element_oid: i64) -> io::R
         return Err(invalid_data("array"));
     }
     binary_codec_for_oid(element_oid)?;
+    // PostgreSQL's `array_recv` only requires the flag to be 0 or 1; it does
+    // not cross-check it against the elements that follow.
     if dimensions == 0 {
         // The canonical empty array: no dimension header and no elements.
-        if has_null != 0 || cursor != parameter.len() {
+        if cursor != parameter.len() {
             return Err(invalid_data("array"));
         }
         return Ok(Value::Array(crate::types::SqlArray::empty()));
@@ -32,8 +34,10 @@ pub(super) fn decode_array(parameter: &[u8], expected_element_oid: i64) -> io::R
         let length = read_i32(parameter, &mut cursor, "array")?;
         let lower_bound = read_i32(parameter, &mut cursor, "array")?;
         let length_usize = usize::try_from(length).map_err(|_| invalid_data("array"))?;
-        crate::types::array_bounds::check_dimension_bounds(lower_bound, i64::from(length))
-            .map_err(|_| invalid_data("array"))?;
+        if length != 0 {
+            crate::types::array_bounds::check_dimension_bounds(lower_bound, i64::from(length))
+                .map_err(|_| invalid_data("array"))?;
+        }
         element_count = element_count
             .checked_mul(length_usize)
             .ok_or_else(|| invalid_data("array"))?;
@@ -42,6 +46,13 @@ pub(super) fn decode_array(parameter: &[u8], expected_element_oid: i64) -> io::R
             lower_bound,
         });
     }
+    if element_count == 0 {
+        // A zero-length dimension makes the whole value the empty array.
+        if cursor != parameter.len() {
+            return Err(invalid_data("array"));
+        }
+        return Ok(Value::Array(crate::types::SqlArray::empty()));
+    }
     let minimum_payload_bytes = element_count
         .checked_mul(std::mem::size_of::<i32>())
         .ok_or_else(|| invalid_data("array"))?;
@@ -49,12 +60,10 @@ pub(super) fn decode_array(parameter: &[u8], expected_element_oid: i64) -> io::R
         return Err(invalid_data("array"));
     }
     let mut values = Vec::with_capacity(element_count);
-    let mut sql_null_frame = false;
     let mut document_null_element = false;
     for index in 0..element_count {
         let element_length = read_i32(parameter, &mut cursor, "array")?;
         if element_length == -1 {
-            sql_null_frame = true;
             values.push(Value::Null);
             continue;
         }
@@ -67,14 +76,17 @@ pub(super) fn decode_array(parameter: &[u8], expected_element_oid: i64) -> io::R
             .ok_or_else(|| invalid_data("array"))?;
         cursor = end;
         let value = binary_to_value(bytes, element_oid).map_err(|error| {
-            temporal_error::array_error(timetz_error::array_error(error, index), index)
+            timetz_error::any_array_excess(
+                temporal_error::array_error(timetz_error::array_error(error, index), index),
+                index,
+            )
         })?;
         if matches!(value, Value::Json(ref document) if document.is_null()) {
             document_null_element = true;
         }
         values.push(value);
     }
-    if cursor != parameter.len() || (has_null == 0 && sql_null_frame) {
+    if cursor != parameter.len() {
         return Err(invalid_data("array"));
     }
     if document_null_element {
@@ -141,5 +153,56 @@ mod tests {
         };
         assert_eq!(array.dimensions()[0].lower_bound, 5);
         assert_eq!(array.dimensions()[0].length, 2);
+    }
+}
+
+#[cfg(test)]
+mod zero_dimension_tests {
+    use super::decode_array;
+    use crate::types::Value;
+
+    fn header(ndim: i32, has_null: i32, dimensions: &[(i32, i32)]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for field in [ndim, has_null, 23] {
+            bytes.extend_from_slice(&field.to_be_bytes());
+        }
+        for (length, lower_bound) in dimensions {
+            bytes.extend_from_slice(&length.to_be_bytes());
+            bytes.extend_from_slice(&lower_bound.to_be_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn should_decode_any_zero_length_dimension_as_empty_array() {
+        // Arrange
+        let single = header(1, 0, &[(0, 1)]);
+        let multi = header(2, 0, &[(2, 1), (0, 1)]);
+
+        // Act
+        let single = decode_array(&single, 23).ok();
+        let multi = decode_array(&multi, 23).ok();
+
+        // Assert
+        for decoded in [single, multi] {
+            let Some(Value::Array(array)) = decoded else {
+                panic!("zero-dimension array should decode");
+            };
+            assert_eq!(array.dimensions(), []);
+            assert_eq!(array.elements(), []);
+        }
+    }
+
+    #[test]
+    fn should_reject_trailing_bytes_after_zero_length_dimension() {
+        // Arrange
+        let mut parameter = header(1, 0, &[(0, 1)]);
+        parameter.push(0);
+
+        // Act
+        let result = decode_array(&parameter, 23);
+
+        // Assert
+        assert!(result.is_err());
     }
 }

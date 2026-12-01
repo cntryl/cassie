@@ -38,7 +38,7 @@ fn should_encode_declared_text_vector_parameters_in_binary_results() {
             frames,
             (fixture::VECTOR_TYPE_OID, -1, -1),
             1,
-            index % 2 == 1,
+            2 * usize::from(index % 2 == 1),
         );
         assert_eq!(
             fixture::data_row_payloads(frames),
@@ -80,7 +80,7 @@ fn should_preserve_declared_vector_parameter_text_spellings() {
             frames,
             (fixture::VECTOR_TYPE_OID, -1, -1),
             0,
-            describe,
+            2 * usize::from(describe),
         );
         assert_eq!(
             fixture::data_row_payloads(frames),
@@ -115,7 +115,7 @@ fn should_preserve_native_vector_parameters_in_binary_results() {
             frames,
             (fixture::VECTOR_TYPE_OID, -1, -1),
             1,
-            index % 2 == 1,
+            2 * usize::from(index % 2 == 1),
         );
         assert_eq!(
             fixture::data_row_payloads(frames),
@@ -160,7 +160,7 @@ fn should_reject_nonnullable_vector_nulls_before_document_publication() {
             frames,
             (fixture::VECTOR_TYPE_OID, -1, 2),
             i16::try_from(index % 2).expect("result format"),
-            true,
+            2,
         );
         assert_eq!(fixture::data_row_payloads(frames), Vec::<Vec<u8>>::new());
         assert_eq!(frames.iter().filter(|(tag, _)| *tag == b'C').count(), 0);
@@ -170,7 +170,7 @@ fn should_reject_nonnullable_vector_nulls_before_document_publication() {
         );
     }
     fixture::assert_success(&batches[4]);
-    fixture::assert_single_column_descriptors(&batches[4], (20, 8, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[4], (20, 8, -1), 0, 0);
     assert_eq!(
         fixture::data_row_payloads(&batches[4]),
         vec![fixture::one_field_row(b"0")]
@@ -214,24 +214,14 @@ fn should_preserve_nonnull_vector_width_validation_before_publication() {
     assert_eq!(batches.len(), 4);
     for frames in &batches[..2] {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(
-            frames,
-            (fixture::VECTOR_TYPE_OID, -1, 2),
-            1,
-            true,
-        );
+        fixture::assert_single_column_descriptors(frames, (fixture::VECTOR_TYPE_OID, -1, 2), 1, 2);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![fixture::one_field_row(VECTOR_BINARY)]
         );
     }
     assert_eq!(wire::error_code(&batches[2]).as_deref(), Some("22000"));
-    fixture::assert_single_column_descriptors(
-        &batches[2],
-        (fixture::VECTOR_TYPE_OID, -1, 2),
-        0,
-        true,
-    );
+    fixture::assert_single_column_descriptors(&batches[2], (fixture::VECTOR_TYPE_OID, -1, 2), 0, 2);
     assert_eq!(
         fixture::data_row_payloads(&batches[2]),
         Vec::<Vec<u8>>::new()
@@ -242,7 +232,7 @@ fn should_preserve_nonnull_vector_width_validation_before_publication() {
         Some(&b"I"[..])
     );
     fixture::assert_success(&batches[3]);
-    fixture::assert_single_column_descriptors(&batches[3], (20, 8, -1), 0, false);
+    fixture::assert_single_column_descriptors(&batches[3], (20, 8, -1), 0, 0);
     assert_eq!(
         fixture::data_row_payloads(&batches[3]),
         vec![fixture::one_field_row(b"2")]
@@ -282,12 +272,7 @@ fn should_preserve_finite_vector_boundaries_through_text_parameter_writes() {
     assert_eq!(frames.len(), 4);
     for (index, cycle) in frames.iter().enumerate() {
         fixture::assert_success(cycle);
-        fixture::assert_single_column_descriptors(
-            cycle,
-            (fixture::VECTOR_TYPE_OID, -1, 2),
-            1,
-            false,
-        );
+        fixture::assert_single_column_descriptors(cycle, (fixture::VECTOR_TYPE_OID, -1, 2), 1, 0);
         assert_eq!(
             fixture::data_row_payloads(cycle),
             vec![fixture::one_field_row(&binary)],
@@ -376,7 +361,7 @@ fn should_preserve_vector_text_write_error_precedence_before_publication() {
     }
     let count = frames.last().expect("count control");
     fixture::assert_success(count);
-    fixture::assert_single_column_descriptors(count, (20, 8, -1), 0, false);
+    fixture::assert_single_column_descriptors(count, (20, 8, -1), 0, 0);
     assert_eq!(
         fixture::data_row_payloads(count),
         vec![fixture::one_field_row(b"0")]
@@ -423,7 +408,7 @@ fn should_preserve_finite_vector_query_values_across_text_parameter_fallback() {
     assert_eq!(frames.len(), 4);
     for (index, frames) in frames.iter().enumerate() {
         fixture::assert_success(frames);
-        fixture::assert_single_column_descriptors(frames, (701, 8, -1), 1, false);
+        fixture::assert_single_column_descriptors(frames, (701, 8, -1), 1, 0);
         assert_eq!(
             fixture::data_row_payloads(frames),
             vec![fixture::one_field_row(&[0; 8])],

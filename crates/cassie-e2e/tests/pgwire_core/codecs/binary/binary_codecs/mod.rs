@@ -78,11 +78,43 @@ fn seed_unsupported_codecs(cassie: &Cassie) {
         .expect("insert unsupported codec row");
 }
 
+/// Like `start_extended_query`, but sends Describe(Portal) before Execute so the
+/// result carries a `RowDescription`; Execute alone never sends one.
+async fn start_described_extended_query(
+    cassie: Cassie,
+    statement: Vec<u8>,
+    bind: Vec<u8>,
+    execute: Vec<u8>,
+) -> (Vec<WireFrame>, support::PgwireServer) {
+    let name_end = execute[5..]
+        .iter()
+        .position(|byte| *byte == 0)
+        .expect("execute portal name terminator");
+    let portal = std::str::from_utf8(&execute[5..5 + name_end]).expect("portal name");
+    let describe = support::describe_portal_frame(portal);
+    start_extended_query_frames(cassie, vec![statement, bind, describe, execute]).await
+}
+
 async fn start_extended_query(
     cassie: Cassie,
     statement: Vec<u8>,
     bind: Vec<u8>,
     execute: Vec<u8>,
+) -> (Vec<WireFrame>, support::PgwireServer) {
+    start_extended_query_frames(cassie, vec![statement, bind, execute]).await
+}
+
+async fn start_extended_query_frames(
+    cassie: Cassie,
+    mut frames: Vec<Vec<u8>>,
+) -> (Vec<WireFrame>, support::PgwireServer) {
+    frames.push(support::sync_frame());
+    start_extended_batch(cassie, frames).await
+}
+
+async fn start_extended_batch(
+    cassie: Cassie,
+    frames: Vec<Vec<u8>>,
 ) -> (Vec<WireFrame>, support::PgwireServer) {
     let server = support::spawn_server(cassie).await;
     let socket = tokio::net::TcpStream::connect(server.addr)
@@ -90,13 +122,9 @@ async fn start_extended_query(
         .expect("connect pgwire");
     let (mut reader, mut writer) = tokio::io::split(socket);
     support::complete_startup(&mut reader, &mut writer).await;
-    support::write_frames(
-        &mut writer,
-        vec![statement, bind, execute, support::sync_frame()],
-    )
-    .await;
-    let frames = support::read_frames_until_ready(&mut reader).await;
-    (frames, server)
+    support::write_frames(&mut writer, frames).await;
+    let answer = support::read_frames_until_ready(&mut reader).await;
+    (answer, server)
 }
 
 fn read_binary_row(payload: &[u8]) -> Vec<Option<Vec<u8>>> {
@@ -149,3 +177,7 @@ fn empty_int_array_body() -> Vec<u8> {
 }
 
 include!("nulls.rs");
+
+include!("codec_parity.rs");
+
+include!("bind_parity.rs");

@@ -56,7 +56,7 @@ fn should_preserve_declared_boolean_array_bind_rejection() {
     for (input, frames) in inputs.into_iter().zip(batches) {
         assert_eq!(
             support::error_code(&frames).as_deref(),
-            Some("08P01"),
+            Some("22P02"),
             "{input}"
         );
         assert_eq!(
@@ -567,7 +567,8 @@ fn should_preserve_declared_boolean_oids_for_null_execution_without_describe() {
             );
             assert!(!frames.iter().any(|(tag, _)| *tag == b'T'));
         } else {
-            assert_eq!(result_oids(&frames), vec![16]);
+            // Execute never sends RowDescription; no Describe was sent.
+            assert!(!frames.iter().any(|(tag, _)| *tag == b'T'));
             assert_eq!(support::data_rows(&frames), vec![vec![None]]);
         }
     }

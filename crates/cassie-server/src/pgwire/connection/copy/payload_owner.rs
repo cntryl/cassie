@@ -77,7 +77,7 @@ pub(super) fn copy_fail_message(
     message: &str,
     controls: &QueryExecutionControls,
 ) -> Result<(String, QueryMemoryReservation), CassieError> {
-    let prefix = "COPY failed: ";
+    let prefix = "COPY from stdin failed: ";
     let length = prefix
         .len()
         .checked_add(message.len())

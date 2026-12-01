@@ -316,13 +316,15 @@ pub(super) fn validate_result_formats(
             "unsupported result format",
         ));
     }
-    if !result_formats.is_empty()
-        && result_formats.len() != 1
-        && result_formats.len() != columns.len()
-    {
+    // PostgreSQL checks the count only when the portal returns tuples.
+    if !columns.is_empty() && result_formats.len() > 1 && result_formats.len() != columns.len() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "unsupported result format count",
+            format!(
+                "bind message has {} result formats but query has {} columns",
+                result_formats.len(),
+                columns.len()
+            ),
         ));
     }
     for (index, column) in columns.iter().enumerate() {
@@ -417,6 +419,7 @@ pub(super) fn binary_to_value_with_vector(
                 .map(|path| Value::String(path.to_string()))
                 .map_err(|_| invalid_data(codec.name))
         }
+        BinaryCodecKind::Uuid if parameter.len() < 16 => Err(short_binary_data(false)),
         BinaryCodecKind::Uuid => uuid::Uuid::from_slice(parameter)
             .map(|value| Value::String(value.to_string()))
             .map_err(|_| invalid_data(codec.name)),
@@ -460,7 +463,7 @@ fn decode_extended_binary(
                 if kind == crate::types::extended::ExtendedType::Real
                     || message == crate::types::extended::network::INSUFFICIENT_DATA
                 {
-                    invalid_data(codec_name)
+                    short_binary_data(false)
                 } else {
                     io::Error::new(io::ErrorKind::InvalidData, ExcessBinaryData(codec_name))
                 }
@@ -675,6 +678,9 @@ fn encode_float8(value: &Value, type_name: &str) -> io::Result<Vec<u8>> {
 }
 
 fn fixed_bytes<const N: usize>(value: &[u8], type_name: &str) -> io::Result<[u8; N]> {
+    if value.len() < N {
+        return Err(short_binary_data(N == 1 && value.is_empty()));
+    }
     value.try_into().map_err(|_| invalid_data(type_name))
 }
 
@@ -896,6 +902,30 @@ pub(super) fn decode_hex_digit(byte: u8) -> Option<u8> {
 #[error("incorrect binary data format for {0}")]
 struct ExcessBinaryData(&'static str);
 
+/// A fixed-width binary value shorter than its type: PostgreSQL's
+/// `pq_copymsgbytes` ("insufficient data left in message") or, for an empty
+/// single-byte read, `pq_getmsgbyte` ("no data left in message").
+#[derive(Debug)]
+struct ShortBinaryData {
+    nothing_left: bool,
+}
+
+impl std::fmt::Display for ShortBinaryData {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(if self.nothing_left {
+            "no data left in message"
+        } else {
+            "insufficient data left in message"
+        })
+    }
+}
+
+impl std::error::Error for ShortBinaryData {}
+
+fn short_binary_data(nothing_left: bool) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, ShortBinaryData { nothing_left })
+}
+
 pub(super) fn binary_error_sqlstate(error: &io::Error) -> Option<&'static str> {
     let error = error.get_ref()?;
     if let Some(state) = timetz_error::sqlstate(error).or_else(|| temporal_error::sqlstate(error)) {
@@ -931,7 +961,7 @@ pub(super) fn utf8_copy_error(error: &io::Error) -> Option<crate::types::extende
 }
 
 pub(super) fn temporal_scalar_excess(error: &io::Error) -> bool {
-    error.get_ref().is_some_and(|error| {
-        temporal_error::scalar_excess(error) || timetz_error::scalar_excess(error)
-    })
+    error
+        .get_ref()
+        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ExcessBinaryData>)
 }

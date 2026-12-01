@@ -75,6 +75,9 @@ pub(super) fn normalize_element(
             .as_bool()
             .map(JsonValue::Bool)
             .ok_or_else(|| "boolean array element expects bool".to_string()),
+        DataType::Float if crate::types::array_value::non_finite_float(&value).is_some() => {
+            Ok(value)
+        }
         DataType::Float => value
             .as_f64()
             .and_then(serde_json::Number::from_f64)

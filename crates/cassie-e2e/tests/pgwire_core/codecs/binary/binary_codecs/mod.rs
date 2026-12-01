@@ -179,3 +179,5 @@ fn empty_int_array_body() -> Vec<u8> {
 include!("nulls.rs");
 
 include!("codec_parity.rs");
+
+include!("bind_parity.rs");

@@ -76,7 +76,10 @@ pub(super) fn decode_array(parameter: &[u8], expected_element_oid: i64) -> io::R
             .ok_or_else(|| invalid_data("array"))?;
         cursor = end;
         let value = binary_to_value(bytes, element_oid).map_err(|error| {
-            temporal_error::array_error(timetz_error::array_error(error, index), index)
+            timetz_error::any_array_excess(
+                temporal_error::array_error(timetz_error::array_error(error, index), index),
+                index,
+            )
         })?;
         if matches!(value, Value::Json(ref document) if document.is_null()) {
             document_null_element = true;

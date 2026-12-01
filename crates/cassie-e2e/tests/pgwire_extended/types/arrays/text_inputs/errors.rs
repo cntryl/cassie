@@ -1,7 +1,7 @@
 #[test]
 fn should_reject_scalar_array_text_elements_outside_the_declared_domain() {
     // Arrange
-    let cases: [(i32, &[u8]); 23] = [
+    let cases: [(i32, &[u8]); 22] = [
         (1005, b"{32768}"),
         (1005, b"[32768]"),
         (1007, b"{-2147483649}"),
@@ -12,7 +12,6 @@ fn should_reject_scalar_array_text_elements_outside_the_declared_domain() {
         (1005, b"[true]"),
         (1000, b"{not-a-boolean}"),
         (1000, b"[1]"),
-        (1022, b"{NaN}"),
         (1022, b"[true]"),
         (1009, b"[1]"),
         (2951, b"{not-a-uuid}"),

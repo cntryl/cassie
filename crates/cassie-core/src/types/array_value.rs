@@ -644,6 +644,18 @@ fn collect_rectangular(
     Ok(())
 }
 
+/// Non-finite FLOAT array elements have no JSON number form, so their text
+/// array input keeps PostgreSQL's spelling as a JSON string.
+#[must_use]
+pub fn non_finite_float(value: &JsonValue) -> Option<f64> {
+    match value.as_str()? {
+        "NaN" => Some(f64::NAN),
+        "Infinity" => Some(f64::INFINITY),
+        "-Infinity" => Some(f64::NEG_INFINITY),
+        _ => None,
+    }
+}
+
 fn scalar_from_json(value: &JsonValue, data_type: &DataType) -> Result<Value, String> {
     use DataType as Type;
     match data_type {
@@ -652,7 +664,10 @@ fn scalar_from_json(value: &JsonValue, data_type: &DataType) -> Result<Value, St
         Type::SmallInt | Type::Int | Type::BigInt | Type::ObjectId(_) => {
             value.as_i64().map(Value::Int64)
         }
-        Type::Float => value.as_f64().map(Value::Float64),
+        Type::Float => value
+            .as_f64()
+            .or_else(|| non_finite_float(value))
+            .map(Value::Float64),
         Type::Extended(kind) => {
             if let Ok(typed) = kind.from_json(value) {
                 Some(Value::Typed(typed))

@@ -222,6 +222,18 @@ async fn read_admitted_body(
     Ok((payload, memory))
 }
 
+/// PostgreSQL converts a `CopyFail` message to the server encoding, so malformed
+/// UTF-8 is an encoding error (`22021`) naming the offending bytes.
+fn invalid_copy_fail_text(bytes: &[u8]) -> AdmittedBodyError {
+    let message = super::super::codecs::utf8_text::decode(bytes)
+        .err()
+        .map_or_else(
+            || "invalid byte sequence for encoding \"UTF8\"".to_string(),
+            |error| error.to_string(),
+        );
+    AdmittedBodyError::Wire(HandshakeError::InvalidEncoding(message))
+}
+
 async fn decode_admitted_frame(
     tag: u8,
     memory: QueryMemoryReservation,
@@ -265,15 +277,10 @@ async fn decode_admitted_frame(
                 next -= 1;
             }
             if next == start {
-                return Err(AdmittedBodyError::Wire(HandshakeError::Invalid(
-                    "invalid UTF-8 in startup option".into(),
-                )));
+                return Err(invalid_copy_fail_text(&payload[start..=start]));
             }
-            let chunk = std::str::from_utf8(&payload[start..next]).map_err(|_| {
-                AdmittedBodyError::Wire(HandshakeError::Invalid(
-                    "invalid UTF-8 in startup option".into(),
-                ))
-            })?;
+            let chunk = std::str::from_utf8(&payload[start..next])
+                .map_err(|_| invalid_copy_fail_text(&payload[start..next]))?;
             text.push_str(chunk);
             start = next;
             tokio::task::yield_now().await;

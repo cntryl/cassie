@@ -12,6 +12,44 @@ type CopyRowsWithMemory = (
 enum LineEnding {
     Lf,
     Crlf,
+    Cr,
+}
+
+fn literal_newline() -> CassieError {
+    DiagnosticError::new("22P04", "literal newline found in data")
+        .with_hint("Use \"\\n\" to represent newline.")
+        .into()
+}
+
+fn literal_carriage_return() -> CassieError {
+    DiagnosticError::new("22P04", "literal carriage return found in data")
+        .with_hint("Use \"\\r\" to represent carriage return.")
+        .into()
+}
+
+/// Classifies the byte at `index` as a record terminator the way PostgreSQL's
+/// line reader does: the first terminator fixes the payload's style and any
+/// other newline or carriage return afterwards is an error.
+fn terminator_at(
+    payload: &[u8],
+    index: usize,
+    ending: Option<LineEnding>,
+) -> Result<Option<(usize, LineEnding)>, CassieError> {
+    match payload[index] {
+        b'\n' => match ending {
+            None | Some(LineEnding::Lf) => Ok(Some((1, LineEnding::Lf))),
+            Some(_) => Err(literal_newline()),
+        },
+        b'\r' => {
+            let crlf = payload.get(index + 1) == Some(&b'\n');
+            match ending {
+                None | Some(LineEnding::Crlf) if crlf => Ok(Some((2, LineEnding::Crlf))),
+                None | Some(LineEnding::Cr) => Ok(Some((1, LineEnding::Cr))),
+                Some(_) => Err(literal_carriage_return()),
+            }
+        }
+        _ => Ok(None),
+    }
 }
 
 fn not_alone() -> CassieError {
@@ -34,6 +72,8 @@ fn check_end_marker(
         LineEnding::Lf
     } else if rest.starts_with(b"\r\n") {
         LineEnding::Crlf
+    } else if rest.starts_with(b"\r") {
+        LineEnding::Cr
     } else {
         return Err(not_alone());
     };
@@ -81,10 +121,12 @@ pub(super) fn parse_text_payload(
             continue;
         }
         let delimiter_match = payload[index..].starts_with(delimiter);
-        let newline = !delimiter_match && payload[index] == b'\n';
-        let crlf =
-            !delimiter_match && payload[index] == b'\r' && payload.get(index + 1) == Some(&b'\n');
-        if delimiter_match || newline || crlf {
+        let terminator = if delimiter_match {
+            None
+        } else {
+            terminator_at(payload, index, ending)?
+        };
+        if delimiter_match || terminator.is_some() {
             push_text_field(
                 &mut row,
                 &mut row_memory,
@@ -92,28 +134,10 @@ pub(super) fn parse_text_payload(
                 null_marker,
                 controls,
             )?;
-            index += if delimiter_match {
-                delimiter.len()
-            } else if crlf {
-                2
-            } else {
-                1
-            };
+            index += terminator.map_or(delimiter.len(), |(length, _)| length);
             field_start = index;
-            if newline || crlf {
+            if let Some((_, style)) = terminator {
                 line_start = index;
-                let style = if crlf {
-                    LineEnding::Crlf
-                } else {
-                    LineEnding::Lf
-                };
-                if ending.is_some_and(|previous| previous != style) {
-                    return Err(DiagnosticError::new(
-                        "22P04",
-                        "mixed record endings in text COPY data",
-                    )
-                    .into());
-                }
                 ending = Some(style);
                 crate::app::copy_decode::grow_text_vec(&mut rows, &mut memory, controls)?;
                 rows.push(std::mem::take(&mut row));

@@ -680,9 +680,21 @@ fn parse_float_element(text: &str) -> Result<JsonValue, TextArrayError> {
             format!("\"{text}\" is out of range for type double precision"),
         ),
     })?;
-    serde_json::Number::from_f64(parsed)
-        .map(JsonValue::Number)
-        .ok_or_else(|| TextArrayError::Invalid("non-finite float array element".to_string()))
+    Ok(serde_json::Number::from_f64(parsed).map_or_else(
+        || {
+            JsonValue::String(
+                if parsed.is_nan() {
+                    "NaN"
+                } else if parsed.is_sign_positive() {
+                    "Infinity"
+                } else {
+                    "-Infinity"
+                }
+                .to_string(),
+            )
+        },
+        JsonValue::Number,
+    ))
 }
 
 fn parse_element(value: String, data_type: &DataType) -> Result<JsonValue, String> {

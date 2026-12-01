@@ -60,7 +60,7 @@ fn should_admit_exact_copy_failure_error_text_with_release_it() {
     // Act
     let (text, memory) = super::copy_fail_message("reason", &controls).expect("message");
     // Assert
-    assert_eq!(text, "COPY failed: reason");
+    assert_eq!(text, "COPY from stdin failed: reason");
     assert_eq!(controls.current_query_memory_bytes(), text.capacity());
     drop((text, memory));
     assert_eq!(controls.current_query_memory_bytes(), 0);

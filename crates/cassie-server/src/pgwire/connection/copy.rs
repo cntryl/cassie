@@ -830,7 +830,10 @@ async fn handle_simple_copy_from_stdin(
             Err(HandshakeError::Fatal(message)) => {
                 return write_fatal_framing_message(write_half, message).await;
             }
-            Err(HandshakeError::Invalid(error) | HandshakeError::InvalidEncoding(error)) => {
+            Err(HandshakeError::InvalidEncoding(message)) => {
+                break PgWireError::new(PgWireSeverity::Error, "22021", message);
+            }
+            Err(HandshakeError::Invalid(error)) => {
                 break PgWireError::protocol(format!("invalid COPY message: {error}"));
             }
         }

@@ -38,6 +38,15 @@ pub(super) async fn handle_bind(
         .get(&statement)
         .cloned()
         .ok_or_else(|| missing_statement_error(&statement))?;
+    if parameters.len() != prepared.parameter_count {
+        return Err(ExtendedQueryError::protocol(format!(
+            "bind message supplies {} parameters, but prepared statement \"{}\" requires {}",
+            parameters.len(),
+            prepared.name,
+            prepared.parameter_count
+        )));
+    }
+    validate_format_count(parameter_formats.len(), parameters.len(), "parameter")?;
     reject_duplicate_named_portal(state, session, runtime, &portal)?;
     check_prepared_storage_admission(&cassie, &prepared)?;
     let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
@@ -64,15 +73,6 @@ pub(super) async fn handle_bind(
         validate_result_formats(columns, &result_formats)
             .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
     }
-    if parameters.len() != prepared.parameter_count {
-        return Err(ExtendedQueryError::protocol(format!(
-            "bind message supplies {} parameters, but prepared statement \"{}\" requires {}",
-            parameters.len(),
-            prepared.name,
-            prepared.parameter_count
-        )));
-    }
-    validate_format_count(parameter_formats.len(), parameters.len(), "parameter")?;
 
     let vector_oid = session_vector_oid(&cassie, session);
     let user_types = bind_parameters::user_parameters(&cassie, session, &prepared.parameter_types);

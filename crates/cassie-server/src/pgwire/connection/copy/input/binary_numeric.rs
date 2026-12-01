@@ -8,7 +8,7 @@ mod tests;
 
 fn invalid(column: usize, short: bool) -> CassieError {
     let message = if short {
-        "invalid binary numeric value"
+        "insufficient data left in message"
     } else {
         "incorrect binary data format for numeric"
     };

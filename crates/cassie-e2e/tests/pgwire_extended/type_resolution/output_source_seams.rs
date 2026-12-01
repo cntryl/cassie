@@ -436,7 +436,13 @@ fn assert_columns(
         .filter(|(tag, _)| *tag == b'T')
         .map(|(_, payload)| wire::parse_row_description(payload))
         .collect::<Vec<_>>();
-    assert_eq!(descriptions.len(), if described { 2 } else { 1 });
+    // Execute never sends RowDescription (PostgreSQL); a cycle that is not fully
+    // `described` carries at most the descriptor of its own explicit Describe.
+    if described {
+        assert_eq!(descriptions.len(), 2);
+    } else {
+        assert!(descriptions.len() <= 1, "unexpected RowDescription count");
+    }
     for (index, actual) in descriptions.into_iter().enumerate() {
         assert_eq!(actual.len(), expected.len());
         for (actual, (name, oid, size, modifier)) in actual.iter().zip(expected) {

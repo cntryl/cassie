@@ -50,7 +50,15 @@ pub fn assert_single_column_descriptors(
         .filter(|(tag, _)| *tag == b'T')
         .map(|(_, body)| wire::parse_row_description(body))
         .collect::<Vec<_>>();
-    assert_eq!(descriptions.len(), if described { 2 } else { 1 });
+    // Like PostgreSQL, Execute never sends RowDescription: only explicit
+    // Describe(Statement) and Describe(Portal) frames do. A cycle without
+    // `described` therefore carries at most the single descriptor of its own
+    // Describe, and none when it sent no Describe at all.
+    if described {
+        assert_eq!(descriptions.len(), 2);
+    } else {
+        assert!(descriptions.len() <= 1, "unexpected RowDescription count");
+    }
     let mut active_vector_oid = None;
     for (index, columns) in descriptions.into_iter().enumerate() {
         assert_eq!(columns.len(), 1);

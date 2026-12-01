@@ -189,6 +189,7 @@ fn should_stream_case_distinct_columns_without_crossing_identifier_keys() {
                     "SELECT \"a\", \"A\" FROM portal_case_distinct",
                 ),
                 support::bind_frame("case_distinct_portal", "case_distinct_stmt", &[]),
+                support::describe_portal_frame("case_distinct_portal"),
                 support::execute_limited_frame("case_distinct_portal", 1),
                 support::sync_frame(),
             ],
@@ -204,6 +205,15 @@ fn should_stream_case_distinct_columns_without_crossing_identifier_keys() {
         )
         .await;
         let second_page = support::read_frames_until_ready(&mut reader).await;
+        support::write_frames(
+            &mut write_half,
+            vec![
+                support::execute_limited_frame("case_distinct_portal", 1),
+                support::sync_frame(),
+            ],
+        )
+        .await;
+        let third_page = support::read_frames_until_ready(&mut reader).await;
 
         // Assert
         let mut rows = first_page
@@ -222,7 +232,10 @@ fn should_stream_case_distinct_columns_without_crossing_identifier_keys() {
         );
         assert_eq!(support::row_description_names(&first_page), vec!["a", "A"]);
         assert!(first_page.iter().any(|(tag, _)| *tag == b's'));
-        assert!(second_page.iter().any(|(tag, _)| *tag == b'C'));
+        // PostgreSQL suspends a page that exactly fills the row limit; only the
+        // following empty Execute reports completion.
+        assert!(second_page.iter().any(|(tag, _)| *tag == b's'));
+        assert!(third_page.iter().any(|(tag, _)| *tag == b'C'));
 
         drop(socket);
         server.abort();

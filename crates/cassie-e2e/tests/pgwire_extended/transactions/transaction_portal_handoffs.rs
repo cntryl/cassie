@@ -130,7 +130,7 @@ fn should_roll_back_implicit_read_ownership_on_revoked_copy_access() {
         .await;
         let prefix = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             let mut frames = Vec::new();
-            for _ in 0..5 {
+            for _ in 0..4 {
                 frames.push(wire::read_wire_frame(&mut reader).await);
             }
             frames
@@ -139,7 +139,7 @@ fn should_roll_back_implicit_read_ownership_on_revoked_copy_access() {
         .expect("execution barrier before revocation");
         assert_eq!(
             prefix.iter().map(|frame| frame.0).collect::<Vec<_>>(),
-            b"12TDC"
+            b"12DC"
         );
         cassie
             .execute_sql(

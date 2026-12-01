@@ -35,6 +35,7 @@ fn should_preserve_json_array_wire_identity_across_suspended_pages() {
         wire::describe_portal_frame(""),
         wire::execute_limited_frame("", 1),
         wire::execute_limited_frame("", 1),
+        wire::execute_limited_frame("", 1),
         wire::sync_frame(),
     ];
 
@@ -45,7 +46,9 @@ fn should_preserve_json_array_wire_identity_across_suspended_pages() {
     let frames = &batches[0];
     fixture::assert_success(frames);
     fixture::assert_single_column_descriptors(frames, (199, -1, -1), 1, true);
-    assert_eq!(frames.iter().filter(|(tag, _)| *tag == b's').count(), 1);
+    // The second page exactly fills the limit, so it suspends too; only the
+    // third Execute completes the portal (PostgreSQL behavior).
+    assert_eq!(frames.iter().filter(|(tag, _)| *tag == b's').count(), 2);
     assert_eq!(frames.iter().filter(|(tag, _)| *tag == b'C').count(), 1);
     assert_eq!(
         fixture::data_row_payloads(frames),

@@ -55,7 +55,8 @@ fn should_accept_result_format_codes_for_statements_that_return_no_rows() {
 
 #[test]
 fn should_reject_result_format_count_that_does_not_match_returned_columns() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_bind("SELECT 1, 2", &[], &[], &[], &[0, 0, 0]);
 
     // Assert
@@ -68,7 +69,8 @@ fn should_reject_result_format_count_that_does_not_match_returned_columns() {
 
 #[test]
 fn should_check_parameter_count_before_result_formats() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_bind("SELECT $1::int", &[], &[], &[], &[0, 0]);
 
     // Assert
@@ -171,7 +173,8 @@ fn run_copy_fail(message: &[u8]) -> Vec<WireFrame> {
 
 #[test]
 fn should_report_invalid_utf8_copy_fail_message_as_invalid_byte_sequence() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_copy_fail(b"bad\xff");
 
     // Assert
@@ -184,7 +187,8 @@ fn should_report_invalid_utf8_copy_fail_message_as_invalid_byte_sequence() {
 
 #[test]
 fn should_report_valid_copy_fail_message_as_query_canceled() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_copy_fail(b"plain");
 
     // Assert
@@ -211,7 +215,8 @@ fn should_accept_non_finite_float_array_text_parameters() {
 
 #[test]
 fn should_accept_non_finite_float_array_sql_literals() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_no_parameter("SELECT '{NaN,Infinity,-Infinity}'::float8[]");
 
     // Assert

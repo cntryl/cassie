@@ -394,7 +394,7 @@ fn over_cap_frame(tag: u8, filler: u8) -> Vec<u8> {
 }
 
 #[test]
-fn should_discard_oversized_simple_query_and_stay_in_sync_with_program_limit_error() {
+fn should_stay_in_sync_after_discarding_oversized_simple_query_with_program_limit_error() {
     // Arrange
     let mut oversized = over_cap_frame(b'Q', b'x');
     // A valid C-string would end in NUL; the body is discarded without decoding.

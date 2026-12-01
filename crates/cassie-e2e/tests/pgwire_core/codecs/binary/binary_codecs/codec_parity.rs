@@ -238,8 +238,9 @@ fn should_quote_ascii_whitespace_in_text_array_output() {
 
 #[test]
 fn should_report_invalid_json_text_parameter_as_invalid_text_representation() {
-    // Arrange / Act
-    let frames = run_single_parameter("SELECT $1::json", 114, 0, b"{bad");
+    // Arrange
+    // Act
+    let frames = run_single_parameter("SELECT $1::json", 114, 0, b"\x7bbad");
 
     // Assert
     assert_sqlstate(&frames, "22P02");
@@ -247,8 +248,9 @@ fn should_report_invalid_json_text_parameter_as_invalid_text_representation() {
 
 #[test]
 fn should_report_invalid_jsonb_text_parameter_as_invalid_text_representation() {
-    // Arrange / Act
-    let frames = run_single_parameter("SELECT $1::jsonb", 3802, 0, b"{bad");
+    // Arrange
+    // Act
+    let frames = run_single_parameter("SELECT $1::jsonb", 3802, 0, b"\x7bbad");
 
     // Assert
     assert_sqlstate(&frames, "22P02");
@@ -256,8 +258,9 @@ fn should_report_invalid_jsonb_text_parameter_as_invalid_text_representation() {
 
 #[test]
 fn should_report_malformed_array_text_parameter_as_invalid_text_representation() {
-    // Arrange / Act
-    let frames = run_single_parameter("SELECT $1::int4[]", INT4_ARRAY_OID, 0, b"{1,");
+    // Arrange
+    // Act
+    let frames = run_single_parameter("SELECT $1::int4[]", INT4_ARRAY_OID, 0, b"\x7b1,");
 
     // Assert
     assert_sqlstate(&frames, "22P02");
@@ -265,7 +268,8 @@ fn should_report_malformed_array_text_parameter_as_invalid_text_representation()
 
 #[test]
 fn should_report_invalid_numeric_text_parameter_as_invalid_text_representation() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_single_parameter("SELECT $1::numeric", 1_700, 0, b"abc");
 
     // Assert
@@ -274,7 +278,8 @@ fn should_report_invalid_numeric_text_parameter_as_invalid_text_representation()
 
 #[test]
 fn should_reject_uuid_text_parameter_with_surrounding_whitespace() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_single_parameter(
         "SELECT $1::uuid",
         2_950,
@@ -288,7 +293,8 @@ fn should_reject_uuid_text_parameter_with_surrounding_whitespace() {
 
 #[test]
 fn should_reject_uuid_text_parameter_with_urn_prefix() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_single_parameter(
         "SELECT $1::uuid",
         2_950,
@@ -302,7 +308,8 @@ fn should_reject_uuid_text_parameter_with_urn_prefix() {
 
 #[test]
 fn should_accept_uuid_text_parameter_with_hyphen_after_any_four_digit_group() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_single_parameter(
         "SELECT $1::uuid",
         2_950,
@@ -316,7 +323,8 @@ fn should_accept_uuid_text_parameter_with_hyphen_after_any_four_digit_group() {
 
 #[test]
 fn should_accept_uuid_text_parameter_in_braces() {
-    // Arrange / Act
+    // Arrange
+    // Act
     let frames = run_single_parameter(
         "SELECT $1::uuid",
         2_950,
@@ -520,7 +528,7 @@ fn should_reject_binary_copy_text_fields_with_nul_or_invalid_utf8() {
 }
 
 #[test]
-fn should_reject_binary_copy_json_and_array_text_with_nul_or_invalid_utf8() {
+fn should_reject_binary_copy_json_array_text_given_invalid_text_bytes() {
     // Arrange
     let text_array_nul = binary_array(1, 0, 25, &[(1, 1)], &[Some(vec![0x61, 0x00])]);
     let cases: [(&str, Vec<u8>, &str); 5] = [

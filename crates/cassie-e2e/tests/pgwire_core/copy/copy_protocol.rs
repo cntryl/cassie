@@ -421,19 +421,24 @@ fn should_answer_next_query_after_rejected_restore_image() {
     let _ = std::fs::remove_dir_all(path);
 }
 
-async fn assert_fatal_framing_after_copy_data_length(
+struct CopyFramingObservation {
+    tag: u8,
+    payload: Vec<u8>,
+    closed: bool,
+    rest: Vec<u8>,
+}
+
+async fn send_copy_data_with_length(
     reader: &mut (impl AsyncRead + Unpin),
     writer: &mut (impl AsyncWrite + Unpin),
     length: i32,
-) {
+) -> CopyFramingObservation {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     start_copy(reader, writer, COPY_ROWS_SQL).await;
     let mut frame = vec![b'd'];
     frame.extend_from_slice(&length.to_be_bytes());
     frame.extend_from_slice(&support::simple_query_frame("SELECT 4242"));
-
-    // Act
     writer.write_all(&frame).await.expect("write frame");
     let (tag, payload) = tokio::time::timeout(ANSWER_LIMIT, support::read_wire_frame(reader))
         .await
@@ -441,16 +446,24 @@ async fn assert_fatal_framing_after_copy_data_length(
     let mut rest = Vec::new();
     let closed = tokio::time::timeout(ANSWER_LIMIT, reader.read_to_end(&mut rest))
         .await
-        .expect("connection should close");
+        .expect("connection should close")
+        .is_ok();
+    CopyFramingObservation {
+        tag,
+        payload,
+        closed,
+        rest,
+    }
+}
 
-    // Assert
-    assert_eq!(tag, b'E');
-    let fields = support::parse_error_fields(&payload);
+fn assert_fatal_framing(observation: &CopyFramingObservation) {
+    let fields = support::parse_error_fields(&observation.payload);
+    assert_eq!(observation.tag, b'E');
     assert!(fields.contains(&('S', "FATAL".to_string())));
     assert!(fields.contains(&('C', "08P01".to_string())));
-    assert!(closed.is_ok());
+    assert!(observation.closed);
     assert!(
-        rest.is_empty(),
+        observation.rest.is_empty(),
         "nothing may be executed after the bad frame"
     );
 }
@@ -461,7 +474,11 @@ fn should_close_with_fatal_error_when_copy_data_length_is_below_minimum() {
     let (cassie, path) = configured_cassie("copy-framing-short");
 
     run(cassie, async |reader, writer| {
-        assert_fatal_framing_after_copy_data_length(reader, writer, 2).await;
+        // Act
+        let observation = send_copy_data_with_length(reader, writer, 2).await;
+
+        // Assert
+        assert_fatal_framing(&observation);
     });
     let _ = std::fs::remove_dir_all(path);
 }
@@ -472,13 +489,17 @@ fn should_close_with_fatal_error_when_copy_data_length_exceeds_maximum() {
     let (cassie, path) = configured_cassie("copy-framing-long");
 
     run(cassie, async |reader, writer| {
-        assert_fatal_framing_after_copy_data_length(reader, writer, i32::MAX).await;
+        // Act
+        let observation = send_copy_data_with_length(reader, writer, i32::MAX).await;
+
+        // Assert
+        assert_fatal_framing(&observation);
     });
     let _ = std::fs::remove_dir_all(path);
 }
 
 #[test]
-fn should_drain_oversized_copy_data_and_answer_next_query_with_program_limit_error() {
+fn should_resume_after_draining_oversized_copy_data_with_program_limit_error() {
     // Arrange
     let (cassie, path) = configured_cassie("copy-framing-over-cap");
     let size = 20 * 1024 * 1024;

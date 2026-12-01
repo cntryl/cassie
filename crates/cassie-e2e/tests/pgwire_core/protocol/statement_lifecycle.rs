@@ -127,30 +127,76 @@ fn should_keep_bound_portal_executable_after_sql_deallocate() {
     assert_selected_one(&answers[3]);
 }
 
-#[test]
-fn should_reject_parse_bind_and_describe_statement_in_aborted_transaction() {
-    // Arrange
+/// Prepares statement `pre`, aborts a transaction, then runs `step` as one cycle.
+fn run_in_aborted_transaction(step: Vec<Vec<u8>>) -> Frames {
     let script = vec![
         vec![parse_frame("pre", "SELECT 1"), sync_frame()],
         q("BEGIN"),
         q("SELECT 1/0"),
-        vec![parse_frame("fp", "SELECT 1"), sync_frame()],
-        vec![bind_frame("bp", "pre", &[]), sync_frame()],
-        vec![describe_statement_frame("pre"), sync_frame()],
-        vec![close_statement_frame("pre"), sync_frame()],
-        vec![parse_frame("fe", ""), sync_frame()],
+        step,
     ];
+    let (mut answers, _) = run_script(script);
+    answers.pop().expect("step answer")
+}
+
+#[test]
+fn should_reject_parse_in_aborted_transaction() {
+    // Arrange
+    let step = vec![parse_frame("fp", "SELECT 1"), sync_frame()];
 
     // Act
-    let (answers, _) = run_script(script);
+    let answer = run_in_aborted_transaction(step);
 
     // Assert
-    let aborted = Some("25P02".to_string());
-    assert_eq!(error_code(&answers[3]), aborted);
-    assert_eq!(error_code(&answers[4]), aborted);
-    assert_eq!(error_code(&answers[5]), aborted);
-    assert_eq!(tags(&answers[6]), "3Z");
-    assert_eq!(tags(&answers[7]), "1Z");
+    assert_eq!(error_code(&answer).as_deref(), Some("25P02"));
+}
+
+#[test]
+fn should_reject_bind_in_aborted_transaction() {
+    // Arrange
+    let step = vec![bind_frame("bp", "pre", &[]), sync_frame()];
+
+    // Act
+    let answer = run_in_aborted_transaction(step);
+
+    // Assert
+    assert_eq!(error_code(&answer).as_deref(), Some("25P02"));
+}
+
+#[test]
+fn should_reject_describe_statement_in_aborted_transaction() {
+    // Arrange
+    let step = vec![describe_statement_frame("pre"), sync_frame()];
+
+    // Act
+    let answer = run_in_aborted_transaction(step);
+
+    // Assert
+    assert_eq!(error_code(&answer).as_deref(), Some("25P02"));
+}
+
+#[test]
+fn should_allow_close_statement_in_aborted_transaction() {
+    // Arrange
+    let step = vec![close_statement_frame("pre"), sync_frame()];
+
+    // Act
+    let answer = run_in_aborted_transaction(step);
+
+    // Assert
+    assert_eq!(tags(&answer), "3Z");
+}
+
+#[test]
+fn should_allow_empty_parse_in_aborted_transaction() {
+    // Arrange
+    let step = vec![parse_frame("fe", ""), sync_frame()];
+
+    // Act
+    let answer = run_in_aborted_transaction(step);
+
+    // Assert
+    assert_eq!(tags(&answer), "1Z");
 }
 
 #[test]
@@ -191,12 +237,9 @@ fn should_reject_multiple_commands_in_parse_with_sqlstate_42601() {
 }
 
 #[test]
-fn should_name_missing_portal_and_statement_like_postgresql_without_protocol_error() {
+fn should_name_missing_portal_like_postgresql_without_protocol_error() {
     // Arrange
-    let script = vec![
-        vec![execute_frame("pp"), sync_frame()],
-        vec![bind_frame("x", "s1", &[]), sync_frame()],
-    ];
+    let script = vec![vec![execute_frame("pp"), sync_frame()]];
 
     // Act
     let (answers, protocol_errors) = run_script(script);
@@ -207,9 +250,21 @@ fn should_name_missing_portal_and_statement_like_postgresql_without_protocol_err
         field(&answers[0], 'M').as_deref(),
         Some("portal \"pp\" does not exist")
     );
-    assert_eq!(error_code(&answers[1]).as_deref(), Some("26000"));
+    assert_eq!(protocol_errors, 0);
+}
+
+#[test]
+fn should_name_missing_prepared_statement_like_postgresql_without_protocol_error() {
+    // Arrange
+    let script = vec![vec![bind_frame("x", "s1", &[]), sync_frame()]];
+
+    // Act
+    let (answers, protocol_errors) = run_script(script);
+
+    // Assert
+    assert_eq!(error_code(&answers[0]).as_deref(), Some("26000"));
     assert_eq!(
-        field(&answers[1], 'M').as_deref(),
+        field(&answers[0], 'M').as_deref(),
         Some("prepared statement \"s1\" does not exist")
     );
     assert_eq!(protocol_errors, 0);

@@ -19,6 +19,10 @@ use crate::config::CassieRuntimeConfig;
 use crate::pgwire::protocol::{ReadyState, WireError};
 
 const PROTOCOL_MAJOR_3: i32 = 3;
+/// Newest protocol 3 minor version Cassie speaks (3.2).
+const NEWEST_PROTOCOL_MINOR: i32 = 2;
+/// First minor version whose cancel keys are longer than four bytes.
+const LONG_CANCEL_KEY_MINOR: i32 = 2;
 const SSL_REQUEST_CODE: i32 = 80_877_103;
 const GSSENC_REQUEST_CODE: i32 = 80_877_104;
 const CANCEL_REQUEST_CODE: i32 = 80_877_102;
@@ -305,9 +309,16 @@ async fn accept_startup_packet(
         let _ = write_error_response(write_half, &rejection).await;
         return false;
     }
-    if minor > 0 || !protocol_options.is_empty() {
-        let _ = write_negotiate_protocol_version(write_half, 0, &protocol_options).await;
+    let negotiated_minor = minor.min(NEWEST_PROTOCOL_MINOR);
+    // PostgreSQL answers only a newer minor or unrecognized `_pq_.` options,
+    // and reports the full protocol number it will speak.
+    if minor > NEWEST_PROTOCOL_MINOR || !protocol_options.is_empty() {
+        let negotiated_protocol = (PROTOCOL_MAJOR_3 << 16) | negotiated_minor;
+        let _ =
+            write_negotiate_protocol_version(write_half, negotiated_protocol, &protocol_options)
+                .await;
     }
+    state.protocol_minor = negotiated_minor;
     state.startup_parameters = parameters;
     true
 }
@@ -420,7 +431,14 @@ async fn finish_startup(
         let _ = write_error_response(write_half, &PgWireError::wal_sender_denied()).await;
         return ConnectionStep::Break;
     }
-    let registration = cassie.runtime().register_pgwire_backend();
+    let key_length = if state.protocol_minor >= LONG_CANCEL_KEY_MINOR {
+        crate::runtime::PGWIRE_SECRET_KEY_LONG_BYTES
+    } else {
+        crate::runtime::PGWIRE_SECRET_KEY_MIN_BYTES
+    };
+    let registration = cassie
+        .runtime()
+        .register_pgwire_backend_with_key_length(key_length);
     session.set_backend_pid(registration.process_id());
     state.parameter_statuses = match write_parameter_statuses(write_half, &session).await {
         Ok(statuses) => statuses,

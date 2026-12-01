@@ -105,7 +105,7 @@ impl PgWireError {
         Self::new(
             PgWireSeverity::Fatal,
             "0A000",
-            format!("unsupported frontend protocol {major}.{minor}: server supports 3.0 to 3.0"),
+            format!("unsupported frontend protocol {major}.{minor}: server supports 3.0 to 3.2"),
         )
     }
 

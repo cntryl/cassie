@@ -337,7 +337,7 @@ impl AsyncWrite for FailingWrite {
 struct CancelAtFlushWrite {
     runtime: std::sync::Arc<crate::runtime::RuntimeState>,
     process_id: i32,
-    secret_key: i32,
+    secret_key: crate::runtime::PgwireSecretKey,
     attempted: bool,
     canceled: bool,
     frame_tags: Vec<u8>,
@@ -358,7 +358,7 @@ impl AsyncWrite for CancelAtFlushWrite {
         if !self.attempted {
             self.attempted = true;
             let runtime = std::sync::Arc::clone(&self.runtime);
-            self.canceled = runtime.cancel_pgwire_backend(self.process_id, self.secret_key);
+            self.canceled = runtime.cancel_pgwire_backend(self.process_id, &self.secret_key);
         }
         Poll::Ready(Ok(()))
     }
@@ -472,12 +472,12 @@ fn should_cancel_an_active_materialized_portal_page_at_a_frame_boundary() {
         .as_ref()
         .expect("backend registration");
     let process_id = backend.process_id();
-    let secret_key = backend.secret_key();
+    let secret_key = backend.secret_key().clone();
     let session = cassie.create_session("tester", None);
     let mut writer = CancelAtFlushWrite {
         runtime: std::sync::Arc::clone(cassie.runtime()),
         process_id,
-        secret_key,
+        secret_key: secret_key.clone(),
         attempted: false,
         canceled: false,
         frame_tags: Vec::new(),
@@ -512,7 +512,7 @@ fn should_cancel_an_active_materialized_portal_page_at_a_frame_boundary() {
     assert_eq!(state.portal_memory_controls.current_query_memory_bytes(), 0);
     assert!(!cassie
         .runtime()
-        .cancel_pgwire_backend(process_id, secret_key));
+        .cancel_pgwire_backend(process_id, &secret_key));
 }
 
 #[test]
@@ -532,11 +532,11 @@ fn should_keep_cancellation_registered_while_streaming_portal_pages_are_written(
     ] {
         let (cassie, session, mut state, prepared, portal) = active_query_fixture(sql);
         let backend = state.backend_registration.as_ref().expect("backend");
-        let (process_id, secret_key) = (backend.process_id(), backend.secret_key());
+        let (process_id, secret_key) = (backend.process_id(), backend.secret_key().clone());
         let mut writer = CancelAtFlushWrite {
             runtime: std::sync::Arc::clone(cassie.runtime()),
             process_id,
-            secret_key,
+            secret_key: secret_key.clone(),
             attempted: false,
             canceled: false,
             frame_tags: Vec::new(),
@@ -568,7 +568,7 @@ fn should_keep_cancellation_registered_while_streaming_portal_pages_are_written(
         assert!(state.portals["retained"].suspended.is_none());
         assert!(!cassie
             .runtime()
-            .cancel_pgwire_backend(process_id, secret_key));
+            .cancel_pgwire_backend(process_id, &secret_key));
     }
 }
 
@@ -579,11 +579,11 @@ fn should_keep_cancellation_registered_while_prepared_portal_pages_are_written()
         let sql = "SELECT id FROM t ORDER BY id";
         let (cassie, session, mut state, prepared, portal) = active_query_fixture(sql);
         let backend = state.backend_registration.as_ref().expect("backend");
-        let (process_id, secret_key) = (backend.process_id(), backend.secret_key());
+        let (process_id, secret_key) = (backend.process_id(), backend.secret_key().clone());
         let mut writer = CancelAtFlushWrite {
             runtime: std::sync::Arc::clone(cassie.runtime()),
             process_id,
-            secret_key,
+            secret_key: secret_key.clone(),
             attempted: false,
             canceled: false,
             frame_tags: Vec::new(),
@@ -623,7 +623,7 @@ fn should_keep_cancellation_registered_while_prepared_portal_pages_are_written()
             .is_none_or(|portal| portal.suspended.is_none()));
         assert!(!cassie
             .runtime()
-            .cancel_pgwire_backend(process_id, secret_key));
+            .cancel_pgwire_backend(process_id, &secret_key));
     }
 }
 
@@ -653,11 +653,11 @@ fn should_acknowledge_success_after_a_transaction_publication() {
             .prepared_statements
             .insert("source".to_owned(), prepared.clone());
         let backend = state.backend_registration.as_ref().expect("backend");
-        let (process_id, secret_key) = (backend.process_id(), backend.secret_key());
+        let (process_id, secret_key) = (backend.process_id(), backend.secret_key().clone());
         let mut writer = CancelAtFlushWrite {
             runtime: std::sync::Arc::clone(cassie.runtime()),
             process_id,
-            secret_key,
+            secret_key: secret_key.clone(),
             attempted: false,
             canceled: false,
             frame_tags: Vec::new(),
@@ -685,7 +685,7 @@ fn should_acknowledge_success_after_a_transaction_publication() {
         assert!(!session.is_transaction_active());
         assert!(!cassie
             .runtime()
-            .cancel_pgwire_backend(process_id, secret_key));
+            .cancel_pgwire_backend(process_id, &secret_key));
         if sql.starts_with("CREATE TABLE") {
             assert!(cassie.catalog.get_schema("published").is_some());
         } else if sql.starts_with("CREATE DATABASE") {

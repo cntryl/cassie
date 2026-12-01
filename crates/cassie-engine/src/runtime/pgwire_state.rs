@@ -1,3 +1,4 @@
+use super::pgwire_secret_key::{PgwireSecretKey, PGWIRE_SECRET_KEY_MIN_BYTES};
 use super::{Arc, AtomicI32, HashMap, Mutex, Ordering, QueryCancellationHandle, RuntimeState};
 
 const FIRST_PROCESS_ID: i32 = 1_000;
@@ -12,7 +13,7 @@ pub(super) struct PgwireBackendRegistry {
 #[derive(Debug, Clone)]
 struct RegisteredBackend {
     generation: u64,
-    secret_key: i32,
+    secret_key: PgwireSecretKey,
     cancellation: Option<QueryCancellationHandle>,
     aggregate_pause: Option<Arc<super::aggregate_test_pause::QueryAggregateTestPause>>,
 }
@@ -32,7 +33,7 @@ impl Default for PgwireBackendRegistry {
 pub struct PgwireBackendRegistration {
     runtime: Arc<RuntimeState>,
     process_id: i32,
-    secret_key: i32,
+    secret_key: PgwireSecretKey,
     generation: u64,
 }
 
@@ -45,8 +46,8 @@ impl PgwireBackendRegistration {
 
     #[must_use]
     #[doc(hidden)]
-    pub const fn secret_key(&self) -> i32 {
-        self.secret_key
+    pub const fn secret_key(&self) -> &PgwireSecretKey {
+        &self.secret_key
     }
 
     /// # Panics
@@ -185,7 +186,21 @@ impl RuntimeState {
     /// Panics if the pgwire backend registry is poisoned.
     #[doc(hidden)]
     pub fn register_pgwire_backend(self: &Arc<Self>) -> PgwireBackendRegistration {
-        let secret_key = pgwire_secret_key();
+        self.register_pgwire_backend_with_key_length(PGWIRE_SECRET_KEY_MIN_BYTES)
+    }
+
+    /// Registers a backend whose cancel secret has `key_length` random bytes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pgwire backend registry is poisoned or `key_length` is
+    /// outside the range the wire protocol allows.
+    #[doc(hidden)]
+    pub fn register_pgwire_backend_with_key_length(
+        self: &Arc<Self>,
+        key_length: usize,
+    ) -> PgwireBackendRegistration {
+        let secret_key = PgwireSecretKey::generate(key_length);
         let registry = &self.pgwire_backends;
         let mut entries = registry.entries.lock().expect("pgwire backend registry");
         // Allocation holds the registry lock, so skipping live IDs and inserting is atomic.
@@ -206,7 +221,7 @@ impl RuntimeState {
             process_id,
             RegisteredBackend {
                 generation,
-                secret_key,
+                secret_key: secret_key.clone(),
                 cancellation: None,
                 aggregate_pause: None,
             },
@@ -223,7 +238,7 @@ impl RuntimeState {
     pub(super) fn pause_backend_after_aggregate_input(
         self: &Arc<Self>,
         process_id: i32,
-        secret_key: i32,
+        secret_key: &PgwireSecretKey,
     ) -> Result<
         (
             super::QueryAggregateTestPauseGuard,
@@ -239,7 +254,7 @@ impl RuntimeState {
             .expect("pgwire backend registry");
         let backend = entries
             .get_mut(&process_id)
-            .filter(|backend| backend.secret_key == secret_key)
+            .filter(|backend| backend.secret_key == *secret_key)
             .ok_or_else(|| super::CassieError::Execution("unknown pgwire backend".into()))?;
         if backend.aggregate_pause.is_some() {
             return Err(super::CassieError::Execution(
@@ -286,7 +301,12 @@ impl RuntimeState {
     ///
     /// Panics if the pgwire backend registry is poisoned.
     #[doc(hidden)]
-    pub fn cancel_pgwire_backend(&self, process_id: i32, secret_key: i32) -> bool {
+    pub fn cancel_pgwire_backend(
+        &self,
+        process_id: i32,
+        secret_key: impl Into<PgwireSecretKey>,
+    ) -> bool {
+        let secret_key = secret_key.into();
         let entries = self
             .pgwire_backends
             .entries
@@ -341,19 +361,16 @@ impl RuntimeState {
     }
 }
 
-fn pgwire_secret_key() -> i32 {
-    let bytes = uuid::Uuid::new_v4().into_bytes();
-    let secret = i32::from_be_bytes(bytes[..4].try_into().expect("uuid prefix"));
-    if secret == 0 {
-        1
-    } else {
-        secret
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn other_key(key: &PgwireSecretKey) -> PgwireSecretKey {
+        let mut bytes = key.as_bytes().to_vec();
+        bytes[0] ^= 1;
+        PgwireSecretKey::from_bytes(&bytes).expect("same-length key")
+    }
+
     use crate::config::CassieRuntimeLimits;
     use crate::runtime::QueryExecutionControls;
     use std::time::{Duration, Instant};
@@ -427,10 +444,10 @@ mod tests {
         // Arrange
         let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
         let target = runtime.register_pgwire_backend();
-        let wrong = target.secret_key().wrapping_add(1);
+        let wrong = other_key(target.secret_key());
 
         // Act
-        let invalid = runtime.pause_backend_after_aggregate_input(target.process_id(), wrong);
+        let invalid = runtime.pause_backend_after_aggregate_input(target.process_id(), &wrong);
         let (guard, _selected, _resume) = runtime
             .pause_backend_after_aggregate_input(target.process_id(), target.secret_key())
             .expect("arm backend");
@@ -452,9 +469,9 @@ mod tests {
         let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
         let target = runtime.register_pgwire_backend();
         let process_id = target.process_id();
-        let secret_key = target.secret_key();
+        let secret_key = target.secret_key().clone();
         let (guard, selected, _resume) = runtime
-            .pause_backend_after_aggregate_input(process_id, secret_key)
+            .pause_backend_after_aggregate_input(process_id, &secret_key)
             .expect("arm backend");
 
         // Act
@@ -467,7 +484,7 @@ mod tests {
             Err(std::sync::mpsc::TryRecvError::Disconnected)
         ));
         assert!(runtime
-            .pause_backend_after_aggregate_input(process_id, secret_key)
+            .pause_backend_after_aggregate_input(process_id, &secret_key)
             .is_err());
     }
 
@@ -622,7 +639,7 @@ mod tests {
         let registration = runtime.register_pgwire_backend();
         let query = registration.begin_query();
         let cancellation = query.handle();
-        let wrong_secret = registration.secret_key().wrapping_add(1);
+        let wrong_secret = other_key(registration.secret_key());
 
         // Act
         let canceled = runtime.cancel_pgwire_backend(registration.process_id(), wrong_secret);
@@ -681,10 +698,10 @@ mod tests {
         let stale_query = stale.begin_query();
         let stale_handle = stale_query.handle();
         let process_id = stale.process_id();
-        let stale_secret = stale.secret_key();
+        let stale_secret = stale.secret_key().clone();
         // Simulate a registry that handed out the same ID to a replacement.
         let replacement_generation = stale.generation + 1;
-        let replacement_secret = stale.secret_key().wrapping_add(1);
+        let replacement_secret = other_key(stale.secret_key());
         let replacement_handle = QueryCancellationHandle::new();
         runtime
             .pgwire_backends
@@ -695,7 +712,7 @@ mod tests {
                 process_id,
                 RegisteredBackend {
                     generation: replacement_generation,
-                    secret_key: replacement_secret,
+                    secret_key: replacement_secret.clone(),
                     cancellation: Some(replacement_handle.clone()),
                     aggregate_pause: None,
                 },
@@ -707,9 +724,9 @@ mod tests {
 
         // Assert
         assert!(!stale_handle.is_canceled());
-        assert!(!runtime.cancel_pgwire_backend(process_id, stale_secret));
+        assert!(!runtime.cancel_pgwire_backend(process_id, &stale_secret));
         assert!(!replacement_handle.is_canceled());
-        assert!(runtime.cancel_pgwire_backend(process_id, replacement_secret));
+        assert!(runtime.cancel_pgwire_backend(process_id, &replacement_secret));
         assert!(replacement_handle.is_canceled());
     }
 
@@ -721,10 +738,10 @@ mod tests {
         let stale_query = stale.begin_query();
         let stale_handle = stale_query.handle();
         let process_id = stale.process_id();
-        let stale_secret = stale.secret_key();
+        let stale_secret = stale.secret_key().clone();
         // Simulate a registry that handed out the same ID to a replacement.
         let replacement_generation = stale.generation + 1;
-        let replacement_secret = stale.secret_key().wrapping_add(1);
+        let replacement_secret = other_key(stale.secret_key());
         let replacement_handle = QueryCancellationHandle::new();
         runtime
             .pgwire_backends
@@ -735,7 +752,7 @@ mod tests {
                 process_id,
                 RegisteredBackend {
                     generation: replacement_generation,
-                    secret_key: replacement_secret,
+                    secret_key: replacement_secret.clone(),
                     cancellation: Some(replacement_handle.clone()),
                     aggregate_pause: None,
                 },
@@ -746,9 +763,9 @@ mod tests {
 
         // Assert
         assert!(!stale_handle.is_canceled());
-        assert!(!runtime.cancel_pgwire_backend(process_id, stale_secret));
+        assert!(!runtime.cancel_pgwire_backend(process_id, &stale_secret));
         assert!(!replacement_handle.is_canceled());
-        assert!(runtime.cancel_pgwire_backend(process_id, replacement_secret));
+        assert!(runtime.cancel_pgwire_backend(process_id, &replacement_secret));
         assert!(replacement_handle.is_canceled());
     }
 
@@ -757,7 +774,7 @@ mod tests {
         // Arrange
         let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
         let stale = runtime.register_pgwire_backend();
-        let stale_secret = stale.secret_key();
+        let stale_secret = stale.secret_key().clone();
         let process_id = stale.process_id();
         drop(stale);
         runtime
@@ -768,13 +785,13 @@ mod tests {
         let replacement_query = replacement.begin_query();
 
         // Act
-        let stale_result = runtime.cancel_pgwire_backend(process_id, stale_secret);
+        let stale_result = runtime.cancel_pgwire_backend(process_id, &stale_secret);
         let matching_result =
             runtime.cancel_pgwire_backend(replacement.process_id(), replacement.secret_key());
 
         // Assert
         assert_eq!(replacement.process_id(), process_id);
-        assert!(!stale_result || stale_secret == replacement.secret_key());
+        assert!(!stale_result || stale_secret == *replacement.secret_key());
         assert!(matching_result);
         assert!(replacement_query.handle().is_canceled());
     }

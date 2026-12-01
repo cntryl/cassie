@@ -3,13 +3,10 @@
 use crate::app::CassieError;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
-fn invalid_text(bytes: &[u8], oid: i64, column: usize) -> CassieError {
+fn invalid_text(bytes: &[u8], oid: i64, _column: usize) -> CassieError {
     let error = super::super::super::codecs::binary_to_value(bytes, oid)
-        .expect_err("invalid UTF-8 must be rejected by the text codec");
-    CassieError::Parse(format!(
-        "COPY binary field {} is invalid: {error}",
-        column + 1
-    ))
+        .expect_err("invalid UTF-8 or NUL must be rejected by the text codec");
+    super::utf8_error(&error)
 }
 
 pub(super) fn decode(
@@ -43,7 +40,7 @@ pub(super) fn decode_observed(
             if end == start {
                 return Err(invalid_text(&bytes[start..=start], oid, column));
             }
-            if std::str::from_utf8(&bytes[start..end]).is_err() {
+            if super::super::super::codecs::utf8_text::decode(&bytes[start..end]).is_err() {
                 return Err(invalid_text(&bytes[start..end], oid, column));
             }
             start = end;
@@ -91,7 +88,7 @@ pub(super) fn decode_observed(
             while end > start && end < bytes.len() && bytes[end] & 0xc0 == 0x80 {
                 end -= 1;
             }
-            let chunk = std::str::from_utf8(&bytes[start..end])
+            let chunk = super::super::super::codecs::utf8_text::decode(&bytes[start..end])
                 .map_err(|_| invalid_text(&bytes[start..end], oid, column))?;
             output.push_str(chunk);
             start = end;

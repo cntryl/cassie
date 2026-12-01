@@ -72,7 +72,6 @@ fn should_keep_jsonb_copy_diagnostic_owned_with_original_message() {
     let fields: &[&[u8]] = &[
         &[],
         &[2, 255],
-        &[1, 255],
         b"\x01[1,]",
         b"\x011e+131072",
         b"\x01\"\\u0000\"",

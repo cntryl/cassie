@@ -345,3 +345,188 @@ fn should_apply_uuid_input_grammar_to_sql_cast_literals() {
     assert_sqlstate(&urn, "22P02");
     assert_sqlstate(&spaced, "22P02");
 }
+
+fn error_message(frames: &[WireFrame]) -> Option<String> {
+    frames
+        .iter()
+        .find(|(tag, _)| *tag == b'E')
+        .and_then(|(_, payload)| {
+            support::parse_error_fields(payload)
+                .into_iter()
+                .find(|(kind, _)| *kind == 'M')
+                .map(|(_, message)| message)
+        })
+}
+
+#[test]
+fn should_report_out_of_range_text_array_elements_as_numeric_value_out_of_range() {
+    // Arrange
+    let cases: [(i32, &[u8], &str); 4] = [
+        (
+            INT4_ARRAY_OID,
+            b"{99999999999}",
+            "value \"99999999999\" is out of range for type integer",
+        ),
+        (
+            1_005,
+            b"{40000}",
+            "value \"40000\" is out of range for type smallint",
+        ),
+        (
+            1_016,
+            b"{9223372036854775808}",
+            "value \"9223372036854775808\" is out of range for type bigint",
+        ),
+        (
+            1_022,
+            b"{1e400}",
+            "\"1e400\" is out of range for type double precision",
+        ),
+    ];
+
+    for (oid, payload, message) in cases {
+        // Act
+        let frames = run_single_parameter("SELECT $1", oid, 0, payload);
+
+        // Assert
+        assert_sqlstate(&frames, "22003");
+        assert_eq!(error_message(&frames).as_deref(), Some(message));
+    }
+}
+
+#[test]
+fn should_keep_text_array_element_syntax_errors_as_invalid_text_representation() {
+    // Arrange
+    let cases: [(i32, &[u8], &str); 3] = [
+        (
+            INT4_ARRAY_OID,
+            b"{abc}",
+            "invalid input syntax for type integer: \"abc\"",
+        ),
+        (
+            INT4_ARRAY_OID,
+            b"{1.5}",
+            "invalid input syntax for type integer: \"1.5\"",
+        ),
+        (
+            1_022,
+            b"{abc}",
+            "invalid input syntax for type double precision: \"abc\"",
+        ),
+    ];
+
+    for (oid, payload, message) in cases {
+        // Act
+        let frames = run_single_parameter("SELECT $1", oid, 0, payload);
+
+        // Assert
+        assert_sqlstate(&frames, "22P02");
+        assert_eq!(error_message(&frames).as_deref(), Some(message));
+    }
+}
+
+fn binary_copy_payload(field: &[u8]) -> Vec<u8> {
+    let mut payload = b"PGCOPY\n\xff\r\n\0".to_vec();
+    payload.extend_from_slice(&0_i32.to_be_bytes());
+    payload.extend_from_slice(&0_i32.to_be_bytes());
+    payload.extend_from_slice(&1_i16.to_be_bytes());
+    payload.extend_from_slice(&i32::try_from(field.len()).expect("length").to_be_bytes());
+    payload.extend_from_slice(field);
+    payload.extend_from_slice(&(-1_i16).to_be_bytes());
+    payload
+}
+
+fn run_binary_copy(column_type: &str, field: &[u8]) -> Vec<WireFrame> {
+    runtime().block_on(async {
+        let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
+        cassie.startup().expect("startup");
+        let session = cassie.create_session("tester", None);
+        cassie
+            .execute_sql(
+                &session,
+                &format!("CREATE TABLE copy_codec_parity (value {column_type})"),
+                Vec::new(),
+            )
+            .expect("create table");
+        let server = support::spawn_server(cassie).await;
+        let socket = tokio::net::TcpStream::connect(server.addr)
+            .await
+            .expect("connect pgwire");
+        let (mut reader, mut writer) = tokio::io::split(socket);
+        support::complete_startup(&mut reader, &mut writer).await;
+        support::write_frames(
+            &mut writer,
+            vec![support::simple_query_frame(
+                "COPY copy_codec_parity (value) FROM STDIN WITH (FORMAT BINARY)",
+            )],
+        )
+        .await;
+        assert_eq!(support::read_wire_frame(&mut reader).await.0, b'G');
+        support::write_frames(
+            &mut writer,
+            vec![
+                support::copy_data_frame(&binary_copy_payload(field)),
+                support::copy_done_frame(),
+            ],
+        )
+        .await;
+        let frames = support::read_frames_until_ready(&mut reader).await;
+        server.stop().await;
+        frames
+    })
+}
+
+fn assert_copy_utf8_error(frames: &[WireFrame], byte: &str, label: &str) {
+    assert_eq!(
+        support::error_code(frames).as_deref(),
+        Some("22021"),
+        "{label} {byte}: {:?}",
+        error_message(frames)
+    );
+    assert_eq!(
+        error_message(frames).as_deref(),
+        Some(format!("invalid byte sequence for encoding \"UTF8\": {byte}").as_str())
+    );
+}
+
+#[test]
+fn should_reject_binary_copy_text_fields_with_nul_or_invalid_utf8() {
+    // Arrange
+    let cases: [(&str, &[u8], &str); 6] = [
+        ("TEXT", b"a\0b", "0x00"),
+        ("TEXT", b"a\xff", "0xff"),
+        ("VARCHAR(8)", b"a\0b", "0x00"),
+        ("CHAR(4)", b"a\0b", "0x00"),
+        ("VARCHAR(8)", b"a\xff", "0xff"),
+        ("CHAR(4)", b"a\xff", "0xff"),
+    ];
+
+    for (column_type, field, byte) in cases {
+        // Act
+        let frames = run_binary_copy(column_type, field);
+
+        // Assert
+        assert_copy_utf8_error(&frames, byte, column_type);
+    }
+}
+
+#[test]
+fn should_reject_binary_copy_json_and_array_text_with_nul_or_invalid_utf8() {
+    // Arrange
+    let text_array_nul = binary_array(1, 0, 25, &[(1, 1)], &[Some(vec![0x61, 0x00])]);
+    let cases: [(&str, Vec<u8>, &str); 5] = [
+        ("JSON", b"\"a\0b\"".to_vec(), "0x00"),
+        ("JSON", b"\"a\xff\"".to_vec(), "0xff"),
+        ("JSONB", b"\x01\"a\0b\"".to_vec(), "0x00"),
+        ("JSONB", b"\x01\"a\xff\"".to_vec(), "0xff"),
+        ("TEXT[]", text_array_nul, "0x00"),
+    ];
+
+    for (column_type, field, byte) in cases {
+        // Act
+        let frames = run_binary_copy(column_type, &field);
+
+        // Assert
+        assert_copy_utf8_error(&frames, byte, column_type);
+    }
+}

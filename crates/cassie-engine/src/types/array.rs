@@ -103,7 +103,9 @@ pub fn parse_text_array_with_dimensions(
                 let parsed = if let Some(parsed) = elements::character_input(&value, element_type) {
                     JsonValue::String(parsed.map_err(TextArrayError::TypeInput)?)
                 } else {
-                    parse_element(value, element_type).map_err(TextArrayError::Invalid)?
+                    parse_numeric_element(&value, element_type).unwrap_or_else(|| {
+                        parse_element(value, element_type).map_err(TextArrayError::Invalid)
+                    })?
                 };
                 flat_elements.push(ParsedTextArrayElement::Value(parsed.clone()));
                 parsed
@@ -624,6 +626,63 @@ fn skip_whitespace(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
     {
         characters.next();
     }
+}
+
+/// Integer and float elements report PostgreSQL's input-function errors:
+/// `22P02` for syntax and `22003` for out-of-range values.
+fn parse_numeric_element(
+    text: &str,
+    data_type: &DataType,
+) -> Option<Result<JsonValue, TextArrayError>> {
+    use crate::types::integer::IntegerInputError;
+    let (width, name) = match data_type {
+        DataType::SmallInt => (crate::types::IntegerWidth::I16, "smallint"),
+        DataType::Int => (crate::types::IntegerWidth::I32, "integer"),
+        DataType::BigInt => (crate::types::IntegerWidth::I64, "bigint"),
+        DataType::Float => return Some(parse_float_element(text)),
+        _ => return None,
+    };
+    let input_error = |sqlstate, message| {
+        TextArrayError::TypeInput(crate::types::extended::TypeInputError::new(
+            sqlstate, message,
+        ))
+    };
+    Some(
+        crate::types::integer::parse(text, width)
+            .map(JsonValue::from)
+            .map_err(|error| match error {
+                IntegerInputError::Syntax => input_error(
+                    "22P02",
+                    format!("invalid input syntax for type {name}: \"{text}\""),
+                ),
+                IntegerInputError::Range => input_error(
+                    "22003",
+                    format!("value \"{text}\" is out of range for type {name}"),
+                ),
+            }),
+    )
+}
+
+fn parse_float_element(text: &str) -> Result<JsonValue, TextArrayError> {
+    use crate::types::FloatInputError;
+    let input_error = |sqlstate, message| {
+        TextArrayError::TypeInput(crate::types::extended::TypeInputError::new(
+            sqlstate, message,
+        ))
+    };
+    let parsed = crate::types::float_input::parse(text).map_err(|error| match error {
+        FloatInputError::Syntax => input_error(
+            "22P02",
+            format!("invalid input syntax for type double precision: \"{text}\""),
+        ),
+        FloatInputError::Range => input_error(
+            "22003",
+            format!("\"{text}\" is out of range for type double precision"),
+        ),
+    })?;
+    serde_json::Number::from_f64(parsed)
+        .map(JsonValue::Number)
+        .ok_or_else(|| TextArrayError::Invalid("non-finite float array element".to_string()))
 }
 
 fn parse_element(value: String, data_type: &DataType) -> Result<JsonValue, String> {

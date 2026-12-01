@@ -291,6 +291,7 @@ fn decode_binary_field(
     let value = super::super::codecs::binary_to_value(bytes, type_oid).map_err(|error| {
         if let Some(input) = super::super::codecs::timetz_copy_error(&error)
             .or_else(|| super::super::codecs::temporal_copy_error(&error))
+            .or_else(|| super::super::codecs::utf8_copy_error(&error))
         {
             return CassieError::TypeInput(input);
         }
@@ -342,6 +343,13 @@ fn decode_special_binary_field(
     Ok(None)
 }
 
+pub(super) fn utf8_error(error: &std::io::Error) -> CassieError {
+    super::super::codecs::utf8_copy_error(error).map_or_else(
+        || CassieError::Parse(error.to_string()),
+        CassieError::TypeInput,
+    )
+}
+
 fn decode_json_binary_field(
     type_oid: i64,
     bytes: &[u8],
@@ -351,6 +359,9 @@ fn decode_json_binary_field(
     let output = match type_oid {
         114 => {
             use crate::runtime::accounted::json_arena::{binary_json_text, BinaryJsonError};
+            if let Err(error) = super::super::codecs::utf8_text::decode(bytes) {
+                return Err(utf8_error(&error).into());
+            }
             match binary_json_text(bytes, controls) {
                 Ok(output) => output.into_parts(),
                 Err(BinaryJsonError::Controlled(error)) => return Err(error.into()),
@@ -365,6 +376,13 @@ fn decode_json_binary_field(
         }
         3802 => {
             use crate::runtime::accounted::json_arena::{parse_jsonb_field, JsonbFieldError};
+            // The version byte comes first; PostgreSQL's text receive then
+            // rejects malformed UTF-8 and NUL before parsing the document.
+            if let Some((1, document)) = bytes.split_first().map(|(v, d)| (*v, d)) {
+                if let Err(error) = super::super::codecs::utf8_text::decode(document) {
+                    return Err(utf8_error(&error).into());
+                }
+            }
             match parse_jsonb_field(bytes, column_index + 1, controls) {
                 Ok(output) => output.into_parts(),
                 Err(JsonbFieldError::Control(error)) => return Err(error.into()),

@@ -921,6 +921,15 @@ pub(super) fn temporal_copy_error(
     temporal_error::copy_error(error)
 }
 
+/// The `22021` input error for binary text that is not valid UTF-8 or holds a
+/// NUL byte, in the shape COPY reports type input errors.
+pub(super) fn utf8_copy_error(error: &io::Error) -> Option<crate::types::extended::TypeInputError> {
+    let input = error
+        .get_ref()?
+        .downcast_ref::<crate::types::extended::TypeInputError>()?;
+    (input.sqlstate == "22021").then(|| input.clone())
+}
+
 pub(super) fn temporal_scalar_excess(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|error| {
         temporal_error::scalar_excess(error) || timetz_error::scalar_excess(error)

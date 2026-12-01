@@ -47,9 +47,19 @@ fn should_reject_scalar_array_text_elements_outside_the_declared_domain() {
     // Assert
     for (pair_index, pair) in batches.as_chunks::<2>().0.iter().enumerate() {
         let (oid, payload) = cases[pair_index / 2];
+        // Out-of-range brace-form integers are 22003; everything else is
+        // invalid text representation.
+        let expected = if matches!(
+            payload,
+            b"{32768}" | b"{-2147483649}" | b"{9223372036854775808}"
+        ) {
+            "22003"
+        } else {
+            "22P02"
+        };
         assert_eq!(
             wire::error_code(&pair[0]).as_deref(),
-            Some("22P02"),
+            Some(expected),
             "OID {oid}, payload {payload:?}"
         );
         assert_eq!(

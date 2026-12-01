@@ -53,20 +53,29 @@ mod tests {
     use super::decode;
 
     #[test]
-    fn should_reject_nul_and_invalid_utf8_with_22021() {
+    fn should_reject_nul_byte_with_22021() {
         // Arrange
-        let nul = [0x61, 0x00, 0x62];
-        let invalid = [0x61, 0xff];
+        let bytes = [0x61, 0x00, 0x62];
 
         // Act
-        let nul = decode(&nul).expect_err("NUL byte");
-        let invalid = decode(&invalid).expect_err("invalid UTF-8");
+        let error = decode(&bytes).expect_err("NUL byte");
 
         // Assert
-        for (error, expected) in [(nul, "0x00"), (invalid, "0xff")] {
-            assert_eq!(super::super::binary_error_sqlstate(&error), Some("22021"));
-            assert!(error.to_string().ends_with(expected));
-        }
+        assert_eq!(super::super::binary_error_sqlstate(&error), Some("22021"));
+        assert!(error.to_string().ends_with("0x00"));
+    }
+
+    #[test]
+    fn should_reject_invalid_utf8_with_22021() {
+        // Arrange
+        let bytes = [0x61, 0xff];
+
+        // Act
+        let error = decode(&bytes).expect_err("invalid UTF-8");
+
+        // Assert
+        assert_eq!(super::super::binary_error_sqlstate(&error), Some("22021"));
+        assert!(error.to_string().ends_with("0xff"));
     }
 
     #[test]

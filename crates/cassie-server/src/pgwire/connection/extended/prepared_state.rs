@@ -86,10 +86,10 @@ pub(super) async fn store_prepared_statement(
             .prepared_statements
             .get(&prepared.name)
             .map(|statement| statement.id);
-        if let Some(prepared_id) = replaced_prepared {
-            state.prepared_result_descriptors.remove(&prepared_id);
-        }
         state.prepared_statements.insert(connection_name, prepared);
+        if let Some(prepared_id) = replaced_prepared {
+            state.release_prepared_descriptor(prepared_id);
+        }
         if replaced_prepared.is_none() {
             runtime.record_pgwire_prepared_delta(1);
         }

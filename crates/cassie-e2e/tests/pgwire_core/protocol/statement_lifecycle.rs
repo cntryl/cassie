@@ -307,3 +307,69 @@ fn should_keep_named_portal_bound_from_unnamed_statement_after_simple_query() {
     // Assert
     assert_selected_one(&answers[3]);
 }
+
+#[test]
+fn should_reject_bind_of_empty_statement_in_aborted_transaction() {
+    // Arrange
+    let script = vec![
+        vec![parse_frame("pre_empty", ""), sync_frame()],
+        q("BEGIN"),
+        q("SELECT 1/0"),
+        vec![bind_frame("bp", "pre_empty", &[]), sync_frame()],
+    ];
+
+    // Act
+    let (answers, _) = run_script(script);
+
+    // Assert
+    assert_eq!(error_code(&answers[3]).as_deref(), Some("25P02"));
+}
+
+/// Binds and describes a portal over `dt.b`, optionally closes its statement,
+/// retypes the column, then executes the portal.
+fn execute_after_column_retype(close_statement: bool) -> Frames {
+    let mut after_describe = vec![sync_frame()];
+    if close_statement {
+        after_describe.insert(0, close_statement_frame("s"));
+    }
+    let script = vec![
+        q("CREATE TABLE dt (a int PRIMARY KEY, b int)"),
+        q("INSERT INTO dt VALUES (1, 2)"),
+        q("BEGIN"),
+        vec![
+            parse_frame("s", "SELECT b FROM dt"),
+            bind_frame("p", "s", &[]),
+            describe_portal_frame("p"),
+            sync_frame(),
+        ],
+        after_describe,
+        q("ALTER TABLE dt ALTER COLUMN b TYPE text USING b::text"),
+        vec![execute_frame("p"), sync_frame()],
+    ];
+    let (mut answers, _) = run_script(script);
+    answers.pop().expect("execute answer")
+}
+
+#[test]
+fn should_reject_result_type_change_for_portal_after_its_statement_is_closed() {
+    // Arrange
+    let close_statement = true;
+
+    // Act
+    let answer = execute_after_column_retype(close_statement);
+
+    // Assert
+    assert_eq!(error_code(&answer).as_deref(), Some("0A000"));
+}
+
+#[test]
+fn should_reject_result_type_change_for_portal_while_its_statement_is_open() {
+    // Arrange
+    let close_statement = false;
+
+    // Act
+    let answer = execute_after_column_retype(close_statement);
+
+    // Assert
+    assert_eq!(error_code(&answer).as_deref(), Some("0A000"));
+}

@@ -107,8 +107,8 @@ pub(super) async fn handle_parse(
         PreparedStatement {
             id,
             name,
-            query,
-            parsed: Some(parsed),
+            query: query.into(),
+            parsed: Some(Arc::new(parsed)),
             sql_fingerprint,
             parameter_count: parameter_types.len(),
             parameter_types,
@@ -162,7 +162,7 @@ async fn store_empty_parse(
         PreparedStatement {
             id,
             name: request.name,
-            query: request.query,
+            query: request.query.into(),
             parsed: None,
             sql_fingerprint: 0,
             parameter_count: parameter_types.len(),

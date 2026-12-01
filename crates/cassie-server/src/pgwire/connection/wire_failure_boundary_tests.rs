@@ -381,7 +381,7 @@ fn should_keep_the_replacement_healthy_after_an_extended_worker_error() {
             name: "source".into(),
             query: "SELECT 1 / 0".into(),
             sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
-            parsed: Some(parsed),
+            parsed: Some(std::sync::Arc::new(parsed)),
             parameter_count: 0,
             parameter_types: vec![],
             described: false,

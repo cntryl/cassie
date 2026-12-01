@@ -175,7 +175,28 @@ impl SessionState {
         self.portal_reads.remove(name);
         self.portal_owners.remove(name);
         self.portal_statements.remove(name);
-        self.portals.remove(name)
+        let portal = self.portals.remove(name);
+        if let Some(portal) = portal.as_ref() {
+            self.release_prepared_descriptor(portal.prepared_id);
+        }
+        portal
+    }
+
+    /// Drops the cached result descriptor of a prepared statement once neither
+    /// its name entry nor any portal bound from it remains, so a portal keeps
+    /// validating the result type it was described with after Close.
+    pub(super) fn release_prepared_descriptor(&mut self, prepared_id: u64) {
+        let named = self
+            .prepared_statements
+            .values()
+            .any(|prepared| prepared.id == prepared_id);
+        let bound = self
+            .portals
+            .values()
+            .any(|portal| portal.prepared_id == prepared_id);
+        if !named && !bound {
+            self.prepared_result_descriptors.remove(&prepared_id);
+        }
     }
 
     /// Called only inside the captured Bind owner's publication guard.
@@ -294,7 +315,7 @@ impl SessionState {
     pub(super) fn reset_unnamed_query_objects(&mut self, runtime: &RuntimeState) {
         if let Some(statement) = self.prepared_statements.remove("") {
             runtime.record_pgwire_prepared_delta(-1);
-            self.prepared_result_descriptors.remove(&statement.id);
+            self.release_prepared_descriptor(statement.id);
         }
         // Named portals own the statement they were bound from and survive.
         if self.remove_portal("").is_some() {
@@ -325,7 +346,7 @@ impl SessionState {
         for name in removed {
             if let Some(prepared) = self.prepared_statements.remove(&name) {
                 runtime.record_pgwire_prepared_delta(-1);
-                self.prepared_result_descriptors.remove(&prepared.id);
+                self.release_prepared_descriptor(prepared.id);
             }
         }
     }

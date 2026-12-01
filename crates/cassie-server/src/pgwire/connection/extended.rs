@@ -472,7 +472,7 @@ async fn handle_close(
                             .remove(&name)
                             .expect("checked prepared statement");
                         runtime.record_pgwire_prepared_delta(-1);
-                        state.prepared_result_descriptors.remove(&prepared.id);
+                        state.release_prepared_descriptor(prepared.id);
                     })
                     .map_err(|error| ExtendedQueryError::cassie(&error))?;
             }
@@ -497,7 +497,7 @@ async fn describe_prepared(
     prepared: PreparedStatement,
 ) -> Result<Vec<ColumnMeta>, ExtendedQueryError> {
     check_prepared_storage_admission(&cassie, &prepared)?;
-    let Some(parsed) = prepared.parsed else {
+    let Some(parsed) = prepared.parsed.as_deref().cloned() else {
         return Ok(Vec::new());
     };
     run_pgwire_blocking(cassie, "pgwire_describe", move |cassie| {

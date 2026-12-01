@@ -4,8 +4,8 @@ use super::{
     bind_parameters, bind_planning, check_prepared_storage_admission, current_catalog_version,
     describe_prepared, missing_statement_error, session_vector_oid, validate_format_codes,
     validate_format_count, validate_prepared_result_types, validate_result_formats,
-    write_bind_complete, Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError, Portal,
-    RuntimeState, SessionState, MAX_PORTALS_PER_CONNECTION,
+    write_bind_complete, Arc, AsyncWrite, Cassie, CassieError, CassieSession, ExtendedQueryError,
+    Portal, RuntimeState, SessionState, MAX_PORTALS_PER_CONNECTION,
 };
 
 pub(super) struct BindRequest {
@@ -47,10 +47,7 @@ pub(super) async fn handle_bind(
         )));
     }
     validate_format_count(parameter_formats.len(), parameters.len(), "parameter")?;
-    if let Some(parsed) = prepared.parsed.as_ref() {
-        Cassie::ensure_transaction_recovery(session, parsed)
-            .map_err(|error| ExtendedQueryError::cassie(&error))?;
-    }
+    ensure_bindable_in_transaction(session, &prepared)?;
     reject_duplicate_named_portal(state, session, runtime, &portal)?;
     check_prepared_storage_admission(&cassie, &prepared)?;
     let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
@@ -125,6 +122,21 @@ pub(super) async fn handle_bind(
 
     let _ = write_bind_complete(write_half).await;
     Ok(())
+}
+
+fn ensure_bindable_in_transaction(
+    session: &CassieSession,
+    prepared: &crate::pgwire::protocol::PreparedStatement,
+) -> Result<(), ExtendedQueryError> {
+    match prepared.parsed.as_deref() {
+        Some(parsed) => Cassie::ensure_transaction_recovery(session, parsed)
+            .map_err(|error| ExtendedQueryError::cassie(&error)),
+        // An empty statement still cannot be bound in an aborted transaction.
+        None if session.is_transaction_failed() => Err(ExtendedQueryError::cassie(
+            &CassieError::failed_transaction(),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Only the unnamed portal may be replaced silently, as in PostgreSQL.

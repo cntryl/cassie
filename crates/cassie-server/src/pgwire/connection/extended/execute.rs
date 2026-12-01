@@ -80,10 +80,7 @@ async fn execute(
         .await;
     }
     if let Some(command) = portal.completed_command.as_deref().filter(|_| !quarantined) {
-        super::super::transactions::capture_and_validate_protocol_owner(session)
-            .await
-            .map_err(|error| ExtendedQueryError::cassie(&error))?;
-        return write_completed_portal(write_half, command, &state.portal_memory_controls).await;
+        return rerun_completed_portal(write_half, state, session, &portal_name, command).await;
     }
 
     let prepared = prepared_for_portal(state, &portal)?;
@@ -148,6 +145,27 @@ async fn execute(
     .await;
     super::super::transactions::clear_owned_idle_portals(runtime, state, session);
     result
+}
+
+/// Re-executing a completed portal: row-returning portals report a zero count,
+/// and PostgreSQL refuses to run the others again.
+async fn rerun_completed_portal(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &SessionState,
+    session: &CassieSession,
+    portal_name: &str,
+    command: &str,
+) -> Result<(), ExtendedQueryError> {
+    super::super::transactions::capture_and_validate_protocol_owner(session)
+        .await
+        .map_err(|error| ExtendedQueryError::cassie(&error))?;
+    if command == super::portal_state::NOT_RERUNNABLE {
+        return Err(ExtendedQueryError::sqlstate(
+            "55000",
+            format!("portal \"{portal_name}\" cannot be run"),
+        ));
+    }
+    write_completed_portal(write_half, command, &state.portal_memory_controls).await
 }
 
 async fn resume_admitted_portal(

@@ -174,7 +174,11 @@ pub(super) async fn write_materialized_result(
     }
 
     let page_len = window.page_rows().min(result.row_count());
-    let remains_suspended = window.suspends(page_len, result.row_count());
+    // PostgreSQL also sends PortalSuspended when a page exactly fills the row
+    // limit, but nothing is retained unless rows actually remain: the next
+    // Execute completes from `completed_command` without owning the result.
+    let suspend_frame = window.suspends(page_len, result.row_count());
+    let remains_suspended = page_len < result.row_count();
     // A retained page admits the complete physical payload in the connection's
     // portal budget. Advancing an offset does not release still-owned capacity.
     let result = if remains_suspended {
@@ -208,7 +212,7 @@ pub(super) async fn write_materialized_result(
             rows: &result.rows()[..page_len],
             result_formats: &portal.result_formats,
             row_description_already_sent: row_description_sent,
-            remains_suspended,
+            remains_suspended: suspend_frame,
         },
         &mut frames,
         cancellation.as_ref(),
@@ -239,7 +243,7 @@ pub(super) async fn write_materialized_result(
         state,
         portal_name,
         row_description_sent,
-        completion.command(),
+        &completion,
         suspended,
     );
     if let Some(owner) = frame_owner {
@@ -296,18 +300,9 @@ pub(super) async fn write_suspended_result(
         if window.rejects_lookahead(rows.len() > window.page_rows()) {
             return Err(window.overflow_error());
         }
-        if rows.is_empty() {
-            return write_exhausted_suspended(
-                write_half,
-                state,
-                portal_name,
-                &suspended,
-                cancellation.as_ref(),
-            )
-            .await;
-        }
         let page_len = window.page_rows().min(rows.len());
-        let remains_suspended = window.suspends(page_len, rows.len());
+        let suspend_frame = window.suspends(page_len, rows.len());
+        let remains_suspended = page_len < rows.len();
         let mut frames = if let Some(owner) = &mut frame_owner {
             QueryResultFrames::from_storage(&suspended.result, page_len, owner.take_frames())
         } else {
@@ -336,7 +331,7 @@ pub(super) async fn write_suspended_result(
                 rows: &rows[..page_len],
                 result_formats: &portal.result_formats,
                 row_description_already_sent: suspended.row_description_sent,
-                remains_suspended,
+                remains_suspended: suspend_frame,
             },
             &mut frames,
             cancellation.as_ref(),
@@ -398,40 +393,13 @@ fn finish_suspended_page(
         state,
         portal_name,
         row_description_sent,
-        completion.command(),
+        &completion,
         retained,
     );
     publish_retained_portal_frames(state, portal_name, remains_suspended, frame_owner);
     if !remains_suspended {
         clear_cancellation(state, cancellation);
     }
-}
-
-/// The previous page ended exactly on the last row, so PostgreSQL now reports
-/// completion with a zero row count.
-async fn write_exhausted_suspended(
-    write_half: &mut (impl AsyncWrite + Unpin),
-    state: &mut SessionState,
-    portal_name: &str,
-    suspended: &PortalSuspended,
-    cancellation: Option<&crate::runtime::QueryCancellationHandle>,
-) -> Result<(), ExtendedQueryError> {
-    let command = suspended.result.command();
-    write_completed_portal(
-        write_half,
-        &exhausted_command_tag(command),
-        &state.portal_memory_controls,
-    )
-    .await?;
-    store_portal_state(
-        state,
-        portal_name,
-        suspended.row_description_sent,
-        command,
-        None,
-    );
-    clear_cancellation(state, cancellation);
-    Ok(())
 }
 
 fn publish_retained_portal_frames(
@@ -485,7 +453,7 @@ pub(super) async fn write_streaming_result(
     }
 
     let page_len = result.row_count().min(window.page_rows());
-    let has_more = has_more || window.suspends(page_len, page_len);
+    let suspend_frame = has_more || window.suspends(page_len, page_len);
     let result = if has_more {
         result
             .try_clone_for_query(&state.portal_memory_controls)
@@ -515,7 +483,7 @@ pub(super) async fn write_streaming_result(
             rows: &result.rows()[..page_len],
             result_formats: &portal.result_formats,
             row_description_already_sent: row_description_sent,
-            remains_suspended: has_more,
+            remains_suspended: suspend_frame,
         },
         cancellation.as_ref(),
     )
@@ -536,7 +504,7 @@ pub(super) async fn write_streaming_result(
         state,
         portal_name,
         row_description_sent,
-        completion.command(),
+        &completion,
         suspended,
     );
     Ok(has_more)
@@ -673,17 +641,27 @@ pub(super) async fn write_completed_portal(
     write_frame(write_half, frames.bytes()).await
 }
 
+/// `completed_command` marker for a completed portal that returned no rows and
+/// therefore cannot be executed again.
+pub(super) const NOT_RERUNNABLE: &str = "";
+
 fn store_portal_state(
     state: &mut SessionState,
     portal_name: &str,
     row_description_sent: bool,
-    command: &str,
+    completion: &QueryResult,
     suspended: Option<PortalSuspended>,
 ) {
     if let Some(portal) = state.portals.get_mut(portal_name) {
         portal.described |= row_description_sent;
         if suspended.is_none() {
-            portal.completed_command = Some(exhausted_command_tag(command));
+            // Only row-returning portals report an empty completion when
+            // re-executed; PostgreSQL refuses to re-run the others.
+            portal.completed_command = Some(if completion.columns().is_empty() {
+                NOT_RERUNNABLE.to_owned()
+            } else {
+                exhausted_command_tag(completion.command())
+            });
         }
         portal.suspended = suspended;
     } else if let Some(cancellation) = suspended

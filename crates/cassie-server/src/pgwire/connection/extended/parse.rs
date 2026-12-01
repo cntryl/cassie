@@ -167,9 +167,10 @@ fn validate_prepared_name(
     name: &str,
 ) -> Result<(), ExtendedQueryError> {
     if !name.is_empty() && state.prepared_statements.contains_key(name) {
-        return Err(ExtendedQueryError::protocol(format!(
-            "prepared statement '{name}' already exists"
-        )));
+        return Err(ExtendedQueryError::sqlstate(
+            "42P05",
+            format!("prepared statement \"{name}\" already exists"),
+        ));
     }
     if !name.is_empty() && session.has_sql_prepared(name) {
         return Err(ExtendedQueryError::cassie(&CassieError::from(

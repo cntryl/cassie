@@ -38,6 +38,7 @@ pub(super) async fn handle_bind(
         .get(&statement)
         .cloned()
         .ok_or_else(|| missing_statement_error(&statement))?;
+    reject_duplicate_named_portal(state, session, runtime, &portal)?;
     check_prepared_storage_admission(&cassie, &prepared)?;
     let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
     let catalog_version = current_catalog_version(&cassie, session);
@@ -111,6 +112,32 @@ pub(super) async fn handle_bind(
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
 
     let _ = write_bind_complete(write_half).await;
+    Ok(())
+}
+
+/// Only the unnamed portal may be replaced silently, as in PostgreSQL.
+fn reject_duplicate_named_portal(
+    state: &mut SessionState,
+    session: &CassieSession,
+    runtime: &RuntimeState,
+    portal: &str,
+) -> Result<(), ExtendedQueryError> {
+    if portal.is_empty() {
+        return Ok(());
+    }
+    // Without a captured owner nothing can be published; publication reports that.
+    let exists = session
+        .try_with_current_operation_owner(|identity| {
+            state.reconcile_portals(identity, runtime);
+            state.portals.contains_key(portal)
+        })
+        .unwrap_or(false);
+    if exists {
+        return Err(ExtendedQueryError::sqlstate(
+            "42P03",
+            format!("cursor \"{portal}\" already exists"),
+        ));
+    }
     Ok(())
 }
 

@@ -248,7 +248,7 @@ fn should_reject_duplicate_named_parse_until_sync() {
         // Assert
         assert_eq!(frames[0].0, b'1');
         assert_eq!(frames[1].0, b'E');
-        assert_eq!(error_code(&frames[1].1).as_deref(), Some("08P01"));
+        assert_eq!(error_code(&frames[1].1).as_deref(), Some("42P05"));
         assert_eq!(frames[2].0, b'Z');
 
         drop(socket);

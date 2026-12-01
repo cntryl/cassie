@@ -34,16 +34,12 @@ pub(super) async fn read_simple_query_message(
 
     let size = i32::from_be_bytes(length);
     if size < 4 {
-        return Err(HandshakeError::Invalid(
-            "invalid simple query frame length".to_string(),
-        ));
+        return Err(HandshakeError::Fatal("invalid message length".to_string()));
     }
     let size = usize::try_from(size)
-        .map_err(|_| HandshakeError::Invalid("invalid simple query frame length".to_string()))?;
+        .map_err(|_| HandshakeError::Fatal("invalid message length".to_string()))?;
     if size > MAX_FRONTEND_MESSAGE_BYTES {
-        return Err(HandshakeError::Invalid(
-            "simple query frame exceeds supported bounds".to_string(),
-        ));
+        return Err(HandshakeError::Fatal("invalid message length".to_string()));
     }
     let mut payload = vec![0u8; size - 4];
     reader.read_exact(&mut payload).await.map_err(|error| {
@@ -127,18 +123,13 @@ async fn read_frontend_payload(
 
     let size = i32::from_be_bytes(length);
     if size < 4 {
-        return Err(HandshakeError::Invalid(
-            "invalid frontend message length".to_string(),
-        ));
+        return Err(HandshakeError::Fatal("invalid message length".to_string()));
     }
 
-    let size = usize::try_from(size).map_err(|_| {
-        HandshakeError::Invalid("frontend message length exceeds supported bounds".to_string())
-    })?;
+    let size = usize::try_from(size)
+        .map_err(|_| HandshakeError::Fatal("invalid message length".to_string()))?;
     if size > MAX_FRONTEND_MESSAGE_BYTES {
-        return Err(HandshakeError::Invalid(
-            "frontend message exceeds supported bounds".to_string(),
-        ));
+        return Err(HandshakeError::Fatal("invalid message length".to_string()));
     }
 
     let mut payload = vec![0u8; size - 4];
@@ -236,9 +227,17 @@ pub(super) fn decode_frontend_message(
         }
         b'H' => decode_empty_frontend_message(&payload, FrontendMessage::Flush, "flush")?,
         b'X' => decode_empty_frontend_message(&payload, FrontendMessage::Terminate, "terminate")?,
-        _ => {
+        // Valid PostgreSQL frontend tags that carry no extended-protocol meaning
+        // here (a simple Query or password message arriving while the connection
+        // discards input until Sync) are skipped, not treated as framing errors.
+        b'Q' | b'p' => {
             cursor = payload_len;
             FrontendMessage::Unknown
+        }
+        _ => {
+            return Err(HandshakeError::Fatal(format!(
+                "invalid frontend message type {tag}"
+            )));
         }
     };
     Ok((message, cursor))
@@ -377,11 +376,8 @@ fn decode_execute_message(
 ) -> Result<FrontendMessage, HandshakeError> {
     let portal = read_null_terminated(payload, cursor)?;
     let max_rows = read_frontend_i32(payload, cursor)?;
-    if max_rows < 0 {
-        return Err(HandshakeError::Invalid(
-            "invalid execute row limit".to_string(),
-        ));
-    }
+    // PostgreSQL treats every non-positive row limit as "fetch all rows".
+    let max_rows = max_rows.max(0);
     Ok(FrontendMessage::Execute { portal, max_rows })
 }
 
@@ -596,7 +592,7 @@ pub(super) fn parse_startup_payload(
     let mut cursor = 0usize;
     let mut parameters = HashMap::new();
     while cursor < payload.len() {
-        let key = read_null_terminated(payload, &mut cursor)?;
+        let key = read_startup_string(payload, &mut cursor)?;
         if key.is_empty() {
             if cursor == payload.len() {
                 break;
@@ -606,11 +602,20 @@ pub(super) fn parse_startup_payload(
             ));
         }
 
-        let value = read_null_terminated(payload, &mut cursor)?;
+        let value = read_startup_string(payload, &mut cursor)?;
         parameters.insert(key, value);
     }
 
     Ok(parameters)
+}
+
+fn read_startup_string(payload: &[u8], cursor: &mut usize) -> Result<String, HandshakeError> {
+    read_null_terminated(payload, cursor).map_err(|error| match error {
+        HandshakeError::InvalidEncoding(_) => {
+            HandshakeError::Invalid("invalid UTF-8 in startup option".to_string())
+        }
+        other => other,
+    })
 }
 
 pub(super) fn read_null_terminated(
@@ -627,10 +632,23 @@ pub(super) fn read_null_terminated(
         .ok_or_else(|| HandshakeError::Invalid("missing null terminator".to_string()))?;
 
     let decoded = str::from_utf8(&remaining[..end])
-        .map_err(|_| HandshakeError::Invalid("invalid UTF-8 in startup option".to_string()))?;
+        .map_err(|error| invalid_utf8_error(&remaining[..end], &error))?;
 
     *cursor += end + 1;
     Ok(decoded.to_string())
+}
+
+fn invalid_utf8_error(bytes: &[u8], error: &str::Utf8Error) -> HandshakeError {
+    let start = error.valid_up_to();
+    let length = error.error_len().unwrap_or(bytes.len() - start).max(1);
+    let sequence = bytes[start..start + length]
+        .iter()
+        .map(|byte| format!("0x{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    HandshakeError::InvalidEncoding(format!(
+        "invalid byte sequence for encoding \"UTF8\": {sequence}"
+    ))
 }
 
 #[cfg(test)]

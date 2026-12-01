@@ -9,7 +9,7 @@ pub(super) fn prepare_execute(
     portal_name: &str,
     max_rows: i32,
 ) -> Result<(usize, bool), ExtendedQueryError> {
-    let max_rows = usize::try_from(max_rows)
+    let max_rows = usize::try_from(max_rows.max(0))
         .map_err(|_| ExtendedQueryError::protocol("invalid execute row limit"))?;
     let first = state
         .extended_cycle

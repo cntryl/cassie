@@ -41,6 +41,10 @@ mod pgwire_database_images;
 #[path = "pgwire_core/databases/database_scope.rs"]
 mod pgwire_database_scope;
 
+// Frontend framing, message-level errors, and portal/statement naming contracts.
+#[path = "pgwire_core/protocol/framing.rs"]
+mod pgwire_framing;
+
 // Formerly tests/pgwire_hardening.rs.
 #[path = "pgwire_core/protocol/hardening.rs"]
 mod pgwire_hardening;

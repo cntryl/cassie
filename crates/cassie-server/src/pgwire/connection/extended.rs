@@ -858,6 +858,13 @@ impl ExtendedQueryError {
         }
     }
 
+    fn sqlstate(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            pg_error: Box::new(PgWireError::new(PgWireSeverity::Error, code, message)),
+            record_protocol_error: false,
+        }
+    }
+
     fn invalid_name(message: impl Into<String>) -> Self {
         Self {
             pg_error: Box::new(PgWireError::invalid_sql_statement_name(message)),

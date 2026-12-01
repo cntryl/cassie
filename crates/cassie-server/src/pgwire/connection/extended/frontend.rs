@@ -2,12 +2,28 @@
 use super::{
     dispatch_message, read_frontend_message, write_error_response, Arc, AsyncWrite, Cassie,
     CassieSession, ConnectionStep, FrontendMessage, HandshakeError, HandshakeState, PgWireError,
-    PgwireReader, RuntimeState, SessionState,
+    PgWireSeverity, PgwireReader, RuntimeState, SessionState,
 };
 
 pub(super) enum DispatchOutcome {
     Continue,
     Break,
+}
+
+async fn fail_frontend_message(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    runtime: &RuntimeState,
+    state: &mut SessionState,
+    awaiting_sync: &mut bool,
+    session: &CassieSession,
+    error: &PgWireError,
+) -> ConnectionStep {
+    let operation = session.with_new_wire_operation();
+    super::super::transactions::capture_protocol_owner(&operation).await;
+    super::super::transactions::fail_owned_query(runtime, state, &operation).await;
+    let _ = write_error_response(write_half, error).await;
+    *awaiting_sync = true;
+    ConnectionStep::Continue(HandshakeState::Ready)
 }
 
 pub(in crate::pgwire::connection) async fn handle_frontend_message(
@@ -22,18 +38,33 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
     let message = match read_frontend_message(reader).await {
         Ok(message) => message,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
-        Err(HandshakeError::Invalid(error)) => {
-            runtime.record_pgwire_protocol_error();
-            let operation = session.with_new_wire_operation();
-            super::super::transactions::capture_protocol_owner(&operation).await;
-            super::super::transactions::fail_owned_query(runtime, state, &operation).await;
-            let _ = write_error_response(
+        Err(HandshakeError::Fatal(message)) => {
+            return super::super::fatal_framing_step(runtime, write_half, &message).await;
+        }
+        Err(HandshakeError::InvalidEncoding(message)) => {
+            let error = PgWireError::new(PgWireSeverity::Error, "22021", message);
+            return fail_frontend_message(
                 write_half,
-                &PgWireError::protocol(format!("invalid frontend message: {error}")),
+                runtime,
+                state,
+                awaiting_sync,
+                session,
+                &error,
             )
             .await;
-            *awaiting_sync = true;
-            return ConnectionStep::Continue(HandshakeState::Ready);
+        }
+        Err(HandshakeError::Invalid(error)) => {
+            runtime.record_pgwire_protocol_error();
+            let error = PgWireError::protocol(format!("invalid frontend message: {error}"));
+            return fail_frontend_message(
+                write_half,
+                runtime,
+                state,
+                awaiting_sync,
+                session,
+                &error,
+            )
+            .await;
         }
     };
 

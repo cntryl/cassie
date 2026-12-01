@@ -31,7 +31,12 @@ pub(super) enum StartupFrame {
 #[derive(Debug)]
 pub(super) enum HandshakeError {
     Closed,
+    /// Content error inside a correctly framed message; the stream stays aligned.
     Invalid(String),
+    /// Text that is not valid in the client encoding (SQLSTATE 22021); recoverable.
+    InvalidEncoding(String),
+    /// Unrecoverable framing error; the byte stream can no longer be trusted.
+    Fatal(String),
 }
 
 #[derive(Debug)]

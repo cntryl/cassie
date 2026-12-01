@@ -657,7 +657,13 @@ async fn consume_database_restore(
                 let _ = abort_database_restore(cassie, restore).await;
                 return SimpleCopyOutcome::ConnectionClosed;
             }
-            Ok(_) | Err(HandshakeError::Invalid(_)) => {
+            Err(HandshakeError::Fatal(message)) => {
+                let _ = abort_database_restore(cassie, restore).await;
+                let _ =
+                    write_error_response(write_half, &PgWireError::fatal_protocol(message)).await;
+                return SimpleCopyOutcome::ConnectionClosed;
+            }
+            Ok(_) | Err(HandshakeError::Invalid(_) | HandshakeError::InvalidEncoding(_)) => {
                 let _ = abort_database_restore(cassie, restore).await;
                 PgWireError::protocol("unexpected frontend message during RESTORE FROM STDIN")
             }
@@ -767,7 +773,8 @@ async fn handle_simple_copy_from_stdin(
         {
             CopyReadOutcome::Canceled => break cassie_pg_error(&CassieError::QueryCanceled),
             CopyReadOutcome::DeadlineIdle => break cassie_pg_error(&CassieError::DeadlineExceeded),
-            CopyReadOutcome::DeadlinePartial | CopyReadOutcome::FramingInvalid => return false,
+            CopyReadOutcome::DeadlinePartial => return false,
+            CopyReadOutcome::FramingInvalid => return write_fatal_framing(write_half).await,
             CopyReadOutcome::Resource(error) => break cassie_pg_error(&error),
             CopyReadOutcome::AdmittedMessage(Ok((message, memory))) => (Ok(message), Some(memory)),
             CopyReadOutcome::AdmittedMessage(Err(error)) => (Err(error), None),
@@ -814,28 +821,16 @@ async fn handle_simple_copy_from_stdin(
                 .await;
             }
             Ok(FrontendMessage::CopyFail(message)) => {
-                let (message, _error_memory) =
-                    match payload_owner::copy_fail_message(&message, binding.controls()) {
-                        Ok(value) => value,
-                        Err(error) => {
-                            return matches!(
-                                write_copy_error(write_half, &session, &cassie_pg_error(&error))
-                                    .await,
-                                SimpleCopyOutcome::Handled
-                            )
-                        }
-                    };
-                let error = PgWireError::new(PgWireSeverity::Error, "57014", message);
-                return matches!(
-                    write_copy_error(write_half, &session, &error).await,
-                    SimpleCopyOutcome::Handled
-                );
+                return write_copy_fail(write_half, &session, &message, binding.controls()).await;
             }
             Ok(FrontendMessage::Terminate) | Err(HandshakeError::Closed) => return false,
             Ok(_) => {
                 break PgWireError::protocol("unexpected frontend message during COPY FROM STDIN");
             }
-            Err(HandshakeError::Invalid(error)) => {
+            Err(HandshakeError::Fatal(message)) => {
+                return write_fatal_framing_message(write_half, message).await;
+            }
+            Err(HandshakeError::Invalid(error) | HandshakeError::InvalidEncoding(error)) => {
                 break PgWireError::protocol(format!("invalid COPY message: {error}"));
             }
         }
@@ -845,6 +840,35 @@ async fn handle_simple_copy_from_stdin(
         write_copy_error(write_half, &session, &error).await,
         SimpleCopyOutcome::Handled
     )
+}
+
+async fn write_copy_fail(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    session: &CassieSession,
+    message: &str,
+    controls: &crate::runtime::QueryExecutionControls,
+) -> bool {
+    let error = match payload_owner::copy_fail_message(message, controls) {
+        Ok((message, _error_memory)) => PgWireError::new(PgWireSeverity::Error, "57014", message),
+        Err(error) => cassie_pg_error(&error),
+    };
+    matches!(
+        write_copy_error(write_half, session, &error).await,
+        SimpleCopyOutcome::Handled
+    )
+}
+
+/// Reports an unrecoverable COPY framing error as FATAL and ends the connection.
+async fn write_fatal_framing(write_half: &mut (impl AsyncWrite + Unpin)) -> bool {
+    write_fatal_framing_message(write_half, "invalid message length".to_string()).await
+}
+
+async fn write_fatal_framing_message(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    message: String,
+) -> bool {
+    let _ = write_error_response(write_half, &PgWireError::fatal_protocol(message)).await;
+    false
 }
 
 async fn finish_simple_copy(

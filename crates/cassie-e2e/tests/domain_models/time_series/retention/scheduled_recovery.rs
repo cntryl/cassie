@@ -619,7 +619,7 @@ fn assert_late_correction_waits_for_next_window(evidence: &CursorCorrectionEvide
 }
 
 #[test]
-fn should_complete_an_exactly_full_batch_on_a_metadata_only_call() {
+fn should_complete_an_exactly_full_batch_in_the_deleting_call() {
     // Arrange
     let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
     cassie.startup().unwrap();
@@ -643,16 +643,6 @@ fn should_complete_an_exactly_full_batch_on_a_metadata_only_call() {
         .unwrap()
         .command()
         .to_owned();
-    let pending = scheduled_policy_progress(&cassie, &session, "scheduled_exact_batch_policy");
-    let second_command = cassie
-        .execute_sql(
-            &session,
-            "ENFORCE RETENTION POLICY scheduled_exact_batch_policy DUE AT '2026-01-03T00:00:00Z'",
-            vec![],
-        )
-        .unwrap()
-        .command()
-        .to_owned();
     let completed = scheduled_policy_progress(&cassie, &session, "scheduled_exact_batch_policy");
     let remaining = sql_rows(
         &cassie,
@@ -662,21 +652,11 @@ fn should_complete_an_exactly_full_batch_on_a_metadata_only_call() {
 
     // Assert
     assert_eq!(first_command, "ENFORCE RETENTION 256");
-    assert_exact_batch_remains_pending(&pending[0]);
-    assert_eq!(second_command, "ENFORCE RETENTION 0");
-    assert_exact_batch_completes_metadata_only(&completed[0]);
+    assert_exact_batch_completes_in_deleting_call(&completed[0]);
     assert_eq!(remaining, Vec::<Vec<Value>>::new());
 }
 
-fn assert_exact_batch_remains_pending(progress: &[Value]) {
-    assert_explicit_ready_policy(progress);
-    assert_timestamptz_value(progress, 2, 10, "2026-01-03T00:00:00Z");
-    assert_eq!(progress[3], Value::Int64(256));
-    assert_eq!(progress[4], Value::Int64(256));
-    assert_eq!(progress[6], Value::Null);
-}
-
-fn assert_exact_batch_completes_metadata_only(progress: &[Value]) {
+fn assert_exact_batch_completes_in_deleting_call(progress: &[Value]) {
     assert_eq!(progress[2], Value::Null);
     assert_eq!(progress[3], Value::Int64(0));
     assert_eq!(progress[4], Value::Int64(0));

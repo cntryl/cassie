@@ -105,6 +105,7 @@ struct StagedRetentionRows {
     deleted: u64,
     skipped: u64,
     last_row_id: Option<String>,
+    has_more: bool,
 }
 
 fn stage_and_publish_batch(
@@ -127,10 +128,7 @@ fn stage_and_publish_batch(
     let enforce_at = super::timestamp_from_micros(cutoff_us)?;
     let delete_before = enforce_at - super::parse_duration(&metadata.retention_duration)?;
     let staged = stage_retention_rows(cassie, &metadata, delete_before, controls)?;
-    let batch_rows = u64::try_from(BATCH_ROWS).map_err(|_| {
-        QueryError::General("scheduled retention batch size exceeds u64".to_owned())
-    })?;
-    let has_more = staged.scanned == batch_rows;
+    let has_more = staged.has_more;
 
     metadata.pending_scanned_rows = metadata
         .pending_scanned_rows
@@ -217,7 +215,7 @@ fn stage_retention_rows(
                 start_bound: start.as_ref(),
                 end_bound: None,
                 reverse: false,
-                limit: Some(BATCH_ROWS),
+                limit: Some(BATCH_ROWS.saturating_add(1)),
             },
             &controls.storage_request(),
         )
@@ -228,11 +226,18 @@ fn stage_retention_rows(
         deleted: 0,
         skipped: 0,
         last_row_id: metadata.pending_last_row_id.clone(),
+        has_more: false,
     };
-    while let Some(accounted) = cursor
-        .next_accounted_document(&cassie.midge, &controls.storage_request())
-        .map_err(QueryError::from)?
-    {
+    let batch_rows = u64::try_from(BATCH_ROWS).map_err(|_| {
+        QueryError::General("scheduled retention batch size exceeds u64".to_owned())
+    })?;
+    while staged.scanned < batch_rows {
+        let Some(accounted) = cursor
+            .next_accounted_document(&cassie.midge, &controls.storage_request())
+            .map_err(QueryError::from)?
+        else {
+            break;
+        };
         let (document, _memory) = accounted.into_parts();
         staged.scanned = increment(staged.scanned)?;
         staged.last_row_id = Some(document.id.clone());
@@ -245,6 +250,10 @@ fn stage_retention_rows(
             controls,
         )?;
     }
+    staged.has_more = cursor
+        .next_accounted_document(&cassie.midge, &controls.storage_request())
+        .map_err(QueryError::from)?
+        .is_some();
     Ok(staged)
 }
 

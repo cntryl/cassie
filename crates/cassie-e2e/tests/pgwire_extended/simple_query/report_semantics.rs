@@ -443,3 +443,100 @@ fn should_execute_a_zero_column_portal_into_empty_data_rows() {
     // Assert
     assert_eq!(tags(&batch), "12DDDCZ");
 }
+
+const ZERO_COLUMN_CURSOR_SETUP: [&str; 4] = [
+    "CREATE TABLE report_z (id int)",
+    "INSERT INTO report_z VALUES (1), (2), (3)",
+    "BEGIN",
+    "DECLARE zero_cursor CURSOR FOR SELECT FROM report_z",
+];
+
+fn error_code(batch: &Batch) -> String {
+    let payload = &batch
+        .iter()
+        .find(|(tag, _)| *tag == b'E')
+        .expect("ErrorResponse")
+        .1;
+    wire::parse_error_fields(payload)
+        .into_iter()
+        .find(|(key, _)| *key == 'C')
+        .map(|(_, value)| value)
+        .expect("SQLSTATE")
+}
+
+#[test]
+fn should_fetch_empty_data_rows_from_a_zero_column_cursor() {
+    // Arrange
+    let sql = "FETCH ALL zero_cursor";
+
+    // Act
+    let batch = simple_batch("report-zero-column-fetch", &ZERO_COLUMN_CURSOR_SETUP, sql);
+
+    // Assert
+    assert_eq!(tags(&batch), "TDDDCZ");
+    assert_eq!(command_tags(&batch), vec!["FETCH 3".to_owned()]);
+}
+
+#[test]
+fn should_describe_an_empty_zero_column_fetch_with_an_empty_row_description() {
+    // Arrange
+    let sql = "FETCH 0 zero_cursor";
+
+    // Act
+    let batch = simple_batch(
+        "report-zero-column-fetch-empty",
+        &ZERO_COLUMN_CURSOR_SETUP,
+        sql,
+    );
+
+    // Assert
+    assert_eq!(tags(&batch), "TCZ");
+}
+
+#[test]
+fn should_reject_select_distinct_without_a_projection_before_from() {
+    // Arrange
+    let sql = "SELECT DISTINCT FROM report_z";
+
+    // Act
+    let batch = simple_batch("report-distinct-from", &ZERO_COLUMN_SETUP, sql);
+
+    // Assert
+    assert_eq!(error_code(&batch), "42601");
+}
+
+#[test]
+fn should_reject_a_bare_select_distinct_with_a_syntax_error() {
+    // Arrange
+    let sql = "SELECT DISTINCT";
+
+    // Act
+    let batch = simple_batch("report-bare-distinct", &[], sql);
+
+    // Assert
+    assert_eq!(error_code(&batch), "42601");
+}
+
+#[test]
+fn should_reject_select_distinct_on_without_a_projection_before_from() {
+    // Arrange
+    let sql = "SELECT DISTINCT ON (id) FROM report_z";
+
+    // Act
+    let batch = simple_batch("report-distinct-on-from", &ZERO_COLUMN_SETUP, sql);
+
+    // Assert
+    assert_eq!(error_code(&batch), "42601");
+}
+
+#[test]
+fn should_reject_a_bare_select_into_with_a_syntax_error() {
+    // Arrange
+    let sql = "SELECT INTO";
+
+    // Act
+    let batch = simple_batch("report-bare-select-into", &[], sql);
+
+    // Assert
+    assert_eq!(error_code(&batch), "42601");
+}

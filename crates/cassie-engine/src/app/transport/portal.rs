@@ -178,6 +178,7 @@ fn portal_document_result(
         builder.try_push_column(column)?;
     }
     builder.try_set_command("SELECT")?;
+    builder.set_returns_rows();
     // Identifier parsing and lookup builders allocate bounded scratch during
     // both the sizing pass and conversion, so admit it before either runs.
     let _identifiers =

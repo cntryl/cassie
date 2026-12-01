@@ -1,8 +1,10 @@
 use super::{
     batch, catalog, check_timeout, combine_rows, execute_query_source_with_traversal, filter,
     qualify_row, row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow, CteContext,
-    Expr, JoinKind, QueryError, QuerySource, SourceExecution, SourceExecutionEnv, Value,
+    Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution, SourceExecutionEnv,
+    Value,
 };
+use crate::app::CassieSession;
 use crate::executor::semantic::SemanticKey;
 #[cfg(test)]
 use crate::sql::ast::BinaryOp;
@@ -80,6 +82,45 @@ pub(super) struct JoinExecutionSpec<'a> {
     pub(super) outer_row: Option<&'a BatchRow>,
     pub(super) row_budget: Option<usize>,
     pub(super) traversal: crate::midge::adapter::RowTraversal,
+}
+
+pub(in crate::executor::execution) fn authoritative_fact_join_eligible(
+    cassie: &super::Cassie,
+    session: Option<&CassieSession>,
+    plan: &LogicalPlan,
+    params: &[Value],
+    controls: &super::QueryExecutionControls,
+) -> Result<bool, QueryError> {
+    let QuerySource::Join {
+        left,
+        right,
+        kind,
+        on,
+    } = &plan.source
+    else {
+        return Ok(false);
+    };
+    let user_functions = std::collections::HashMap::new();
+    let env = SourceExecutionEnv {
+        cassie,
+        session,
+        binding_context: None,
+        user_functions: &user_functions,
+        params,
+        parameter_type_oids: &[],
+        controls,
+    };
+    let spec = JoinExecutionSpec {
+        source: &plan.source,
+        left,
+        right,
+        kind: *kind,
+        on,
+        outer_row: None,
+        row_budget: super::source_rows::source_row_budget(plan, controls.max_result_rows),
+        traversal: super::source_traversal(plan),
+    };
+    typed::authoritative_fact_join_eligible(&env, spec, &CteContext::new())
 }
 
 pub(super) fn execute_join_source<'a>(

@@ -127,13 +127,22 @@ impl Midge {
         {
             decode_marker_parts(collection, id, &marker)?.1
         } else {
-            tx.get(&Self::column_store_deleted_key(row_schema.relation_id, id))
+            match tx
+                .get(&Self::column_store_deleted_key(row_schema.relation_id, id))
                 .map_err(CassieError::from)?
-                .map_or(0, |marker| decode_deleted_marker(&marker))
+            {
+                Some(marker) => decode_deleted_marker(collection, id, &marker)?,
+                None => 0,
+            }
         };
-        Ok(previous
+        previous
             .max(row_schema.column_revision_floor)
-            .saturating_add(1))
+            .checked_add(1)
+            .ok_or_else(|| {
+                CassieError::ResourceLimit(format!(
+                    "column table '{collection}' row '{id}' revision is exhausted"
+                ))
+            })
     }
 
     pub(crate) fn scan_column_store_rows_batched(

@@ -208,6 +208,7 @@ impl Midge {
         row_schema: &mut RowSchema,
         charge: RewriteCharge<'_>,
     ) -> Result<usize, CassieError> {
+        Self::reject_row_store_keys_for_column_authority(tx, collection, row_schema)?;
         self.validate_column_store_field_markers(tx, collection, row_schema, || charge(0))?;
         let mut highest_revision = row_schema.column_revision_floor;
         let live_prefix = Self::column_store_row_prefix(row_schema.relation_id);
@@ -271,7 +272,17 @@ impl Midge {
         for (key, raw) in residue {
             charge(0)?;
             if key.starts_with(&deleted_prefix) {
-                highest_revision = highest_revision.max(decode_deleted_marker(&raw));
+                let id = key_encoding::utf8_suffix_after_prefix(&key, &deleted_prefix).ok_or_else(
+                    || {
+                        super::column_store::validation::corrupt_row(
+                            collection,
+                            "",
+                            "deleted marker key does not end in a UTF-8 row id",
+                        )
+                    },
+                )?;
+                highest_revision =
+                    highest_revision.max(decode_deleted_marker(collection, &id, &raw)?);
             }
             tx.delete(key).map_err(CassieError::from)?;
         }

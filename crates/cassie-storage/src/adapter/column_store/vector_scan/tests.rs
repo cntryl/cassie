@@ -576,6 +576,127 @@ fn should_skip_an_orphan_on_a_visited_row_scan() {
 }
 
 #[test]
+fn should_reject_an_empty_marker_id_before_it_skips_later_rows() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let fixture = fixture();
+    fixture.table(
+        "empty_marker",
+        vec![field("a", DataType::Int)],
+        vec![("valid".to_owned(), serde_json::json!({"a": 7}))],
+    );
+    let schema = fixture
+        .midge()
+        .row_schema("empty_marker")
+        .expect("row schema");
+    fixture
+        .midge()
+        .raw_put(
+            StorageFamily::Data,
+            &Midge::column_store_row_prefix(schema.relation_id),
+            b"malformed",
+        )
+        .expect("empty marker id");
+    let mut reader = fixture
+        .midge()
+        .open_column_vector_reader("empty_marker", &[Some("a")], RowTraversal::CompleteSource)
+        .expect("open")
+        .expect("reader");
+    let controls = Fixture::controls();
+
+    // Act
+    let result = reader.next_batch(fixture.midge(), 1, &controls.context());
+
+    // Assert
+    assert!(matches!(
+        result.expect_err("empty marker id is corruption"),
+        StorageError::Diagnostic {
+            sql_state: "XX001",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn should_reject_a_write_after_the_live_marker_revision_is_exhausted() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let fixture = fixture();
+    fixture.table(
+        "revision_exhausted",
+        vec![field("a", DataType::Int)],
+        vec![("row".to_owned(), serde_json::json!({"a": 1}))],
+    );
+    let schema = fixture
+        .midge()
+        .row_schema("revision_exhausted")
+        .expect("row schema");
+    fixture
+        .midge()
+        .raw_put(
+            StorageFamily::Data,
+            &Midge::column_store_row_key(schema.relation_id, "row"),
+            &super::super::validation::encode_marker(schema.schema_version, u64::MAX),
+        )
+        .expect("exhaust revision");
+
+    // Act
+    let result = fixture.midge().put_documents(
+        "revision_exhausted",
+        vec![(Some("row".to_owned()), serde_json::json!({"a": 2}))],
+    );
+
+    // Assert
+    result.expect_err("a repeated fence value must not commit");
+}
+
+#[test]
+fn should_reject_a_reinsert_over_a_malformed_deleted_marker() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let fixture = fixture();
+    fixture.table(
+        "deleted_marker",
+        vec![field("a", DataType::Int)],
+        vec![("row".to_owned(), serde_json::json!({"a": 1}))],
+    );
+    let schema = fixture
+        .midge()
+        .row_schema("deleted_marker")
+        .expect("row schema");
+    fixture
+        .midge()
+        .raw_delete(
+            StorageFamily::Data,
+            &Midge::column_store_row_key(schema.relation_id, "row"),
+        )
+        .expect("remove live marker");
+    fixture
+        .midge()
+        .raw_put(
+            StorageFamily::Data,
+            &Midge::column_store_deleted_key(schema.relation_id, "row"),
+            b"bad",
+        )
+        .expect("plant malformed deleted marker");
+
+    // Act
+    let result = fixture.midge().put_documents(
+        "deleted_marker",
+        vec![(Some("row".to_owned()), serde_json::json!({"a": 2}))],
+    );
+
+    // Assert
+    assert!(matches!(
+        result.expect_err("malformed tombstone is corruption"),
+        StorageError::Diagnostic {
+            sql_state: "XX001",
+            ..
+        }
+    ));
+}
+
+#[test]
 fn should_split_rows_into_batches_of_at_most_1024() {
     // Arrange
     let _guard = query_scan_control_test_guard();

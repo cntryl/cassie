@@ -184,6 +184,7 @@ fn should_name_the_root_user_given_a_wrong_password() {
     // Arrange
     runtime().block_on(async {
         let served = Served::start().await;
+        let wrong_password = uuid::Uuid::new_v4().to_string();
         let mut socket = served.connect().await;
         socket
             .write_all(&startup_with(0x0003_0000, &[]))
@@ -193,7 +194,7 @@ fn should_name_the_root_user_given_a_wrong_password() {
 
         // Act
         socket
-            .write_all(&wire::password_message("definitely-wrong"))
+            .write_all(&wire::password_message(&wrong_password))
             .await
             .expect("write password");
         let (tag, payload) = read_frame(&mut socket).await;

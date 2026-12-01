@@ -231,3 +231,24 @@ fn should_report_parameter_status_before_ready_for_query_after_set_in_extended_b
     // Assert
     assert_eq!(tags(&answers[0]), "12CSZ");
 }
+
+#[test]
+fn should_keep_named_portal_bound_from_unnamed_statement_after_simple_query() {
+    // Arrange
+    let script = vec![
+        q("BEGIN"),
+        vec![
+            parse_frame("", "SELECT 1"),
+            bind_frame("np", "", &[]),
+            sync_frame(),
+        ],
+        q("SELECT 5"),
+        vec![execute_frame("np"), sync_frame()],
+    ];
+
+    // Act
+    let (answers, _) = run_script(script);
+
+    // Assert
+    assert_selected_one(&answers[3]);
+}

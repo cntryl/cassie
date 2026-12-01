@@ -276,6 +276,7 @@ impl SessionState {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn remove_portals_for_prepared_id(&mut self, prepared_id: u64) -> usize {
         let names = self
             .portals
@@ -294,9 +295,8 @@ impl SessionState {
         if let Some(statement) = self.prepared_statements.remove("") {
             runtime.record_pgwire_prepared_delta(-1);
             self.prepared_result_descriptors.remove(&statement.id);
-            let removed = self.remove_portals_for_prepared_id(statement.id);
-            record_negative_delta(removed, |delta| runtime.record_pgwire_portal_delta(delta));
         }
+        // Named portals own the statement they were bound from and survive.
         if self.remove_portal("").is_some() {
             runtime.record_pgwire_portal_delta(-1);
         }

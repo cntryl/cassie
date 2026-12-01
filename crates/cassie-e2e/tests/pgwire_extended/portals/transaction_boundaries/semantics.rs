@@ -76,7 +76,7 @@ fn should_reset_unnamed_portals_without_destroying_named_statements() {
 }
 
 #[test]
-fn should_close_named_portals_derived_from_an_unnamed_statement_on_simple_query() {
+fn should_keep_named_portals_derived_from_an_unnamed_statement_on_simple_query() {
     // Arrange
     let boundary = vec![
         wire::parse_frame("", "SELECT 9"),
@@ -108,7 +108,12 @@ fn should_close_named_portals_derived_from_an_unnamed_statement_on_simple_query(
         result.tail[0].last().map(|frame| frame.1.as_slice()),
         Some(&b"T"[..])
     );
-    assert_eq!(wire::error_code(&result.tail[1]).as_deref(), Some("34000"));
+    // PostgreSQL keeps a named portal after a simple Query resets the unnamed statement.
+    assert_eq!(wire::error_code(&result.tail[1]), None);
+    assert_eq!(
+        wire::data_rows(&result.tail[1]),
+        vec![vec![Some("9".to_string())]]
+    );
     assert_eq!(
         wire::data_rows(&result.terminal),
         vec![vec![Some("0".to_string())]]

@@ -15,6 +15,7 @@ pub(crate) fn load_server_config(
     key_file: Option<&str>,
     certificate_pem: Option<&str>,
     key_pem: Option<&str>,
+    refresh_interval_ms: u64,
 ) -> Result<Option<Arc<ServerConfig>>, CassieError> {
     if certificate_pem.is_some() || key_pem.is_some() {
         let (Some(certificate_pem), Some(key_pem)) = (certificate_pem, key_pem) else {
@@ -22,7 +23,7 @@ pub(crate) fn load_server_config(
                 "REST TLS certificate and key PEM values must be configured together".to_string(),
             ));
         };
-        return build_pem_server_config(certificate_pem, key_pem);
+        return build_pem_server_config(certificate_pem, key_pem, refresh_interval_ms);
     }
     let (Some(certificate_file), Some(key_file)) = (certificate_file, key_file) else {
         return Ok(None);
@@ -41,7 +42,7 @@ pub(crate) fn load_server_config(
         key_file: key_file.to_string(),
         certified_key: RwLock::new(Arc::new(certified_key)),
         refresh_at: RwLock::new(SystemTime::UNIX_EPOCH),
-        refresh_interval: Duration::from_secs(30),
+        refresh_interval: Duration::from_millis(refresh_interval_ms),
         refresh_gate: Mutex::new(()),
     });
     let config = ServerConfig::builder()
@@ -53,7 +54,27 @@ pub(crate) fn load_server_config(
 fn build_pem_server_config(
     certificate_pem: &str,
     key_pem: &str,
+    refresh_interval_ms: u64,
 ) -> Result<Option<Arc<ServerConfig>>, CassieError> {
+    let certified_key = certified_key_from_pem(certificate_pem, key_pem)?;
+    let resolver = Arc::new(ReloadingPemResolver {
+        certificate_pem: certificate_pem.to_string(),
+        key_pem: key_pem.to_string(),
+        certified_key: RwLock::new(Arc::new(certified_key)),
+        refresh_at: RwLock::new(SystemTime::UNIX_EPOCH),
+        refresh_interval: Duration::from_millis(refresh_interval_ms),
+        refresh_gate: Mutex::new(()),
+    });
+    let config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_cert_resolver(resolver);
+    Ok(Some(Arc::new(config)))
+}
+
+fn certified_key_from_pem(
+    certificate_pem: &str,
+    key_pem: &str,
+) -> Result<CertifiedKey, CassieError> {
     let certificates =
         rustls::pki_types::CertificateDer::pem_slice_iter(certificate_pem.as_bytes())
             .collect::<Result<Vec<_>, _>>()
@@ -69,11 +90,12 @@ fn build_pem_server_config(
         .map_err(|error| {
             CassieError::Execution(format!("invalid REST TLS private key PEM: {error}"))
         })?;
-    let config = ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(certificates, private_key)
-        .map_err(|error| CassieError::Execution(format!("invalid REST TLS identity: {error}")))?;
-    Ok(Some(Arc::new(config)))
+    CertifiedKey::from_der(
+        certificates,
+        private_key,
+        &rustls::crypto::aws_lc_rs::default_provider(),
+    )
+    .map_err(|error| CassieError::Execution(format!("invalid REST TLS identity: {error}")))
 }
 
 fn read_certificates(
@@ -130,6 +152,56 @@ struct ReloadingFileResolver {
 impl ResolvesServerCert for ReloadingFileResolver {
     fn resolve(&self, _client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
         Some(self.refresh())
+    }
+}
+
+#[derive(Debug)]
+struct ReloadingPemResolver {
+    certificate_pem: String,
+    key_pem: String,
+    certified_key: RwLock<Arc<CertifiedKey>>,
+    refresh_at: RwLock<SystemTime>,
+    refresh_interval: Duration,
+    refresh_gate: Mutex<()>,
+}
+
+impl ResolvesServerCert for ReloadingPemResolver {
+    fn resolve(&self, _client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        Some(self.refresh())
+    }
+}
+
+impl ReloadingPemResolver {
+    fn refresh(&self) -> Arc<CertifiedKey> {
+        let now = SystemTime::now();
+        if self
+            .refresh_at
+            .read()
+            .expect("TLS refresh lock")
+            .duration_since(now)
+            .is_ok()
+        {
+            return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
+        }
+        let _guard = self.refresh_gate.lock().expect("TLS refresh gate");
+        if self
+            .refresh_at
+            .read()
+            .expect("TLS refresh lock")
+            .duration_since(now)
+            .is_ok()
+        {
+            return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
+        }
+        *self.refresh_at.write().expect("TLS refresh lock") = now + self.refresh_interval;
+        if let Ok(certified_key) = certified_key_from_pem(&self.certificate_pem, &self.key_pem) {
+            let certified_key = Arc::new(certified_key);
+            *self.certified_key.write().expect("TLS resolver lock") = Arc::clone(&certified_key);
+            certified_key
+        } else {
+            tracing::warn!("REST TLS refresh rejected an invalid certificate identity");
+            Arc::clone(&self.certified_key.read().expect("TLS resolver lock"))
+        }
     }
 }
 
@@ -211,6 +283,7 @@ mod tests {
             Some(key.to_str().expect("key path")),
             None,
             None,
+            30_000,
         )
         .expect("valid identity should load");
 
@@ -231,6 +304,7 @@ mod tests {
             None,
             Some(identity.cert.pem().as_str()),
             Some(identity.signing_key.serialize_pem().as_str()),
+            30_000,
         )
         .expect("valid PEM identity should load");
 
@@ -245,8 +319,9 @@ mod tests {
             .expect("certificate identity");
 
         // Act
-        let error = load_server_config(None, None, Some(identity.cert.pem().as_str()), None)
-            .expect_err("partial PEM identity should fail closed");
+        let error =
+            load_server_config(None, None, Some(identity.cert.pem().as_str()), None, 30_000)
+                .expect_err("partial PEM identity should fail closed");
 
         // Assert
         assert!(error.to_string().contains("PEM"));
@@ -298,7 +373,7 @@ mod tests {
         let key = "/tmp/cassie-missing-rest-key.pem";
 
         // Act
-        let error = load_server_config(Some(certificate), Some(key), None, None)
+        let error = load_server_config(Some(certificate), Some(key), None, None, 30_000)
             .expect_err("missing certificate should fail closed");
 
         // Assert
@@ -319,6 +394,7 @@ mod tests {
             Some(key.to_str().expect("key path")),
             None,
             None,
+            30_000,
         )
         .expect_err("invalid certificate should fail closed");
 
@@ -342,6 +418,7 @@ mod tests {
             Some(key.to_str().expect("key path")),
             None,
             None,
+            30_000,
         )
         .expect_err("empty certificate chain should fail closed");
 

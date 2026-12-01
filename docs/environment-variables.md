@@ -24,6 +24,7 @@ source code.
 | `CASSIE_PGWIRE_TLS_KEY_FILE` | PEM private-key path | Unset | Pgwire TLS private key. Must be paired with `CASSIE_PGWIRE_TLS_CERT_FILE`. |
 | `CASSIE_PGWIRE_TLS_CERT_PEM` | PEM certificate-chain value | Unset | Pgwire TLS certificate chain supplied directly. Do not mix with file paths. |
 | `CASSIE_PGWIRE_TLS_KEY_PEM` | PEM private-key value | Unset | Pgwire TLS private key supplied directly. Do not mix with file paths. |
+| `CASSIE_PGWIRE_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Interval between TLS identity validation and reload attempts for pgwire file and PEM sources. |
 | `CASSIE_PGWIRE_AWS_IAM_TRUST_FILE` | JSON file path | Unset | Enables the AWS IAM pgwire selector when TLS and a root password are configured. See [AWS IAM workload authentication](pgwire-iam-authentication.md). |
 | `CASSIE_PGWIRE_WORKLOAD_TRUST_FILE` | JSON file path | Unset | Enables the AWS, Azure, Google Cloud, and Kubernetes pgwire workload selector when TLS and a root password are configured. Choose file-based or flat trust per server. See [pgwire workload authentication](pgwire-iam-authentication.md). |
 | `CASSIE_PGWIRE_AWS_IAM_ACCOUNT_ID` | 12-digit account ID | Unset | Flat AWS trust. Set with the AWS issuer and audience. |
@@ -39,6 +40,7 @@ source code.
 | `CASSIE_REST_TLS_KEY_FILE` | PEM private-key path | Unset | REST TLS private key. Must be paired with `CASSIE_REST_TLS_CERT_FILE`. |
 | `CASSIE_REST_TLS_CERT_PEM` | PEM certificate-chain value | Unset | REST TLS certificate chain supplied directly. Do not mix with file paths. |
 | `CASSIE_REST_TLS_KEY_PEM` | PEM private-key value | Unset | REST TLS private key supplied directly. Do not mix with file paths. |
+| `CASSIE_REST_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Interval between TLS identity validation and reload attempts for REST file and PEM sources. |
 | `CASSIE_REST_EXTERNAL_HTTPS` | Boolean | `false` | Allows a private REST HTTP listener behind a trusted HTTPS edge. Enables HSTS and `Secure` login/logout cookies. Pgwire TLS policy remains in effect, and forwarding headers are not trusted. |
 | `CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN` | Boolean | `false` | Allows a plaintext non-loopback listener only for a trusted private hop behind a TLS terminator. |
 | `CASSIE_ADMIN_UI_DIR` | Directory path | `./ui/dist` | Directory containing the built Admin UI assets. |

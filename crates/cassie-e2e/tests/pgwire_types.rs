@@ -54,6 +54,9 @@ mod pgwire_type_bpchar_casts;
 #[path = "pgwire_extended/types/real/float_precision.rs"]
 mod pgwire_type_float_precision;
 
+#[path = "pgwire_extended/type_resolution/output_source_columns.rs"]
+mod pgwire_type_output_source_columns;
+
 #[path = "pgwire_extended/type_resolution/output_source_seams.rs"]
 mod pgwire_type_output_source_seams;
 

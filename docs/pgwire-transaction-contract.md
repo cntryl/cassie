@@ -393,6 +393,32 @@ cold/warm, no-op, conflict, cancellation and nested CTAS probes belong to the
 coherent bundle's executable gate; executed results are recorded in its PR.
 This contract selection alone does not claim container publication.
 
+## Startup negotiation
+
+Cassie matches PostgreSQL 18.6 before authentication:
+
+- A startup packet without `user` is rejected with FATAL `28000`
+  (`no PostgreSQL user name specified in startup packet`).
+- With password authentication enabled, a wrong password or an unknown user
+  yields the same FATAL `28P01` (`password authentication failed for user
+  "<name>"`), so the two cases are indistinguishable. The AWS IAM path is
+  unchanged and keeps FATAL `28000` `authentication failed`.
+- Protocol 3.x with a minor above 0, or any `_pq_.` option, receives
+  NegotiateProtocolVersion (newest supported minor 0, the unrecognized
+  options) and the connection continues as 3.0. Any other major version is
+  rejected with FATAL `0A000`.
+- GSSENCRequest is answered `N`. At most one SSLRequest and one GSSENCRequest
+  are honored before the startup packet; a repeat reaches startup parsing and
+  is rejected with FATAL `0A000`.
+- `replication` accepts PostgreSQL boolean spellings (`false`, `0`, `off`,
+  `no`, unique prefixes). `true`, `1`, `on`, `yes` or `database` is refused
+  with FATAL `42501` after authentication succeeds, because Cassie has no
+  replication-capable role; any other value is FATAL `22023`.
+- A startup packet whose declared length is below 8 closes the connection
+  silently.
+- After authentication the ParameterStatus set includes `is_superuser`
+  (`on` only for `root`), `session_authorization` and `in_hot_standby` (`off`).
+
 ## Simple Query transitions
 
 | Start/event | Action and final state |
@@ -415,6 +441,27 @@ The selected shared same-database Data implementation and its pending
 qualification are defined in the
 [statement Data visibility contract](statement-data-visibility-contract.md).
 
+### ParameterStatus, notices and zero-column results
+
+ParameterStatus is sent once, immediately before ReadyForQuery (after the last
+statement or the error for a Simple Query; at Sync for an extended cycle), and
+only for reportable parameters whose value differs from the last reported
+value. Values that were rolled back or are transient are not reported: a `SET`
+in a batch that then fails, or a `SET LOCAL` reverted at commit.
+
+Simple Query emits these NoticeResponses before the statement completes:
+
+| Statement | Notice |
+| --- | --- |
+| Standalone `SET LOCAL` outside a transaction block | WARNING `25P01` `SET LOCAL can only be used in transaction blocks`. None inside a multi-statement Query, as in PostgreSQL. |
+| Idle `ROLLBACK`/`ABORT` | WARNING `25P01` `there is no transaction in progress`; the command tag is unchanged. |
+| `CREATE TABLE`/`INDEX`/`SEQUENCE IF NOT EXISTS` on an existing object | NOTICE `42P07` `relation "x" already exists, skipping`. |
+| `CREATE SCHEMA IF NOT EXISTS` on an existing schema | NOTICE `42P06` `schema "x" already exists, skipping`. |
+
+A SELECT with no output columns (`SELECT FROM t`, bare `SELECT`) returns a
+RowDescription with 0 fields and DataRows with 0 columns, in Simple Query and
+in extended Describe/Execute.
+
 ## Controls inside a cycle
 
 | Origin/control | Transition |
@@ -427,8 +474,8 @@ qualification are defined in the
 | Explicit Failed, ROLLBACK | Discard writes, restore session snapshot, release owned resources, `I`. |
 | Explicit Failed, supported ROLLBACK TO | Preserve existing savepoint recovery, `T`. |
 | Explicit Failed, COMMIT | Roll back the failed block as PostgreSQL does: no error, command tag `ROLLBACK`, `I`. |
-| Idle, COMMIT | Preserve rejection `22000`, `I`. |
-| Idle, ROLLBACK | Preserve idempotent rollback and command tag, `I`. |
+| Idle, COMMIT/END | Preserve rejection `22000`, `I`. |
+| Idle, ROLLBACK/ABORT | Preserve idempotent rollback and command tag, emit WARNING `25P01` (`there is no transaction in progress`), `I`. |
 | Idle, SAVEPOINT/RELEASE/ROLLBACK TO | Reject `25P01` (can only be used in transaction blocks), `I`. |
 | Implicit, SAVEPOINT/RELEASE/ROLLBACK TO | Reject `25P01` and roll back the implicit segment. |
 | Explicit Active or Failed, RELEASE/ROLLBACK TO missing savepoint | Reject `3B001`; the block is or remains failed, `E`. |

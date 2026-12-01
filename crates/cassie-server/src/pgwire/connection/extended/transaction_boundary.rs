@@ -18,7 +18,7 @@ pub(super) fn prepare_execute(
     if let Some(parsed) = state
         .portals
         .get(portal_name)
-        .and_then(|portal| state.prepared_statements.get(&portal.statement_name))
+        .and_then(|portal| state.statement_for_portal(portal))
         .and_then(|prepared| prepared.parsed.as_ref())
     {
         Cassie::ensure_transaction_recovery(session, parsed)

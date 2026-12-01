@@ -26,6 +26,41 @@ async fn fail_frontend_message(
     ConnectionStep::Continue(HandshakeState::Ready)
 }
 
+async fn reject_frontend_read(
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    awaiting_sync: &mut bool,
+    session: &CassieSession,
+    error: HandshakeError,
+) -> ConnectionStep {
+    let pg_error = match error {
+        HandshakeError::Closed => return ConnectionStep::Break,
+        HandshakeError::Fatal(message) => {
+            return super::super::fatal_framing_step(runtime, write_half, &message).await;
+        }
+        HandshakeError::Oversize(message) => {
+            PgWireError::new(PgWireSeverity::Error, "54000", message)
+        }
+        HandshakeError::InvalidEncoding(message) => {
+            PgWireError::new(PgWireSeverity::Error, "22021", message)
+        }
+        HandshakeError::Invalid(error) => {
+            runtime.record_pgwire_protocol_error();
+            PgWireError::protocol(format!("invalid frontend message: {error}"))
+        }
+    };
+    fail_frontend_message(
+        write_half,
+        runtime,
+        state,
+        awaiting_sync,
+        session,
+        &pg_error,
+    )
+    .await
+}
+
 pub(in crate::pgwire::connection) async fn handle_frontend_message(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -38,33 +73,9 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
     let message = match read_frontend_message(reader).await {
         Ok(message) => message,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
-        Err(HandshakeError::Fatal(message)) => {
-            return super::super::fatal_framing_step(runtime, write_half, &message).await;
-        }
-        Err(HandshakeError::InvalidEncoding(message)) => {
-            let error = PgWireError::new(PgWireSeverity::Error, "22021", message);
-            return fail_frontend_message(
-                write_half,
-                runtime,
-                state,
-                awaiting_sync,
-                session,
-                &error,
-            )
-            .await;
-        }
-        Err(HandshakeError::Invalid(error)) => {
-            runtime.record_pgwire_protocol_error();
-            let error = PgWireError::protocol(format!("invalid frontend message: {error}"));
-            return fail_frontend_message(
-                write_half,
-                runtime,
-                state,
-                awaiting_sync,
-                session,
-                &error,
-            )
-            .await;
+        Err(error) => {
+            return reject_frontend_read(runtime, write_half, state, awaiting_sync, session, error)
+                .await;
         }
     };
 

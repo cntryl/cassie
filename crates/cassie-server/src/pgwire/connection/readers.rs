@@ -32,16 +32,8 @@ pub(super) async fn read_simple_query_message(
         }
     })?;
 
-    let size = i32::from_be_bytes(length);
-    if size < 4 {
-        return Err(HandshakeError::Fatal("invalid message length".to_string()));
-    }
-    let size = usize::try_from(size)
-        .map_err(|_| HandshakeError::Fatal("invalid message length".to_string()))?;
-    if size > MAX_FRONTEND_MESSAGE_BYTES {
-        return Err(HandshakeError::Fatal("invalid message length".to_string()));
-    }
-    let mut payload = vec![0u8; size - 4];
+    let payload_len = frame_payload_len(reader, i32::from_be_bytes(length)).await?;
+    let mut payload = vec![0u8; payload_len];
     reader.read_exact(&mut payload).await.map_err(|error| {
         if error.kind() == io::ErrorKind::UnexpectedEof {
             HandshakeError::Closed
@@ -59,6 +51,51 @@ pub(super) async fn read_simple_query_message(
     }
 
     Ok(sql)
+}
+
+/// PostgreSQL's largest acceptable frontend message length (`MaxAllocSize`).
+pub(super) const MAX_PROTOCOL_MESSAGE_BYTES: i64 = 0x3FFF_FFFF;
+
+/// Validates a frame's declared length and returns its payload size.
+///
+/// A length below four or above PostgreSQL's limit is unrecoverable framing
+/// corruption. A legitimate message above Cassie's own cap is read and
+/// discarded without allocating it, leaving the stream aligned.
+pub(super) async fn frame_payload_len(
+    reader: &mut (impl AsyncRead + Unpin),
+    declared: i32,
+) -> Result<usize, HandshakeError> {
+    if declared < 4 || i64::from(declared) > MAX_PROTOCOL_MESSAGE_BYTES {
+        return Err(HandshakeError::Fatal("invalid message length".to_string()));
+    }
+    let size = usize::try_from(declared)
+        .map_err(|_| HandshakeError::Fatal("invalid message length".to_string()))?;
+    if size > MAX_FRONTEND_MESSAGE_BYTES {
+        discard_bytes(reader, size - 4).await?;
+        return Err(HandshakeError::Oversize(oversize_message(size)));
+    }
+    Ok(size - 4)
+}
+
+pub(super) fn oversize_message(size: usize) -> String {
+    format!("frontend message of {size} bytes exceeds the {MAX_FRONTEND_MESSAGE_BYTES} byte limit")
+}
+
+/// Reads and drops `remaining` bytes in bounded chunks.
+pub(super) async fn discard_bytes(
+    reader: &mut (impl AsyncRead + Unpin),
+    mut remaining: usize,
+) -> Result<(), HandshakeError> {
+    let mut scratch = [0u8; 8192];
+    while remaining != 0 {
+        let chunk = remaining.min(scratch.len());
+        reader
+            .read_exact(&mut scratch[..chunk])
+            .await
+            .map_err(|_| HandshakeError::Closed)?;
+        remaining -= chunk;
+    }
+    Ok(())
 }
 
 pub(super) async fn read_frontend_message(
@@ -121,18 +158,8 @@ async fn read_frontend_payload(
         }
     })?;
 
-    let size = i32::from_be_bytes(length);
-    if size < 4 {
-        return Err(HandshakeError::Fatal("invalid message length".to_string()));
-    }
-
-    let size = usize::try_from(size)
-        .map_err(|_| HandshakeError::Fatal("invalid message length".to_string()))?;
-    if size > MAX_FRONTEND_MESSAGE_BYTES {
-        return Err(HandshakeError::Fatal("invalid message length".to_string()));
-    }
-
-    let mut payload = vec![0u8; size - 4];
+    let payload_len = frame_payload_len(reader, i32::from_be_bytes(length)).await?;
+    let mut payload = vec![0u8; payload_len];
     read_frontend_payload_bytes(reader, tag, &mut payload)
         .await
         .map_err(|error| {
@@ -227,10 +254,9 @@ pub(super) fn decode_frontend_message(
         }
         b'H' => decode_empty_frontend_message(&payload, FrontendMessage::Flush, "flush")?,
         b'X' => decode_empty_frontend_message(&payload, FrontendMessage::Terminate, "terminate")?,
-        // Valid PostgreSQL frontend tags that carry no extended-protocol meaning
-        // here (a simple Query or password message arriving while the connection
-        // discards input until Sync) are skipped, not treated as framing errors.
-        b'Q' | b'p' => {
+        // A simple Query arriving while the connection discards input until
+        // Sync is valid PostgreSQL framing and is skipped.
+        b'Q' => {
             cursor = payload_len;
             FrontendMessage::Unknown
         }

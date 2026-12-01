@@ -476,3 +476,33 @@ fn should_close_with_fatal_error_when_copy_data_length_exceeds_maximum() {
     });
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_drain_oversized_copy_data_and_answer_next_query_with_program_limit_error() {
+    // Arrange
+    let (cassie, path) = configured_cassie("copy-framing-over-cap");
+    let size = 20 * 1024 * 1024;
+
+    run(cassie, async |reader, writer| {
+        start_copy(reader, writer, COPY_ROWS_SQL).await;
+        let mut frame = vec![b'd'];
+        frame.extend_from_slice(&i32::try_from(size + 4).expect("length").to_be_bytes());
+        frame.resize(frame.len() + size, b'x');
+        let frames = vec![
+            frame,
+            support::copy_done_frame(),
+            support::simple_query_frame("SELECT 1"),
+        ];
+
+        // Act
+        support::write_frames(writer, frames).await;
+        let failed = support::read_frames_until_ready_within(reader, ANSWER_LIMIT).await;
+        let recovered = support::read_frames_until_ready_within(reader, ANSWER_LIMIT).await;
+
+        // Assert
+        assert_eq!(support::error_code(&failed).as_deref(), Some("54000"));
+        assert_eq!(ready_status(&failed), b'I');
+        assert_eq!(support::data_rows(&recovered), select_one_rows());
+    });
+    let _ = std::fs::remove_dir_all(path);
+}

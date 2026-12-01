@@ -663,7 +663,12 @@ async fn consume_database_restore(
                     write_error_response(write_half, &PgWireError::fatal_protocol(message)).await;
                 return SimpleCopyOutcome::ConnectionClosed;
             }
-            Ok(_) | Err(HandshakeError::Invalid(_) | HandshakeError::InvalidEncoding(_)) => {
+            Ok(_)
+            | Err(
+                HandshakeError::Invalid(_)
+                | HandshakeError::InvalidEncoding(_)
+                | HandshakeError::Oversize(_),
+            ) => {
                 let _ = abort_database_restore(cassie, restore).await;
                 PgWireError::protocol("unexpected frontend message during RESTORE FROM STDIN")
             }
@@ -830,7 +835,11 @@ async fn handle_simple_copy_from_stdin(
             Err(HandshakeError::Fatal(message)) => {
                 return write_fatal_framing_message(write_half, message).await;
             }
-            Err(HandshakeError::Invalid(error) | HandshakeError::InvalidEncoding(error)) => {
+            Err(
+                HandshakeError::Invalid(error)
+                | HandshakeError::InvalidEncoding(error)
+                | HandshakeError::Oversize(error),
+            ) => {
                 break PgWireError::protocol(format!("invalid COPY message: {error}"));
             }
         }

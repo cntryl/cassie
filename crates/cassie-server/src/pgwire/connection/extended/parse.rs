@@ -29,9 +29,8 @@ pub(super) async fn handle_parse(
     } = request;
     admit_recovery_parse(&cassie, &query)?;
     validate_prepared_name(state, session, &name)?;
-    let empty_query = super::super::simple_query::split_simple_query(&query)
-        .is_ok_and(|statements| statements.is_empty());
-    if empty_query {
+    let statement_count = statement_count(&query)?;
+    if statement_count == Some(0) {
         return store_empty_parse(
             &cassie,
             runtime,
@@ -57,6 +56,7 @@ pub(super) async fn handle_parse(
 
     runtime.record_sql_parse();
     let parsed = cassie.parse_statement_for_session(Some(session), &query)?;
+    Cassie::ensure_transaction_recovery(session, &parsed)?;
     session
         .authorize_statement(&parsed.statement)
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
@@ -119,6 +119,20 @@ pub(super) async fn handle_parse(
 
     let _ = write_parse_complete(write_half).await;
     Ok(())
+}
+
+/// Counts the statements in `query`; a prepared statement holds at most one.
+fn statement_count(query: &str) -> Result<Option<usize>, ExtendedQueryError> {
+    let count = super::super::simple_query::split_simple_query(query)
+        .ok()
+        .map(|statements| statements.len());
+    if count.is_some_and(|count| count > 1) {
+        return Err(ExtendedQueryError::sqlstate(
+            "42601",
+            "cannot insert multiple commands into a prepared statement",
+        ));
+    }
+    Ok(count)
 }
 
 fn admit_recovery_parse(cassie: &Cassie, query: &str) -> Result<(), ExtendedQueryError> {

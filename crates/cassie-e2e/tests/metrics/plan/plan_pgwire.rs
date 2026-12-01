@@ -2,7 +2,7 @@ use super::support_pgwire as pgwire_support;
 
 use cassie::app::Cassie;
 use cassie::types::{DataType, FieldSchema, Schema};
-use pgwire_support::{data_dir, describe_statement_frame, startup_frame};
+use pgwire_support::{bind_frame_with_formats, data_dir, startup_frame};
 
 fn password_frame(password: &str) -> Vec<u8> {
     pgwire_support::password_message(password)
@@ -115,7 +115,7 @@ fn should_report_plan_cache_metrics() {
 }
 
 #[test]
-fn should_track_protocol_errors_for_missing_prepared_statement_describe() {
+fn should_track_protocol_errors_for_invalid_bind_format_code() {
     // Arrange
     let path = data_dir("pgwire_protocol_errors");
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -190,14 +190,17 @@ fn should_track_protocol_errors_for_missing_prepared_statement_describe() {
         assert_eq!(startup_ready, vec![b'I']);
 
         // Act
-        tokio::io::AsyncWriteExt::write_all(&mut write_half, &describe_statement_frame("missing"))
-            .await
-            .expect("describe write");
+        tokio::io::AsyncWriteExt::write_all(
+            &mut write_half,
+            &bind_frame_with_formats("portal", "missing", &[9], &[], &[]),
+        )
+        .await
+        .expect("bind write");
         tokio::io::AsyncWriteExt::flush(&mut write_half)
             .await
             .expect("flush");
         let response = read_wire_frame(&mut reader).await;
-        assert_eq!(response.0, b'E', "describe should return an error frame");
+        assert_eq!(response.0, b'E', "bind should return an error frame");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
         drop(socket);
@@ -212,7 +215,7 @@ fn should_track_protocol_errors_for_missing_prepared_statement_describe() {
                 .unwrap_or_default()
                 - before_protocol_errors,
             1,
-            "missing describe statement should count as a protocol error"
+            "invalid bind format code should count as a protocol error"
         );
 
         server.abort();

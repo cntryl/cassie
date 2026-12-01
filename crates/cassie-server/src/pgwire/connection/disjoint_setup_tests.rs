@@ -43,13 +43,13 @@ async fn execute_setup(
         Duration::from_secs(10),
     );
     let (reader, _) = tokio::io::split(transport);
-    let step = handle_simple_query(
+    let step = Box::pin(handle_simple_query(
         Arc::clone(cassie),
         cassie.runtime(),
         &mut BufReader::new(reader),
         output,
         &mut state,
-    )
+    ))
     .await;
     assert!(matches!(
         step,

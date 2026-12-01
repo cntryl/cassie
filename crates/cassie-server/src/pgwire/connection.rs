@@ -349,6 +349,7 @@ async fn handle_startup(
         Err(
             HandshakeError::Invalid(_)
             | HandshakeError::InvalidEncoding(_)
+            | HandshakeError::Oversize(_)
             | HandshakeError::Fatal(_),
         ) => {
             runtime.record_pgwire_protocol_error();
@@ -484,6 +485,7 @@ async fn handle_password(
         Err(
             HandshakeError::Invalid(error)
             | HandshakeError::InvalidEncoding(error)
+            | HandshakeError::Oversize(error)
             | HandshakeError::Fatal(error),
         ) => {
             runtime.record_pgwire_protocol_error();
@@ -535,7 +537,10 @@ async fn handle_ready(
         .await;
     }
     if next_tag == b'Q' {
-        return handle_simple_query(cassie, runtime, reader, write_half, state).await;
+        return Box::pin(handle_simple_query(
+            cassie, runtime, reader, write_half, state,
+        ))
+        .await;
     }
     extended::handle_frontend_message(
         cassie,
@@ -575,7 +580,11 @@ async fn handle_sync_wait(
         Err(HandshakeError::Fatal(message)) => {
             return fatal_framing_step(runtime, write_half, &message).await;
         }
-        Err(HandshakeError::Invalid(_) | HandshakeError::InvalidEncoding(_)) => {
+        Err(
+            HandshakeError::Invalid(_)
+            | HandshakeError::InvalidEncoding(_)
+            | HandshakeError::Oversize(_),
+        ) => {
             return ConnectionStep::Continue(HandshakeState::Ready);
         }
     };
@@ -626,6 +635,9 @@ async fn reject_simple_query_read(
         HandshakeError::InvalidEncoding(message) => {
             PgWireError::new(PgWireSeverity::Error, "22021", message)
         }
+        HandshakeError::Oversize(message) => {
+            PgWireError::new(PgWireSeverity::Error, "54000", message)
+        }
         HandshakeError::Invalid(error) => {
             runtime.record_pgwire_protocol_error();
             PgWireError::protocol(format!("invalid simple query message: {error}"))
@@ -656,7 +668,10 @@ async fn handle_simple_query(
         Ok(sql) => sql,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
         Err(error) => {
-            return reject_simple_query_read(runtime, write_half, state, &session, error).await;
+            return Box::pin(reject_simple_query_read(
+                runtime, write_half, state, &session, error,
+            ))
+            .await;
         }
     };
 

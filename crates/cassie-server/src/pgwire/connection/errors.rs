@@ -91,10 +91,6 @@ impl PgWireError {
         Self::new(PgWireSeverity::Fatal, "53300", "too many connections")
     }
 
-    pub(super) fn invalid_sql_statement_name(message: impl Into<String>) -> Self {
-        Self::new(PgWireSeverity::Error, "26000", message)
-    }
-
     pub(super) fn invalid_cursor_name(message: impl Into<String>) -> Self {
         Self::new(PgWireSeverity::Error, "34000", message)
     }

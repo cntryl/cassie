@@ -258,7 +258,7 @@ fn should_reject_duplicate_named_parse_until_sync() {
 }
 
 #[test]
-fn should_invalidate_portals_when_unnamed_statement_is_replaced() {
+fn should_keep_portal_when_unnamed_statement_is_replaced() {
     // Arrange
     let path = data_dir("unnamed_replace");
     let runtime = runtime();
@@ -291,9 +291,10 @@ fn should_invalidate_portals_when_unnamed_statement_is_replaced() {
         assert_eq!(frames[0].0, b'1');
         assert_eq!(frames[1].0, b'2');
         assert_eq!(frames[2].0, b'1');
-        assert_eq!(frames[3].0, b'E');
-        assert_eq!(error_code(&frames[3].1).as_deref(), Some("34000"));
-        assert_eq!(frames[4].0, b'Z');
+        // PostgreSQL keeps the portal bound from the replaced statement.
+        assert_eq!(frames[3].0, b'D');
+        assert_eq!(frames[4].0, b'C');
+        assert_eq!(frames[5].0, b'Z');
 
         drop(socket);
         server.stop().await;

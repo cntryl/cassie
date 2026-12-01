@@ -84,6 +84,29 @@ fn run_raw(bytes: Vec<Vec<u8>>) -> Vec<(u8, Vec<u8>)> {
     })
 }
 
+/// Writes each group as one client write and reads its answer through `ReadyForQuery`.
+fn run_cycle_frames(cycles: Vec<Vec<Vec<u8>>>) -> Vec<Vec<(u8, Vec<u8>)>> {
+    let runtime = runtime();
+    runtime.block_on(async {
+        let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
+        cassie.startup().expect("startup");
+        let server = spawn_server(cassie).await;
+        let mut socket = tokio::net::TcpStream::connect(server.addr)
+            .await
+            .expect("connect pgwire");
+        let (mut reader, mut writer) = socket.split();
+        complete_startup(&mut reader, &mut writer).await;
+        let mut answers = Vec::new();
+        for cycle in cycles {
+            write_frames(&mut writer, cycle).await;
+            answers
+                .push(read_frames_until_ready_within(&mut reader, Duration::from_secs(10)).await);
+        }
+        server.stop().await;
+        answers
+    })
+}
+
 fn run_cycle(frames: Vec<Vec<u8>>) -> Vec<(u8, Vec<u8>)> {
     let runtime = runtime();
     runtime.block_on(async {
@@ -359,4 +382,102 @@ fn should_report_invalid_utf8_parse_text_as_recoverable_22021() {
 
     // Assert
     assert_eq!(error_code(&received).as_deref(), Some("22021"));
+}
+
+const OVER_CAP_BYTES: usize = 20 * 1024 * 1024;
+
+fn over_cap_frame(tag: u8, filler: u8) -> Vec<u8> {
+    let length = i32::try_from(OVER_CAP_BYTES + 4).expect("length");
+    let mut frame = raw_frame(tag, length, &[]);
+    frame.resize(frame.len() + OVER_CAP_BYTES, filler);
+    frame
+}
+
+#[test]
+fn should_discard_oversized_simple_query_and_stay_in_sync_with_program_limit_error() {
+    // Arrange
+    let mut oversized = over_cap_frame(b'Q', b'x');
+    // A valid C-string would end in NUL; the body is discarded without decoding.
+    let last = oversized.len() - 1;
+    oversized[last] = 0;
+
+    // Act
+    let received = run_cycle_frames(vec![
+        vec![oversized],
+        vec![simple_query_frame("SELECT 4242")],
+    ]);
+
+    // Assert
+    assert_eq!(error_code(&received[0]).as_deref(), Some("54000"));
+    assert_eq!(field(&received[0][0].1, 'S').as_deref(), Some("ERROR"));
+    assert_eq!(
+        data_rows(&received[1]),
+        vec![vec![Some("4242".to_string())]]
+    );
+}
+
+#[test]
+fn should_discard_oversized_extended_message_until_sync_with_program_limit_error() {
+    // Arrange
+    let cycle = vec![
+        over_cap_frame(b'P', 0),
+        simple_query_frame("SELECT 1"),
+        sync_frame(),
+    ];
+
+    // Act
+    let received = run_cycle_frames(vec![cycle, vec![simple_query_frame("SELECT 4242")]]);
+
+    // Assert
+    let tags = received[0].iter().map(|(tag, _)| *tag).collect::<Vec<_>>();
+    assert_eq!(tags, vec![b'E', b'Z']);
+    assert_eq!(error_code(&received[0]).as_deref(), Some("54000"));
+    assert_eq!(
+        data_rows(&received[1]),
+        vec![vec![Some("4242".to_string())]]
+    );
+}
+
+#[test]
+fn should_close_with_fatal_error_when_length_exceeds_postgresql_message_limit() {
+    // Arrange
+    let frames = vec![
+        raw_frame(b'Q', 0x4000_0000, &[]),
+        simple_query_frame("SELECT 4242"),
+    ];
+
+    // Act
+    let received = run_raw(frames);
+
+    // Assert
+    assert_fatal_then_closed(&received, Some("invalid message length"));
+}
+
+#[test]
+fn should_close_with_fatal_error_for_password_message_tag_outside_authentication() {
+    // Arrange
+    let frames = vec![raw_frame(b'p', 4, &[]), simple_query_frame("SELECT 4242")];
+
+    // Act
+    let received = run_raw(frames);
+
+    // Assert
+    assert_fatal_then_closed(&received, Some("invalid frontend message type 112"));
+}
+
+#[test]
+fn should_close_with_fatal_error_for_password_message_tag_while_awaiting_sync() {
+    // Arrange
+    let frames = vec![
+        parse_frame("", "SELEC"),
+        raw_frame(b'p', 4, &[]),
+        sync_frame(),
+    ];
+
+    // Act
+    let received = run_raw(frames);
+
+    // Assert
+    assert_eq!(received[0].0, b'E');
+    assert_fatal_then_closed(&received[1..], Some("invalid frontend message type 112"));
 }

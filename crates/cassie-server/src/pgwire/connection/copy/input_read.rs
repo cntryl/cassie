@@ -172,15 +172,21 @@ async fn read_admitted_body(
         .read_exact(&mut length)
         .await
         .map_err(|error| AdmittedBodyError::Wire(frame_read_error(&error, "length")))?;
-    let size = i32::from_be_bytes(length);
-    if size < 4 {
+    let declared = i32::from_be_bytes(length);
+    if declared < 4 {
         return Err(AdmittedBodyError::FramingInvalid);
     }
-    let size = usize::try_from(size).map_err(|_| AdmittedBodyError::FramingInvalid)?;
-    if size > super::super::MAX_FRONTEND_MESSAGE_BYTES {
+    let size = usize::try_from(declared).map_err(|_| AdmittedBodyError::FramingInvalid)?;
+    if i64::from(declared) > super::super::readers::MAX_PROTOCOL_MESSAGE_BYTES {
         return Err(AdmittedBodyError::FramingInvalid);
     }
     let bytes = size - 4;
+    if size > super::super::MAX_FRONTEND_MESSAGE_BYTES {
+        drain_body(reader, bytes).await?;
+        return Err(AdmittedBodyError::Resource(CassieError::ResourceLimit(
+            super::super::readers::oversize_message(size),
+        )));
+    }
     // CopyFail decoding constructs a string before the input body is released.
     let admission = if tag == b'f' {
         bytes.checked_mul(2)

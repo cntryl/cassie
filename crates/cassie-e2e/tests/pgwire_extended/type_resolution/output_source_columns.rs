@@ -1,4 +1,4 @@
-//! Exact RowDescription assertions shared by the output-source seam tests.
+//! Exact `RowDescription` assertions shared by the output-source seam tests.
 
 use super::support_pgwire as wire;
 use super::support_type_metadata_contract as fixture;

@@ -48,6 +48,15 @@ pub(super) fn parse_select_statement(
     let (mut select_part, select_offset, rest, source) =
         split_select_projection_and_rest(after_select)?;
     let (distinct, distinct_on, distinct_offset) = parse_distinct_clause(&mut select_part)?;
+    // An empty target list is legal only without DISTINCT, and `INTO` needs a target.
+    if select_part.is_empty() && (distinct || !distinct_on.is_empty()) {
+        return Err(SqlError::syntax(
+            "missing projection in SELECT statement".into(),
+        ));
+    }
+    if select_part.eq_ignore_ascii_case("into") {
+        return Err(SqlError::syntax("SELECT INTO requires a target".into()));
+    }
     let clauses = parse_clauses(&rest)?;
     let source = resolve_select_source(&rest, &clauses, source)?;
     let parsed_clauses = parse_select_clauses(&rest, &clauses)?;

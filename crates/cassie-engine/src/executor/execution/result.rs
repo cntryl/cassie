@@ -150,6 +150,7 @@ pub(super) fn build_select_result(
     }
     result.try_set_postgres_array_text_columns(&array_text_columns)?;
     result.try_set_command("SELECT")?;
+    result.set_returns_rows();
     rows.check_result(controls)?;
     let output = result.finish()?;
     // Retire the source rows only after the complete managed output is admitted.

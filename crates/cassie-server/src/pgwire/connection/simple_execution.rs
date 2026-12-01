@@ -1,12 +1,13 @@
 //! Ordered statement execution within an accepted Simple Query boundary.
 
 use super::state::SessionState;
+use super::writers::WireNotice;
 use super::{
     cassie_pg_error, execute_simple_statement, transactions, write_empty_query_response,
     write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieSession,
 };
 use crate::runtime::RuntimeState;
-use crate::sql::ast::{ParsedStatement, QueryStatement};
+use crate::sql::ast::{ParsedStatement, QueryStatement, TransactionAction};
 use std::sync::Arc;
 use tracing::Instrument as _;
 
@@ -41,11 +42,11 @@ pub(super) async fn run_batch(
             .await
             .map_err(|_| ())?;
     }
+    let standalone = statements.len() == 1;
     for (statement, parsed) in statements.into_iter().zip(parsed) {
         operation = session.with_new_wire_operation();
         let session = &operation;
-        let notice = missing_relation_notice(&cassie, session, &parsed)
-            .or_else(|| cassie.enum_add_value_skip_notice(session, &parsed));
+        let notice = statement_notice(&cassie, session, &parsed, standalone);
         if !session.is_transaction_active()
             && !session.is_transaction_failed()
             && transactions::eligible(&parsed, &cassie.catalog)
@@ -130,7 +131,57 @@ async fn run_indexed_table_batch(
     Ok(operation)
 }
 
-pub(super) fn missing_relation_notice(
+/// The NOTICE or WARNING PostgreSQL sends before the completion of `parsed`.
+/// `standalone` is false for a statement of a multi-statement Simple Query,
+/// which PostgreSQL runs inside an implicit transaction block.
+pub(super) fn statement_notice(
+    cassie: &Cassie,
+    session: &CassieSession,
+    parsed: &ParsedStatement,
+    standalone: bool,
+) -> Option<WireNotice> {
+    missing_relation_notice(cassie, session, parsed)
+        .map(WireNotice::from)
+        .or_else(|| {
+            cassie
+                .create_if_not_exists_skip_notice(session, parsed)
+                .map(|skip| WireNotice::notice(skip.code, skip.message))
+        })
+        .or_else(|| {
+            cassie
+                .enum_add_value_skip_notice(session, parsed)
+                .map(WireNotice::from)
+        })
+        .or_else(|| transaction_block_warning(session, parsed, standalone))
+}
+
+fn transaction_block_warning(
+    session: &CassieSession,
+    parsed: &ParsedStatement,
+    standalone: bool,
+) -> Option<WireNotice> {
+    let in_block = session.is_transaction_failed()
+        || (session.is_transaction_active() && !session.is_implicit_transaction());
+    if in_block {
+        return None;
+    }
+    match &parsed.statement {
+        QueryStatement::Set(statement) if statement.local && standalone => Some(
+            WireNotice::warning("25P01", "SET LOCAL can only be used in transaction blocks"),
+        ),
+        QueryStatement::Transaction(statement)
+            if !statement.chain && matches!(statement.action, TransactionAction::Rollback) =>
+        {
+            Some(WireNotice::warning(
+                "25P01",
+                "there is no transaction in progress",
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn missing_relation_notice(
     cassie: &Cassie,
     session: &CassieSession,
     parsed: &ParsedStatement,

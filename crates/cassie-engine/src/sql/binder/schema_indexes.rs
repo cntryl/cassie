@@ -15,6 +15,25 @@ mod duplicate;
 #[path = "schema_index_fulltext.rs"]
 mod fulltext;
 
+/// The local name of the index `CREATE INDEX IF NOT EXISTS` would skip because
+/// the catalog already holds it, or `None` when the statement would create one.
+pub(crate) fn existing_index_skip(
+    statement: &CreateIndexStatement,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Option<String> {
+    let name = statement.name.trim();
+    if !statement.if_not_exists || name.is_empty() {
+        return None;
+    }
+    let table = resolve_relation_path(&statement.table, catalog, context).ok()?;
+    let name = match parse_name(name).ok()? {
+        ParsedName::Unqualified(name) => scoped_index_name(&table, name),
+        _ => normalize_relation_name(name, context).ok()?,
+    };
+    catalog.get_index(&table, &name).map(|_| local_name(&name))
+}
+
 pub(super) fn bind_create_index(
     mut statement: CreateIndexStatement,
     catalog: &Catalog,

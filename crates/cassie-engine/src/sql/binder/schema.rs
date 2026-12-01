@@ -18,6 +18,7 @@ mod schema_defaults;
 mod schema_index_options;
 #[path = "schema_indexes.rs"]
 mod schema_indexes;
+pub(crate) use schema_indexes::existing_index_skip;
 #[path = "schema_using.rs"]
 mod schema_using;
 use super::schema_sequences::validate_alter_column_operation;

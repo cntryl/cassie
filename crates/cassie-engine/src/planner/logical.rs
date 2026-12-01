@@ -840,12 +840,6 @@ fn validate_logical_plan(select: &SelectStatement) -> Result<(), CassieError> {
         ));
     }
 
-    if select.projection.is_empty() {
-        return Err(CassieError::Planner(
-            "planner cannot build plan with empty projection".to_string(),
-        ));
-    }
-
     if let Some(Expr::IntegerLiteral(limit)) = &select.limit {
         if *limit < 0 {
             return Err(CassieError::Planner(format!(

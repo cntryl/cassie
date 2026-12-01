@@ -90,7 +90,8 @@ use writers::{
     write_auth_cleartext, write_auth_ok, write_backend_key_data, write_copy_data, write_copy_done,
     write_copy_in_response, write_copy_out_response, write_empty_query_response,
     write_error_response, write_negotiate_protocol_version, write_notice_response,
-    write_parameter_statuses, write_ready_for_query, write_simple_query_result,
+    write_parameter_statuses, write_ready_for_query, write_simple_query_result, write_wire_notice,
+    WireNotice,
 };
 
 pub(crate) fn benchmark_encode_data_row(
@@ -827,10 +828,14 @@ async fn write_simple_query_error(
     let operation = session.with_new_wire_operation();
     transactions::capture_protocol_owner(&operation).await;
     transactions::fail_owned_query(runtime, state, &operation).await;
-    if writers::write_changed_parameter_statuses(write_half, session, &mut state.parameter_statuses)
+    if write_error_response(write_half, &error).await.is_err()
+        || writers::write_changed_parameter_statuses(
+            write_half,
+            session,
+            &mut state.parameter_statuses,
+        )
         .await
         .is_err()
-        || write_error_response(write_half, &error).await.is_err()
         || write_ready_for_query(write_half, session).await.is_err()
     {
         ConnectionStep::Break
@@ -846,7 +851,7 @@ async fn execute_simple_statement(
     state: &mut SessionState,
     session: &CassieSession,
     query: (String, Arc<str>),
-    notice: Option<String>,
+    notice: Option<WireNotice>,
 ) -> Result<bool, ()> {
     let registration = state.backend_registration.as_ref().ok_or(())?;
     let cancellation = registration.begin_query();
@@ -870,21 +875,12 @@ async fn execute_simple_statement(
     match query_result {
         Ok(result) => {
             if let Some(notice) = notice {
-                write_notice_response(write_half, &notice)
+                write_wire_notice(write_half, &notice)
                     .await
                     .map_err(|_| ())?;
             }
             match write_simple_query_result(write_half, result).await {
-                Ok(()) => {
-                    writers::write_changed_parameter_statuses(
-                        write_half,
-                        session,
-                        &mut state.parameter_statuses,
-                    )
-                    .await
-                    .map_err(|_| ())?;
-                    Ok(true)
-                }
+                Ok(()) => Ok(true),
                 Err(error) if writers::query_memory_error(&error).is_some() => {
                     transactions::fail_owned_transaction(session).await;
                     let error = writers::query_memory_error(&error).expect("query memory error");

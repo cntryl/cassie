@@ -217,7 +217,7 @@ fn should_omit_unlocated_position_for_other_syntax_errors() {
     let (cassie, path) = configured_cassie("issue-1488-unlocated-syntax", &[]);
 
     // Act
-    let frames = simple_round_trip(cassie, path, "SELECT");
+    let frames = simple_round_trip(cassie, path, "SELECT 1 FROM");
 
     // Assert
     let error = frames

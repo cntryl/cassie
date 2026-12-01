@@ -57,9 +57,13 @@ pub(super) fn parse_select_statement(
         .map(parse_named_windows)
         .transpose()?
         .unwrap_or_default();
-    let mut projection = parse_projection_items(&select_part, &named_windows).map_err(|error| {
-        error.offset_position(after_select_offset + select_offset + distinct_offset)
-    })?;
+    let mut projection = if select_part.is_empty() {
+        Vec::new()
+    } else {
+        parse_projection_items(&select_part, &named_windows).map_err(|error| {
+            error.offset_position(after_select_offset + select_offset + distinct_offset)
+        })?
+    };
     let source = if rest.is_empty() && matches!(source, QuerySource::SingleRow) {
         projection_partition_ancestors(&mut projection).unwrap_or(source)
     } else {
@@ -483,12 +487,8 @@ fn split_select_projection_and_rest(
 ) -> Result<(String, usize, String, Option<QuerySource>), SqlError> {
     let from_pos = find_top_level_keyword(after_select, 0, "from");
     if let Some(from_pos) = from_pos {
+        // An empty list is PostgreSQL's zero-column `SELECT FROM t`.
         let select_part = after_select[..from_pos].trim();
-        if select_part.is_empty() {
-            return Err(SqlError::new(
-                "missing projection in SELECT statement".into(),
-            ));
-        }
 
         let rest = after_select[from_pos + 4..].trim();
         if rest.is_empty() {
@@ -505,11 +505,6 @@ fn split_select_projection_and_rest(
         .first()
         .map_or_else(|| after_select.len(), |clause| clause.position);
     let select_part = after_select[..first_clause].trim();
-    if select_part.is_empty() {
-        return Err(SqlError::new(
-            "missing projection in SELECT statement".into(),
-        ));
-    }
 
     let rest = after_select[first_clause..].trim();
     if !rest.is_empty() && clauses.is_empty() {

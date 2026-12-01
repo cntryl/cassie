@@ -144,8 +144,7 @@ impl<'a> QueryResultFrames<'a> {
         rows: usize,
         storage: OwnedFrameStorage,
     ) -> Self {
-        let returned_rows =
-            (!result.columns().is_empty() || result.row_count() != 0).then_some(rows);
+        let returned_rows = (result.returns_rows() || result.row_count() != 0).then_some(rows);
         let command = page_command_tag(result, returned_rows);
         Self {
             bytes: storage.bytes,
@@ -164,7 +163,7 @@ impl<'a> QueryResultFrames<'a> {
         let bytes = frame_buffer(capacity)?;
         // The SELECT tag can allocate; admit it together with the frame buffers first.
         let returned_rows =
-            (!result.columns().is_empty() || result.row_count() != 0).then_some(rows.len());
+            (result.returns_rows() || result.row_count() != 0).then_some(rows.len());
         let command = page_command_tag(result, returned_rows);
         Ok(Self {
             bytes,

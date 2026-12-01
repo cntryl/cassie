@@ -144,26 +144,14 @@ fn should_validate_every_startup_parameter_regardless_of_user_value() {
             ));
             tokio::time::sleep(Duration::from_millis(50)).await;
             let cases = [
-                ("", "", vec![], "invalid startup option 'database'"),
+                ("bob", "", vec![], "invalid startup option 'database'"),
                 (
-                    "",
-                    "postgres",
-                    vec![("replication", "database")],
-                    "unsupported startup option: replication",
-                ),
-                (
-                    "",
+                    "bob",
                     "postgres",
                     vec![("client_encoding", "LATIN1")],
                     "invalid parameter value: invalid value for parameter \"client_encoding\": \"LATIN1\"",
                 ),
                 ("root", "", vec![], "invalid startup option 'database'"),
-                (
-                    "root",
-                    "postgres",
-                    vec![("replication", "database")],
-                    "unsupported startup option: replication",
-                ),
                 (
                     "root",
                     "postgres",
@@ -419,10 +407,15 @@ fn should_accept_libpq_startup_hints_with_password_authentication() {
         tokio::io::AsyncWriteExt::write_all(&mut write_half, &startup)
             .await
             .expect("write startup");
+        let (negotiation_tag, _, _) = read_wire_frame(&mut reader).await;
         let authentication =
             complete_password_authentication(&mut reader, &mut write_half, &password).await;
 
         // Assert
+        assert_eq!(
+            negotiation_tag, b'v',
+            "unrecognized _pq_ options are negotiated"
+        );
         assert_eq!(authentication, (3, 0));
 
         drop(socket);
@@ -544,7 +537,7 @@ fn should_error_when_password_does_not_match_for_cleartext_auth() {
                 .iter()
                 .find(|(field, _)| *field == 'C')
                 .map(|(_, value)| value.as_str()),
-            Some("28000"),
+            Some("28P01"),
             "error response should include SQL state"
         );
         assert_eq!(

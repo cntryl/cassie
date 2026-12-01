@@ -347,3 +347,87 @@ fn should_reject_invalid_text_copy_encoding_before_decoding_field_escapes() {
         Err(crate::app::CassieError::Diagnostic(ref error)) if error.sql_state == "22021"
     ));
 }
+
+#[test]
+fn should_drop_carriage_return_that_ends_an_unterminated_final_record() {
+    // Arrange
+    let payload = b"1\tx\r";
+
+    // Act
+    let rows = parse(payload, '\t', "\\N").expect("parse");
+
+    // Assert
+    assert_eq!(rows, vec![some(&["1", "x"])]);
+}
+
+#[test]
+fn should_split_records_on_bare_carriage_returns_when_the_first_record_ends_that_way() {
+    // Arrange
+    let payload = b"1\tx\r2\ty\r";
+
+    // Act
+    let rows = parse(payload, '\t', "\\N").expect("parse");
+
+    // Assert
+    assert_eq!(rows, vec![some(&["1", "x"]), some(&["2", "y"])]);
+}
+
+#[test]
+fn should_reject_newline_after_a_record_that_ended_with_a_bare_carriage_return() {
+    // Arrange
+    let payload = b"1\ta\rb\n";
+
+    // Act
+    let error = parse(payload, '\t', "\\N").expect_err("literal newline");
+
+    // Assert
+    assert!(error.contains("literal newline found in data"));
+}
+
+#[test]
+fn should_reject_carriage_return_inside_a_record_of_a_newline_terminated_payload() {
+    // Arrange
+    let payload = b"1\tx\n2\ty\rz\n";
+
+    // Act
+    let error = parse(payload, '\t', "\\N").expect_err("literal carriage return");
+
+    // Assert
+    assert!(error.contains("literal carriage return found in data"));
+}
+
+#[test]
+fn should_reject_newline_inside_a_record_of_a_crlf_terminated_payload() {
+    // Arrange
+    let payload = b"1\tx\r\n2\ty\n";
+
+    // Act
+    let error = parse(payload, '\t', "\\N").expect_err("literal newline");
+
+    // Assert
+    assert!(error.contains("literal newline found in data"));
+}
+
+#[test]
+fn should_reject_bare_carriage_return_after_a_crlf_record() {
+    // Arrange
+    let payload = b"1\tx\r\n2\ty\r";
+
+    // Act
+    let error = parse(payload, '\t', "\\N").expect_err("literal carriage return");
+
+    // Assert
+    assert!(error.contains("literal carriage return found in data"));
+}
+
+#[test]
+fn should_stop_at_end_marker_with_carriage_return_line_endings() {
+    // Arrange
+    let payload = b"1\tx\r\\.\r";
+
+    // Act
+    let rows = parse(payload, '\t', "\\N").expect("parse");
+
+    // Assert
+    assert_eq!(rows, vec![some(&["1", "x"])]);
+}

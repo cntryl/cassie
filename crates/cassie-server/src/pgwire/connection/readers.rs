@@ -1,9 +1,9 @@
 use super::{
     io, str, AsyncRead, AsyncReadExt, DescribeTarget, FrontendMessage, HandshakeError,
-    PgwireReader, StartupFrame, MAX_FRONTEND_MESSAGE_BYTES, MAX_STARTUP_MESSAGE_BYTES,
-    MIN_STARTUP_MESSAGE_BYTES, PASSWORD_MESSAGE_TAG, PROTOCOL_VERSION_3, SSL_REQUEST_CODE,
+    PgwireReader, StartupFrame, StartupPacket, MAX_FRONTEND_MESSAGE_BYTES,
+    MAX_STARTUP_MESSAGE_BYTES, MIN_STARTUP_MESSAGE_BYTES, PASSWORD_MESSAGE_TAG,
 };
-use crate::pgwire::connection::CANCEL_REQUEST_CODE;
+use crate::pgwire::connection::{CANCEL_REQUEST_CODE, PROTOCOL_MAJOR_3};
 use std::collections::HashMap;
 
 pub(super) async fn read_simple_query_message(
@@ -499,10 +499,10 @@ pub(super) async fn read_startup_frame(
         HandshakeError::Invalid("startup frame size exceeds supported bounds".to_string())
     })?;
 
+    // PostgreSQL drops a connection whose declared startup length cannot hold
+    // a request code without answering it.
     if size < MIN_STARTUP_MESSAGE_BYTES {
-        return Err(HandshakeError::Invalid(
-            "startup frame too small".to_string(),
-        ));
+        return Err(HandshakeError::Closed);
     }
     if size > MAX_STARTUP_MESSAGE_BYTES {
         return Err(HandshakeError::Invalid(
@@ -525,10 +525,6 @@ pub(super) async fn read_startup_frame(
             .ok_or_else(|| HandshakeError::Invalid("malformed startup frame".to_string()))?,
     );
 
-    if size == 8 && code == SSL_REQUEST_CODE {
-        return Ok(StartupFrame::SslRequest);
-    }
-
     if size == 16 && code == CANCEL_REQUEST_CODE {
         let process_id = i32::from_be_bytes(
             payload[4..8]
@@ -546,14 +542,18 @@ pub(super) async fn read_startup_frame(
         });
     }
 
-    if code != PROTOCOL_VERSION_3 {
-        return Err(HandshakeError::Invalid(
-            "unsupported protocol version".to_string(),
-        ));
+    let major = code >> 16;
+    let minor = code & 0xFFFF;
+    if major != PROTOCOL_MAJOR_3 {
+        return Ok(StartupFrame::UnsupportedProtocol { major, minor });
     }
 
-    let parameters = parse_startup_payload(&payload[4..])?;
-    Ok(StartupFrame::Startup(parameters))
+    let (parameters, protocol_options) = parse_startup_payload(&payload[4..])?;
+    Ok(StartupFrame::Startup(StartupPacket {
+        minor,
+        parameters,
+        protocol_options,
+    }))
 }
 
 pub(super) async fn read_password_message(
@@ -614,9 +614,10 @@ pub(super) async fn read_password_message(
 
 pub(super) fn parse_startup_payload(
     payload: &[u8],
-) -> Result<HashMap<String, String>, HandshakeError> {
+) -> Result<(HashMap<String, String>, Vec<String>), HandshakeError> {
     let mut cursor = 0usize;
     let mut parameters = HashMap::new();
+    let mut protocol_options = Vec::new();
     while cursor < payload.len() {
         let key = read_startup_string(payload, &mut cursor)?;
         if key.is_empty() {
@@ -629,10 +630,13 @@ pub(super) fn parse_startup_payload(
         }
 
         let value = read_startup_string(payload, &mut cursor)?;
+        if key.starts_with("_pq_.") {
+            protocol_options.push(key.clone());
+        }
         parameters.insert(key, value);
     }
 
-    Ok(parameters)
+    Ok((parameters, protocol_options))
 }
 
 fn read_startup_string(payload: &[u8], cursor: &mut usize) -> Result<String, HandshakeError> {

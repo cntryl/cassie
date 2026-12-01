@@ -216,6 +216,7 @@ use routines::{
     bind_call_procedure, bind_create_function, bind_create_procedure, bind_drop_function,
     bind_drop_procedure,
 };
+pub(crate) use schema::existing_index_skip;
 use schema::{
     bind_alter_schema, bind_alter_table, bind_create_index, bind_create_table, bind_create_view,
     bind_drop_index, bind_drop_schema, bind_drop_table, bind_drop_view,

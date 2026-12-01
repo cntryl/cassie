@@ -69,10 +69,10 @@ fn should_accept_postgresql_datestyle_session_modes() {
 }
 
 #[test]
-fn should_send_datestyle_status_before_batched_simple_query_rows() {
+fn should_send_datestyle_status_after_batched_simple_query_rows() {
     // Arrange
     let batches = run_script(
-        "datestyle-status-before-batched-rows",
+        "datestyle-status-after-batched-rows",
         vec![Step::ThroughReady(vec![wire::simple_query_frame(
             "SET DateStyle = 'SQL, DMY'; SELECT CURRENT_DATE AS value",
         )])],
@@ -83,7 +83,7 @@ fn should_send_datestyle_status_before_batched_simple_query_rows() {
 
     // Assert
     assert_eq!(wire::error_code(batch), None);
-    assert_datestyle_status_before_rows(batch, 0);
+    assert_datestyle_status_after_rows_in_new_style(batch, 0);
 }
 
 #[test]
@@ -141,12 +141,12 @@ fn should_send_datestyle_status_after_rows_from_an_extended_query() {
     assert_datestyle_status_after_rows(batch, 1);
 }
 
-fn assert_datestyle_status_before_rows(batch: &[(u8, Vec<u8>)], date_index: usize) {
+fn assert_datestyle_status_after_rows_in_new_style(batch: &[(u8, Vec<u8>)], date_index: usize) {
     let status_index = datestyle_status_index(batch);
     let row_index = data_row_index(batch);
     assert!(
-        status_index < row_index,
-        "SET status must precede rows from the following statement in the same query"
+        row_index < status_index,
+        "PostgreSQL reports the changed setting once, just before ReadyForQuery"
     );
     let row = wire::parse_data_row(&batch[row_index].1);
     let date = row.get(date_index).and_then(Option::as_deref).unwrap_or("");

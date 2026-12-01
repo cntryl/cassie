@@ -10,7 +10,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
-use super::{MAX_STARTUP_MESSAGE_BYTES, SSL_REQUEST_CODE};
+use super::{GSSENC_REQUEST_CODE, MAX_STARTUP_MESSAGE_BYTES, SSL_REQUEST_CODE};
 
 pub(super) enum PgwireTransport {
     Plain(TcpStream),
@@ -22,6 +22,46 @@ impl PgwireTransport {
         mut socket: TcpStream,
         tls_config: Option<Arc<ServerConfig>>,
     ) -> io::Result<Self> {
+        // PostgreSQL accepts one SSL and one GSS encryption request, in any
+        // order, before the startup packet. A repeat reaches startup parsing,
+        // which rejects it as an unsupported protocol.
+        let mut ssl_done = false;
+        let mut gss_done = false;
+        loop {
+            let Some(code) = Self::peek_negotiation_code(&socket).await? else {
+                return Ok(Self::Plain(socket));
+            };
+            let mut request = [0_u8; 8];
+            if code == SSL_REQUEST_CODE && !ssl_done {
+                socket.read_exact(&mut request).await?;
+                let Some(config) = tls_config.clone() else {
+                    socket.write_all(b"N").await?;
+                    socket.flush().await?;
+                    ssl_done = true;
+                    continue;
+                };
+                socket.write_all(b"S").await?;
+                socket.flush().await?;
+                return TlsAcceptor::from(config)
+                    .accept(socket)
+                    .await
+                    .map(Box::new)
+                    .map(Self::Tls);
+            }
+            if code == GSSENC_REQUEST_CODE && !gss_done {
+                socket.read_exact(&mut request).await?;
+                socket.write_all(b"N").await?;
+                socket.flush().await?;
+                gss_done = true;
+                continue;
+            }
+            return Ok(Self::Plain(socket));
+        }
+    }
+
+    /// Returns the request code of a complete eight-byte negotiation request
+    /// at the head of the stream, or `None` for any other first packet.
+    async fn peek_negotiation_code(socket: &TcpStream) -> io::Result<Option<i32>> {
         let mut prefix = [0_u8; 8];
         loop {
             let count = socket.peek(&mut prefix).await?;
@@ -37,7 +77,7 @@ impl PgwireTransport {
                     || usize::try_from(length)
                         .map_or(true, |length| length > MAX_STARTUP_MESSAGE_BYTES)
                 {
-                    return Ok(Self::Plain(socket));
+                    return Ok(None);
                 }
                 if count >= prefix.len() {
                     break;
@@ -45,25 +85,12 @@ impl PgwireTransport {
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        if i32::from_be_bytes(prefix[..4].try_into().expect("startup length")) != 8
-            || i32::from_be_bytes(prefix[4..].try_into().expect("startup code")) != SSL_REQUEST_CODE
-        {
-            return Ok(Self::Plain(socket));
+        if i32::from_be_bytes(prefix[..4].try_into().expect("startup length")) != 8 {
+            return Ok(None);
         }
-
-        socket.read_exact(&mut prefix).await?;
-        let Some(config) = tls_config else {
-            socket.write_all(b"N").await?;
-            socket.flush().await?;
-            return Ok(Self::Plain(socket));
-        };
-        socket.write_all(b"S").await?;
-        socket.flush().await?;
-        TlsAcceptor::from(config)
-            .accept(socket)
-            .await
-            .map(Box::new)
-            .map(Self::Tls)
+        Ok(Some(i32::from_be_bytes(
+            prefix[4..].try_into().expect("startup code"),
+        )))
     }
 
     pub(super) const fn is_tls(&self) -> bool {

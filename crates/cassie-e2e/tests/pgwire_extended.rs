@@ -129,6 +129,9 @@ mod pgwire_portal_streaming;
 #[path = "pgwire_extended/simple_query/simple_query_batch.rs"]
 mod pgwire_simple_query_batch;
 
+#[path = "pgwire_extended/simple_query/report_semantics.rs"]
+mod pgwire_report_semantics;
+
 #[path = "pgwire_extended/portals/portal_completion.rs"]
 mod pgwire_portal_completion;
 

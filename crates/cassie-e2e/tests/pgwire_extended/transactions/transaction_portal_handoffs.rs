@@ -204,7 +204,8 @@ fn should_roll_back_implicit_read_ownership_on_revoked_copy_access() {
 #[test]
 fn should_finish_unsynced_implicit_work_on_simple_commit_or_rollback() {
     // Arrange
-    for (control, count) in [("COMMIT", "1"), ("ROLLBACK", "0")] {
+    // An idle ROLLBACK also carries PostgreSQL's NoticeResponse WARNING 25P01.
+    for (control, count, tags) in [("COMMIT", "1", &b"CZ"[..]), ("ROLLBACK", "0", &b"NCZ"[..])] {
         let boundary = vec![wire::simple_query_frame(control)];
         let tail = vec![
             vec![wire::execute_frame("prefix_p"), wire::sync_frame()],
@@ -230,10 +231,13 @@ fn should_finish_unsynced_implicit_work_on_simple_commit_or_rollback() {
                 .iter()
                 .map(|frame| frame.0)
                 .collect::<Vec<_>>(),
-            b"CZ"
+            tags
         );
-        assert_eq!(result.boundary[0].1, format!("{control}\0").as_bytes());
-        assert_eq!(result.boundary[1].1, b"I");
+        assert_eq!(
+            result.boundary[tags.len() - 2].1,
+            format!("{control}\0").as_bytes()
+        );
+        assert_eq!(result.boundary[tags.len() - 1].1, b"I");
         assert_eq!(
             wire::data_rows(&result.after),
             vec![vec![Some(count.to_owned())]]

@@ -116,16 +116,6 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
                 super::super::transactions::observe_portal_cleanup(session);
             }
             super::super::transactions::fail_owned_query(runtime, state, session).await;
-            if super::super::writers::write_changed_parameter_statuses(
-                write_half,
-                session,
-                &mut state.parameter_statuses,
-            )
-            .await
-            .is_err()
-            {
-                return ConnectionStep::Break;
-            }
             let _ = write_error_response(write_half, error.pg_error.as_ref()).await;
             state.invalidate_portals_on_sync |= invalidate_portals_on_error;
             if invalidate_portals_on_error {

@@ -285,7 +285,7 @@ fn should_reject_invalid_logical_plan_shape_missing_collection() {
 }
 
 #[test]
-fn should_reject_invalid_logical_plan_shape_empty_projection() {
+fn should_plan_a_zero_column_projection_when_the_select_list_is_empty() {
     // Arrange
     let bound = BoundStatement {
         statement: ParsedStatement {
@@ -317,11 +317,9 @@ fn should_reject_invalid_logical_plan_shape_empty_projection() {
     let result = logical::plan(&bound);
 
     // Assert
-    let error = result.unwrap_err();
-    match error {
-        CassieError::Planner(message) => assert!(message.contains("projection")),
-        other => panic!("unexpected error variant: {other:?}"),
-    }
+    let plan = result.expect("zero-column plan");
+    assert_eq!(plan.collection, "planner_projectionless");
+    assert!(plan.projection.is_empty());
 }
 
 #[test]

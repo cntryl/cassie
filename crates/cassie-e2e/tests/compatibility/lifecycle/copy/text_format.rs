@@ -336,3 +336,71 @@ fn should_validate_text_copy_encoding_only_through_the_end_marker() {
         server.shutdown(connection).await;
     });
 }
+
+#[test]
+fn should_skip_the_first_line_of_text_copy_with_header() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("copy_text_header_skip").await;
+        let (client, connection) = server.connect().await;
+        client
+            .batch_execute("CREATE TABLE compat_copy_text_header (id INT, label TEXT)")
+            .await
+            .expect("create table for text COPY with HEADER");
+
+        // Act
+        let (response_tag, response_payload, error_code, command) = copy_from_stdin(
+            &server,
+            "COPY compat_copy_text_header FROM STDIN WITH (FORMAT text, HEADER true)",
+            b"id\tlabel\n1\talpha\n",
+        )
+        .await;
+        let rows = client
+            .query("SELECT id, label FROM compat_copy_text_header", &[])
+            .await
+            .expect("read rows imported by text COPY with HEADER");
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        assert_eq!(
+            response_tag, b'G',
+            "text COPY with HEADER should enter COPY IN; response: {response_payload:?}; \
+             SQLSTATE: {error_code:?}"
+        );
+        assert_eq!(error_code, None);
+        assert_eq!(command.as_deref(), Some("COPY 1"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get::<_, i32>(0), 1);
+    });
+}
+
+#[test]
+fn should_reject_text_copy_header_match_with_wrong_field_count() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("copy_text_header_match").await;
+        let (client, connection) = server.connect().await;
+        client
+            .batch_execute("CREATE TABLE compat_copy_text_header_match (id INT, label TEXT)")
+            .await
+            .expect("create table for text COPY with HEADER MATCH");
+
+        // Act
+        let (response_tag, _response_payload, error_code, command) = copy_from_stdin(
+            &server,
+            "COPY compat_copy_text_header_match FROM STDIN WITH (FORMAT text, HEADER match)",
+            b"id\n1\talpha\n",
+        )
+        .await;
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        assert_eq!(response_tag, b'G');
+        assert_eq!(error_code.as_deref(), Some("22P04"));
+        assert_eq!(command, None);
+    });
+}

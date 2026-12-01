@@ -33,7 +33,13 @@ pub(super) async fn write_parameter_statuses(
     write_half: &mut (impl AsyncWrite + Unpin),
     session: &CassieSession,
 ) -> io::Result<HashMap<String, String>> {
-    let statuses = parameter_status_values(session)?;
+    let mut statuses = parameter_status_values(session)?;
+    // Reported once at startup, as PostgreSQL does; `root` is Cassie's only
+    // administrative identity and it never runs as a hot standby.
+    let is_superuser = if session.user == "root" { "on" } else { "off" };
+    statuses.push(("is_superuser".to_string(), is_superuser.to_string()));
+    statuses.push(("session_authorization".to_string(), session.user.clone()));
+    statuses.push(("in_hot_standby".to_string(), "off".to_string()));
     for (key, value) in &statuses {
         write_parameter_status(write_half, key, value).await?;
     }
@@ -114,12 +120,22 @@ pub(super) async fn write_backend_key_data(
     write_backend_frame(write_half, b'K', &payload).await
 }
 
-pub(super) async fn write_ssl_not_supported(
+/// Sends `NegotiateProtocolVersion`: the newest minor version the server
+/// supports and the startup options it does not recognize.
+pub(super) async fn write_negotiate_protocol_version(
     write_half: &mut (impl AsyncWrite + Unpin),
+    newest_minor: i32,
+    unrecognized_options: &[String],
 ) -> io::Result<()> {
-    write_half.write_all(b"N").await?;
-    write_half.flush().await?;
-    Ok(())
+    let count = i32::try_from(unrecognized_options.len()).map_err(io::Error::other)?;
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&newest_minor.to_be_bytes());
+    payload.extend_from_slice(&count.to_be_bytes());
+    for option in unrecognized_options {
+        payload.extend_from_slice(option.as_bytes());
+        payload.push(0);
+    }
+    write_backend_frame(write_half, b'v', &payload).await
 }
 
 pub(super) async fn write_error_response(
@@ -174,12 +190,13 @@ pub(super) async fn write_simple_query_result(
 ) -> io::Result<()> {
     let columns = result.columns();
     let rows = result.rows();
-    if !columns.is_empty() {
+    let returns_rows = result.returns_rows();
+    if returns_rows {
         ensure_row_widths(rows, columns)?;
     }
     let mut frames = QueryResultFrames::try_new(&result, rows, &[]).map_err(io::Error::other)?;
 
-    if !columns.is_empty() {
+    if returns_rows {
         frames.description(columns, &[])?;
         write_half.write_all(frames.bytes()).await?;
         for (index, row) in rows.iter().enumerate() {
@@ -456,14 +473,59 @@ pub(super) async fn write_command_complete(
     Ok(())
 }
 
+/// A `NoticeResponse` with its severity, SQLSTATE and message.
+pub(super) struct WireNotice {
+    pub(super) severity: &'static str,
+    pub(super) code: &'static str,
+    pub(super) message: String,
+}
+
+impl WireNotice {
+    pub(super) fn notice(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            severity: "NOTICE",
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub(super) fn warning(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            severity: "WARNING",
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<String> for WireNotice {
+    fn from(message: String) -> Self {
+        Self::notice("00000", message)
+    }
+}
+
 pub(super) async fn write_notice_response(
     write_half: &mut (impl AsyncWrite + Unpin),
     message: &str,
 ) -> io::Result<()> {
+    write_wire_notice(write_half, &WireNotice::notice("00000", message)).await
+}
+
+pub(super) async fn write_wire_notice(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    notice: &WireNotice,
+) -> io::Result<()> {
     let mut payload = Vec::new();
-    payload.extend_from_slice(b"SNOTICE\0C00000\0M");
-    payload.extend_from_slice(message.as_bytes());
-    payload.push(0);
+    for (field, value) in [
+        (b'S', notice.severity),
+        (b'V', notice.severity),
+        (b'C', notice.code),
+        (b'M', notice.message.as_str()),
+    ] {
+        payload.push(field);
+        payload.extend_from_slice(value.as_bytes());
+        payload.push(0);
+    }
     payload.push(0);
     write_backend_frame(write_half, b'N', &payload).await
 }

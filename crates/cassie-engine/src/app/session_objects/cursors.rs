@@ -107,6 +107,7 @@ impl Cassie {
         for index in &rows {
             output.try_push_row(&result.rows()[*index])?;
         }
+        output.set_returns_rows();
         output.try_set_command(&format!("FETCH {}", rows.len()))?;
         output.finish()
     }

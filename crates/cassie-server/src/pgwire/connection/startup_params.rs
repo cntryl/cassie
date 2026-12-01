@@ -16,11 +16,6 @@ pub(super) fn validate_startup_parameters(
         return Err("invalid startup option 'database'".to_string());
     }
 
-    for key in parameters.keys() {
-        if key == "replication" {
-            return Err(format!("unsupported startup option: {key}"));
-        }
-    }
     let probe = crate::app::CassieSession::new("root".to_string(), None);
     for (key, value) in startup_settings(parameters)? {
         probe
@@ -29,6 +24,44 @@ pub(super) fn validate_startup_parameters(
     }
 
     Ok(())
+}
+
+/// Whether a startup packet asks for a replication (walsender) connection.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ReplicationMode {
+    Off,
+    Requested,
+}
+
+/// Parses the `replication` startup value as PostgreSQL does: any boolean
+/// spelling (a unique prefix is enough) or `database`. An unrecognized value
+/// is returned as the error.
+pub(super) fn replication_mode(
+    parameters: &HashMap<String, String>,
+) -> Result<ReplicationMode, String> {
+    let Some(value) = parameters.get("replication") else {
+        return Ok(ReplicationMode::Off);
+    };
+    let lowered = value.to_ascii_lowercase();
+    let is_prefix =
+        |word: &str, minimum: usize| lowered.len() >= minimum && word.starts_with(lowered.as_str());
+    if lowered == "database"
+        || lowered == "1"
+        || is_prefix("true", 1)
+        || is_prefix("yes", 1)
+        || lowered == "on"
+    {
+        Ok(ReplicationMode::Requested)
+    } else if lowered == "0"
+        || is_prefix("false", 1)
+        || is_prefix("no", 1)
+        || lowered == "off"
+        || lowered == "of"
+    {
+        Ok(ReplicationMode::Off)
+    } else {
+        Err(value.clone())
+    }
 }
 
 pub(super) fn apply_startup_parameters(

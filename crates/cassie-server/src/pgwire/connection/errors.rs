@@ -83,6 +83,54 @@ impl PgWireError {
         Self::new(PgWireSeverity::Fatal, "28000", message)
     }
 
+    /// PostgreSQL's wrong-password and unknown-user rejection; both name the
+    /// requested user so the two cases stay indistinguishable.
+    pub(super) fn password_auth_failed(user: &str) -> Self {
+        Self::new(
+            PgWireSeverity::Fatal,
+            "28P01",
+            format!("password authentication failed for user \"{user}\""),
+        )
+    }
+
+    pub(super) fn missing_startup_user() -> Self {
+        Self::new(
+            PgWireSeverity::Fatal,
+            "28000",
+            "no PostgreSQL user name specified in startup packet",
+        )
+    }
+
+    pub(super) fn unsupported_frontend_protocol(major: i32, minor: i32) -> Self {
+        Self::new(
+            PgWireSeverity::Fatal,
+            "0A000",
+            format!("unsupported frontend protocol {major}.{minor}: server supports 3.0 to 3.0"),
+        )
+    }
+
+    pub(super) fn invalid_replication_value(value: &str) -> Self {
+        let mut error = Self::new(
+            PgWireSeverity::Fatal,
+            "22023",
+            format!("invalid value for parameter \"replication\": \"{value}\""),
+        );
+        error.hint = Some("Valid values are: \"false\", 0, \"true\", 1, \"database\".".to_string());
+        error
+    }
+
+    pub(super) fn wal_sender_denied() -> Self {
+        let mut error = Self::new(
+            PgWireSeverity::Fatal,
+            "42501",
+            "permission denied to start WAL sender",
+        );
+        error.detail = Some(
+            "Only roles with the REPLICATION attribute may start a WAL sender process.".to_string(),
+        );
+        error
+    }
+
     pub(super) fn auth_required(message: impl Into<String>) -> Self {
         Self::new(PgWireSeverity::Error, "28000", message)
     }

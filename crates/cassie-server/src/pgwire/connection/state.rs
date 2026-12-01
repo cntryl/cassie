@@ -23,9 +23,25 @@ pub(super) enum HandshakeState {
 
 #[derive(Debug)]
 pub(super) enum StartupFrame {
-    SslRequest,
-    CancelRequest { process_id: i32, secret_key: i32 },
-    Startup(HashMap<String, String>),
+    CancelRequest {
+        process_id: i32,
+        secret_key: i32,
+    },
+    Startup(StartupPacket),
+    /// A request code that is not protocol 3.x, such as a repeated SSL or GSS
+    /// negotiation request; PostgreSQL reports it as an unsupported protocol.
+    UnsupportedProtocol {
+        major: i32,
+        minor: i32,
+    },
+}
+
+#[derive(Debug)]
+pub(super) struct StartupPacket {
+    pub(super) minor: i32,
+    pub(super) parameters: HashMap<String, String>,
+    /// `_pq_.` protocol options in packet order; none are supported.
+    pub(super) protocol_options: Vec<String>,
 }
 
 #[derive(Debug)]

@@ -18,8 +18,9 @@ use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::pgwire::protocol::{ReadyState, WireError};
 
-const PROTOCOL_VERSION_3: i32 = 0x0003_0000;
+const PROTOCOL_MAJOR_3: i32 = 3;
 const SSL_REQUEST_CODE: i32 = 80_877_103;
+const GSSENC_REQUEST_CODE: i32 = 80_877_104;
 const CANCEL_REQUEST_CODE: i32 = 80_877_102;
 const MIN_STARTUP_MESSAGE_BYTES: usize = 8;
 const PASSWORD_MESSAGE_TAG: u8 = b'p';
@@ -74,9 +75,12 @@ use readers::{
     read_frontend_message, read_frontend_tag, read_password_message, read_simple_query_message,
     read_startup_frame,
 };
-use startup_params::{apply_startup_parameters, validate_startup_parameters};
+use startup_params::{
+    apply_startup_parameters, replication_mode, validate_startup_parameters, ReplicationMode,
+};
 use state::{
     DescribeTarget, FrontendMessage, HandshakeError, HandshakeState, SessionState, StartupFrame,
+    StartupPacket,
 };
 use transport::PgwireTransport;
 
@@ -85,8 +89,8 @@ type PgwireReader =
 use writers::{
     write_auth_cleartext, write_auth_ok, write_backend_key_data, write_copy_data, write_copy_done,
     write_copy_in_response, write_copy_out_response, write_empty_query_response,
-    write_error_response, write_notice_response, write_parameter_statuses, write_ready_for_query,
-    write_simple_query_result, write_ssl_not_supported,
+    write_error_response, write_negotiate_protocol_version, write_notice_response,
+    write_parameter_statuses, write_ready_for_query, write_simple_query_result,
 };
 
 pub(crate) fn benchmark_encode_data_row(
@@ -269,6 +273,44 @@ enum ConnectionStep {
     Break,
 }
 
+/// Validates a protocol 3 startup packet, negotiates its protocol version and
+/// records it on the session state. Returns `false` after sending a fatal error.
+async fn accept_startup_packet(
+    runtime: &crate::runtime::RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    packet: StartupPacket,
+) -> bool {
+    runtime.record_pgwire_message("startup");
+    let StartupPacket {
+        minor,
+        parameters,
+        protocol_options,
+    } = packet;
+    let rejection = if let Some(user) = parameters.get("user") {
+        state.startup_user = Some(user.clone());
+        state.startup_database = parameters.get("database").cloned();
+        match replication_mode(&parameters) {
+            Err(value) => Some(PgWireError::invalid_replication_value(&value)),
+            Ok(_) => validate_startup_parameters(&parameters)
+                .err()
+                .map(PgWireError::fatal_protocol),
+        }
+    } else {
+        Some(PgWireError::missing_startup_user())
+    };
+    if let Some(rejection) = rejection {
+        runtime.record_pgwire_protocol_error();
+        let _ = write_error_response(write_half, &rejection).await;
+        return false;
+    }
+    if minor > 0 || !protocol_options.is_empty() {
+        let _ = write_negotiate_protocol_version(write_half, 0, &protocol_options).await;
+    }
+    state.startup_parameters = parameters;
+    true
+}
+
 async fn handle_startup(
     cassie: Arc<Cassie>,
     runtime: &crate::runtime::RuntimeState,
@@ -278,25 +320,19 @@ async fn handle_startup(
     iam_tls: Option<bool>,
 ) -> ConnectionStep {
     match read_startup_frame(reader).await {
-        Ok(StartupFrame::SslRequest) => {
-            let _ = write_ssl_not_supported(write_half).await;
-            ConnectionStep::Continue(HandshakeState::AwaitStartup)
+        Ok(StartupFrame::UnsupportedProtocol { major, minor }) => {
+            runtime.record_pgwire_protocol_error();
+            let _ = write_error_response(
+                write_half,
+                &PgWireError::unsupported_frontend_protocol(major, minor),
+            )
+            .await;
+            ConnectionStep::Break
         }
-        Ok(StartupFrame::Startup(parameters)) => {
-            runtime.record_pgwire_message("startup");
-            state.startup_user = Some(
-                parameters
-                    .get("user")
-                    .cloned()
-                    .unwrap_or_else(|| "root".to_string()),
-            );
-            state.startup_database = parameters.get("database").cloned();
-            if let Err(error) = validate_startup_parameters(&parameters) {
-                runtime.record_pgwire_protocol_error();
-                let _ = write_error_response(write_half, &PgWireError::fatal_protocol(error)).await;
+        Ok(StartupFrame::Startup(packet)) => {
+            if !accept_startup_packet(runtime, write_half, state, packet).await {
                 return ConnectionStep::Break;
             }
-            state.startup_parameters = parameters;
             let startup_user = state
                 .startup_user
                 .clone()
@@ -374,9 +410,17 @@ async fn finish_startup(
     state.session = Some(session.clone());
     state.ready = ReadyState::Idle;
     runtime.record_pgwire_auth_ok();
+    let _ = write_auth_ok(write_half).await;
+    if replication_mode(&state.startup_parameters) == Ok(ReplicationMode::Requested) {
+        // Cassie has no replication-capable role, so a walsender request is
+        // refused after authentication exactly as for a role without the
+        // REPLICATION attribute.
+        runtime.record_pgwire_protocol_error();
+        let _ = write_error_response(write_half, &PgWireError::wal_sender_denied()).await;
+        return ConnectionStep::Break;
+    }
     let registration = cassie.runtime().register_pgwire_backend();
     session.set_backend_pid(registration.process_id());
-    let _ = write_auth_ok(write_half).await;
     state.parameter_statuses = match write_parameter_statuses(write_half, &session).await {
         Ok(statuses) => statuses,
         Err(_) => return ConnectionStep::Break,
@@ -446,6 +490,8 @@ async fn handle_password(
     auth: PasswordAuthContext<'_>,
 ) -> ConnectionStep {
     let credential_limit = auth.iam.map(|_| super::iam::MAX_TOKEN_BYTES);
+    let requested_user = auth.user.clone();
+    let uses_iam = auth.iam.is_some();
     match read_password_message(reader, credential_limit).await {
         Ok(credential) => {
             runtime.record_pgwire_message("password");
@@ -466,11 +512,12 @@ async fn handle_password(
                 Err(CassieError::Unauthorized | CassieError::AuthenticationRateLimited) => {
                     runtime.record_pgwire_auth_failed();
                     runtime.record_pgwire_protocol_error();
-                    let _ = write_error_response(
-                        write_half,
-                        &PgWireError::auth_failed("authentication failed"),
-                    )
-                    .await;
+                    let rejection = if uses_iam {
+                        PgWireError::auth_failed("authentication failed")
+                    } else {
+                        PgWireError::password_auth_failed(&requested_user)
+                    };
+                    let _ = write_error_response(write_half, &rejection).await;
                     ConnectionStep::Break
                 }
                 Err(error) => {

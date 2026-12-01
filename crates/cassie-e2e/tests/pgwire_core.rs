@@ -66,6 +66,8 @@ mod pgwire_simple_query;
 mod bound_listener;
 #[path = "pgwire_core/startup/semantics.rs"]
 mod pgwire_startup;
+#[path = "pgwire_core/startup/negotiation.rs"]
+mod startup_negotiation;
 // Formerly tests/pgwire_tls.rs.
 #[path = "pgwire_core/tls/semantics.rs"]
 mod pgwire_tls;

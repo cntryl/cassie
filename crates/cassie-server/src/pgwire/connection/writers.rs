@@ -33,7 +33,13 @@ pub(super) async fn write_parameter_statuses(
     write_half: &mut (impl AsyncWrite + Unpin),
     session: &CassieSession,
 ) -> io::Result<HashMap<String, String>> {
-    let statuses = parameter_status_values(session)?;
+    let mut statuses = parameter_status_values(session)?;
+    // Reported once at startup, as PostgreSQL does; `root` is Cassie's only
+    // administrative identity and it never runs as a hot standby.
+    let is_superuser = if session.user == "root" { "on" } else { "off" };
+    statuses.push(("is_superuser".to_string(), is_superuser.to_string()));
+    statuses.push(("session_authorization".to_string(), session.user.clone()));
+    statuses.push(("in_hot_standby".to_string(), "off".to_string()));
     for (key, value) in &statuses {
         write_parameter_status(write_half, key, value).await?;
     }
@@ -114,12 +120,22 @@ pub(super) async fn write_backend_key_data(
     write_backend_frame(write_half, b'K', &payload).await
 }
 
-pub(super) async fn write_ssl_not_supported(
+/// Sends `NegotiateProtocolVersion`: the newest minor version the server
+/// supports and the startup options it does not recognize.
+pub(super) async fn write_negotiate_protocol_version(
     write_half: &mut (impl AsyncWrite + Unpin),
+    newest_minor: i32,
+    unrecognized_options: &[String],
 ) -> io::Result<()> {
-    write_half.write_all(b"N").await?;
-    write_half.flush().await?;
-    Ok(())
+    let count = i32::try_from(unrecognized_options.len()).map_err(io::Error::other)?;
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&newest_minor.to_be_bytes());
+    payload.extend_from_slice(&count.to_be_bytes());
+    for option in unrecognized_options {
+        payload.extend_from_slice(option.as_bytes());
+        payload.push(0);
+    }
+    write_backend_frame(write_half, b'v', &payload).await
 }
 
 pub(super) async fn write_error_response(

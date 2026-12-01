@@ -45,6 +45,10 @@ mod pgwire_database_scope;
 #[path = "pgwire_core/protocol/framing.rs"]
 mod pgwire_framing;
 
+// Portal/statement lifetimes, aborted-transaction gating, and name-error text.
+#[path = "pgwire_core/protocol/statement_lifecycle.rs"]
+mod pgwire_statement_lifecycle;
+
 // Formerly tests/pgwire_hardening.rs.
 #[path = "pgwire_core/protocol/hardening.rs"]
 mod pgwire_hardening;

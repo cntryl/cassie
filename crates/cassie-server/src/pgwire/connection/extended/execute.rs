@@ -229,7 +229,7 @@ fn admit_recovery_execute(
         let parsed = state
             .portals
             .get(portal_name)
-            .and_then(|portal| state.prepared_statements.get(&portal.statement_name))
+            .and_then(|portal| state.statement_for_portal(portal))
             .and_then(|prepared| prepared.parsed.as_ref())
             .ok_or_else(|| {
                 ExtendedQueryError::cassie(

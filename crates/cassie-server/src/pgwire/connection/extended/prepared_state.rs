@@ -1,9 +1,6 @@
 //! Prepared-statement ownership and parameter admission helpers.
 
-use super::{
-    remove_portals_for_prepared_id, Cassie, CassieSession, PreparedStatement, RuntimeState,
-    SessionState, OID_UNKNOWN,
-};
+use super::{Cassie, CassieSession, PreparedStatement, RuntimeState, SessionState, OID_UNKNOWN};
 
 pub(super) fn unknown_high_bit_projection_oid(
     parsed: &crate::sql::ast::ParsedStatement,
@@ -90,7 +87,6 @@ pub(super) async fn store_prepared_statement(
             .get(&prepared.name)
             .map(|statement| statement.id);
         if let Some(prepared_id) = replaced_prepared {
-            remove_portals_for_prepared_id(state, runtime, prepared_id);
             state.prepared_result_descriptors.remove(&prepared_id);
         }
         state.prepared_statements.insert(connection_name, prepared);

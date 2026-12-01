@@ -47,6 +47,10 @@ pub(super) async fn handle_bind(
         )));
     }
     validate_format_count(parameter_formats.len(), parameters.len(), "parameter")?;
+    if let Some(parsed) = prepared.parsed.as_ref() {
+        Cassie::ensure_transaction_recovery(session, parsed)
+            .map_err(|error| ExtendedQueryError::cassie(&error))?;
+    }
     reject_duplicate_named_portal(state, session, runtime, &portal)?;
     check_prepared_storage_admission(&cassie, &prepared)?;
     let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
@@ -84,13 +88,15 @@ pub(super) async fn handle_bind(
 
     let prepared_id = prepared.id;
     let described = prepared.described;
+    let retained_statement = prepared.clone();
     let (values, read_view) =
         bind_planning::validate(cassie, session, state, prepared, values).await?;
 
     session
         .try_with_current_operation_owner(|identity| {
             state.reconcile_portals(identity, runtime);
-            state.publish_bound_portal(
+            let portal_name = portal.clone();
+            let published = state.publish_bound_portal(
                 Portal {
                     name: portal,
                     statement_name: statement,
@@ -106,7 +112,13 @@ pub(super) async fn handle_bind(
                 read_view,
                 runtime,
                 MAX_PORTALS_PER_CONNECTION,
-            )
+            );
+            if published.is_ok() {
+                state
+                    .portal_statements
+                    .insert(portal_name, retained_statement);
+            }
+            published
         })
         .map_err(|error| ExtendedQueryError::cassie(&error))?
         .map_err(|error| ExtendedQueryError::cassie(&error))?;

@@ -163,38 +163,28 @@ async fn read_ready_frames(reader: &mut PgwireReader<'_>) -> Vec<WireFrame> {
 }
 
 fn assert_close_cascade_frames(frames: &[WireFrame], cassie: &Cassie) {
+    // PostgreSQL keeps a portal executable after the statement it was bound
+    // from is closed.
     assert_eq!(
         frames.len(),
-        5,
-        "statement close should remove dependent portals before execute"
+        6,
+        "closing a statement must not remove portals bound from it"
     );
     assert_eq!(frames[0].0, b'1');
     assert_eq!(frames[1].0, b'2');
     assert_eq!(frames[2].0, b'3');
-    assert_eq!(frames[3].0, b'E');
-    assert_eq!(frames[4].0, b'Z');
-    assert_eq!(frames[4].1, vec![b'I']);
+    assert_eq!(frames[3].0, b'D');
+    assert_eq!(frames[4].0, b'C');
+    assert_eq!(frames[5].0, b'Z');
+    assert_eq!(frames[5].1, vec![b'I']);
 
-    let error_fields = parse_error_fields(&frames[3].1);
-    assert!(
-        error_fields
-            .iter()
-            .any(|(field, value)| *field == 'M' && value.contains("portal")),
-        "execute after statement close should fail because the portal was removed"
-    );
-    assert!(
-        error_fields
-            .iter()
-            .any(|(field, value)| *field == 'M' && value.contains("not bound")),
-        "execute after statement close should mention the missing portal"
-    );
     let metrics = cassie.metrics();
     assert_eq!(metrics["pgwire"]["prepared_statements"].as_u64(), Some(0));
     assert_eq!(metrics["pgwire"]["portals"].as_u64(), Some(0));
 }
 
 #[test]
-fn should_close_statement_cascade_referenced_portals_before_reuse() {
+fn should_keep_portals_bound_from_closed_statement_executable() {
     // Arrange
     let path = data_dir("close_cascade");
     let runtime = tokio::runtime::Builder::new_current_thread()

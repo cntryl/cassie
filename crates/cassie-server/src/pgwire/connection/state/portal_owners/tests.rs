@@ -14,6 +14,7 @@ fn identity(
         transaction,
         generation,
         rollback_epoch,
+        savepoint_depth: 0,
     }
 }
 

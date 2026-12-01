@@ -125,13 +125,6 @@ fn should_resume_suspended_portal_after_staged_savepoint_rollback() {
         let (mut reader, mut writer) = tokio::io::split(socket);
         wire::complete_startup(&mut reader, &mut writer).await;
         wire::transaction_control(&mut reader, &mut writer, "BEGIN").await;
-        let saved = round_trip(
-            &mut reader,
-            &mut writer,
-            vec![wire::simple_query_frame("SAVEPOINT before_rows")],
-        )
-        .await;
-        assert_eq!(wire::error_code(&saved), None);
         let first = round_trip(
             &mut reader,
             &mut writer,
@@ -145,6 +138,14 @@ fn should_resume_suspended_portal_after_staged_savepoint_rollback() {
         .await;
         assert_eq!(values(&first), ["10"]);
         assert!(first.iter().any(|frame| frame.0 == b's'));
+        // The portal predates the savepoint, so rolling back to it keeps the portal.
+        let saved = round_trip(
+            &mut reader,
+            &mut writer,
+            vec![wire::simple_query_frame("SAVEPOINT before_rows")],
+        )
+        .await;
+        assert_eq!(wire::error_code(&saved), None);
         let staged = round_trip(
             &mut reader,
             &mut writer,

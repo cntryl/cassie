@@ -4,13 +4,26 @@ use super::{Arc, CassieSession, Mutex, SessionTransactionState, SessionTransacti
 use std::sync::Weak;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 #[doc(hidden)]
 pub struct FailureAuthorityIdentity {
     pub transaction: Option<Uuid>,
     pub generation: u64,
     pub rollback_epoch: u64,
+    /// Open savepoints when the identity was observed. A scope marker for
+    /// connection-local objects, deliberately excluded from equality.
+    pub savepoint_depth: usize,
 }
+
+impl PartialEq for FailureAuthorityIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.transaction == other.transaction
+            && self.generation == other.generation
+            && self.rollback_epoch == other.rollback_epoch
+    }
+}
+
+impl Eq for FailureAuthorityIdentity {}
 
 impl FailureAuthorityIdentity {
     pub(super) fn from_transaction(transaction: &SessionTransactionState) -> Self {
@@ -23,6 +36,7 @@ impl FailureAuthorityIdentity {
             } else {
                 transaction.rollback_epoch
             },
+            savepoint_depth: transaction.savepoints.len(),
         }
     }
 }
@@ -57,6 +71,7 @@ impl FailureAuthority {
             transaction: owner.identity.map(|(identity, _)| identity),
             generation: owner.generation,
             rollback_epoch: owner.identity.map_or(0, |(_, epoch)| epoch),
+            savepoint_depth: 0,
         })
     }
 

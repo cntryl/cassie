@@ -95,6 +95,32 @@ impl PortalOwners {
             .any(|owner| owner.name == name && same_lifetime(owner.identity, identity))
     }
 
+    /// Names of portals bound inside a savepoint scope that a `ROLLBACK TO`
+    /// since the previous call discarded. Survivors adopt the current epoch
+    /// and a depth clamped to the savepoints still open, so a `RELEASE` folds
+    /// their scope into the enclosing one.
+    pub(in crate::pgwire::connection) fn expire_rolled_back(
+        &mut self,
+        current: FailureAuthorityIdentity,
+    ) -> Vec<String> {
+        let mut expired = Vec::new();
+        for owner in &mut self.owners {
+            if !same_lifetime(owner.identity, current) {
+                continue;
+            }
+            let depth = owner.identity.savepoint_depth.min(current.savepoint_depth);
+            if owner.identity.rollback_epoch != current.rollback_epoch
+                && depth >= current.savepoint_depth
+            {
+                expired.push(owner.name.clone());
+            } else {
+                owner.identity.savepoint_depth = depth;
+                owner.identity.rollback_epoch = current.rollback_epoch;
+            }
+        }
+        expired
+    }
+
     pub(in crate::pgwire::connection) fn identity(
         &self,
         name: &str,

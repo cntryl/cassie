@@ -225,12 +225,13 @@ impl SessionState {
         identity: crate::app::FailureAuthorityIdentity,
         runtime: &RuntimeState,
     ) {
-        let removed = self
+        let mut removed = self
             .portals
             .keys()
             .filter(|name| !self.portal_owners.belongs_to(name, identity))
             .cloned()
             .collect::<Vec<_>>();
+        removed.extend(self.portal_owners.expire_rolled_back(identity));
         self.remove_owned_portal_names(&removed, runtime);
     }
 

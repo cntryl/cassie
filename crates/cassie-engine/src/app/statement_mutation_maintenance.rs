@@ -73,11 +73,20 @@ impl Cassie {
                         self.runtime.record_cardinality_unavailable();
                     }
                 }
-                let maintenance = self.midge.refresh_document_maintenance_after_commit(
-                    collection,
-                    committed.row_delta,
-                    &committed.changed_ids,
-                );
+                let maintenance = if replayable_local_buffered {
+                    self.midge.refresh_replayable_sql_maintenance_after_commit(
+                        collection,
+                        committed.row_delta,
+                        &committed.changed_ids,
+                        committed.relation_id,
+                    )
+                } else {
+                    self.midge.refresh_document_maintenance_after_commit(
+                        collection,
+                        committed.row_delta,
+                        &committed.changed_ids,
+                    )
+                };
                 if maintenance.is_ok() {
                     let _ = self.refresh_projection_metadata(collection);
                 }

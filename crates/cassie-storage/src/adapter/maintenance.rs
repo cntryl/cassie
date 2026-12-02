@@ -216,11 +216,31 @@ impl Midge {
         target_generation: u64,
         row_delta: i64,
     ) -> Result<(), CassieError> {
+        self.complete_projection_hash_maintenance_inner(
+            collection,
+            target_generation,
+            row_delta,
+            None,
+        )
+    }
+
+    fn complete_projection_hash_maintenance_inner(
+        &self,
+        collection: &str,
+        target_generation: u64,
+        row_delta: i64,
+        replayable_relation: Option<u64>,
+    ) -> Result<(), CassieError> {
         let _source = super::commit_source::CommitSourceScope::enter(
             super::commit_source::CommitSource::HashMaintenance,
         );
-        let refresh = check_projection_hash_maintenance_failure_point()
-            .and_then(|()| self.refresh_projection_hashes_after_write(collection, row_delta));
+        let refresh = check_projection_hash_maintenance_failure_point().and_then(|()| {
+            self.refresh_projection_hashes_after_write_inner(
+                collection,
+                row_delta,
+                replayable_relation,
+            )
+        });
         if let Err(error) = refresh {
             self.record_maintenance_failure(
                 collection,
@@ -437,6 +457,41 @@ impl Midge {
         row_delta: i64,
         changed_ids: &[String],
     ) -> Result<(), CassieError> {
+        self.refresh_document_maintenance_after_commit_inner(
+            collection,
+            row_delta,
+            changed_ids,
+            None,
+        )
+    }
+
+    /// Finish maintenance after a confirmed local buffered replayable SQL commit.
+    ///
+    /// # Errors
+    /// Returns an error if maintenance cannot be refreshed.
+    #[doc(hidden)]
+    pub fn refresh_replayable_sql_maintenance_after_commit(
+        &self,
+        collection: &str,
+        row_delta: i64,
+        changed_ids: &[String],
+        relation_id: u64,
+    ) -> Result<(), CassieError> {
+        self.refresh_document_maintenance_after_commit_inner(
+            collection,
+            row_delta,
+            changed_ids,
+            Some(relation_id),
+        )
+    }
+
+    fn refresh_document_maintenance_after_commit_inner(
+        &self,
+        collection: &str,
+        row_delta: i64,
+        changed_ids: &[String],
+        replayable_relation: Option<u64>,
+    ) -> Result<(), CassieError> {
         let generation = self.collection_generation(collection)?;
         if self
             .collection_uses_column_store(collection)
@@ -448,8 +503,12 @@ impl Midge {
         }
         let column_batches =
             self.complete_column_batch_maintenance(collection, generation, Some(changed_ids));
-        let projection_hashes =
-            self.complete_projection_hash_maintenance(collection, generation, row_delta);
+        let projection_hashes = self.complete_projection_hash_maintenance_inner(
+            collection,
+            generation,
+            row_delta,
+            replayable_relation,
+        );
         column_batches.and(projection_hashes)
     }
 

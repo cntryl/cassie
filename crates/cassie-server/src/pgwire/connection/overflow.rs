@@ -56,10 +56,10 @@ pub(crate) async fn reject_too_many_connections(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        read_startup_frame, write_error_response, Arc, AsyncWriteExt, BufReader, Cassie, Duration,
-        HandshakeError, PgWireError, PgwireTransport, StartupFrame, TcpStream,
-    };
+    use super::{reject_too_many_connections, Arc, AsyncWriteExt, Cassie, Duration, TcpStream};
+    use crate::config::CassieRuntimeConfig;
+    use std::io;
+    use tokio::io::AsyncReadExt;
 
     #[test]
     fn should_measure_timeout_from_overflow_admission_deadline() {

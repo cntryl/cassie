@@ -1,0 +1,60 @@
+# Pgwire projection-write diagnostic
+
+`tier4_projection_write` starts one fresh Cassie engine and a real TCP pgwire
+listener in the benchmark process. Its default sample contains five sequential
+client exchanges on a warm connection: BEGIN, SET LOCAL replayable, a prepared
+parameterized insert, a prepared checkpoint update, and COMMIT. Setup and
+verification are outside the timed boundary. Each successful transaction writes
+one row and advances the checkpoint. The driver verifies their final values.
+
+Build an optimized binary with `cargo bench --locked -p cassie-e2e --bench
+tier4_projection_write --no-run`, then run that exact binary directly without
+compilers or other measurement workloads active. Save stdout, stderr, process
+exit code, `/usr/bin/time` CPU and maximum RSS, source/tree/executable hashes,
+Rust profile and toolchain, host configuration, and storage configuration with
+each fresh-process run. Set `CASSIE_PROJECTION_BENCH_SOURCE` to the exact source
+and build identity. Defaults are 200 warmups and 1,000 measured samples; the
+warmup/sample overrides are for explicitly labelled smoke runs only.
+
+| Variable | Default | Other values |
+| --- | --- | --- |
+| `CASSIE_PROJECTION_BENCH_STORAGE` | `local` | `memory` |
+| `CASSIE_PROJECTION_BENCH_MODE` | `replayable` | `strict` |
+| `CASSIE_PROJECTION_BENCH_SHAPE` | `unindexed` | `indexed` |
+| `CASSIE_PROJECTION_BENCH_SEED` | `0` | Nonnegative initial row count |
+| `CASSIE_PROJECTION_BENCH_WORKLOAD` | `transaction` | `autocommit`, `single_request`, `network` |
+| `CASSIE_PROJECTION_BENCH_INSTRUMENT` | `no` | `yes` for separate exchange-timing runs |
+| `CASSIE_PROJECTION_BENCH_DELAY_US` | `0` | Delay on every forwarded proxy read |
+| `CASSIE_PROJECTION_BENCH_REMOTE` | unset | Address of a fresh external pgwire server |
+| `CASSIE_PROJECTION_BENCH_SERVER_SOURCE` | unset | Required exact server source/build for remote mode |
+| `CASSIE_PROJECTION_BENCH_WARMUPS` | `200` | Positive smoke count |
+| `CASSIE_PROJECTION_BENCH_SAMPLES` | `1000` | Positive smoke count |
+
+The autocommit lane uses the same prepared insert; the reported psql insert did
+not include exact SQL and this control is therefore an approximation. The
+single-request lane uses literals in one simple-query message, so it includes a
+different parse and parameter path. The network lane sends `SELECT 1`; its
+proxy control sleeps per forwarded read, not per transaction or guaranteed
+packet. Report actual topology, including whether a client is in the container or
+crosses Docker Desktop's published-port forwarding. The remote server must be
+fresh, use the benchmark root password `projection-benchmark`, and match the
+reported storage mode; engine counters are unavailable remotely.
+
+JSON contains all latency samples, p50/p95, throughput, start/end row counts,
+and segments with final row count at or below 512 versus above 512. The full
+sample grows the table and can mix maintenance regimes; neither segment proves
+which physical code path ran. A `yes` instrumentation run records each client
+exchange separately and must not be mixed with uninstrumented performance
+samples. With `--features replay-benchmark-observation` in a separate instrumented
+build, native WAL and ledger sync snapshots bracket measured transactions and
+are engine-wide: they include background activity and do not identify commits
+or physical syncs on the request thread. Use matched embedded
+`tier3_replay_durability` observation runs for caller-thread native commit
+sources, reported separately. Its `primary_attempts` means all unscoped native
+commits, not exclusively the primary row/checkpoint commit. Runtime pgwire
+metrics report cumulative boundary durations and include background activity;
+they do not resolve all planning, execution, and maintenance work per request. An error terminates the driver; retain its stderr
+and nonzero exit rather than treating missing results as successful samples.
+
+This serial driver does not by itself establish concurrent-client throughput,
+restart recovery, exact per-request syncs, or Docker host-forwarding overhead.

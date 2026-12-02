@@ -321,6 +321,11 @@ harness = false
 path = "benches/tier3_system_mixed_load.rs"
 
 [[bench]]
+name = "tier4_projection_write"
+harness = false
+path = "benches/tier4_projection_write.rs"
+
+[[bench]]
 name = "tier4_integration_pgwire"
 harness = false
 path = "benches/tier4_integration_pgwire.rs"

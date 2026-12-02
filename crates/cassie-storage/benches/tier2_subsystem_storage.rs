@@ -29,7 +29,7 @@ fn main() {
         tx.put(index_key(row), index_value(row), None)
             .expect("stage indexed fixture row");
     }
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("commit indexed fixture");
     let setup_time_ns = setup_started.elapsed().as_nanos().to_string();
 
@@ -66,7 +66,7 @@ fn main() {
                 tx.put(batch_key(row), index_value(row), None)
                     .expect("stage committed benchmark row");
             }
-            tx.commit(midge.write_options_sync())
+            tx.commit(midge.write_options_buffered())
                 .expect("commit benchmark batch");
             1
         });

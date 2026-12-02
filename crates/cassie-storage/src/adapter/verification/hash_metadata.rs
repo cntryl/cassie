@@ -105,7 +105,7 @@ impl Midge {
             return self.update_projection_hash_metadata(collection, rows, ranges, root);
         }
         let schema_key = Self::row_schema_key(collection);
-        let raw_schema = tx.get(&schema_key).map_err(CassieError::from)?;
+        let schema_bytes = tx.get(&schema_key).map_err(CassieError::from)?;
         let row_schema = Self::load_row_schema_from_tx(&tx, collection)?.ok_or_else(|| {
             CassieError::Execution("projection row schema disappeared".to_owned())
         })?;
@@ -116,7 +116,7 @@ impl Midge {
                 "projection relation changed before hash publication".to_owned(),
             ));
         }
-        tx.assert_value(schema_key, raw_schema.map(|raw| raw.to_vec()))
+        tx.assert_value(schema_key, schema_bytes.map(|raw| raw.to_vec()))
             .map_err(CassieError::from)?;
         let generation_key = Self::collection_generation_key(collection);
         let generation = tx.get(&generation_key).map_err(CassieError::from)?;

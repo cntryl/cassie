@@ -3,7 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     check_document_write_storage_failure_injection, check_projection_output_failure_point,
-    encode_row, CassieError, Midge, ProjectionMeta, ProjectionOutputFailurePoint, RowSchema,
+    encode_row, AdapterTransaction, CassieError, Midge, ProjectionMeta,
+    ProjectionOutputFailurePoint, Query, RowSchema,
 };
 
 #[path = "verification/encoding.rs"]
@@ -142,6 +143,7 @@ impl Midge {
     ) -> Result<Option<RowHashRecord>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
+        require_complete_hashes(&tx, &collection)?;
         let Some(raw) = tx
             .get(&Self::row_hash_key(&collection, row_id))
             .map_err(CassieError::from)?
@@ -158,8 +160,12 @@ impl Midge {
     /// Returns an error when validation, storage, or execution fails.
     pub fn list_row_hashes(&self, collection: &str) -> Result<Vec<RowHashRecord>, CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let entries =
-            self.raw_scan_prefix_for_collection(&collection, &Self::row_hash_prefix(&collection))?;
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        require_complete_hashes(&tx, &collection)?;
+        let entries = super::collect_scan(
+            tx.scan(&Query::new().prefix(Self::row_hash_prefix(&collection).into()))
+                .map_err(CassieError::from)?,
+        )?;
         let mut out = Vec::with_capacity(entries.len());
         for (_key, raw_value) in entries {
             let Ok(record) = serde_json::from_slice::<RowHashRecord>(&raw_value) else {
@@ -176,8 +182,12 @@ impl Midge {
     /// Returns an error when validation, storage, or execution fails.
     pub fn list_range_hashes(&self, collection: &str) -> Result<Vec<RangeHashRecord>, CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let entries = self
-            .raw_scan_prefix_for_collection(&collection, &Self::range_hash_prefix(&collection))?;
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        require_complete_hashes(&tx, &collection)?;
+        let entries = super::collect_scan(
+            tx.scan(&Query::new().prefix(Self::range_hash_prefix(&collection).into()))
+                .map_err(CassieError::from)?,
+        )?;
         let mut out = Vec::with_capacity(entries.len());
         for (_key, raw_value) in entries {
             let Ok(record) = serde_json::from_slice::<RangeHashRecord>(&raw_value) else {
@@ -195,18 +205,10 @@ impl Midge {
     pub fn root_hash(&self, collection: &str) -> Result<Option<RootHashRecord>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
-        let Some(raw) = tx
-            .get(&Self::root_hash_key(&collection))
-            .map_err(CassieError::from)?
-        else {
-            return Ok(None);
-        };
-        let root: RootHashRecord = serde_json::from_slice(&raw)
-            .map_err(|error| CassieError::Parse(format!("invalid root hash metadata: {error}")))?;
-        if root.built_generation != self.collection_generation(&collection)? {
+        if has_hash_debt(&tx, &collection)? {
             return Ok(None);
         }
-        Ok(Some(root))
+        snapshot::read_root(&tx, &collection)
     }
 
     /// # Errors
@@ -637,6 +639,24 @@ impl Midge {
         metadata.hashes.root.last_computed_ms = Some(now_ms());
         self.put_projection_metadata(&metadata)
     }
+}
+
+fn has_hash_debt(tx: &AdapterTransaction, collection: &str) -> Result<bool, CassieError> {
+    tx.get(&Midge::maintenance_debt_key(
+        collection,
+        super::maintenance::PROJECTION_HASH_ARTIFACT,
+    ))
+    .map(|value| value.is_some())
+    .map_err(CassieError::from)
+}
+
+fn require_complete_hashes(tx: &AdapterTransaction, collection: &str) -> Result<(), CassieError> {
+    if has_hash_debt(tx, collection)? {
+        return Err(CassieError::Execution(format!(
+            "projection hashes are incomplete for '{collection}': maintenance is pending"
+        )));
+    }
+    Ok(())
 }
 
 fn hash_algorithm_metadata() -> crate::catalog::ProjectionHashAlgorithmMeta {

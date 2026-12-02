@@ -194,8 +194,14 @@ fn should_repair_replayable_hash_debt_after_reopening_an_unknown_publication() {
 
         // Assert
         assert!(debt_before_repair, "after_success={after_success}");
-        assert!(manifest_before_repair.is_err(), "after_success={after_success}");
-        assert!(ranges_before_repair.is_err(), "after_success={after_success}");
+        assert!(
+            manifest_before_repair.is_err(),
+            "after_success={after_success}"
+        );
+        assert!(
+            ranges_before_repair.is_err(),
+            "after_success={after_success}"
+        );
         assert!(metadata_before_repair.unwrap().is_some());
         let root = manifest.root.expect("repaired root");
         assert_eq!(root.row_count, 1);
@@ -211,12 +217,25 @@ fn should_reject_hash_reads_while_their_snapshot_contains_projection_debt() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").unwrap();
     let collection = midge.canonical_collection_name("pending_hash_reads");
-    midge.create_collection(&collection, Schema { fields: vec![FieldSchema {
-        name: "value".to_owned(),
-        data_type: cassie_core::types::DataType::Text,
-        nullable: false,
-    }] }).unwrap();
-    midge.put_document(&collection, Some("one".into()), serde_json::json!({"value": "one"})).unwrap();
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "value".to_owned(),
+                    data_type: cassie_core::types::DataType::Text,
+                    nullable: false,
+                }],
+            },
+        )
+        .unwrap();
+    midge
+        .put_document(
+            &collection,
+            Some("one".into()),
+            serde_json::json!({"value": "one"}),
+        )
+        .unwrap();
     assert!(!midge.list_range_hashes(&collection).unwrap().is_empty());
     let generation = midge.collection_generation(&collection).unwrap();
     let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();

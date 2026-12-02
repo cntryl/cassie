@@ -8,7 +8,7 @@ use super::{
 };
 
 const COLUMN_BATCH_ARTIFACT: &str = "column_batch";
-const PROJECTION_HASH_ARTIFACT: &str = "projection_hash";
+pub(super) const PROJECTION_HASH_ARTIFACT: &str = "projection_hash";
 pub(crate) const ROLLUP_ARTIFACT: &str = "rollup";
 pub(crate) const MATERIALIZED_PROJECTION_ARTIFACT: &str = "materialized_projection";
 const FULLTEXT_ARTIFACT_PREFIX: &str = "fulltext:";

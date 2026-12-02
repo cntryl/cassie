@@ -93,6 +93,11 @@ pub fn registered_targets() -> Vec<Target> {
     }
     for (target, tier, category) in [
         (
+            "tier4_projection_sustained",
+            BenchmarkTier::Tier4,
+            RunCategory::Diagnostic,
+        ),
+        (
             "tier4_projection_write",
             BenchmarkTier::Tier4,
             RunCategory::Diagnostic,

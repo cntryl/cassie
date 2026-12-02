@@ -1,7 +1,7 @@
 //! Monotonic minimum-reader admission using the existing schema-family marker.
 use super::Midge;
 use crate::adapter::key_encoding;
-use crate::adapter::CassieError;
+use crate::adapter::{CassieError, Query};
 use cntryl_midge::TransactionMode;
 
 #[path = "storage_compatibility/frontier.rs"]
@@ -46,6 +46,49 @@ impl Compatibility {
 }
 
 impl Midge {
+    pub(super) fn incompatible_layout_marker(value: &[u8]) -> CassieError {
+        let version = String::from_utf8_lossy(value);
+        let expected = String::from_utf8_lossy(key_encoding::LAYOUT_MARKER_VALUE);
+        let upgraded = V020_LAYOUT_VERSION;
+        CassieError::StorageBootstrap(format!(
+            "incompatible Midge storage layout: found marker '{version}'; expected baseline marker '{expected}' or upgrade marker '{upgraded}'; preserve the data directory and use a compatible Cassie reader"
+        ))
+    }
+
+    pub(super) fn missing_layout_marker(family: &str) -> CassieError {
+        CassieError::StorageBootstrap(format!(
+            "missing persisted Midge storage layout marker: family '{family}' already exists or contains records; expected baseline marker '{}'; preserve the data directory and restore a validated backup",
+            key_encoding::LAYOUT_VERSION
+        ))
+    }
+
+    pub(super) fn existing_unmarked_family(&self) -> Result<Option<String>, CassieError> {
+        for family in self
+            .engine
+            .list_column_families()
+            .map_err(CassieError::from)?
+        {
+            if !matches!(
+                family.name(),
+                crate::adapter::SCHEMA_FAMILY_NAME
+                    | crate::adapter::TEMP_FAMILY_NAME
+                    | crate::adapter::DEFAULT_FAMILY_NAME
+            ) {
+                return Ok(Some(family.name().to_owned()));
+            }
+            let read = self.begin_raw_adapter_tx(family.id(), TransactionMode::ReadOnly)?;
+            let entries = read
+                .scan(&Query::new().limit(1))
+                .map_err(CassieError::from)?
+                .try_collect()
+                .map_err(CassieError::from)?;
+            if !entries.is_empty() {
+                return Ok(Some(family.name().to_owned()));
+            }
+        }
+        Ok(None)
+    }
+
     /// A new pinned expression contract requires a reader that understands it.
     /// Validate the record before calling; this fence precedes feature mutation.
     ///

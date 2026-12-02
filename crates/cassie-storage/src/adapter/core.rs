@@ -701,47 +701,6 @@ impl Midge {
         }
     }
 
-    fn incompatible_layout_marker(value: &[u8]) -> CassieError {
-        let version = String::from_utf8_lossy(value);
-        let expected = String::from_utf8_lossy(key_encoding::LAYOUT_MARKER_VALUE);
-        let upgraded = storage_compatibility::V020_LAYOUT_VERSION;
-        CassieError::StorageBootstrap(format!(
-            "incompatible Midge storage layout: found marker '{version}'; expected baseline marker '{expected}' or upgrade marker '{upgraded}'; preserve the data directory and use a compatible Cassie reader"
-        ))
-    }
-
-    fn missing_layout_marker(family: &str) -> CassieError {
-        CassieError::StorageBootstrap(format!(
-            "missing persisted Midge storage layout marker: family '{family}' already exists or contains records; expected baseline marker '{}'; preserve the data directory and restore a validated backup",
-            key_encoding::LAYOUT_VERSION
-        ))
-    }
-
-    fn existing_unmarked_family(&self) -> Result<Option<String>, CassieError> {
-        for family in self
-            .engine
-            .list_column_families()
-            .map_err(CassieError::from)?
-        {
-            if !matches!(
-                family.name(),
-                super::SCHEMA_FAMILY_NAME | super::TEMP_FAMILY_NAME | super::DEFAULT_FAMILY_NAME
-            ) {
-                return Ok(Some(family.name().to_owned()));
-            }
-            let read = self.begin_raw_adapter_tx(family.id(), TransactionMode::ReadOnly)?;
-            let entries = read
-                .scan(&Query::new().limit(1))
-                .map_err(CassieError::from)?
-                .try_collect()
-                .map_err(CassieError::from)?;
-            if !entries.is_empty() {
-                return Ok(Some(family.name().to_owned()));
-            }
-        }
-        Ok(None)
-    }
-
     fn reject_legacy_layout_prefixes(&self) -> Result<(), CassieError> {
         let families = self
             .engine

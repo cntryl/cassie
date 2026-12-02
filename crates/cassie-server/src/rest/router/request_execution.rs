@@ -97,8 +97,25 @@ async fn serve(
     let admission = Arc::new(Semaphore::new(
         cassie.runtime().limits().rest_max_connections.max(1),
     ));
+    let handshakes = Arc::new(Semaphore::new(
+        cassie
+            .runtime()
+            .limits()
+            .rest_max_pending_tls_handshakes
+            .max(1),
+    ));
+    let overflow = Arc::new(Semaphore::new(
+        cassie
+            .runtime()
+            .limits()
+            .rest_max_overflow_connections
+            .max(1),
+    ));
     let cassie = Arc::new(cassie);
     let admin_ui = Arc::new(AdminUiStaticFiles::new(admin_ui_dir));
+    let mut accept_backoff = Duration::from_millis(10);
+    let mut rejected = 0_u64;
+    let mut last_summary = Instant::now();
 
     loop {
         tokio::select! {
@@ -108,17 +125,54 @@ async fn serve(
                 break;
             }
             accept = listener.accept() => {
-                let (stream, peer) = accept.map_err(|error| CassieError::Execution(error.to_string()))?;
-                let Ok(permit) = admission.clone().try_acquire_owned() else {
+                let (stream, peer) = match accept {
+                    Ok(accepted) => { accept_backoff = Duration::from_millis(10); accepted }
+                    Err(error) => {
+                        if !crate::transport::transient_accept_error(&error) {
+                            return Err(CassieError::Execution(error.to_string()));
+                        }
+                        tokio::select! {
+                            () = shutdown.wait() => break,
+                            () = tokio::time::sleep(accept_backoff) => {}
+                        }
+                        accept_backoff = (accept_backoff * 2).min(Duration::from_secs(1));
+                        continue;
+                    }
+                };
+                let permit = admission.clone().try_acquire_owned();
+                let handshake = if tls_config.is_some() {
+                    handshakes.clone().try_acquire_owned().map(Some)
+                } else { Ok(None) };
+                if permit.is_err() { cassie.runtime().record_rest_admission("connection_saturated"); }
+                if handshake.is_err() { cassie.runtime().record_rest_admission("handshake_saturated"); }
+                let (Ok(permit), Ok(handshake)) = (permit, handshake) else {
+                    rejected = rejected.saturating_add(1);
+                    if last_summary.elapsed() >= Duration::from_secs(10) {
+                        tracing::warn!(target: "rest", rejected, "connection admission saturated");
+                        last_summary = Instant::now();
+                        rejected = 0;
+                    }
                     let write_timeout = Duration::from_millis(
                         cassie.runtime().limits().rest_write_timeout_ms,
                     );
                     let rejection_tls_config = tls_config.clone();
-                    tokio::spawn(async move {
-                        serve_admission_rejection(stream, rejection_tls_config, write_timeout).await;
-                    });
+                    if let Ok(overflow_permit) = overflow.clone().try_acquire_owned() {
+                        cassie.runtime().record_rest_admission("overflow_admitted");
+                        let overflow_guard = cassie.runtime().begin_overflow(false);
+                        let runtime = cassie.runtime().clone();
+                        tokio::spawn(async move {
+                            let _permit = overflow_permit;
+                            let _guard = overflow_guard;
+                            if tokio::time::timeout(Duration::from_secs(10), serve_admission_rejection(stream, rejection_tls_config, write_timeout)).await.is_err() {
+                                runtime.record_rest_admission("overflow_timeout");
+                            }
+                        });
+                    } else {
+                        cassie.runtime().record_rest_admission("overflow_saturated");
+                    }
                     continue;
                 };
+                cassie.runtime().record_rest_admission("connection_admitted");
                 let cassie = Arc::clone(&cassie);
                 let admin_ui = Arc::clone(&admin_ui);
                 let tls_config = tls_config.clone();
@@ -126,20 +180,23 @@ async fn serve(
                 tokio::spawn(async move {
                     let _permit = permit;
                     if let Some(config) = tls_config {
-                        match tokio::time::timeout(
+                        let outcome = tokio::time::timeout(
                             REST_TLS_HANDSHAKE_TIMEOUT,
                             TlsAcceptor::from(config).accept(stream),
                         )
-                        .await
-                        {
+                        .await;
+                        drop(handshake);
+                        cassie.runtime().record_rest_admission("handshake_finished");
+                        match outcome {
                             Ok(Ok(stream)) => {
                                 serve_application(stream, cassie, admin_ui, true, peer.ip(), oidc).await;
                             }
                             Ok(Err(error)) => {
-                                tracing::warn!(%error, "rest TLS handshake rejected");
+                                tracing::debug!(%error, "rest TLS handshake rejected");
                             }
                             Err(_) => {
-                                tracing::warn!("rest TLS handshake timed out");
+                                cassie.runtime().record_rest_admission("handshake_timeout");
+                                tracing::debug!("rest TLS handshake timed out");
                             }
                         }
                     } else {
@@ -159,15 +216,9 @@ async fn serve_admission_rejection(
     write_timeout: Duration,
 ) {
     if let Some(config) = tls_config {
-        match tokio::time::timeout(
-            REST_TLS_HANDSHAKE_TIMEOUT,
-            TlsAcceptor::from(config).accept(stream),
-        )
-        .await
-        {
-            Ok(Ok(stream)) => serve_rejection(stream, write_timeout).await,
-            Ok(Err(error)) => tracing::warn!(%error, "rest TLS admission rejection failed"),
-            Err(_) => tracing::warn!("rest TLS admission rejection timed out"),
+        match TlsAcceptor::from(config).accept(stream).await {
+            Ok(stream) => serve_rejection(stream, write_timeout).await,
+            Err(error) => tracing::debug!(%error, "rest TLS admission rejection failed"),
         }
     } else {
         serve_rejection(stream, write_timeout).await;
@@ -194,7 +245,7 @@ where
         )
         .await;
     if let Err(error) = connection {
-        tracing::warn!(%error, "rest admission rejection connection error");
+        tracing::debug!(%error, "rest admission rejection connection error");
     }
 }
 
@@ -293,14 +344,47 @@ impl RestRequestExecution {
     where
         T: Send + 'static,
     {
+        let worker_permit = cassie.runtime().try_begin_rest_worker().ok_or_else(|| {
+            RestBlockingError::Engine(CassieError::Execution(
+                "REST worker capacity exhausted".into(),
+            ))
+        })?;
+        self.run_blocking_with_permit(cassie, operation_name, operation, queued, worker_permit)
+            .await
+    }
+
+    async fn run_blocking_with_permit<T>(
+        &self,
+        cassie: Arc<Cassie>,
+        operation_name: &'static str,
+        operation: impl FnOnce(Arc<Cassie>, &QueryCancellationHandle) -> Result<T, CassieError>
+            + Send
+            + 'static,
+        queued: impl FnOnce() + Send,
+        worker_permit: tokio::sync::OwnedSemaphorePermit,
+    ) -> Result<T, RestBlockingError>
+    where
+        T: Send + 'static,
+    {
         let runtime = cassie.runtime().clone();
         let started_at = Instant::now();
         runtime.record_rest_boundary_started(operation_name);
+        let auth_permit = if operation_name == "rest_auth_login" {
+            Some(runtime.try_begin_password_auth().ok_or_else(|| {
+                RestBlockingError::Engine(CassieError::Execution(
+                    "password authentication capacity exhausted".into(),
+                ))
+            })?)
+        } else {
+            None
+        };
 
         let cancellation = self.cancellation.clone();
         let worker_cancellation = cancellation.clone();
         let absolute_deadline = self.deadline;
         let mut worker = task::spawn_blocking(move || {
+            let _worker_permit = worker_permit;
+            let _auth_permit = auth_permit;
             let _publication_controls =
                 crate::midge::adapter::PublicationControlScope::enter_for_rest(
                     &worker_cancellation,
@@ -327,6 +411,7 @@ impl RestRequestExecution {
             }
             () = tokio::time::sleep_until(deadline) => {
                 disconnect.0 = None;
+                runtime.record_rest_admission("worker_timeout");
                 cancellation.cancel();
                 finish_worker(
                     &runtime,
@@ -427,22 +512,39 @@ pub(super) async fn run_rest_blocking_route_with_cancellation(
 ) -> Result<hyper::Response<super::RestBody>, (StatusCode, String)> {
     let (cancellation, admitted_error_response, registration) = cancellation;
     let execution = RestRequestExecution::with_cancellation(REST_REQUEST_TIMEOUT, cancellation);
-    let worker_cassie = Arc::clone(&cassie);
-    let worker = async move {
-        execution
-            .run_blocking(worker_cassie, operation_name, operation)
-            .await
-    };
-    let result = match registration {
-        Some(registration) => registration
-            .finish_after_worker(worker)
-            .await
-            .unwrap_or_else(|error| {
-                Err(RestBlockingError::Engine(CassieError::StorageRetryable(
-                    format!("rest query operation completion failed: {error}").into(),
-                )))
-            }),
-        None => worker.await,
+    let permit = cassie.runtime().try_begin_rest_worker();
+    let result = match permit {
+        None => {
+            drop(registration);
+            Err(RestBlockingError::Engine(CassieError::Execution(
+                "REST worker capacity exhausted".into(),
+            )))
+        }
+        Some(permit) => {
+            let worker_cassie = Arc::clone(&cassie);
+            let worker = async move {
+                execution
+                    .run_blocking_with_permit(
+                        worker_cassie,
+                        operation_name,
+                        operation,
+                        || {},
+                        permit,
+                    )
+                    .await
+            };
+            match registration {
+                Some(registration) => registration
+                    .finish_after_worker(worker)
+                    .await
+                    .unwrap_or_else(|error| {
+                        Err(RestBlockingError::Engine(CassieError::StorageRetryable(
+                            format!("rest query operation completion failed: {error}").into(),
+                        )))
+                    }),
+                None => worker.await,
+            }
+        }
     };
     match result {
         Ok(response) => Ok(response),
@@ -500,6 +602,9 @@ fn finish_worker<T>(
             Err(RestBlockingError::TimedOut)
         }
         Ok(Err(error)) => {
+            if matches!(error, CassieError::AuthenticationRateLimited) {
+                runtime.record_rest_admission("authentication_throttled");
+            }
             runtime.record_rest_boundary_error(operation_name, started_at.elapsed());
             Err(RestBlockingError::Engine(error))
         }
@@ -516,6 +621,94 @@ fn finish_worker<T>(
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[test]
+    fn should_hold_worker_capacity_after_request_future_is_dropped() {
+        // Arrange
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut config = crate::config::CassieRuntimeConfig::default();
+                config.limits.rest_max_blocking_workers = 1;
+                let cassie = Arc::new(Cassie::new_in_memory_with_config(config).unwrap());
+                let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+                let (resume_tx, resume_rx) = std::sync::mpsc::sync_channel(1);
+                let request_cassie = Arc::clone(&cassie);
+                let request = tokio::spawn(async move {
+                    RestRequestExecution::new(Duration::from_secs(30))
+                        .run_blocking(request_cassie, "worker_test", move |_, _| {
+                            entered_tx.send(()).unwrap();
+                            resume_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                            Ok(())
+                        })
+                        .await
+                });
+                entered_rx.await.unwrap();
+
+                // Act
+                request.abort();
+                assert!(request.await.unwrap_err().is_cancelled());
+                let occupied = cassie.runtime().try_begin_rest_worker().is_none();
+                resume_tx.send(()).unwrap();
+                let permit = tokio::time::timeout(Duration::from_secs(10), async {
+                    loop {
+                        if let Some(permit) = cassie.runtime().try_begin_rest_worker() {
+                            break permit;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+
+                // Assert
+                assert!(occupied);
+                assert_eq!(permit.num_permits(), 1);
+            });
+    }
+
+    #[test]
+    fn should_release_operation_registration_when_worker_admission_fails() {
+        // Arrange
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut config = crate::config::CassieRuntimeConfig::default();
+                config.limits.rest_max_blocking_workers = 1;
+                let cassie = Arc::new(Cassie::new_in_memory_with_config(config).unwrap());
+                let permit = cassie.runtime().try_begin_rest_worker().unwrap();
+                let id = Uuid::new_v4();
+                let cancellation = QueryCancellationHandle::new();
+                let registration = crate::rest::query_operations::register(
+                    id,
+                    "owner".to_string(),
+                    cancellation.clone(),
+                )
+                .unwrap();
+
+                // Act
+                let result = run_rest_blocking_route_with_cancellation(
+                    Arc::clone(&cassie),
+                    &Method::POST,
+                    "/api/v1/admin/query/execute",
+                    Instant::now(),
+                    "rest_query",
+                    (cancellation.clone(), false, Some(registration)),
+                    |_, _| panic!("unadmitted work must not execute"),
+                )
+                .await;
+
+                // Assert
+                assert!(matches!(result, Err((StatusCode::SERVICE_UNAVAILABLE, _))));
+                assert!(!crate::rest::query_operations::is_active_for_test(id));
+                assert!(cancellation.is_canceled());
+                drop(permit);
+            });
+    }
 
     fn cassie(label: &str) -> Arc<Cassie> {
         Arc::new(
@@ -539,7 +732,7 @@ mod tests {
 
         // Act
         let error = runtime.block_on(execution.run_blocking(
-            cassie,
+            Arc::clone(&cassie),
             "rest_timeout_test",
             |_cassie, cancellation| {
                 while !cancellation.is_canceled() {
@@ -551,6 +744,15 @@ mod tests {
 
         // Assert
         assert!(matches!(error, Err(RestBlockingError::TimedOut)));
+        assert_eq!(
+            cassie
+                .runtime()
+                .snapshot()
+                .rest
+                .admission_events_total
+                .get("worker_timeout"),
+            Some(&1)
+        );
     }
 
     #[test]

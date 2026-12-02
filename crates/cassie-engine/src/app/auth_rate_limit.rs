@@ -97,6 +97,28 @@ impl AuthRateLimiter {
             consume_target(ips, overflow_ip, &ip_target, self.ip_capacity, now_millis)
         };
         if !user_allowed || !ip_allowed {
+            // Both debits happen under the same lock. Undo a partial debit at
+            // the same instant so a rejected attempt spends neither credit.
+            if user_allowed {
+                let LimiterState {
+                    users,
+                    overflow_user,
+                    ..
+                } = &mut *state;
+                refund_target(
+                    users,
+                    overflow_user,
+                    &user_target,
+                    self.user_capacity,
+                    now_millis,
+                );
+            }
+            if ip_allowed {
+                let LimiterState {
+                    ips, overflow_ip, ..
+                } = &mut *state;
+                refund_target(ips, overflow_ip, &ip_target, self.ip_capacity, now_millis);
+            }
             return Err(CassieError::AuthenticationRateLimited);
         }
 
@@ -286,6 +308,43 @@ mod tests {
     use super::*;
 
     const IP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+    const OTHER_IP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 2));
+
+    #[test]
+    fn should_not_charge_ip_when_user_bucket_is_exhausted() {
+        // Arrange
+        let limiter = AuthRateLimiter::new(1, 1, 8);
+        limiter.consume_at("reader", IP, 0).expect("first attempt");
+
+        // Act
+        let rejected = limiter.consume_at("reader", OTHER_IP, 0);
+        let other_user = limiter.consume_at("other", OTHER_IP, 0);
+
+        // Assert
+        assert!(matches!(
+            rejected,
+            Err(CassieError::AuthenticationRateLimited)
+        ));
+        assert!(other_user.is_ok());
+    }
+
+    #[test]
+    fn should_not_charge_user_when_ip_bucket_is_exhausted() {
+        // Arrange
+        let limiter = AuthRateLimiter::new(1, 1, 8);
+        limiter.consume_at("reader", IP, 0).expect("first attempt");
+
+        // Act
+        let rejected = limiter.consume_at("other", IP, 0);
+        let other_ip = limiter.consume_at("other", OTHER_IP, 0);
+
+        // Assert
+        assert!(matches!(
+            rejected,
+            Err(CassieError::AuthenticationRateLimited)
+        ));
+        assert!(other_ip.is_ok());
+    }
 
     #[test]
     fn should_refill_authentication_buckets_with_injected_timestamps() {

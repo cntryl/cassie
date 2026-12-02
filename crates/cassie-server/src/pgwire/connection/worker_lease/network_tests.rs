@@ -107,6 +107,7 @@ fn should_retain_a_copy_where_connection_slot_until_worker_retirement() {
             let retained_before_disconnect = admission.try_acquire().is_err();
             drop(client);
             let mut rejected = tokio::net::TcpStream::connect(address).await.unwrap();
+            rejected.write_all(&[0, 0, 0, 8, 0, 3, 0, 0]).await.unwrap();
             let (tag, rejection) =
                 tokio::time::timeout(Duration::from_secs(10), frame(&mut rejected))
                     .await
@@ -140,5 +141,198 @@ fn should_retain_a_copy_where_connection_slot_until_worker_retirement() {
                 .any(|field| field == b"C53300"));
             assert_eq!(released.num_permits(), 1);
             assert_eq!(rows.rows(), &[vec![Value::Int64(2)]]);
+        });
+}
+
+#[test]
+fn should_accept_only_matching_cancel_through_the_overflow_lane() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut config = CassieRuntimeConfig {
+                password: uuid::Uuid::new_v4().to_string(),
+                ..CassieRuntimeConfig::default()
+            };
+            config.limits.pgwire_max_connections = 1;
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+            cassie.startup().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+            let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&cassie),
+                config.clone(),
+                Arc::clone(&shutdown),
+            ));
+            let mut held = tokio::net::TcpStream::connect(address).await.unwrap();
+            authenticate(&mut held, &config.password).await;
+            let registration = cassie.runtime().register_pgwire_backend();
+            let query = registration.begin_query();
+            let mut packet = 16_u32.to_be_bytes().to_vec();
+            packet.extend_from_slice(&80_877_102_u32.to_be_bytes());
+            packet.extend_from_slice(&registration.process_id().to_be_bytes());
+            let mut wrong = registration.secret_key().as_bytes().to_vec();
+            wrong[0] ^= 1;
+
+            // Act
+            let mut bad = tokio::net::TcpStream::connect(address).await.unwrap();
+            bad.write_all(&packet).await.unwrap();
+            bad.write_all(&wrong).await.unwrap();
+            let mut response = [0];
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(10), bad.read(&mut response))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            let remained = !query.handle().is_canceled();
+            let mut valid = tokio::net::TcpStream::connect(address).await.unwrap();
+            valid.write_all(&packet).await.unwrap();
+            valid
+                .write_all(registration.secret_key().as_bytes())
+                .await
+                .unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(10), valid.read(&mut response))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+
+            // Assert
+            assert!(remained);
+            assert!(query.handle().is_canceled());
+            shutdown.request();
+            server.await.unwrap().unwrap();
+        });
+}
+
+#[test]
+fn should_bound_pending_handshakes_and_overflow_then_recover() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut config = CassieRuntimeConfig {
+                password: uuid::Uuid::new_v4().to_string(),
+                ..CassieRuntimeConfig::default()
+            };
+            config.limits.pgwire_max_connections = 2;
+            config.limits.pgwire_max_pending_handshakes = 1;
+            config.limits.pgwire_max_overflow_connections = 1;
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+            cassie.startup().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+            let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&cassie),
+                config.clone(),
+                Arc::clone(&shutdown),
+            ));
+            let mut held = tokio::net::TcpStream::connect(address).await.unwrap();
+            held.write_all(&8_u32.to_be_bytes()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while cassie
+                    .runtime()
+                    .snapshot()
+                    .pgwire
+                    .admission_events_total
+                    .get("connection_admitted")
+                    .copied()
+                    .unwrap_or(0)
+                    == 0
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let mut overflow = tokio::net::TcpStream::connect(address).await.unwrap();
+            overflow.write_all(&8_u32.to_be_bytes()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while cassie
+                    .runtime()
+                    .snapshot()
+                    .pgwire
+                    .active_overflow_connections
+                    != 1
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+
+            // Act
+            let mut closed = tokio::net::TcpStream::connect(address).await.unwrap();
+            let mut byte = [0];
+            let read = tokio::time::timeout(Duration::from_secs(10), closed.read(&mut byte))
+                .await
+                .unwrap();
+            drop(overflow);
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while cassie
+                    .runtime()
+                    .snapshot()
+                    .pgwire
+                    .active_overflow_connections
+                    != 0
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let mut rejected = tokio::net::TcpStream::connect(address).await.unwrap();
+            rejected.write_all(&[0, 0, 0, 8, 0, 3, 0, 0]).await.unwrap();
+            let (tag, payload) =
+                tokio::time::timeout(Duration::from_secs(10), frame(&mut rejected))
+                    .await
+                    .unwrap();
+            drop(held);
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while cassie.runtime().snapshot().pgwire.active_sessions != 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let mut recovered = tokio::net::TcpStream::connect(address).await.unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                authenticate(&mut recovered, &config.password),
+            )
+            .await
+            .unwrap();
+
+            // Assert
+            assert!(matches!(read, Ok(0) | Err(_)));
+            assert_eq!(tag, b'E');
+            assert!(payload
+                .split(|byte| *byte == 0)
+                .any(|field| field == b"C53300"));
+            assert!(
+                cassie
+                    .runtime()
+                    .snapshot()
+                    .pgwire
+                    .admission_events_total
+                    .get("overflow_saturated")
+                    .copied()
+                    .unwrap_or(0)
+                    > 0
+            );
+            shutdown.request();
+            server.await.unwrap().unwrap();
         });
 }

@@ -182,6 +182,42 @@ fn transport_limits_from_env(
             defaults.rest_max_connections,
             1,
         ),
+        pgwire_max_pending_handshakes: parse_usize_min_from(
+            env_reader,
+            "CASSIE_PGWIRE_MAX_PENDING_HANDSHAKES",
+            defaults.pgwire_max_pending_handshakes,
+            1,
+        ),
+        rest_max_pending_tls_handshakes: parse_usize_min_from(
+            env_reader,
+            "CASSIE_REST_MAX_PENDING_TLS_HANDSHAKES",
+            defaults.rest_max_pending_tls_handshakes,
+            1,
+        ),
+        pgwire_max_overflow_connections: parse_usize_min_from(
+            env_reader,
+            "CASSIE_PGWIRE_MAX_OVERFLOW_CONNECTIONS",
+            defaults.pgwire_max_overflow_connections,
+            1,
+        ),
+        rest_max_overflow_connections: parse_usize_min_from(
+            env_reader,
+            "CASSIE_REST_MAX_OVERFLOW_CONNECTIONS",
+            defaults.rest_max_overflow_connections,
+            1,
+        ),
+        max_password_auth_workers: parse_usize_min_from(
+            env_reader,
+            "CASSIE_MAX_PASSWORD_AUTH_WORKERS",
+            defaults.max_password_auth_workers,
+            1,
+        ),
+        rest_max_blocking_workers: parse_usize_min_from(
+            env_reader,
+            "CASSIE_REST_MAX_BLOCKING_WORKERS",
+            defaults.rest_max_blocking_workers,
+            1,
+        ),
         rest_max_sessions_per_user: parse_usize_min_from(
             env_reader,
             "CASSIE_REST_MAX_SESSIONS_PER_USER",

@@ -14,6 +14,53 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
+fn should_retain_handshake_and_auth_slots_until_worker_cleanup() {
+    // Arrange
+    runtime().block_on(async {
+        let handshake = Arc::new(tokio::sync::Semaphore::new(1));
+        let auth = Arc::new(tokio::sync::Semaphore::new(1));
+        let handshake_permit = Arc::clone(&handshake).acquire_owned().await.unwrap();
+        let auth_permit = Arc::clone(&auth).acquire_owned().await.unwrap();
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume_rx) = mpsc::sync_channel(1);
+
+        // Act
+        let task = tokio::spawn(with_handshake_lease(
+            handshake_permit,
+            with_auth_lease(auth_permit, async move {
+                let _worker = spawn_owned_blocking(move || {
+                    entered_tx.send(()).unwrap();
+                    resume_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                });
+                entered_rx.await.unwrap();
+                release_handshake();
+            }),
+        ));
+        task.await.unwrap();
+        let held_handshake = handshake.try_acquire().is_err();
+        let held_auth = auth.try_acquire().is_err();
+        resume_tx.send(()).unwrap();
+        let handshake_permit = tokio::time::timeout(
+            Duration::from_secs(10),
+            Arc::clone(&handshake).acquire_owned(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let auth_permit =
+            tokio::time::timeout(Duration::from_secs(10), Arc::clone(&auth).acquire_owned())
+                .await
+                .unwrap()
+                .unwrap();
+
+        // Assert
+        assert!(held_handshake && held_auth);
+        assert_eq!(handshake_permit.num_permits(), 1);
+        assert_eq!(auth_permit.num_permits(), 1);
+    });
+}
+
+#[test]
 fn should_retain_the_connection_slot_after_await_abort_until_cleanup_retires() {
     // Arrange
     runtime().block_on(async {

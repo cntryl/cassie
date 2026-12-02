@@ -1,10 +1,33 @@
 //! Retain the listener's existing connection slot through each actual worker.
+use std::cell::RefCell;
 use std::future::Future;
 use std::sync::Arc;
 use tokio::sync::OwnedSemaphorePermit;
 
 tokio::task_local! {
     static CONNECTION_LEASE: Arc<OwnedSemaphorePermit>;
+    static HANDSHAKE_LEASE: RefCell<Option<Arc<OwnedSemaphorePermit>>>;
+    static AUTH_LEASE: Arc<OwnedSemaphorePermit>;
+}
+
+pub(crate) async fn with_handshake_lease<T>(
+    permit: OwnedSemaphorePermit,
+    connection: impl Future<Output = T>,
+) -> T {
+    HANDSHAKE_LEASE
+        .scope(RefCell::new(Some(Arc::new(permit))), connection)
+        .await
+}
+
+pub(super) async fn with_auth_lease<T>(
+    permit: OwnedSemaphorePermit,
+    operation: impl Future<Output = T>,
+) -> T {
+    AUTH_LEASE.scope(Arc::new(permit), operation).await
+}
+
+pub(super) fn release_handshake() {
+    let _ = HANDSHAKE_LEASE.try_with(|lease| lease.borrow_mut().take());
 }
 
 pub(crate) async fn with_connection_lease<T>(
@@ -24,9 +47,16 @@ pub(super) fn spawn_owned_blocking<T: Send + 'static>(
     // Capture on the async connection, never by reading task-local state on
     // the blocking thread. Lexical ownership covers unwinding as well.
     let lease = current();
+    let handshake = HANDSHAKE_LEASE
+        .try_with(|lease| lease.borrow().clone())
+        .ok()
+        .flatten();
+    let auth = AUTH_LEASE.try_with(Arc::clone).ok();
     tokio::task::spawn_blocking(move || {
         let output = operation();
         drop(lease);
+        drop(handshake);
+        drop(auth);
         output
     })
 }

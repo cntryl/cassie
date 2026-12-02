@@ -3,7 +3,92 @@ use std::sync::Arc;
 
 use super::RuntimeState;
 
+pub struct OverflowGuard {
+    runtime: Arc<RuntimeState>,
+    pgwire: bool,
+}
+
+impl Drop for OverflowGuard {
+    fn drop(&mut self) {
+        let active = if self.pgwire {
+            &self.runtime.pgwire_overflow_connections
+        } else {
+            &self.runtime.rest_overflow_connections
+        };
+        active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl RuntimeState {
+    #[must_use]
+    pub fn begin_overflow(self: &Arc<Self>, pgwire: bool) -> OverflowGuard {
+        let active = if pgwire {
+            &self.pgwire_overflow_connections
+        } else {
+            &self.rest_overflow_connections
+        };
+        active.fetch_add(1, Ordering::AcqRel);
+        OverflowGuard {
+            runtime: Arc::clone(self),
+            pgwire,
+        }
+    }
+    /// Reserves a shared password-authentication worker without waiting.
+    ///
+    /// # Panics
+    /// Panics if the runtime metrics mutex is poisoned.
+    #[must_use]
+    pub fn try_begin_password_auth(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let permit = Arc::clone(&self.password_auth_workers)
+            .try_acquire_owned()
+            .ok();
+        self.record_pgwire_admission(if permit.is_some() {
+            "password_worker_admitted"
+        } else {
+            "password_worker_saturated"
+        });
+        permit
+    }
+
+    /// Reserves a shared REST blocking worker without waiting.
+    ///
+    /// # Panics
+    /// Panics if the runtime metrics mutex is poisoned.
+    #[must_use]
+    pub fn try_begin_rest_worker(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let permit = Arc::clone(&self.rest_blocking_workers)
+            .try_acquire_owned()
+            .ok();
+        self.record_rest_admission(if permit.is_some() {
+            "worker_admitted"
+        } else {
+            "worker_saturated"
+        });
+        permit
+    }
+
+    /// # Panics
+    /// Panics if the runtime metrics mutex is poisoned.
+    pub fn record_pgwire_admission(&self, event: &'static str) {
+        let mut metrics = self.metrics.lock().expect("runtime metrics");
+        *metrics
+            .pgwire
+            .admission_events_total
+            .entry(event.to_owned())
+            .or_default() += 1;
+    }
+
+    /// # Panics
+    /// Panics if the runtime metrics mutex is poisoned.
+    pub fn record_rest_admission(&self, event: &'static str) {
+        let mut metrics = self.metrics.lock().expect("runtime metrics");
+        *metrics
+            .rest
+            .admission_events_total
+            .entry(event.to_owned())
+            .or_default() += 1;
+    }
+
     /// Attempts to reserve one local query-worker permit.
     ///
     /// # Panics
@@ -48,6 +133,44 @@ mod tests {
     use super::RuntimeState;
     use crate::config::CassieRuntimeLimits;
     use std::sync::Arc;
+
+    #[test]
+    fn should_bound_password_and_rest_workers_per_runtime() {
+        // Arrange
+        let runtime = RuntimeState::new(CassieRuntimeLimits {
+            max_password_auth_workers: 1,
+            rest_max_blocking_workers: 1,
+            ..CassieRuntimeLimits::default()
+        });
+
+        // Act
+        let password = runtime.try_begin_password_auth().expect("password permit");
+        let rest = runtime.try_begin_rest_worker().expect("REST permit");
+        let password_rejected = runtime.try_begin_password_auth();
+        let rest_rejected = runtime.try_begin_rest_worker();
+        let active = runtime.snapshot();
+        drop(password);
+        drop(rest);
+
+        // Assert
+        assert!(password_rejected.is_none());
+        assert!(rest_rejected.is_none());
+        assert_eq!(active.pgwire.active_password_auth_workers, 1);
+        assert_eq!(active.rest.active_blocking_workers, 1);
+        assert_eq!(
+            active
+                .pgwire
+                .admission_events_total
+                .get("password_worker_saturated"),
+            Some(&1)
+        );
+        assert_eq!(
+            active.rest.admission_events_total.get("worker_saturated"),
+            Some(&1)
+        );
+        assert!(runtime.try_begin_password_auth().is_some());
+        assert!(runtime.try_begin_rest_worker().is_some());
+    }
 
     #[test]
     fn should_release_query_admission_permit_after_drop() {

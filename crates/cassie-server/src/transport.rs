@@ -6,6 +6,17 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+pub(crate) fn transient_accept_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::Interrupted
+            | io::ErrorKind::WouldBlock
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::TimedOut
+    ) || matches!(error.raw_os_error(), Some(23 | 24))
+}
+
 pub(crate) struct TimedWriteTransport<T> {
     inner: T,
     idle_timeout: Duration,
@@ -97,6 +108,24 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for TimedWriteTransport<T> {
 mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn should_retry_transient_accept_errors_but_propagate_permanent_ones() {
+        // Arrange
+        let temporary = [
+            io::Error::from(io::ErrorKind::Interrupted),
+            io::Error::from(io::ErrorKind::ConnectionAborted),
+            io::Error::from_raw_os_error(24),
+        ];
+        let permanent = io::Error::from(io::ErrorKind::PermissionDenied);
+
+        // Act
+        let retried = temporary.iter().all(transient_accept_error);
+
+        // Assert
+        assert!(retried);
+        assert!(!transient_accept_error(&permanent));
+    }
 
     #[test]
     fn should_fail_a_stalled_writer_after_its_idle_deadline() {

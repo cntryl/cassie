@@ -479,6 +479,30 @@ fn should_clamp_connection_admission_limits() {
 }
 
 #[test]
+fn should_parse_connection_storm_limits_with_minimum_and_fallback() {
+    // Arrange
+    let values = HashMap::from([
+        ("CASSIE_PGWIRE_MAX_PENDING_HANDSHAKES", "0"),
+        ("CASSIE_REST_MAX_PENDING_TLS_HANDSHAKES", "bad"),
+        ("CASSIE_PGWIRE_MAX_OVERFLOW_CONNECTIONS", "2"),
+        ("CASSIE_REST_MAX_OVERFLOW_CONNECTIONS", "3"),
+        ("CASSIE_MAX_PASSWORD_AUTH_WORKERS", "4"),
+        ("CASSIE_REST_MAX_BLOCKING_WORKERS", "5"),
+    ]);
+
+    // Act
+    let config = CassieRuntimeConfig::from_env_reader(env_reader(values)).expect("runtime config");
+
+    // Assert
+    assert_eq!(config.limits.pgwire_max_pending_handshakes, 1);
+    assert_eq!(config.limits.rest_max_pending_tls_handshakes, 32);
+    assert_eq!(config.limits.pgwire_max_overflow_connections, 2);
+    assert_eq!(config.limits.rest_max_overflow_connections, 3);
+    assert_eq!(config.limits.max_password_auth_workers, 4);
+    assert_eq!(config.limits.rest_max_blocking_workers, 5);
+}
+
+#[test]
 fn should_parse_execution_result_cache_limits() {
     // Arrange
     let values = HashMap::from([

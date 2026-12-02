@@ -47,6 +47,8 @@ mod errors;
 #[path = "connection/extended.rs"]
 mod extended;
 mod idle_timeout;
+mod overflow;
+pub(crate) use overflow::reject_too_many_connections;
 mod portal_reads;
 #[path = "connection/readers.rs"]
 mod readers;
@@ -161,13 +163,18 @@ pub(super) async fn run_connection_with_iam(
 ) {
     let runtime = cassie.runtime().clone();
     let _session_guard = runtime.begin_pgwire_session();
-    let Ok(Ok(transport)) = tokio::time::timeout(
+    let transport = tokio::time::timeout(
         PGWIRE_HANDSHAKE_TIMEOUT,
         PgwireTransport::negotiate(socket, tls_config),
     )
-    .await
-    else {
-        return;
+    .await;
+    let transport = match transport {
+        Ok(Ok(transport)) => transport,
+        Ok(Err(_)) => return,
+        Err(_) => {
+            runtime.record_pgwire_admission("handshake_timeout");
+            return;
+        }
     };
     let tls = transport.is_tls();
     if require_tls && !tls {
@@ -200,7 +207,10 @@ pub(super) async fn run_connection_with_iam(
                 .await
                 {
                     Ok(step) => step,
-                    Err(_) => ConnectionStep::Break,
+                    Err(_) => {
+                        runtime.record_pgwire_admission("handshake_timeout");
+                        ConnectionStep::Break
+                    }
                 }
             }
             HandshakeState::AwaitPassword {
@@ -228,7 +238,10 @@ pub(super) async fn run_connection_with_iam(
                 .await
                 {
                     Ok(step) => step,
-                    Err(_) => ConnectionStep::Break,
+                    Err(_) => {
+                        runtime.record_pgwire_admission("handshake_timeout");
+                        ConnectionStep::Break
+                    }
                 }
             }
             HandshakeState::Ready => {
@@ -245,7 +258,12 @@ pub(super) async fn run_connection_with_iam(
         };
 
         match state_result {
-            ConnectionStep::Continue(next_state) => handshake_state = next_state,
+            ConnectionStep::Continue(next_state) => {
+                if matches!(next_state, HandshakeState::Ready) {
+                    worker_lease::release_handshake();
+                }
+                handshake_state = next_state;
+            }
             ConnectionStep::Break => break,
         }
     }
@@ -265,12 +283,6 @@ pub fn arm_next_pgwire_blocking_retryable_failure_for_test(
     message: impl Into<String>,
 ) {
     blocking::arm_next_retryable_failure_for_test(cassie, message);
-}
-
-pub(crate) async fn reject_too_many_connections(mut socket: TcpStream) {
-    let error = PgWireError::too_many_connections();
-    let _ = write_error_response(&mut socket, &error).await;
-    let _ = socket.shutdown().await;
 }
 
 enum ConnectionStep {
@@ -492,11 +504,17 @@ async fn authenticate_startup_credential(
         })
         .await;
     }
-    run_pgwire_blocking(cassie, "pgwire_auth", move |cassie| {
-        cassie
-            .authenticate_network_principal(&user, Some(&credential), database, peer_ip)
-            .map(|principal| principal.session)
-    })
+    let permit = cassie.runtime().try_begin_password_auth().ok_or_else(|| {
+        CassieError::Execution("password authentication capacity exhausted".into())
+    })?;
+    worker_lease::with_auth_lease(
+        permit,
+        run_pgwire_blocking(cassie, "pgwire_auth", move |cassie| {
+            cassie
+                .authenticate_network_principal(&user, Some(&credential), database, peer_ip)
+                .map(|principal| principal.session)
+        }),
+    )
     .await
 }
 
@@ -528,7 +546,17 @@ async fn handle_password(
                     }
                     finish_startup(&cassie, runtime, write_half, state, session).await
                 }
-                Err(CassieError::Unauthorized | CassieError::AuthenticationRateLimited) => {
+                Err(CassieError::AuthenticationRateLimited) => {
+                    runtime.record_pgwire_auth_failed();
+                    runtime.record_pgwire_admission("authentication_throttled");
+                    let rejection = PgWireError::from_cassie_error(
+                        PgWireSeverity::Fatal,
+                        &CassieError::AuthenticationRateLimited,
+                    );
+                    let _ = write_error_response(write_half, &rejection).await;
+                    ConnectionStep::Break
+                }
+                Err(CassieError::Unauthorized) => {
                     runtime.record_pgwire_auth_failed();
                     runtime.record_pgwire_protocol_error();
                     let rejection = if uses_iam {

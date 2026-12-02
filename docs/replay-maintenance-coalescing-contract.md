@@ -1,5 +1,19 @@
 # Replay maintenance coalescing: proof gate
 
+## Superseding buffered storage policy (2026-12-02)
+
+The product-owner direction in
+[`sql-replayable-transaction-contract.md`](sql-replayable-transaction-contract.md)
+now selects WAL-backed buffered publication for every Cassie-owned Midge
+transaction, not only declared replayable SQL. The strict-preserving and
+per-source-policy conditions in the historical investigations below are
+superseded as a product objective; they remain an accurate record of the
+implementation and evidence before this change. Strict-named requests cannot
+silently promise durability, compatibility upgrade fences cannot be weakened,
+and direct external Midge handles and policy-free native lifecycle/flush APIs
+must be described separately. This selection is not proof of implementation,
+recovery correctness or latency qualification.
+
 ## Projection-write latency direction (2026-12-02)
 
 Cassie's local read-model path should acknowledge a replayable projector

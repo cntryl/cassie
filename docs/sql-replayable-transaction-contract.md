@@ -1,28 +1,36 @@
 # Replayable SQL transactions: design and proof gate
 
-## Selected product default: buffered local row writes
+## Selected product policy: buffered storage writes
 
-On 2026-12-02 the product owner changed the default contract: eligible
-ordinary local read-model row DML uses Midge buffered WAL without requiring a
-`SET LOCAL` declaration, both inside an explicit transaction and through the
-ordinary pgwire autocommit path. Its acknowledged writes can be lost on power
-loss or before a later flush. When the application maintains retained source
-events and a checkpoint it can recover by replaying from the recovered
-checkpoint; callers without retained input cannot necessarily reconstruct lost
-writes. Rows, transactional indexes, checkpoints and
-maintenance debt retain their existing atomicity and consistency guarantees.
-An explicit `strict` declaration, or any sequence, DDL, security or other
-stronger independently durable effect, requires the strictest applicable
-policy. `SET LOCAL ... DEFAULT` selects the same default as no declaration.
-Cloud policies, unknown-outcome quarantine and existing direct maintenance
-APIs retain their documented behavior.
+On 2026-12-02 the product owner selected buffered WAL for all Cassie-owned
+Midge writes: ordinary and explicit SQL, COPY, catalog, indexes, maintenance,
+repair and debt, without requiring a per-transaction declaration. Local and
+memory writes request Midge `buffered()`; cloud writes require Midge's
+WAL-backed `cloud_async()` equivalent. `best_effort()` is not allowed.
+Acknowledged writes can be lost on power loss or before a later flush. When an
+application retains source events and a checkpoint it can recover by replaying
+from the recovered checkpoint; callers without retained input cannot necessarily
+reconstruct lost writes. A single native transaction still publishes its rows,
+indexes, checkpoint and debt atomically, and outcome-unknown fencing remains.
+
+Names and APIs that promise synchronous acknowledgment must not silently report
+success with buffered durability. Until replaced by a truthful contract, an
+explicit strict SQL request, strict replay request, or cloud strict configuration
+must fail before effects. A compatibility upgrade whose safety requires a
+durable marker before a separate feature publication must retain that guarantee
+through a proven atomic design or reject the upgrade; buffering its marker alone
+is not enough. Native transactions returned to an external caller are Midge
+handles whose later commit options Cassie cannot control. Midge's family
+lifecycle, explicit flush and shutdown operations do not take transaction write
+options and are not relabeled as buffered commits.
 
 This is the selected target contract, not a claim of implementation or
-qualification. Implementing the default policy is incomplete until eligible
-postcommit maintenance has no synchronous request on the acknowledgment path,
-live hash/index behavior and recovered-prefix readers are proved, and the
-focused and complete gates pass. The older descriptions of undeclared SQL's
-policy below describe the pre-change implementation until this work lands.
+qualification. Existing non-sync resource flushes need separate purpose and
+ordering review; the standalone COPY durability-only flush is not part of the
+selected acknowledgment contract. Multi-transaction recovery and hash/index
+readers require proof, particularly when a buffered repair or debt clear is
+interrupted. Older descriptions below of strict or synchronous behavior are the
+pre-change contract until the implementation and complete gates are updated.
 
 Issue [#1279](https://github.com/cntryl/cassie/issues/1279) adds an explicit
 transaction-local projector mode. This document records the implemented interface and its remaining qualification

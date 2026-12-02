@@ -34,10 +34,11 @@ strict cloud policy instead of inheriting background upload.
 
 The product-owner decision recorded in
 [`sql-replayable-transaction-contract.md`](sql-replayable-transaction-contract.md)
-selects buffered local WAL for eligible ordinary SQL row DML by default. That
-change is in progress; references below to undeclared SQL's previous policy
-describe the pre-change implementation until the full maintenance and recovery
-proof is complete.
+selects buffered WAL for every Cassie-owned Midge transaction, including
+ordinary SQL, catalog, repair and maintenance. This change is in progress;
+references below to strict or synchronous acknowledgment describe the
+pre-change contract until the full recovery proof is complete. Strict-named
+requests must not silently succeed without their promised durability.
 
 A replayable write is a declaration that the projection can be reconstructed
 from its retained source events. The existing `replay_projection_batch` API selects this profile by default;

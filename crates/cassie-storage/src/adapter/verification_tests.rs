@@ -184,6 +184,9 @@ fn should_repair_replayable_hash_debt_after_reopening_an_unknown_publication() {
         let debt_before_repair = reopened
             .has_projection_hash_maintenance_debt(&collection)
             .unwrap();
+        let manifest_before_repair = reopened.projection_manifest_snapshot(&collection, true);
+        let ranges_before_repair = reopened.list_range_hashes(&collection);
+        let metadata_before_repair = reopened.projection_metadata(&collection);
         reopened.retry_maintenance_debt().unwrap();
         let manifest = reopened
             .projection_manifest_snapshot(&collection, true)
@@ -191,6 +194,9 @@ fn should_repair_replayable_hash_debt_after_reopening_an_unknown_publication() {
 
         // Assert
         assert!(debt_before_repair, "after_success={after_success}");
+        assert!(manifest_before_repair.is_err(), "after_success={after_success}");
+        assert!(ranges_before_repair.is_err(), "after_success={after_success}");
+        assert!(metadata_before_repair.unwrap().is_some());
         let root = manifest.root.expect("repaired root");
         assert_eq!(root.row_count, 1);
         assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));
@@ -198,6 +204,39 @@ fn should_repair_replayable_hash_debt_after_reopening_an_unknown_publication() {
             .has_projection_hash_maintenance_debt(&collection)
             .unwrap());
     }
+}
+
+#[test]
+fn should_reject_hash_reads_while_their_snapshot_contains_projection_debt() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let collection = midge.canonical_collection_name("pending_hash_reads");
+    midge.create_collection(&collection, Schema { fields: vec![FieldSchema {
+        name: "value".to_owned(),
+        data_type: cassie_core::types::DataType::Text,
+        nullable: false,
+    }] }).unwrap();
+    midge.put_document(&collection, Some("one".into()), serde_json::json!({"value": "one"})).unwrap();
+    assert!(!midge.list_range_hashes(&collection).unwrap().is_empty());
+    let generation = midge.collection_generation(&collection).unwrap();
+    let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
+    Midge::record_projection_hash_maintenance_debt_in_tx(&mut tx, &collection, generation).unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
+
+    // Act
+    let manifest = midge.projection_manifest_snapshot(&collection, true);
+    let ranges = midge.list_range_hashes(&collection);
+    let rows = midge.list_row_hashes(&collection);
+    let row = midge.row_hash(&collection, "one");
+    let root = midge.root_hash(&collection);
+
+    // Assert
+    assert!(manifest.is_err());
+    assert!(ranges.is_err());
+    assert!(rows.is_err());
+    assert!(row.is_err());
+    assert!(root.unwrap().is_none());
+    assert!(midge.projection_metadata(&collection).unwrap().is_some());
 }
 
 #[test]

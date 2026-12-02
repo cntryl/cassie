@@ -22,6 +22,18 @@ fn setting(name: &str, default: &str, choices: &[&str]) -> String {
     value
 }
 
+fn median(samples: &[u128]) -> u128 {
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    let middle = sorted.len() / 2;
+    if sorted.len().is_multiple_of(2) {
+        let low = sorted[middle - 1];
+        low + (sorted[middle] - low) / 2
+    } else {
+        sorted[middle]
+    }
+}
+
 fn percentile(samples: &[u128], percentile: usize) -> u128 {
     let mut sorted = samples.to_vec();
     sorted.sort_unstable();
@@ -48,6 +60,81 @@ fn read_native_metrics(
     }
 }
 
+fn require_one(actual: u64, operation: &str) -> std::io::Result<()> {
+    if actual == 1 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "{operation} affected {actual} rows; expected 1"
+        )))
+    }
+}
+
+fn report_failure(
+    source: &str,
+    stage: &str,
+    iteration: usize,
+    warmups: usize,
+    elapsed_ns: Option<u128>,
+    error: &dyn std::error::Error,
+    evidence: (&[u128], &[[u128; 5]]),
+) {
+    let (samples, phases) = evidence;
+    println!(
+        "{}",
+        json!({
+            "status": "invalid", "source": source, "stage": stage,
+            "failed_iteration": iteration, "failed_in_warmup": iteration < warmups,
+            "failed_elapsed_ns": elapsed_ns.map(|value| value.to_string()),
+            "error": format!("{error:?}"), "errors": 1,
+            "completed_samples_ns": samples.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "completed_exchange_samples_ns": phases.iter().map(|p| p.map(|n| n.to_string())).collect::<Vec<_>>()
+        })
+    );
+}
+
+async fn verify(
+    client: &Client,
+    expected_rows: usize,
+    expected_checkpoint: usize,
+) -> Result<(usize, usize), Box<dyn std::error::Error>> {
+    let count_rows = client
+        .simple_query("SELECT COUNT(*) FROM replay_bench")
+        .await?;
+    let actual_rows = count_rows
+        .iter()
+        .find_map(|message| match message {
+            tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
+            _ => None,
+        })
+        .ok_or_else(|| std::io::Error::other("missing row count result"))?
+        .parse::<usize>()?;
+    if actual_rows != expected_rows {
+        return Err(std::io::Error::other(format!(
+            "expected {expected_rows} rows, got {actual_rows}"
+        ))
+        .into());
+    }
+    let checkpoint_rows = client
+        .simple_query("SELECT position FROM replay_bench_checkpoint")
+        .await?;
+    let actual_checkpoint = checkpoint_rows
+        .iter()
+        .find_map(|message| match message {
+            tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
+            _ => None,
+        })
+        .ok_or_else(|| std::io::Error::other("missing checkpoint result"))?
+        .parse::<usize>()?;
+    if actual_checkpoint != expected_checkpoint {
+        return Err(std::io::Error::other(format!(
+            "expected checkpoint {expected_checkpoint}, got {actual_checkpoint}"
+        ))
+        .into());
+    }
+    Ok((actual_rows, actual_checkpoint))
+}
+
 async fn transaction(
     client: &Client,
     insert: &Statement,
@@ -55,7 +142,7 @@ async fn transaction(
     replayable: bool,
     sequence: i64,
     instrument: bool,
-) -> Result<[u128; 5], tokio_postgres::Error> {
+) -> Result<[u128; 5], Box<dyn std::error::Error>> {
     let mut phases = [0; 5];
     let mut start = Instant::now();
     client.batch_execute("BEGIN").await?;
@@ -73,12 +160,15 @@ async fn transaction(
         phases[1] = start.elapsed().as_nanos();
         start = Instant::now();
     }
-    assert_eq!(client.execute(insert, &[&"title"]).await?, 1);
+    require_one(client.execute(insert, &[&"title"]).await?, "insert")?;
     if instrument {
         phases[2] = start.elapsed().as_nanos();
         start = Instant::now();
     }
-    assert_eq!(client.execute(checkpoint, &[&sequence]).await?, 1);
+    require_one(
+        client.execute(checkpoint, &[&sequence]).await?,
+        "checkpoint update",
+    )?;
     if instrument {
         phases[3] = start.elapsed().as_nanos();
         start = Instant::now();
@@ -112,6 +202,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &["transaction", "autocommit", "single_request", "network"],
     );
     let instrument = setting("CASSIE_PROJECTION_BENCH_INSTRUMENT", "no", &["yes", "no"]) == "yes";
+    assert!(
+        !instrument || workload == "transaction",
+        "exchange timing applies only to transaction workload"
+    );
     let seed: usize = std::env::var("CASSIE_PROJECTION_BENCH_SEED")
         .unwrap_or_else(|_| "0".to_owned())
         .parse()?;
@@ -225,7 +319,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         let sequence = i64::try_from(iteration + 1)?;
         let start = Instant::now();
-        let timings = match workload.as_str() {
+        let result: Result<[u128; 5], Box<dyn std::error::Error>> = async {
+        Ok(match workload.as_str() {
             "transaction" => {
                 transaction(
                     &client,
@@ -238,7 +333,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .await?
             }
             "autocommit" => {
-                assert_eq!(client.execute(&insert, &[&"title"]).await?, 1);
+                require_one(client.execute(&insert, &[&"title"]).await?, "autocommit insert")?;
                 [0; 5]
             }
             "single_request" => {
@@ -255,8 +350,24 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 [0; 5]
             }
             _ => unreachable!(),
-        };
+        })
+        }.await;
         let elapsed = start.elapsed().as_nanos();
+        let timings = match result {
+            Ok(timings) => timings,
+            Err(error) => {
+                report_failure(
+                    &source,
+                    "operation",
+                    iteration,
+                    warmups,
+                    Some(elapsed),
+                    &*error,
+                    (&samples, &phases),
+                );
+                return Err(error);
+            }
+        };
         if iteration >= warmups {
             samples.push(elapsed);
             if instrument {
@@ -272,42 +383,27 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         warmups + sample_count
     };
-    let count_rows = client
-        .simple_query("SELECT COUNT(*) FROM replay_bench")
-        .await?;
-    let actual_rows = count_rows
-        .iter()
-        .find_map(|message| match message {
-            tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
-            _ => None,
-        })
-        .expect("row count result")
-        .parse::<usize>()?;
-    assert_eq!(
-        actual_rows,
-        seed + writes,
-        "all expected inserts are visible"
-    );
-    let checkpoint_rows = client
-        .simple_query("SELECT position FROM replay_bench_checkpoint")
-        .await?;
-    let actual_checkpoint = checkpoint_rows
-        .iter()
-        .find_map(|message| match message {
-            tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
-            _ => None,
-        })
-        .expect("checkpoint result")
-        .parse::<usize>()?;
     let expected_checkpoint = if workload == "transaction" || workload == "single_request" {
         warmups + sample_count
     } else {
         0
     };
-    assert_eq!(
-        actual_checkpoint, expected_checkpoint,
-        "checkpoint includes all transactions"
-    );
+    let (actual_rows, actual_checkpoint) =
+        match verify(&client, seed + writes, expected_checkpoint).await {
+            Ok(values) => values,
+            Err(error) => {
+                report_failure(
+                    &source,
+                    "verification",
+                    warmups + sample_count,
+                    warmups,
+                    None,
+                    &*error,
+                    (&samples, &phases),
+                );
+                return Err(error);
+            }
+        };
     let samples_before_512: Vec<_> = samples
         .iter()
         .enumerate()
@@ -340,21 +436,23 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         if values.is_empty() {
             json!(null)
         } else {
-            json!({"count": values.len(), "p50_ns": percentile(values, 50).to_string(), "p95_ns": percentile(values, 95).to_string()})
+            json!({"count": values.len(), "p50_ns": median(values).to_string(), "p95_ns": percentile(values, 95).to_string()})
         }
     };
     println!(
         "{}",
         json!({
             "source": source, "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
-            "storage": storage, "storage_path": if remote.is_some() { None } else { Some(&path) }, "mode": mode, "shape": shape, "workload": workload,
+            "status": "valid", "storage": storage, "storage_evidence": if remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" }, "storage_path": if remote.is_some() { None } else { Some(&path) },
+            "requested_transaction_mode": mode, "effective_declared_mode": match workload.as_str() { "autocommit" => "default_autocommit", "network" => "not_applicable", _ => mode.as_str() }, "shape": shape, "workload": workload,
             "topology": if remote.is_some() { "external server" } else { "same process client and server" }, "target": target.to_string(), "server_source": server_source, "proxy_delay_per_forwarded_read_us": delay_us,
             "instrumented_exchange_timings": instrument, "seed_rows": seed, "warmup_rows": if writes == 0 { 0 } else { warmups },
             "measured_start_rows": seed + if writes == 0 { 0 } else { warmups }, "final_rows": seed + writes,
-            "warmups": warmups, "samples": sample_count, "p50_ns": percentile(&samples, 50).to_string(), "p95_ns": percentile(&samples, 95).to_string(),
+            "warmups": warmups, "samples": sample_count, "p50_ns": median(&samples).to_string(), "p95_ns": percentile(&samples, 95).to_string(),
             "at_or_below_512_final_rows": segment(&samples_before_512), "above_512_final_rows": segment(&samples_after_512),
             "measured_ns": measured_ns.to_string(), "elapsed_including_warmup_ns": measured_start.elapsed().as_nanos().to_string(),
-            "transactions_per_second": sample_count.to_f64().expect("sample count fits f64") / (measured_ns.to_f64().expect("duration fits f64") / 1e9), "errors": 0,
+            "operation_unit": if workload == "network" { "query" } else if workload == "autocommit" { "insert" } else { "transaction" },
+            "operations_per_second": sample_count.to_f64().expect("sample count fits f64") / (measured_ns.to_f64().expect("duration fits f64") / 1e9), "errors": 0,
             "verified_row_count": actual_rows, "verified_checkpoint": actual_checkpoint,
             "raw_samples_ns": samples.iter().map(ToString::to_string).collect::<Vec<_>>(),
             "exchange_samples_ns": phases.iter().map(|p| p.map(|n| n.to_string())).collect::<Vec<_>>(),

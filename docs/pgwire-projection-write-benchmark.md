@@ -40,7 +40,8 @@ crosses Docker Desktop's published-port forwarding. The remote server must be
 fresh, use the benchmark root password `projection-benchmark`, and match the
 reported storage mode; engine counters are unavailable remotely.
 
-JSON contains all latency samples, p50/p95, throughput, start/end row counts,
+JSON contains all latency samples, median (the arithmetic mean of the middle
+two samples for even counts), nearest-rank p95, throughput, start/end row counts,
 and segments with final row count at or below 512 versus above 512. The full
 sample grows the table and can mix maintenance regimes; neither segment proves
 which physical code path ran. A `yes` instrumentation run records each client
@@ -53,8 +54,9 @@ or physical syncs on the request thread. Use matched embedded
 sources, reported separately. Its `primary_attempts` means all unscoped native
 commits, not exclusively the primary row/checkpoint commit. Runtime pgwire
 metrics report cumulative boundary durations and include background activity;
-they do not resolve all planning, execution, and maintenance work per request. An error terminates the driver; retain its stderr
-and nonzero exit rather than treating missing results as successful samples.
+they do not resolve all planning, execution, and maintenance work per request. An operation or verification error emits an invalid record with completed samples
+and the failure details, then terminates nonzero; retain that record, stderr, and
+the exit status rather than treating missing results as successful samples.
 
 This serial driver does not by itself establish concurrent-client throughput,
 restart recovery, exact per-request syncs, or Docker host-forwarding overhead.

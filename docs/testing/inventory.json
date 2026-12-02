@@ -186,9 +186,9 @@
     ],
     "files": 1921,
     "rust_files": 1882,
-    "rust_test_declarations": 12010,
+    "rust_test_declarations": 12011,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12037,
+    "registered_rust_instances": 12038,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -72922,8 +72922,8 @@
       }
     },
     {
-      "id": "tests/executor/resources/admission_control.rs::should_bound_rest_tls_handshakes_and_overflow_until_recovery",
-      "name": "should_bound_rest_tls_handshakes_and_overflow_until_recovery",
+      "id": "tests/executor/resources/admission_control.rs::should_bound_rest_tls_admission_until_capacity_recovers",
+      "name": "should_bound_rest_tls_admission_until_capacity_recovers",
       "current_file": "tests/executor/resources/admission_control.rs",
       "line": 310,
       "end_line": 405,
@@ -72934,7 +72934,7 @@
       "instances": [
         {
           "suite": "executor",
-          "name": "admission_control::should_bound_rest_tls_handshakes_and_overflow_until_recovery"
+          "name": "admission_control::should_bound_rest_tls_admission_until_capacity_recovers"
         }
       ],
       "attributes": [
@@ -111064,11 +111064,42 @@
       }
     },
     {
+      "id": "tests/pgwire_core/startup/negotiation.rs::should_close_silently_when_only_a_short_startup_length_is_sent",
+      "name": "should_close_silently_when_only_a_short_startup_length_is_sent",
+      "current_file": "tests/pgwire_core/startup/negotiation.rs",
+      "line": 554,
+      "end_line": 575,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "startup_negotiation::should_close_silently_when_only_a_short_startup_length_is_sent"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "protocol",
+        "directory": "tests/pgwire_core/protocol",
+        "file": "tests/pgwire_core/protocol/negotiation.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_core/startup/negotiation.rs::should_report_identity_parameters_given_a_completed_startup",
       "name": "should_report_identity_parameters_given_a_completed_startup",
       "current_file": "tests/pgwire_core/startup/negotiation.rs",
-      "line": 554,
-      "end_line": 589,
+      "line": 578,
+      "end_line": 613,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -250716,7 +250747,7 @@
       "name": "should_retain_registered_worker_after_rest_client_disconnects",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
       "line": 10,
-      "end_line": 46,
+      "end_line": 72,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -250746,8 +250777,8 @@
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_return_gateway_timeout_for_admin_query_deadlines",
       "name": "should_return_gateway_timeout_for_admin_query_deadlines",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
-      "line": 49,
-      "end_line": 120,
+      "line": 75,
+      "end_line": 146,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -250777,8 +250808,8 @@
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_acknowledge_admin_query_cancellation_before_returning",
       "name": "should_acknowledge_admin_query_cancellation_before_returning",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
-      "line": 123,
-      "end_line": 231,
+      "line": 149,
+      "end_line": 257,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -250808,8 +250839,8 @@
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_return_conflicting_status_given_duplicate_completed_operation_id",
       "name": "should_return_conflicting_status_given_duplicate_completed_operation_id",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
-      "line": 234,
-      "end_line": 312,
+      "line": 260,
+      "end_line": 338,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -380090,7 +380121,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 478,
-      "sha256": "969fe01b54d4f41388e5d66111113678bcb74d6bbee2e0e360b617c8765c271e",
+      "sha256": "8ad6545d427892c2922f24d545b811449ad29b4189916b7a44013040a497ca16",
       "test_declarations": 6,
       "registered_suites": [
         "executor"
@@ -383418,9 +383449,9 @@
       "current_file": "tests/pgwire_core/startup/negotiation.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 589,
-      "sha256": "028152a6bc9f7b9ede9021ca2ddd52c95ed104d6604efbccd55fa917abc55abf",
-      "test_declarations": 17,
+      "lines": 613,
+      "sha256": "a7ff388ffc78adddca4f163010509da49daf8cf565fd00021e45c3fe8f79d1ce",
+      "test_declarations": 18,
       "registered_suites": [
         "pgwire_core"
       ],
@@ -392747,8 +392778,8 @@
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 312,
-      "sha256": "b2adc1ee681cfd70791ced552fb04d454ac8aaaff93ee0bd4fd200fe8bc81710",
+      "lines": 338,
+      "sha256": "b7cfc599ff851f33556fe0a2f582f94a27e37a67a4674d760fb7a59e95b5e299",
       "test_declarations": 4,
       "registered_suites": [
         "rest"

@@ -133,7 +133,9 @@ fn should_repair_replayable_hash_debt_after_reopening_an_unknown_publication() {
         // Arrange
         let path =
             std::env::temp_dir().join(format!("cassie-unknown-hash-{}", uuid::Uuid::new_v4()));
-        let midge = Midge::new_with_data_dir(&path).unwrap();
+        let midge =
+            Midge::new_local_short_lease_for_test(&path, "postgres", Duration::from_secs(2))
+                .unwrap();
         let collection = midge.canonical_collection_name("unknown_hash_reopen");
         midge
             .create_collection(
@@ -176,7 +178,9 @@ fn should_repair_replayable_hash_debt_after_reopening_an_unknown_publication() {
         drop(midge);
 
         // Act
-        let reopened = Midge::new_with_data_dir(&path).unwrap();
+        let reopened =
+            Midge::new_local_short_lease_for_test(&path, "postgres", Duration::from_secs(2))
+                .unwrap();
         let debt_before_repair = reopened
             .has_projection_hash_maintenance_debt(&collection)
             .unwrap();

@@ -290,6 +290,7 @@ fn main() {
     if std::env::var_os("CASSIE_ROOT_PASSWORD").is_none() {
         std::env::set_var("CASSIE_ROOT_PASSWORD", uuid::Uuid::new_v4().to_string());
     }
+    std::env::set_var("CASSIE_STORAGE_MODE", "memory");
     let setup = Instant::now();
     let runtime = workloads::runtime();
     let fixture = runtime

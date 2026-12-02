@@ -168,6 +168,7 @@ fn should_recover_the_projection_atomically_without_a_shutdown() {
 
 const KILL_PATH: &str = "CASSIE_TEST_KILL_CHILD_PATH";
 const KILL_MODE: &str = "CASSIE_TEST_KILL_CHILD_MODE";
+const KILL_METADATA_FAILURE: &str = "CASSIE_TEST_KILL_METADATA_FAILURE";
 const COMMITTED_MARKER: &str = "cassie-restart-child-commit-acknowledged";
 const KILL_CHILD: &str =
     "app::projection_sql_restart_tests::should_commit_then_abort_as_the_kill_child";
@@ -175,10 +176,22 @@ const KILL_CHILD: &str =
 /// Runs this test binary as a child that commits and then aborts without any
 /// shutdown, so the store is left exactly as a killed process leaves it.
 fn commit_in_a_child_that_aborts(path: &std::path::Path, mode: &str) {
+    commit_in_a_child_with_failure_that_aborts(path, mode, false);
+}
+
+fn commit_in_a_child_with_failure_that_aborts(
+    path: &std::path::Path,
+    mode: &str,
+    metadata_failure: bool,
+) {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", KILL_CHILD, "--test-threads=1"])
         .env(KILL_PATH, path)
         .env(KILL_MODE, mode)
+        .env(
+            KILL_METADATA_FAILURE,
+            if metadata_failure { "1" } else { "0" },
+        )
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .output()
@@ -218,13 +231,54 @@ fn should_commit_then_abort_as_the_kill_child() {
 
     // Act
     declare_mode_and_write(&cassie, &session, mode.to_str().unwrap(), 3);
+    let metadata_failure = std::env::var(KILL_METADATA_FAILURE).as_deref() == Ok("1");
+    if metadata_failure {
+        crate::midge::adapter::set_projection_metadata_persistence_failure_point(true);
+    }
     run(&cassie, &session, "COMMIT");
+    if metadata_failure {
+        let checkpoint = cassie.midge.canonical_collection_name("restart_checkpoint");
+        assert!(cassie
+            .midge
+            .has_projection_hash_maintenance_debt(&checkpoint)
+            .unwrap());
+        assert!(cassie.midge.root_hash(&checkpoint).unwrap().is_none());
+    }
     use std::io::Write;
     writeln!(std::io::stderr(), "{COMMITTED_MARKER}").unwrap();
     std::io::stderr().flush().unwrap();
 
     // Assert: unreachable. The process ends here without running any teardown.
     std::process::abort();
+}
+
+#[test]
+fn should_repair_failed_replayable_hash_publication_after_process_loss() {
+    // Arrange
+    let path = path();
+    commit_in_a_child_with_failure_that_aborts(&path, "replayable", true);
+
+    // Act
+    let recovered = open_after_kill(&path);
+    let session = recovered.create_session("projector", None);
+    let source = recovered
+        .midge
+        .canonical_collection_name("restart_checkpoint");
+    let manifest = recovered
+        .midge
+        .projection_manifest_snapshot(&source, true)
+        .unwrap();
+
+    // Assert
+    assert_eq!(count(&recovered, &session, "restart_data"), 3);
+    assert_eq!(count(&recovered, &session, "restart_checkpoint"), 1);
+    let root = manifest.root.expect("repaired checkpoint root");
+    assert_eq!(root.row_count, 1);
+    assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));
+    assert!(!recovered
+        .midge
+        .has_projection_hash_maintenance_debt(&source)
+        .unwrap());
 }
 
 #[test]

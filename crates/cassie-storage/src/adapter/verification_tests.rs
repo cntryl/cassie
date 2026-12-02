@@ -66,6 +66,75 @@ fn should_quarantine_unknown_replayable_root_publication_before_or_after_commit(
 }
 
 #[test]
+fn should_repair_replayable_hash_debt_after_reopening_an_unknown_publication() {
+    for after_success in [false, true] {
+        // Arrange
+        let path =
+            std::env::temp_dir().join(format!("cassie-unknown-hash-{}", uuid::Uuid::new_v4()));
+        let midge = Midge::new_with_data_dir(&path).unwrap();
+        let collection = midge.canonical_collection_name("unknown_hash_reopen");
+        midge
+            .create_collection(
+                &collection,
+                Schema {
+                    fields: vec![FieldSchema {
+                        name: "value".to_owned(),
+                        data_type: cassie_core::types::DataType::Text,
+                        nullable: false,
+                    }],
+                },
+            )
+            .unwrap();
+        midge
+            .put_document(
+                &collection,
+                Some("one".into()),
+                serde_json::json!({"value": "one"}),
+            )
+            .unwrap();
+        let relation = midge.row_schema(&collection).unwrap().relation_id;
+        let generation = midge.collection_generation(&collection).unwrap();
+        let mut debt = midge.begin_data_rw_tx_for(&collection).unwrap();
+        Midge::record_projection_hash_maintenance_debt_in_tx(&mut debt, &collection, generation)
+            .unwrap();
+        debt.commit(midge.write_options_sync()).unwrap();
+        BEFORE_REPLAYABLE_ROOT_COMMIT.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                if after_success {
+                    super::inject_native_commit_unknown_after_success();
+                } else {
+                    super::inject_native_commit_unknown_before_commit();
+                }
+            })))
+        });
+        assert!(midge
+            .rebuild_projection_hashes_inner(&collection, Some(relation))
+            .is_err());
+        assert!(midge.check_storage_recovery_required().is_err());
+        drop(midge);
+
+        // Act
+        let reopened = Midge::new_with_data_dir(&path).unwrap();
+        let debt_before_repair = reopened
+            .has_projection_hash_maintenance_debt(&collection)
+            .unwrap();
+        reopened.retry_maintenance_debt().unwrap();
+        let manifest = reopened
+            .projection_manifest_snapshot(&collection, true)
+            .unwrap();
+
+        // Assert
+        assert!(debt_before_repair, "after_success={after_success}");
+        let root = manifest.root.expect("repaired root");
+        assert_eq!(root.row_count, 1);
+        assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));
+        assert!(!reopened
+            .has_projection_hash_maintenance_debt(&collection)
+            .unwrap());
+    }
+}
+
+#[test]
 fn should_not_overwrite_metadata_changed_after_the_replayable_root_snapshot() {
     for missing_metadata in [false, true] {
         // Arrange
@@ -148,6 +217,79 @@ fn should_not_overwrite_metadata_changed_after_the_replayable_root_snapshot() {
             Some("concurrent-checkpoint")
         );
         assert!(midge.root_hash(&collection).unwrap().is_some());
+    }
+}
+
+#[test]
+fn should_reject_replayable_root_if_generation_or_relation_changes_before_commit() {
+    for replace_relation in [false, true] {
+        // Arrange
+        let midge = Arc::new(Midge::new_in_memory("postgres").unwrap());
+        let collection = midge.canonical_collection_name("root_identity_race");
+        midge
+            .create_collection(
+                &collection,
+                Schema {
+                    fields: vec![FieldSchema {
+                        name: "value".to_owned(),
+                        data_type: cassie_core::types::DataType::Text,
+                        nullable: false,
+                    }],
+                },
+            )
+            .unwrap();
+        midge
+            .put_document(
+                &collection,
+                Some("one".into()),
+                serde_json::json!({"value": "one"}),
+            )
+            .unwrap();
+        let mut schema = midge.row_schema(&collection).unwrap();
+        let relation = schema.relation_id;
+        let generation = midge.collection_generation(&collection).unwrap();
+        let (paused_tx, paused_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+
+        // Act
+        let result = thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                BEFORE_REPLAYABLE_ROOT_COMMIT.with(|slot| {
+                    slot.replace(Some(Box::new(move || {
+                        paused_tx.send(()).unwrap();
+                        resume_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    })))
+                });
+                midge.rebuild_projection_hashes_inner(&collection, Some(relation))
+            });
+            paused_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("root snapshot captured");
+            let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
+            if replace_relation {
+                schema.relation_id += 1;
+                tx.put(
+                    Midge::row_schema_key(&collection),
+                    serde_json::to_vec(&schema).unwrap(),
+                    None,
+                )
+                .unwrap();
+            } else {
+                tx.put(
+                    Midge::collection_generation_key(&collection),
+                    (generation + 1).to_be_bytes().to_vec(),
+                    None,
+                )
+                .unwrap();
+            }
+            tx.commit(midge.write_options_sync()).unwrap();
+            resume_tx.send(()).unwrap();
+            worker.join().unwrap()
+        });
+
+        // Assert
+        assert!(result.is_err(), "replace_relation={replace_relation}");
+        assert!(midge.root_hash(&collection).unwrap().is_none());
     }
 }
 

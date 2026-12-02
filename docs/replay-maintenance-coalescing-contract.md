@@ -142,6 +142,36 @@ observations, strict/direct controls and actual native sync counts. Authored
 tests are not execution evidence; the full source review and ordered gate
 remain required.
 
+### Measured pgwire COPY-probe lead
+
+The projector's simple BEGIN, SET LOCAL and COMMIT messages each reach the
+`pgwire_copy_parse` blocking worker, even though the COPY parser rejects their
+leading keyword. A fixed-size ASCII check can identify a subset of those
+non-COPY inputs without scanning unbounded SQL on the connection task. This is
+an attribution lead, not an implemented optimization or a claim that COPY
+parsing is the dominant end-to-end cost.
+The preliminary local and memory per-exchange worker observations used source
+`dcecc555b0d12693caed121f71c6c3337eaed5ad`, the
+`replay-benchmark-observation` feature, three warmups and ten samples under
+contention. Their global counters may include other work and are not latency
+acceptance evidence. Local receipts were retained under the integration
+worktree's ignored `target/assembly-line/projection-write/preliminary-worker-{local,memory}.json`.
+
+The worker also runs the deferred schema-cleanup sweep before simple-query
+preflight. Cleanup markers are durable and `pending_schema_cleanups()` reads
+storage; no reliable cheap in-memory absence indicator has been established.
+A pending index cleanup can prevent index-name reuse, so omitting or moving the
+sweep for arbitrary SQL can change the next statement's outcome. The worker
+also owns the existing debug-injected retryable failure boundary. Any future
+bypass must preserve COPY/error routing, cleanup timing or an explicitly selected
+replacement contract, worker ownership and cancellation, and error precedence;
+it needs synchronized real-wire and pending-cleanup coverage. Existing
+`docs/pgwire-blocking-cleanup.md` remains authoritative for started workers.
+Jev selected proof before implementation (1.0) over immediate bypass (0.0),
+with cleanup eligibility, worker lifetime, and error precedence as specific
+leads; that result is not executable evidence. This bundle retains the existing
+COPY worker while those obligations are open.
+
 Issue [#1277](https://github.com/cntryl/cassie/issues/1277) investigates a
 bounded optimization of replay's postcommit maintenance. This document records
 an implementation candidate and its proof obligations; it does not assert that

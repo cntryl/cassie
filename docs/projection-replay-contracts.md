@@ -7,6 +7,9 @@ returns no current root in that case. The projection metadata remains available
 to maintenance and repair; retrying outstanding debt can restore these reads.
 This debt check does not treat a missing root by itself as debt: intentionally
 stale large projections retain their established representation.
+Consequently, VERIFY or DIFF operations that need an incomplete hash snapshot
+return an error instead of reporting partial hash diagnostics; retry after
+maintenance has completed.
 
 Cassie replay is a local read-model ingestion contract. The source event stream, event ordering policy, retry policy, and projection handler code remain application-owned. Cassie owns local projection rows, replay checkpoint metadata, duplicate detection, freshness state, metrics, and catalog diagnostics.
 

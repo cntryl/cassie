@@ -650,7 +650,10 @@ fn has_hash_debt(tx: &AdapterTransaction, collection: &str) -> Result<bool, Cass
     .map_err(CassieError::from)
 }
 
-fn require_complete_hashes(tx: &AdapterTransaction, collection: &str) -> Result<(), CassieError> {
+pub(super) fn require_complete_hashes(
+    tx: &AdapterTransaction,
+    collection: &str,
+) -> Result<(), CassieError> {
     if has_hash_debt(tx, collection)? {
         return Err(CassieError::Execution(format!(
             "projection hashes are incomplete for '{collection}': maintenance is pending"

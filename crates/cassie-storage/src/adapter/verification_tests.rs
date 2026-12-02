@@ -256,6 +256,176 @@ fn should_reject_hash_reads_while_their_snapshot_contains_projection_debt() {
     assert!(row.is_err());
     assert!(root.unwrap().is_none());
     assert!(midge.projection_metadata(&collection).unwrap().is_some());
+    midge.retry_maintenance_debt().unwrap();
+    let repaired = midge
+        .projection_manifest_snapshot(&collection, true)
+        .unwrap();
+    assert_eq!(repaired.root.unwrap().row_count, 1);
+    assert_eq!(repaired.rows.len(), 1);
+    assert!(!midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+}
+
+#[test]
+fn should_check_debt_in_the_same_snapshot_as_hash_reads() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let collection = midge.canonical_collection_name("snapshot_hash_debt");
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "value".to_owned(),
+                    data_type: cassie_core::types::DataType::Text,
+                    nullable: false,
+                }],
+            },
+        )
+        .unwrap();
+    midge
+        .put_document(
+            &collection,
+            Some("one".into()),
+            serde_json::json!({"value": "one"}),
+        )
+        .unwrap();
+    let snapshot = midge.begin_data_readonly_tx_for(&collection).unwrap();
+    super::verification::require_complete_hashes(&snapshot, &collection).unwrap();
+    let generation = midge.collection_generation(&collection).unwrap();
+
+    // Act
+    let mut writer = midge.begin_data_rw_tx_for(&collection).unwrap();
+    Midge::record_projection_hash_maintenance_debt_in_tx(&mut writer, &collection, generation)
+        .unwrap();
+    writer.commit(midge.write_options_buffered()).unwrap();
+
+    // Assert
+    assert!(super::verification::require_complete_hashes(&snapshot, &collection).is_ok());
+    let fresh = midge.begin_data_readonly_tx_for(&collection).unwrap();
+    assert!(super::verification::require_complete_hashes(&fresh, &collection).is_err());
+    assert!(midge
+        .projection_manifest_snapshot(&collection, true)
+        .is_err());
+}
+
+#[test]
+fn should_allow_stale_large_projection_without_hash_debt() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let collection = midge.canonical_collection_name("large_stale_hashes");
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "value".to_owned(),
+                    data_type: cassie_core::types::DataType::Text,
+                    nullable: false,
+                }],
+            },
+        )
+        .unwrap();
+    let rows = (0..513)
+        .map(|index| {
+            (
+                Some(format!("row-{index:04}")),
+                serde_json::json!({"value": "x"}),
+            )
+        })
+        .collect();
+
+    // Act
+    midge.put_documents(&collection, rows).unwrap();
+    let manifest = midge
+        .projection_manifest_snapshot(&collection, true)
+        .unwrap();
+
+    // Assert
+    assert!(!midge
+        .has_projection_hash_maintenance_debt(&collection)
+        .unwrap());
+    assert_eq!(manifest.metadata.hashes.rows.row_count, 513);
+    assert_eq!(
+        manifest.metadata.hashes.ranges.state,
+        crate::catalog::ProjectionVerificationState::Stale
+    );
+    assert!(manifest.root.is_none());
+    assert!(midge.list_range_hashes(&collection).is_ok());
+}
+
+#[test]
+fn should_check_debt_on_the_active_projection_output() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let source = midge.canonical_collection_name("alias_source");
+    let output = midge.canonical_collection_name("alias_output");
+    for collection in [&source, &output] {
+        midge
+            .create_collection(
+                collection,
+                Schema {
+                    fields: vec![FieldSchema {
+                        name: "value".to_owned(),
+                        data_type: cassie_core::types::DataType::Text,
+                        nullable: false,
+                    }],
+                },
+            )
+            .unwrap();
+    }
+    midge
+        .put_document(
+            &output,
+            Some("one".into()),
+            serde_json::json!({"value": "one"}),
+        )
+        .unwrap();
+    let mut metadata = midge
+        .projection_metadata(&source)
+        .unwrap()
+        .unwrap_or_else(|| super::ProjectionMeta::new(&source, 1));
+    metadata.active_version = Some("v1".to_owned());
+    metadata
+        .versions
+        .push(cassie_core::catalog::ProjectionVersionMeta {
+            version_id: "v1".to_owned(),
+            output_collection: output.clone(),
+            definition_fingerprint: 0,
+            source_schema_epoch: 1,
+            state: cassie_core::catalog::ProjectionVersionState::Active,
+            created_ms: 0,
+            activated_ms: Some(0),
+            retired_ms: None,
+            last_error: None,
+            verification: Default::default(),
+        });
+    midge.put_projection_metadata(&metadata).unwrap();
+    let mut source_tx = midge.begin_data_rw_tx_for(&source).unwrap();
+    Midge::record_projection_hash_maintenance_debt_in_tx(
+        &mut source_tx,
+        &source,
+        midge.collection_generation(&source).unwrap(),
+    )
+    .unwrap();
+    source_tx.commit(midge.write_options_buffered()).unwrap();
+
+    // Act
+    let source_debt_only = midge.projection_manifest_snapshot(&source, true);
+    let mut output_tx = midge.begin_data_rw_tx_for(&output).unwrap();
+    Midge::record_projection_hash_maintenance_debt_in_tx(
+        &mut output_tx,
+        &output,
+        midge.collection_generation(&output).unwrap(),
+    )
+    .unwrap();
+    output_tx.commit(midge.write_options_buffered()).unwrap();
+    let output_debt = midge.projection_manifest_snapshot(&source, true);
+
+    // Assert
+    assert_eq!(source_debt_only.unwrap().rows.len(), 1);
+    assert!(output_debt.is_err());
 }
 
 #[test]

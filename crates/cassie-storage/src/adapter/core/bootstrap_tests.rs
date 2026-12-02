@@ -132,7 +132,7 @@ fn should_cancel_while_waiting_for_bootstrap_admission() {
         let worker_store = &store;
         let worker = scope.spawn(move || {
             let _controls = NativePublicationControlScope::enter_for_replay(&worker_cancellation);
-            BEFORE_GATE
+            let _ = BEFORE_GATE
                 .with(|slot| slot.replace(Some(Box::new(move || waiting.send(()).unwrap()))));
             let result = worker_store.ensure_families_ready().map(|_| ());
             done.send(()).unwrap();

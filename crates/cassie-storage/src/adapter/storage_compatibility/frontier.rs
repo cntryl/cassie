@@ -9,7 +9,7 @@ pub(super) enum FrontierKind {
     Cloud,
 }
 
-pub(in crate::adapter::core) fn lock_interruptibly<T>(
+pub(in crate::adapter) fn lock_interruptibly<T>(
     gate: &parking_lot::Mutex<T>,
 ) -> Result<parking_lot::MutexGuard<'_, T>, CassieError> {
     loop {

@@ -22,7 +22,7 @@ warmup/sample overrides are for explicitly labelled smoke runs only.
 | `CASSIE_PROJECTION_BENCH_MODE` | `replayable` | `strict` |
 | `CASSIE_PROJECTION_BENCH_SHAPE` | `unindexed` | `indexed` |
 | `CASSIE_PROJECTION_BENCH_SEED` | `0` | Nonnegative initial row count |
-| `CASSIE_PROJECTION_BENCH_WORKLOAD` | `transaction` | `autocommit`, `single_request`, `network` |
+| `CASSIE_PROJECTION_BENCH_WORKLOAD` | `transaction` | `insert_transaction`, `autocommit`, `single_request`, `network` |
 | `CASSIE_PROJECTION_BENCH_INSTRUMENT` | `no` | `yes` for separate exchange-timing runs |
 | `CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS` | `no` | `yes` for in-process feature-enabled attribution runs |
 | `CASSIE_PROJECTION_BENCH_DELAY_US` | `0` | Delay on every forwarded proxy read |
@@ -32,9 +32,15 @@ warmup/sample overrides are for explicitly labelled smoke runs only.
 | `CASSIE_PROJECTION_BENCH_SAMPLES` | `1000` | Positive smoke count |
 | `CASSIE_PROJECTION_BENCH_FAILURE_PROBE_AFTER` | unset | Test failure reporting after this many measured successes; invalidates the run |
 
-The autocommit lane uses the same prepared insert; the reported psql insert did
-not include exact SQL and this control is therefore an approximation. The
-single-request lane uses literals in one simple-query message, so it includes a
+Use `insert_transaction` for the time a client waits from sending `BEGIN` until
+it receives the `COMMIT` response. It sends three sequential requests on one
+warm connection, with a prepared single-row `INSERT` between them. Use
+`autocommit` to time just the prepared `INSERT` and its acknowledgement. Both
+use the server's default write policy. Both verify the inserted rows and that
+the checkpoint kept its original value. Set `CASSIE_PROJECTION_BENCH_REMOTE`
+and `CASSIE_PROJECTION_BENCH_SERVER_SOURCE` to measure a separate server process.
+
+The single-request lane uses literals in one simple-query message, so it includes a
 different parse and parameter path. The network lane sends `SELECT 1`; its
 proxy control sleeps per forwarded read, not per transaction or guaranteed
 packet. Report actual topology, including whether a client is in the container or

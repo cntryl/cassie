@@ -260,7 +260,13 @@ impl Settings {
         let workload = setting(
             "CASSIE_PROJECTION_BENCH_WORKLOAD",
             "transaction",
-            &["transaction", "autocommit", "single_request", "network"],
+            &[
+                "transaction",
+                "insert_transaction",
+                "autocommit",
+                "single_request",
+                "network",
+            ],
         );
         let instrument =
             setting("CASSIE_PROJECTION_BENCH_INSTRUMENT", "no", &["yes", "no"]) == "yes";
@@ -336,11 +342,20 @@ impl Settings {
         Ok(settings)
     }
 
+    fn declared_mode(&self) -> &str {
+        match self.workload.as_str() {
+            "autocommit" => "default_autocommit",
+            "insert_transaction" => "default_explicit_transaction",
+            "network" => "not_applicable",
+            _ => &self.mode,
+        }
+    }
+
     fn make_identity(&self) -> serde_json::Value {
         json!({ "source": self.source, "server_source": self.server_source, "storage": self.storage,
             "storage_evidence": if self.remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" },
             "requested_transaction_mode": self.mode,
-            "effective_declared_mode": match self.workload.as_str() { "autocommit" => "default_autocommit", "network" => "not_applicable", _ => self.mode.as_str() },
+            "effective_declared_mode": self.declared_mode(),
             "shape": self.shape, "workload": self.workload, "seed_rows": self.seed,
             "warmups": self.warmups, "sample_count": self.sample_count, "delay_us": self.delay_us,
             "topology": if self.remote.is_some() { "external server" } else { "same process client and server" },
@@ -489,6 +504,14 @@ async fn perform(
                 trace,
             )
             .await?
+        }
+        "insert_transaction" => {
+            fixture.client.batch_execute("BEGIN").await?;
+            require_one(
+                fixture.client.execute(&fixture.insert, &[&"title"]).await?,
+                "insert",
+            )?;
+            fixture.client.batch_execute("COMMIT").await?;
         }
         "autocommit" => require_one(
             fixture.client.execute(&fixture.insert, &[&"title"]).await?,
@@ -735,7 +758,7 @@ fn make_report(
     let mut report = json!({
         "source": source, "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
         "status": "valid", "storage": storage, "storage_evidence": if remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" }, "storage_path": if remote.is_some() { None } else { Some(&path) },
-        "requested_transaction_mode": mode, "effective_declared_mode": match workload.as_str() { "autocommit" => "default_autocommit", "network" => "not_applicable", _ => mode.as_str() }, "shape": shape, "workload": workload,
+        "requested_transaction_mode": mode, "effective_declared_mode": settings.declared_mode(), "shape": shape, "workload": workload,
         "topology": if remote.is_some() { "external server" } else { "same process client and server" }, "target": target.to_string(), "server_source": server_source, "proxy_delay_per_forwarded_read_us": delay_us,
         "instrumented_exchange_timings": instrument, "worker_observations_enabled": observe_workers, "seed_rows": seed, "warmup_rows": if writes == 0 { 0 } else { warmups },
         "measured_start_rows": seed + if writes == 0 { 0 } else { warmups }, "final_rows": seed + writes,

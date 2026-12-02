@@ -20,6 +20,68 @@ pub(super) fn pause_before_replayable_root_commit() {
 }
 
 #[test]
+fn should_keep_staged_hash_publication_on_the_existing_nonnative_path() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let collection = midge.canonical_collection_name("staged_root");
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "value".to_owned(),
+                    data_type: cassie_core::types::DataType::Text,
+                    nullable: false,
+                }],
+            },
+        )
+        .unwrap();
+    midge
+        .put_document(
+            &collection,
+            Some("one".into()),
+            serde_json::json!({"value": "one"}),
+        )
+        .unwrap();
+    let original = midge.root_hash(&collection).unwrap().unwrap();
+    let relation = midge.row_schema(&collection).unwrap().relation_id;
+    let overlay = Arc::new(parking_lot::Mutex::new(super::StorageOverlay::default()));
+    let reached = std::rc::Rc::new(std::cell::Cell::new(false));
+    let reached_hook = std::rc::Rc::clone(&reached);
+    BEFORE_REPLAYABLE_ROOT_COMMIT
+        .with(|slot| slot.replace(Some(Box::new(move || reached_hook.set(true)))));
+
+    // Act
+    let scope = midge
+        .enter_transactional_ddl_scope("postgres", Arc::clone(&overlay), true)
+        .unwrap();
+    let result = midge.rebuild_projection_hashes_inner(&collection, Some(relation));
+    drop(scope);
+    BEFORE_REPLAYABLE_ROOT_COMMIT.with(|slot| {
+        slot.borrow_mut().take();
+    });
+
+    // Assert
+    assert!(result.is_ok());
+    assert!(
+        !reached.get(),
+        "native-only combined publication must not run"
+    );
+    assert!(overlay
+        .lock()
+        .changes
+        .contains_key(&Midge::root_hash_key(&collection)));
+    assert!(overlay
+        .lock()
+        .changes
+        .contains_key(&Midge::projection_key(&collection)));
+    assert_eq!(
+        midge.root_hash(&collection).unwrap().unwrap().digest,
+        original.digest
+    );
+}
+
+#[test]
 fn should_quarantine_unknown_replayable_root_publication_before_or_after_commit() {
     for after_success in [false, true] {
         // Arrange

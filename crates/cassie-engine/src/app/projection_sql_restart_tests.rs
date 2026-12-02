@@ -270,8 +270,25 @@ fn should_repair_failed_replayable_hash_publication_after_process_loss() {
         .unwrap();
 
     // Assert
-    assert_eq!(count(&recovered, &session, "restart_data"), 3);
-    assert_eq!(count(&recovered, &session, "restart_checkpoint"), 1);
+    let data = recovered
+        .execute_sql(
+            &session,
+            "SELECT value FROM restart_data ORDER BY value",
+            vec![],
+        )
+        .unwrap();
+    let checkpoint = recovered
+        .execute_sql(&session, "SELECT position FROM restart_checkpoint", vec![])
+        .unwrap();
+    assert_eq!(
+        data.rows(),
+        &[
+            vec![crate::types::Value::Int64(0)],
+            vec![crate::types::Value::Int64(1)],
+            vec![crate::types::Value::Int64(2)]
+        ]
+    );
+    assert_eq!(checkpoint.rows(), &[vec![crate::types::Value::Int64(1)]]);
     let root = manifest.root.expect("repaired checkpoint root");
     assert_eq!(root.row_count, 1);
     assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));

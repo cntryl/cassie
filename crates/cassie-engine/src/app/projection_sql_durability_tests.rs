@@ -103,6 +103,46 @@ fn should_retain_hash_debt_when_combined_metadata_publication_fails() {
 }
 
 #[test]
+fn should_repair_replayable_hashes_after_a_row_batch_failure() {
+    // Arrange
+    let (cassie, session) = sql_fixture();
+    execute(&cassie, &session, "INSERT INTO replay_sql_data VALUES (1)");
+    execute(&cassie, &session, "BEGIN");
+    execute(
+        &cassie,
+        &session,
+        "SET LOCAL cassie.projection_write_mode = 'replayable'",
+    );
+    execute(&cassie, &session, "INSERT INTO replay_sql_data VALUES (2)");
+    crate::midge::adapter::set_projection_output_failure_point(Some(
+        crate::midge::adapter::ProjectionOutputFailurePoint::AfterRowBatches,
+    ));
+
+    // Act
+    execute(&cassie, &session, "COMMIT");
+    let source = cassie.midge.canonical_collection_name("replay_sql_data");
+    let pending = cassie
+        .midge
+        .has_projection_hash_maintenance_debt(&source)
+        .unwrap();
+    let root = cassie.midge.root_hash(&source).unwrap();
+    cassie.midge.retry_maintenance_debt().unwrap();
+    let repaired = cassie
+        .midge
+        .projection_manifest_snapshot(&source, true)
+        .unwrap();
+
+    // Assert
+    assert!(pending);
+    assert!(root.is_none());
+    assert_eq!(repaired.root.unwrap().row_count, 2);
+    assert!(!cassie
+        .midge
+        .has_projection_hash_maintenance_debt(&source)
+        .unwrap());
+}
+
+#[test]
 fn should_skip_absent_rollup_cleanup_only_for_effective_buffered_sql_commits() {
     for mode in ["default", "strict", "replayable", "mixed_sequence"] {
         // Arrange

@@ -946,7 +946,7 @@ Tier 5 has explicit query, retrieval, lifecycle, and transport owners. Its requi
 Every applicable owner emits evidence for every value on its declared axis. These are manual, environment-labelled scale curves, not production capacity claims.
 
 The `tier5_connection_storm` diagnostic owner holds four authenticated pgwire sessions at a
-four-session limit, uses SSL negotiation replies to establish that eight overflow sockets are held
+four-session limit with 32 handshake slots and 16 overflow slots, uses SSL negotiation replies to establish that eight overflow sockets are held
 open, and queries on an established client while those sockets remain occupied. It also launches
 24 additional connection attempts, but does not establish their precise overlap with the query.
 It records explicit `53300` rejections, EOF/reset closes, query latency, sample duration,

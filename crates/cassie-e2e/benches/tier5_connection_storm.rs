@@ -17,6 +17,8 @@ mod workloads;
 const OWNER: &str = "tier5_connection_storm";
 const ROWS: usize = 10_000;
 const SESSIONS: usize = 4;
+const HANDSHAKES: usize = 32;
+const OVERFLOW: usize = 16;
 const HELD_OVERFLOW: usize = 8;
 const BURST: usize = 24;
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -303,6 +305,8 @@ fn main() {
         .expect("connection storm fixture");
     let mut server_config = CassieRuntimeConfig::from_env().expect("server config");
     server_config.limits.pgwire_max_connections = SESSIONS;
+    server_config.limits.pgwire_max_pending_handshakes = HANDSHAKES;
+    server_config.limits.pgwire_max_overflow_connections = OVERFLOW;
     let listener = runtime
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .expect("bind listener");
@@ -343,6 +347,8 @@ fn main() {
         .metadata("trust_class", "diagnostic")
         .metadata("measurement_shape", "connection_storm_and_recovery")
         .metadata("session_limit", SESSIONS.to_string())
+        .metadata("handshake_limit", HANDSHAKES.to_string())
+        .metadata("overflow_limit", OVERFLOW.to_string())
         .metadata("burst_connections", BURST.to_string())
         .runtime_evidence({
             let cassie = fixture.cassie.clone();

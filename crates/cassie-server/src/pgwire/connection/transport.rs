@@ -171,7 +171,17 @@ mod tests {
                 client.write_all(&[0, 0, 0, 7, 0, 3, 0]).await.unwrap();
                 let mut prefix = [0; 8];
                 socket.read_exact(&mut prefix[..4]).await.unwrap();
-                socket.readable().await.unwrap();
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    let mut pending = [0; 3];
+                    loop {
+                        if socket.peek(&mut pending).await.unwrap() == pending.len() {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("all trailing bytes reach the socket");
                 let mut transport = PgwireTransport::Plain {
                     socket,
                     prefix,

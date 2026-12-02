@@ -41,30 +41,27 @@ pre-change contract until the full recovery proof is complete. Strict-named
 requests must not silently succeed without their promised durability.
 
 A replayable write is a declaration that the projection can be reconstructed
-from its retained source events. The existing `replay_projection_batch` API selects this profile by default;
-`replay_projection_batch_strict` selects strict replay for callers that require
-a durable acknowledgement. Declared SQL projector work
+from its retained source events. The `replay_projection_batch` API uses buffered
+WAL; `replay_projection_batch_strict` returns an unsupported error before
+effects because Cassie no longer offers synchronous acknowledgment. SQL projector work may use
 uses `BEGIN; SET LOCAL cassie.projection_write_mode = 'replayable';` before any
 writes, followed by row and checkpoint writes in the same transaction. The
 setting is transaction-local, cannot be installed through session/startup SET,
 and must not survive COMMIT, ROLLBACK, a failed transaction, or connection reuse.
-Undeclared SQL, autocommit and COPY retain their existing policy. Mixed writes
-must use the strictest applicable policy, including schema, roles, sequences,
-security metadata and other effects that are not themselves replayable; a write
-cannot be weakened solely because its table looks like a projection. Unknown
-write classifications fail closed. Savepoint rollback restores the declared
-setting and staged changes, while independently published sequence effects must
-retain their required durability even if a savepoint is rolled back.
+Undeclared SQL, autocommit and COPY use the same buffered policy. An explicit
+`strict` declaration is rejected before effects. Savepoint rollback restores
+the declared setting and staged changes; separately published sequence effects
+remain subject to their existing transactional and rollback semantics, but no
+longer imply a synchronous durability barrier.
 
 Local replayable commits use Midge `WriteOptions::buffered()` and keep the WAL
 enabled. Their acknowledgement means the transaction is accepted locally, not
 that a power loss cannot discard it. For cloud background mode, replayable
 commits use Midge `cloud_async()`: visibility and local acknowledgement can
-precede remote upload. A configured cloud-strict policy is never downgraded;
-the explicit strict replay option uses local `sync()` or cloud `cloud_strict()`.
-Midge `best_effort()` is not a replayable policy. Postcommit index and derived
-maintenance may perform additional writes or syncs before acknowledgement; the
-primary commit mode alone does not establish a barrier-free path.
+precede remote upload. A requested cloud-strict configuration is rejected
+rather than silently downgraded. Midge `best_effort()` is not a replayable
+policy. Cassie-owned postcommit index and derived commits also use buffered WAL;
+resource-pressure flushes and Midge lifecycle operations are separate APIs.
 
 Rows, transactional indexes, duplicate ledger and checkpoint share one commit,
 but that atomicity does not make a buffered acknowledgement durable or make an

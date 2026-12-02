@@ -52,14 +52,11 @@ COMMIT;
 ```
 
 The setting belongs to one explicit transaction, not the connection or a session
-settings map. Case-insensitive values are `default`, `replayable`, and `strict`.
-`default` selects the existing policy; `replayable` opts an entirely replayable
-transaction into buffered local WAL or asynchronous cloud upload; `strict`
-selects synchronous local WAL or cloud-strict publication. A configured
-cloud-strict policy is never downgraded. Mixed transactions require the strictest
-actual effect: declared replayable mode cannot weaken DDL, sequence, security or
-any other effect requiring strict durability. Unknown effects select strict.
-Best-effort/no-WAL is not a projector mode.
+settings map. Case-insensitive `default` and `replayable` both use Cassie's
+buffered local WAL or asynchronous cloud upload. A request for `strict` is
+rejected before effects; a strict cloud configuration is rejected before open.
+DDL, sequence and security writes also use buffered WAL. Best-effort/no-WAL is
+not a supported Cassie write policy.
 
 Only `SET LOCAL` in an explicit, healthy transaction can set the mode. An
 outside or implicit transaction reports `25P01`; an invalid value reports
@@ -73,16 +70,15 @@ nonlocal `SET ... DEFAULT` cannot modify the mode; `RESET ALL` retains its
 existing behavior for session parameters and does not rewrite transaction mode.
 
 `SHOW` and `current_setting` expose the current declared mode, `default` when
-there is no declaration. That declaration is not a durability receipt: mixed
-effects may promote the final commit to strict, and `default` retains existing
-cloud-background semantics rather than implying cloud-strict acknowledgement.
+there is no declaration. That declaration is not a durability receipt and
+does not imply synchronous or cloud-strict acknowledgement.
 Output memory/admission must succeed before a setting change, as for existing
 session commands. Simple and extended pgwire and embedded execution must agree.
 
 `SAVEPOINT` and `ROLLBACK TO` restore the declaration visible at the savepoint;
 first-write history and independently durable effects remain sticky for the
-outer transaction. Thus rolling back a sequence advance cannot relax durability
-or reopen the declaration window. Full COMMIT or ROLLBACK retires the authority,
+outer transaction. Thus rolling back a sequence advance cannot reopen the
+declaration window. Full COMMIT or ROLLBACK retires the authority,
 including on failed blocks and pool reuse; `AND CHAIN` creates a fresh default
 transaction. No effectful statement is repeated merely to settle its mode.
 
@@ -96,18 +92,16 @@ A SQL checkpoint table does not supply the replay API's event ledger; after an
 unknown outcome the projector must use its own idempotency and reconciliation
 protocol rather than assuming atomic rows alone prevent duplicate effects.
 Unknown native outcomes use existing fencing and recovery rather than claiming a
-rollback. Ordinary SQL and autocommit retain their existing policy. PostgreSQL wire COPY
+rollback. Ordinary SQL and autocommit use buffered WAL. PostgreSQL wire COPY
 FROM remains supported inside explicit transactions, including its existing
-staging, savepoint, sequence and cancellation behavior. A pure transactional COPY joins the containing projector transaction and may
-use its replayable policy once COPY owner admission is proven; sequence defaults,
-DDL or any other stronger actual effects promote that transaction to strict.
-COPY TO may execute a SELECT with independently durable functions, so its
-actual effects also require admission and classification. The streamed COPY
+staging, savepoint, sequence and cancellation behavior. A transactional COPY
+joins the containing transaction once COPY owner admission is proven. Sequence
+defaults and other effects use buffered WAL. COPY TO may execute a SELECT with
+side effects, so those effects still require owner admission. The streamed COPY
 owner lives across wire messages through completion, error or disconnect; no
-late CopyDone-only permit can protect earlier effects. Autocommit COPY retains
-its existing policy and explicit durability barrier.
-Postcommit maintenance may still
-perform synchronous work before acknowledgement.
+late CopyDone-only permit can protect earlier effects. Autocommit COPY uses
+buffered WAL without its former durability-only family flush. Resource-pressure
+flushes and lifecycle operations are separate from the transaction policy.
 
 ## Superseded admission design and its proof obligations
 

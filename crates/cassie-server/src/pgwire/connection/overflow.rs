@@ -10,10 +10,6 @@ pub(crate) async fn reject_too_many_connections(
     handshakes: Arc<tokio::sync::Semaphore>,
 ) {
     let runtime = cassie.runtime().clone();
-    if tokio::time::Instant::now() >= deadline {
-        runtime.record_pgwire_admission("overflow_timeout");
-        return;
-    }
     let work = async move {
         let Ok(_handshake) = handshakes.acquire_owned().await else {
             return;
@@ -50,10 +46,8 @@ pub(crate) async fn reject_too_many_connections(
         }
         let _ = write.shutdown().await;
     };
-    tokio::select! {
-        biased;
-        () = tokio::time::sleep_until(deadline) => runtime.record_pgwire_admission("overflow_timeout"),
-        () = work => {}
+    if !crate::transport::run_before_deadline(deadline, work).await {
+        runtime.record_pgwire_admission("overflow_timeout");
     }
 }
 

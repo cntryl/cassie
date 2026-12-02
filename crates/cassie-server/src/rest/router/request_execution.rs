@@ -218,14 +218,13 @@ async fn serve_admission_rejection_until(
     runtime: Arc<crate::runtime::RuntimeState>,
     deadline: tokio::time::Instant,
 ) {
-    if tokio::time::Instant::now() >= deadline {
+    if !crate::transport::run_before_deadline(
+        deadline,
+        serve_admission_rejection(stream, tls_config, write_timeout, handshakes),
+    )
+    .await
+    {
         runtime.record_rest_admission("overflow_timeout");
-        return;
-    }
-    tokio::select! {
-        biased;
-        () = tokio::time::sleep_until(deadline) => runtime.record_rest_admission("overflow_timeout"),
-        () = serve_admission_rejection(stream, tls_config, write_timeout, handshakes) => {}
     }
 }
 

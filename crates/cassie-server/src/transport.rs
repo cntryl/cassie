@@ -6,6 +6,27 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+/// Poll work only while its total deadline remains open. The clock check also
+/// covers a wake where the deadline passed but Tokio's timer has not fired yet.
+pub(crate) async fn run_before_deadline(
+    deadline: tokio::time::Instant,
+    work: impl Future<Output = ()>,
+) -> bool {
+    tokio::pin!(work);
+    let guarded = std::future::poll_fn(|context| {
+        if tokio::time::Instant::now() >= deadline {
+            Poll::Ready(false)
+        } else {
+            work.as_mut().poll(context).map(|()| true)
+        }
+    });
+    tokio::select! {
+        biased;
+        () = tokio::time::sleep_until(deadline) => false,
+        completed = guarded => completed,
+    }
+}
+
 pub(crate) fn transient_accept_error(error: &io::Error) -> bool {
     matches!(
         error.kind(),

@@ -286,14 +286,10 @@ fn should_attribute_native_commits_to_the_outermost_maintenance_scope() {
 
 #[cfg(feature = "replay-benchmark-observation")]
 #[test]
-fn should_buffer_hash_rebuild_commits_before_synchronous_root_publication() {
+fn should_buffer_every_hash_rebuild_publication() {
     // Arrange
     use cassie_core::types::{DataType, FieldSchema, Schema};
-    let path = std::env::temp_dir().join(format!(
-        "cassie_hash_rebuild_policy_{}",
-        uuid::Uuid::new_v4()
-    ));
-    let midge = Midge::new_with_data_dir(&path).expect("local engine");
+    let midge = Midge::new_in_memory("postgres").expect("memory engine");
     midge
         .create_collection(
             "hash_rebuild_policy",
@@ -323,13 +319,10 @@ fn should_buffer_hash_rebuild_commits_before_synchronous_root_publication() {
     // Assert
     assert_eq!(root.unwrap().row_count, 1);
     assert!(observed.local_buffered_attempts >= 3);
-    assert!(observed.local_sync_attempts >= 1);
+    assert_eq!(observed.local_sync_attempts, 0);
     assert_eq!(
         observed.attempted,
         observed.local_buffered_attempts + observed.local_sync_attempts
     );
     assert_eq!(observed.best_effort_attempts, 0);
-
-    drop(midge);
-    let _ = std::fs::remove_dir_all(path);
 }

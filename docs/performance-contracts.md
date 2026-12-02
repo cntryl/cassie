@@ -947,7 +947,8 @@ Every applicable owner emits evidence for every value on its declared axis. Thes
 
 The `tier5_connection_storm` diagnostic owner holds four authenticated pgwire sessions at a
 four-session limit, uses SSL negotiation replies to establish that eight overflow sockets are held
-open, and runs a burst of 24 additional connection attempts while an established client queries.
+open, and queries on an established client while those sockets remain occupied. It also launches
+24 additional connection attempts, but does not establish their precise overlap with the query.
 It records explicit `53300` rejections, EOF/reset closes, query latency, sample duration,
 runtime metrics during and after the burst, and one process RSS/cumulative CPU sample when `ps` is
 available. That process includes both server and clients and the sample is not a peak measurement.

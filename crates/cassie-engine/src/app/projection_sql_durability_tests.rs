@@ -63,9 +63,9 @@ fn should_acknowledge_default_local_row_writes_without_sync_maintenance() {
 }
 
 #[test]
-fn should_combine_eager_hash_publication_only_for_replayable_sql() {
+fn should_combine_eager_hash_publication_for_buffered_sql_modes() {
     let mut attempts = Vec::new();
-    for mode in ["strict", "replayable"] {
+    for mode in ["default", "replayable"] {
         // Arrange
         let (cassie, session) = sql_fixture();
         execute(&cassie, &session, "INSERT INTO replay_sql_data VALUES (1)");
@@ -98,12 +98,12 @@ fn should_combine_eager_hash_publication_only_for_replayable_sql() {
             .unwrap());
         attempts.push(observed.hash_maintenance_attempts);
     }
-    assert_eq!(attempts[0], attempts[1] + 1);
+    assert_eq!(attempts[0], attempts[1]);
 }
 
 #[test]
 fn should_retain_hash_debt_when_combined_metadata_publication_fails() {
-    for mode in ["strict", "replayable"] {
+    for mode in ["default", "replayable"] {
         // Arrange
         let (cassie, session) = sql_fixture();
         execute(&cassie, &session, "INSERT INTO replay_sql_data VALUES (1)");
@@ -132,7 +132,7 @@ fn should_retain_hash_debt_when_combined_metadata_publication_fails() {
 
         // Assert
         assert!(debt_after_failure, "{mode}");
-        assert_eq!(root_after_failure.is_some(), mode == "strict");
+        assert!(root_after_failure.is_none(), "{mode}");
         let root = repaired.root.expect("repaired root");
         assert_eq!(root.row_count, 2);
         assert_eq!(repaired.metadata.hashes.root.digest, Some(root.digest));
@@ -248,7 +248,7 @@ fn should_quarantine_remaining_sql_maintenance_after_unknown_hash_publication() 
 
 #[test]
 fn should_skip_absent_rollup_cleanup_only_for_effective_buffered_sql_commits() {
-    for mode in ["default", "strict", "replayable", "mixed_sequence"] {
+    for mode in ["default", "replayable", "mixed_sequence"] {
         // Arrange
         let (cassie, session) = sql_fixture();
         if mode == "mixed_sequence" {
@@ -288,16 +288,11 @@ fn should_skip_absent_rollup_cleanup_only_for_effective_buffered_sql_commits() {
         // Assert
         result.unwrap();
         assert_eq!(
-            observed.empty_rollup_cleanup_skips,
-            if mode == "replayable" { 2 } else { 0 },
+            observed.empty_rollup_cleanup_skips, 2,
             "{mode}: {observed:?}"
         );
-        if mode == "replayable" {
-            assert!(observed.primary_buffered_attempts > 0);
-        } else {
-            assert_eq!(observed.primary_buffered_attempts, 0);
-            assert!(observed.local_sync_attempts > 0);
-        }
+        assert!(observed.primary_buffered_attempts > 0);
+        assert_eq!(observed.local_sync_attempts, 0);
     }
 }
 
@@ -347,16 +342,9 @@ fn should_use_the_sealed_transaction_policy_for_transactional_copy_and_checkpoin
 
         // Assert
         commit.unwrap();
-        assert_eq!(
-            observed.empty_rollup_cleanup_skips,
-            if mixed { 0 } else { 2 }
-        );
-        if mixed {
-            assert_eq!(observed.primary_buffered_attempts, 0);
-            assert!(observed.local_sync_attempts > 0);
-        } else {
-            assert!(observed.primary_buffered_attempts > 0);
-        }
+        assert_eq!(observed.empty_rollup_cleanup_skips, 2);
+        assert!(observed.primary_buffered_attempts > 0);
+        assert_eq!(observed.local_sync_attempts, 0);
         assert_eq!(rows.rows(), &[vec![crate::types::Value::Int64(7)]]);
         assert_eq!(checkpoint.rows(), &[vec![crate::types::Value::Int64(1)]]);
     }
@@ -500,7 +488,7 @@ fn should_use_buffered_wal_for_declared_sql_projection_transaction() {
 }
 
 #[test]
-fn should_use_strict_policy_for_mixed_projection_transaction() {
+fn should_use_buffered_wal_for_mixed_projection_transaction() {
     // Arrange
     let (cassie, session) = sql_fixture();
     execute(&cassie, &session, "BEGIN");
@@ -526,14 +514,14 @@ fn should_use_strict_policy_for_mixed_projection_transaction() {
 
     // Assert
     result.unwrap();
-    assert_eq!(writes.first_policy, Some("local_sync"));
-    assert!(writes.local_sync_attempts > 0);
-    assert_eq!(writes.primary_buffered_attempts, 0);
+    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert_eq!(writes.local_sync_attempts, 0);
+    assert!(writes.primary_buffered_attempts > 0);
     assert_eq!(writes.best_effort_attempts, 0);
 }
 
 #[test]
-fn should_select_strict_policy_after_setval_without_currval_assignment() {
+fn should_keep_buffered_wal_after_setval_without_currval_assignment() {
     // Arrange
     let (cassie, session) = sql_fixture();
     for sql in [
@@ -563,8 +551,8 @@ fn should_select_strict_policy_after_setval_without_currval_assignment() {
 
     // Assert
     result.unwrap();
-    assert_eq!(writes.first_policy, Some("local_sync"));
-    assert_eq!(writes.primary_buffered_attempts, 0);
+    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert!(writes.primary_buffered_attempts > 0);
     assert!(
         currval.is_err(),
         "setval(..., false) must not assign currval"
@@ -596,8 +584,8 @@ fn should_restore_default_policy_after_savepoint_rollback() {
 
     // Assert
     result.unwrap();
-    assert!(writes.local_sync_attempts > 0);
-    assert_eq!(writes.primary_buffered_attempts, 0);
+    assert_eq!(writes.local_sync_attempts, 0);
+    assert!(writes.primary_buffered_attempts > 0);
 }
 
 #[test]
@@ -626,8 +614,8 @@ fn should_retain_sequence_effect_classification_after_savepoint_rollback() {
 
     // Assert
     result.unwrap();
-    assert_eq!(writes.first_policy, Some("local_sync"));
-    assert_eq!(writes.primary_buffered_attempts, 0);
+    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert!(writes.primary_buffered_attempts > 0);
     assert_eq!(writes.best_effort_attempts, 0);
 }
 
@@ -700,19 +688,20 @@ fn should_use_lazy_cloud_upload_for_declared_sql_projection_on_background_cloud(
 }
 
 #[test]
-fn should_not_downgrade_configured_cloud_strict_for_declared_sql_projection() {
+fn should_reject_strict_cloud_configuration_before_open() {
     // Arrange
-    let mixed = false;
+    let path = std::env::temp_dir().join(format!("cassie-strict-cloud-{}", uuid::Uuid::new_v4()));
 
     // Act
-    let policy = first_cloud_policy(true, mixed);
+    let result =
+        crate::midge::adapter::Midge::new_cloud_simulated_for_test(&path, "postgres", true);
 
     // Assert
-    assert_eq!(policy, Some("cloud_strict"));
+    assert!(result.is_err());
 }
 
 #[test]
-fn should_promote_a_mixed_sql_projection_to_cloud_strict_on_background_cloud() {
+fn should_keep_mixed_sql_projection_on_cloud_async() {
     // Arrange
     let mixed = true;
 
@@ -720,7 +709,7 @@ fn should_promote_a_mixed_sql_projection_to_cloud_strict_on_background_cloud() {
     let policy = first_cloud_policy(false, mixed);
 
     // Assert
-    assert_eq!(policy, Some("cloud_strict"));
+    assert_eq!(policy, Some("cloud_async"));
 }
 
 /// Runs a declared transaction whose deferred `ON CONFLICT DO UPDATE` loses to
@@ -790,7 +779,7 @@ fn should_keep_the_buffered_policy_for_a_lost_upsert_race_without_a_strict_effec
 }
 
 #[test]
-fn should_select_strict_for_a_lost_upsert_race_resolved_with_a_sequence_effect() {
+fn should_keep_buffered_for_a_lost_upsert_race_resolved_with_a_sequence_effect() {
     // Arrange
     let resolve_with_sequence = true;
 
@@ -798,6 +787,6 @@ fn should_select_strict_for_a_lost_upsert_race_resolved_with_a_sequence_effect()
     let writes = commit_after_losing_upsert_race(resolve_with_sequence);
 
     // Assert
-    assert_eq!(writes.first_policy, Some("local_sync"));
-    assert_eq!(writes.primary_buffered_attempts, 0);
+    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert!(writes.primary_buffered_attempts > 0);
 }

@@ -64,7 +64,7 @@ fn should_skip_native_commit_only_when_rollup_debt_is_absent() {
     absent.expect("absent debt cleanup");
     present.expect("present debt cleanup");
     assert_eq!(absent_commits.attempted, 0);
-    assert_eq!(present_commits.local_sync_attempts, 1);
+    assert_eq!(present_commits.local_buffered_attempts, 1);
     assert!(midge
         .maintenance_debt_for(&collection, ROLLUP_ARTIFACT)
         .unwrap()

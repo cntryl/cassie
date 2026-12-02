@@ -267,31 +267,32 @@ fn should_keep_existing_policy_for_undeclared_transaction() {
 }
 
 #[test]
-fn should_select_strict_policy_for_declared_strict_transaction() {
+fn should_not_leave_strict_mode_after_a_rejected_request() {
     // Arrange
     let (cassie, session) = sql_fixture();
     execute(&cassie, &session, "BEGIN");
-    execute(
-        &cassie,
+    let result = cassie.execute_sql(
         &session,
         "SET LOCAL cassie.projection_write_mode = 'strict'",
+        vec![],
     );
-    execute(
-        &cassie,
-        &session,
-        "INSERT INTO replay_sql_data (value) VALUES (7)",
-    );
+    execute(&cassie, &session, "ROLLBACK");
 
     // Act
-    let policy = session.projection_commit_policy(false);
-    execute(&cassie, &session, "COMMIT");
+    let displayed = cassie
+        .execute_sql(&session, "SHOW cassie.projection_write_mode", vec![])
+        .unwrap();
 
     // Assert
-    assert_eq!(policy, ProjectionCommitPolicy::Strict);
+    assert!(result.is_err());
+    assert_eq!(
+        displayed.rows(),
+        &[vec![crate::types::Value::String("default".into())]]
+    );
 }
 
 #[test]
-fn should_promote_declared_transaction_with_ddl_to_strict_policy() {
+fn should_record_strong_effect_classification_for_declared_transaction_with_ddl() {
     // Arrange
     let (cassie, session) = sql_fixture();
     declare_replayable(&cassie, &session);

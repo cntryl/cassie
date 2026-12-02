@@ -37,7 +37,7 @@ fn should_reconcile_committed_native_unknown_after_restart() {
     crate::midge::adapter::inject_native_commit_unknown_after_success();
 
     // Act
-    let result = cassie.replay_projection_batch_strict(batch.clone());
+    let result = cassie.replay_projection_batch(batch.clone());
     let fenced = cassie.midge.projection_metadata(&projection);
     let fenced_checkpoint = cassie.execute_sql(
         &session,
@@ -60,7 +60,7 @@ fn should_reconcile_committed_native_unknown_after_restart() {
         .projection_metadata(&projection)
         .unwrap()
         .unwrap();
-    let duplicate = recovered.replay_projection_batch_strict(batch).unwrap();
+    let duplicate = recovered.replay_projection_batch(batch).unwrap();
 
     // Assert
     assert!(result.is_err());
@@ -116,7 +116,7 @@ fn should_reconcile_committed_replay_when_postcommit_metadata_read_fails() {
     super::super::replay::inject_replay_postcommit_metadata_read_failure();
 
     // Act
-    let failed = cassie.replay_projection_batch_strict(batch.clone());
+    let failed = cassie.replay_projection_batch(batch.clone());
     let row = cassie.midge.get_document(&projection, "doc-1").unwrap();
     let event = cassie
         .midge
@@ -142,7 +142,7 @@ fn should_reconcile_committed_replay_when_postcommit_metadata_read_fails() {
             .unwrap()
     };
     let manifest_before_retry = export();
-    let retry = cassie.replay_projection_batch_strict(batch).unwrap();
+    let retry = cassie.replay_projection_batch(batch).unwrap();
     let manifest_after_retry = export();
     let catalog_after_retry = execute(&cassie, &session, &checkpoint_query);
     let row_after_retry = cassie.midge.get_document(&projection, "doc-1").unwrap();
@@ -217,7 +217,7 @@ fn assert_fresh_manifest_after_reconciliation(
     checkpoint_query: &str,
 ) {
     let fresh = cassie
-        .replay_projection_batch_strict(ProjectionReplayBatch {
+        .replay_projection_batch(ProjectionReplayBatch {
             projection: projection.to_owned(),
             source_identity: "orders".to_owned(),
             batch_id: "batch-2".to_owned(),
@@ -304,7 +304,7 @@ fn should_reconcile_aborted_native_unknown_after_restart() {
     crate::midge::adapter::inject_native_commit_unknown_before_commit();
 
     // Act
-    let failed = cassie.replay_projection_batch_strict(batch.clone());
+    let failed = cassie.replay_projection_batch(batch.clone());
     let fenced = cassie.midge.projection_metadata(&projection);
     cassie.shutdown();
     drop(cassie);
@@ -322,9 +322,9 @@ fn should_reconcile_aborted_native_unknown_after_restart() {
         .has_projection_event(&projection, "orders", "event-1")
         .unwrap();
     let applied = recovered
-        .replay_projection_batch_strict(batch.clone())
+        .replay_projection_batch(batch.clone())
         .unwrap();
-    let duplicate = recovered.replay_projection_batch_strict(batch).unwrap();
+    let duplicate = recovered.replay_projection_batch(batch).unwrap();
     let row = recovered.midge.get_document(&projection, "doc-1").unwrap();
 
     // Assert

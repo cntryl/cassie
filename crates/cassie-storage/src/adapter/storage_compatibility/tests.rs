@@ -14,6 +14,77 @@ fn memory_store() -> Midge {
     store
 }
 
+#[test]
+fn should_recover_compatibility_marker_when_the_data_family_is_flushed_before_process_loss() {
+    const CHILD: &str = "CASSIE_TEST_BUFFERED_LAYOUT_CHILD";
+    const MARKER: &str = "cassie-buffered-layout-flush-complete";
+    const TEST: &str = "adapter::storage_compatibility::tests::should_recover_compatibility_marker_when_the_data_family_is_flushed_before_process_loss";
+    if let Some(path) = std::env::var_os(CHILD) {
+        use std::io::Write;
+        let store = Midge::new_local_short_lease_for_test(
+            &path,
+            "postgres",
+            std::time::Duration::from_secs(2),
+        )
+        .unwrap();
+        store.ensure_families_ready().unwrap();
+        store.require_storage_layout_version(V2).unwrap();
+        store
+            .raw_put(StorageFamily::Data, b"buffered-layout-probe", b"feature")
+            .unwrap();
+        store
+            .flush_data_family_for_collection("postgres.public.probe")
+            .unwrap();
+        writeln!(std::io::stderr(), "{MARKER}").unwrap();
+        std::io::stderr().flush().unwrap();
+        std::process::abort();
+    }
+
+    // Arrange
+    let path =
+        std::env::temp_dir().join(format!("cassie-layout-buffered-{}", uuid::Uuid::new_v4()));
+
+    // Act
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST, "--test-threads=1"])
+        .env(CHILD, &path)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains(MARKER));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(output.status.signal(), Some(6));
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let recovered = loop {
+        match Midge::new_local_short_lease_for_test(
+            &path,
+            "postgres",
+            std::time::Duration::from_secs(2),
+        ) {
+            Ok(store) => break store,
+            Err(error)
+                if std::time::Instant::now() < deadline
+                    && error.to_string().contains("Writer lease held") =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(250))
+            }
+            Err(error) => panic!("failed to reopen after process loss: {error}"),
+        }
+    };
+
+    // Assert
+    assert_eq!(recovered.storage_layout_version().unwrap(), V2);
+    assert_eq!(
+        recovered
+            .raw_get(StorageFamily::Data, b"buffered-layout-probe")
+            .unwrap()
+            .as_deref(),
+        Some(&b"feature"[..])
+    );
+}
+
 fn marker(store: &Midge) -> Vec<u8> {
     store
         .raw_scan_prefix(StorageFamily::Schema, b"")

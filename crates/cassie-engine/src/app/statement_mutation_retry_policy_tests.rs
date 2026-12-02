@@ -131,7 +131,7 @@ enum Event {
         data: usize,
     },
     Resolved {
-        policy: ProjectionCommitPolicy,
+        strong_effect_observed: bool,
         native: SequenceCursor,
         published: SequenceCursor,
     },
@@ -211,7 +211,8 @@ pub(super) fn resolved(cassie: &Cassie, staging: &CassieSession) {
             let published = sequence(cassie);
             let native = cassie.midge.get_sequence(&published.name).unwrap().unwrap();
             witness.events.push(Event::Resolved {
-                policy: staging.projection_commit_policy(false),
+                strong_effect_observed: staging.projection_commit_policy(false)
+                    == ProjectionCommitPolicy::Strict,
                 native: native.cursor(),
                 published: published.cursor(),
             });
@@ -379,11 +380,7 @@ fn assert_successful_retry(sequence_effect: bool) {
     } else {
         fixture.cursor
     };
-    let expected_policy = if sequence_effect {
-        DurabilityPolicy::Sync
-    } else {
-        DurabilityPolicy::Buffered
-    };
+    let expected_policy = DurabilityPolicy::Buffered;
 
     // Assert
     result.unwrap();
@@ -397,11 +394,7 @@ fn assert_successful_retry(sequence_effect: bool) {
             },
             Event::ResolverEntered { data: 0 },
             Event::Resolved {
-                policy: if sequence_effect {
-                    ProjectionCommitPolicy::Strict
-                } else {
-                    ProjectionCommitPolicy::Replayable
-                },
+                strong_effect_observed: sequence_effect,
                 native: expected_cursor,
                 published: expected_cursor
             },
@@ -416,22 +409,14 @@ fn assert_successful_retry(sequence_effect: bool) {
         1,
         "actual native Data attempts: {report:?}"
     );
-    assert_eq!(
-        report.data[0].policy,
-        if sequence_effect {
-            "local_sync"
-        } else {
-            "local_buffered"
-        }
-    );
+    assert_eq!(report.data[0].policy, "local_buffered");
     assert!(report.data[0].succeeded);
     assert!(!report.data[0].outcome_unknown);
     assert_eq!(report.native.failed, 0);
     assert_eq!(report.native.outcome_unknown, 0);
     assert_eq!(
-        report.native.empty_rollup_cleanup_skips,
-        if sequence_effect { 0 } else { 2 },
-        "the successful retry's policy selects cleanup behavior"
+        report.native.empty_rollup_cleanup_skips, 2,
+        "the confirmed buffered retry selects cleanup behavior"
     );
     assert_eq!(rows.rows(), &[vec![Value::Int64(1)]]);
     assert_eq!(checkpoint.rows(), &[vec![Value::Int64(7)]]);

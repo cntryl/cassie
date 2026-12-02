@@ -25,7 +25,7 @@ fn should_reject_new_empty_document_ids_before_publishing_replay() {
     };
     let accepted = make_batch("control", " ", Some(serde_json::json!({"val": 11})), 1);
     cassie
-        .replay_projection_batch_strict(accepted.clone())
+        .replay_projection_batch(accepted.clone())
         .unwrap();
     let mut rejected = make_batch("empty-put", "", Some(serde_json::json!({"val": 37})), 3);
     let valid_before_rejection =
@@ -36,10 +36,10 @@ fn should_reject_new_empty_document_ids_before_publishing_replay() {
     let rejected_delete = make_batch("empty-delete", "", None, 2);
 
     // Act
-    let put = cassie.replay_projection_batch_strict(rejected.clone());
-    let retry = cassie.replay_projection_batch_strict(rejected);
-    let delete = cassie.replay_projection_batch_strict(rejected_delete);
-    let accepted_retry = cassie.replay_projection_batch_strict(accepted).unwrap();
+    let put = cassie.replay_projection_batch(rejected.clone());
+    let retry = cassie.replay_projection_batch(rejected);
+    let delete = cassie.replay_projection_batch(rejected_delete);
+    let accepted_retry = cassie.replay_projection_batch(accepted).unwrap();
     let metadata = cassie
         .midge
         .projection_metadata(&projection)
@@ -151,7 +151,7 @@ fn should_export_the_committed_projection_selected_by_manifest_alias() {
     );
     let projection = cassie.midge.canonical_collection_name("analytics.events");
     cassie
-        .replay_projection_batch_strict(ProjectionReplayBatch {
+        .replay_projection_batch(ProjectionReplayBatch {
             projection: projection.clone(),
             source_identity: "stream".into(),
             batch_id: "batch-1".into(),

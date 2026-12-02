@@ -177,7 +177,7 @@ impl Storm {
         );
         drop(held);
 
-        self.cancel_held_query().await;
+        let _cancel_statement = self.cancel_held_query().await;
 
         close(self.sessions.pop().expect("occupied session")).await;
         let recovery_started = Instant::now();
@@ -214,7 +214,7 @@ impl Storm {
         );
         BURST
     }
-    async fn cancel_held_query(&mut self) {
+    async fn cancel_held_query(&mut self) -> tokio_postgres::Statement {
         // Keep a portal suspended so its query cancellation remains registered.
         let transaction = self.sessions[0]
             .client
@@ -264,6 +264,7 @@ impl Storm {
             .rollback()
             .await
             .expect("rollback canceled transaction");
+        statement
     }
 }
 

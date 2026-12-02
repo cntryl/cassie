@@ -109,4 +109,7 @@ in-memory map and real Midge in-memory family setup. Three full runs gave
 **0.868 / 0.868 / 0.869 ms p50**, with **1.997 / 2.089 / 2.050 ms p95**.
 Cassie still made 15,560 commits per 1,000 events. The mock passed checks
 for final values, rollback and a reader holding a snapshot across a writer's
-commit. Its own map has a measurable cost and it exercises no WAL or disk.
+commit. The shim rejects concurrent range-conflict validation and models
+only the transaction behavior used here. Its own map and lack of WAL make
+the measured latency specific to this implementation. Subtracting it from
+a real-engine run would misstate Midge's cost.

@@ -15,7 +15,8 @@ The first activation of an incompatible storage format on an open engine has a
 separate reader-compatibility admission step. Cassie publishes the minimum-reader
 marker with buffered WAL, then observes the natural local or cloud durable WAL
 frontier before admitting format data in another family. This may delay format
-activation or opening an already-upgraded store; ordinary transactions still
+activation or opening a store; the baseline marker is fenced before data-family
+publication, and ordinary transactions still
 request buffered WAL and do not wait for this frontier. Cassie does not request
 a flush or an early cloud seal for this admission. If the marker outcome or its
 durable frontier cannot be established, activation fails without publishing the

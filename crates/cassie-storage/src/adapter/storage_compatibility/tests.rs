@@ -15,6 +15,31 @@ fn memory_store() -> Midge {
 }
 
 #[test]
+fn should_fence_the_fresh_baseline_marker_before_data_family_publication() {
+    // Arrange
+    let path =
+        std::env::temp_dir().join(format!("cassie-layout-baseline-{}", uuid::Uuid::new_v4()));
+    let store =
+        Midge::new_local_short_lease_for_test(&path, "postgres", std::time::Duration::from_secs(2))
+            .unwrap();
+    let schema = store.get_or_create_family(StorageFamily::Schema).unwrap();
+    store.ensure_lexkey_layout_ready(&schema).unwrap();
+
+    // Act
+    store
+        .fence_existing_storage_compatibility(schema.id())
+        .unwrap();
+    let frontier = store.engine.metrics().get_durability_frontiers();
+
+    // Assert
+    assert!(frontier.wal_local_durable_seq >= frontier.current_sequence);
+    assert!(matches!(
+        *store.compatibility_gate.lock(),
+        Some(super::Compatibility::V1)
+    ));
+}
+
+#[test]
 fn should_quarantine_an_unknown_compatibility_marker_commit() {
     for after_success in [false, true] {
         // Arrange

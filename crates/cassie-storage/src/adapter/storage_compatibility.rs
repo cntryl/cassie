@@ -219,7 +219,7 @@ impl Midge {
         let current = Compatibility::parse(&marker)
             .ok_or_else(|| Self::incompatible_layout_marker(&marker))?;
         let target = required.max(current);
-        if target == Compatibility::V1 || fenced.is_some_and(|level| level >= target) {
+        if fenced.is_some_and(|level| level >= target) {
             return Ok(());
         }
 

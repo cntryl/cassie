@@ -220,3 +220,163 @@ fn should_record_sequential_wire_transaction_workers_before_each_ready_response(
         .expect("wire transaction completed");
     });
 }
+
+fn worker_totals(cassie: &Cassie, operation: &str) -> crate::runtime::PgwireWorkerTotals {
+    cassie
+        .runtime()
+        .snapshot()
+        .pgwire
+        .worker_observations
+        .get(operation)
+        .cloned()
+        .unwrap_or_default()
+}
+
+struct PreparedWorkerFixture {
+    cassie: Arc<Cassie>,
+    client: tokio_postgres::Client,
+    driver: tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,
+    server: tokio::task::JoinHandle<Result<(), crate::app::CassieError>>,
+    shutdown: Arc<crate::shutdown::Shutdown>,
+}
+
+impl PreparedWorkerFixture {
+    async fn start() -> Self {
+        let config = CassieRuntimeConfig {
+            password: uuid::Uuid::new_v4().to_string(),
+            ..CassieRuntimeConfig::default()
+        };
+        let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+        cassie.startup().unwrap();
+        let observer = cassie.create_session("root", None);
+        for sql in [
+            "CREATE TABLE prepared_worker_rows (n INT)",
+            "CREATE TABLE prepared_worker_checkpoint (position INT)",
+            "INSERT INTO prepared_worker_checkpoint VALUES (0)",
+        ] {
+            cassie.execute_sql(&observer, sql, vec![]).unwrap();
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+        let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+            listener,
+            Arc::clone(&cassie),
+            config.clone(),
+            Arc::clone(&shutdown),
+        ));
+        let mut connection_config = tokio_postgres::Config::new();
+        connection_config
+            .host("127.0.0.1")
+            .port(address.port())
+            .user("root")
+            .password(&config.password)
+            .dbname("postgres");
+        let (client, connection) = connection_config
+            .connect(tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        Self {
+            cassie,
+            client,
+            driver: tokio::spawn(connection),
+            server,
+            shutdown,
+        }
+    }
+}
+
+#[test]
+fn should_attribute_prepared_wire_writes_and_their_commit_to_their_own_workers() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            // Arrange
+            let PreparedWorkerFixture {
+                cassie,
+                client,
+                driver,
+                server,
+                shutdown,
+            } = PreparedWorkerFixture::start().await;
+            let observer = cassie.create_session("root", None);
+            let insert = client
+                .prepare_typed(
+                    "INSERT INTO prepared_worker_rows VALUES ($1)",
+                    &[tokio_postgres::types::Type::INT4],
+                )
+                .await
+                .unwrap();
+            let checkpoint = client
+                .prepare_typed(
+                    "UPDATE prepared_worker_checkpoint SET position = $1",
+                    &[tokio_postgres::types::Type::INT4],
+                )
+                .await
+                .unwrap();
+
+            // Act
+            client.batch_execute("BEGIN").await.unwrap();
+            client
+                .batch_execute("SET LOCAL cassie.projection_write_mode = 'replayable'")
+                .await
+                .unwrap();
+            let bind_before = worker_totals(&cassie, "pgwire_bind_plan");
+            let execute_before = worker_totals(&cassie, "pgwire_extended_query");
+            assert_eq!(client.execute(&insert, &[&1_i32]).await.unwrap(), 1);
+            let bind_after_insert = worker_totals(&cassie, "pgwire_bind_plan");
+            let execute_after_insert = worker_totals(&cassie, "pgwire_extended_query");
+            assert_eq!(client.execute(&checkpoint, &[&1_i32]).await.unwrap(), 1);
+            let bind_after_checkpoint = worker_totals(&cassie, "pgwire_bind_plan");
+            let execute_after_checkpoint = worker_totals(&cassie, "pgwire_extended_query");
+            let commit_before = worker_totals(&cassie, "pgwire_simple_query");
+            client.batch_execute("COMMIT").await.unwrap();
+            let commit_after = worker_totals(&cassie, "pgwire_simple_query");
+            let rows = cassie
+                .execute_sql(&observer, "SELECT n FROM prepared_worker_rows", vec![])
+                .unwrap();
+            let position = cassie
+                .execute_sql(
+                    &observer,
+                    "SELECT position FROM prepared_worker_checkpoint",
+                    vec![],
+                )
+                .unwrap();
+            drop(client);
+            driver.abort();
+            shutdown.request();
+            server.await.unwrap().unwrap();
+
+            // Assert
+            assert_eq!(bind_after_insert.workers - bind_before.workers, 1);
+            assert_eq!(execute_after_insert.workers - execute_before.workers, 1);
+            assert_eq!(bind_after_checkpoint.workers - bind_after_insert.workers, 1);
+            assert_eq!(
+                execute_after_checkpoint.workers - execute_after_insert.workers,
+                1
+            );
+            assert_eq!(commit_after.workers - commit_before.workers, 1);
+            assert_eq!(
+                commit_after.workers_without_observation
+                    - commit_before.workers_without_observation,
+                0
+            );
+            assert_eq!(
+                commit_after.post_commit_calls - commit_before.post_commit_calls,
+                1
+            );
+            assert!(
+                commit_after.native_primary_buffered_attempts
+                    > commit_before.native_primary_buffered_attempts
+            );
+            assert!(commit_after.native_hash_attempts > commit_before.native_hash_attempts);
+            assert_eq!(rows.rows(), &[vec![Value::Int64(1)]]);
+            assert_eq!(position.rows(), &[vec![Value::Int64(1)]]);
+        })
+        .await
+        .expect("prepared wire transaction completed");
+    });
+}

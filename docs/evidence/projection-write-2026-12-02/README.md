@@ -7,6 +7,9 @@ Three additional 1,000-sample runs with unfinished derived work and two
 `environment.json` identifies the host, Docker VM and per-run data volume.
 The host client and container have separate resource observations. Each named
 run records its source identity. `sha256.json` covers the archive members.
+Three additional 1,000-sample volatile mock reports and their sources are in
+`mock/`. For the pgwire, policy, debt and mock runs, the environment file also
+contains summed host-process CPU at launch, expressed as a percentage of one core.
 
 The two `worker-reports/` files are short, instrumented observations taken on
 a busy host. They can be passed directly to
@@ -39,6 +42,13 @@ separately traced local runs at initial row counts zero and 600.
   set to the driver and executable identity, and `MIDGE_DIRECT_POLICY` set to
   `buffered` or `sync`. It verifies the final row and checkpoint on a clean
   reopen. The raw pgwire cases verify live reads.
+- For the volatile transaction mock, put the included `mock/shim/` crate
+  beside a disposable workspace at the pgwire driver commit above. Apply
+  `mock/workspace.patch` to that workspace, then build and run its
+  `tier4_projection_write` target with the `memory` fixture. The scratch
+  receipts give the exact shim, driver and executable hashes. The shim
+  delegates column-family setup to real in-memory Midge. Its transactional
+  state lives only in process memory.
 
 See the [pgwire driver configuration](../../pgwire-projection-write-benchmark.md)
 and [latency and call-site interpretation](../../projection-write-diagnosis.md).

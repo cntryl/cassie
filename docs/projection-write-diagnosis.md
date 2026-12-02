@@ -45,6 +45,10 @@ One native Apple M5 with macOS 27.2.1, 24 GiB RAM and Rust 1.100.0 produced
 the following measurements. Each cell lists three independent run medians.
 The wire baseline began with an empty, unindexed projection, used one warm
 connection and verified 1,200 rows and checkpoint 1,200 after each run.
+The host had been quieted for these baseline runs. Start-of-run process
+snapshots showed about 0.7–1.8 CPU cores in use across the host. The matched
+policy experiment below had more variable starting load, about 1.0–4.6
+cores. These snapshots describe load at launch only.
 
 | Workload | p50 in ms |
 | --- | --- |
@@ -98,3 +102,11 @@ the checkpoint UPDATE and 0.624 ms for COMMIT. The whole transaction took
 2.151 ms median in this profile. The per-exchange medians have independent
 distributions. Both prepared statements dispatch planning, description and
 execution workers on this driver path.
+
+In a third experiment, a volatile storage mock replaced Midge's transaction
+work and retained Cassie's SQL and maintenance code. It used an ordered
+in-memory map and real Midge in-memory family setup. Three full runs gave
+**0.868 / 0.868 / 0.869 ms p50**, with **1.997 / 2.089 / 2.050 ms p95**.
+Cassie still made 15,560 commits per 1,000 events. The mock passed checks
+for final values, rollback and a reader holding a snapshot across a writer's
+commit. Its own map has a measurable cost and it exercises no WAL or disk.

@@ -83,17 +83,23 @@ def report(path):
         f"{name} {elapsed:.3f}" for name, elapsed in zip(EXCHANGES, phase_times)))
     for phase in (2, 3):
         times = []
+        for trace in traces:
+            before, after = trace[phase:phase + 2]
+            if not counter_delta(before, after, "workers") or counter_delta(
+                    before, after, "workers_without_observation"):
+                raise ValueError(f"{EXCHANGES[phase]} is missing worker attribution")
         for label, worker in (("bind plan", "pgwire_bind_plan"), ("describe", "pgwire_describe"),
                               ("execute", "pgwire_extended_query")):
             calls = []
             durations = []
             for trace in traces:
                 before, after = trace[phase:phase + 2]
-                if counter_delta(before, after, "workers_without_observation", worker):
-                    raise ValueError(f"incomplete worker attribution for {EXCHANGES[phase]}")
                 calls.append(counter_delta(before, after, "workers", worker))
                 durations.append(counter_delta(before, after, "operation_elapsed_ns", worker))
-            times.append(f"{label} {statistics.median(calls):g} / {statistics.median(durations)/1e3:.0f}")
+            if any(calls):
+                times.append(f"{label} {statistics.median(calls):g} / {statistics.median(durations)/1e3:.0f}")
+            else:
+                times.append(f"{label} no observed calls")
         print(f"  {EXCHANGES[phase]} worker p50 (calls / µs)  " + "  ".join(times))
     print(f"  COMMIT worker p50  post-commit {per_commit('post_commit_elapsed_ns')/1e6:.3f} ms"
           f"  native commit calls {per_commit('native_elapsed_ns')/1e6:.3f} ms (overlap)")
@@ -103,10 +109,14 @@ def report(path):
             ("sync", "native_sync_attempts"), ("column", "native_column_attempts"),
             ("hash", "native_hash_attempts"), ("time-series", "native_time_series_attempts"),
             ("outside named scopes", "native_primary_attempts"))))
-    print("  Midge engine totals over measured window  " + "  ".join(
-        f"{label} {data['native_after'][key] - data['native_before'][key]}" for label, key in (
-            ("WAL fsyncs", "wal_fsync_count"), ("ledger file syncs", "wal_ledger_file_syncs"),
-            ("ledger directory syncs", "wal_ledger_directory_syncs"))))
+    engine = []
+    for label, key in (("WAL fsyncs", "wal_fsync_count"), ("ledger file syncs", "wal_ledger_file_syncs"),
+                       ("ledger directory syncs", "wal_ledger_directory_syncs")):
+        delta = data["native_after"][key] - data["native_before"][key]
+        if delta < 0:
+            raise ValueError(f"engine counter {key} went backwards")
+        engine.append(f"{label} {delta}")
+    print("  Midge engine totals over measured window  " + "  ".join(engine))
 
 
 def main():

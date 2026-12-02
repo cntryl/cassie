@@ -8,6 +8,134 @@ use super::{
     ProjectionOutputFailurePoint, Schema,
 };
 
+type RootPublicationPause = Box<dyn FnOnce()>;
+thread_local! {
+    static BEFORE_REPLAYABLE_ROOT_COMMIT: std::cell::RefCell<Option<RootPublicationPause>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn pause_before_replayable_root_commit() {
+    if let Some(pause) = BEFORE_REPLAYABLE_ROOT_COMMIT.with(|slot| slot.borrow_mut().take()) {
+        pause();
+    }
+}
+
+#[test]
+fn should_quarantine_unknown_replayable_root_publication_before_or_after_commit() {
+    for after_success in [false, true] {
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").unwrap();
+        let collection = midge.canonical_collection_name("unknown_root");
+        midge
+            .create_collection(
+                &collection,
+                Schema {
+                    fields: vec![FieldSchema {
+                        name: "value".to_owned(),
+                        data_type: cassie_core::types::DataType::Text,
+                        nullable: false,
+                    }],
+                },
+            )
+            .unwrap();
+        midge
+            .put_document(
+                &collection,
+                Some("one".into()),
+                serde_json::json!({"value": "one"}),
+            )
+            .unwrap();
+        let relation = midge.row_schema(&collection).unwrap().relation_id;
+        BEFORE_REPLAYABLE_ROOT_COMMIT.with(|slot| {
+            slot.replace(Some(Box::new(move || {
+                if after_success {
+                    super::inject_native_commit_unknown_after_success();
+                } else {
+                    super::inject_native_commit_unknown_before_commit();
+                }
+            })))
+        });
+
+        // Act
+        let result = midge.rebuild_projection_hashes_inner(&collection, Some(relation));
+        let subsequent = midge.check_storage_recovery_required();
+
+        // Assert
+        assert!(result.is_err(), "after_success={after_success}");
+        assert!(subsequent.is_err(), "after_success={after_success}");
+    }
+}
+
+#[test]
+fn should_not_overwrite_metadata_changed_after_the_replayable_root_snapshot() {
+    // Arrange
+    let midge = Arc::new(Midge::new_in_memory("postgres").unwrap());
+    let collection = midge.canonical_collection_name("root_metadata_race");
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "value".to_owned(),
+                    data_type: cassie_core::types::DataType::Text,
+                    nullable: false,
+                }],
+            },
+        )
+        .unwrap();
+    midge
+        .put_document(
+            &collection,
+            Some("one".into()),
+            serde_json::json!({"value": "one"}),
+        )
+        .unwrap();
+    let relation = midge.row_schema(&collection).unwrap().relation_id;
+    let (paused_tx, paused_rx) = mpsc::channel();
+    let (resume_tx, resume_rx) = mpsc::channel();
+
+    // Act
+    let result = thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            BEFORE_REPLAYABLE_ROOT_COMMIT.with(|slot| {
+                slot.replace(Some(Box::new(move || {
+                    paused_tx.send(()).unwrap();
+                    resume_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                })))
+            });
+            midge.rebuild_projection_hashes_inner(&collection, Some(relation))
+        });
+        paused_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("metadata snapshot captured");
+        let mut metadata = midge.projection_metadata(&collection).unwrap().unwrap();
+        metadata.source_checkpoint = Some("concurrent-checkpoint".into());
+        midge.put_projection_metadata(&metadata).unwrap();
+        resume_tx.send(()).unwrap();
+        worker.join().unwrap()
+    });
+    let latest = midge.projection_metadata(&collection).unwrap().unwrap();
+    let root_after_conflict = midge.root_hash(&collection).unwrap();
+    midge.rebuild_projection_hashes(&collection).unwrap();
+
+    // Assert
+    assert!(result.is_err());
+    assert!(root_after_conflict.is_none());
+    assert_eq!(
+        latest.source_checkpoint.as_deref(),
+        Some("concurrent-checkpoint")
+    );
+    assert_eq!(
+        midge
+            .projection_metadata(&collection)
+            .unwrap()
+            .unwrap()
+            .source_checkpoint
+            .as_deref(),
+        Some("concurrent-checkpoint")
+    );
+    assert!(midge.root_hash(&collection).unwrap().is_some());
+}
+
 #[test]
 fn should_bound_fresh_projection_output_write_batches() {
     // Arrange

@@ -88,8 +88,10 @@ candidate must guard the entire scan-to-commit interval against both adapter
 range deletes and escaped native writable transactions without deadlocking with
 repeatable-read commits, preserve the existing raw interop boundary, and fall
 back before staging any partial derived publication when eligibility fails.
-The 512-row fast path would not cover the measured workload after row 512;
-stale or missing metadata cannot establish an exact larger-table count. No
+The proposed true 512-row cap would stop covering the growing data collection
+after row 512; the checkpoint collection remains small, and the baseline's
+metadata-based threshold may itself be stale. Missing or stale metadata cannot
+establish an exact larger-table count. No
 same-transaction hash publication is selected or implemented by this record.
 
 Issue [#1277](https://github.com/cntryl/cassie/issues/1277) investigates a

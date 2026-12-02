@@ -37,6 +37,10 @@ fn should_scan_snapshot_and_staged_row_changes_as_one_bounded_view() {
     tx.delete(b"hash-proof/b".to_vec()).unwrap();
     tx.put(b"hash-proof/c".to_vec(), b"new-c".to_vec(), None)
         .unwrap();
+    tx.put(b"hash-proof/d".to_vec(), b"new-d".to_vec(), None)
+        .unwrap();
+    tx.put(b"hash-proof/e".to_vec(), b"new-e".to_vec(), None)
+        .unwrap();
 
     // Act
     let scan = tx
@@ -58,7 +62,8 @@ fn should_scan_snapshot_and_staged_row_changes_as_one_bounded_view() {
         entries,
         vec![
             (b"hash-proof/a".to_vec(), b"new-a".to_vec()),
-            (b"hash-proof/c".to_vec(), b"new-c".to_vec())
+            (b"hash-proof/c".to_vec(), b"new-c".to_vec()),
+            (b"hash-proof/d".to_vec(), b"new-d".to_vec())
         ]
     );
 }

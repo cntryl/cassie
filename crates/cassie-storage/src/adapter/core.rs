@@ -123,7 +123,8 @@ pub struct Midge {
     pub(super) engine: Engine,
     write_policy: super::storage_config::WritePolicy,
     pub(super) native_memory_configuration: NativeMemoryConfiguration,
-    compatibility_gate: Mutex<()>,
+    compatibility_gate: Mutex<Option<storage_compatibility::Compatibility>>,
+    compatibility_is_memory: bool,
     bootstrap_gate: Mutex<()>,
     pub(super) storage_layout: OnceLock<StorageLayout>,
     pub(super) database_families: RwLock<BTreeMap<String, super::DatabaseFamily>>,
@@ -322,11 +323,13 @@ impl Midge {
         writer_handoff_enabled: bool,
     ) -> Result<Self, CassieError> {
         let native_memory_configuration = NativeMemoryConfiguration::from_options(&options);
+        let compatibility_is_memory = matches!(options.storage(), cntryl_midge::Storage::InMemory);
         Ok(Self {
             engine: open_midge_engine(options, writer_handoff_enabled)?,
             native_memory_configuration,
             write_policy,
-            compatibility_gate: Mutex::new(()),
+            compatibility_gate: Mutex::new(None),
+            compatibility_is_memory,
             bootstrap_gate: Mutex::new(()),
             storage_layout: OnceLock::new(),
             database_families: RwLock::new(BTreeMap::new()),
@@ -616,6 +619,7 @@ impl Midge {
         }
 
         self.ensure_lexkey_layout_ready(&schema)?;
+        self.fence_existing_storage_compatibility(schema.id())?;
         self.replay_database_lifecycle_operations(&schema)?;
         let default_family = self.ensure_default_database(&schema)?;
         let database_families = self.load_database_families(&schema)?;

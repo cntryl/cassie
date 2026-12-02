@@ -15,6 +15,54 @@ fn memory_store() -> Midge {
 }
 
 #[test]
+fn should_quarantine_an_unknown_compatibility_marker_commit() {
+    for after_success in [false, true] {
+        // Arrange
+        let store = memory_store();
+        if after_success {
+            crate::adapter::inject_native_commit_unknown_after_success();
+        } else {
+            crate::adapter::inject_native_commit_unknown_before_commit();
+        }
+
+        // Act
+        let result = store.require_storage_layout_version(V2);
+
+        // Assert
+        assert!(result.is_err());
+        assert!(store.check_storage_recovery_required().is_err());
+        assert!(store.compatibility_gate.lock().is_none());
+    }
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_fence_a_local_marker_through_the_natural_wal_frontier_once() {
+    // Arrange
+    let path =
+        std::env::temp_dir().join(format!("cassie-layout-frontier-{}", uuid::Uuid::new_v4()));
+    let store =
+        Midge::new_local_short_lease_for_test(&path, "postgres", std::time::Duration::from_secs(2))
+            .unwrap();
+    store.ensure_families_ready().unwrap();
+
+    // Act
+    let (first, first_writes) =
+        crate::adapter::observe_native_commits(|| store.require_storage_layout_version(V2));
+    let first_frontier = store.engine.metrics().get_durability_frontiers();
+    let (second, second_writes) =
+        crate::adapter::observe_native_commits(|| store.require_storage_layout_version(V2));
+
+    // Assert
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(first_writes.local_buffered_attempts, 1);
+    assert_eq!(first_writes.local_sync_attempts, 0);
+    assert!(first_frontier.wal_local_durable_seq >= first_frontier.current_sequence);
+    assert_eq!(second_writes.attempted, 0);
+}
+
+#[test]
 fn should_recover_compatibility_marker_when_the_data_family_is_flushed_before_process_loss() {
     const CHILD: &str = "CASSIE_TEST_BUFFERED_LAYOUT_CHILD";
     const MARKER: &str = "cassie-buffered-layout-flush-complete";

@@ -7,6 +7,35 @@ impl super::AdapterTransaction {
     pub(in crate::adapter) fn publishes_natively(&self) -> bool {
         !self.suppress_commit && self.overlay.is_none()
     }
+
+    pub(in crate::adapter) fn commit_with_native_sequence(
+        mut self,
+        options: WriteOptions,
+    ) -> Result<u64, super::AdapterCommitError> {
+        require_buffered_policy(options)?;
+        if !self.publishes_natively() || self.row_keys.is_some() {
+            return Err(super::AdapterCommitError::Cassie(
+                super::CassieError::Unsupported(
+                    "a native compatibility marker commit is required".to_owned(),
+                ),
+            ));
+        }
+        let inner = self.inner.take().expect("commit consumes its transaction");
+        let mut sequence = None;
+        if let Some(publication) = self.publication {
+            publication.publish_current(|| {
+                let committed = commit_native_transaction_with_sequence(inner, options)?;
+                sequence = Some(committed);
+                Ok(())
+            })?;
+        } else {
+            sequence = Some(
+                commit_native_transaction_with_sequence(inner, options)
+                    .map_err(super::AdapterCommitError::Native)?,
+            );
+        }
+        Ok(sequence.expect("successful native commit returns a sequence"))
+    }
 }
 
 pub(super) fn require_buffered_policy(
@@ -30,6 +59,13 @@ pub(super) fn commit_native_transaction(
     transaction: cntryl_midge::Transaction,
     options: WriteOptions,
 ) -> Result<(), cntryl_midge::MidgeError> {
+    commit_native_transaction_with_sequence(transaction, options).map(|_| ())
+}
+
+fn commit_native_transaction_with_sequence(
+    transaction: cntryl_midge::Transaction,
+    options: WriteOptions,
+) -> Result<u64, cntryl_midge::MidgeError> {
     #[cfg(any(test, feature = "storage-test-hooks"))]
     if INJECT_NATIVE_ABORT_UNKNOWN.with(|flag| flag.replace(false)) {
         drop(transaction);
@@ -39,10 +75,10 @@ pub(super) fn commit_native_transaction(
     }
     #[cfg(feature = "replay-benchmark-observation")]
     let result = super::super::native_metrics::observe_native_commit(options, || {
-        transaction.commit(options)
+        transaction.commit_with_sequence(options)
     });
     #[cfg(not(feature = "replay-benchmark-observation"))]
-    let result = transaction.commit(options);
+    let result = transaction.commit_with_sequence(options);
     #[cfg(any(test, feature = "storage-test-hooks"))]
     if result.is_ok() && INJECT_NATIVE_COMMIT_UNKNOWN.with(|flag| flag.replace(false)) {
         return Err(cntryl_midge::MidgeError::OutcomeUnknown(

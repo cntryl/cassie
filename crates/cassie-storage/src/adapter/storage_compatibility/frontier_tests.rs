@@ -56,5 +56,8 @@ fn should_propagate_a_frontier_probe_failure() {
     let result = wait_for_frontier(FrontierKind::Local, 7, Duration::from_secs(1), failure);
 
     // Assert
-    assert!(result.unwrap_err().to_string().contains("frontier unavailable"));
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("frontier unavailable"));
 }

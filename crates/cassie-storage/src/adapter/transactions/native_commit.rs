@@ -9,6 +9,23 @@ impl super::AdapterTransaction {
     }
 }
 
+pub(super) fn require_buffered_policy(
+    options: WriteOptions,
+) -> Result<(), super::AdapterCommitError> {
+    if matches!(
+        options.policy(),
+        cntryl_midge::DurabilityPolicy::Buffered | cntryl_midge::DurabilityPolicy::CloudAsync
+    ) {
+        Ok(())
+    } else {
+        Err(super::AdapterCommitError::Cassie(
+            super::CassieError::Unsupported(
+                "Cassie writes require WAL-backed buffered or cloud-async durability".to_owned(),
+            ),
+        ))
+    }
+}
+
 pub(super) fn commit_native_transaction(
     transaction: cntryl_midge::Transaction,
     options: WriteOptions,

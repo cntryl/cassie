@@ -34,7 +34,7 @@ impl Midge {
             serde_json::to_vec(report).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(projection_repair_report_key(&report.report_id), value, None)
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -62,7 +62,7 @@ impl Midge {
             tx.delete(key_encoding::projection_comparison_report_key(id))
                 .map_err(CassieError::from)?;
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }

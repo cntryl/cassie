@@ -341,7 +341,7 @@ impl Midge {
         Self::assert_replay_metadata_in_tx(&mut tx, &metadata.collection, expected)?;
         Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;
         check_projection_metadata_persistence_failure_point()?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -355,7 +355,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&metadata.collection)?;
         Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;
         check_projection_metadata_persistence_failure_point()?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -388,7 +388,7 @@ impl Midge {
         tx.delete(Self::projection_key(&collection))
             .map_err(CassieError::from)?;
         Self::delete_keys_with_prefix(&mut tx, Self::projection_event_prefix(&collection))?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -478,7 +478,7 @@ impl Midge {
             )
             .map_err(CassieError::from)?;
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -520,7 +520,7 @@ impl Midge {
             .map_err(CassieError::from)?;
         Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;
         check_projection_metadata_persistence_failure_point()?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 }
@@ -547,7 +547,7 @@ mod checkpoint_snapshot_tests {
         let collection = midge.canonical_collection_name("checkpoint_fixture");
         let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
         tx.delete(Midge::projection_key(&collection)).unwrap();
-        tx.commit(midge.write_options_sync()).unwrap();
+        tx.commit(midge.write_options_buffered()).unwrap();
         let controls = TestRequest::default();
 
         // Act
@@ -571,7 +571,7 @@ mod checkpoint_snapshot_tests {
         let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
         tx.put(Midge::projection_key(&collection), mismatched, None)
             .unwrap();
-        tx.commit(midge.write_options_sync()).unwrap();
+        tx.commit(midge.write_options_buffered()).unwrap();
         let controls = TestRequest::default();
 
         // Act
@@ -634,7 +634,7 @@ mod checkpoint_snapshot_tests {
             &crate::catalog::ProjectionMeta::new(&second, 1),
         )
         .unwrap();
-        tx.commit(midge.write_options_sync()).unwrap();
+        tx.commit(midge.write_options_buffered()).unwrap();
         let controls = TestRequest::default();
 
         // Act

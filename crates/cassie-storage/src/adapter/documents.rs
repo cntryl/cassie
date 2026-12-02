@@ -144,7 +144,7 @@ impl Midge {
         let encoded = encode_row(&row_schema, payload)?;
         let context = self.document_write_batch_context::<()>(
             &collection,
-            &DocumentWriteBatchOptions::sync(self.write_options_sync()),
+            &DocumentWriteBatchOptions::buffered(self.write_options_buffered()),
         )?;
         let mut tx = self.begin_data_rw_tx_for(&collection)?;
         tx.put(Self::row_key(row_schema.relation_id, id), encoded, None)
@@ -157,7 +157,7 @@ impl Midge {
             None,
             Some(payload),
         )?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -172,7 +172,7 @@ impl Midge {
     ) -> Result<String, CassieError> {
         let storage_collection = self.canonical_collection_name(collection);
         let doc_id = id.unwrap_or_else(|| Uuid::now_v7().to_string());
-        let mut options = DocumentWriteBatchOptions::sync(self.write_options_sync());
+        let mut options = DocumentWriteBatchOptions::buffered(self.write_options_buffered());
         options.normalized_vector_collection = Some(collection.to_string());
         self.apply_document_write_batch_with_options(
             &storage_collection,
@@ -201,7 +201,7 @@ impl Midge {
                 payload,
             })
             .collect::<Vec<_>>();
-        let mut options = DocumentWriteBatchOptions::sync(self.write_options_sync());
+        let mut options = DocumentWriteBatchOptions::buffered(self.write_options_buffered());
         options.normalized_vector_collection = Some(collection.to_string());
         let report =
             self.apply_document_write_batch_with_options(&storage_collection, ops, &options)?;
@@ -318,7 +318,7 @@ impl Midge {
         self.apply_document_write_batch_with_options(
             collection,
             operations,
-            &DocumentWriteBatchOptions::sync(self.write_options_sync()),
+            &DocumentWriteBatchOptions::buffered(self.write_options_buffered()),
         )
     }
 

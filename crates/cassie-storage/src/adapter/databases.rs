@@ -73,7 +73,7 @@ impl Midge {
             physical_family: metadata.physical_family.clone(),
         };
         Self::write_lifecycle_record(&mut tx, &record)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
 
         let handle = self.create_physical_family(&metadata.physical_family)?;
@@ -81,7 +81,7 @@ impl Midge {
         Self::write_database_metadata(&mut finalize, &metadata)?;
         Self::delete_lifecycle_record(&mut finalize, &record.operation_id)?;
         finalize
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(DatabaseFamily { metadata, handle })
     }
@@ -203,7 +203,7 @@ impl Midge {
             physical_family: metadata.physical_family.clone(),
         };
         Self::write_lifecycle_record(&mut tx, &record)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
 
         let handle = self.create_physical_family(&metadata.physical_family)?;
@@ -225,7 +225,7 @@ impl Midge {
         super::schema_write_control::pause_before_schema_write_commit(
             super::schema_write_control::SchemaWritePausePoint::DatabaseCreateFinalize,
         );
-        if let Err(error) = finalize.commit(self.write_options_sync()) {
+        if let Err(error) = finalize.commit(self.write_options_buffered()) {
             let staged = StagedDatabaseFamily {
                 metadata: metadata.clone(),
                 handle,
@@ -320,7 +320,7 @@ impl Midge {
         Self::assert_drop_owner(&mut journal, metadata)?;
         Self::write_lifecycle_record(&mut journal, &record)?;
         journal
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
 
         let mut catalog = self.begin_schema_tx_for_handle(schema, TransactionMode::ReadWrite)?;
@@ -345,7 +345,7 @@ impl Midge {
             }
         }
         catalog
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
 
         retirement.mark_registry_retired();
@@ -362,7 +362,7 @@ impl Midge {
         let mut cleanup = self.begin_schema_tx_for_handle(schema, TransactionMode::ReadWrite)?;
         Self::delete_lifecycle_record(&mut cleanup, &record.operation_id)?;
         cleanup
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -451,7 +451,7 @@ impl Midge {
         };
         let mut tx = self.begin_schema_rw_tx()?;
         Self::write_lifecycle_record(&mut tx, &record)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         let handle = self.create_physical_family(&metadata.physical_family)?;
         Ok(StagedDatabaseFamily {
@@ -477,7 +477,7 @@ impl Midge {
             tx.put(key.clone(), value.clone(), None)
                 .map_err(CassieError::from)?;
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -546,12 +546,12 @@ impl Midge {
             data_tx.put(key, value, None).map_err(CassieError::from)?;
         }
         data_tx
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
 
         Self::write_database_metadata(&mut tx, &staged.metadata)?;
         Self::delete_lifecycle_record(&mut tx, &staged.operation_id)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         self.database_families.write().insert(
             staged.metadata.name.to_ascii_lowercase(),
@@ -574,7 +574,7 @@ impl Midge {
         self.drop_physical_family_if_present(&staged.metadata.physical_family)?;
         let mut tx = self.begin_schema_rw_tx()?;
         Self::delete_lifecycle_record(&mut tx, &staged.operation_id)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 

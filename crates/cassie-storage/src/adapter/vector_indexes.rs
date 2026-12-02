@@ -339,7 +339,7 @@ impl Midge {
                     for key in keys {
                         tx.delete(key.clone()).map_err(CassieError::from)?;
                     }
-                    tx.commit(self.write_options_sync())
+                    tx.commit(self.write_options_buffered())
                         .map_err(CassieError::from)?;
                 }
             }
@@ -451,7 +451,7 @@ impl Midge {
         let value =
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(key, value, None).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }

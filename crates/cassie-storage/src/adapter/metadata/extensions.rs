@@ -98,7 +98,7 @@ impl Midge {
         })?;
         tx.put(key_encoding::extension_key(&metadata.name), value, None)
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -153,7 +153,7 @@ impl Midge {
             tx.delete(key_encoding::view_key(view))
                 .map_err(CassieError::from)?;
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }

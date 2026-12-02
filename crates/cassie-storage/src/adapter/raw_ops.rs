@@ -15,7 +15,7 @@ impl Midge {
         let mut tx = self.begin_raw_family_adapter_tx(family, TransactionMode::ReadWrite)?;
         tx.put(key.to_vec(), value.to_vec(), None)
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -25,7 +25,7 @@ impl Midge {
     pub fn raw_delete(&self, family: StorageFamily, key: &[u8]) -> Result<(), CassieError> {
         let mut tx = self.begin_raw_family_adapter_tx(family, TransactionMode::ReadWrite)?;
         tx.delete(key.to_vec()).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -183,7 +183,7 @@ impl Midge {
             tx.delete(key).map_err(CassieError::from)?;
         }
 
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(deleted)
     }

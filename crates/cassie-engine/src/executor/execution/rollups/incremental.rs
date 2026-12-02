@@ -487,7 +487,7 @@ fn publish_selected_groups(
         .rollup_data_write(&updated)
         .map_err(QueryError::from)?;
     let mut options =
-        crate::midge::adapter::DocumentWriteBatchOptions::sync(cassie.midge.write_options_sync());
+        crate::midge::adapter::DocumentWriteBatchOptions::buffered(cassie.midge.write_options_buffered());
     options.data_database = Some(database);
     options.additional_data_writes.push((key, Some(value)));
     cassie

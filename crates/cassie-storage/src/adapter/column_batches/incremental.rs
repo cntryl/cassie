@@ -163,7 +163,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         self.record_empty_column_batch_maintenance();
         let _ = self.garbage_collect_column_batch_revisions(index, &metadata);
@@ -193,7 +193,7 @@ impl Midge {
                 removed = removed.saturating_add(1);
             }
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         self.record_column_batch_orphan_cleanup(removed);
         Ok(removed)
@@ -258,7 +258,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         self.record_column_batch_compaction();
         let _ = self.garbage_collect_column_batch_revisions(index, &compacted);
@@ -386,7 +386,7 @@ fn publish_incremental_segments(
         None,
     )
     .map_err(CassieError::from)?;
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .map_err(CassieError::from)?;
     let maintenance_source_rows = encoded
         .iter()

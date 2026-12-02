@@ -25,7 +25,7 @@ fn should_read_an_index_entry_written_in_one_adapter_batch() {
         )
         .expect("stage index entry");
     }
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("commit index entry");
 
     // Act

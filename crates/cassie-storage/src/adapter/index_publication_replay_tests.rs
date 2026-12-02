@@ -131,7 +131,7 @@ fn prepare_vector_backfill(table: &str) -> (Arc<Midge>, VectorIndexRecord, serde
         &vector,
         None,
         vec![("row".into(), payload.clone())],
-        &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+        &DocumentWriteBatchOptions::buffered(midge.write_options_buffered()),
     );
     crate::adapter::set_index_publication_failure_point(false);
     assert!(
@@ -258,7 +258,7 @@ fn should_reject_vector_publication_when_sql_metadata_targets_another_collection
         &vector,
         Some(&metadata),
         vec![("row".into(), payload)],
-        &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+        &DocumentWriteBatchOptions::buffered(midge.write_options_buffered()),
     );
 
     // Assert
@@ -294,7 +294,7 @@ fn should_reject_vector_publication_when_sql_metadata_targets_another_field_befo
         &vector,
         Some(&metadata),
         vec![("row".into(), payload)],
-        &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+        &DocumentWriteBatchOptions::buffered(midge.write_options_buffered()),
     );
 
     // Assert
@@ -326,7 +326,7 @@ fn should_reject_vector_publication_when_sql_metadata_has_a_non_vector_kind_befo
         &vector,
         Some(&metadata),
         vec![("row".into(), payload)],
-        &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+        &DocumentWriteBatchOptions::buffered(midge.write_options_buffered()),
     );
 
     // Assert
@@ -495,7 +495,7 @@ fn should_preserve_legacy_vector_staging_when_the_relation_identity_is_ambiguous
     let mut tx = midge.begin_data_rw_tx_for(table).expect("hold old journal");
     tx.delete(key.clone())
         .expect("hold journal across name reuse");
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("release old name");
     let replacement = replace_vector_table(&midge, table);
     assert_eq!(
@@ -509,7 +509,7 @@ fn should_preserve_legacy_vector_staging_when_the_relation_identity_is_ambiguous
         .expect("restore legacy journal");
     tx.put(key.clone(), legacy_bytes.clone(), None)
         .expect("restore original bytes");
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("persist legacy state");
 
     // Act
@@ -614,7 +614,7 @@ fn should_hold_the_collection_gate_when_a_vector_backfill_reaches_durable_public
             &vector,
             None,
             vec![("row".into(), payload)],
-            &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+            &DocumentWriteBatchOptions::buffered(midge.write_options_buffered()),
         );
         done.send(result).expect("report direct vector publication");
     });
@@ -671,7 +671,7 @@ fn prepare_stale_vector_journal(
             ("row".into(), payload),
             ("staged_only".into(), second_payload),
         ],
-        &DocumentWriteBatchOptions::sync(midge.write_options_sync()),
+        &DocumentWriteBatchOptions::buffered(midge.write_options_buffered()),
     );
     crate::adapter::set_index_publication_failure_point(false);
     assert!(result.is_err(), "leave a durable vector publication");
@@ -727,7 +727,7 @@ fn replace_vector_relation(
         .begin_data_rw_tx_for(table)
         .expect("hold journal for replacement");
     tx.delete(journal.key.clone()).expect("hold stale journal");
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("persist held journal");
     midge
         .drop_collection(table)
@@ -789,7 +789,7 @@ fn restore_partial_stale_artifacts(
     .expect("restore applied marker");
     tx.put(journal.key.clone(), journal.bytes.clone(), None)
         .expect("restore stale journal");
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("persist partial stale publication");
 
     assert_eq!(

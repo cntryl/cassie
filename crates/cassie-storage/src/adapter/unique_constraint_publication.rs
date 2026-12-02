@@ -80,7 +80,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         tx.delete(key_encoding::unique_constraint_publication_key(collection))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -123,7 +123,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         self.publish_unique_constraint_publication(&publication)
     }
@@ -163,7 +163,7 @@ impl Midge {
                         .map_err(CassieError::from)?;
                 }
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
         }
 
@@ -179,7 +179,7 @@ impl Midge {
             &publication.collection,
         ))
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 

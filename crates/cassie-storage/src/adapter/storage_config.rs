@@ -45,16 +45,12 @@ pub(super) struct StorageConfig {
 pub(super) enum WritePolicy {
     Local,
     CloudBackground,
-    CloudStrict,
 }
 
 impl WritePolicy {
     #[must_use]
     pub(super) fn compatibility_upgrade(self) -> WriteOptions {
-        match self {
-            Self::Local => WriteOptions::sync(),
-            Self::CloudBackground | Self::CloudStrict => WriteOptions::cloud_strict(),
-        }
+        self.buffered()
     }
 
     #[must_use]
@@ -63,25 +59,10 @@ impl WritePolicy {
     }
 
     #[must_use]
-    pub(super) fn strict_replay(self) -> WriteOptions {
-        self.compatibility_upgrade()
-    }
-
-    #[must_use]
-    pub(super) fn sync(self) -> WriteOptions {
-        match self {
-            Self::Local => WriteOptions::sync(),
-            Self::CloudBackground => WriteOptions::cloud_async(),
-            Self::CloudStrict => WriteOptions::cloud_strict(),
-        }
-    }
-
-    #[must_use]
     pub(super) fn buffered(self) -> WriteOptions {
         match self {
             Self::Local => WriteOptions::buffered(),
             Self::CloudBackground => WriteOptions::cloud_async(),
-            Self::CloudStrict => WriteOptions::cloud_strict(),
         }
     }
 }
@@ -244,9 +225,11 @@ fn cloud_write_policy(
         .as_str()
     {
         "background" => Ok(WritePolicy::CloudBackground),
-        "strict" => Ok(WritePolicy::CloudStrict),
+        "strict" => Err(unsupported(
+            "strict cloud durability is unavailable under Cassie's buffered WAL policy".to_owned(),
+        )),
         other => Err(unsupported(format!(
-            "unsupported CASSIE_STORAGE_CLOUD_DURABILITY='{other}'; expected background or strict"
+            "unsupported CASSIE_STORAGE_CLOUD_DURABILITY='{other}'; expected background"
         ))),
     }
 }
@@ -1005,12 +988,11 @@ mod tests {
             open_config_from(Path::new("./unused"), &reader(values)).expect("cloud config");
 
         // Assert
-        assert_eq!(config.write_policy.sync(), WriteOptions::cloud_async());
         assert_eq!(config.write_policy.buffered(), WriteOptions::cloud_async());
     }
 
     #[test]
-    fn should_map_strict_cloud_durability_to_cloud_strict_writes() {
+    fn should_reject_strict_cloud_durability_before_opening_storage() {
         // Arrange
         let values = HashMap::from([
             ("CASSIE_STORAGE_MODE", "cloud"),
@@ -1021,12 +1003,10 @@ mod tests {
         ]);
 
         // Act
-        let config =
-            open_config_from(Path::new("./unused"), &reader(values)).expect("cloud config");
+        let result = open_config_from(Path::new("./unused"), &reader(values));
 
         // Assert
-        assert_eq!(config.write_policy.sync(), WriteOptions::cloud_strict());
-        assert_eq!(config.write_policy.buffered(), WriteOptions::cloud_strict());
+        assert!(result.is_err());
     }
 
     #[test]
@@ -1045,16 +1025,15 @@ mod tests {
             .expect_err("unknown durability must fail");
 
         // Assert
-        assert!(error.to_string().contains("expected background or strict"));
+        assert!(error.to_string().contains("expected background"));
     }
 
     #[test]
-    fn should_select_replayable_wal_policy_without_downgrading_cloud_strict() {
+    fn should_select_wal_backed_buffered_policies() {
         // Arrange
         let cases = [
             (WritePolicy::Local, WriteOptions::buffered()),
             (WritePolicy::CloudBackground, WriteOptions::cloud_async()),
-            (WritePolicy::CloudStrict, WriteOptions::cloud_strict()),
         ];
 
         // Act
@@ -1068,16 +1047,15 @@ mod tests {
     }
 
     #[test]
-    fn should_offer_strict_replay_for_each_storage_mode() {
+    fn should_use_buffered_policy_for_compatibility_publication() {
         // Arrange
         let cases = [
-            (WritePolicy::Local, WriteOptions::sync()),
-            (WritePolicy::CloudBackground, WriteOptions::cloud_strict()),
-            (WritePolicy::CloudStrict, WriteOptions::cloud_strict()),
+            (WritePolicy::Local, WriteOptions::buffered()),
+            (WritePolicy::CloudBackground, WriteOptions::cloud_async()),
         ];
 
         // Act
-        let actual = cases.map(|(policy, expected)| (policy.strict_replay(), expected));
+        let actual = cases.map(|(policy, expected)| (policy.compatibility_upgrade(), expected));
 
         // Assert
         for (actual, expected) in actual {
@@ -1096,7 +1074,6 @@ mod tests {
             open_config_from(Path::new("./unused"), &reader(memory)).expect("memory config");
 
         // Assert
-        assert_eq!(memory.write_policy.sync(), WriteOptions::sync());
         assert_eq!(memory.write_policy.buffered(), WriteOptions::buffered());
     }
 
@@ -1109,7 +1086,6 @@ mod tests {
         let local = open_config_from(Path::new("./unused"), &reader(local)).expect("local config");
 
         // Assert
-        assert_eq!(local.write_policy.sync(), WriteOptions::sync());
         assert_eq!(local.write_policy.buffered(), WriteOptions::buffered());
     }
 }

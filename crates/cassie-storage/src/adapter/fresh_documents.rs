@@ -67,7 +67,7 @@ impl Midge {
         Self::record_column_batch_maintenance_debt_in_tx(&mut tx, &collection, generation)?;
         Self::record_projection_hash_maintenance_debt_in_tx(&mut tx, &collection, generation)?;
         Self::increment_data_epoch_in_tx(&mut tx)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         drop(epoch_write);
         let _ = self.complete_column_batch_maintenance(&collection, generation, None);

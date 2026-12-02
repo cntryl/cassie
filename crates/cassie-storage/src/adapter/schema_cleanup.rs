@@ -263,7 +263,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -336,7 +336,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         tx.delete(Self::schema_cleanup_key(collection, &cleanup.cleanup_id))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -401,7 +401,7 @@ impl Midge {
         let mut tx =
             self.begin_raw_database_adapter_tx(&database, super::TransactionMode::ReadWrite)?;
         tx.delete(key).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -448,7 +448,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }

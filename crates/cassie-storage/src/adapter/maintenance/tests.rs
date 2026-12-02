@@ -41,7 +41,7 @@ fn write_rollup_debt(midge: &Midge, collection: &str, generation: u64) {
         .expect("data transaction");
     Midge::record_rollup_maintenance_debt_in_tx(&mut tx, collection, generation)
         .expect("stage rollup debt");
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("commit rollup debt");
 }
 

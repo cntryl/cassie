@@ -70,7 +70,7 @@ impl Midge {
         let _write_guard = write_gate.lock();
         let mut tx = self.begin_data_rw_tx_for(&collection)?;
         Self::stage_column_type(&mut tx, &collection, field, data_type)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 

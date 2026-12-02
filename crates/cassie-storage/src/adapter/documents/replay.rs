@@ -16,7 +16,7 @@ impl Midge {
         rollup_change_fields: Vec<String>,
         record_rollup_maintenance_debt: bool,
     ) -> Result<DocumentWriteBatchReport, CassieError> {
-        let mut options = DocumentWriteBatchOptions::sync(commit);
+        let mut options = DocumentWriteBatchOptions::buffered(commit);
         options.replay = Some(replay);
         options.rollup_change_fields = rollup_change_fields;
         options.record_rollup_maintenance_debt = record_rollup_maintenance_debt;

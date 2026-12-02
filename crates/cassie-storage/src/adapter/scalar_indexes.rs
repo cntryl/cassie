@@ -213,7 +213,7 @@ impl Midge {
             }
         }
 
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -285,7 +285,7 @@ impl Midge {
                     tx.put(key, value, None).map_err(CassieError::from)?;
                 }
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
             if should_flush_scalar_index_batch(batch_index + 1, batch_count) {
                 self.flush_data_family_for_collection(&index.collection)?;
@@ -357,7 +357,7 @@ impl Midge {
             for key in keys {
                 tx.delete(key).map_err(CassieError::from)?;
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
             batches_since_flush += 1;
             if batches_since_flush == SCALAR_INDEX_FLUSH_INTERVAL_BATCHES {

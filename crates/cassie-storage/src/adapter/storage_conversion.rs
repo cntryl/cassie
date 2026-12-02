@@ -132,7 +132,7 @@ impl Midge {
             return Err(error);
         }
         charge(0)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(Some(ConversionReport { rows }))
     }
@@ -155,7 +155,7 @@ impl Midge {
             .ok_or_else(|| CassieError::CollectionNotFound(name.clone()))?;
         metadata.storage_version = storage_version;
         Self::save_collection_metadata_to_tx(&mut tx, &metadata)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 

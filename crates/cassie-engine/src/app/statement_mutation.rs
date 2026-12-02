@@ -173,7 +173,9 @@ impl Cassie {
 
         let collections = writes.keys().cloned().collect::<Vec<_>>();
         let mut options = if collections.is_empty() {
-            crate::midge::adapter::DocumentWriteBatchOptions::sync(self.midge.write_options_sync())
+            crate::midge::adapter::DocumentWriteBatchOptions::buffered(
+                self.midge.write_options_buffered(),
+            )
         } else {
             self.document_write_options_for_collections(&collections)
         };
@@ -182,7 +184,6 @@ impl Cassie {
             options.additional_data_writes.clone_from(data_writes);
         }
         options.refresh_after_commit = false;
-        self.apply_projection_commit_policy(staging, transactional_ddl.is_some(), &mut options);
         check_publication_controls(controls)?;
         let initial = if let Some((_, overlay)) = transactional_ddl {
             self.midge
@@ -197,12 +198,7 @@ impl Cassie {
         retry_policy_tests::after_initial(self, options.commit, &initial);
         let (reports, replayable_local_buffered) = match initial {
             Ok(reports) => {
-                let buffered = Self::is_replayable_local_buffered_commit(
-                    staging,
-                    transactional_ddl.is_some(),
-                    &options,
-                    &reports,
-                );
+                let buffered = Self::has_native_buffered_commit(&reports);
                 (reports, buffered)
             }
             Err(error @ CassieError::UniqueViolation { .. })
@@ -225,8 +221,8 @@ impl Cassie {
                 } else {
                     let retry_collections = writes.keys().cloned().collect::<Vec<_>>();
                     let mut retry_options = if retry_collections.is_empty() {
-                        crate::midge::adapter::DocumentWriteBatchOptions::sync(
-                            self.midge.write_options_sync(),
+                        crate::midge::adapter::DocumentWriteBatchOptions::buffered(
+                            self.midge.write_options_buffered(),
                         )
                     } else {
                         self.document_write_options_for_collections(&retry_collections)
@@ -236,13 +232,6 @@ impl Cassie {
                         retry_options.additional_data_writes.clone_from(data_writes);
                     }
                     retry_options.refresh_after_commit = false;
-                    // Re-select after conflict resolution: it may have run
-                    // sequence or default effects, which only raise strictness.
-                    self.apply_projection_commit_policy(
-                        staging,
-                        transactional_ddl.is_some(),
-                        &mut retry_options,
-                    );
                     check_publication_controls(controls)?;
                     #[cfg(all(test, feature = "replay-benchmark-observation"))]
                     retry_policy_tests::before_retry(retry_options.commit);
@@ -257,12 +246,7 @@ impl Cassie {
                         self.midge
                             .apply_document_write_batches_with_options(&writes, &retry_options)?
                     };
-                    let buffered = Self::is_replayable_local_buffered_commit(
-                        staging,
-                        transactional_ddl.is_some(),
-                        &retry_options,
-                        &reports,
-                    );
+                    let buffered = Self::has_native_buffered_commit(&reports);
                     (reports, buffered)
                 }
             }
@@ -272,39 +256,11 @@ impl Cassie {
         Ok(self.account_acknowledged_write_reports(reports, replayable_local_buffered))
     }
 
-    fn is_replayable_local_buffered_commit(
-        staging: &CassieSession,
-        transactional_ddl: bool,
-        options: &crate::midge::adapter::DocumentWriteBatchOptions,
-        reports: &BTreeMap<String, DocumentWriteBatchReport>,
-    ) -> bool {
-        !transactional_ddl
-            && staging.projection_commit_policy(false)
-                == crate::app::ProjectionCommitPolicy::Replayable
-            && options.commit.policy() == cassie_storage::native::DurabilityPolicy::Buffered
-            && !reports.is_empty()
+    fn has_native_buffered_commit(reports: &BTreeMap<String, DocumentWriteBatchReport>) -> bool {
+        !reports.is_empty()
             && reports
                 .values()
                 .all(|report| !report_has_changes(&report.stats) || report.native_buffered_commit)
-    }
-
-    /// Selects the native policy for this transaction's own Data submission.
-    /// Undeclared, implicit and promoted transactions keep the existing policy.
-    fn apply_projection_commit_policy(
-        &self,
-        staging: &CassieSession,
-        transactional_ddl: bool,
-        options: &mut crate::midge::adapter::DocumentWriteBatchOptions,
-    ) {
-        match staging.projection_commit_policy(transactional_ddl) {
-            crate::app::ProjectionCommitPolicy::Existing => {}
-            crate::app::ProjectionCommitPolicy::Replayable => {
-                options.commit = self.midge.write_options_replayable();
-            }
-            crate::app::ProjectionCommitPolicy::Strict => {
-                options.commit = self.midge.write_options_strict_replay();
-            }
-        }
     }
 
     pub(super) fn finish_acknowledged_copy_report(
@@ -318,9 +274,6 @@ impl Cassie {
             false,
         );
         self.invalidate_acknowledged_copy_hints(&committed);
-        // COPY uses a buffered source write. Preserve its mandatory durability
-        // barrier independently of cancellable, rebuildable metadata finishing.
-        self.midge.flush_data_family_for_collection(collection)?;
         committed.copy_finish = true;
         self.finish_staged_write_batches(committed, controls);
         Ok(())

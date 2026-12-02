@@ -461,6 +461,7 @@ impl AdapterTransaction {
     /// # Errors
     /// Returns the native commit outcome, including an unknown outcome when Midge cannot confirm publication.
     pub fn commit(mut self, options: WriteOptions) -> Result<(), AdapterCommitError> {
+        native_commit::require_buffered_policy(options)?;
         let inner = self.inner.take().expect("commit consumes its transaction");
         if self.suppress_commit {
             drop(inner);
@@ -755,7 +756,7 @@ impl Midge {
                 tx.delete(key.clone()).map_err(CassieError::from)?;
             }
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 }

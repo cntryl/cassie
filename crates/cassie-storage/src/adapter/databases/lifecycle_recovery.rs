@@ -54,7 +54,7 @@ impl Midge {
                 self.begin_schema_tx_for_handle(schema, TransactionMode::ReadWrite)?;
             Self::delete_lifecycle_record(&mut cleanup, &record.operation_id)?;
             cleanup
-                .commit(self.write_options_sync())
+                .commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
         }
         Ok(())

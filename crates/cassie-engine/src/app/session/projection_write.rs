@@ -23,7 +23,6 @@ pub(crate) enum ProjectionWriteMode {
     #[default]
     Default,
     Replayable,
-    Strict,
 }
 
 impl ProjectionWriteMode {
@@ -31,7 +30,6 @@ impl ProjectionWriteMode {
         match self {
             Self::Default => "default",
             Self::Replayable => "replayable",
-            Self::Strict => "strict",
         }
     }
 
@@ -39,7 +37,9 @@ impl ProjectionWriteMode {
         match value.trim().to_ascii_lowercase().as_str() {
             "default" => Ok(Self::Default),
             "replayable" => Ok(Self::Replayable),
-            "strict" => Ok(Self::Strict),
+            "strict" => Err(CassieError::Unsupported(
+                "strict durability is unavailable under Cassie's buffered WAL policy".to_owned(),
+            )),
             _ => Err(CassieError::InvalidParameterValue(format!(
                 "invalid value for parameter \"{PROJECTION_WRITE_MODE}\": \"{value}\"; \
                  expected default, replayable or strict"
@@ -49,6 +49,7 @@ impl ProjectionWriteMode {
 }
 
 /// The policy a commit of this transaction's own Data writes must use.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProjectionCommitPolicy {
     /// The existing policy for undeclared transactions.
@@ -67,6 +68,7 @@ struct AuthorityState {
     /// rollback neither clears it nor reopens the declaration window.
     effect_seen: bool,
     /// An effect that is not a replayable row write happened. Sticky.
+    #[cfg(test)]
     strict_required: bool,
 }
 
@@ -86,10 +88,13 @@ impl ProjectionWriteAuthority {
         self.state.lock().mode = mode;
     }
 
-    pub(super) fn note_effect(&self, strict: bool) {
+    pub(super) fn note_effect(&self, _strict: bool) {
         let mut state = self.state.lock();
         state.effect_seen = true;
-        state.strict_required |= strict;
+        #[cfg(test)]
+        {
+            state.strict_required |= _strict;
+        }
     }
 
     fn declare(&self, mode: ProjectionWriteMode, staged_effects: bool) -> Result<(), CassieError> {
@@ -107,6 +112,7 @@ impl ProjectionWriteAuthority {
         Ok(())
     }
 
+    #[cfg(test)]
     fn commit_policy(&self, strict_effects: bool) -> ProjectionCommitPolicy {
         let state = self.state.lock();
         match state.mode {
@@ -116,9 +122,7 @@ impl ProjectionWriteAuthority {
             }
             // A declared transaction with any non-replayable effect is promoted
             // to the strictest policy, never merely back to the default.
-            ProjectionWriteMode::Replayable | ProjectionWriteMode::Strict => {
-                ProjectionCommitPolicy::Strict
-            }
+            ProjectionWriteMode::Replayable => ProjectionCommitPolicy::Strict,
         }
     }
 }
@@ -221,6 +225,7 @@ impl CassieSession {
     /// The policy for committing this transaction's own Data writes.
     /// `strict_effects` reports effects only visible at commit, such as a
     /// staged transactional DDL overlay.
+    #[cfg(test)]
     pub(crate) fn projection_commit_policy(&self, strict_effects: bool) -> ProjectionCommitPolicy {
         let transaction = self.transaction.lock();
         if transaction.status == SessionTransactionStatus::Idle || transaction.implicit {

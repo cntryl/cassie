@@ -108,7 +108,7 @@ impl Midge {
                 (false, Some(_)) => tx.delete(key).map_err(CassieError::from)?,
                 _ => return Ok(()),
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)
         })
     }

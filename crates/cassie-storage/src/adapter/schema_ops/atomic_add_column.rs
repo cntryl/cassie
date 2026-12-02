@@ -101,7 +101,7 @@ impl Midge {
         };
         let mut writes = std::collections::BTreeMap::new();
         writes.insert(collection.clone(), operations);
-        let mut options = DocumentWriteBatchOptions::sync(self.write_options_sync());
+        let mut options = DocumentWriteBatchOptions::buffered(self.write_options_buffered());
         options.data_database = Some(database);
         options.normalized_vector_collection = Some(collection.clone());
         if let Some(target_generation) = target_generation {

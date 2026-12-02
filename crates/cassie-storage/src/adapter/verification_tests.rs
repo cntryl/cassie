@@ -161,7 +161,7 @@ fn should_repair_replayable_hash_debt_after_reopening_an_unknown_publication() {
         let mut debt = midge.begin_data_rw_tx_for(&collection).unwrap();
         Midge::record_projection_hash_maintenance_debt_in_tx(&mut debt, &collection, generation)
             .unwrap();
-        debt.commit(midge.write_options_sync()).unwrap();
+        debt.commit(midge.write_options_buffered()).unwrap();
         BEFORE_REPLAYABLE_ROOT_COMMIT.with(|slot| {
             slot.replace(Some(Box::new(move || {
                 if after_success {
@@ -229,7 +229,7 @@ fn should_not_overwrite_metadata_changed_after_the_replayable_root_snapshot() {
         if missing_metadata {
             let mut tx = midge.begin_data_rw_tx_for(&collection).unwrap();
             tx.delete(Midge::projection_key(&collection)).unwrap();
-            tx.commit(midge.write_options_sync()).unwrap();
+            tx.commit(midge.write_options_buffered()).unwrap();
         }
         let (paused_tx, paused_rx) = mpsc::channel();
         let (resume_tx, resume_rx) = mpsc::channel();
@@ -348,7 +348,7 @@ fn should_reject_replayable_root_if_generation_or_relation_changes_before_commit
                 )
                 .unwrap();
             }
-            tx.commit(midge.write_options_sync()).unwrap();
+            tx.commit(midge.write_options_buffered()).unwrap();
             resume_tx.send(()).unwrap();
             worker.join().unwrap()
         });

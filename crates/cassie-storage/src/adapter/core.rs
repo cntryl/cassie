@@ -404,6 +404,12 @@ impl Midge {
         lease_ttl: std::time::Duration,
         lease_clock_skew_tolerance: std::time::Duration,
     ) -> Result<Self, CassieError> {
+        if strict {
+            return Err(CassieError::Unsupported(
+                "strict cloud durability is unavailable under Cassie's buffered WAL policy"
+                    .to_owned(),
+            ));
+        }
         let options = cntryl_midge::OpenOptions::cloud_simulated(
             cache_path.as_ref(),
             "cassie-test",
@@ -413,11 +419,7 @@ impl Midge {
         .lease_clock_skew_tolerance(lease_clock_skew_tolerance)
         .build()
         .map_err(CassieError::from)?;
-        let write_policy = if strict {
-            super::storage_config::WritePolicy::CloudStrict
-        } else {
-            super::storage_config::WritePolicy::CloudBackground
-        };
+        let write_policy = super::storage_config::WritePolicy::CloudBackground;
         Self::open_with_write_policy(options, default_database, write_policy, false)
     }
 
@@ -503,18 +505,8 @@ impl Midge {
     }
 
     #[must_use]
-    pub fn write_options_sync(&self) -> WriteOptions {
-        self.write_policy.sync()
-    }
-
-    #[must_use]
     pub fn write_options_replayable(&self) -> WriteOptions {
         self.write_policy.replayable()
-    }
-
-    #[must_use]
-    pub fn write_options_strict_replay(&self) -> WriteOptions {
-        self.write_policy.strict_replay()
     }
 
     #[must_use]
@@ -679,7 +671,7 @@ impl Midge {
                 }
                 tx.put(marker_key, key_encoding::LAYOUT_MARKER_VALUE.to_vec(), None)
                     .map_err(CassieError::from)?;
-                tx.commit(self.write_options_sync())
+                tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)
             }
         }
@@ -1010,7 +1002,7 @@ mod tests {
                     .into()
             )
         );
-        assert_eq!(midge.write_options_sync(), WriteOptions::cloud_async());
+        assert_eq!(midge.write_options_buffered(), WriteOptions::cloud_async());
         drop(midge);
         for attempt in 0..10 {
             match std::fs::remove_dir_all(&cache) {

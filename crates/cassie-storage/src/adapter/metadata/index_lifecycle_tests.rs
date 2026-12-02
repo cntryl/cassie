@@ -842,7 +842,7 @@ fn should_retire_a_legacy_prepared_index_for_a_replaced_relation() {
         .expect("original journal");
     tx.delete(key.clone())
         .expect("temporarily hold old journal");
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("save fixture state");
     midge.drop_collection(&table).expect("drop original");
     midge
@@ -859,7 +859,7 @@ fn should_retire_a_legacy_prepared_index_for_a_replaced_relation() {
         .expect("install pre-upgrade journal");
     tx.put(key, old_journal.to_vec(), None)
         .expect("restore original prepared bytes");
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("persist pre-upgrade state");
 
     // Act

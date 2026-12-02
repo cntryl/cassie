@@ -113,7 +113,7 @@ fn put_temp_json<T: Serialize>(
         midge.begin_raw_family_adapter_tx(StorageFamily::Temp, TransactionMode::ReadWrite)?;
     tx.put(key, raw, Some(ttl_seconds))
         .map_err(CassieError::from)?;
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .map_err(CassieError::from)?;
     runtime.record_storage_access("temp", true, true);
     Ok(())
@@ -123,7 +123,7 @@ fn delete_temp_key(midge: &Midge, runtime: &RuntimeState, key: Vec<u8>) -> Resul
     let mut tx =
         midge.begin_raw_family_adapter_tx(StorageFamily::Temp, TransactionMode::ReadWrite)?;
     tx.delete(key).map_err(CassieError::from)?;
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .map_err(CassieError::from)?;
     runtime.record_storage_access("temp", true, true);
     Ok(())

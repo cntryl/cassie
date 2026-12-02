@@ -367,7 +367,7 @@ impl Midge {
         collection: &str,
         target_generation: u64,
     ) -> Result<(), CassieError> {
-        match tx.commit(self.write_options_sync()) {
+        match tx.commit(self.write_options_buffered()) {
             Err(AdapterCommitError::Native(cntryl_midge::MidgeError::WriteConflict(_)))
                 if self.collection_generation(collection)? != target_generation =>
             {
@@ -402,8 +402,8 @@ impl Midge {
 
     /// Clears existing rollup debt, without publishing an empty cleanup when absent.
     ///
-    /// This is only for a known-successful local buffered SQL commit. Omitting
-    /// the empty sync removes its incidental durability barrier.
+    /// This is only for a known-successful local buffered SQL commit. The
+    /// absence branch omits an otherwise empty buffered publication.
     ///
     /// # Errors
     /// Returns an error when the debt cannot be read or removed.

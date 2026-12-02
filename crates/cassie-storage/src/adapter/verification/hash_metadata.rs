@@ -100,7 +100,7 @@ impl Midge {
             let mut root_tx = self.begin_data_rw_tx_for(collection)?;
             super::storage::write_root_hash_record_to_tx(&mut root_tx, root)?;
             root_tx
-                .commit(self.write_options_sync())
+                .commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
             return self.update_projection_hash_metadata(collection, rows, ranges, root);
         }
@@ -152,7 +152,7 @@ impl Midge {
                 hook();
             }
         });
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }

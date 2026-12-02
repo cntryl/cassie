@@ -54,7 +54,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -89,7 +89,7 @@ impl Midge {
         tx.set_conflict_policy(cntryl_midge::ConflictPolicy::AbortOnWriteConflict);
         tx.delete(key_encoding::composite_type_key(name))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -160,7 +160,7 @@ impl Midge {
             tx.delete(key_encoding::composite_type_key(old))
                 .map_err(CassieError::from)?;
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 }

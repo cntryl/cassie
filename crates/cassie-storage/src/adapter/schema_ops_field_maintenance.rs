@@ -56,7 +56,7 @@ fn rename_unique_constraint_reservations(
             tx.put(next_key, owner, None).map_err(CassieError::from)?;
             tx.delete(key).map_err(CassieError::from)?;
         }
-        tx.commit(midge.write_options_sync())
+        tx.commit(midge.write_options_buffered())
             .map_err(CassieError::from)?;
     }
 }
@@ -112,7 +112,7 @@ fn begin_field_schema_change_maintenance(
     }
     Midge::record_column_batch_maintenance_debt_in_tx(&mut tx, collection, generation)?;
     Midge::record_projection_hash_maintenance_debt_in_tx(&mut tx, collection, generation)?;
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .map_err(CassieError::from)?;
     Ok(generation)
 }

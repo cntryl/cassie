@@ -173,18 +173,14 @@ fn should_reassert_an_existing_v2_marker_with_a_new_durability_barrier() {
 }
 
 #[test]
-fn should_require_strict_durability_for_compatibility_anchors_in_every_storage_mode() {
+fn should_use_wal_backed_buffered_options_for_compatibility_anchors() {
     // Arrange
     use crate::adapter::storage_config::WritePolicy;
     let cases = [
-        (WritePolicy::Local, cntryl_midge::WriteOptions::sync()),
+        (WritePolicy::Local, cntryl_midge::WriteOptions::buffered()),
         (
             WritePolicy::CloudBackground,
-            cntryl_midge::WriteOptions::cloud_strict(),
-        ),
-        (
-            WritePolicy::CloudStrict,
-            cntryl_midge::WriteOptions::cloud_strict(),
+            cntryl_midge::WriteOptions::cloud_async(),
         ),
     ];
     // Act

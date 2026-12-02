@@ -129,8 +129,9 @@ impl Midge {
             .ok_or_else(|| Self::incompatible_layout_marker(&marker))
     }
 
-    /// Acknowledges the minimum reader before a separate feature transaction publishes.
-    /// A failure never authorizes that feature publication, even if the marker is visible.
+    /// Publishes the minimum reader before a separate feature transaction.
+    /// This buffered marker is not itself a durable acknowledgment. The
+    /// cross-family crash/flush ordering requires separate qualification.
     ///
     /// # Errors
     /// Returns an error if the requested layout is unsupported or its marker cannot be validated.
@@ -156,9 +157,9 @@ impl Midge {
             return Ok(());
         }
 
-        // Reassert even an existing v2 marker: a previous OutcomeUnknown may
-        // have made these bytes visible without acknowledging their durability.
-        // A nonempty commit reaches Midge's cloud durability finalizer.
+        // Reassert even an existing v2 marker before feature publication.
+        // Buffered success confirms visibility, not a durable marker; crash
+        // ordering and cross-family recovery require separate qualification.
         transaction
             .put(key, required.as_str().as_bytes().to_vec(), None)
             .map_err(CassieError::from)?;

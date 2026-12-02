@@ -8,8 +8,10 @@ mod publication_fence;
 pub(crate) use copy_owner::CopyBindingContext;
 #[doc(hidden)]
 pub use copy_owner::CopyCommandOwner;
+pub(crate) use projection_write::is_projection_write_mode;
+#[cfg(test)]
+pub(crate) use projection_write::ProjectionCommitPolicy;
 use projection_write::ProjectionWriteMode;
-pub(crate) use projection_write::{is_projection_write_mode, ProjectionCommitPolicy};
 pub(crate) use publication_fence::PublicationFenceScope;
 mod command_catalog;
 pub(crate) use command_catalog::CommandCatalogScope;

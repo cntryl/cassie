@@ -41,7 +41,7 @@ impl Midge {
         }
         if updated.privileges.is_empty() {
             tx.delete(key).map_err(CassieError::from)?;
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
             return Ok(None);
         }
@@ -49,7 +49,7 @@ impl Midge {
         let value = serde_json::to_vec(&updated)
             .map_err(|error| CassieError::Parse(format!("serialize role object grant: {error}")))?;
         tx.put(key, value, None).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(Some(updated))
     }
@@ -101,7 +101,7 @@ impl Midge {
         if removed.is_empty() {
             return Ok(removed);
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(removed)
     }
@@ -123,7 +123,7 @@ impl Midge {
         if removed.is_empty() {
             return Ok(removed);
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(removed)
     }

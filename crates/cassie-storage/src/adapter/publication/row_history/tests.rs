@@ -58,7 +58,7 @@ fn should_track_a_writer_staged_before_the_first_repeatable_capture() {
 
     // Act
     writer
-        .commit(midge.write_options_sync())
+        .commit(midge.write_options_buffered())
         .expect("confirmed publication");
     let result = owner.check_keys([key.as_slice()], &controls().context());
 
@@ -89,7 +89,7 @@ fn should_track_same_value_writes_for_each_authoritative_representation() {
             .put(key.clone(), b"same".to_vec(), None)
             .expect("seed");
         first
-            .commit(midge.write_options_sync())
+            .commit(midge.write_options_buffered())
             .expect("seed commit");
         let owner = midge
             .capture_repeatable_row_history("postgres", &controls().context())
@@ -128,7 +128,7 @@ fn should_ignore_a_native_stage_that_failed_before_recording_the_key() {
     // Act
     let stage = writer.put(key.clone(), b"value".to_vec(), None);
     writer
-        .commit(midge.write_options_sync())
+        .commit(midge.write_options_buffered())
         .expect("read-only commit");
     let result = owner.check_keys([key.as_slice()], &controls().context());
 

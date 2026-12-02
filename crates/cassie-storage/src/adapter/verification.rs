@@ -302,11 +302,9 @@ impl Midge {
             .map(|(key, _)| key),
         );
 
-        // Everything before root publication is derived, guarded by durable
-        // maintenance debt and rebuilt from rows. Local durability is a prefix
-        // frontier, so the synchronous root commit below also makes these
-        // commits durable; a crash before it leaves a prefix of this same
-        // sequence, with no root. Cloud policies return their sync option here.
+        // These publications are derived and rebuilt from rows. Each uses the
+        // WAL-backed buffered policy; neither root nor metadata publication
+        // promises that an acknowledged write survived a crash.
         let intermediate = self.write_options_buffered();
         let mut tx = self.begin_data_rw_tx_for(&collection)?;
         tx.delete(Self::root_hash_key(&collection))
@@ -332,8 +330,7 @@ impl Midge {
             }
             tx.commit(intermediate).map_err(CassieError::from)?;
         }
-        // Root publication stays synchronous: it is the durability barrier for
-        // the whole rebuild.
+        // Publish the root and metadata after all derived batches are visible.
         if let Some(relation) = replayable_relation {
             self.publish_replayable_root_and_metadata(
                 &collection,
@@ -345,7 +342,7 @@ impl Midge {
         } else {
             let mut tx = self.begin_data_rw_tx_for(&collection)?;
             write_root_hash_record_to_tx(&mut tx, &root)?;
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
             self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
         }
@@ -407,7 +404,7 @@ impl Midge {
                     tx.rollback().map_err(CassieError::from)?;
                     return Err(error);
                 }
-                tx.commit(self.write_options_sync())
+                tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)
             })?;
             report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
@@ -439,7 +436,7 @@ impl Midge {
                 tx.rollback().map_err(CassieError::from)?;
                 return Err(error);
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)
         })?;
         report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);

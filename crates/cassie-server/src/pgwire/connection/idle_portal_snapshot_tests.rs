@@ -115,7 +115,12 @@ async fn handle_frame(
         .expect("client");
     let (server, _) = listener.accept().await.expect("accepted connection");
     let transport = crate::transport::TimedWriteTransport::new(
-        super::transport::PgwireTransport::Plain(server),
+        super::transport::PgwireTransport::Plain {
+            socket: server,
+            prefix: [0; 8],
+            prefix_len: 0,
+            position: 0,
+        },
         Duration::from_secs(5),
     );
     let (read, _write) = tokio::io::split(transport);

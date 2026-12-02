@@ -13,9 +13,6 @@ use crate::planner::physical::PhysicalPlan;
 use crate::search::analyzer::AnalyzerConfig;
 use crate::types::Value;
 
-const MAX_REST_METRIC_LABELS: usize = 256;
-const REST_METRIC_OVERFLOW_LABEL: &str = "<other>";
-
 #[path = "runtime/cache_keys.rs"]
 mod cache_keys;
 pub use cache_keys::{ExecutionMode, ExecutionResultCacheKey, ParameterShape, PlanCacheKey};
@@ -76,6 +73,12 @@ mod helpers;
 mod hybrid_metrics;
 #[path = "runtime/join_metrics.rs"]
 mod join_metrics;
+#[path = "runtime/metric_helpers.rs"]
+mod metric_helpers;
+use metric_helpers::{
+    increment_boundary_counter, increment_boundary_latency, increment_bounded_metric,
+    REST_METRIC_OVERFLOW_LABEL,
+};
 #[path = "runtime/operator_feedback_state.rs"]
 mod operator_feedback_state;
 #[path = "runtime/operator_workers.rs"]
@@ -986,26 +989,4 @@ impl RuntimeState {
             .expect("fulltext index options")
             .insert(key, options);
     }
-}
-
-fn increment_bounded_metric(map: &mut BTreeMap<String, u64>, label: &str) {
-    if let Some(count) = map.get_mut(label) {
-        *count = count.saturating_add(1);
-        return;
-    }
-    let label = if map.len() < MAX_REST_METRIC_LABELS {
-        label
-    } else {
-        REST_METRIC_OVERFLOW_LABEL
-    };
-    *map.entry(label.to_string()).or_insert(0) += 1;
-}
-
-fn increment_boundary_counter(map: &mut BTreeMap<String, u64>, operation: &str) {
-    *map.entry(operation.to_ascii_lowercase()).or_insert(0) += 1;
-}
-
-fn increment_boundary_latency(map: &mut BTreeMap<String, u64>, operation: &str, elapsed: Duration) {
-    let bucket = map.entry(operation.to_ascii_lowercase()).or_insert(0);
-    *bucket = bucket.saturating_add(duration_ms(elapsed));
 }

@@ -29,6 +29,7 @@ warmup/sample overrides are for explicitly labelled smoke runs only.
 | `CASSIE_PROJECTION_BENCH_SERVER_SOURCE` | unset | Required exact server source/build for remote mode |
 | `CASSIE_PROJECTION_BENCH_WARMUPS` | `200` | Positive smoke count |
 | `CASSIE_PROJECTION_BENCH_SAMPLES` | `1000` | Positive smoke count |
+| `CASSIE_PROJECTION_BENCH_FAILURE_PROBE_AFTER` | unset | Test failure reporting after this many measured successes; invalidates the run |
 
 The autocommit lane uses the same prepared insert; the reported psql insert did
 not include exact SQL and this control is therefore an approximation. The

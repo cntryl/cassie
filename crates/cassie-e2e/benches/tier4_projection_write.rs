@@ -71,7 +71,7 @@ fn require_one(actual: u64, operation: &str) -> std::io::Result<()> {
 }
 
 fn report_failure(
-    source: &str,
+    identity: &serde_json::Value,
     stage: &str,
     iteration: usize,
     warmups: usize,
@@ -83,7 +83,7 @@ fn report_failure(
     println!(
         "{}",
         json!({
-            "status": "invalid", "source": source, "stage": stage,
+            "status": "invalid", "run": identity, "stage": stage,
             "failed_iteration": iteration, "failed_in_warmup": iteration < warmups,
             "failed_elapsed_ns": elapsed_ns.map(|value| value.to_string()),
             "error": format!("{error:?}"), "errors": 1,
@@ -236,6 +236,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let source =
         std::env::var("CASSIE_PROJECTION_BENCH_SOURCE").expect("set exact source/build identity");
+    let fail_after: Option<usize> = std::env::var("CASSIE_PROJECTION_BENCH_FAILURE_PROBE_AFTER")
+        .ok()
+        .map(|value| value.parse())
+        .transpose()?;
+    let identity = json!({ "source": source, "server_source": server_source, "storage": storage,
+        "storage_evidence": if remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" },
+        "mode": mode, "shape": shape, "workload": workload, "seed_rows": seed,
+        "warmups": warmups, "sample_count": sample_count, "delay_us": delay_us,
+        "topology": if remote.is_some() { "external server" } else { "same process client and server" },
+        "failure_probe_after": fail_after });
     let path =
         std::env::temp_dir().join(format!("cassie-projection-write-{}", uuid::Uuid::new_v4()));
     let config = CassieRuntimeConfig {
@@ -313,9 +323,36 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut measurement_start = measured_start;
     for iteration in 0..(warmups + sample_count) {
         if iteration == warmups {
-            before = read_native_metrics(cassie.as_ref())?;
+            before = match read_native_metrics(cassie.as_ref()) {
+                Ok(value) => value,
+                Err(error) => {
+                    report_failure(
+                        &identity,
+                        "native_snapshot_before",
+                        iteration,
+                        warmups,
+                        None,
+                        &*error,
+                        (&samples, &phases),
+                    );
+                    return Err(error);
+                }
+            };
             runtime_before = cassie.as_ref().map(|instance| instance.metrics());
             measurement_start = Instant::now();
+        }
+        if iteration >= warmups && fail_after == Some(samples.len()) {
+            let error = std::io::Error::other("injected benchmark reporting probe");
+            report_failure(
+                &identity,
+                "injected_failure_probe",
+                iteration,
+                warmups,
+                None,
+                &error,
+                (&samples, &phases),
+            );
+            return Err(error.into());
         }
         let sequence = i64::try_from(iteration + 1)?;
         let start = Instant::now();
@@ -357,7 +394,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(timings) => timings,
             Err(error) => {
                 report_failure(
-                    &source,
+                    &identity,
                     "operation",
                     iteration,
                     warmups,
@@ -376,7 +413,22 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let measured_ns = measurement_start.elapsed().as_nanos();
-    let after = read_native_metrics(cassie.as_ref())?;
+    let elapsed_including_warmup_ns = measured_start.elapsed().as_nanos();
+    let after = match read_native_metrics(cassie.as_ref()) {
+        Ok(value) => value,
+        Err(error) => {
+            report_failure(
+                &identity,
+                "native_snapshot_after",
+                warmups + sample_count,
+                warmups,
+                None,
+                &*error,
+                (&samples, &phases),
+            );
+            return Err(error);
+        }
+    };
     let runtime_after = cassie.as_ref().map(|instance| instance.metrics());
     let writes = if workload == "network" {
         0
@@ -393,7 +445,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(values) => values,
             Err(error) => {
                 report_failure(
-                    &source,
+                    &identity,
                     "verification",
                     warmups + sample_count,
                     warmups,
@@ -450,7 +502,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             "measured_start_rows": seed + if writes == 0 { 0 } else { warmups }, "final_rows": seed + writes,
             "warmups": warmups, "samples": sample_count, "p50_ns": median(&samples).to_string(), "p95_ns": percentile(&samples, 95).to_string(),
             "at_or_below_512_final_rows": segment(&samples_before_512), "above_512_final_rows": segment(&samples_after_512),
-            "measured_ns": measured_ns.to_string(), "elapsed_including_warmup_ns": measured_start.elapsed().as_nanos().to_string(),
+            "measured_ns": measured_ns.to_string(), "elapsed_including_warmup_ns": elapsed_including_warmup_ns.to_string(),
             "operation_unit": if workload == "network" { "query" } else if workload == "autocommit" { "insert" } else { "transaction" },
             "operations_per_second": sample_count.to_f64().expect("sample count fits f64") / (measured_ns.to_f64().expect("duration fits f64") / 1e9), "errors": 0,
             "verified_row_count": actual_rows, "verified_checkpoint": actual_checkpoint,

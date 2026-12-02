@@ -207,90 +207,112 @@ async fn transaction(
     Ok(())
 }
 
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let storage = setting(
-        "CASSIE_PROJECTION_BENCH_STORAGE",
-        "local",
-        &["local", "memory"],
-    );
-    let mode = setting(
-        "CASSIE_PROJECTION_BENCH_MODE",
-        "replayable",
-        &["replayable", "strict"],
-    );
-    let shape = setting(
-        "CASSIE_PROJECTION_BENCH_SHAPE",
-        "unindexed",
-        &["indexed", "unindexed"],
-    );
-    let workload = setting(
-        "CASSIE_PROJECTION_BENCH_WORKLOAD",
-        "transaction",
-        &["transaction", "autocommit", "single_request", "network"],
-    );
-    let instrument = setting("CASSIE_PROJECTION_BENCH_INSTRUMENT", "no", &["yes", "no"]) == "yes";
-    assert!(
-        !instrument || workload == "transaction",
-        "exchange timing applies only to transaction workload"
-    );
-    let observe_workers = setting(
-        "CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS",
-        "no",
-        &["yes", "no"],
-    ) == "yes";
-    if observe_workers
-        && (!cfg!(feature = "replay-benchmark-observation") || workload != "transaction")
-    {
-        return Err(std::io::Error::other(
-            "worker observations require the observation feature and transaction workload",
-        )
-        .into());
-    }
-    let seed: usize = std::env::var("CASSIE_PROJECTION_BENCH_SEED")
-        .unwrap_or_else(|_| "0".to_owned())
-        .parse()?;
-    let warmups: usize = std::env::var("CASSIE_PROJECTION_BENCH_WARMUPS")
-        .unwrap_or_else(|_| DEFAULT_WARMUPS.to_string())
-        .parse()?;
-    let sample_count: usize = std::env::var("CASSIE_PROJECTION_BENCH_SAMPLES")
-        .unwrap_or_else(|_| DEFAULT_SAMPLES.to_string())
-        .parse()?;
-    assert!(
-        warmups > 0 && sample_count > 0,
-        "warmups and samples must be positive"
-    );
-    let delay_us: u64 = std::env::var("CASSIE_PROJECTION_BENCH_DELAY_US")
-        .unwrap_or_else(|_| "0".to_owned())
-        .parse()?;
-    let remote: Option<SocketAddr> = std::env::var("CASSIE_PROJECTION_BENCH_REMOTE")
-        .ok()
-        .map(|v| v.parse())
-        .transpose()?;
-    if observe_workers && remote.is_some() {
-        return Err(
-            std::io::Error::other("worker observations require the in-process server").into(),
+struct Settings {
+    storage: String,
+    mode: String,
+    shape: String,
+    workload: String,
+    instrument: bool,
+    observe_workers: bool,
+    seed: usize,
+    warmups: usize,
+    sample_count: usize,
+    delay_us: u64,
+    remote: Option<SocketAddr>,
+    server_source: Option<String>,
+    source: String,
+    fail_after: Option<usize>,
+    identity: serde_json::Value,
+}
+
+impl Settings {
+    fn load() -> Result<Self, Box<dyn std::error::Error>> {
+        let storage = setting(
+            "CASSIE_PROJECTION_BENCH_STORAGE",
+            "local",
+            &["local", "memory"],
         );
-    }
-    let server_source = if remote.is_some() {
-        Some(
-            std::env::var("CASSIE_PROJECTION_BENCH_SERVER_SOURCE")
-                .expect("set remote server source and build identity"),
-        )
-    } else {
-        None
-    };
-    let source =
-        std::env::var("CASSIE_PROJECTION_BENCH_SOURCE").expect("set exact source/build identity");
-    let fail_after: Option<usize> = std::env::var("CASSIE_PROJECTION_BENCH_FAILURE_PROBE_AFTER")
-        .ok()
-        .map(|value| value.parse())
-        .transpose()?;
-    if fail_after.is_some_and(|value| value >= sample_count) {
-        return Err(
-            std::io::Error::other("failure probe count must be less than sample count").into(),
+        let mode = setting(
+            "CASSIE_PROJECTION_BENCH_MODE",
+            "replayable",
+            &["replayable", "strict"],
         );
-    }
-    let identity = json!({ "source": source, "server_source": server_source, "storage": storage,
+        let shape = setting(
+            "CASSIE_PROJECTION_BENCH_SHAPE",
+            "unindexed",
+            &["indexed", "unindexed"],
+        );
+        let workload = setting(
+            "CASSIE_PROJECTION_BENCH_WORKLOAD",
+            "transaction",
+            &["transaction", "autocommit", "single_request", "network"],
+        );
+        let instrument =
+            setting("CASSIE_PROJECTION_BENCH_INSTRUMENT", "no", &["yes", "no"]) == "yes";
+        assert!(
+            !instrument || workload == "transaction",
+            "exchange timing applies only to transaction workload"
+        );
+        let observe_workers = setting(
+            "CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS",
+            "no",
+            &["yes", "no"],
+        ) == "yes";
+        if observe_workers
+            && (!cfg!(feature = "replay-benchmark-observation") || workload != "transaction")
+        {
+            return Err(std::io::Error::other(
+                "worker observations require the observation feature and transaction workload",
+            )
+            .into());
+        }
+        let seed: usize = std::env::var("CASSIE_PROJECTION_BENCH_SEED")
+            .unwrap_or_else(|_| "0".to_owned())
+            .parse()?;
+        let warmups: usize = std::env::var("CASSIE_PROJECTION_BENCH_WARMUPS")
+            .unwrap_or_else(|_| DEFAULT_WARMUPS.to_string())
+            .parse()?;
+        let sample_count: usize = std::env::var("CASSIE_PROJECTION_BENCH_SAMPLES")
+            .unwrap_or_else(|_| DEFAULT_SAMPLES.to_string())
+            .parse()?;
+        assert!(
+            warmups > 0 && sample_count > 0,
+            "warmups and samples must be positive"
+        );
+        let delay_us: u64 = std::env::var("CASSIE_PROJECTION_BENCH_DELAY_US")
+            .unwrap_or_else(|_| "0".to_owned())
+            .parse()?;
+        let remote: Option<SocketAddr> = std::env::var("CASSIE_PROJECTION_BENCH_REMOTE")
+            .ok()
+            .map(|v| v.parse())
+            .transpose()?;
+        if observe_workers && remote.is_some() {
+            return Err(
+                std::io::Error::other("worker observations require the in-process server").into(),
+            );
+        }
+        let server_source = if remote.is_some() {
+            Some(
+                std::env::var("CASSIE_PROJECTION_BENCH_SERVER_SOURCE")
+                    .expect("set remote server source and build identity"),
+            )
+        } else {
+            None
+        };
+        let source = std::env::var("CASSIE_PROJECTION_BENCH_SOURCE")
+            .expect("set exact source/build identity");
+        let fail_after: Option<usize> =
+            std::env::var("CASSIE_PROJECTION_BENCH_FAILURE_PROBE_AFTER")
+                .ok()
+                .map(|value| value.parse())
+                .transpose()?;
+        if fail_after.is_some_and(|value| value >= sample_count) {
+            return Err(std::io::Error::other(
+                "failure probe count must be less than sample count",
+            )
+            .into());
+        }
+        let identity = json!({ "source": source, "server_source": server_source, "storage": storage,
         "storage_evidence": if remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" },
         "requested_transaction_mode": mode,
         "effective_declared_mode": match workload.as_str() { "autocommit" => "default_autocommit", "network" => "not_applicable", _ => mode.as_str() },
@@ -298,75 +320,211 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "warmups": warmups, "sample_count": sample_count, "delay_us": delay_us,
         "topology": if remote.is_some() { "external server" } else { "same process client and server" },
         "failure_probe_after": fail_after, "worker_observations": observe_workers });
-    let path =
-        std::env::temp_dir().join(format!("cassie-projection-write-{}", uuid::Uuid::new_v4()));
-    let config = CassieRuntimeConfig {
-        password: "projection-benchmark".to_owned(),
-        ..CassieRuntimeConfig::default()
-    };
-    let (cassie, target, shutdown, server) = if let Some(address) = remote {
-        (None, address, None, None)
-    } else {
-        let instance = Arc::new(if storage == "memory" {
-            Cassie::new_in_memory_with_config(config.clone())?
+        Ok(Self {
+            storage,
+            mode,
+            shape,
+            workload,
+            instrument,
+            observe_workers,
+            seed,
+            warmups,
+            sample_count,
+            delay_us,
+            remote,
+            server_source,
+            source,
+            fail_after,
+            identity,
+        })
+    }
+}
+
+struct Fixture {
+    path: std::path::PathBuf,
+    cassie: Option<Arc<Cassie>>,
+    target: SocketAddr,
+    shutdown: Option<Arc<Shutdown>>,
+    server: Option<tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>>,
+    proxy: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
+    client: Client,
+    connection: tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,
+    insert: Statement,
+    checkpoint: Statement,
+}
+
+impl Fixture {
+    async fn open(settings: &Settings) -> Result<Self, Box<dyn std::error::Error>> {
+        let storage = settings.storage.as_str();
+        let shape = settings.shape.as_str();
+        let seed = settings.seed;
+        let remote = settings.remote;
+        let delay_us = settings.delay_us;
+        let path =
+            std::env::temp_dir().join(format!("cassie-projection-write-{}", uuid::Uuid::new_v4()));
+        let config = CassieRuntimeConfig {
+            password: "projection-benchmark".to_owned(),
+            ..CassieRuntimeConfig::default()
+        };
+        let (cassie, target, shutdown, server) = if let Some(address) = remote {
+            (None, address, None, None)
         } else {
-            Cassie::new_local_with_data_dir_and_config(&path, config.clone())?
-        });
-        instance.startup()?;
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let address = listener.local_addr()?;
-        let signal = Arc::new(Shutdown::new());
-        let handle = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
-            listener,
-            Arc::clone(&instance),
-            config.clone(),
-            Arc::clone(&signal),
-        ));
-        (Some(instance), address, Some(signal), Some(handle))
-    };
-    let (addr, proxy) = if delay_us == 0 {
-        (target, None)
-    } else {
-        let (address, handle) = network::start(target, Duration::from_micros(delay_us)).await?;
-        (address, Some(handle))
-    };
-    let (client, connection) = tokio_postgres::Config::new()
-        .host(&addr.ip().to_string())
-        .port(addr.port())
-        .user("root")
-        .password(&config.password)
-        .dbname(&config.database)
-        .connect(NoTls)
-        .await?;
-    let connection = tokio::spawn(connection);
-    client
-        .batch_execute("CREATE TABLE replay_bench (title TEXT)")
-        .await?;
-    client
-        .batch_execute("CREATE TABLE replay_bench_checkpoint (position BIGINT)")
-        .await?;
-    client
-        .batch_execute("INSERT INTO replay_bench_checkpoint (position) VALUES (0)")
-        .await?;
-    if shape == "indexed" {
+            let instance = Arc::new(if storage == "memory" {
+                Cassie::new_in_memory_with_config(config.clone())?
+            } else {
+                Cassie::new_local_with_data_dir_and_config(&path, config.clone())?
+            });
+            instance.startup()?;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let address = listener.local_addr()?;
+            let signal = Arc::new(Shutdown::new());
+            let handle = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&instance),
+                config.clone(),
+                Arc::clone(&signal),
+            ));
+            (Some(instance), address, Some(signal), Some(handle))
+        };
+        let (addr, proxy) = if delay_us == 0 {
+            (target, None)
+        } else {
+            let (address, handle) = network::start(target, Duration::from_micros(delay_us)).await?;
+            (address, Some(handle))
+        };
+        let (client, connection) = tokio_postgres::Config::new()
+            .host(&addr.ip().to_string())
+            .port(addr.port())
+            .user("root")
+            .password(&config.password)
+            .dbname(&config.database)
+            .connect(NoTls)
+            .await?;
+        let connection = tokio::spawn(connection);
         client
-            .batch_execute(
-                "CREATE INDEX replay_bench_title_idx ON replay_bench USING btree (title)",
+            .batch_execute("CREATE TABLE replay_bench (title TEXT)")
+            .await?;
+        client
+            .batch_execute("CREATE TABLE replay_bench_checkpoint (position BIGINT)")
+            .await?;
+        client
+            .batch_execute("INSERT INTO replay_bench_checkpoint (position) VALUES (0)")
+            .await?;
+        if shape == "indexed" {
+            client
+                .batch_execute(
+                    "CREATE INDEX replay_bench_title_idx ON replay_bench USING btree (title)",
+                )
+                .await?;
+        }
+        if seed > 0 {
+            let values = vec!["('seed')"; seed].join(", ");
+            client
+                .batch_execute(&format!("INSERT INTO replay_bench (title) VALUES {values}"))
+                .await?;
+        }
+        let insert = client
+            .prepare("INSERT INTO replay_bench (title) VALUES ($1)")
+            .await?;
+        let checkpoint = client
+            .prepare("UPDATE replay_bench_checkpoint SET position = $1")
+            .await?;
+        Ok(Self {
+            path,
+            cassie,
+            target,
+            shutdown,
+            server,
+            proxy,
+            client,
+            connection,
+            insert,
+            checkpoint,
+        })
+    }
+
+    async fn close(self) -> Result<(), Box<dyn std::error::Error>> {
+        drop(self.insert);
+        drop(self.checkpoint);
+        drop(self.client);
+        self.connection.await??;
+        if let Some(handle) = self.proxy {
+            handle.await??;
+        }
+        if let Some(signal) = self.shutdown {
+            signal.request();
+        }
+        if let Some(handle) = self.server {
+            handle.await??;
+        }
+        if let Some(instance) = self.cassie {
+            instance.shutdown();
+        }
+        Ok(())
+    }
+}
+
+async fn perform(
+    settings: &Settings,
+    fixture: &Fixture,
+    sequence: i64,
+    trace: &mut ExchangeTrace<'_>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match settings.workload.as_str() {
+        "transaction" => {
+            transaction(
+                &fixture.client,
+                &fixture.insert,
+                &fixture.checkpoint,
+                settings.mode == "replayable",
+                sequence,
+                trace,
             )
-            .await?;
+            .await?
+        }
+        "autocommit" => require_one(
+            fixture.client.execute(&fixture.insert, &[&"title"]).await?,
+            "autocommit insert",
+        )?,
+        "single_request" => {
+            let mode_value = if settings.mode == "replayable" {
+                "replayable"
+            } else {
+                "strict"
+            };
+            fixture.client.batch_execute(&format!("BEGIN; SET LOCAL cassie.projection_write_mode = '{mode_value}'; INSERT INTO replay_bench (title) VALUES ('title'); UPDATE replay_bench_checkpoint SET position = {sequence}; COMMIT")).await?;
+        }
+        "network" => {
+            fixture.client.simple_query("SELECT 1").await?;
+        }
+        _ => unreachable!(),
     }
-    if seed > 0 {
-        let values = vec!["('seed')"; seed].join(", ");
-        client
-            .batch_execute(&format!("INSERT INTO replay_bench (title) VALUES {values}"))
-            .await?;
-    }
-    let insert = client
-        .prepare("INSERT INTO replay_bench (title) VALUES ($1)")
-        .await?;
-    let checkpoint = client
-        .prepare("UPDATE replay_bench_checkpoint SET position = $1")
-        .await?;
+    Ok(())
+}
+
+struct Measurement {
+    before: Option<serde_json::Value>,
+    after: Option<serde_json::Value>,
+    runtime_before: Option<serde_json::Value>,
+    runtime_after: Option<serde_json::Value>,
+    samples: Vec<u128>,
+    phases: Vec<[u128; 5]>,
+    worker_observations: Vec<Vec<serde_json::Value>>,
+    measured_ns: u128,
+    elapsed_including_warmup_ns: u128,
+}
+
+async fn measure(
+    settings: &Settings,
+    fixture: &Fixture,
+) -> Result<Measurement, Box<dyn std::error::Error>> {
+    let warmups = settings.warmups;
+    let sample_count = settings.sample_count;
+    let fail_after = settings.fail_after;
+    let observe_workers = settings.observe_workers;
+    let instrument = settings.instrument;
+    let identity = &settings.identity;
+    let cassie = &fixture.cassie;
     let mut before = None;
     let mut runtime_before = None;
     let mut samples = Vec::with_capacity(sample_count);
@@ -380,7 +538,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(value) => value,
                 Err(error) => {
                     report_failure(
-                        &identity,
+                        identity,
                         "native_snapshot_before",
                         iteration,
                         warmups,
@@ -397,7 +555,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         if iteration >= warmups && fail_after == Some(samples.len()) {
             let error = std::io::Error::other("injected benchmark reporting probe");
             report_failure(
-                &identity,
+                identity,
                 "injected_failure_probe",
                 iteration,
                 warmups,
@@ -415,43 +573,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             None
         };
         let mut trace = ExchangeTrace::new(instrument, observer);
-        let result: Result<(), Box<dyn std::error::Error>> = async {
-        match workload.as_str() {
-            "transaction" => {
-                transaction(
-                    &client,
-                    &insert,
-                    &checkpoint,
-                    mode == "replayable",
-                    sequence,
-                    &mut trace,
-                )
-                .await?;
-            }
-            "autocommit" => {
-                require_one(client.execute(&insert, &[&"title"]).await?, "autocommit insert")?;
-            }
-            "single_request" => {
-                let mode_value = if mode == "replayable" {
-                    "replayable"
-                } else {
-                    "strict"
-                };
-                client.batch_execute(&format!("BEGIN; SET LOCAL cassie.projection_write_mode = '{mode_value}'; INSERT INTO replay_bench (title) VALUES ('title'); UPDATE replay_bench_checkpoint SET position = {sequence}; COMMIT")).await?;
-            }
-            "network" => {
-                client.simple_query("SELECT 1").await?;
-            }
-            _ => unreachable!(),
-        }
-        Ok(())
-        }.await;
+        let result = perform(settings, fixture, sequence, &mut trace).await;
         let elapsed = start.elapsed().as_nanos();
         match result {
             Ok(()) => (),
             Err(error) => {
                 report_failure(
-                    &identity,
+                    identity,
                     "operation",
                     iteration,
                     warmups,
@@ -478,7 +606,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Ok(value) => value,
         Err(error) => {
             report_failure(
-                &identity,
+                identity,
                 "native_snapshot_after",
                 warmups + sample_count,
                 warmups,
@@ -490,32 +618,63 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let runtime_after = cassie.as_ref().map(|instance| instance.metrics());
+    Ok(Measurement {
+        before,
+        after,
+        runtime_before,
+        runtime_after,
+        samples,
+        phases,
+        worker_observations,
+        measured_ns,
+        elapsed_including_warmup_ns,
+    })
+}
+
+fn make_report(
+    settings: &Settings,
+    fixture: &Fixture,
+    measurement: Measurement,
+    actual_rows: usize,
+    actual_checkpoint: usize,
+) -> serde_json::Value {
+    let Settings {
+        storage,
+        mode,
+        shape,
+        workload,
+        instrument,
+        observe_workers,
+        seed,
+        warmups,
+        sample_count,
+        delay_us,
+        remote,
+        server_source,
+        source,
+        ..
+    } = settings;
+    let (seed, warmups, sample_count) = (*seed, *warmups, *sample_count);
+    let (instrument, observe_workers, delay_us, remote) =
+        (*instrument, *observe_workers, *delay_us, *remote);
+    let path = &fixture.path;
+    let target = fixture.target;
+    let Measurement {
+        before,
+        after,
+        runtime_before,
+        runtime_after,
+        samples,
+        phases,
+        worker_observations,
+        measured_ns,
+        elapsed_including_warmup_ns,
+    } = measurement;
     let writes = if workload == "network" {
         0
     } else {
         warmups + sample_count
     };
-    let expected_checkpoint = if workload == "transaction" || workload == "single_request" {
-        warmups + sample_count
-    } else {
-        0
-    };
-    let (actual_rows, actual_checkpoint) =
-        match verify(&client, seed + writes, expected_checkpoint).await {
-            Ok(values) => values,
-            Err(error) => {
-                report_failure(
-                    &identity,
-                    "verification",
-                    warmups + sample_count,
-                    warmups,
-                    None,
-                    &*error,
-                    (&samples, &phases, &worker_observations),
-                );
-                return Err(error);
-            }
-        };
     let samples_before_512: Vec<_> = samples
         .iter()
         .enumerate()
@@ -578,24 +737,55 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .expect("report object")
             .extend(evidence);
     }
-    println!("{report}");
-    drop(insert);
-    drop(checkpoint);
-    drop(client);
-    connection.await??;
-    if let Some(handle) = proxy {
-        handle.await??;
-    }
-    if let Some(signal) = shutdown {
-        signal.request();
-    }
-    if let Some(handle) = server {
-        handle.await??;
-    }
-    if let Some(instance) = cassie {
-        instance.shutdown();
-    }
-    Ok(())
+    report
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let settings = Settings::load()?;
+    let fixture = Fixture::open(&settings).await?;
+    let measurement = measure(&settings, &fixture).await?;
+    let writes = if settings.workload == "network" {
+        0
+    } else {
+        settings.warmups + settings.sample_count
+    };
+    let expected_checkpoint =
+        if settings.workload == "transaction" || settings.workload == "single_request" {
+            settings.warmups + settings.sample_count
+        } else {
+            0
+        };
+    let (actual_rows, actual_checkpoint) =
+        match verify(&fixture.client, settings.seed + writes, expected_checkpoint).await {
+            Ok(values) => values,
+            Err(error) => {
+                report_failure(
+                    &settings.identity,
+                    "verification",
+                    settings.warmups + settings.sample_count,
+                    settings.warmups,
+                    None,
+                    &*error,
+                    (
+                        &measurement.samples,
+                        &measurement.phases,
+                        &measurement.worker_observations,
+                    ),
+                );
+                return Err(error);
+            }
+        };
+    println!(
+        "{}",
+        make_report(
+            &settings,
+            &fixture,
+            measurement,
+            actual_rows,
+            actual_checkpoint
+        )
+    );
+    fixture.close().await
 }
 
 fn main() {

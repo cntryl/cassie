@@ -5,6 +5,8 @@ direct Midge and controlled policy-comparison samples in `samples.jsonl`.
 Three additional 1,000-sample runs with unfinished derived work and two
 100-sample phase profiles are under `experiments/`. Durations are nanoseconds.
 `environment.json` identifies the host, Docker VM and per-run data volume.
+The quiet Docker runs used daemon 29.10.1. The earlier busy campaign used
+daemon 29.9.3 before Docker Desktop restarted.
 The host client and container have separate resource observations. Each named
 run records its source identity. `sha256.json` covers the archive members.
 Three additional 1,000-sample volatile mock reports and their sources are in

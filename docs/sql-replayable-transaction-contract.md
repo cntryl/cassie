@@ -25,8 +25,9 @@ lifecycle, explicit flush and shutdown operations do not take transaction write
 options and are not relabeled as buffered commits.
 
 This is the selected target contract, not a claim of implementation or
-qualification. Existing non-sync resource flushes need separate purpose and
-ordering review; the standalone COPY durability-only flush is not part of the
+qualification. Existing resource-pressure flushes can themselves wait for
+physical work and need separate purpose and ordering review; they are not
+policy-bearing commits. The standalone COPY durability-only flush is not part of the
 selected acknowledgment contract. Multi-transaction recovery and hash/index
 readers require proof, particularly when a buffered repair or debt clear is
 interrupted. Older descriptions below of strict or synchronous behavior are the

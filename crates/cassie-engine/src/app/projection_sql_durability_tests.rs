@@ -143,6 +143,69 @@ fn should_repair_replayable_hashes_after_a_row_batch_failure() {
 }
 
 #[test]
+fn should_quarantine_remaining_sql_maintenance_after_unknown_hash_publication() {
+    for after_success in [false, true] {
+        // Arrange
+        let path =
+            std::env::temp_dir().join(format!("cassie-hash-unknown-sql-{}", uuid::Uuid::new_v4()));
+        let cassie =
+            Cassie::new_local_with_data_dir_and_config(&path, CassieRuntimeConfig::default())
+                .unwrap();
+        cassie.startup().unwrap();
+        let session = cassie.create_session("projector", None);
+        for sql in [
+            "CREATE TABLE unknown_sql_source (tenant TEXT,event_at TEXT)",
+            "CREATE ROLLUP unknown_sql_rollup ON unknown_sql_source USING time_bucket('1 hour',event_at) GROUP BY tenant AGGREGATES COUNT(*) AS total",
+            "BEGIN",
+            "SET LOCAL cassie.projection_write_mode = 'replayable'",
+            "INSERT INTO unknown_sql_source VALUES ('a','2026-01-01T12:00:00Z')",
+        ] { execute(&cassie, &session, sql); }
+        let boundary = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let record = std::sync::Arc::clone(&boundary);
+        let midge = std::sync::Arc::clone(&cassie.midge);
+        cassie
+            .midge
+            .set_replayable_hash_publication_hook_for_test(Box::new(move || {
+                *record.lock().unwrap() =
+                    Some(midge.native_commit_attempts_at_test_boundary().unwrap());
+                if after_success {
+                    crate::midge::adapter::inject_native_commit_unknown_after_success();
+                } else {
+                    crate::midge::adapter::inject_native_commit_unknown_before_commit();
+                }
+            }));
+
+        // Act
+        let (commit, observation) =
+            observe_native_commits(|| cassie.execute_sql(&session, "COMMIT", vec![]));
+        let quarantined = cassie.midge.check_storage_recovery_required().is_err();
+        let attempted_before_final = boundary.lock().unwrap().expect("hash publication reached");
+        let source = cassie.midge.canonical_collection_name("unknown_sql_source");
+        drop(session);
+        drop(cassie);
+        let reopened = crate::midge::Midge::new_local_short_lease_for_test(
+            &path,
+            "postgres",
+            std::time::Duration::from_secs(2),
+        )
+        .unwrap();
+
+        // Assert
+        commit.unwrap();
+        assert!(quarantined);
+        assert_eq!(
+            observation.attempted,
+            attempted_before_final + u64::from(after_success)
+        );
+        assert_eq!(observation.empty_rollup_cleanup_skips, 0);
+        assert!(reopened
+            .has_projection_hash_maintenance_debt(&source)
+            .unwrap());
+        assert!(reopened.has_rollup_maintenance_debt(&source).unwrap());
+    }
+}
+
+#[test]
 fn should_skip_absent_rollup_cleanup_only_for_effective_buffered_sql_commits() {
     for mode in ["default", "strict", "replayable", "mixed_sequence"] {
         // Arrange

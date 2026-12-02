@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use cassie::config::CassieRuntimeConfig;
 use cassie::shutdown::Shutdown;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_postgres::{Client, NoTls};
 
 #[path = "support/performance_benchmarks.rs"]
@@ -17,6 +17,7 @@ mod workloads;
 const OWNER: &str = "tier5_connection_storm";
 const ROWS: usize = 10_000;
 const SESSIONS: usize = 4;
+const HELD_OVERFLOW: usize = 8;
 const BURST: usize = 24;
 const DEADLINE: Duration = Duration::from_secs(30);
 const QUERY: &str = "SELECT id, title FROM bench_documents WHERE title = $1 LIMIT 20";
@@ -51,21 +52,93 @@ struct Storm {
     cassie: Arc<cassie::app::Cassie>,
 }
 
+#[derive(Clone, Copy)]
+enum BurstResult {
+    Rejected,
+    Closed,
+}
+
+async fn burst_connection(address: SocketAddr) -> BurstResult {
+    let mut stream = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("connect burst socket");
+    let mut payload = vec![0, 3, 0, 0];
+    payload.extend_from_slice(b"user\0root\0database\0postgres\0\0");
+    let length = u32::try_from(payload.len() + 4).expect("startup length");
+    let mut frame = length.to_be_bytes().to_vec();
+    frame.extend_from_slice(&payload);
+    if let Err(error) = stream.write_all(&frame).await {
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            ),
+            "unexpected burst write error: {error}"
+        );
+        return BurstResult::Closed;
+    }
+    let mut tag = [0_u8; 1];
+    match stream.read_exact(&mut tag).await {
+        Ok(_) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::UnexpectedEof
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            ) =>
+        {
+            return BurstResult::Closed
+        }
+        Err(error) => panic!("unexpected burst read error: {error}"),
+    }
+    assert_eq!(tag, [b'E'], "overload response must be an error frame");
+    let length = stream.read_u32().await.expect("error frame length");
+    assert!((4..=8192).contains(&length), "invalid error frame length");
+    let mut body = vec![0; usize::try_from(length - 4).expect("error body length")];
+    stream
+        .read_exact(&mut body)
+        .await
+        .expect("complete error frame");
+    assert!(
+        body.windows(7).any(|field| field == b"C53300\0"),
+        "unexpected error frame: {body:?}"
+    );
+    BurstResult::Rejected
+}
+
 impl Storm {
     async fn sample(&mut self) -> usize {
         let started = Instant::now();
+        // An SSL negotiation response is an observable admission boundary: the
+        // overflow task remains occupied waiting for each subsequent startup frame.
+        let mut held = Vec::new();
+        for _ in 0..HELD_OVERFLOW {
+            let mut stream = tokio::net::TcpStream::connect(self.address)
+                .await
+                .expect("connect held overflow socket");
+            stream
+                .write_all(&[0, 0, 0, 8, 4, 210, 22, 47])
+                .await
+                .expect("write SSL request");
+            assert_eq!(
+                tokio::time::timeout(DEADLINE, stream.read_u8())
+                    .await
+                    .expect("overflow negotiation deadline")
+                    .expect("overflow negotiation"),
+                b'N'
+            );
+            held.push(stream);
+        }
         let mut tasks = tokio::task::JoinSet::new();
         for _ in 0..BURST {
-            let config = self.client_config.clone();
+            let address = self.address;
             tasks.spawn(async move {
-                match tokio::time::timeout(DEADLINE, connect(&config)).await {
-                    Ok(Err(error)) => error.code().map(|code| code.code().to_owned()),
-                    Ok(Ok(client)) => {
-                        close(client).await;
-                        panic!("burst connection admitted while session capacity is occupied");
-                    }
-                    Err(_) => panic!("burst connection exceeded deadline"),
-                }
+                tokio::time::timeout(DEADLINE, burst_connection(address))
+                    .await
+                    .expect("burst connection deadline")
             });
         }
         // The listener and clients share this process. Sample its RSS and cumulative CPU
@@ -80,14 +153,19 @@ impl Storm {
         assert_eq!(rows.len(), 20);
         let query_elapsed = query_started.elapsed();
         let during = self.cassie.metrics();
+        assert!(
+            during["pgwire"]["active_overflow_connections"]
+                .as_u64()
+                .is_some_and(|count| count >= u64::try_from(HELD_OVERFLOW).expect("held count")),
+            "held overflow work must remain active during the established query"
+        );
         let resources = process_sample.await.expect("process sample task");
         let mut rejected = 0;
         let mut closed = 0;
         while let Some(result) = tasks.join_next().await {
             match result.expect("burst task") {
-                Some(code) if code == "53300" => rejected += 1,
-                None => closed += 1,
-                Some(code) => panic!("unexpected SQLSTATE in burst: {code}"),
+                BurstResult::Rejected => rejected += 1,
+                BurstResult::Closed => closed += 1,
             }
         }
         assert_eq!(rejected + closed, BURST);
@@ -95,6 +173,7 @@ impl Storm {
             rejected > 0,
             "burst should observe at least one explicit rejection"
         );
+        drop(held);
 
         // Keep a portal suspended so its query cancellation remains registered.
         let transaction = self.sessions[0]
@@ -173,7 +252,7 @@ impl Storm {
         self.sessions.push(recovered);
         let after = self.cassie.metrics();
         eprintln!(
-            "connection_storm burst={BURST} explicit_rejections={rejected} immediate_closes={closed} established_query_ns={} recovery_ns={} recovery_attempts={recovery_attempts} sample_ns={} process_rss_kib_and_cpu_time={} during={} after={}",
+            "connection_storm held_overflow={HELD_OVERFLOW} burst={BURST} explicit_rejections={rejected} immediate_closes={closed} established_query_ns={} recovery_ns={} recovery_attempts={recovery_attempts} sample_ns={} process_rss_kib_and_cpu_time={} during={} after={}",
             query_elapsed.as_nanos(), recovery_elapsed.as_nanos(), started.elapsed().as_nanos(), resources, during, after
         );
         BURST

@@ -5,7 +5,19 @@ use super::{
     RowHashRecord,
 };
 
+#[cfg(feature = "storage-test-hooks")]
+thread_local! {
+    static REPLAYABLE_PUBLICATION_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 impl Midge {
+    /// Installs a one-shot test hook at the final replayable hash publication.
+    #[cfg(feature = "storage-test-hooks")]
+    #[doc(hidden)]
+    pub fn set_replayable_hash_publication_hook_for_test(&self, hook: Box<dyn FnOnce()>) {
+        REPLAYABLE_PUBLICATION_HOOK.with(|slot| slot.replace(Some(hook)));
+    }
+
     pub(super) fn update_projection_hash_metadata(
         &self,
         collection: &str,
@@ -134,6 +146,12 @@ impl Midge {
         super::super::check_projection_metadata_persistence_failure_point()?;
         #[cfg(test)]
         super::super::verification_tests::pause_before_replayable_root_commit();
+        #[cfg(feature = "storage-test-hooks")]
+        REPLAYABLE_PUBLICATION_HOOK.with(|slot| {
+            if let Some(hook) = slot.borrow_mut().take() {
+                hook();
+            }
+        });
         tx.commit(self.write_options_sync())
             .map_err(CassieError::from)?;
         Ok(())

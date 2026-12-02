@@ -84,6 +84,19 @@ thread_local! {
     static POST_COMMIT_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
+#[cfg(all(
+    feature = "replay-benchmark-observation",
+    feature = "storage-test-hooks"
+))]
+impl Midge {
+    /// Reads the active caller-thread native attempt count at a test boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn native_commit_attempts_at_test_boundary(&self) -> Option<u64> {
+        COMMITS.get().map(|observation| observation.attempted)
+    }
+}
+
 /// Caller-thread observations for one pgwire worker operation. Native commit
 /// times overlap the enclosing operation and may overlap post-commit time.
 #[cfg(feature = "replay-benchmark-observation")]

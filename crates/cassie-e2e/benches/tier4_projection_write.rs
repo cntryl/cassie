@@ -77,9 +77,9 @@ fn report_failure(
     warmups: usize,
     elapsed_ns: Option<u128>,
     error: &dyn std::error::Error,
-    evidence: (&[u128], &[[u128; 5]]),
+    evidence: (&[u128], &[[u128; 5]], &[Vec<serde_json::Value>]),
 ) {
-    let (samples, phases) = evidence;
+    let (samples, phases, workers) = evidence;
     println!(
         "{}",
         json!({
@@ -88,7 +88,8 @@ fn report_failure(
             "failed_elapsed_ns": elapsed_ns.map(|value| value.to_string()),
             "error": format!("{error:?}"), "errors": 1,
             "completed_samples_ns": samples.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "completed_exchange_samples_ns": phases.iter().map(|p| p.map(|n| n.to_string())).collect::<Vec<_>>()
+            "completed_exchange_samples_ns": phases.iter().map(|p| p.map(|n| n.to_string())).collect::<Vec<_>>(),
+            "completed_worker_observation_samples": workers
         })
     );
 }
@@ -135,49 +136,75 @@ async fn verify(
     Ok((actual_rows, actual_checkpoint))
 }
 
+struct ExchangeTrace<'a> {
+    instrument: bool,
+    observer: Option<&'a Cassie>,
+    start: Option<Instant>,
+    phases: [u128; 5],
+    observations: Vec<serde_json::Value>,
+}
+
+impl<'a> ExchangeTrace<'a> {
+    fn new(instrument: bool, observer: Option<&'a Cassie>) -> Self {
+        let mut trace = Self {
+            instrument,
+            observer,
+            start: None,
+            phases: [0; 5],
+            observations: Vec::new(),
+        };
+        trace.snapshot();
+        trace.start = instrument.then(Instant::now);
+        trace
+    }
+
+    fn snapshot(&mut self) {
+        if let Some(cassie) = self.observer {
+            self.observations
+                .push(cassie.metrics()["pgwire"]["worker_observations"].clone());
+        }
+    }
+
+    fn finish_exchange(&mut self, index: usize) {
+        if self.instrument {
+            self.phases[index] = self
+                .start
+                .expect("instrumented exchange start")
+                .elapsed()
+                .as_nanos();
+        }
+        self.snapshot();
+        self.start = self.instrument.then(Instant::now);
+    }
+}
+
 async fn transaction(
     client: &Client,
     insert: &Statement,
     checkpoint: &Statement,
     replayable: bool,
     sequence: i64,
-    instrument: bool,
-) -> Result<[u128; 5], Box<dyn std::error::Error>> {
-    let mut phases = [0; 5];
-    let mut start = Instant::now();
+    trace: &mut ExchangeTrace<'_>,
+) -> Result<(), Box<dyn std::error::Error>> {
     client.batch_execute("BEGIN").await?;
-    if instrument {
-        phases[0] = start.elapsed().as_nanos();
-        start = Instant::now();
-    }
+    trace.finish_exchange(0);
     let mode = if replayable { "replayable" } else { "strict" };
     client
         .batch_execute(&format!(
             "SET LOCAL cassie.projection_write_mode = '{mode}'"
         ))
         .await?;
-    if instrument {
-        phases[1] = start.elapsed().as_nanos();
-        start = Instant::now();
-    }
+    trace.finish_exchange(1);
     require_one(client.execute(insert, &[&"title"]).await?, "insert")?;
-    if instrument {
-        phases[2] = start.elapsed().as_nanos();
-        start = Instant::now();
-    }
+    trace.finish_exchange(2);
     require_one(
         client.execute(checkpoint, &[&sequence]).await?,
         "checkpoint update",
     )?;
-    if instrument {
-        phases[3] = start.elapsed().as_nanos();
-        start = Instant::now();
-    }
+    trace.finish_exchange(3);
     client.batch_execute("COMMIT").await?;
-    if instrument {
-        phases[4] = start.elapsed().as_nanos();
-    }
-    Ok(phases)
+    trace.finish_exchange(4);
+    Ok(())
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -206,6 +233,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         !instrument || workload == "transaction",
         "exchange timing applies only to transaction workload"
     );
+    let observe_workers = setting(
+        "CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS",
+        "no",
+        &["yes", "no"],
+    ) == "yes";
+    if observe_workers
+        && (!cfg!(feature = "replay-benchmark-observation") || workload != "transaction")
+    {
+        return Err(std::io::Error::other(
+            "worker observations require the observation feature and transaction workload",
+        )
+        .into());
+    }
     let seed: usize = std::env::var("CASSIE_PROJECTION_BENCH_SEED")
         .unwrap_or_else(|_| "0".to_owned())
         .parse()?;
@@ -226,6 +266,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .map(|v| v.parse())
         .transpose()?;
+    if observe_workers && remote.is_some() {
+        return Err(
+            std::io::Error::other("worker observations require the in-process server").into(),
+        );
+    }
     let server_source = if remote.is_some() {
         Some(
             std::env::var("CASSIE_PROJECTION_BENCH_SERVER_SOURCE")
@@ -240,12 +285,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .map(|value| value.parse())
         .transpose()?;
+    if fail_after.is_some_and(|value| value >= sample_count) {
+        return Err(
+            std::io::Error::other("failure probe count must be less than sample count").into(),
+        );
+    }
     let identity = json!({ "source": source, "server_source": server_source, "storage": storage,
         "storage_evidence": if remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" },
-        "mode": mode, "shape": shape, "workload": workload, "seed_rows": seed,
+        "requested_transaction_mode": mode,
+        "effective_declared_mode": match workload.as_str() { "autocommit" => "default_autocommit", "network" => "not_applicable", _ => mode.as_str() },
+        "shape": shape, "workload": workload, "seed_rows": seed,
         "warmups": warmups, "sample_count": sample_count, "delay_us": delay_us,
         "topology": if remote.is_some() { "external server" } else { "same process client and server" },
-        "failure_probe_after": fail_after });
+        "failure_probe_after": fail_after, "worker_observations": observe_workers });
     let path =
         std::env::temp_dir().join(format!("cassie-projection-write-{}", uuid::Uuid::new_v4()));
     let config = CassieRuntimeConfig {
@@ -319,6 +371,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime_before = None;
     let mut samples = Vec::with_capacity(sample_count);
     let mut phases = Vec::with_capacity(sample_count);
+    let mut worker_observations = Vec::with_capacity(sample_count);
     let measured_start = Instant::now();
     let mut measurement_start = measured_start;
     for iteration in 0..(warmups + sample_count) {
@@ -333,7 +386,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                         warmups,
                         None,
                         &*error,
-                        (&samples, &phases),
+                        (&samples, &phases, &worker_observations),
                     );
                     return Err(error);
                 }
@@ -350,14 +403,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 warmups,
                 None,
                 &error,
-                (&samples, &phases),
+                (&samples, &phases, &worker_observations),
             );
             return Err(error.into());
         }
         let sequence = i64::try_from(iteration + 1)?;
         let start = Instant::now();
-        let result: Result<[u128; 5], Box<dyn std::error::Error>> = async {
-        Ok(match workload.as_str() {
+        let observer = if observe_workers && iteration >= warmups {
+            cassie.as_deref()
+        } else {
+            None
+        };
+        let mut trace = ExchangeTrace::new(instrument, observer);
+        let result: Result<(), Box<dyn std::error::Error>> = async {
+        match workload.as_str() {
             "transaction" => {
                 transaction(
                     &client,
@@ -365,13 +424,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     &checkpoint,
                     mode == "replayable",
                     sequence,
-                    instrument,
+                    &mut trace,
                 )
-                .await?
+                .await?;
             }
             "autocommit" => {
                 require_one(client.execute(&insert, &[&"title"]).await?, "autocommit insert")?;
-                [0; 5]
             }
             "single_request" => {
                 let mode_value = if mode == "replayable" {
@@ -380,18 +438,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "strict"
                 };
                 client.batch_execute(&format!("BEGIN; SET LOCAL cassie.projection_write_mode = '{mode_value}'; INSERT INTO replay_bench (title) VALUES ('title'); UPDATE replay_bench_checkpoint SET position = {sequence}; COMMIT")).await?;
-                [0; 5]
             }
             "network" => {
                 client.simple_query("SELECT 1").await?;
-                [0; 5]
             }
             _ => unreachable!(),
-        })
+        }
+        Ok(())
         }.await;
         let elapsed = start.elapsed().as_nanos();
-        let timings = match result {
-            Ok(timings) => timings,
+        match result {
+            Ok(()) => (),
             Err(error) => {
                 report_failure(
                     &identity,
@@ -400,15 +457,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     warmups,
                     Some(elapsed),
                     &*error,
-                    (&samples, &phases),
+                    (&samples, &phases, &worker_observations),
                 );
                 return Err(error);
             }
-        };
+        }
         if iteration >= warmups {
             samples.push(elapsed);
             if instrument {
-                phases.push(timings);
+                phases.push(trace.phases);
+            }
+            if observe_workers {
+                worker_observations.push(trace.observations);
             }
         }
     }
@@ -424,7 +484,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 warmups,
                 None,
                 &*error,
-                (&samples, &phases),
+                (&samples, &phases, &worker_observations),
             );
             return Err(error);
         }
@@ -451,7 +511,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     warmups,
                     None,
                     &*error,
-                    (&samples, &phases),
+                    (&samples, &phases, &worker_observations),
                 );
                 return Err(error);
             }
@@ -491,27 +551,34 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             json!({"count": values.len(), "p50_ns": median(values).to_string(), "p95_ns": percentile(values, 95).to_string()})
         }
     };
-    println!(
-        "{}",
-        json!({
-            "source": source, "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
-            "status": "valid", "storage": storage, "storage_evidence": if remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" }, "storage_path": if remote.is_some() { None } else { Some(&path) },
-            "requested_transaction_mode": mode, "effective_declared_mode": match workload.as_str() { "autocommit" => "default_autocommit", "network" => "not_applicable", _ => mode.as_str() }, "shape": shape, "workload": workload,
-            "topology": if remote.is_some() { "external server" } else { "same process client and server" }, "target": target.to_string(), "server_source": server_source, "proxy_delay_per_forwarded_read_us": delay_us,
-            "instrumented_exchange_timings": instrument, "seed_rows": seed, "warmup_rows": if writes == 0 { 0 } else { warmups },
-            "measured_start_rows": seed + if writes == 0 { 0 } else { warmups }, "final_rows": seed + writes,
-            "warmups": warmups, "samples": sample_count, "p50_ns": median(&samples).to_string(), "p95_ns": percentile(&samples, 95).to_string(),
-            "at_or_below_512_final_rows": segment(&samples_before_512), "above_512_final_rows": segment(&samples_after_512),
-            "measured_ns": measured_ns.to_string(), "elapsed_including_warmup_ns": elapsed_including_warmup_ns.to_string(),
-            "operation_unit": if workload == "network" { "query" } else if workload == "autocommit" { "insert" } else { "transaction" },
-            "operations_per_second": sample_count.to_f64().expect("sample count fits f64") / (measured_ns.to_f64().expect("duration fits f64") / 1e9), "errors": 0,
-            "verified_row_count": actual_rows, "verified_checkpoint": actual_checkpoint,
-            "raw_samples_ns": samples.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "exchange_samples_ns": phases.iter().map(|p| p.map(|n| n.to_string())).collect::<Vec<_>>(),
-            "native_before": before, "native_after": after, "runtime_before": runtime_before, "runtime_after": runtime_after,
-            "counter_scope": "engine-wide native durability counters include background work; no caller-thread commit attribution"
-        })
-    );
+    let mut report = json!({
+        "source": source, "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+        "status": "valid", "storage": storage, "storage_evidence": if remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" }, "storage_path": if remote.is_some() { None } else { Some(&path) },
+        "requested_transaction_mode": mode, "effective_declared_mode": match workload.as_str() { "autocommit" => "default_autocommit", "network" => "not_applicable", _ => mode.as_str() }, "shape": shape, "workload": workload,
+        "topology": if remote.is_some() { "external server" } else { "same process client and server" }, "target": target.to_string(), "server_source": server_source, "proxy_delay_per_forwarded_read_us": delay_us,
+        "instrumented_exchange_timings": instrument, "worker_observations_enabled": observe_workers, "seed_rows": seed, "warmup_rows": if writes == 0 { 0 } else { warmups },
+        "measured_start_rows": seed + if writes == 0 { 0 } else { warmups }, "final_rows": seed + writes,
+        "warmups": warmups, "samples": sample_count, "p50_ns": median(&samples).to_string(), "p95_ns": percentile(&samples, 95).to_string(),
+        "at_or_below_512_final_rows": segment(&samples_before_512), "above_512_final_rows": segment(&samples_after_512),
+        "measured_ns": measured_ns.to_string(), "elapsed_including_warmup_ns": elapsed_including_warmup_ns.to_string(),
+        "operation_unit": if workload == "network" { "query" } else if workload == "autocommit" { "insert" } else { "transaction" },
+        "operations_per_second": sample_count.to_f64().expect("sample count fits f64") / (measured_ns.to_f64().expect("duration fits f64") / 1e9), "errors": 0,
+        "verified_row_count": actual_rows, "verified_checkpoint": actual_checkpoint
+    });
+    let evidence = json!({
+        "raw_samples_ns": samples.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "exchange_samples_ns": phases.iter().map(|p| p.map(|n| n.to_string())).collect::<Vec<_>>(),
+        "worker_observation_samples": worker_observations,
+        "native_before": before, "native_after": after, "runtime_before": runtime_before, "runtime_after": runtime_after,
+        "counter_scope": "engine-wide native durability counters include background work; no caller-thread commit attribution"
+    });
+    if let serde_json::Value::Object(evidence) = evidence {
+        report
+            .as_object_mut()
+            .expect("report object")
+            .extend(evidence);
+    }
+    println!("{report}");
     drop(insert);
     drop(checkpoint);
     drop(client);

@@ -24,6 +24,7 @@ warmup/sample overrides are for explicitly labelled smoke runs only.
 | `CASSIE_PROJECTION_BENCH_SEED` | `0` | Nonnegative initial row count |
 | `CASSIE_PROJECTION_BENCH_WORKLOAD` | `transaction` | `autocommit`, `single_request`, `network` |
 | `CASSIE_PROJECTION_BENCH_INSTRUMENT` | `no` | `yes` for separate exchange-timing runs |
+| `CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS` | `no` | `yes` for in-process feature-enabled attribution runs |
 | `CASSIE_PROJECTION_BENCH_DELAY_US` | `0` | Delay on every forwarded proxy read |
 | `CASSIE_PROJECTION_BENCH_REMOTE` | unset | Address of a fresh external pgwire server |
 | `CASSIE_PROJECTION_BENCH_SERVER_SOURCE` | unset | Required exact server source/build for remote mode |
@@ -61,3 +62,12 @@ the exit status rather than treating missing results as successful samples.
 
 This serial driver does not by itself establish concurrent-client throughput,
 restart recovery, exact per-request syncs, or Docker host-forwarding overhead.
+
+Worker-observation runs snapshot global pgwire worker counters immediately before
+and after each of the five exchanges. They require `replay-benchmark-observation`,
+an in-process server, and the transaction workload. The snapshots substantially
+perturb the transaction timer and must not be mixed with acceptance measurements.
+Deltas can isolate exchange-associated work only when other workers are quiet.
+Operation totals include native and post-commit time; cleanup is separate.
+Native durations are caller-thread direct commit time and do not count background
+work or establish physical syncs. Workers lost to panic are counted separately.

@@ -32,6 +32,13 @@ Existing callers that require the previous local acknowledgement should migrate
 to `replay_projection_batch_strict`; on cloud this explicitly waits for the
 strict cloud policy instead of inheriting background upload.
 
+The product-owner decision recorded in
+[`sql-replayable-transaction-contract.md`](sql-replayable-transaction-contract.md)
+selects buffered local WAL for eligible ordinary SQL row DML by default. That
+change is in progress; references below to undeclared SQL's previous policy
+describe the pre-change implementation until the full maintenance and recovery
+proof is complete.
+
 A replayable write is a declaration that the projection can be reconstructed
 from its retained source events. The existing `replay_projection_batch` API selects this profile by default;
 `replay_projection_batch_strict` selects strict replay for callers that require

@@ -42,7 +42,7 @@ impl ProjectionWriteMode {
             )),
             _ => Err(CassieError::InvalidParameterValue(format!(
                 "invalid value for parameter \"{PROJECTION_WRITE_MODE}\": \"{value}\"; \
-                 expected default, replayable or strict"
+                 expected default or replayable"
             ))),
         }
     }

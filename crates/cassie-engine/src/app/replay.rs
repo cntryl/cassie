@@ -183,6 +183,7 @@ impl Cassie {
         &self,
         _batch: ProjectionReplayBatch,
     ) -> Result<ProjectionReplayReport, CassieError> {
+        self.check_storage_recovery_required()?;
         Err(CassieError::Unsupported(
             "strict replay durability is unavailable under Cassie's buffered WAL policy".to_owned(),
         ))
@@ -223,6 +224,7 @@ impl Cassie {
         _batch: ProjectionReplayBatch,
         _cancellation: &super::QueryCancellationHandle,
     ) -> Result<ProjectionReplayReport, CassieError> {
+        self.check_storage_recovery_required()?;
         Err(CassieError::Unsupported(
             "strict replay durability is unavailable under Cassie's buffered WAL policy".to_owned(),
         ))

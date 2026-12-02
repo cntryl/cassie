@@ -299,15 +299,27 @@ fn should_repair_failed_replayable_hash_publication_after_process_loss() {
 }
 
 #[test]
-fn should_recover_a_strict_declared_commit_after_the_process_is_killed() {
+fn should_reject_strict_declaration_before_persisting_the_transaction() {
     // Arrange
     let path = path();
 
     // Act
-    commit_in_a_child_that_aborts(&path, "strict");
+    let cassie = open(&path);
+    let session = cassie.create_session("projector", None);
+    create_tables(&cassie, &session);
+    run(&cassie, &session, "BEGIN");
+    let rejected = cassie.execute_sql(
+        &session,
+        "SET LOCAL cassie.projection_write_mode = 'strict'",
+        vec![],
+    );
+    assert!(rejected.is_err());
+    run(&cassie, &session, "ROLLBACK");
+    cassie.shutdown();
+    drop(cassie);
 
     // Assert
-    assert_eq!(recovered_tables(&path), [3, 1]);
+    assert_eq!(recovered_tables(&path), [0, 0]);
 }
 
 #[test]

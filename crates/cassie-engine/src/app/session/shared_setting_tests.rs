@@ -53,7 +53,7 @@ fn should_preserve_replacement_session_configuration_when_an_old_detached_leaf_r
             "path" => batch
                 .session()
                 .set_search_path_for_operation(vec!["old".to_owned()]),
-            "mode" => batch.session().set_projection_write_mode(Some("strict")),
+            "mode" => batch.session().set_projection_write_mode(Some("default")),
             _ => unreachable!(),
         };
         // Assert

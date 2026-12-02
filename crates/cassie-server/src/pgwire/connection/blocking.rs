@@ -52,8 +52,12 @@ where
     let probe_key = cleanup_test_hooks::key(&cassie);
     #[cfg(test)]
     let connection_admission = super::worker_lease::current_admission_for_test();
+    #[cfg(feature = "replay-benchmark-observation")]
+    let worker_runtime = Arc::clone(&runtime);
     let worker = super::worker_lease::spawn_owned_blocking(move || {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        #[cfg(feature = "replay-benchmark-observation")]
+        let worker_started = std::time::Instant::now();
+        let operation_call = || {
             #[cfg(all(test, feature = "replay-benchmark-observation"))]
             {
                 native_data_policy_observer::observe_worker(&cleanup_cassie, operation_name, || {
@@ -64,7 +68,21 @@ where
             {
                 operation(cassie)
             }
-        }));
+        };
+        #[cfg(feature = "replay-benchmark-observation")]
+        let (result, observation) =
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::midge::adapter::observe_pgwire_worker(operation_call)
+            })) {
+                Ok((result, observation)) => (Ok(result), Some(observation)),
+                Err(payload) => (Err(payload), None),
+            };
+        #[cfg(not(feature = "replay-benchmark-observation"))]
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation_call));
+        #[cfg(feature = "replay-benchmark-observation")]
+        let operation_elapsed = worker_started.elapsed();
+        #[cfg(feature = "replay-benchmark-observation")]
+        let cleanup_started = std::time::Instant::now();
         let recovery_allowed = cleanup_cassie.check_storage_recovery_required().is_ok();
         #[cfg(test)]
         let mut probe = cleanup_test_hooks::take(probe_key);
@@ -83,6 +101,14 @@ where
         if let Some(probe) = probe {
             probe.finish();
         }
+        #[cfg(feature = "replay-benchmark-observation")]
+        worker_runtime.record_pgwire_worker_observation(
+            operation_name,
+            worker_started.duration_since(started_at),
+            operation_elapsed,
+            cleanup_started.elapsed(),
+            observation,
+        );
         match result {
             Ok(result) => result,
             Err(payload) => std::panic::resume_unwind(payload),

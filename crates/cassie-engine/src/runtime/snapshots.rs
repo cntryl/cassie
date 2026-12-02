@@ -43,6 +43,8 @@ pub struct RestSnapshot {
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct PgwireSnapshot {
+    #[cfg(feature = "replay-benchmark-observation")]
+    pub worker_observations: BTreeMap<String, super::PgwireWorkerTotals>,
     pub active_sessions: u64,
     pub sessions_started_total: u64,
     pub sessions_finished_total: u64,

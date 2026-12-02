@@ -323,6 +323,19 @@ impl Cassie {
 
     pub(super) fn finish_staged_write_batches(
         &self,
+        committed: CommittedWriteBatch,
+        controls: Option<&QueryExecutionControls>,
+    ) {
+        #[cfg(feature = "replay-benchmark-observation")]
+        crate::midge::adapter::observe_pgwire_post_commit(|| {
+            self.finish_staged_write_batches_inner(committed, controls);
+        });
+        #[cfg(not(feature = "replay-benchmark-observation"))]
+        self.finish_staged_write_batches_inner(committed, controls);
+    }
+
+    fn finish_staged_write_batches_inner(
+        &self,
         mut committed: CommittedWriteBatch,
         controls: Option<&QueryExecutionControls>,
     ) {

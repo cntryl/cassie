@@ -78,6 +78,126 @@ pub struct NativeCommitObservation {
 #[cfg(feature = "replay-benchmark-observation")]
 thread_local! {
     static COMMITS: Cell<Option<NativeCommitObservation>> = const { Cell::new(None) };
+    static PGWIRE_WORKER: Cell<Option<PgwireWorkerObservation>> = const { Cell::new(None) };
+    static POST_COMMIT_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Caller-thread observations for one pgwire worker operation. Native commit
+/// times overlap the enclosing operation and may overlap post-commit time.
+#[cfg(feature = "replay-benchmark-observation")]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct PgwireWorkerObservation {
+    pub native: NativeCommitObservation,
+    pub native_elapsed_ns: u64,
+    pub native_primary_elapsed_ns: u64,
+    pub native_column_elapsed_ns: u64,
+    pub native_hash_elapsed_ns: u64,
+    pub native_time_series_elapsed_ns: u64,
+    pub post_commit_calls: u64,
+    pub post_commit_elapsed_ns: u64,
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+struct PgwireWorkerGuard;
+
+#[cfg(feature = "replay-benchmark-observation")]
+impl Drop for PgwireWorkerGuard {
+    fn drop(&mut self) {
+        PGWIRE_WORKER.set(None);
+    }
+}
+
+/// Observe one worker without interfering with the independent native observer.
+///
+/// # Panics
+/// Panics if a pgwire worker observation is nested on the same thread.
+#[cfg(feature = "replay-benchmark-observation")]
+#[doc(hidden)]
+pub fn observe_pgwire_worker<T>(operation: impl FnOnce() -> T) -> (T, PgwireWorkerObservation) {
+    PGWIRE_WORKER.with(|worker| {
+        assert!(
+            worker.get().is_none(),
+            "pgwire worker observation cannot be nested"
+        );
+        worker.set(Some(PgwireWorkerObservation::default()));
+    });
+    let _guard = PgwireWorkerGuard;
+    let result = operation();
+    let observed = PGWIRE_WORKER
+        .get()
+        .expect("active pgwire worker observation");
+    (result, observed)
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+struct PostCommitTimer {
+    started: Option<std::time::Instant>,
+    active: bool,
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+impl Drop for PostCommitTimer {
+    fn drop(&mut self) {
+        if self.active {
+            POST_COMMIT_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        }
+        if let Some(started) = self.started {
+            PGWIRE_WORKER.with(|slot| {
+                if let Some(mut observed) = slot.get() {
+                    observed.post_commit_elapsed_ns = observed
+                        .post_commit_elapsed_ns
+                        .saturating_add(elapsed_ns(started.elapsed()));
+                    slot.set(Some(observed));
+                }
+            });
+        }
+    }
+}
+
+/// Time the outermost synchronous post-commit work on an observed pgwire worker.
+#[cfg(feature = "replay-benchmark-observation")]
+#[doc(hidden)]
+pub fn observe_pgwire_post_commit<T>(operation: impl FnOnce() -> T) -> T {
+    let active = PGWIRE_WORKER.get().is_some();
+    let outermost = active
+        && POST_COMMIT_DEPTH.with(|depth| {
+            let before = depth.get();
+            depth.set(before.saturating_add(1));
+            before == 0
+        });
+    if outermost {
+        PGWIRE_WORKER.with(|slot| {
+            let mut observed = slot.get().expect("active pgwire worker observation");
+            observed.post_commit_calls = observed.post_commit_calls.saturating_add(1);
+            slot.set(Some(observed));
+        });
+    }
+    let _timer = PostCommitTimer {
+        started: outermost.then(std::time::Instant::now),
+        active,
+    };
+    operation()
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+fn elapsed_ns(elapsed: Duration) -> u64 {
+    u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX)
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+fn update_observations(mut update: impl FnMut(&mut NativeCommitObservation)) {
+    COMMITS.with(|slot| {
+        if let Some(mut observed) = slot.get() {
+            update(&mut observed);
+            slot.set(Some(observed));
+        }
+    });
+    PGWIRE_WORKER.with(|slot| {
+        if let Some(mut observed) = slot.get() {
+            update(&mut observed.native);
+            slot.set(Some(observed));
+        }
+    });
 }
 
 #[cfg(feature = "replay-benchmark-observation")]
@@ -118,71 +238,79 @@ pub(super) fn observe_native_commit<T>(
     options: cntryl_midge::WriteOptions,
     operation: impl FnOnce() -> Result<T, cntryl_midge::MidgeError>,
 ) -> Result<T, cntryl_midge::MidgeError> {
-    COMMITS.with(|commits| {
-        if let Some(mut observed) = commits.get() {
-            observed.attempted = observed.attempted.saturating_add(1);
-            let (name, count) = match options.policy() {
-                cntryl_midge::DurabilityPolicy::Sync => {
-                    ("local_sync", &mut observed.local_sync_attempts)
-                }
-                cntryl_midge::DurabilityPolicy::Buffered => {
-                    ("local_buffered", &mut observed.local_buffered_attempts)
-                }
-                cntryl_midge::DurabilityPolicy::CloudAsync => {
-                    ("cloud_async", &mut observed.cloud_async_attempts)
-                }
-                cntryl_midge::DurabilityPolicy::CloudStrict => {
-                    ("cloud_strict", &mut observed.cloud_strict_attempts)
-                }
-                cntryl_midge::DurabilityPolicy::BestEffort => {
-                    ("best_effort", &mut observed.best_effort_attempts)
-                }
-            };
-            *count = count.saturating_add(1);
-            let source = current_commit_source();
-            let source_count = match source {
-                CommitSource::Primary => &mut observed.primary_attempts,
-                CommitSource::ColumnMaintenance => &mut observed.column_maintenance_attempts,
-                CommitSource::HashMaintenance => &mut observed.hash_maintenance_attempts,
-                CommitSource::TimeSeriesMaintenance => {
-                    &mut observed.time_series_maintenance_attempts
-                }
-            };
-            *source_count = source_count.saturating_add(1);
-            if source == CommitSource::Primary
-                && matches!(options.policy(), cntryl_midge::DurabilityPolicy::Buffered)
-            {
-                observed.primary_buffered_attempts =
-                    observed.primary_buffered_attempts.saturating_add(1);
+    let source = current_commit_source();
+    let started = PGWIRE_WORKER.get().is_some().then(std::time::Instant::now);
+    update_observations(|observed| {
+        observed.attempted = observed.attempted.saturating_add(1);
+        let (name, count) = match options.policy() {
+            cntryl_midge::DurabilityPolicy::Sync => {
+                ("local_sync", &mut observed.local_sync_attempts)
             }
-            if source != CommitSource::Primary
-                && matches!(
-                    options.policy(),
-                    cntryl_midge::DurabilityPolicy::Sync
-                        | cntryl_midge::DurabilityPolicy::CloudStrict
-                )
-            {
-                observed.maintenance_barrier_attempts =
-                    observed.maintenance_barrier_attempts.saturating_add(1);
+            cntryl_midge::DurabilityPolicy::Buffered => {
+                ("local_buffered", &mut observed.local_buffered_attempts)
             }
-            if observed.first_policy.is_none() {
-                observed.first_policy = Some(name);
+            cntryl_midge::DurabilityPolicy::CloudAsync => {
+                ("cloud_async", &mut observed.cloud_async_attempts)
             }
-            commits.set(Some(observed));
+            cntryl_midge::DurabilityPolicy::CloudStrict => {
+                ("cloud_strict", &mut observed.cloud_strict_attempts)
+            }
+            cntryl_midge::DurabilityPolicy::BestEffort => {
+                ("best_effort", &mut observed.best_effort_attempts)
+            }
+        };
+        *count = count.saturating_add(1);
+        let source_count = match source {
+            CommitSource::Primary => &mut observed.primary_attempts,
+            CommitSource::ColumnMaintenance => &mut observed.column_maintenance_attempts,
+            CommitSource::HashMaintenance => &mut observed.hash_maintenance_attempts,
+            CommitSource::TimeSeriesMaintenance => &mut observed.time_series_maintenance_attempts,
+        };
+        *source_count = source_count.saturating_add(1);
+        if source == CommitSource::Primary
+            && matches!(options.policy(), cntryl_midge::DurabilityPolicy::Buffered)
+        {
+            observed.primary_buffered_attempts =
+                observed.primary_buffered_attempts.saturating_add(1);
+        }
+        if source != CommitSource::Primary
+            && matches!(
+                options.policy(),
+                cntryl_midge::DurabilityPolicy::Sync | cntryl_midge::DurabilityPolicy::CloudStrict
+            )
+        {
+            observed.maintenance_barrier_attempts =
+                observed.maintenance_barrier_attempts.saturating_add(1);
+        }
+        if observed.first_policy.is_none() {
+            observed.first_policy = Some(name);
         }
     });
     let result = operation();
-    COMMITS.with(|commits| {
-        if let Some(mut observed) = commits.get() {
-            match &result {
-                Ok(_) => observed.succeeded = observed.succeeded.saturating_add(1),
-                Err(cntryl_midge::MidgeError::OutcomeUnknown(_)) => {
-                    observed.outcome_unknown = observed.outcome_unknown.saturating_add(1);
-                }
-                Err(_) => observed.failed = observed.failed.saturating_add(1),
+    if let Some(started) = started {
+        let elapsed = elapsed_ns(started.elapsed());
+        PGWIRE_WORKER.with(|slot| {
+            if let Some(mut observed) = slot.get() {
+                observed.native_elapsed_ns = observed.native_elapsed_ns.saturating_add(elapsed);
+                let source_elapsed = match source {
+                    CommitSource::Primary => &mut observed.native_primary_elapsed_ns,
+                    CommitSource::ColumnMaintenance => &mut observed.native_column_elapsed_ns,
+                    CommitSource::HashMaintenance => &mut observed.native_hash_elapsed_ns,
+                    CommitSource::TimeSeriesMaintenance => {
+                        &mut observed.native_time_series_elapsed_ns
+                    }
+                };
+                *source_elapsed = source_elapsed.saturating_add(elapsed);
+                slot.set(Some(observed));
             }
-            commits.set(Some(observed));
+        });
+    }
+    update_observations(|observed| match &result {
+        Ok(_) => observed.succeeded = observed.succeeded.saturating_add(1),
+        Err(cntryl_midge::MidgeError::OutcomeUnknown(_)) => {
+            observed.outcome_unknown = observed.outcome_unknown.saturating_add(1);
         }
+        Err(_) => observed.failed = observed.failed.saturating_add(1),
     });
     result
 }

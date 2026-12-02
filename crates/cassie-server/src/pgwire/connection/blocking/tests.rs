@@ -22,6 +22,40 @@ fn fixture() -> Arc<Cassie> {
     cassie
 }
 
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_record_pgwire_worker_observation_on_the_executing_thread() {
+    // Arrange
+    let cassie = fixture();
+
+    // Act
+    runtime(1)
+        .block_on(run_pgwire_blocking(
+            Arc::clone(&cassie),
+            "attribution_probe",
+            |cassie| {
+                cassie.midge.raw_put(
+                    crate::midge::adapter::StorageFamily::Schema,
+                    b"attribution-probe",
+                    b"value",
+                )
+            },
+        ))
+        .expect("worker operation");
+    let snapshot = cassie.runtime().snapshot();
+    let observation = snapshot
+        .pgwire
+        .worker_observations
+        .get("attribution_probe")
+        .expect("worker observation");
+
+    // Assert
+    assert_eq!(observation.workers, 1);
+    assert_eq!(observation.native_attempts, 1);
+    assert_eq!(observation.native_successes, 1);
+    assert_eq!(observation.post_commit_calls, 0);
+}
+
 #[derive(Clone, Copy)]
 enum Outcome {
     Success,

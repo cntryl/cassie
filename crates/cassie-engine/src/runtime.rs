@@ -86,8 +86,13 @@ pub(crate) use operator_workers::OperatorWorkerGuard;
 #[path = "runtime/owned_memory.rs"]
 #[doc(hidden)]
 pub mod owned_memory;
+#[cfg(feature = "replay-benchmark-observation")]
+#[path = "runtime/pgwire_observation.rs"]
+mod pgwire_observation;
 #[path = "runtime/pgwire_state.rs"]
 mod pgwire_state;
+#[cfg(feature = "replay-benchmark-observation")]
+pub use pgwire_observation::PgwireWorkerTotals;
 #[path = "runtime/projection_metrics.rs"]
 mod projection_metrics;
 #[path = "runtime/query_cache.rs"]

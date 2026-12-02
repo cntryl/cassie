@@ -6,6 +6,53 @@ use crate::adapter::StorageFamily;
 
 #[cfg(feature = "replay-benchmark-observation")]
 #[test]
+fn should_attribute_worker_commits_without_interfering_with_nested_native_observer() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("memory engine");
+    midge.ensure_families_ready().expect("bootstrap families");
+
+    // Act
+    let ((result, inner), worker) = super::observe_pgwire_worker(|| {
+        observe_native_commits(|| {
+            super::observe_pgwire_post_commit(|| {
+                midge.raw_put(StorageFamily::Schema, b"observed", b"value")
+            })
+        })
+    });
+    let ((), empty) = super::observe_pgwire_worker(|| ());
+
+    // Assert
+    result.expect("write committed");
+    assert_eq!(inner.attempted, 1);
+    assert_eq!(worker.native.attempted, 1);
+    assert_eq!(worker.native.succeeded, 1);
+    assert_eq!(worker.post_commit_calls, 1);
+    assert_eq!(empty.native.attempted, 0);
+    assert_eq!(empty.post_commit_calls, 0);
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_count_nested_post_commit_work_only_once_and_restore_scope_after_unwind() {
+    // Arrange
+    let panic = std::panic::catch_unwind(|| {
+        super::observe_pgwire_worker(|| {
+            super::observe_pgwire_post_commit(|| panic!("injected post-commit panic"));
+        })
+    });
+
+    // Act
+    let ((), worker) = super::observe_pgwire_worker(|| {
+        super::observe_pgwire_post_commit(|| super::observe_pgwire_post_commit(|| ()));
+    });
+
+    // Assert
+    assert!(panic.is_err());
+    assert_eq!(worker.post_commit_calls, 1);
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
 fn should_count_native_commits_only_within_observation_scope() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").expect("memory engine");

@@ -44,6 +44,7 @@ async fn execute_setup(
             prefix: [0; 8],
             prefix_len: 0,
             position: 0,
+            read_error: None,
         },
         Duration::from_secs(10),
     );

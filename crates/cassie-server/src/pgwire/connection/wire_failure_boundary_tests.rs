@@ -57,6 +57,7 @@ fn handle_frame<'a>(
                 prefix: [0; 8],
                 prefix_len: 0,
                 position: 0,
+                read_error: None,
             },
             Duration::from_secs(5),
         );
@@ -426,6 +427,7 @@ fn should_keep_the_replacement_healthy_after_an_extended_worker_error() {
                 prefix: [0; 8],
                 prefix_len: 0,
                 position: 0,
+                read_error: None,
             },
             Duration::from_secs(5),
         );

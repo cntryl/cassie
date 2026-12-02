@@ -17,6 +17,7 @@ pub(super) enum PgwireTransport {
         prefix: [u8; 8],
         prefix_len: usize,
         position: usize,
+        read_error: Option<io::Error>,
     },
     Tls(Box<TlsStream<TcpStream>>),
 }
@@ -43,6 +44,7 @@ impl PgwireTransport {
                     prefix,
                     prefix_len: 4,
                     position: 0,
+                    read_error: None,
                 });
             }
             socket.read_exact(&mut prefix[4..]).await?;
@@ -73,6 +75,7 @@ impl PgwireTransport {
                 prefix,
                 prefix_len: 8,
                 position: 0,
+                read_error: None,
             });
         }
     }
@@ -94,12 +97,21 @@ impl AsyncRead for PgwireTransport {
                 prefix,
                 prefix_len,
                 position,
+                read_error,
             } => {
                 if *position < *prefix_len {
                     let count = (*prefix_len - *position).min(buffer.remaining());
                     buffer.put_slice(&prefix[*position..*position + count]);
                     *position += count;
+                    if *position == *prefix_len && buffer.remaining() > 0 {
+                        *read_error = match Pin::new(socket).poll_read(context, buffer) {
+                            Poll::Ready(Err(error)) => Some(error),
+                            Poll::Ready(Ok(())) | Poll::Pending => None,
+                        };
+                    }
                     Poll::Ready(Ok(()))
+                } else if let Some(error) = read_error.take() {
+                    Poll::Ready(Err(error))
                 } else {
                     Pin::new(socket).poll_read(context, buffer)
                 }
@@ -136,5 +148,44 @@ impl AsyncWrite for PgwireTransport {
             Self::Plain { socket, .. } => Pin::new(socket).poll_shutdown(context),
             Self::Tls(stream) => Pin::new(stream.as_mut()).poll_shutdown(context),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_read_available_socket_bytes_with_replayed_startup_prefix() {
+        // Arrange
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let mut client = TcpStream::connect(listener.local_addr().unwrap())
+                    .await
+                    .unwrap();
+                let (mut socket, _) = listener.accept().await.unwrap();
+                client.write_all(&[0, 0, 0, 7, 0, 3, 0]).await.unwrap();
+                let mut prefix = [0; 8];
+                socket.read_exact(&mut prefix[..4]).await.unwrap();
+                socket.readable().await.unwrap();
+                let mut transport = PgwireTransport::Plain {
+                    socket,
+                    prefix,
+                    prefix_len: 4,
+                    position: 0,
+                    read_error: None,
+                };
+
+                // Act
+                let mut bytes = [0; 8];
+                let count = transport.read(&mut bytes).await.unwrap();
+
+                // Assert
+                assert_eq!(&bytes[..count], &[0, 0, 0, 7, 0, 3, 0]);
+            });
     }
 }

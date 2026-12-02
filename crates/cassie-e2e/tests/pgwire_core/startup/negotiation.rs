@@ -551,6 +551,30 @@ fn should_close_silently_given_a_startup_length_below_eight() {
 }
 
 #[test]
+fn should_close_silently_when_only_a_short_startup_length_is_sent() {
+    // Arrange
+    runtime().block_on(async {
+        let served = Served::start().await;
+        let mut socket = served.connect().await;
+
+        // Act
+        socket
+            .write_all(&7_i32.to_be_bytes())
+            .await
+            .expect("write short length");
+        let mut received = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut received))
+            .await
+            .expect("connection closes without waiting for trailing bytes")
+            .expect("read until close");
+
+        // Assert
+        assert!(received.is_empty(), "no ErrorResponse before close");
+        served.stop().await;
+    });
+}
+
+#[test]
 fn should_report_identity_parameters_given_a_completed_startup() {
     // Arrange
     runtime().block_on(async {

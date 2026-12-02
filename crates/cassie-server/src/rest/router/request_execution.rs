@@ -193,7 +193,9 @@ fn connection_semaphores(cassie: &Cassie) -> (Arc<Semaphore>, Arc<Semaphore>, Ar
     let limits = cassie.runtime().limits();
     (
         Arc::new(Semaphore::new(limits.rest_max_connections.max(1))),
-        Arc::new(Semaphore::new(limits.rest_max_pending_tls_handshakes.max(1))),
+        Arc::new(Semaphore::new(
+            limits.rest_max_pending_tls_handshakes.max(1),
+        )),
         Arc::new(Semaphore::new(limits.rest_max_overflow_connections.max(1))),
     )
 }

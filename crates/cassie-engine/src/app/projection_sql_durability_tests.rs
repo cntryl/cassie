@@ -22,6 +22,146 @@ fn execute(cassie: &Cassie, session: &crate::app::CassieSession, sql: &str) {
 }
 
 #[test]
+fn should_skip_absent_rollup_cleanup_only_for_effective_buffered_sql_commits() {
+    for mode in ["default", "strict", "replayable", "mixed_sequence"] {
+        // Arrange
+        let (cassie, session) = sql_fixture();
+        if mode == "mixed_sequence" {
+            execute(&cassie, &session, "CREATE SEQUENCE rollup_policy_sequence");
+        }
+        execute(&cassie, &session, "BEGIN");
+        if mode != "default" {
+            let declared = if mode == "mixed_sequence" {
+                "replayable"
+            } else {
+                mode
+            };
+            execute(
+                &cassie,
+                &session,
+                &format!("SET LOCAL cassie.projection_write_mode = '{declared}'"),
+            );
+        }
+        if mode == "mixed_sequence" {
+            execute(
+                &cassie,
+                &session,
+                "SELECT nextval('rollup_policy_sequence')",
+            );
+        }
+        execute(&cassie, &session, "INSERT INTO replay_sql_data VALUES (7)");
+        execute(
+            &cassie,
+            &session,
+            "INSERT INTO replay_sql_checkpoint VALUES (1)",
+        );
+
+        // Act
+        let (result, observed) =
+            observe_native_commits(|| cassie.execute_sql(&session, "COMMIT", vec![]));
+
+        // Assert
+        result.unwrap();
+        assert_eq!(
+            observed.empty_rollup_cleanup_skips,
+            if mode == "replayable" { 2 } else { 0 },
+            "{mode}: {observed:?}"
+        );
+        if mode == "replayable" {
+            assert!(observed.primary_buffered_attempts > 0);
+        } else {
+            assert_eq!(observed.primary_buffered_attempts, 0);
+            assert!(observed.local_sync_attempts > 0);
+        }
+    }
+}
+
+#[test]
+fn should_refresh_existing_rollup_before_replayable_commit_returns() {
+    // Arrange
+    let (cassie, session) = sql_fixture();
+    for sql in [
+        "CREATE TABLE replay_rollup_source (tenant TEXT,event_at TEXT,amount INT)",
+        "CREATE ROLLUP replay_rollup ON replay_rollup_source USING time_bucket('1 hour',event_at) GROUP BY tenant AGGREGATES COUNT(*) AS total",
+        "BEGIN",
+        "SET LOCAL cassie.projection_write_mode = 'replayable'",
+        "INSERT INTO replay_rollup_source VALUES ('a','2026-01-01T12:00:00Z',1)",
+        "INSERT INTO replay_sql_checkpoint VALUES (1)",
+    ] {
+        execute(&cassie, &session, sql);
+    }
+
+    // Act
+    execute(&cassie, &session, "COMMIT");
+    let source = cassie
+        .midge
+        .canonical_collection_name("replay_rollup_source");
+    let generation = cassie.midge.collection_generation(&source).unwrap();
+    let rollup = cassie.catalog.get_rollup("replay_rollup").expect("rollup");
+    let rows = cassie
+        .execute_sql(
+            &session,
+            "SELECT tenant, COUNT(*) FROM replay_rollup_source GROUP BY tenant",
+            vec![],
+        )
+        .unwrap();
+
+    // Assert
+    assert!(rollup.is_fresh(generation));
+    assert!(!cassie.midge.has_rollup_maintenance_debt(&source).unwrap());
+    assert_eq!(
+        rows.rows(),
+        &[vec![
+            crate::types::Value::String("a".into()),
+            crate::types::Value::Int64(1)
+        ]]
+    );
+}
+
+#[test]
+fn should_keep_failed_rollup_debt_until_its_repair_succeeds() {
+    // Arrange
+    let (cassie, session) = sql_fixture();
+    for sql in [
+        "CREATE TABLE failed_rollup_source (tenant TEXT,event_at TEXT,amount INT)",
+        "CREATE ROLLUP failed_rollup ON failed_rollup_source USING time_bucket('1 hour',event_at) GROUP BY tenant AGGREGATES COUNT(*) AS total",
+        "BEGIN",
+        "SET LOCAL cassie.projection_write_mode = 'replayable'",
+        "INSERT INTO failed_rollup_source VALUES ('a','2026-01-01T12:00:00Z',1)",
+    ] {
+        execute(&cassie, &session, sql);
+    }
+    crate::midge::adapter::set_rollup_maintenance_failure_point(true);
+
+    // Act
+    execute(&cassie, &session, "COMMIT");
+    let source = cassie
+        .midge
+        .canonical_collection_name("failed_rollup_source");
+    let pending = cassie.midge.has_rollup_maintenance_debt(&source).unwrap();
+    let before_repair = cassie
+        .execute_sql(
+            &session,
+            "SELECT tenant, COUNT(*) FROM failed_rollup_source GROUP BY tenant",
+            vec![],
+        )
+        .unwrap();
+    let controls = cassie.runtime.query_controls(std::time::Instant::now());
+    crate::executor::refresh_rollups_for_source_external(&cassie, &source, &controls).unwrap();
+
+    // Assert
+    assert!(pending);
+    assert_eq!(
+        before_repair.rows(),
+        &[vec![
+            crate::types::Value::String("a".into()),
+            crate::types::Value::Int64(1)
+        ]]
+    );
+    assert!(!cassie.midge.has_rollup_maintenance_debt(&source).unwrap());
+}
+
+#[test]
 fn should_use_buffered_wal_for_declared_sql_projection_transaction() {
     // Arrange
     let (cassie, session) = sql_fixture();

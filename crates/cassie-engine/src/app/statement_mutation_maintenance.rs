@@ -34,6 +34,7 @@ impl Cassie {
         committed: &CommittedCollection,
         controls: &QueryExecutionControls,
         copy_finish: bool,
+        replayable_local_buffered: bool,
     ) -> Result<(), CassieError> {
         // Keep the existing catalog -> sorted collection gate order. Recursive
         // reads let post-commit work finish while ordinary statement execution
@@ -85,6 +86,7 @@ impl Cassie {
                     collection,
                     &committed.rollup_changes,
                     controls,
+                    replayable_local_buffered,
                 );
                 let _ = crate::executor::mark_source_projections_stale_external(self, collection);
                 let _ = crate::executor::sync_derived_maintenance_debt_external(self, collection);

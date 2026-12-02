@@ -310,6 +310,7 @@ pub(super) fn refresh_rollups_for_source(
     report: &RollupSourceChangeReport,
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
+    replayable_local_buffered: bool,
 ) -> Result<(), QueryError> {
     let generation = cassie
         .midge
@@ -329,9 +330,15 @@ pub(super) fn refresh_rollups_for_source(
         });
     match refresh {
         Ok(()) => {
-            let _ = cassie
-                .midge
-                .clear_rollup_maintenance_debt(source, generation);
+            let _ = if replayable_local_buffered {
+                cassie
+                    .midge
+                    .clear_rollup_maintenance_debt_if_present(source, generation)
+            } else {
+                cassie
+                    .midge
+                    .clear_rollup_maintenance_debt(source, generation)
+            };
             let _ = sync_rollup_debt_catalog(cassie, source);
         }
         Err(error) => {

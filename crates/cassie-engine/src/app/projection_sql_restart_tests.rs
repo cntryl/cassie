@@ -237,3 +237,30 @@ fn should_recover_a_replayable_commit_all_or_nothing_after_the_process_is_killed
     // Assert
     assert!(tables == [3, 1] || tables == [0, 0]);
 }
+
+#[test]
+fn should_replay_from_the_recovered_checkpoint_after_a_replayable_process_loss() {
+    // Arrange
+    let path = path();
+    commit_in_a_child_that_aborts(&path, "replayable");
+    let recovered = open_after_kill(&path);
+    let session = recovered.create_session("projector", None);
+    let before = [
+        count(&recovered, &session, "restart_data"),
+        count(&recovered, &session, "restart_checkpoint"),
+    ];
+
+    // Act
+    if before == [0, 0] {
+        declare_and_write(&recovered, &session, 3);
+        run(&recovered, &session, "COMMIT");
+    }
+    let after = [
+        count(&recovered, &session, "restart_data"),
+        count(&recovered, &session, "restart_checkpoint"),
+    ];
+
+    // Assert
+    assert!(before == [0, 0] || before == [3, 1]);
+    assert_eq!(after, [3, 1]);
+}

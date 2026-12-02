@@ -36,6 +36,7 @@ struct CommittedCollection {
 pub(super) struct CommittedWriteBatch {
     changed_collections: Vec<CommittedCollection>,
     copy_finish: bool,
+    replayable_local_buffered: bool,
 }
 
 impl Cassie {
@@ -166,6 +167,7 @@ impl Cassie {
             return Ok(CommittedWriteBatch {
                 changed_collections: Vec::new(),
                 copy_finish: false,
+                replayable_local_buffered: false,
             });
         }
 
@@ -193,8 +195,16 @@ impl Cassie {
         };
         #[cfg(all(test, feature = "replay-benchmark-observation"))]
         retry_policy_tests::after_initial(self, options.commit, &initial);
-        let reports = match initial {
-            Ok(reports) => reports,
+        let (reports, replayable_local_buffered) = match initial {
+            Ok(reports) => {
+                let buffered = Self::is_replayable_local_buffered_commit(
+                    staging,
+                    transactional_ddl.is_some(),
+                    &options,
+                    &reports,
+                );
+                (reports, buffered)
+            }
             Err(error @ CassieError::UniqueViolation { .. })
                 if !staging.transaction_conflict_intents().is_empty() =>
             {
@@ -211,7 +221,7 @@ impl Cassie {
                 retry_policy_tests::resolved(self, staging);
                 writes = transaction_write_batches(staging);
                 if writes.is_empty() && additional_data.is_none() {
-                    BTreeMap::new()
+                    (BTreeMap::new(), false)
                 } else {
                     let retry_collections = writes.keys().cloned().collect::<Vec<_>>();
                     let mut retry_options = if retry_collections.is_empty() {
@@ -236,7 +246,7 @@ impl Cassie {
                     check_publication_controls(controls)?;
                     #[cfg(all(test, feature = "replay-benchmark-observation"))]
                     retry_policy_tests::before_retry(retry_options.commit);
-                    if let Some((_, overlay)) = transactional_ddl {
+                    let reports = if let Some((_, overlay)) = transactional_ddl {
                         self.midge
                             .apply_document_write_batches_with_transactional_ddl(
                                 &writes,
@@ -246,13 +256,36 @@ impl Cassie {
                     } else {
                         self.midge
                             .apply_document_write_batches_with_options(&writes, &retry_options)?
-                    }
+                    };
+                    let buffered = Self::is_replayable_local_buffered_commit(
+                        staging,
+                        transactional_ddl.is_some(),
+                        &retry_options,
+                        &reports,
+                    );
+                    (reports, buffered)
                 }
             }
             Err(error) => return Err(error),
         };
 
-        Ok(self.account_acknowledged_write_reports(reports))
+        Ok(self.account_acknowledged_write_reports(reports, replayable_local_buffered))
+    }
+
+    fn is_replayable_local_buffered_commit(
+        staging: &CassieSession,
+        transactional_ddl: bool,
+        options: &crate::midge::adapter::DocumentWriteBatchOptions,
+        reports: &BTreeMap<String, DocumentWriteBatchReport>,
+    ) -> bool {
+        !transactional_ddl
+            && staging.projection_commit_policy(false)
+                == crate::app::ProjectionCommitPolicy::Replayable
+            && options.commit.policy() == cassie_storage::native::DurabilityPolicy::Buffered
+            && !reports.is_empty()
+            && reports
+                .values()
+                .all(|report| !report_has_changes(&report.stats) || report.native_buffered_commit)
     }
 
     /// Selects the native policy for this transaction's own Data submission.
@@ -280,8 +313,10 @@ impl Cassie {
         report: DocumentWriteBatchReport,
         controls: Option<&QueryExecutionControls>,
     ) -> Result<(), CassieError> {
-        let mut committed = self
-            .account_acknowledged_write_reports(BTreeMap::from([(collection.to_owned(), report)]));
+        let mut committed = self.account_acknowledged_write_reports(
+            BTreeMap::from([(collection.to_owned(), report)]),
+            false,
+        );
         self.invalidate_acknowledged_copy_hints(&committed);
         // COPY uses a buffered source write. Preserve its mandatory durability
         // barrier independently of cancellable, rebuildable metadata finishing.
@@ -294,6 +329,7 @@ impl Cassie {
     fn account_acknowledged_write_reports(
         &self,
         reports: BTreeMap<String, DocumentWriteBatchReport>,
+        replayable_local_buffered: bool,
     ) -> CommittedWriteBatch {
         let mut changed_collections = Vec::new();
         let mut latest_epoch = None;
@@ -318,6 +354,7 @@ impl Cassie {
         CommittedWriteBatch {
             changed_collections,
             copy_finish: false,
+            replayable_local_buffered,
         }
     }
 
@@ -352,8 +389,12 @@ impl Cassie {
             .or(fallback_controls.as_ref())
             .expect("provided or fallback query controls");
         for collection in committed.changed_collections {
-            let result =
-                self.finish_committed_collection(&collection, controls, committed.copy_finish);
+            let result = self.finish_committed_collection(
+                &collection,
+                controls,
+                committed.copy_finish,
+                committed.replayable_local_buffered,
+            );
             if committed.copy_finish && result.is_err() {
                 self.runtime.record_cardinality_unavailable();
             }

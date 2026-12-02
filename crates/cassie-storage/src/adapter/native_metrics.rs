@@ -73,6 +73,8 @@ pub struct NativeCommitObservation {
     pub time_series_maintenance_attempts: u64,
     /// Local-sync or cloud-strict attempts made inside a maintenance scope.
     pub maintenance_barrier_attempts: u64,
+    /// Empty rollup-debt cleanups skipped after a confirmed buffered SQL commit.
+    pub empty_rollup_cleanup_skips: u64,
 }
 
 #[cfg(feature = "replay-benchmark-observation")]
@@ -197,6 +199,13 @@ fn update_observations(mut update: impl FnMut(&mut NativeCommitObservation)) {
             update(&mut observed.native);
             slot.set(Some(observed));
         }
+    });
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+pub(super) fn observe_empty_rollup_cleanup_skip() {
+    update_observations(|observed| {
+        observed.empty_rollup_cleanup_skips = observed.empty_rollup_cleanup_skips.saturating_add(1);
     });
 }
 

@@ -457,7 +457,7 @@ impl Cassie {
         }
         let controls = self.runtime.query_controls(std::time::Instant::now());
         let _ = crate::executor::refresh_rollups_for_source_with_report_external(
-            self, projection, changes, &controls,
+            self, projection, changes, &controls, false,
         );
     }
 

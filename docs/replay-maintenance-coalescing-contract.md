@@ -1,5 +1,71 @@
 # Replay maintenance coalescing: proof gate
 
+## Projection-write latency direction (2026-12-02)
+
+Cassie's local read-model path should acknowledge a replayable projector
+transaction after its row and checkpoint mutations are accepted together with
+Midge's buffered WAL policy. Rebuildable maintenance must not force the writer
+to wait for synchronous publication when correct reads and recovery can be
+preserved through durable debt and an exact fallback. Ordinary SQL, declared
+strict transactions, and transactions promoted by non-replayable effects keep
+their existing strict policy. This is a target contract; existing post-commit
+paths still perform synchronous writes until each is changed and qualified.
+
+The primary transaction must preserve atomic rows, checkpoint, transactional
+indexes, collection generations, and applicable maintenance debt. An admitted
+buffered commit can be lost after a crash; recovery must use the recovered
+Cassie checkpoint and replay retained source events. Do not replace buffered
+WAL with `best_effort` or claim power-loss qualification from a process restart.
+The exact final effective policy and known successful commit outcome, rather
+than the requested setting alone, select any replayable-only path. A failed or
+unknown outcome must retain its existing conflict and recovery fencing.
+
+Deferred work needs a bounded owner, durable and generation-checked artifact
+ownership, retry and restart behavior, and snapshot-consistent query fallbacks.
+Column-batch readers already reject debt; other paths require proof before they
+can defer work. In particular, direct row-hash reads, hash listings, manifest
+export, projection freshness views, rollups, materialized projections, concurrent
+index creation, and retained statement snapshots must not silently report stale
+artifacts as current. A process-local queue alone is not recovery evidence, and
+a generation alone cannot identify every same-generation debt replacement.
+The worker and persistent ownership contract remain unselected pending that
+proof; no background repair implementation or latency achievement is claimed.
+
+### Selected first increment: omit an absent rollup-debt deletion
+
+Rollup refresh currently performs its existing work and then attempts a
+generation-fenced debt deletion even when the rollup-debt key is absent. The
+empty native transaction uses a synchronous policy and can act as an incidental
+durability barrier for earlier buffered writes. The selected local replayable
+increment leaves all refresh, index, column, hash, and other artifact work in
+place. After an actual successful, final local buffered SQL transaction, its
+rollup-debt cleanup may read the debt key in the existing short-lived,
+generation-checked transaction. If that key is absent in the transaction's
+snapshot, it drops the transaction without writing or committing. This makes
+no inference about whether an index, rollup, or future maintenance is needed.
+A debt inserted concurrently after the absence read survives because this
+branch performs no mutation. A present debt retains the existing fenced delete
+and synchronous commit. Unknown outcomes are not retried.
+
+Removing the empty synchronous commit deliberately removes its incidental
+barrier: an acknowledged buffered transaction can disappear after a crash,
+consistent with the replayable policy. It can also remove a prefix barrier for
+other earlier buffered commits in the same Midge engine; those commits retain
+their own documented durability policies. The existing primary strict commit and
+all strict/default, mixed-effect, cloud, staged-DDL, direct replay API, COPY,
+and present-debt paths retain their current behavior. This is a narrow
+acknowledgement change, not a claim that the complete transaction has no other
+synchronous work or meets the latency target.
+
+Before qualification, synchronized regressions must establish absent versus
+concurrently inserted debt, existing debt and a real rollup, relation/generation
+replacement, actual final buffered versus strict/default/mixed policy, and
+restart plus replay from the recovered checkpoint. Observe the relevant native
+commit source, distinguish an absent unexecuted baseline from measured RED, and
+retain the full ordered gate. Recheck final-head caller-thread commit attempts
+and engine-wide WAL counters separately; a skipped native call is not itself a
+measurement of filesystem syncs or p50 improvement.
+
 Issue [#1277](https://github.com/cntryl/cassie/issues/1277) investigates a
 bounded optimization of replay's postcommit maintenance. This document records
 an implementation candidate and its proof obligations; it does not assert that

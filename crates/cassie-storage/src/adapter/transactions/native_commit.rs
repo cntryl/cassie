@@ -3,6 +3,12 @@ use super::WriteOptions;
 #[cfg(any(test, feature = "storage-test-hooks"))]
 use super::{INJECT_NATIVE_ABORT_UNKNOWN, INJECT_NATIVE_COMMIT_UNKNOWN};
 
+impl super::AdapterTransaction {
+    pub(in crate::adapter) fn publishes_natively(&self) -> bool {
+        !self.suppress_commit && self.overlay.is_none()
+    }
+}
+
 pub(super) fn commit_native_transaction(
     transaction: cntryl_midge::Transaction,
     options: WriteOptions,

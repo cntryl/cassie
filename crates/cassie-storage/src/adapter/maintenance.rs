@@ -239,15 +239,32 @@ impl Midge {
         artifact: &str,
         target_generation: u64,
     ) -> Result<(), CassieError> {
+        self.clear_maintenance_debt_inner(collection, artifact, target_generation, false)
+    }
+
+    fn clear_maintenance_debt_inner(
+        &self,
+        collection: &str,
+        artifact: &str,
+        target_generation: u64,
+        skip_absent: bool,
+    ) -> Result<(), CassieError> {
         let collection = self.canonical_collection_name(collection);
         let Some(mut tx) = self.begin_maintenance_debt_change(&collection, target_generation)?
         else {
             return Ok(());
         };
+        let debt_key = Self::maintenance_debt_key(&collection, artifact);
+        if skip_absent && tx.get(&debt_key).map_err(CassieError::from)?.is_none() {
+            #[cfg(test)]
+            tests::pause_after_debt_read();
+            #[cfg(feature = "replay-benchmark-observation")]
+            super::native_metrics::observe_empty_rollup_cleanup_skip();
+            return Ok(());
+        }
         #[cfg(test)]
         tests::pause_after_debt_read();
-        tx.delete(Self::maintenance_debt_key(&collection, artifact))
-            .map_err(CassieError::from)?;
+        tx.delete(debt_key).map_err(CassieError::from)?;
         self.commit_maintenance_debt_change(tx, &collection, target_generation)
     }
 
@@ -361,6 +378,22 @@ impl Midge {
         target_generation: u64,
     ) -> Result<(), CassieError> {
         self.clear_maintenance_debt(collection, ROLLUP_ARTIFACT, target_generation)
+    }
+
+    /// Clears existing rollup debt, without publishing an empty cleanup when absent.
+    ///
+    /// This is only for a known-successful local buffered SQL commit. Omitting
+    /// the empty sync removes its incidental durability barrier.
+    ///
+    /// # Errors
+    /// Returns an error when the debt cannot be read or removed.
+    #[doc(hidden)]
+    pub fn clear_rollup_maintenance_debt_if_present(
+        &self,
+        collection: &str,
+        target_generation: u64,
+    ) -> Result<(), CassieError> {
+        self.clear_maintenance_debt_inner(collection, ROLLUP_ARTIFACT, target_generation, true)
     }
 
     ///

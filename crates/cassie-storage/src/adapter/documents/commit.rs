@@ -162,6 +162,8 @@ impl Midge {
             );
         }
         Self::pause_before_index_publication(&vector, !fulltext_tallies.is_empty());
+        let native_buffered_commit = tx.publishes_natively()
+            && options.commit.policy() == cntryl_midge::DurabilityPolicy::Buffered;
         tx.commit(options.commit).map_err(CassieError::from)?;
         drop(epoch_write);
         self.publish_fulltext_maintenance(&fulltext_tallies, &deferred_fulltext_rebuilds);
@@ -181,6 +183,7 @@ impl Midge {
                 )));
             };
             report.data_epoch = epoch;
+            report.native_buffered_commit = native_buffered_commit;
             report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
         }
 

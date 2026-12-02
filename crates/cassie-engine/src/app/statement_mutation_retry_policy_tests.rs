@@ -428,6 +428,11 @@ fn assert_successful_retry(sequence_effect: bool) {
     assert!(!report.data[0].outcome_unknown);
     assert_eq!(report.native.failed, 0);
     assert_eq!(report.native.outcome_unknown, 0);
+    assert_eq!(
+        report.native.empty_rollup_cleanup_skips,
+        if sequence_effect { 0 } else { 2 },
+        "the successful retry's policy selects cleanup behavior"
+    );
     assert_eq!(rows.rows(), &[vec![Value::Int64(1)]]);
     assert_eq!(checkpoint.rows(), &[vec![Value::Int64(7)]]);
     let published = sequence(&fixture.cassie);
@@ -504,6 +509,7 @@ fn should_fence_an_unknown_response_after_native_data_success_without_resolving_
     );
     assert!(report.native.succeeded > 0);
     assert_eq!(report.native.failed, 0);
+    assert_eq!(report.native.empty_rollup_cleanup_skips, 0);
     assert_eq!(
         report.native.outcome_unknown, 0,
         "native success precedes the simulated unknown response"

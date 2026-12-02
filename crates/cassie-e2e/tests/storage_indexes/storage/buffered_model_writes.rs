@@ -28,7 +28,7 @@ fn assert_buffered(native: &NativeCommitObservation) {
 }
 
 #[test]
-fn should_buffer_default_row_inserts_through_transaction_and_autocommit() {
+fn should_buffer_default_row_inserts_in_each_transaction_mode() {
     // Arrange
     let fixture = sql_fixture("buffered-row", &["CREATE TABLE items (id BIGINT)"]);
 
@@ -49,7 +49,7 @@ fn should_buffer_default_row_inserts_through_transaction_and_autocommit() {
 }
 
 #[test]
-fn should_buffer_graph_registration_and_mapped_node_and_edge_writes() {
+fn should_buffer_property_graph_writes() {
     // Arrange
     let fixture = sql_fixture(
         "buffered-graph",
@@ -72,7 +72,7 @@ fn should_buffer_graph_registration_and_mapped_node_and_edge_writes() {
 }
 
 #[test]
-fn should_buffer_column_table_writes_and_column_index_publication() {
+fn should_buffer_writes_to_indexed_column_tables() {
     // Arrange
     let fixture = sql_fixture(
         "buffered-column",
@@ -99,7 +99,7 @@ fn should_buffer_column_table_writes_and_column_index_publication() {
 }
 
 #[test]
-fn should_buffer_time_series_index_build_and_indexed_event_insert() {
+fn should_buffer_time_series_index_maintenance() {
     // Arrange
     let fixture = sql_fixture(
         "buffered-time-series",
@@ -128,7 +128,7 @@ fn should_buffer_time_series_index_build_and_indexed_event_insert() {
 }
 
 #[test]
-fn should_buffer_vector_index_build_and_indexed_embedding_insert() {
+fn should_buffer_hnsw_index_maintenance() {
     // Arrange
     let fixture = sql_fixture(
         "buffered-vector",
@@ -152,4 +152,35 @@ fn should_buffer_vector_index_build_and_indexed_embedding_insert() {
         fixture.rows("SELECT id FROM embeddings ORDER BY embedding <-> '[1,0,0]'::vector LIMIT 1"),
         [[Value::Int64(2)]]
     );
+}
+
+#[test]
+fn should_buffer_ivfflat_index_maintenance() {
+    // Arrange
+    let fixture = sql_fixture(
+        "buffered-ivfflat",
+        &[
+            "CREATE TABLE embeddings (id BIGINT, embedding VECTOR(3))",
+            "INSERT INTO embeddings VALUES (1, '[0,1,0]'::vector), (2, '[1,0,0]'::vector)",
+        ],
+    );
+    let nearest = "SELECT id FROM embeddings ORDER BY embedding <-> '[1,0,0]'::vector LIMIT 1";
+
+    // Act
+    let build = writes(&fixture, &["CREATE INDEX embeddings_vec ON embeddings USING ivfflat (embedding vector_l2_ops) WITH (lists = 1)"]);
+    let before = fixture.rows(nearest);
+    let updated = writes(
+        &fixture,
+        &["UPDATE embeddings SET embedding = '[-1,0,0]'::vector WHERE id = 2"],
+    );
+    let after_update = fixture.rows(nearest);
+    let removed = writes(&fixture, &["DELETE FROM embeddings WHERE id = 1"]);
+
+    // Assert
+    assert_buffered(&build);
+    assert_buffered(&updated);
+    assert_buffered(&removed);
+    assert_eq!(before, [[Value::Int64(2)]]);
+    assert_eq!(after_update, [[Value::Int64(1)]]);
+    assert_eq!(fixture.rows(nearest), [[Value::Int64(2)]]);
 }

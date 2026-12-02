@@ -19,7 +19,7 @@ fn should_default_to_buffered_replay_mode() {
 }
 
 #[test]
-fn should_accept_buffered_replay_and_reject_retired_strict_replay() {
+fn should_accept_only_the_supported_local_replay_mode() {
     // Arrange
     let modes = [OsStr::new("local_strict"), OsStr::new("local_buffered")];
 

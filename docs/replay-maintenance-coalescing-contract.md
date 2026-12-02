@@ -112,6 +112,13 @@ No new debt deletion is combined with this transaction. Direct rebuild, strict,
 default, promoted, cloud, staged, and direct replay paths retain their existing
 publication order and barriers.
 
+The storage helper is public only to cross the engine/storage crate boundary;
+it does not itself authenticate SQL mode or the primary commit receipt. Its
+caller must supply a relation identity from an exact, known-successful native
+buffered SQL commit whose sealed effective policy is replayable. The engine
+call site enforces this precondition. Existing public direct-rebuild and
+maintenance entry points keep their original behavior.
+
 This deliberately changes the replayable private path's observable intermediate
 state. Today a root can be synchronously durable and visible with older metadata
 before a later metadata failure; the combined transaction publishes both or

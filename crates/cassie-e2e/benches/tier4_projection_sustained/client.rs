@@ -5,6 +5,10 @@ use serde::Serialize;
 use tokio::sync::Barrier;
 use tokio_postgres::{Client, Statement};
 
+const MAX_RETAINED_SAMPLES_PER_CLIENT: usize = 20_000;
+const TRANSACTION_HANG_GUARD: Duration = Duration::from_secs(60);
+const CONNECTION_HANG_GUARD: Duration = Duration::from_secs(5);
+
 #[derive(Serialize)]
 pub struct ClientReport {
     pub owner: i64,
@@ -12,12 +16,13 @@ pub struct ClientReport {
     pub acknowledged: u64,
     pub error: Option<String>,
     pub samples_ns: Vec<String>,
+    pub samples_dropped: u64,
 }
 
 pub struct Writer {
     pub owner: i64,
     pub client: Client,
-    pub connection: tokio::task::JoinHandle<()>,
+    pub connection: tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,
     pub insert: Statement,
     pub checkpoint: Statement,
 }
@@ -26,7 +31,7 @@ impl Writer {
     pub async fn prepare(
         owner: i64,
         client: Client,
-        connection: tokio::task::JoinHandle<()>,
+        connection: tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,
     ) -> Result<Self, tokio_postgres::Error> {
         let insert = client
             .prepare(
@@ -82,21 +87,34 @@ impl Writer {
             acknowledged: 0,
             error: None,
             samples_ns: Vec::new(),
+            samples_dropped: 0,
         };
         while Instant::now() < deadline {
             report.attempted += 1;
             let sequence = i64::try_from(report.acknowledged + 1).expect("sequence fits i64");
             let started = Instant::now();
-            match self.transaction(sequence).await {
-                Ok(()) => {
+            match tokio::time::timeout(TRANSACTION_HANG_GUARD, self.transaction(sequence)).await {
+                Ok(Ok(())) => {
                     report.acknowledged += 1;
-                    report
-                        .samples_ns
-                        .push(started.elapsed().as_nanos().to_string());
+                    if report.samples_ns.len() < MAX_RETAINED_SAMPLES_PER_CLIENT {
+                        report
+                            .samples_ns
+                            .push(started.elapsed().as_nanos().to_string());
+                    } else {
+                        report.samples_dropped += 1;
+                    }
                 }
-                Err(error) => {
-                    report.error = Some(format!("{error:?}"));
-                    let _ = self.client.batch_execute("ROLLBACK").await;
+                outcome => {
+                    report.error = Some(match outcome {
+                        Ok(Err(error)) => format!("{error:?}"),
+                        Err(_) => "transaction hang guard expired".to_owned(),
+                        Ok(Ok(())) => unreachable!(),
+                    });
+                    let _ = tokio::time::timeout(
+                        CONNECTION_HANG_GUARD,
+                        self.client.batch_execute("ROLLBACK"),
+                    )
+                    .await;
                     break;
                 }
             }
@@ -104,7 +122,24 @@ impl Writer {
         drop(self.insert);
         drop(self.checkpoint);
         drop(self.client);
-        let _ = self.connection.await;
+        let mut connection = self.connection;
+        let connection_error =
+            match tokio::time::timeout(CONNECTION_HANG_GUARD, &mut connection).await {
+                Ok(Ok(Ok(()))) => None,
+                Ok(Ok(Err(error))) => Some(format!("connection: {error:?}")),
+                Ok(Err(error)) => Some(format!("connection task: {error:?}")),
+                Err(_) => {
+                    connection.abort();
+                    let _ = connection.await;
+                    Some("connection shutdown hang guard expired".to_owned())
+                }
+            };
+        if let Some(error) = connection_error {
+            report.error = Some(match report.error {
+                Some(existing) => format!("{existing}; {error}"),
+                None => error,
+            });
+        }
         report
     }
 }

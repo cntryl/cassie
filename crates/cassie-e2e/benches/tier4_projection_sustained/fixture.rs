@@ -47,7 +47,13 @@ impl Fixture {
 
     pub async fn connect(
         &self,
-    ) -> Result<(Client, tokio::task::JoinHandle<()>), tokio_postgres::Error> {
+    ) -> Result<
+        (
+            Client,
+            tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,
+        ),
+        tokio_postgres::Error,
+    > {
         let (client, connection) = tokio_postgres::Config::new()
             .host("127.0.0.1")
             .port(self.address.port())
@@ -56,11 +62,7 @@ impl Fixture {
             .dbname(&self.config.database)
             .connect(NoTls)
             .await?;
-        let handle = tokio::spawn(async move {
-            if let Err(error) = connection.await {
-                eprintln!("sustained pgwire connection failed: {error:?}");
-            }
-        });
+        let handle = tokio::spawn(connection);
         Ok((client, handle))
     }
 

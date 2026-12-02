@@ -10,7 +10,8 @@ pub struct Progress {
     pub expected: u64,
     pub checkpoint: i64,
     pub rows: i64,
-    pub final_row_present: bool,
+    pub min_sequence: Option<i64>,
+    pub max_sequence: Option<i64>,
     pub matches: bool,
 }
 
@@ -31,19 +32,35 @@ pub async fn progress(
             &format!("SELECT COUNT(*) FROM sustained_projection_rows WHERE owner = {owner}"),
         )
         .await?;
-        let final_row_present = if report.acknowledged == 0 {
-            true
-        } else {
-            scalar(client, &format!("SELECT COUNT(*) FROM sustained_projection_rows WHERE owner = {owner} AND seq = {}", report.acknowledged)).await? == 1
-        };
         let expected = i64::try_from(report.acknowledged)?;
+        let (min_sequence, max_sequence) = if expected == 0 {
+            (None, None)
+        } else {
+            let min = scalar(
+                client,
+                &format!("SELECT MIN(seq) FROM sustained_projection_rows WHERE owner = {owner}"),
+            )
+            .await?;
+            let max = scalar(
+                client,
+                &format!("SELECT MAX(seq) FROM sustained_projection_rows WHERE owner = {owner}"),
+            )
+            .await?;
+            (Some(min), Some(max))
+        };
+        let range_matches = if expected == 0 {
+            min_sequence.is_none() && max_sequence.is_none()
+        } else {
+            min_sequence == Some(1) && max_sequence == Some(expected)
+        };
         result.push(Progress {
             owner,
             expected: report.acknowledged,
             checkpoint,
             rows,
-            final_row_present,
-            matches: checkpoint == expected && rows == expected && final_row_present,
+            min_sequence,
+            max_sequence,
+            matches: checkpoint == expected && rows == expected && range_matches,
         });
     }
     Ok(result)
@@ -63,7 +80,7 @@ pub async fn replay_next(
         drop(writer.insert);
         drop(writer.checkpoint);
         drop(writer.client);
-        writer.connection.await?;
+        writer.connection.await??;
     }
     let expected: Vec<ClientReport> = reports
         .iter()
@@ -73,11 +90,12 @@ pub async fn replay_next(
             acknowledged: report.acknowledged + 1,
             error: None,
             samples_ns: Vec::new(),
+            samples_dropped: 0,
         })
         .collect();
     let (client, connection) = fixture.connect().await?;
     let result = progress(&client, &expected).await;
     drop(client);
-    connection.await?;
+    connection.await??;
     result
 }

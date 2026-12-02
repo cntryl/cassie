@@ -51,8 +51,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     barrier.wait().await;
     let mut reports = Vec::with_capacity(clients);
+    let mut join_errors = Vec::new();
     while let Some(report) = workers.join_next().await {
-        reports.push(report?);
+        match report {
+            Ok(report) => reports.push(report),
+            Err(error) => join_errors.push(format!("{error:?}")),
+        }
     }
     let elapsed = started.elapsed();
     reports.sort_by_key(|report| report.owner);
@@ -63,19 +67,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             "record": "measurement", "status": "pending_verification", "source": source,
             "storage_path": path, "clients": clients,
             "elapsed_ns_including_start_barrier_and_drain": elapsed.as_nanos().to_string(),
-            "client_reports": reports
+            "client_reports": reports, "join_errors": join_errors
         })
     );
     let initial_progress = verification::progress(&admin, &reports).await?;
     drop(admin);
-    admin_connection.await?;
+    admin_connection.await??;
     instance.close().await?;
     let recovered = fixture::Fixture::open(&path).await?;
     let (admin, admin_connection) = recovered.connect().await?;
     let recovered_progress = verification::progress(&admin, &reports).await?;
     drop(admin);
-    admin_connection.await?;
-    let eligible = reports.iter().all(|report| report.error.is_none())
+    admin_connection.await??;
+    let eligible = join_errors.is_empty()
+        && reports.len() == clients
+        && reports.iter().all(|report| report.error.is_none())
         && initial_progress.iter().all(|item| item.matches)
         && recovered_progress.iter().all(|item| item.matches);
     let replayed = if eligible {
@@ -96,11 +102,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             "record": "verification", "source": source, "storage": "local", "storage_path": path, "clients": clients,
             "duration_seconds_per_client": seconds, "elapsed_ns_including_start_barrier_and_drain": elapsed.as_nanos().to_string(),
             "closed_loop_acknowledged_per_second_including_start_barrier_and_drain": throughput,
-            "acknowledged": acknowledged, "valid": valid, "client_reports": reports,
+            "acknowledged": acknowledged, "valid": valid, "client_reports": reports, "join_errors": join_errors,
             "initial_progress": initial_progress, "recovered_progress": recovered_progress,
             "replayed_next_event": replayed,
             "recovery_boundary": "clean shutdown and reopen; next deterministic event replayed from each recovered checkpoint; not a crash test",
-            "workload": "one connection and checkpoint row per client; each transaction writes one owner/sequence row and advances that owner's checkpoint"
+            "workload": "one connection and checkpoint row per client; each transaction writes one owner/sequence row and advances that owner's checkpoint",
+            "start_scope": "barrier releases prepared clients together; it does not prove their transactions overlapped",
+            "sample_retention": "first 20,000 successful latencies per client; samples_dropped records later successes",
+            "hang_guards": "60 seconds per transaction, 5 seconds for rollback/connection shutdown, whole-run duration plus 300 seconds"
         })
     );
     if !valid {
@@ -114,8 +123,21 @@ fn main() {
         .enable_all()
         .build()
         .expect("runtime");
-    if let Err(error) = runtime.block_on(run()) {
-        eprintln!("sustained projection benchmark failed: {error:?}");
-        std::process::exit(1);
+    let seconds = std::env::var("CASSIE_SUSTAINED_SECONDS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(30)
+        .min(600);
+    let guard = Duration::from_secs(seconds + 300);
+    match runtime.block_on(tokio::time::timeout(guard, run())) {
+        Ok(Ok(())) => (),
+        Ok(Err(error)) => {
+            eprintln!("sustained projection benchmark failed: {error:?}");
+            std::process::exit(1);
+        }
+        Err(_) => {
+            eprintln!("sustained projection benchmark whole-run hang guard expired");
+            std::process::exit(1);
+        }
     }
 }

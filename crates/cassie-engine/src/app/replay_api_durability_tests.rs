@@ -34,6 +34,31 @@ fn batch(projection: &str) -> ProjectionReplayBatch {
 }
 
 #[test]
+fn should_reject_strict_replay_without_applying_rows_or_checkpoint() {
+    // Arrange
+    let (cassie, projection) = fixture();
+    let before = cassie
+        .midge
+        .projection_metadata(&projection)
+        .unwrap()
+        .unwrap();
+
+    // Act
+    let result = cassie.replay_projection_batch_strict(batch(&projection));
+    let after = cassie
+        .midge
+        .projection_metadata(&projection)
+        .unwrap()
+        .unwrap();
+    let document = cassie.midge.get_document(&projection, "doc-1").unwrap();
+
+    // Assert
+    assert!(result.is_err());
+    assert!(document.is_none());
+    assert_eq!(after.source_checkpoint, before.source_checkpoint);
+}
+
+#[test]
 fn should_use_buffered_wal_for_default_replay() {
     // Arrange
     let (cassie, projection) = fixture();

@@ -30,6 +30,28 @@ fn declare_replayable(cassie: &Cassie, session: &crate::app::CassieSession) {
 }
 
 #[test]
+fn should_reject_strict_projection_request_before_row_writes() {
+    // Arrange
+    let (cassie, session) = sql_fixture();
+    execute(&cassie, &session, "BEGIN");
+
+    // Act
+    let result = cassie.execute_sql(
+        &session,
+        "SET LOCAL cassie.projection_write_mode = 'strict'",
+        vec![],
+    );
+    execute(&cassie, &session, "ROLLBACK");
+    let rows = cassie
+        .execute_sql(&session, "SELECT value FROM replay_sql_data", vec![])
+        .unwrap();
+
+    // Assert
+    assert!(result.is_err());
+    assert!(rows.rows().is_empty());
+}
+
+#[test]
 fn should_reject_projection_mode_outside_explicit_transaction() {
     // Arrange
     let (cassie, session) = sql_fixture();

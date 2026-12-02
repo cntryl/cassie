@@ -4,6 +4,31 @@ use crate::adapter::Midge;
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::StorageFamily;
 
+#[test]
+fn should_reject_nonbuffered_adapter_commit_options_before_publication() {
+    for options in [
+        cntryl_midge::WriteOptions::sync(),
+        cntryl_midge::WriteOptions::cloud_strict(),
+        cntryl_midge::WriteOptions::best_effort(),
+    ] {
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").unwrap();
+        let mut tx = midge.begin_data_rw_tx_for("postgres.public.probe").unwrap();
+        tx.put(b"buffered-policy-probe".to_vec(), b"value".to_vec(), None)
+            .unwrap();
+
+        // Act
+        let result = tx.commit(options);
+        let read = midge
+            .begin_data_readonly_tx_for("postgres.public.probe")
+            .unwrap();
+
+        // Assert
+        assert!(result.is_err(), "{options:?}");
+        assert!(read.get(b"buffered-policy-probe").unwrap().is_none());
+    }
+}
+
 #[cfg(feature = "replay-benchmark-observation")]
 #[test]
 fn should_attribute_worker_commits_without_interfering_with_nested_native_observer() {

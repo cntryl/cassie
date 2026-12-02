@@ -22,6 +22,47 @@ fn execute(cassie: &Cassie, session: &crate::app::CassieSession, sql: &str) {
 }
 
 #[test]
+fn should_acknowledge_default_local_row_writes_without_sync_maintenance() {
+    for explicit in [false, true] {
+        // Arrange
+        let (cassie, session) = sql_fixture();
+        if explicit {
+            execute(&cassie, &session, "BEGIN");
+        }
+
+        // Act
+        let (result, observed) = observe_native_commits(|| {
+            let result =
+                cassie.execute_sql(&session, "INSERT INTO replay_sql_data VALUES (7)", vec![]);
+            if explicit {
+                result?;
+                cassie.execute_sql(&session, "COMMIT", vec![])
+            } else {
+                result
+            }
+        });
+        result.unwrap();
+        let source = cassie.midge.canonical_collection_name("replay_sql_data");
+        let rows = cassie
+            .execute_sql(&session, "SELECT value FROM replay_sql_data", vec![])
+            .unwrap();
+        let root = cassie.midge.root_hash(&source).unwrap().expect("live root");
+
+        // Assert
+        assert!(
+            observed.primary_buffered_attempts > 0,
+            "explicit={explicit}: {observed:?}"
+        );
+        assert_eq!(
+            observed.local_sync_attempts, 0,
+            "explicit={explicit}: {observed:?}"
+        );
+        assert_eq!(rows.rows(), &[vec![crate::types::Value::Int64(7)]]);
+        assert_eq!(root.row_count, 1);
+    }
+}
+
+#[test]
 fn should_combine_eager_hash_publication_only_for_replayable_sql() {
     let mut attempts = Vec::new();
     for mode in ["strict", "replayable"] {

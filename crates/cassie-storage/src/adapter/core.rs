@@ -643,7 +643,7 @@ impl Midge {
         if self.storage_layout.get().is_none() {
             #[cfg(test)]
             bootstrap_tests::before_bootstrap_gate();
-            let _guard = self.bootstrap_gate.lock();
+            let _guard = storage_compatibility::frontier::lock_interruptibly(&self.bootstrap_gate)?;
             if self.storage_layout.get().is_none() {
                 #[cfg(test)]
                 bootstrap_tests::initializing_bootstrap();

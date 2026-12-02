@@ -5,7 +5,7 @@ use crate::adapter::{CassieError, Query};
 use cntryl_midge::TransactionMode;
 
 #[path = "storage_compatibility/frontier.rs"]
-mod frontier;
+pub(super) mod frontier;
 
 pub(super) const V020_LAYOUT_VERSION: &str = "cassie-midge-layout-v2-0.2.0";
 
@@ -187,7 +187,7 @@ impl Midge {
         let schema = self.ensure_families_ready()?.schema.id();
         #[cfg(test)]
         tests::before_marker_lock();
-        let mut fenced = self.compatibility_gate.lock();
+        let mut fenced = frontier::lock_interruptibly(&self.compatibility_gate)?;
         self.publication.ensure_recovered()?;
         if fenced.is_some_and(|level| level >= required) {
             return Ok(());
@@ -199,7 +199,7 @@ impl Midge {
         &self,
         schema: cntryl_midge::ColumnFamilyId,
     ) -> Result<(), CassieError> {
-        let mut fenced = self.compatibility_gate.lock();
+        let mut fenced = frontier::lock_interruptibly(&self.compatibility_gate)?;
         self.fence_storage_compatibility(schema, Compatibility::V1, &mut fenced)
     }
 

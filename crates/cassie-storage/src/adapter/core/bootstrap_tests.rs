@@ -120,6 +120,45 @@ pub(super) fn fail_after_initialization() -> bool {
 }
 
 #[test]
+fn should_cancel_while_waiting_for_bootstrap_admission() {
+    // Arrange
+    let store = Midge::new_in_memory("postgres").unwrap();
+    let held = store.bootstrap_gate.lock();
+    let cancellation = cassie_core::request::RequestCancellation::new();
+    let (waiting, observed) = std::sync::mpsc::channel();
+    let (done, finished) = std::sync::mpsc::channel();
+    let result = std::thread::scope(|scope| {
+        let worker_cancellation = cancellation.clone();
+        let worker_store = &store;
+        let worker = scope.spawn(move || {
+            let _controls = NativePublicationControlScope::enter_for_replay(&worker_cancellation);
+            BEFORE_GATE
+                .with(|slot| slot.replace(Some(Box::new(move || waiting.send(()).unwrap()))));
+            let result = worker_store.ensure_families_ready().map(|_| ());
+            done.send(()).unwrap();
+            result
+        });
+        observed
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+
+        // Act
+        cancellation.cancel();
+        let completed = finished.recv_timeout(std::time::Duration::from_secs(5));
+        drop(held);
+        let result = worker.join().unwrap();
+        assert!(
+            completed.is_ok(),
+            "canceled waiter must retire while the gate is held"
+        );
+        result
+    });
+
+    // Assert
+    assert!(matches!(result, Err(CassieError::QueryCanceled)));
+}
+
+#[test]
 fn should_retry_after_bootstrap_has_persisted_families() {
     // Arrange
     let store = Midge::new_in_memory("postgres").expect("memory store");

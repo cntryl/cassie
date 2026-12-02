@@ -15,6 +15,46 @@ fn memory_store() -> Midge {
 }
 
 #[test]
+fn should_cancel_while_waiting_for_the_compatibility_gate() {
+    // Arrange
+    let store = memory_store();
+    let held = store.compatibility_gate.lock();
+    let cancellation = cassie_core::request::RequestCancellation::new();
+    let (waiting, observed) = std::sync::mpsc::channel();
+    let (done, finished) = std::sync::mpsc::channel();
+    let result = std::thread::scope(|scope| {
+        let worker_cancellation = cancellation.clone();
+        let worker_store = &store;
+        let worker = scope.spawn(move || {
+            let _controls = crate::adapter::NativePublicationControlScope::enter_for_replay(
+                &worker_cancellation,
+            );
+            let _observer = observe_marker_lock(move || waiting.send(()).unwrap());
+            let result = worker_store.require_storage_layout_version(V2);
+            done.send(()).unwrap();
+            result
+        });
+        observed
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+
+        // Act
+        cancellation.cancel();
+        let completed = finished.recv_timeout(std::time::Duration::from_secs(5));
+        drop(held);
+        let result = worker.join().unwrap();
+        assert!(
+            completed.is_ok(),
+            "canceled waiter must retire while the gate is held"
+        );
+        result
+    });
+
+    // Assert
+    assert!(matches!(result, Err(CassieError::QueryCanceled)));
+}
+
+#[test]
 fn should_fence_the_fresh_baseline_marker_before_data_family_publication() {
     // Arrange
     let path =

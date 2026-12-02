@@ -61,3 +61,30 @@ fn should_propagate_a_frontier_probe_failure() {
         .to_string()
         .contains("frontier unavailable"));
 }
+
+#[test]
+fn should_cancel_a_stalled_frontier_wait() {
+    // Arrange
+    let cancellation = cassie_core::request::RequestCancellation::new();
+    let worker_cancellation = cancellation.clone();
+    let (waiting, observed) = std::sync::mpsc::channel();
+    let (resume, continue_wait) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let _scope =
+            crate::adapter::NativePublicationControlScope::enter_for_replay(&worker_cancellation);
+        wait_for_frontier(FrontierKind::Local, 7, Duration::from_secs(30), || {
+            waiting.send(()).unwrap();
+            continue_wait.recv().unwrap();
+            Ok((0, 0))
+        })
+    });
+    observed.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    // Act
+    cancellation.cancel();
+    resume.send(()).unwrap();
+    let result = worker.join().unwrap();
+
+    // Assert
+    assert!(matches!(result, Err(CassieError::QueryCanceled)));
+}

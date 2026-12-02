@@ -194,7 +194,7 @@ async fn project_and_snapshot(
     correction_events: &[EventMutation],
 ) -> ProjectionSnapshots {
     let first = cassie
-        .replay_projection_batch_strict(replay_batch(projection, "mixed-batch-3", initial_events))
+        .replay_projection_batch(replay_batch(projection, "mixed-batch-3", initial_events))
         .expect("commit initial projected events and checkpoint together");
     let server = wire::spawn_server(cassie.clone()).await;
     let mut client = PreparedPageClient::connect(&server).await;
@@ -203,11 +203,7 @@ async fn project_and_snapshot(
     let initial_snapshot = client.pages().await;
 
     let second = cassie
-        .replay_projection_batch_strict(replay_batch(
-            projection,
-            "mixed-batch-5",
-            correction_events,
-        ))
+        .replay_projection_batch(replay_batch(projection, "mixed-batch-5", correction_events))
         .expect("commit correction, insertion, and checkpoint together");
     let retained_snapshot = client.pages().await;
     client.commit().await;

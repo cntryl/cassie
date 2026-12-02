@@ -19,7 +19,7 @@ warmup/sample overrides are for explicitly labelled smoke runs only.
 | Variable | Default | Other values |
 | --- | --- | --- |
 | `CASSIE_PROJECTION_BENCH_STORAGE` | `local` | `memory` |
-| `CASSIE_PROJECTION_BENCH_MODE` | `replayable` | `strict` |
+| `CASSIE_PROJECTION_BENCH_MODE` | `replayable` | `strict` for historical remote servers or to verify rejection of the retired policy |
 | `CASSIE_PROJECTION_BENCH_SHAPE` | `unindexed` | `indexed` |
 | `CASSIE_PROJECTION_BENCH_SEED` | `0` | Nonnegative initial row count |
 | `CASSIE_PROJECTION_BENCH_WORKLOAD` | `transaction` | `insert_transaction`, `autocommit`, `single_request`, `network` |

@@ -182,7 +182,7 @@ fn seed_projection(
             &mutations,
         );
         cassie
-            .replay_projection_batch_strict(replay)
+            .replay_projection_batch(replay)
             .expect("seed 128-event checkpointed writer batch");
     }
 }

@@ -142,10 +142,12 @@ async fn serve(
                                 let cassie = cassie.clone();
                                 let tls_config = tls_config.clone();
                                 let write_timeout = std::time::Duration::from_millis(config.limits.pgwire_write_timeout_ms);
+                                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+                                let handshakes = Arc::clone(&handshakes);
                                 tokio::spawn(async move {
                                     let _permit = overflow_permit;
                                     let _guard = overflow_guard;
-                                    crate::pgwire::connection::reject_too_many_connections(socket, cassie, tls_config, require_tls, write_timeout).await;
+                                    crate::pgwire::connection::reject_too_many_connections(socket, cassie, tls_config, require_tls, write_timeout, deadline, handshakes).await;
                                 });
                             } else {
                                 cassie.runtime().record_pgwire_admission("overflow_saturated");

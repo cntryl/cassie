@@ -114,7 +114,7 @@ fn should_execute_pgwire_query_over_negotiated_tls() {
 }
 
 #[test]
-fn should_preserve_pgwire_cancel_protocol_over_tls() {
+fn should_cancel_active_query_over_required_tls_when_session_capacity_is_full() {
     // Arrange
     let data_path = support::data_dir("tls-cancel");
     let tls_path = std::env::temp_dir().join(format!("cassie-pgwire-tls-{}", uuid::Uuid::new_v4()));
@@ -129,16 +129,18 @@ fn should_preserve_pgwire_cancel_protocol_over_tls() {
     runtime().block_on(async {
         let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
         cassie.startup().expect("startup");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let listener = tokio::net::TcpListener::bind("0.0.0.0:0")
             .await
             .expect("bind listener");
-        let address = listener.local_addr().expect("listener address");
-        let config = CassieRuntimeConfig {
+        let port = listener.local_addr().expect("listener address").port();
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let mut config = CassieRuntimeConfig {
             password: crate::support_sql::test_root_password().to_owned(),
             pgwire_tls_cert_file: Some(certificate_path.to_string_lossy().to_string()),
             pgwire_tls_key_file: Some(key_path.to_string_lossy().to_string()),
             ..CassieRuntimeConfig::default()
         };
+        config.limits.pgwire_max_connections = 1;
         let server = tokio::spawn(cassie::pgwire::server::run_with_listener(
             listener,
             Arc::new(cassie),
@@ -148,23 +150,58 @@ fn should_preserve_pgwire_cancel_protocol_over_tls() {
         let (mut query_reader, mut query_writer) = tokio::io::split(query_tls);
         let (process_id, secret_key) =
             support::complete_startup_with_backend_key(&mut query_reader, &mut query_writer).await;
+        let (_pause_guard, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        query_writer
+            .write_all(&support::simple_query_frame("SELECT pg_sleep(30)"))
+            .await
+            .unwrap();
+        tokio::task::spawn_blocking(move || {
+            selected.recv_timeout(std::time::Duration::from_secs(5))
+        })
+        .await
+        .unwrap()
+        .unwrap();
 
         // Act
+        let mut rejected_tls = connect_tls(address, identity.cert.der().clone()).await;
+        rejected_tls
+            .write_all(&support::startup_frame("root", "postgres"))
+            .await
+            .unwrap();
+        let rejected = support::read_wire_frame(&mut rejected_tls).await;
+        let mut wrong_tls = connect_tls(address, identity.cert.der().clone()).await;
+        wrong_tls
+            .write_all(&support::cancel_request_frame(
+                process_id,
+                secret_key.wrapping_add(1),
+            ))
+            .await
+            .unwrap();
+        let mut wrong_response = Vec::new();
+        wrong_tls.read_to_end(&mut wrong_response).await.unwrap();
         let mut cancel_tls = connect_tls(address, identity.cert.der().clone()).await;
         cancel_tls
             .write_all(&support::cancel_request_frame(process_id, secret_key))
             .await
             .expect("TLS cancel request");
         cancel_tls.shutdown().await.expect("close cancel request");
-        query_writer
-            .write_all(&support::simple_query_frame("SELECT 1"))
-            .await
-            .expect("query after idle cancel");
+        let mut cancel_response = Vec::new();
+        cancel_tls.read_to_end(&mut cancel_response).await.unwrap();
+        resume.send(()).unwrap();
         let frames = support::read_frames_until_ready(&mut query_reader).await;
 
         // Assert
-        assert!(frames.iter().all(|(tag, _)| *tag != b'E'));
-        assert!(frames.iter().any(|(tag, _)| *tag == b'D'));
+        assert_eq!(rejected.0, b'E');
+        assert!(support::parse_error_fields(&rejected.1)
+            .iter()
+            .any(|(tag, value)| *tag == 'C' && value == "53300"));
+        assert!(wrong_response.is_empty() && cancel_response.is_empty());
+        assert!(frames
+            .iter()
+            .filter(|(tag, _)| *tag == b'E')
+            .any(|(_, payload)| support::parse_error_fields(payload)
+                .iter()
+                .any(|(tag, value)| *tag == 'C' && value == "57014")));
 
         server.abort();
         let _ = server.await;

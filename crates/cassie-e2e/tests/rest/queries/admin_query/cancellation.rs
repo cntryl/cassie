@@ -7,6 +7,45 @@
 //   are retained for 1,024 operations, after which the oldest entry is evicted.
 
 #[test]
+fn should_retain_registered_worker_after_rest_client_disconnects() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        let mut config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());
+        config.limits.rest_max_blocking_workers = 1;
+        let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+        cassie.startup().unwrap();
+        let (base_url, shutdown, server) = spawn_rest_server(cassie.clone()).await;
+        let client = Client::new();
+        let cookie = login_cookie(&client, &base_url).await;
+        let operation_id = uuid::Uuid::new_v4();
+        let (_guard, entered, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        let request = tokio::spawn(async move {
+            client.post(format!("{base_url}/api/v1/admin/query-executions"))
+                .header("cookie", cookie)
+                .json(&serde_json::json!({"operation_id": operation_id, "database": "postgres", "sql": "SELECT pg_sleep(30)"}))
+                .send().await
+        });
+        tokio::task::spawn_blocking(move || entered.recv_timeout(Duration::from_secs(10))).await.unwrap().unwrap();
+
+        // Act
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        let active = cassie::rest::is_active_for_test(operation_id);
+        let workers = cassie.runtime().snapshot().rest.active_blocking_workers;
+        resume.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while cassie::rest::is_active_for_test(operation_id) { tokio::task::yield_now().await; }
+        }).await.unwrap();
+
+        // Assert
+        assert!(active);
+        assert_eq!(workers, 1);
+        assert_eq!(cassie.runtime().snapshot().rest.active_blocking_workers, 0);
+        stop_rest_server(shutdown, server).await;
+    });
+}
+
+#[test]
 fn should_return_gateway_timeout_for_admin_query_deadlines() {
     // Arrange
     let data_dir = data_dir("deadline");

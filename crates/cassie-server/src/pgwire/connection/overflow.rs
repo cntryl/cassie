@@ -6,9 +6,14 @@ pub(crate) async fn reject_too_many_connections(
     tls_config: Option<Arc<rustls::ServerConfig>>,
     require_tls: bool,
     write_timeout: Duration,
+    deadline: tokio::time::Instant,
+    handshakes: Arc<tokio::sync::Semaphore>,
 ) {
     let runtime = cassie.runtime().clone();
     let work = async move {
+        let Ok(_handshake) = handshakes.acquire_owned().await else {
+            return;
+        };
         let Ok(transport) = PgwireTransport::negotiate(socket, tls_config).await else {
             return;
         };
@@ -41,10 +46,88 @@ pub(crate) async fn reject_too_many_connections(
         }
         let _ = write.shutdown().await;
     };
-    if tokio::time::timeout(Duration::from_secs(10), work)
-        .await
-        .is_err()
-    {
+    if tokio::time::timeout_at(deadline, work).await.is_err() {
         runtime.record_pgwire_admission("overflow_timeout");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_measure_timeout_from_overflow_admission_deadline() {
+        // Arrange
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let cassie = Arc::new(
+                    Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap(),
+                );
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let client = TcpStream::connect(listener.local_addr().unwrap())
+                    .await
+                    .unwrap();
+                let (socket, _) = listener.accept().await.unwrap();
+                let deadline = tokio::time::Instant::now();
+                let handshakes = Arc::new(tokio::sync::Semaphore::new(1));
+
+                // Act
+                reject_too_many_connections(
+                    socket,
+                    Arc::clone(&cassie),
+                    None,
+                    false,
+                    Duration::from_secs(10),
+                    deadline,
+                    handshakes,
+                )
+                .await;
+
+                // Assert
+                assert_eq!(
+                    cassie
+                        .runtime()
+                        .snapshot()
+                        .pgwire
+                        .admission_events_total
+                        .get("overflow_timeout"),
+                    Some(&1)
+                );
+                drop(client);
+            });
+    }
+
+    #[test]
+    fn should_wait_for_shared_handshake_capacity_before_overflow_negotiation() {
+        // Arrange
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap());
+            let handshakes = Arc::new(tokio::sync::Semaphore::new(1));
+            let held = Arc::clone(&handshakes).acquire_owned().await.unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+            let (socket, _) = listener.accept().await.unwrap();
+            let worker = tokio::spawn(reject_too_many_connections(socket, cassie, None, false, Duration::from_secs(10), tokio::time::Instant::now() + Duration::from_secs(10), Arc::clone(&handshakes)));
+            client.write_all(&[0, 0, 0, 8, 4, 210, 22, 47]).await.unwrap();
+            tokio::task::yield_now().await;
+
+            // Act
+            let mut byte = [0];
+            let before_release = client.try_read(&mut byte);
+            drop(held);
+            tokio::time::timeout(Duration::from_secs(10), client.read_exact(&mut byte)).await.unwrap().unwrap();
+            client.write_all(&[0, 0, 0, 8, 0, 3, 0, 0]).await.unwrap();
+            let mut tag = [0];
+            client.read_exact(&mut tag).await.unwrap();
+            worker.await.unwrap();
+
+            // Assert
+            assert!(matches!(before_release, Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+            assert_eq!(byte, *b"N");
+            assert_eq!(tag, *b"E");
+        });
     }
 }

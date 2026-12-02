@@ -280,6 +280,7 @@ fn should_bound_pending_handshakes_and_overflow_then_recover() {
                 .await
                 .unwrap();
             drop(overflow);
+            drop(held);
             tokio::time::timeout(Duration::from_secs(10), async {
                 while cassie
                     .runtime()
@@ -293,13 +294,6 @@ fn should_bound_pending_handshakes_and_overflow_then_recover() {
             })
             .await
             .unwrap();
-            let mut rejected = tokio::net::TcpStream::connect(address).await.unwrap();
-            rejected.write_all(&[0, 0, 0, 8, 0, 3, 0, 0]).await.unwrap();
-            let (tag, payload) =
-                tokio::time::timeout(Duration::from_secs(10), frame(&mut rejected))
-                    .await
-                    .unwrap();
-            drop(held);
             tokio::time::timeout(Duration::from_secs(10), async {
                 while cassie.runtime().snapshot().pgwire.active_sessions != 0 {
                     tokio::task::yield_now().await;
@@ -317,10 +311,6 @@ fn should_bound_pending_handshakes_and_overflow_then_recover() {
 
             // Assert
             assert!(matches!(read, Ok(0) | Err(_)));
-            assert_eq!(tag, b'E');
-            assert!(payload
-                .split(|byte| *byte == 0)
-                .any(|field| field == b"C53300"));
             assert!(
                 cassie
                     .runtime()
@@ -332,6 +322,106 @@ fn should_bound_pending_handshakes_and_overflow_then_recover() {
                     .unwrap_or(0)
                     > 0
             );
+            shutdown.request();
+            server.await.unwrap().unwrap();
+        });
+}
+
+#[test]
+fn should_hold_real_password_worker_and_handshake_through_disconnect_cleanup() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut config = CassieRuntimeConfig {
+                password: uuid::Uuid::new_v4().to_string(),
+                auth_user_attempts_per_minute: 1,
+                auth_ip_attempts_per_minute: 1,
+                ..CassieRuntimeConfig::default()
+            };
+            config.limits.max_password_auth_workers = 1;
+            config.limits.pgwire_max_pending_handshakes = 2;
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+            cassie.startup().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+            let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&cassie),
+                config.clone(),
+                Arc::clone(&shutdown),
+            ));
+            let control = super::super::blocking::cleanup_test_hooks::install(&cassie, false);
+            let startup = {
+                let mut packet = 196_608_u32.to_be_bytes().to_vec();
+                packet.extend_from_slice(b"user\0root\0database\0postgres\0\0");
+                let mut frame = u32::try_from(packet.len() + 4)
+                    .unwrap()
+                    .to_be_bytes()
+                    .to_vec();
+                frame.extend_from_slice(&packet);
+                frame
+            };
+            let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
+            first.write_all(&startup).await.unwrap();
+            assert_eq!(frame(&mut first).await.0, b'R');
+            let mut password = config.password.as_bytes().to_vec();
+            password.push(0);
+            send(&mut first, b'p', &password).await;
+            tokio::time::timeout(Duration::from_secs(10), control.entered)
+                .await
+                .unwrap()
+                .unwrap();
+
+            // Act
+            drop(first);
+            let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
+            second.write_all(&startup).await.unwrap();
+            assert_eq!(frame(&mut second).await.0, b'R');
+            send(&mut second, b'p', &password).await;
+            let (tag, rejection) =
+                tokio::time::timeout(Duration::from_secs(10), frame(&mut second))
+                    .await
+                    .unwrap();
+            let active_during_cleanup = cassie
+                .runtime()
+                .snapshot()
+                .pgwire
+                .active_password_auth_workers;
+            control.resume.send(()).unwrap();
+            control.completed.await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while cassie
+                    .runtime()
+                    .snapshot()
+                    .pgwire
+                    .active_password_auth_workers
+                    != 0
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let mut recovered = tokio::net::TcpStream::connect(address).await.unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                authenticate(&mut recovered, &config.password),
+            )
+            .await
+            .unwrap();
+
+            // Assert
+            assert_eq!(tag, b'E');
+            assert!(rejection
+                .split(|byte| *byte == 0)
+                .any(|field| field == b"C53300"));
+            assert!(String::from_utf8_lossy(&rejection)
+                .contains("password authentication capacity exhausted"));
+            assert_eq!(active_during_cleanup, 1);
             shutdown.request();
             server.await.unwrap().unwrap();
         });

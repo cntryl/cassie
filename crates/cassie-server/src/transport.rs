@@ -14,7 +14,28 @@ pub(crate) fn transient_accept_error(error: &io::Error) -> bool {
             | io::ErrorKind::ConnectionAborted
             | io::ErrorKind::ConnectionReset
             | io::ErrorKind::TimedOut
-    ) || matches!(error.raw_os_error(), Some(23 | 24))
+            | io::ErrorKind::NetworkDown
+            | io::ErrorKind::NetworkUnreachable
+            | io::ErrorKind::HostUnreachable
+    ) || transient_accept_os_error(error)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn transient_accept_os_error(error: &io::Error) -> bool {
+    // ENFILE and EMFILE on the supported Unix targets. Linux accept(2) also
+    // passes pending network errors through the listener; retry its documented
+    // errors even where std maps them to Uncategorized or Unsupported.
+    matches!(error.raw_os_error(), Some(23 | 24))
+        || cfg!(target_os = "linux")
+            && matches!(
+                error.raw_os_error(),
+                Some(64 | 71 | 92 | 95 | 100 | 101 | 112 | 113)
+            )
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn transient_accept_os_error(_: &io::Error) -> bool {
+    false
 }
 
 pub(crate) struct TimedWriteTransport<T> {
@@ -115,7 +136,9 @@ mod tests {
         let temporary = [
             io::Error::from(io::ErrorKind::Interrupted),
             io::Error::from(io::ErrorKind::ConnectionAborted),
-            io::Error::from_raw_os_error(24),
+            io::Error::from(io::ErrorKind::NetworkDown),
+            io::Error::from(io::ErrorKind::NetworkUnreachable),
+            io::Error::from(io::ErrorKind::HostUnreachable),
         ];
         let permanent = io::Error::from(io::ErrorKind::PermissionDenied);
 
@@ -125,6 +148,12 @@ mod tests {
         // Assert
         assert!(retried);
         assert!(!transient_accept_error(&permanent));
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert!(transient_accept_error(&io::Error::from_raw_os_error(24)));
+        #[cfg(target_os = "linux")]
+        for code in [64, 71, 92, 95, 100, 101, 112, 113] {
+            assert!(transient_accept_error(&io::Error::from_raw_os_error(code)));
+        }
     }
 
     #[test]

@@ -403,3 +403,76 @@ fn should_bound_rest_tls_handshakes_and_overflow_until_recovery() {
         });
     let _ = std::fs::remove_dir_all(tls_dir);
 }
+
+#[test]
+fn should_wait_for_rest_tls_handshake_capacity_before_overflow_response() {
+    // Arrange
+    let (tls_dir, certificate, key) = tls_identity("rest-overflow-waits");
+    let mut config = runtime_config_with_limits(256, 2);
+    config.rest_tls_cert_file = Some(certificate.to_string_lossy().into_owned());
+    config.rest_tls_key_file = Some(key.to_string_lossy().into_owned());
+    config.limits.rest_max_pending_tls_handshakes = 1;
+    config.limits.rest_max_overflow_connections = 1;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+            cassie.startup().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = std::sync::Arc::new(cassie::shutdown::Shutdown::new());
+            let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
+                listener,
+                cassie.clone(),
+                std::sync::Arc::clone(&shutdown),
+            ));
+            let held = tokio::net::TcpStream::connect(address).await.unwrap();
+            let guard = std::time::Duration::from_secs(10);
+            tokio::time::timeout(guard, async {
+                while cassie
+                    .runtime()
+                    .snapshot()
+                    .rest
+                    .admission_events_total
+                    .get("connection_admitted")
+                    .copied()
+                    .unwrap_or(0)
+                    == 0
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let client = client_trusting_test_certificate(&certificate);
+            let overflow = tokio::spawn(async move {
+                client.get(format!("https://{address}/health")).send().await
+            });
+            tokio::time::timeout(guard, async {
+                while cassie.runtime().snapshot().rest.active_overflow_connections != 1 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            tokio::task::yield_now().await;
+
+            // Act
+            let blocked_before_release = !overflow.is_finished();
+            drop(held);
+            let response = tokio::time::timeout(guard, overflow)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+
+            // Assert
+            assert!(blocked_before_release);
+            assert_eq!(response.status(), 503);
+            shutdown.request();
+            server.await.unwrap().unwrap();
+        });
+    let _ = std::fs::remove_dir_all(tls_dir);
+}

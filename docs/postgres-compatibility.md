@@ -29,7 +29,8 @@ When normal connection admission is full, bounded overflow capacity can process 
 pgwire cancel request or return `53300`, and can return REST `503`. Overflow work
 has a ten-second total deadline. At saturation Cassie may instead close the
 connection, and cancellation is best effort. A TLS-required pgwire listener
-never sends plaintext errors. Clients should retry retryable admission failures
+never sends plaintext errors. Overflow work shares each listener's handshake
+limit and waits within its total deadline when that limit is full. Clients should retry retryable admission failures
 with bounded exponential backoff and jitter. REST health and metrics endpoints
 also share admission capacity and may be unavailable during saturation. These
 defaults are starting points, not deployment capacity guarantees.

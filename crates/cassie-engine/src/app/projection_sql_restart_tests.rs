@@ -168,21 +168,32 @@ fn should_recover_the_projection_atomically_without_a_shutdown() {
 
 const KILL_PATH: &str = "CASSIE_TEST_KILL_CHILD_PATH";
 const KILL_MODE: &str = "CASSIE_TEST_KILL_CHILD_MODE";
+const COMMITTED_MARKER: &str = "cassie-restart-child-commit-acknowledged";
 const KILL_CHILD: &str =
     "app::projection_sql_restart_tests::should_commit_then_abort_as_the_kill_child";
 
 /// Runs this test binary as a child that commits and then aborts without any
 /// shutdown, so the store is left exactly as a killed process leaves it.
 fn commit_in_a_child_that_aborts(path: &std::path::Path, mode: &str) {
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", KILL_CHILD, "--test-threads=1"])
         .env(KILL_PATH, path)
         .env(KILL_MODE, mode)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .stderr(std::process::Stdio::piped())
+        .output()
         .unwrap();
-    assert!(!status.success());
+    assert!(!output.status.success());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(output.status.signal(), Some(6), "child did not abort");
+    }
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(COMMITTED_MARKER),
+        "child did not acknowledge its commit: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn recovered_tables(path: &std::path::Path) -> [usize; 2] {
@@ -208,6 +219,9 @@ fn should_commit_then_abort_as_the_kill_child() {
     // Act
     declare_mode_and_write(&cassie, &session, mode.to_str().unwrap(), 3);
     run(&cassie, &session, "COMMIT");
+    use std::io::Write;
+    writeln!(std::io::stderr(), "{COMMITTED_MARKER}").unwrap();
+    std::io::stderr().flush().unwrap();
 
     // Assert: unreachable. The process ends here without running any teardown.
     std::process::abort();
@@ -245,22 +259,35 @@ fn should_replay_from_the_recovered_checkpoint_after_a_replayable_process_loss()
     commit_in_a_child_that_aborts(&path, "replayable");
     let recovered = open_after_kill(&path);
     let session = recovered.create_session("projector", None);
-    let before = [
-        count(&recovered, &session, "restart_data"),
-        count(&recovered, &session, "restart_checkpoint"),
+    let rows = |sql| {
+        recovered
+            .execute_sql(&session, sql, vec![])
+            .unwrap()
+            .rows()
+            .to_vec()
+    };
+    let checkpoint_before = rows("SELECT position FROM restart_checkpoint");
+    let data_before = rows("SELECT value FROM restart_data ORDER BY value");
+    let expected_data = vec![
+        vec![crate::types::Value::Int64(0)],
+        vec![crate::types::Value::Int64(1)],
+        vec![crate::types::Value::Int64(2)],
     ];
+    let expected_checkpoint = vec![vec![crate::types::Value::Int64(1)]];
 
     // Act
-    if before == [0, 0] {
+    if checkpoint_before.is_empty() {
         declare_and_write(&recovered, &session, 3);
         run(&recovered, &session, "COMMIT");
     }
-    let after = [
-        count(&recovered, &session, "restart_data"),
-        count(&recovered, &session, "restart_checkpoint"),
-    ];
+    let data_after = rows("SELECT value FROM restart_data ORDER BY value");
+    let checkpoint_after = rows("SELECT position FROM restart_checkpoint");
 
     // Assert
-    assert!(before == [0, 0] || before == [3, 1]);
-    assert_eq!(after, [3, 1]);
+    assert!(
+        (checkpoint_before.is_empty() && data_before.is_empty())
+            || (checkpoint_before == expected_checkpoint && data_before == expected_data)
+    );
+    assert_eq!(data_after, expected_data);
+    assert_eq!(checkpoint_after, expected_checkpoint);
 }

@@ -52,8 +52,11 @@ barrier: an acknowledged buffered transaction can disappear after a crash,
 consistent with the replayable policy. It can also remove a prefix barrier for
 other earlier buffered commits in the same Midge engine; those commits retain
 their own documented durability policies. The existing primary strict commit and
-all strict/default, mixed-effect, cloud, staged-DDL, direct replay API, COPY,
-and present-debt paths retain their current behavior. This is a narrow
+all strict/default, mixed-effect, cloud, staged-DDL, direct replay API,
+standalone COPY, and present-debt paths retain their current behavior. COPY
+inside an explicit transaction follows that transaction's actual final policy:
+it is eligible when wholly replayable and follows the strict path when promoted.
+This is a narrow
 acknowledgement change, not a claim that the complete transaction has no other
 synchronous work or meets the latency target.
 

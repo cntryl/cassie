@@ -77,6 +77,67 @@ fn should_skip_absent_rollup_cleanup_only_for_effective_buffered_sql_commits() {
 }
 
 #[test]
+fn should_use_the_sealed_transaction_policy_for_transactional_copy_and_checkpoint() {
+    for mixed in [false, true] {
+        // Arrange
+        let (cassie, session) = sql_fixture();
+        if mixed {
+            execute(&cassie, &session, "CREATE SEQUENCE copy_policy_sequence");
+        }
+        execute(&cassie, &session, "BEGIN");
+        execute(
+            &cassie,
+            &session,
+            "SET LOCAL cassie.projection_write_mode = 'replayable'",
+        );
+        if mixed {
+            execute(&cassie, &session, "SELECT nextval('copy_policy_sequence')");
+        }
+        let copy = crate::sql::ast::CopyStatement {
+            table: "replay_sql_data".into(),
+            columns: vec![],
+            format: crate::sql::ast::CopyFormat::Csv,
+            header: false,
+        };
+        cassie.copy_from_csv_stdin(&session, &copy, b"7\n").unwrap();
+        execute(
+            &cassie,
+            &session,
+            "INSERT INTO replay_sql_checkpoint VALUES (1)",
+        );
+
+        // Act
+        let (commit, observed) =
+            observe_native_commits(|| cassie.execute_sql(&session, "COMMIT", vec![]));
+        let rows = cassie
+            .execute_sql(&session, "SELECT value FROM replay_sql_data", vec![])
+            .unwrap();
+        let checkpoint = cassie
+            .execute_sql(
+                &session,
+                "SELECT position FROM replay_sql_checkpoint",
+                vec![],
+            )
+            .unwrap();
+
+        // Assert
+        commit.unwrap();
+        assert_eq!(
+            observed.empty_rollup_cleanup_skips,
+            if mixed { 0 } else { 2 }
+        );
+        if mixed {
+            assert_eq!(observed.primary_buffered_attempts, 0);
+            assert!(observed.local_sync_attempts > 0);
+        } else {
+            assert!(observed.primary_buffered_attempts > 0);
+        }
+        assert_eq!(rows.rows(), &[vec![crate::types::Value::Int64(7)]]);
+        assert_eq!(checkpoint.rows(), &[vec![crate::types::Value::Int64(1)]]);
+    }
+}
+
+#[test]
 fn should_refresh_existing_rollup_before_replayable_commit_returns() {
     // Arrange
     let (cassie, session) = sql_fixture();

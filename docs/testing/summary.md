@@ -4,11 +4,11 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 1910 |
-| Rust files | 1871 |
-| Rust test declarations | 11827 |
+| Files under `tests/` | 1922 |
+| Rust files | 1883 |
+| Rust test declarations | 12013 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 11854 |
+| Static Rust registration instances | 12040 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -31,8 +31,8 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [bench_diagnostics](inventory/bench_diagnostics.md) | 34 | 1 |
 | [bench_operations](inventory/bench_operations.md) | 16 | 0 |
 | [catalog_security](inventory/catalog_security.md) | 663 | 0 |
-| [columnar_surface](inventory/columnar_surface.md) | 89 | 0 |
-| [compatibility](inventory/compatibility.md) | 526 | 0 |
+| [columnar_surface](inventory/columnar_surface.md) | 96 | 0 |
+| [compatibility](inventory/compatibility.md) | 530 | 0 |
 | [composite_types](inventory/composite_types.md) | 234 | 0 |
 | [configuration_isolated](inventory/configuration_isolated.md) | 19 | 0 |
 | [constraint_ingress](inventory/constraint_ingress.md) | 3 | 0 |
@@ -42,7 +42,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [executor](inventory/executor.md) | 108 | 0 |
 | [expression_index_upsert](inventory/expression_index_upsert.md) | 4 | 0 |
 | [graph_guide](inventory/graph_guide.md) | 13 | 0 |
-| [graph_table](inventory/graph_table.md) | 185 | 0 |
+| [graph_table](inventory/graph_table.md) | 188 | 0 |
 | [graph_types](inventory/graph_types.md) | 156 | 0 |
 | [graph_weighted](inventory/graph_weighted.md) | 112 | 0 |
 | [json_writes](inventory/json_writes.md) | 21 | 0 |
@@ -52,23 +52,23 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [parser_types](inventory/parser_types.md) | 405 | 0 |
 | [pg18_parity](inventory/pg18_parity.md) | 16 | 0 |
 | [pgwire_catalogs](inventory/pgwire_catalogs.md) | 605 | 0 |
-| [pgwire_core](inventory/pgwire_core.md) | 90 | 0 |
-| [pgwire_extended](inventory/pgwire_extended.md) | 1001 | 0 |
+| [pgwire_core](inventory/pgwire_core.md) | 196 | 0 |
+| [pgwire_extended](inventory/pgwire_extended.md) | 1050 | 0 |
 | [pgwire_grammar](inventory/pgwire_grammar.md) | 1241 | 8 |
-| [pgwire_types](inventory/pgwire_types.md) | 1251 | 0 |
+| [pgwire_types](inventory/pgwire_types.md) | 1252 | 0 |
 | [planner_controls](inventory/planner_controls.md) | 143 | 0 |
-| [query_scan_controls](inventory/query_scan_controls.md) | 60 | 3 |
+| [query_scan_controls](inventory/query_scan_controls.md) | 62 | 3 |
 | [relational_qualification](inventory/relational_qualification.md) | 77 | 0 |
 | [rest](inventory/rest.md) | 107 | 0 |
 | [search](inventory/search.md) | 191 | 0 |
 | [sql_contextual_literals](inventory/sql_contextual_literals.md) | 7 | 0 |
 | [sql_derived_sources](inventory/sql_derived_sources.md) | 7 | 0 |
 | [sql_exists_subqueries](inventory/sql_exists_subqueries.md) | 61 | 0 |
-| [sql_mutations](inventory/sql_mutations.md) | 811 | 0 |
+| [sql_mutations](inventory/sql_mutations.md) | 815 | 0 |
 | [sql_queries](inventory/sql_queries.md) | 2137 | 0 |
 | [sql_relation_identifiers](inventory/sql_relation_identifiers.md) | 8 | 0 |
 | [sql_set_operations](inventory/sql_set_operations.md) | 12 | 0 |
-| [storage_indexes](inventory/storage_indexes.md) | 296 | 0 |
+| [storage_indexes](inventory/storage_indexes.md) | 306 | 0 |
 | [support](inventory/support.md) | 27 | 0 |
 | [temporal_predicate_literals](inventory/temporal_predicate_literals.md) | 1 | 0 |
 | [test_inventory](inventory/test_inventory.md) | 6 | 0 |
@@ -150,7 +150,7 @@ These groups already exceed 800 lines of test bodies, before imports and helpers
 | `tests/pgwire_extended/grammar/bytea_functions_parameters.rs` | 895 | 11 |
 | `tests/pgwire_extended/grammar/scalar_batch_09.rs` | 821 | 45 |
 | `tests/pgwire_extended/grammar/values_casts_uuid.rs` | 849 | 24 |
-| `tests/pgwire_extended/type_resolution/output_source_seams.rs` | 852 | 14 |
+| `tests/pgwire_extended/type_resolution/output_source_seams.rs` | 857 | 14 |
 | `tests/pgwire_extended/types/bit_bytea/casts_int8.rs` | 812 | 45 |
 | `tests/pgwire_extended/types/json/operator_overload/semantics.rs` | 810 | 30 |
 | `tests/pgwire_extended/types/temporal/binary.rs` | 897 | 13 |

@@ -307,6 +307,11 @@ fn main() {
     server_config.limits.pgwire_max_connections = SESSIONS;
     server_config.limits.pgwire_max_pending_handshakes = HANDSHAKES;
     server_config.limits.pgwire_max_overflow_connections = OVERFLOW;
+    server_config.pgwire_tls_cert_file = None;
+    server_config.pgwire_tls_key_file = None;
+    server_config.pgwire_tls_cert_pem = None;
+    server_config.pgwire_tls_key_pem = None;
+    server_config.pgwire_aws_iam_trust_file = None;
     let listener = runtime
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .expect("bind listener");

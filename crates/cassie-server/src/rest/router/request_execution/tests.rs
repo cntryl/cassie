@@ -2,6 +2,59 @@ use super::*;
 use uuid::Uuid;
 
 #[test]
+fn should_not_serve_ready_rest_overflow_after_its_admission_deadline() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let cassie =
+                Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+                    .unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut client = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (socket, _) = listener.accept().await.unwrap();
+            client
+                .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
+            let deadline = tokio::time::Instant::now();
+
+            // Act
+            serve_admission_rejection_until(
+                socket,
+                None,
+                Duration::from_secs(10),
+                Arc::new(Semaphore::new(1)),
+                Arc::clone(cassie.runtime()),
+                deadline,
+            )
+            .await;
+            let mut response = Vec::new();
+            let result = client.read_to_end(&mut response).await;
+
+            // Assert
+            assert!(
+                result.is_ok() || result.unwrap_err().kind() == std::io::ErrorKind::ConnectionReset
+            );
+            assert!(response.is_empty());
+            assert_eq!(
+                cassie
+                    .runtime()
+                    .snapshot()
+                    .rest
+                    .admission_events_total
+                    .get("overflow_timeout"),
+                Some(&1)
+            );
+        });
+}
+
+#[test]
 fn should_keep_registered_rest_operation_and_worker_until_disconnected_work_finishes() {
     // Arrange
     tokio::runtime::Builder::new_current_thread()

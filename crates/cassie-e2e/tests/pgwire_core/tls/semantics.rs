@@ -141,9 +141,10 @@ fn should_cancel_active_query_over_required_tls_when_session_capacity_is_full() 
             ..CassieRuntimeConfig::default()
         };
         config.limits.pgwire_max_connections = 1;
+        let cassie = Arc::new(cassie);
         let server = tokio::spawn(cassie::pgwire::server::run_with_listener(
             listener,
-            Arc::new(cassie),
+            Arc::clone(&cassie),
             config,
         ));
         let query_tls = connect_tls(address, identity.cert.der().clone()).await;
@@ -179,6 +180,9 @@ fn should_cancel_active_query_over_required_tls_when_session_capacity_is_full() 
             .unwrap();
         let mut wrong_response = Vec::new();
         wrong_tls.read_to_end(&mut wrong_response).await.unwrap();
+        let canceled_by_wrong_key = cassie
+            .runtime()
+            .pgwire_query_is_canceled_for_test(process_id);
         let mut cancel_tls = connect_tls(address, identity.cert.der().clone()).await;
         cancel_tls
             .write_all(&support::cancel_request_frame(process_id, secret_key))
@@ -196,6 +200,7 @@ fn should_cancel_active_query_over_required_tls_when_session_capacity_is_full() 
             .iter()
             .any(|(tag, value)| *tag == 'C' && value == "53300"));
         assert!(wrong_response.is_empty() && cancel_response.is_empty());
+        assert_eq!(canceled_by_wrong_key, Some(false));
         assert!(frames
             .iter()
             .filter(|(tag, _)| *tag == b'E')

@@ -10,6 +10,10 @@ pub(crate) async fn reject_too_many_connections(
     handshakes: Arc<tokio::sync::Semaphore>,
 ) {
     let runtime = cassie.runtime().clone();
+    if tokio::time::Instant::now() >= deadline {
+        runtime.record_pgwire_admission("overflow_timeout");
+        return;
+    }
     let work = async move {
         let Ok(_handshake) = handshakes.acquire_owned().await else {
             return;
@@ -67,12 +71,13 @@ mod tests {
                     Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap(),
                 );
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let client = TcpStream::connect(listener.local_addr().unwrap())
+                let mut client = TcpStream::connect(listener.local_addr().unwrap())
                     .await
                     .unwrap();
                 let (socket, _) = listener.accept().await.unwrap();
                 let deadline = tokio::time::Instant::now();
                 let handshakes = Arc::new(tokio::sync::Semaphore::new(1));
+                client.write_all(&[0, 0, 0, 8, 0, 3, 0, 0]).await.unwrap();
 
                 // Act
                 reject_too_many_connections(
@@ -96,7 +101,10 @@ mod tests {
                         .get("overflow_timeout"),
                     Some(&1)
                 );
-                drop(client);
+                let mut response = Vec::new();
+                let read = client.read_to_end(&mut response).await;
+                assert!(read.is_ok() || read.unwrap_err().kind() == io::ErrorKind::ConnectionReset);
+                assert!(response.is_empty());
             });
     }
 

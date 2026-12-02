@@ -165,9 +165,7 @@ async fn serve(
                         tokio::spawn(async move {
                             let _permit = overflow_permit;
                             let _guard = overflow_guard;
-                            if tokio::time::timeout_at(deadline, serve_admission_rejection(stream, rejection_tls_config, write_timeout, handshakes)).await.is_err() {
-                                runtime.record_rest_admission("overflow_timeout");
-                            }
+                            serve_admission_rejection_until(stream, rejection_tls_config, write_timeout, handshakes, runtime, deadline).await;
                         });
                     } else {
                         cassie.runtime().record_rest_admission("overflow_saturated");
@@ -210,6 +208,26 @@ async fn serve(
     }
 
     Ok(())
+}
+
+async fn serve_admission_rejection_until(
+    stream: tokio::net::TcpStream,
+    tls_config: Option<Arc<rustls::ServerConfig>>,
+    write_timeout: Duration,
+    handshakes: Arc<Semaphore>,
+    runtime: Arc<crate::runtime::RuntimeState>,
+    deadline: tokio::time::Instant,
+) {
+    if tokio::time::Instant::now() >= deadline
+        || tokio::time::timeout_at(
+            deadline,
+            serve_admission_rejection(stream, tls_config, write_timeout, handshakes),
+        )
+        .await
+        .is_err()
+    {
+        runtime.record_rest_admission("overflow_timeout");
+    }
 }
 
 async fn serve_admission_rejection(

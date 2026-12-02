@@ -279,6 +279,30 @@ fn process_resources() -> String {
         )
 }
 
+fn configure_plaintext_fixture() {
+    // This standalone benchmark controls both the embedded runtime and listener.
+    // Clear workload trust before either one parses the process environment.
+    for key in [
+        "CASSIE_PGWIRE_TLS_CERT_FILE",
+        "CASSIE_PGWIRE_TLS_KEY_FILE",
+        "CASSIE_PGWIRE_TLS_CERT_PEM",
+        "CASSIE_PGWIRE_TLS_KEY_PEM",
+        "CASSIE_PGWIRE_AWS_IAM_TRUST_FILE",
+        "CASSIE_PGWIRE_WORKLOAD_TRUST_FILE",
+        "CASSIE_PGWIRE_AWS_IAM_ACCOUNT_ID",
+        "CASSIE_PGWIRE_AWS_IAM_ISSUER",
+        "CASSIE_PGWIRE_AWS_IAM_AUDIENCE",
+        "CASSIE_PGWIRE_AWS_IAM_ALGORITHMS",
+        "CASSIE_PGWIRE_AWS_IAM_MAX_TOKEN_LIFETIME_SECONDS",
+        "CASSIE_PGWIRE_AZURE_TENANT_ID",
+        "CASSIE_PGWIRE_AZURE_AUDIENCE",
+        "CASSIE_PGWIRE_AZURE_TOKEN_VERSION",
+        "CASSIE_PGWIRE_GOOGLE_AUDIENCE",
+    ] {
+        std::env::remove_var(key);
+    }
+}
+
 fn main() {
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier5, OWNER);
     let case = stress::StressCase::new("connection_storm", "10k").runtime_contract(
@@ -293,6 +317,7 @@ fn main() {
         std::env::set_var("CASSIE_ROOT_PASSWORD", uuid::Uuid::new_v4().to_string());
     }
     std::env::set_var("CASSIE_STORAGE_MODE", "memory");
+    configure_plaintext_fixture();
     let setup = Instant::now();
     let runtime = workloads::runtime();
     let fixture = runtime
@@ -312,6 +337,8 @@ fn main() {
     server_config.pgwire_tls_cert_pem = None;
     server_config.pgwire_tls_key_pem = None;
     server_config.pgwire_aws_iam_trust_file = None;
+    server_config.pgwire_workload_trust_file = None;
+    server_config.pgwire_workload_env = None;
     let listener = runtime
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .expect("bind listener");

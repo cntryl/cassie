@@ -94,23 +94,7 @@ async fn serve(
         .local_addr()
         .map_err(|error| CassieError::Execution(error.to_string()))?;
     cassie.validate_rest_network_listener(actual_addr)?;
-    let admission = Arc::new(Semaphore::new(
-        cassie.runtime().limits().rest_max_connections.max(1),
-    ));
-    let handshakes = Arc::new(Semaphore::new(
-        cassie
-            .runtime()
-            .limits()
-            .rest_max_pending_tls_handshakes
-            .max(1),
-    ));
-    let overflow = Arc::new(Semaphore::new(
-        cassie
-            .runtime()
-            .limits()
-            .rest_max_overflow_connections
-            .max(1),
-    ));
+    let (admission, handshakes, overflow) = connection_semaphores(&cassie);
     let cassie = Arc::new(cassie);
     let admin_ui = Arc::new(AdminUiStaticFiles::new(admin_ui_dir));
     let mut accept_backoff = Duration::from_millis(10);
@@ -158,15 +142,10 @@ async fn serve(
                     let rejection_tls_config = tls_config.clone();
                     if let Ok(overflow_permit) = overflow.clone().try_acquire_owned() {
                         cassie.runtime().record_rest_admission("overflow_admitted");
-                        let overflow_guard = cassie.runtime().begin_overflow(false);
-                        let runtime = cassie.runtime().clone();
-                        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-                        let handshakes = Arc::clone(&handshakes);
-                        tokio::spawn(async move {
-                            let _permit = overflow_permit;
-                            let _guard = overflow_guard;
-                            serve_admission_rejection_until(stream, rejection_tls_config, write_timeout, handshakes, runtime, deadline).await;
-                        });
+                        spawn_admission_rejection(
+                            stream, rejection_tls_config, write_timeout,
+                            Arc::clone(&handshakes), cassie.runtime().clone(), overflow_permit,
+                        );
                     } else {
                         cassie.runtime().record_rest_admission("overflow_saturated");
                     }
@@ -208,6 +187,40 @@ async fn serve(
     }
 
     Ok(())
+}
+
+fn connection_semaphores(cassie: &Cassie) -> (Arc<Semaphore>, Arc<Semaphore>, Arc<Semaphore>) {
+    let limits = cassie.runtime().limits();
+    (
+        Arc::new(Semaphore::new(limits.rest_max_connections.max(1))),
+        Arc::new(Semaphore::new(limits.rest_max_pending_tls_handshakes.max(1))),
+        Arc::new(Semaphore::new(limits.rest_max_overflow_connections.max(1))),
+    )
+}
+
+fn spawn_admission_rejection(
+    stream: tokio::net::TcpStream,
+    tls_config: Option<Arc<rustls::ServerConfig>>,
+    write_timeout: Duration,
+    handshakes: Arc<Semaphore>,
+    runtime: Arc<crate::runtime::RuntimeState>,
+    overflow_permit: tokio::sync::OwnedSemaphorePermit,
+) {
+    let overflow_guard = runtime.begin_overflow(false);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    tokio::spawn(async move {
+        let _permit = overflow_permit;
+        let _guard = overflow_guard;
+        serve_admission_rejection_until(
+            stream,
+            tls_config,
+            write_timeout,
+            handshakes,
+            runtime,
+            deadline,
+        )
+        .await;
+    });
 }
 
 async fn serve_admission_rejection_until(

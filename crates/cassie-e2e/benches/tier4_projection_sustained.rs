@@ -130,7 +130,7 @@ fn main() {
         .unwrap_or(30)
         .min(600);
     let guard = Duration::from_secs(seconds + 300);
-    match runtime.block_on(tokio::time::timeout(guard, run())) {
+    match runtime.block_on(async { tokio::time::timeout(guard, run()).await }) {
         Ok(Ok(())) => (),
         Ok(Err(error)) => {
             eprintln!("sustained projection benchmark failed: {error:?}");

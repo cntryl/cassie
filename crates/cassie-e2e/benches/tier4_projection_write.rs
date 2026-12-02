@@ -207,6 +207,21 @@ async fn transaction(
     Ok(())
 }
 
+fn worker_observation_enabled(workload: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    let enabled = setting(
+        "CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS",
+        "no",
+        &["yes", "no"],
+    ) == "yes";
+    if enabled && (!cfg!(feature = "replay-benchmark-observation") || workload != "transaction") {
+        return Err(std::io::Error::other(
+            "worker observations require the observation feature and transaction workload",
+        )
+        .into());
+    }
+    Ok(enabled)
+}
+
 struct Settings {
     storage: String,
     mode: String,
@@ -253,19 +268,7 @@ impl Settings {
             !instrument || workload == "transaction",
             "exchange timing applies only to transaction workload"
         );
-        let observe_workers = setting(
-            "CASSIE_PROJECTION_BENCH_WORKER_OBSERVATIONS",
-            "no",
-            &["yes", "no"],
-        ) == "yes";
-        if observe_workers
-            && (!cfg!(feature = "replay-benchmark-observation") || workload != "transaction")
-        {
-            return Err(std::io::Error::other(
-                "worker observations require the observation feature and transaction workload",
-            )
-            .into());
-        }
+        let observe_workers = worker_observation_enabled(&workload)?;
         let seed: usize = std::env::var("CASSIE_PROJECTION_BENCH_SEED")
             .unwrap_or_else(|_| "0".to_owned())
             .parse()?;
@@ -312,15 +315,7 @@ impl Settings {
             )
             .into());
         }
-        let identity = json!({ "source": source, "server_source": server_source, "storage": storage,
-        "storage_evidence": if remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" },
-        "requested_transaction_mode": mode,
-        "effective_declared_mode": match workload.as_str() { "autocommit" => "default_autocommit", "network" => "not_applicable", _ => mode.as_str() },
-        "shape": shape, "workload": workload, "seed_rows": seed,
-        "warmups": warmups, "sample_count": sample_count, "delay_us": delay_us,
-        "topology": if remote.is_some() { "external server" } else { "same process client and server" },
-        "failure_probe_after": fail_after, "worker_observations": observe_workers });
-        Ok(Self {
+        let mut settings = Self {
             storage,
             mode,
             shape,
@@ -335,8 +330,21 @@ impl Settings {
             server_source,
             source,
             fail_after,
-            identity,
-        })
+            identity: serde_json::Value::Null,
+        };
+        settings.identity = settings.make_identity();
+        Ok(settings)
+    }
+
+    fn make_identity(&self) -> serde_json::Value {
+        json!({ "source": self.source, "server_source": self.server_source, "storage": self.storage,
+            "storage_evidence": if self.remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" },
+            "requested_transaction_mode": self.mode,
+            "effective_declared_mode": match self.workload.as_str() { "autocommit" => "default_autocommit", "network" => "not_applicable", _ => self.mode.as_str() },
+            "shape": self.shape, "workload": self.workload, "seed_rows": self.seed,
+            "warmups": self.warmups, "sample_count": self.sample_count, "delay_us": self.delay_us,
+            "topology": if self.remote.is_some() { "external server" } else { "same process client and server" },
+            "failure_probe_after": self.fail_after, "worker_observations": self.observe_workers })
     }
 }
 
@@ -514,6 +522,23 @@ struct Measurement {
     elapsed_including_warmup_ns: u128,
 }
 
+fn snapshot_or_report(
+    cassie: Option<&Arc<Cassie>>,
+    identity: &serde_json::Value,
+    stage: &str,
+    iteration: usize,
+    warmups: usize,
+    evidence: (&[u128], &[[u128; 5]], &[Vec<serde_json::Value>]),
+) -> Result<Option<serde_json::Value>, Box<dyn std::error::Error>> {
+    match read_native_metrics(cassie) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            report_failure(identity, stage, iteration, warmups, None, &*error, evidence);
+            Err(error)
+        }
+    }
+}
+
 async fn measure(
     settings: &Settings,
     fixture: &Fixture,
@@ -534,21 +559,14 @@ async fn measure(
     let mut measurement_start = measured_start;
     for iteration in 0..(warmups + sample_count) {
         if iteration == warmups {
-            before = match read_native_metrics(cassie.as_ref()) {
-                Ok(value) => value,
-                Err(error) => {
-                    report_failure(
-                        identity,
-                        "native_snapshot_before",
-                        iteration,
-                        warmups,
-                        None,
-                        &*error,
-                        (&samples, &phases, &worker_observations),
-                    );
-                    return Err(error);
-                }
-            };
+            before = snapshot_or_report(
+                cassie.as_ref(),
+                identity,
+                "native_snapshot_before",
+                iteration,
+                warmups,
+                (&samples, &phases, &worker_observations),
+            )?;
             runtime_before = cassie.as_ref().map(|instance| instance.metrics());
             measurement_start = Instant::now();
         }
@@ -602,21 +620,14 @@ async fn measure(
     }
     let measured_ns = measurement_start.elapsed().as_nanos();
     let elapsed_including_warmup_ns = measured_start.elapsed().as_nanos();
-    let after = match read_native_metrics(cassie.as_ref()) {
-        Ok(value) => value,
-        Err(error) => {
-            report_failure(
-                identity,
-                "native_snapshot_after",
-                warmups + sample_count,
-                warmups,
-                None,
-                &*error,
-                (&samples, &phases, &worker_observations),
-            );
-            return Err(error);
-        }
-    };
+    let after = snapshot_or_report(
+        cassie.as_ref(),
+        identity,
+        "native_snapshot_after",
+        warmups + sample_count,
+        warmups,
+        (&samples, &phases, &worker_observations),
+    )?;
     let runtime_after = cassie.as_ref().map(|instance| instance.metrics());
     Ok(Measurement {
         before,
@@ -629,6 +640,51 @@ async fn measure(
         measured_ns,
         elapsed_including_warmup_ns,
     })
+}
+
+fn segment_summaries(
+    settings: &Settings,
+    samples: &[u128],
+) -> (serde_json::Value, serde_json::Value) {
+    let seed = settings.seed;
+    let warmups = settings.warmups;
+    let workload = settings.workload.as_str();
+    let samples_before_512: Vec<_> = samples
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &sample)| {
+            (seed
+                + if workload == "network" {
+                    0
+                } else {
+                    warmups + i + 1
+                }
+                <= 512)
+                .then_some(sample)
+        })
+        .collect();
+    let samples_after_512: Vec<_> = samples
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &sample)| {
+            (seed
+                + if workload == "network" {
+                    0
+                } else {
+                    warmups + i + 1
+                }
+                > 512)
+                .then_some(sample)
+        })
+        .collect();
+    let segment = |values: &[u128]| {
+        if values.is_empty() {
+            json!(null)
+        } else {
+            json!({"count": values.len(), "p50_ns": median(values).to_string(), "p95_ns": percentile(values, 95).to_string()})
+        }
+    };
+    (segment(&samples_before_512), segment(&samples_after_512))
 }
 
 fn make_report(
@@ -675,41 +731,7 @@ fn make_report(
     } else {
         warmups + sample_count
     };
-    let samples_before_512: Vec<_> = samples
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &sample)| {
-            (seed
-                + if workload == "network" {
-                    0
-                } else {
-                    warmups + i + 1
-                }
-                <= 512)
-                .then_some(sample)
-        })
-        .collect();
-    let samples_after_512: Vec<_> = samples
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &sample)| {
-            (seed
-                + if workload == "network" {
-                    0
-                } else {
-                    warmups + i + 1
-                }
-                > 512)
-                .then_some(sample)
-        })
-        .collect();
-    let segment = |values: &[u128]| {
-        if values.is_empty() {
-            json!(null)
-        } else {
-            json!({"count": values.len(), "p50_ns": median(values).to_string(), "p95_ns": percentile(values, 95).to_string()})
-        }
-    };
+    let (below_cutoff, above_cutoff) = segment_summaries(settings, &samples);
     let mut report = json!({
         "source": source, "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
         "status": "valid", "storage": storage, "storage_evidence": if remote.is_some() { "operator_asserted_external" } else { "explicit_constructor" }, "storage_path": if remote.is_some() { None } else { Some(&path) },
@@ -718,7 +740,7 @@ fn make_report(
         "instrumented_exchange_timings": instrument, "worker_observations_enabled": observe_workers, "seed_rows": seed, "warmup_rows": if writes == 0 { 0 } else { warmups },
         "measured_start_rows": seed + if writes == 0 { 0 } else { warmups }, "final_rows": seed + writes,
         "warmups": warmups, "samples": sample_count, "p50_ns": median(&samples).to_string(), "p95_ns": percentile(&samples, 95).to_string(),
-        "at_or_below_512_final_rows": segment(&samples_before_512), "above_512_final_rows": segment(&samples_after_512),
+        "at_or_below_512_final_rows": below_cutoff, "above_512_final_rows": above_cutoff,
         "measured_ns": measured_ns.to_string(), "elapsed_including_warmup_ns": elapsed_including_warmup_ns.to_string(),
         "operation_unit": if workload == "network" { "query" } else if workload == "autocommit" { "insert" } else { "transaction" },
         "operations_per_second": sample_count.to_f64().expect("sample count fits f64") / (measured_ns.to_f64().expect("duration fits f64") / 1e9), "errors": 0,
@@ -775,17 +797,27 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 return Err(error);
             }
         };
-    println!(
-        "{}",
-        make_report(
-            &settings,
-            &fixture,
-            measurement,
-            actual_rows,
-            actual_checkpoint
-        )
+    let mut report = make_report(
+        &settings,
+        &fixture,
+        measurement,
+        actual_rows,
+        actual_checkpoint,
     );
-    fixture.close().await
+    match fixture.close().await {
+        Ok(()) => {
+            println!("{report}");
+            Ok(())
+        }
+        Err(error) => {
+            report["status"] = json!("invalid");
+            report["stage"] = json!("fixture_close");
+            report["error"] = json!(format!("{error:?}"));
+            report["errors"] = json!(1);
+            println!("{report}");
+            Err(error)
+        }
+    }
 }
 
 fn main() {

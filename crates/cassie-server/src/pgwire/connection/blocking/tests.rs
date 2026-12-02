@@ -34,11 +34,14 @@ fn should_record_pgwire_worker_observation_on_the_executing_thread() {
             Arc::clone(&cassie),
             "attribution_probe",
             |cassie| {
-                cassie.midge.raw_put(
-                    crate::midge::adapter::StorageFamily::Schema,
-                    b"attribution-probe",
-                    b"value",
-                )
+                cassie
+                    .midge
+                    .raw_put(
+                        crate::midge::adapter::StorageFamily::Schema,
+                        b"attribution-probe",
+                        b"value",
+                    )
+                    .map_err(CassieError::from)
             },
         ))
         .expect("worker operation");
@@ -52,6 +55,7 @@ fn should_record_pgwire_worker_observation_on_the_executing_thread() {
     // Assert
     assert_eq!(observation.workers, 1);
     assert_eq!(observation.native_attempts, 1);
+    assert_eq!(observation.native_buffered_attempts, 1);
     assert_eq!(observation.native_successes, 1);
     assert_eq!(observation.post_commit_calls, 0);
 }

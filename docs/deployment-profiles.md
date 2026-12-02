@@ -8,10 +8,10 @@ diagnostic and must not be recorded as disk-backed deployment evidence.
 
 Cloud deployments set `CASSIE_STORAGE_MODE=cloud`, choose one of the documented
 `CASSIE_STORAGE_PROVIDER` values, and provide that provider's required bucket or
-container, region, endpoint, and credentials. Set
-`CASSIE_STORAGE_CLOUD_DURABILITY=background` for local acknowledgement followed
-by asynchronous cloud upload, or `strict` when every commit must wait for the
-cloud provider. `background` is the default. The complete provider matrix and
+container, region, endpoint, and credentials. The default
+`CASSIE_STORAGE_CLOUD_DURABILITY=background` acknowledges local visibility and
+uploads asynchronously. Cassie rejects the retired `strict` setting at startup.
+The complete provider matrix and
 credential sources are in [Environment Variables](environment-variables.md).
 
 ## `workstation-apple-m5-arm64-apfs`

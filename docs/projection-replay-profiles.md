@@ -1,21 +1,16 @@
 # Projection replay profiles and finite read evidence
 
-Cassie distinguishes a transaction's declared projection mode, the policy required
-by its actual effects, and a commit's durability outcome. `SHOW
-cassie.projection_write_mode` and `SELECT
-current_setting('cassie.projection_write_mode')` report the declaration. They are
-not a native policy attestation, upload acknowledgement, or durable-offset receipt.
+Cassie requests buffered WAL for every local write and asynchronous cloud upload
+in cloud mode. Ordinary SQL and explicitly declared replayable transactions use
+the same storage policy. Projectors can use `BEGIN`, write the projected rows
+and their source checkpoint together, and `COMMIT`. After a crash, replay from
+the recovered checkpoint using the application's retained event stream.
 
-Projectors may declare `BEGIN; SET LOCAL cassie.projection_write_mode =
-'replayable'; ...; COMMIT`. Row and checkpoint updates belong in that transaction.
-Keep the source available and implement the documented rewind/rebuild protocol
-before independently acknowledging external offsets. Independent sequence or
-other nonreplayable effects promote strictness; a declared `strict` transaction
-retains strict policy. See [the SQL contract](sql-replayable-transaction-contract.md).
-Cloud deployments select the documented
-`CASSIE_STORAGE_CLOUD_DURABILITY=background|strict`; a declaration does not override
-configured strict policy. Unknown outcomes require quarantine and recovery, not
-blind retry.
+`SHOW cassie.projection_write_mode` and
+`SELECT current_setting('cassie.projection_write_mode')` report the transaction
+declaration. The server rejects explicit requests for synchronous durability.
+An unknown commit outcome requires reconciliation before retrying the batch.
+See the [SQL contract](sql-replayable-transaction-contract.md).
 
 Use `pg_projection_checkpoints` and the [source/checkpoint recovery contract](projection-replay-contracts.md)
 workflow to inspect freshness and plan recovery. Embedded diagnostics expose

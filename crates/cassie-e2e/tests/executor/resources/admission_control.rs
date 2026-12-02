@@ -307,7 +307,7 @@ fn should_return_rest_admission_503_over_tls() {
 }
 
 #[test]
-fn should_bound_rest_tls_handshakes_and_overflow_until_recovery() {
+fn should_bound_rest_tls_admission_until_capacity_recovers() {
     // Arrange
     let (tls_dir, certificate, key) = tls_identity("rest-handshake-cap");
     let mut config = runtime_config_with_limits(256, 2);

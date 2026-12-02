@@ -9,7 +9,7 @@ mod oidc;
 pub mod query;
 pub(crate) mod query_operations;
 #[doc(hidden)]
-pub use query_operations::is_active_for_test;
+pub use query_operations::{cancellation_requested_for_test, is_active_for_test};
 pub mod router;
 pub(crate) mod scope;
 pub mod search;

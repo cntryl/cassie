@@ -8,41 +8,67 @@
 
 #[test]
 fn should_retain_registered_worker_after_rest_client_disconnects() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const GUARD: Duration = Duration::from_secs(5);
+    const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+
     // Arrange
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-        let mut config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());
-        config.limits.rest_max_blocking_workers = 1;
-        let cassie = Cassie::new_in_memory_with_config(config).unwrap();
-        cassie.startup().unwrap();
-        let (base_url, shutdown, server) = spawn_rest_server(cassie.clone()).await;
-        let client = Client::new();
-        let cookie = login_cookie(&client, &base_url).await;
-        let operation_id = uuid::Uuid::new_v4();
-        let (_guard, entered, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
-        let request = tokio::spawn(async move {
-            client.post(format!("{base_url}/api/v1/admin/query-executions"))
-                .header("cookie", cookie)
-                .json(&serde_json::json!({"operation_id": operation_id, "database": "postgres", "sql": "SELECT pg_sleep(30)"}))
-                .send().await
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());
+            config.limits.rest_max_blocking_workers = 1;
+            let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+            cassie.startup().unwrap();
+            let (base_url, shutdown, server) = spawn_rest_server(cassie.clone()).await;
+            let cookie = login_cookie(&Client::new(), &base_url).await;
+            let operation_id = uuid::Uuid::new_v4();
+            let body = serde_json::json!({
+                "operation_id": operation_id, "database": "postgres", "sql": "SELECT pg_sleep(30)"
+            }).to_string();
+            let host = base_url.strip_prefix("http://").expect("local HTTP fixture");
+            let mut socket = tokio::net::TcpStream::connect(host).await.unwrap();
+            let headers = format!(
+                "POST /api/v1/admin/query-executions HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nExpect: 100-continue\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            // The router authenticates before polling the body. Its auth worker
+            // has therefore already taken its cancellation handle at this point.
+            let mut reply = [0_u8; CONTINUE.len()];
+            tokio::time::timeout(GUARD, socket.read_exact(&mut reply))
+                .await.expect("server accepted authenticated headers").unwrap();
+            assert_eq!(reply, CONTINUE);
+            let (_pause, entered, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+            socket.write_all(body.as_bytes()).await.unwrap();
+            tokio::task::spawn_blocking(move || entered.recv_timeout(GUARD))
+                .await.unwrap().expect("registered query reached its sleep entry");
+
+            // Act
+            drop(socket);
+            tokio::time::timeout(GUARD, async {
+                while !cassie::rest::cancellation_requested_for_test(operation_id) {
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("server observed the client disconnect while the query was paused");
+            let active = cassie::rest::is_active_for_test(operation_id);
+            let workers = cassie.runtime().snapshot().rest.active_blocking_workers;
+            resume.send(()).unwrap();
+            tokio::time::timeout(GUARD, async {
+                while cassie::rest::is_active_for_test(operation_id) {
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("query removed after the worker exited");
+
+            // Assert
+            assert!(active);
+            assert_eq!(workers, 1);
+            assert_eq!(cassie.runtime().snapshot().rest.active_blocking_workers, 0);
+            stop_rest_server(shutdown, server).await;
         });
-        tokio::task::spawn_blocking(move || entered.recv_timeout(Duration::from_secs(10))).await.unwrap().unwrap();
-
-        // Act
-        request.abort();
-        assert!(request.await.unwrap_err().is_cancelled());
-        let active = cassie::rest::is_active_for_test(operation_id);
-        let workers = cassie.runtime().snapshot().rest.active_blocking_workers;
-        resume.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while cassie::rest::is_active_for_test(operation_id) { tokio::task::yield_now().await; }
-        }).await.unwrap();
-
-        // Assert
-        assert!(active);
-        assert_eq!(workers, 1);
-        assert_eq!(cassie.runtime().snapshot().rest.active_blocking_workers, 0);
-        stop_rest_server(shutdown, server).await;
-    });
 }
 
 #[test]

@@ -14,7 +14,7 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
-fn should_retain_handshake_and_auth_slots_until_worker_cleanup() {
+fn should_retain_handshake_capacity_until_password_worker_cleanup() {
     // Arrange
     runtime().block_on(async {
         let handshake = Arc::new(tokio::sync::Semaphore::new(1));

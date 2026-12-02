@@ -479,7 +479,7 @@ fn should_clamp_connection_admission_limits() {
 }
 
 #[test]
-fn should_parse_connection_storm_limits_with_minimum_and_fallback() {
+fn should_apply_connection_storm_limit_bounds() {
     // Arrange
     let values = HashMap::from([
         ("CASSIE_PGWIRE_MAX_PENDING_HANDSHAKES", "0"),

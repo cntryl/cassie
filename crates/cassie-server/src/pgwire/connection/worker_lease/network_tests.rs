@@ -214,7 +214,7 @@ fn should_accept_only_matching_cancel_through_the_overflow_lane() {
 }
 
 #[test]
-fn should_bound_pending_handshakes_and_overflow_then_recover() {
+fn should_recover_pgwire_admission_after_pending_handshake_saturation() {
     // Arrange
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -328,7 +328,7 @@ fn should_bound_pending_handshakes_and_overflow_then_recover() {
 }
 
 #[test]
-fn should_hold_real_password_worker_and_handshake_through_disconnect_cleanup() {
+fn should_hold_password_handshake_capacity_through_disconnect_cleanup() {
     // Arrange
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

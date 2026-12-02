@@ -469,7 +469,7 @@ fn should_require_current_iam_authority_for_driver_connections() {
 }
 
 #[test]
-fn should_return_53300_for_iam_throttling_and_auth_error_for_invalid_token() {
+fn should_distinguish_iam_throttling_from_invalid_credentials() {
     // Arrange
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

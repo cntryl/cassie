@@ -132,7 +132,7 @@ fn should_expire_rest_overflow_before_a_late_tls_permit_is_used() {
 }
 
 #[test]
-fn should_keep_registered_rest_operation_and_worker_until_disconnected_work_finishes() {
+fn should_retain_registered_operation_until_disconnected_worker_finishes() {
     // Arrange
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -194,7 +194,7 @@ fn should_keep_registered_rest_operation_and_worker_until_disconnected_work_fini
 }
 
 #[test]
-fn should_reject_rest_password_capacity_before_worker_start_and_token_debit() {
+fn should_reject_rest_login_at_capacity_before_debiting_credentials() {
     // Arrange
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let mut config = crate::config::CassieRuntimeConfig {

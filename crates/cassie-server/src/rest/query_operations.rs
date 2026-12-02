@@ -95,6 +95,16 @@ pub fn is_active_for_test(id: Uuid) -> bool {
         .contains_key(&id)
 }
 
+#[doc(hidden)]
+pub fn cancellation_requested_for_test(id: Uuid) -> bool {
+    REGISTRY
+        .lock()
+        .expect("query operation registry")
+        .active
+        .get(&id)
+        .is_some_and(|operation| operation.cancellation.is_canceled())
+}
+
 pub(crate) async fn cancel(id: Uuid, owner: &str, timeout: Duration) -> Result<(), CancelError> {
     let (operation, completed) = {
         let registry = REGISTRY.lock().expect("query operation registry");

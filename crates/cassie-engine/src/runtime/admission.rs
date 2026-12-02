@@ -135,7 +135,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn should_bound_password_and_rest_workers_per_runtime() {
+    fn should_enforce_per_runtime_worker_limits() {
         // Arrange
         let runtime = RuntimeState::new(CassieRuntimeLimits {
             max_password_auth_workers: 1,

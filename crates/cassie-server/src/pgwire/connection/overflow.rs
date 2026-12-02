@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    read_startup_frame, write_error_response, Arc, AsyncWriteExt, BufReader, Cassie, Duration,
+    HandshakeError, PgWireError, PgwireTransport, StartupFrame, TcpStream,
+};
 
 pub(crate) async fn reject_too_many_connections(
     socket: TcpStream,
@@ -53,7 +56,10 @@ pub(crate) async fn reject_too_many_connections(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        read_startup_frame, write_error_response, Arc, AsyncWriteExt, BufReader, Cassie, Duration,
+        HandshakeError, PgWireError, PgwireTransport, StartupFrame, TcpStream,
+    };
 
     #[test]
     fn should_measure_timeout_from_overflow_admission_deadline() {
@@ -100,7 +106,7 @@ mod tests {
                 let mut response = Vec::new();
                 let read = client.read_to_end(&mut response).await;
                 assert!(read.is_ok() || read.unwrap_err().kind() == io::ErrorKind::ConnectionReset);
-                assert!(response.is_empty());
+                assert_eq!(response, [] as [u8; 0]);
             });
     }
 
@@ -192,7 +198,7 @@ mod tests {
                 let mut response = Vec::new();
                 let read = client.read_to_end(&mut response).await;
                 assert!(read.is_ok() || read.unwrap_err().kind() == io::ErrorKind::ConnectionReset);
-                assert!(response.is_empty());
+                assert_eq!(response, [] as [u8; 0]);
             });
     }
 }

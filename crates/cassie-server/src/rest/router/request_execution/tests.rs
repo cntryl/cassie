@@ -41,7 +41,7 @@ fn should_not_serve_ready_rest_overflow_after_its_admission_deadline() {
             assert!(
                 result.is_ok() || result.unwrap_err().kind() == std::io::ErrorKind::ConnectionReset
             );
-            assert!(response.is_empty());
+            assert_eq!(response, [] as [u8; 0]);
             assert_eq!(
                 cassie
                     .runtime()
@@ -127,7 +127,7 @@ fn should_expire_rest_overflow_before_a_late_tls_permit_is_used() {
             assert!(
                 read.is_ok() || read.unwrap_err().kind() == std::io::ErrorKind::ConnectionReset
             );
-            assert!(response.is_empty());
+            assert_eq!(response, [] as [u8; 0]);
         });
 }
 

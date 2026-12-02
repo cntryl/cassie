@@ -213,6 +213,29 @@ fn should_accept_only_matching_cancel_through_the_overflow_lane() {
         });
 }
 
+async fn wait_for_released_pgwire_capacity(cassie: &Cassie) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while cassie
+            .runtime()
+            .snapshot()
+            .pgwire
+            .active_overflow_connections
+            != 0
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while cassie.runtime().snapshot().pgwire.active_sessions != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
 #[test]
 fn should_recover_pgwire_admission_after_pending_handshake_saturation() {
     // Arrange
@@ -281,26 +304,7 @@ fn should_recover_pgwire_admission_after_pending_handshake_saturation() {
                 .unwrap();
             drop(overflow);
             drop(held);
-            tokio::time::timeout(Duration::from_secs(10), async {
-                while cassie
-                    .runtime()
-                    .snapshot()
-                    .pgwire
-                    .active_overflow_connections
-                    != 0
-                {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
-            tokio::time::timeout(Duration::from_secs(10), async {
-                while cassie.runtime().snapshot().pgwire.active_sessions != 0 {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .unwrap();
+            wait_for_released_pgwire_capacity(&cassie).await;
             let mut recovered = tokio::net::TcpStream::connect(address).await.unwrap();
             tokio::time::timeout(
                 Duration::from_secs(10),

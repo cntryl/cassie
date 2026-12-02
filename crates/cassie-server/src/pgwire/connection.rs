@@ -193,8 +193,8 @@ pub(super) async fn run_connection_with_iam(
     loop {
         let state_result = match handshake_state {
             HandshakeState::AwaitStartup => {
-                match tokio::time::timeout(
-                    PGWIRE_HANDSHAKE_TIMEOUT,
+                handshake_with_timeout(
+                    &runtime,
                     handle_startup(
                         cassie.clone(),
                         &runtime,
@@ -205,20 +205,13 @@ pub(super) async fn run_connection_with_iam(
                     ),
                 )
                 .await
-                {
-                    Ok(step) => step,
-                    Err(_) => {
-                        runtime.record_pgwire_admission("handshake_timeout");
-                        ConnectionStep::Break
-                    }
-                }
             }
             HandshakeState::AwaitPassword {
                 ref user,
                 ref database,
             } => {
-                match tokio::time::timeout(
-                    PGWIRE_HANDSHAKE_TIMEOUT,
+                handshake_with_timeout(
+                    &runtime,
                     handle_password(
                         cassie.clone(),
                         &runtime,
@@ -236,13 +229,6 @@ pub(super) async fn run_connection_with_iam(
                     ),
                 )
                 .await
-                {
-                    Ok(step) => step,
-                    Err(_) => {
-                        runtime.record_pgwire_admission("handshake_timeout");
-                        ConnectionStep::Break
-                    }
-                }
             }
             HandshakeState::Ready => {
                 Box::pin(handle_ready(
@@ -288,6 +274,18 @@ pub fn arm_next_pgwire_blocking_retryable_failure_for_test(
 enum ConnectionStep {
     Continue(HandshakeState),
     Break,
+}
+
+async fn handshake_with_timeout(
+    runtime: &crate::runtime::RuntimeState,
+    operation: impl std::future::Future<Output = ConnectionStep>,
+) -> ConnectionStep {
+    if let Ok(step) = tokio::time::timeout(PGWIRE_HANDSHAKE_TIMEOUT, operation).await {
+        step
+    } else {
+        runtime.record_pgwire_admission("handshake_timeout");
+        ConnectionStep::Break
+    }
 }
 
 /// Validates a protocol 3 startup packet, negotiates its protocol version and

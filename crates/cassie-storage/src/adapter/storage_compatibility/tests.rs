@@ -96,7 +96,10 @@ fn should_quarantine_an_unknown_compatibility_marker_commit() {
         // Assert
         assert!(result.is_err());
         assert!(store.check_storage_recovery_required().is_err());
-        assert!(store.compatibility_gate.lock().is_none());
+        assert!(matches!(
+            *store.compatibility_gate.lock(),
+            Some(super::Compatibility::V1)
+        ));
     }
 }
 
@@ -131,7 +134,7 @@ fn should_fence_a_local_marker_through_the_natural_wal_frontier_once() {
 fn should_recover_compatibility_marker_when_the_data_family_is_flushed_before_process_loss() {
     const CHILD: &str = "CASSIE_TEST_BUFFERED_LAYOUT_CHILD";
     const MARKER: &str = "cassie-buffered-layout-flush-complete";
-    const TEST: &str = "adapter::storage_compatibility::tests::should_recover_compatibility_marker_when_the_data_family_is_flushed_before_process_loss";
+    const TEST: &str = "adapter::core::storage_compatibility::tests::should_recover_compatibility_marker_when_the_data_family_is_flushed_before_process_loss";
     if let Some(path) = std::env::var_os(CHILD) {
         use std::io::Write;
         let store = Midge::new_local_short_lease_for_test(
@@ -327,7 +330,7 @@ fn should_serialize_simultaneous_requests_for_the_same_upgrade() {
 }
 
 #[test]
-fn should_reassert_an_existing_v2_marker_with_a_new_durability_barrier() {
+fn should_reuse_a_previously_fenced_v2_marker() {
     // Arrange
     let store = memory_store();
     store
@@ -339,7 +342,7 @@ fn should_reassert_an_existing_v2_marker_with_a_new_durability_barrier() {
             .engine
             .begin_tx(schema, cntryl_midge::TransactionMode::ReadOnly)
             .expect("current sequence")
-            .commit_with_sequence(cntryl_midge::WriteOptions::sync())
+            .commit_with_sequence(cntryl_midge::WriteOptions::buffered())
             .expect("read snapshot sequence")
     };
     let first = sequence();
@@ -349,10 +352,7 @@ fn should_reassert_an_existing_v2_marker_with_a_new_durability_barrier() {
         .expect("reassert known bytes");
     let second = sequence();
     // Assert
-    assert!(
-        second > first,
-        "locally visible bytes cannot bypass a fresh acknowledged write"
-    );
+    assert_eq!(second, first, "a proven marker need not be rewritten");
     assert_eq!(marker(&store), V2.as_bytes());
 }
 

@@ -891,19 +891,35 @@ fn hash_rebuild_fixture(name: &str, rows: usize) -> (std::path::PathBuf, Midge) 
 
 #[cfg(feature = "replay-benchmark-observation")]
 #[test]
-fn should_reach_the_local_durable_frontier_when_hash_rebuild_returns() {
+fn should_publish_live_hashes_with_buffered_rebuild_commits() {
     // Arrange
     let (path, midge) = hash_rebuild_fixture("projection_hash_rebuild_frontier", 600);
 
     // Act
-    let root = midge
-        .rebuild_projection_hashes("projection_hash_rebuild_frontier")
-        .expect("rebuild projection hashes");
-    let metrics = midge.native_durability_metrics().expect("native metrics");
+    let (root, observed) = crate::adapter::observe_native_commits(|| {
+        midge.rebuild_projection_hashes("projection_hash_rebuild_frontier")
+    });
+    let root = root.expect("rebuild projection hashes");
 
     // Assert
     assert_eq!(root.row_count, 600);
-    assert_eq!(metrics.wal_local_durable_seq, metrics.current_sequence);
+    assert!(observed.local_buffered_attempts > 0);
+    assert_eq!(observed.local_sync_attempts, 0);
+    assert_eq!(
+        midge
+            .root_hash("projection_hash_rebuild_frontier")
+            .unwrap()
+            .unwrap()
+            .digest,
+        root.digest
+    );
+    assert_eq!(
+        midge
+            .list_row_hashes("projection_hash_rebuild_frontier")
+            .unwrap()
+            .len(),
+        600
+    );
 
     drop(midge);
     let _ = std::fs::remove_dir_all(path);

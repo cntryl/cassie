@@ -94,6 +94,45 @@ metadata-based threshold may itself be stale. Missing or stale metadata cannot
 establish an exact larger-table count. No
 same-transaction hash publication is selected or implemented by this record.
 
+### Selected next increment: one eager root and metadata publication
+
+For the private finishing path of a known-successful, explicitly replayable
+local buffered SQL transaction only, the existing eager hash rebuild keeps its
+row scan, canonical row and range writes, range layout, threshold and debt
+recording. Its final newly built root and merged projection-hash metadata may
+publish together in one synchronous transaction in the owning database family.
+The same snapshot must establish the original relation identity and built
+generation, and the write must assert the exact observed metadata so a
+concurrent checkpoint, version, definition or other metadata update cannot be
+overwritten. Existing definition compatibility checks and metadata-persistence
+failure injection apply. A known conflict or failure leaves the primary write
+committed and hash maintenance debt available for the existing repair path;
+an unknown native outcome quarantines the instance and is never retried blindly.
+No new debt deletion is combined with this transaction. Direct rebuild, strict,
+default, promoted, cloud, staged, and direct replay paths retain their existing
+publication order and barriers.
+
+This deliberately changes the replayable private path's observable intermediate
+state. Today a root can be synchronously durable and visible with older metadata
+before a later metadata failure; the combined transaction publishes both or
+neither, and a failure may leave no current root while debt remains. A crash can
+likewise preserve a different prefix before this synchronous transaction. The
+atomic row/checkpoint transaction and its replayable WAL policy do not change.
+Readers and repair must continue to treat a missing generation-matched root and
+outstanding debt as requiring the established fallback or retry, and metadata
+alone must not be represented as proof of a current root. This change does not
+solve the existing same-generation debt ownership problem and does not optimize
+the stale-coverage branch of the growing data collection above the threshold.
+
+Jev selected this narrowly scoped root-plus-metadata option at 0.92, conditional
+on focused proof; existing behavior scored 0.07. Required synchronized tests
+cover metadata changes between snapshot and commit, relation replacement and
+generation change, metadata and row-batch failpoints, known failure and unknown
+before/after native publication, repair and local process restart, snapshot
+observations, strict/direct controls and actual native sync counts. Authored
+tests are not execution evidence; the full source review and ordered gate
+remain required.
+
 Issue [#1277](https://github.com/cntryl/cassie/issues/1277) investigates a
 bounded optimization of replay's postcommit maintenance. This document records
 an implementation candidate and its proof obligations; it does not assert that

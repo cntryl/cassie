@@ -118,9 +118,9 @@ fn assert_wire_copy_policy(sequence_default: bool, mode: &str, expected: &str) {
 }
 
 #[test]
-fn should_use_strict_native_data_policy_for_default_wire_copy_transaction() {
+fn should_use_buffered_native_data_policy_for_default_wire_copy_transaction() {
     // Arrange / Act / Assert: helper stages real wire COPY + checkpoint, then observes actual COMMIT worker.
-    assert_wire_copy_policy(false, "default", "local_sync");
+    assert_wire_copy_policy(false, "default", "local_buffered");
 }
 
 #[test]
@@ -130,9 +130,9 @@ fn should_use_buffered_native_data_policy_for_replayable_wire_copy_transaction()
 }
 
 #[test]
-fn should_promote_replayable_wire_copy_with_a_sequence_default_to_strict_data_policy() {
-    // Arrange / Act / Assert: actual COPY default consumes one sequence value and promotes its later Data COMMIT.
-    assert_wire_copy_policy(true, "replayable", "local_sync");
+fn should_use_buffered_wire_copy_data_policy_with_a_sequence_default() {
+    // Arrange / Act / Assert: actual COPY consumes a sequence value and commits Data buffered.
+    assert_wire_copy_policy(true, "replayable", "local_buffered");
 }
 
 #[test]

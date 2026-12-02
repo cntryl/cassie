@@ -570,7 +570,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "exchange_samples_ns": phases.iter().map(|p| p.map(|n| n.to_string())).collect::<Vec<_>>(),
         "worker_observation_samples": worker_observations,
         "native_before": before, "native_after": after, "runtime_before": runtime_before, "runtime_after": runtime_after,
-        "counter_scope": "engine-wide native durability counters include background work; no caller-thread commit attribution"
+        "counter_scope": "native_before/native_after are engine-wide and include background work; worker observations are attributed to each worker thread and exclude background work"
     });
     if let serde_json::Value::Object(evidence) = evidence {
         report

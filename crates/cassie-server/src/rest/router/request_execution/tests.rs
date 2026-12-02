@@ -55,6 +55,83 @@ fn should_not_serve_ready_rest_overflow_after_its_admission_deadline() {
 }
 
 #[test]
+fn should_expire_rest_overflow_before_a_late_tls_permit_is_used() {
+    // Arrange
+    use std::future::Future as _;
+    use std::task::Poll;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::pause();
+            let cassie =
+                Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+                    .unwrap();
+            let identity =
+                rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+            let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+                rustls::pki_types::PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der()),
+            );
+            let tls = Arc::new(
+                rustls::ServerConfig::builder()
+                    .with_no_client_auth()
+                    .with_single_cert(vec![identity.cert.der().clone()], key)
+                    .unwrap(),
+            );
+            let handshakes = Arc::new(Semaphore::new(1));
+            let held = Arc::clone(&handshakes).acquire_owned().await.unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut client = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+                .await
+                .unwrap();
+            let (socket, _) = listener.accept().await.unwrap();
+            client
+                .write_all(b"GET /health HTTP/1.1\r\n\r\n")
+                .await
+                .unwrap();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            let work = serve_admission_rejection_until(
+                socket,
+                Some(tls),
+                Duration::from_secs(10),
+                handshakes,
+                Arc::clone(cassie.runtime()),
+                deadline,
+            );
+            tokio::pin!(work);
+            std::future::poll_fn(|cx| {
+                assert!(work.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            })
+            .await;
+
+            // Act
+            tokio::time::advance(Duration::from_secs(10)).await;
+            drop(held);
+            work.await;
+
+            // Assert
+            assert_eq!(
+                cassie
+                    .runtime()
+                    .snapshot()
+                    .rest
+                    .admission_events_total
+                    .get("overflow_timeout"),
+                Some(&1)
+            );
+            let mut response = Vec::new();
+            let read = client.read_to_end(&mut response).await;
+            assert!(
+                read.is_ok() || read.unwrap_err().kind() == std::io::ErrorKind::ConnectionReset
+            );
+            assert!(response.is_empty());
+        });
+}
+
+#[test]
 fn should_keep_registered_rest_operation_and_worker_until_disconnected_work_finishes() {
     // Arrange
     tokio::runtime::Builder::new_current_thread()

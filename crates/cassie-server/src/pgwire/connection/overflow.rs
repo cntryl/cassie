@@ -50,8 +50,10 @@ pub(crate) async fn reject_too_many_connections(
         }
         let _ = write.shutdown().await;
     };
-    if tokio::time::timeout_at(deadline, work).await.is_err() {
-        runtime.record_pgwire_admission("overflow_timeout");
+    tokio::select! {
+        biased;
+        () = tokio::time::sleep_until(deadline) => runtime.record_pgwire_admission("overflow_timeout"),
+        () = work => {}
     }
 }
 
@@ -137,5 +139,66 @@ mod tests {
             assert_eq!(byte, *b"N");
             assert_eq!(tag, *b"E");
         });
+    }
+
+    #[test]
+    fn should_expire_overflow_before_a_late_handshake_permit_is_used() {
+        // Arrange
+        use std::future::Future as _;
+        use std::task::Poll;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                tokio::time::pause();
+                let cassie = Arc::new(
+                    Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap(),
+                );
+                let handshakes = Arc::new(tokio::sync::Semaphore::new(1));
+                let held = Arc::clone(&handshakes).acquire_owned().await.unwrap();
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let mut client = TcpStream::connect(listener.local_addr().unwrap())
+                    .await
+                    .unwrap();
+                let (socket, _) = listener.accept().await.unwrap();
+                client.write_all(&[0, 0, 0, 8, 0, 3, 0, 0]).await.unwrap();
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+                let work = reject_too_many_connections(
+                    socket,
+                    Arc::clone(&cassie),
+                    None,
+                    false,
+                    Duration::from_secs(10),
+                    deadline,
+                    handshakes,
+                );
+                tokio::pin!(work);
+                std::future::poll_fn(|cx| {
+                    assert!(work.as_mut().poll(cx).is_pending());
+                    Poll::Ready(())
+                })
+                .await;
+
+                // Act
+                tokio::time::advance(Duration::from_secs(10)).await;
+                drop(held);
+                work.await;
+
+                // Assert
+                assert_eq!(
+                    cassie
+                        .runtime()
+                        .snapshot()
+                        .pgwire
+                        .admission_events_total
+                        .get("overflow_timeout"),
+                    Some(&1)
+                );
+                let mut response = Vec::new();
+                let read = client.read_to_end(&mut response).await;
+                assert!(read.is_ok() || read.unwrap_err().kind() == io::ErrorKind::ConnectionReset);
+                assert!(response.is_empty());
+            });
     }
 }

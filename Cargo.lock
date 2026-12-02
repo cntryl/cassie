@@ -367,6 +367,7 @@ dependencies = [
  "cassie",
  "cassie-bench-support",
  "cassie-core",
+ "cassie-engine",
  "cassie-storage",
  "chrono",
  "cntryl-lexkey",

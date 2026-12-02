@@ -63,12 +63,17 @@ fn should_buffer_property_graph_writes() {
     let graph = writes(&fixture, &["CREATE PROPERTY GRAPH g VERTEX TABLES (nodes AS n KEY (id) LABEL node PROPERTIES (id)) EDGE TABLES (edges AS e KEY (id) SOURCE KEY (src) REFERENCES n (id) DESTINATION KEY (dst) REFERENCES n (id) LABEL edge PROPERTIES (id))"]);
     let nodes = writes(&fixture, &["INSERT INTO nodes VALUES (1), (2)"]);
     let edges = writes(&fixture, &["INSERT INTO edges VALUES (3, 1, 2)"]);
+    let rename = writes(&fixture, &["ALTER PROPERTY GRAPH g RENAME TO renamed"]);
+    let traversed = fixture.rows("SELECT * FROM GRAPH_TABLE (renamed MATCH (s IS node WHERE s.id = 1) -[IS edge]-> (t IS node) COLUMNS (t.id AS id)) AS result");
+    let drop_graph = writes(&fixture, &["DROP PROPERTY GRAPH renamed"]);
 
     // Assert
     assert_buffered(&graph);
     assert_buffered(&nodes);
     assert_buffered(&edges);
-    assert_eq!(fixture.rows("SELECT * FROM GRAPH_TABLE (g MATCH (s IS node WHERE s.id = 1) -[IS edge]-> (t IS node) COLUMNS (t.id AS id)) AS result"), [[Value::Int64(2)]]);
+    assert_buffered(&rename);
+    assert_buffered(&drop_graph);
+    assert_eq!(traversed, [[Value::Int64(2)]]);
 }
 
 #[test]
@@ -124,6 +129,41 @@ fn should_buffer_time_series_index_maintenance() {
             "SELECT amount FROM events WHERE tenant = 'a' AND event_at >= '2026-01-01T01:00:00Z'"
         ),
         [[Value::Int64(11)]]
+    );
+}
+
+#[test]
+fn should_buffer_time_series_retention_over_rollups() {
+    // Arrange
+    let fixture = sql_fixture("buffered-retention", &[
+        "CREATE TABLE events (tenant TEXT, event_at TIMESTAMP, amount BIGINT)",
+        "INSERT INTO events VALUES ('a', '2026-01-01T00:00:00Z', 7), ('a', '2026-01-03T00:00:00Z', 11)",
+    ]);
+
+    // Act
+    let rollup = writes(&fixture, &["CREATE ROLLUP hourly ON events USING time_bucket('1 hour', event_at) GROUP BY tenant AGGREGATES COUNT(*) AS total"]);
+    let policy = writes(
+        &fixture,
+        &["CREATE RETENTION POLICY keep_recent ON events USING event_at RETAIN FOR '1 day'"],
+    );
+    let enforced = writes(
+        &fixture,
+        &["ENFORCE RETENTION POLICY keep_recent AT '2026-01-03T12:00:00Z'"],
+    );
+    let removed = writes(&fixture, &["DROP RETENTION POLICY keep_recent"]);
+
+    // Assert
+    assert_buffered(&rollup);
+    assert_buffered(&policy);
+    assert_buffered(&enforced);
+    assert_buffered(&removed);
+    assert_eq!(
+        fixture.rows("SELECT amount FROM events"),
+        [[Value::Int64(11)]]
+    );
+    assert_eq!(
+        fixture.rows("SELECT total FROM __cassie_rollup_hourly"),
+        [[Value::Int64(1)]]
     );
 }
 

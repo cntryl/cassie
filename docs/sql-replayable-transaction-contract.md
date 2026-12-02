@@ -5,9 +5,11 @@
 On 2026-12-02 the product owner changed the default contract: eligible
 ordinary local read-model row DML uses Midge buffered WAL without requiring a
 `SET LOCAL` declaration, both inside an explicit transaction and through the
-ordinary pgwire autocommit path. Its acknowledgment can be lost on power loss
-or before a later flush; retained source events and the recovered checkpoint
-are the recovery authority. Rows, transactional indexes, checkpoints and
+ordinary pgwire autocommit path. Its acknowledged writes can be lost on power
+loss or before a later flush. When the application maintains retained source
+events and a checkpoint it can recover by replaying from the recovered
+checkpoint; callers without retained input cannot necessarily reconstruct lost
+writes. Rows, transactional indexes, checkpoints and
 maintenance debt retain their existing atomicity and consistency guarantees.
 An explicit `strict` declaration, or any sequence, DDL, security or other
 stronger independently durable effect, requires the strictest applicable

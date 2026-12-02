@@ -26,6 +26,44 @@ fn put(midge: &Midge, key: &[u8], value: &[u8]) {
 }
 
 #[test]
+fn should_scan_snapshot_and_staged_row_changes_as_one_bounded_view() {
+    // Arrange
+    let midge = memory_engine();
+    put(&midge, b"hash-proof/a", b"old-a");
+    put(&midge, b"hash-proof/b", b"old-b");
+    let mut tx = writer(&midge);
+    tx.put(b"hash-proof/a".to_vec(), b"new-a".to_vec(), None)
+        .unwrap();
+    tx.delete(b"hash-proof/b".to_vec()).unwrap();
+    tx.put(b"hash-proof/c".to_vec(), b"new-c".to_vec(), None)
+        .unwrap();
+
+    // Act
+    let scan = tx
+        .scan(
+            &cntryl_midge::Query::new()
+                .prefix(b"hash-proof/".as_slice().into())
+                .limit(3),
+        )
+        .unwrap();
+    let entries = scan
+        .map(|entry| {
+            let (key, value) = entry.unwrap();
+            (key.to_vec(), value.to_vec())
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(
+        entries,
+        vec![
+            (b"hash-proof/a".to_vec(), b"new-a".to_vec()),
+            (b"hash-proof/c".to_vec(), b"new-c".to_vec())
+        ]
+    );
+}
+
+#[test]
 fn should_reject_retained_row_assertion_after_aba() {
     // Arrange
     let midge = memory_engine();

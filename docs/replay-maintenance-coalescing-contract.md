@@ -69,6 +69,29 @@ retain the full ordered gate. Recheck final-head caller-thread commit attempts
 and engine-wide WAL counters separately; a skipped native call is not itself a
 measurement of filesystem syncs or p50 improvement.
 
+### Bounded same-transaction hash construction: investigation only
+
+The published Midge 0.7 transaction scan merges the transaction's write intents
+with its snapshot, so a bounded heap-row scan can in principle see both prior
+rows and this transaction's staged puts and deletes. The existing 256-row hash
+segments can all shift after an insertion or deletion; a candidate must calculate
+every affected segment and root. A current root does not prove that external
+raw writes maintained row hashes. The exposed row-hash timestamps also require
+an explicit compatibility decision if unchanged row hashes are reused.
+
+The source-backed Jev choice selected retaining the existing path while the
+bounded authoritative-scan alternative is unproven (0.90 versus 0.10); hash
+reuse received 0.00. Adversarial leads for phantom rows, lock inversion, failure
+and unknown outcomes, atomic snapshot changes, true count and byte limits, and
+observable timestamps each require focused evidence. Jev is not proof. A
+candidate must guard the entire scan-to-commit interval against both adapter
+range deletes and escaped native writable transactions without deadlocking with
+repeatable-read commits, preserve the existing raw interop boundary, and fall
+back before staging any partial derived publication when eligibility fails.
+The 512-row fast path would not cover the measured workload after row 512;
+stale or missing metadata cannot establish an exact larger-table count. No
+same-transaction hash publication is selected or implemented by this record.
+
 Issue [#1277](https://github.com/cntryl/cassie/issues/1277) investigates a
 bounded optimization of replay's postcommit maintenance. This document records
 an implementation candidate and its proof obligations; it does not assert that

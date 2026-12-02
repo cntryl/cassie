@@ -109,7 +109,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             "workload": "one connection and checkpoint row per client; each transaction writes one owner/sequence row and advances that owner's checkpoint",
             "start_scope": "barrier releases prepared clients together; it does not prove their transactions overlapped",
             "sample_retention": "first 20,000 successful latencies per client; samples_dropped records later successes; a truncated subset can be biased and must not be reported as the full-run distribution",
-            "failure_evidence_scope": "completed client reports are emitted after all workers join; in-flight samples can be lost on task panic or whole-run timeout",
+            "failure_evidence_scope": "client reports are emitted after all workers join; a whole-run timeout can lose in-flight samples and completed but not-yet-emitted reports; task panic can lose its in-flight samples",
             "hang_guards": "60 seconds per transaction, 5 seconds for rollback/connection shutdown, whole-run duration plus 300 seconds"
         })
     );
@@ -139,7 +139,7 @@ fn main() {
         Err(_) => {
             println!(
                 "{}",
-                json!({"record": "failure", "status": "invalid", "stage": "whole_run_hang_guard", "source": std::env::var("CASSIE_SUSTAINED_SOURCE").ok(), "in_flight_samples_may_be_lost": true})
+                json!({"record": "failure", "status": "invalid", "stage": "whole_run_hang_guard", "source": std::env::var("CASSIE_SUSTAINED_SOURCE").ok(), "in_flight_samples_and_completed_unemitted_reports_may_be_lost": true})
             );
             eprintln!("sustained projection benchmark whole-run hang guard expired");
             std::process::exit(1);

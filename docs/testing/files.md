@@ -1739,7 +1739,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/storage_indexes/read_paths/scalar_read_equivalence.rs` | test_module | 447 | 8 | storage_indexes | keep | `tests/storage_indexes/read_paths/scalar_read_equivalence.rs` |
 | `tests/storage_indexes/row_codec/midge_row_blob_layout.rs` | test_module | 476 | 7 | storage_indexes | keep | `tests/storage_indexes/row_codec/midge_row_blob_layout.rs` |
 | `tests/storage_indexes/snapshots/snapshot_restore.rs` | test_module | 410 | 9 | storage_indexes | keep | `tests/storage_indexes/snapshots/snapshot_restore.rs` |
-| `tests/storage_indexes/storage/buffered_model_writes.rs` | test_module | 226 | 7 | storage_indexes | split_by_contract | `tests/storage_indexes/aggregates/grouping/buffered_model_writes.rs`; `tests/storage_indexes/storage/buffered_model_writes.rs` |
+| `tests/storage_indexes/storage/buffered_model_writes.rs` | test_module | 221 | 7 | storage_indexes | split_by_contract | `tests/storage_indexes/aggregates/grouping/buffered_model_writes.rs`; `tests/storage_indexes/storage/buffered_model_writes.rs` |
 | `tests/storage_indexes/storage/column_name_reuse_resolution.rs` | test_module | 158 | 3 | storage_indexes | keep | `tests/storage_indexes/storage/column_name_reuse_resolution.rs` |
 | `tests/storage_indexes/storage/columnar_lifecycle.rs` | test_module | 733 | 22 | storage_indexes | keep | `tests/storage_indexes/storage/columnar_lifecycle.rs` |
 | `tests/storage_indexes/storage/in_memory.rs` | test_module | 61 | 1 | storage_indexes | move_with_module_alias | `tests/storage_indexes/resources/in_memory.rs` |

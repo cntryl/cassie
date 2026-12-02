@@ -360362,11 +360362,11 @@
       }
     },
     {
-      "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_writes_to_indexed_column_tables",
-      "name": "should_buffer_writes_to_indexed_column_tables",
+      "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_writes_to_column_tables",
+      "name": "should_buffer_writes_to_column_tables",
       "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
       "line": 80,
-      "end_line": 104,
+      "end_line": 99,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -360374,7 +360374,7 @@
       "instances": [
         {
           "suite": "storage_indexes",
-          "name": "buffered_model_writes::should_buffer_writes_to_indexed_column_tables"
+          "name": "buffered_model_writes::should_buffer_writes_to_column_tables"
         }
       ],
       "attributes": [
@@ -360396,8 +360396,8 @@
       "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_time_series_index_maintenance",
       "name": "should_buffer_time_series_index_maintenance",
       "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
-      "line": 107,
-      "end_line": 133,
+      "line": 102,
+      "end_line": 128,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -360427,8 +360427,8 @@
       "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_time_series_retention_over_rollups",
       "name": "should_buffer_time_series_retention_over_rollups",
       "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
-      "line": 136,
-      "end_line": 168,
+      "line": 131,
+      "end_line": 163,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -360458,8 +360458,8 @@
       "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_hnsw_index_maintenance",
       "name": "should_buffer_hnsw_index_maintenance",
       "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
-      "line": 171,
-      "end_line": 195,
+      "line": 166,
+      "end_line": 190,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -360489,8 +360489,8 @@
       "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_ivfflat_index_maintenance",
       "name": "should_buffer_ivfflat_index_maintenance",
       "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
-      "line": 198,
-      "end_line": 226,
+      "line": 193,
+      "end_line": 221,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -399398,8 +399398,8 @@
       "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
       "role": "test_module",
       "action": "split_by_contract",
-      "lines": 226,
-      "sha256": "248948fc051ccfb403a6d5378fc018d292b7c32d6ab0e8ed12ec07970e266b8c",
+      "lines": 221,
+      "sha256": "428c2daaf5a1a140e46d07e215f90bcc7b6974d3ca99164b23e2406dfe2653d7",
       "test_declarations": 7,
       "registered_suites": [
         "storage_indexes"

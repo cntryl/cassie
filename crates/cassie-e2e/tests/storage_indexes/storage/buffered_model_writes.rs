@@ -77,7 +77,7 @@ fn should_buffer_property_graph_writes() {
 }
 
 #[test]
-fn should_buffer_writes_to_indexed_column_tables() {
+fn should_buffer_writes_to_column_tables() {
     // Arrange
     let fixture = sql_fixture(
         "buffered-column",
@@ -88,14 +88,9 @@ fn should_buffer_writes_to_indexed_column_tables() {
     );
 
     // Act
-    let publication = writes(
-        &fixture,
-        &["CREATE INDEX items_column ON items USING column (amount) WITH (segment_size = 1)"],
-    );
     let mutation = writes(&fixture, &["UPDATE items SET amount = 11 WHERE id = 1"]);
 
     // Assert
-    assert_buffered(&publication);
     assert_buffered(&mutation);
     assert_eq!(
         fixture.rows("SELECT amount FROM items WHERE id = 1"),

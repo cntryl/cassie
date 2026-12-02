@@ -24,9 +24,7 @@ fn should_reject_new_empty_document_ids_before_publishing_replay() {
         }],
     };
     let accepted = make_batch("control", " ", Some(serde_json::json!({"val": 11})), 1);
-    cassie
-        .replay_projection_batch(accepted.clone())
-        .unwrap();
+    cassie.replay_projection_batch(accepted.clone()).unwrap();
     let mut rejected = make_batch("empty-put", "", Some(serde_json::json!({"val": 37})), 3);
     let valid_before_rejection =
         make_batch("other", "other", Some(serde_json::json!({"val": 21})), 2);

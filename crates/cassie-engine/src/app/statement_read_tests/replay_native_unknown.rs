@@ -321,9 +321,7 @@ fn should_reconcile_aborted_native_unknown_after_restart() {
         .midge
         .has_projection_event(&projection, "orders", "event-1")
         .unwrap();
-    let applied = recovered
-        .replay_projection_batch(batch.clone())
-        .unwrap();
+    let applied = recovered.replay_projection_batch(batch.clone()).unwrap();
     let duplicate = recovered.replay_projection_batch(batch).unwrap();
     let row = recovered.midge.get_document(&projection, "doc-1").unwrap();
 

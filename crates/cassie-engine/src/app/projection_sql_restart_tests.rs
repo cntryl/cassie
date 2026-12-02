@@ -290,4 +290,17 @@ fn should_replay_from_the_recovered_checkpoint_after_a_replayable_process_loss()
     );
     assert_eq!(data_after, expected_data);
     assert_eq!(checkpoint_after, expected_checkpoint);
+    for table in ["restart_data", "restart_checkpoint"] {
+        let collection = recovered.midge.canonical_collection_name(table);
+        let manifest = recovered
+            .midge
+            .projection_manifest_snapshot(&collection, true)
+            .unwrap();
+        let root = manifest.root.expect("recovered current hash root");
+        assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));
+        assert!(!recovered
+            .midge
+            .has_projection_hash_maintenance_debt(&collection)
+            .unwrap());
+    }
 }

@@ -118,9 +118,11 @@ before a later metadata failure; the combined transaction publishes both or
 neither, and a failure may leave no current root while debt remains. A crash can
 likewise preserve a different prefix before this synchronous transaction. The
 atomic row/checkpoint transaction and its replayable WAL policy do not change.
-Readers and repair must continue to treat a missing generation-matched root and
-outstanding debt as requiring the established fallback or retry, and metadata
-alone must not be represented as proof of a current root. This change does not
+The root API returns no root when one is missing or generation-mismatched, and
+the debt remains eligible for retry. Range-list and metadata readers do not
+generally consult that debt; startup may continue after a repair failure, so
+each affected reader must be verified individually and metadata alone must not
+be represented as proof of a current root. This change does not
 solve the existing same-generation debt ownership problem and does not optimize
 the stale-coverage branch of the growing data collection above the threshold.
 

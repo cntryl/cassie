@@ -177,6 +177,44 @@ impl Storm {
         );
         drop(held);
 
+        self.cancel_held_query().await;
+
+        close(self.sessions.pop().expect("occupied session")).await;
+        let recovery_started = Instant::now();
+        let (recovered, recovery_attempts) = tokio::time::timeout(DEADLINE, async {
+            let mut attempts = 0_u64;
+            loop {
+                attempts += 1;
+                match connect(&self.client_config).await {
+                    Ok(client) => break (client, attempts),
+                    Err(error) if error.code().is_some_and(|code| code.code() == "53300") => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("unexpected recovery error: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("recovery deadline");
+        let recovery_elapsed = recovery_started.elapsed();
+        assert_eq!(
+            recovered
+                .client
+                .query("SELECT 1", &[])
+                .await
+                .expect("recovery query")
+                .len(),
+            1
+        );
+        self.sessions.push(recovered);
+        let after = self.cassie.metrics();
+        eprintln!(
+            "connection_storm held_overflow={HELD_OVERFLOW} burst={BURST} explicit_rejections={rejected} immediate_closes={closed} established_query_ns={} recovery_ns={} recovery_attempts={recovery_attempts} sample_ns={} process_rss_kib_and_cpu_time={} during={} after={}",
+            query_elapsed.as_nanos(), recovery_elapsed.as_nanos(), started.elapsed().as_nanos(), resources, during, after
+        );
+        BURST
+    }
+    async fn cancel_held_query(&mut self) {
         // Keep a portal suspended so its query cancellation remains registered.
         let transaction = self.sessions[0]
             .client
@@ -217,47 +255,15 @@ impl Storm {
             .query_portal(&portal, 1)
             .await
             .expect_err("portal canceled");
-        assert_eq!(error.code().map(|code| code.code()), Some("57014"));
+        assert_eq!(
+            error.code().map(tokio_postgres::error::SqlState::code),
+            Some("57014")
+        );
         drop(portal);
         transaction
             .rollback()
             .await
             .expect("rollback canceled transaction");
-
-        close(self.sessions.pop().expect("occupied session")).await;
-        let recovery_started = Instant::now();
-        let (recovered, recovery_attempts) = tokio::time::timeout(DEADLINE, async {
-            let mut attempts = 0_u64;
-            loop {
-                attempts += 1;
-                match connect(&self.client_config).await {
-                    Ok(client) => break (client, attempts),
-                    Err(error) if error.code().is_some_and(|code| code.code() == "53300") => {
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                    }
-                    Err(error) => panic!("unexpected recovery error: {error}"),
-                }
-            }
-        })
-        .await
-        .expect("recovery deadline");
-        let recovery_elapsed = recovery_started.elapsed();
-        assert_eq!(
-            recovered
-                .client
-                .query("SELECT 1", &[])
-                .await
-                .expect("recovery query")
-                .len(),
-            1
-        );
-        self.sessions.push(recovered);
-        let after = self.cassie.metrics();
-        eprintln!(
-            "connection_storm held_overflow={HELD_OVERFLOW} burst={BURST} explicit_rejections={rejected} immediate_closes={closed} established_query_ns={} recovery_ns={} recovery_attempts={recovery_attempts} sample_ns={} process_rss_kib_and_cpu_time={} during={} after={}",
-            query_elapsed.as_nanos(), recovery_elapsed.as_nanos(), started.elapsed().as_nanos(), resources, during, after
-        );
-        BURST
     }
 }
 
@@ -301,6 +307,21 @@ fn configure_plaintext_fixture() {
     ] {
         std::env::remove_var(key);
     }
+}
+
+fn client_config(
+    address: SocketAddr,
+    server_config: &CassieRuntimeConfig,
+) -> tokio_postgres::Config {
+    let mut client_config = tokio_postgres::Config::new();
+    client_config
+        .host("127.0.0.1")
+        .port(address.port())
+        .user("root")
+        .dbname(&server_config.database)
+        .password(&server_config.password)
+        .ssl_mode(tokio_postgres::config::SslMode::Disable);
+    client_config
 }
 
 fn main() {
@@ -350,14 +371,7 @@ fn main() {
         server_config.clone(),
         shutdown.clone(),
     ));
-    let mut client_config = tokio_postgres::Config::new();
-    client_config
-        .host("127.0.0.1")
-        .port(address.port())
-        .user("root")
-        .dbname(&server_config.database)
-        .password(&server_config.password)
-        .ssl_mode(tokio_postgres::config::SslMode::Disable);
+    let client_config = client_config(address, &server_config);
     let mut storm = Storm {
         address,
         client_config,

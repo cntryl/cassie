@@ -10,7 +10,13 @@ use crate::midge::adapter::PgwireWorkerObservation;
 /// Totals for completed blocking workers of one operation label. Operation
 /// time includes native commit and post-commit time; those fields overlap and
 /// must not be added to it. Cleanup runs after the operation. Native counts
-/// cover the worker thread only, not other workers or the Midge engine.
+/// cover the worker thread only, not other workers or the Midge engine. They
+/// report the direct native commit result before later adapter or publication
+/// handling, so they are not worker or client acknowledgement outcomes. An
+/// injected pre-commit unknown bypasses this native observer entirely.
+/// Workers that panic retain no native details and increment
+/// `workers_without_observation`. Primary means every commit outside a named
+/// maintenance scope; it is not limited to the row and checkpoint transaction.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PgwireWorkerTotals {
     pub workers: u64,

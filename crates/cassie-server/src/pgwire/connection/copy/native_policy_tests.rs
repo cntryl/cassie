@@ -134,3 +134,89 @@ fn should_promote_replayable_wire_copy_with_a_sequence_default_to_strict_data_po
     // Arrange / Act / Assert: actual COPY default consumes one sequence value and promotes its later Data COMMIT.
     assert_wire_copy_policy(true, "replayable", "local_sync");
 }
+
+#[test]
+fn should_record_sequential_wire_transaction_workers_before_each_ready_response() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            // Arrange
+            let config = CassieRuntimeConfig {
+                password: uuid::Uuid::new_v4().to_string(),
+                ..CassieRuntimeConfig::default()
+            };
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+            cassie.startup().unwrap();
+            let session = cassie.create_session("root", None);
+            for sql in [
+                "CREATE TABLE worker_rows (n INT)",
+                "CREATE TABLE worker_checkpoint (position INT)",
+                "INSERT INTO worker_checkpoint VALUES (0)",
+            ] {
+                cassie.execute_sql(&session, sql, vec![]).unwrap();
+            }
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+            let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&cassie),
+                config.clone(),
+                Arc::clone(&shutdown),
+            ));
+            let mut client = tokio::net::TcpStream::connect(address).await.unwrap();
+            authenticate(&mut client, &config.password).await;
+            let counters = || {
+                cassie
+                    .runtime()
+                    .snapshot()
+                    .pgwire
+                    .worker_observations
+                    .get("pgwire_simple_query")
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            let mut previous = counters();
+
+            // Act
+            for sql in [
+                "BEGIN",
+                "SET LOCAL cassie.projection_write_mode = 'replayable'",
+                "INSERT INTO worker_rows VALUES (1)",
+                "UPDATE worker_checkpoint SET position = 1",
+            ] {
+                assert_eq!(query(&mut client, sql).await, b"T");
+                let current = counters();
+                assert_eq!(current.workers - previous.workers, 1, "{sql}");
+                assert_eq!(
+                    current.workers_without_observation - previous.workers_without_observation,
+                    0
+                );
+                previous = current;
+            }
+            assert_eq!(query(&mut client, "COMMIT").await, b"I");
+            let committed = counters();
+            send_frame(&mut client, b'X', &[]).await;
+            shutdown.request();
+            server.await.unwrap().unwrap();
+
+            // Assert
+            assert_eq!(committed.workers - previous.workers, 1);
+            assert_eq!(
+                committed.workers_without_observation - previous.workers_without_observation,
+                0
+            );
+            assert_eq!(committed.post_commit_calls - previous.post_commit_calls, 1);
+            assert!(
+                committed.native_primary_buffered_attempts
+                    > previous.native_primary_buffered_attempts
+            );
+            assert!(committed.native_hash_attempts > previous.native_hash_attempts);
+        })
+        .await
+        .expect("wire transaction completed");
+    });
+}

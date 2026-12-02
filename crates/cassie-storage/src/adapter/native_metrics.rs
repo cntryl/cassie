@@ -239,7 +239,6 @@ pub(super) fn observe_native_commit<T>(
     operation: impl FnOnce() -> Result<T, cntryl_midge::MidgeError>,
 ) -> Result<T, cntryl_midge::MidgeError> {
     let source = current_commit_source();
-    let started = PGWIRE_WORKER.get().is_some().then(std::time::Instant::now);
     update_observations(|observed| {
         observed.attempted = observed.attempted.saturating_add(1);
         let (name, count) = match options.policy() {
@@ -286,6 +285,7 @@ pub(super) fn observe_native_commit<T>(
             observed.first_policy = Some(name);
         }
     });
+    let started = PGWIRE_WORKER.get().is_some().then(std::time::Instant::now);
     let result = operation();
     if let Some(started) = started {
         let elapsed = elapsed_ns(started.elapsed());

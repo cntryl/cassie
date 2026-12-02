@@ -53,6 +53,34 @@ fn should_count_nested_post_commit_work_only_once_and_restore_scope_after_unwind
 
 #[cfg(feature = "replay-benchmark-observation")]
 #[test]
+fn should_distinguish_native_commit_result_from_adapter_unknown_outcome() {
+    // Arrange
+    let before = Midge::new_in_memory("postgres").expect("memory engine");
+    before.ensure_families_ready().expect("bootstrap families");
+    let after = Midge::new_in_memory("postgres").expect("memory engine");
+    after.ensure_families_ready().expect("bootstrap families");
+
+    // Act
+    let (before_result, before_worker) = super::observe_pgwire_worker(|| {
+        crate::adapter::inject_native_commit_unknown_before_commit();
+        before.raw_put(StorageFamily::Schema, b"before", b"value")
+    });
+    let (after_result, after_worker) = super::observe_pgwire_worker(|| {
+        crate::adapter::inject_native_commit_unknown_after_success();
+        after.raw_put(StorageFamily::Schema, b"after", b"value")
+    });
+
+    // Assert
+    assert!(before_result.is_err());
+    assert_eq!(before_worker.native.attempted, 0);
+    assert!(after_result.is_err());
+    assert_eq!(after_worker.native.attempted, 1);
+    assert_eq!(after_worker.native.succeeded, 1);
+    assert_eq!(after_worker.native.outcome_unknown, 0);
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
 fn should_count_native_commits_only_within_observation_scope() {
     // Arrange
     let midge = Midge::new_in_memory("postgres").expect("memory engine");

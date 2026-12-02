@@ -56,6 +56,39 @@ fn should_record_pgwire_worker_observation_on_the_executing_thread() {
     assert_eq!(observation.post_commit_calls, 0);
 }
 
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_mark_panicked_worker_observation_incomplete_after_a_native_commit() {
+    // Arrange
+    let cassie = fixture();
+
+    // Act
+    let result = runtime(1).block_on(run_pgwire_blocking(
+        Arc::clone(&cassie),
+        "attribution_panic_probe",
+        |cassie| -> Result<(), CassieError> {
+            cassie.midge.raw_put(
+                crate::midge::adapter::StorageFamily::Schema,
+                b"attribution-panic-probe",
+                b"value",
+            )?;
+            panic!("injected worker panic");
+        },
+    ));
+    let snapshot = cassie.runtime().snapshot();
+    let observation = snapshot
+        .pgwire
+        .worker_observations
+        .get("attribution_panic_probe")
+        .expect("worker observation");
+
+    // Assert
+    assert!(result.is_err());
+    assert_eq!(observation.workers, 1);
+    assert_eq!(observation.workers_without_observation, 1);
+    assert_eq!(observation.native_attempts, 0);
+}
+
 #[derive(Clone, Copy)]
 enum Outcome {
     Success,

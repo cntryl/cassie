@@ -58,11 +58,20 @@ since the previous attempt. A valid replacement is presented to new TLS
 connections. A failed read or validation logs a warning, keeps the last valid
 identity and retries on a later eligible handshake. Established sessions
 continue using the TLS connection they already negotiated. These checks run at
-handshake time, without a file watcher or background timer.
+handshake time. Cassie does not watch the certificate files.
 
 The PEM-value source uses the values loaded into the running process at
 startup. Handshake checks reuse those values. To serve a different PEM-value
 identity, start Cassie with the replacement values.
+
+Pgwire and REST log the active leaf certificate's UTC expiry (`expires_at`)
+with the `protocol` field at listener startup and whenever a different
+certificate chain becomes active. Each TLS listener checks the active expiry at
+startup, on replacement, and once a minute while serving, even with no
+connections. It warns when the certificate has at most 30 days left and when it
+has expired. A rejected refresh leaves the previous certificate and expiry
+active. The minute check only observes expiry. File reloads still follow the
+handshake refresh interval.
 
 Listener values must be literal socket addresses such as `127.0.0.1:5432`,
 `0.0.0.0:8080`, or `[::1]:5432`. Hostnames are not supported, and malformed

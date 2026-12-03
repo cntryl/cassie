@@ -3,6 +3,8 @@ use std::sync::Arc;
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
 use crate::shutdown::Shutdown;
+use crate::transport::tls_identity::{ExpiryObserver, ServerTls};
+use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 
 /// # Errors
@@ -90,7 +92,7 @@ async fn serve(
     listener: tokio::net::TcpListener,
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
-    tls_config: Option<Arc<rustls::ServerConfig>>,
+    tls_config: Option<ServerTls>,
     shutdown: Arc<Shutdown>,
 ) -> Result<(), crate::app::CassieError> {
     let listen_address = listener
@@ -101,6 +103,7 @@ async fn serve(
     let require_tls =
         !config.allow_insecure_non_loopback_listen && !listen_address.ip().is_loopback();
     let iam = super::iam::configure(&cassie, &config, tls_config.is_some())?;
+    let (tls_config, mut expiry) = ExpiryObserver::start(tls_config, OffsetDateTime::now_utc());
     tracing::info!(target: "pgwire", address = %listen_address, "listening");
     let admission = Arc::new(Semaphore::new(config.limits.pgwire_max_connections.max(1)));
     let handshakes = Arc::new(Semaphore::new(
@@ -120,6 +123,7 @@ async fn serve(
                 tracing::info!(target: "pgwire", address = %listen_address, "shutdown requested");
                 break;
             }
+            () = expiry.tick(OffsetDateTime::now_utc) => {}
             accept = listener.accept() => {
                 match accept {
                     Ok((socket, peer)) => {

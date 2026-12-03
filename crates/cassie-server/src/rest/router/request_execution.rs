@@ -5,10 +5,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::shutdown::Shutdown;
+use crate::transport::tls_identity::{ExpiryObserver, ServerTls};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
@@ -71,7 +73,7 @@ pub(in crate::rest) async fn run_oidc_test_listener(
     .await
 }
 
-fn rest_tls_config(cassie: &Cassie) -> Result<Option<Arc<rustls::ServerConfig>>, CassieError> {
+fn rest_tls_config(cassie: &Cassie) -> Result<Option<ServerTls>, CassieError> {
     let options = cassie.rest_tls_options();
     crate::rest::tls::load_server_config(
         options.certificate_path,
@@ -87,13 +89,14 @@ async fn serve(
     cassie: Cassie,
     shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
-    tls_config: Option<Arc<rustls::ServerConfig>>,
+    tls_config: Option<ServerTls>,
     oidc: Option<Arc<super::Oidc>>,
 ) -> Result<(), CassieError> {
     let actual_addr = listener
         .local_addr()
         .map_err(|error| CassieError::Execution(error.to_string()))?;
     cassie.validate_rest_network_listener(actual_addr)?;
+    let (tls_config, mut expiry) = ExpiryObserver::start(tls_config, OffsetDateTime::now_utc());
     let (admission, handshakes, overflow) = connection_semaphores(&cassie);
     let cassie = Arc::new(cassie);
     let admin_ui = Arc::new(AdminUiStaticFiles::new(admin_ui_dir));
@@ -108,6 +111,7 @@ async fn serve(
                 tracing::info!(target: "rest", address = %actual_addr, "shutdown requested");
                 break;
             }
+            () = expiry.tick(OffsetDateTime::now_utc) => {}
             accept = listener.accept() => {
                 let (stream, peer) = match accept {
                     Ok(accepted) => { accept_backoff = Duration::from_millis(10); accepted }

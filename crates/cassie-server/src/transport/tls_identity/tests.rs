@@ -1,5 +1,4 @@
-use std::sync::Arc;
-
+use super::ServerTls;
 use crate::app::CassieError;
 
 type Loader = fn(
@@ -8,7 +7,7 @@ type Loader = fn(
     Option<&str>,
     Option<&str>,
     u64,
-) -> Result<Option<Arc<rustls::ServerConfig>>, CassieError>;
+) -> Result<Option<ServerTls>, CassieError>;
 
 const LOADERS: [(&str, Loader); 2] = [
     ("pgwire", crate::pgwire::tls::load_server_config),
@@ -30,7 +29,7 @@ fn should_omit_retained_pem_from_tls_resolver_debug_output() {
         let config = load(None, None, Some(&certificate), Some(&key), 30_000)
             .expect("parse the test PEM identity")
             .expect("TLS enabled");
-        let diagnostic = format!("{:#?}", config.cert_resolver);
+        let diagnostic = format!("{:#?}", config.config.cert_resolver);
 
         // Assert
         assert!(diagnostic.contains("ReloadingPemResolver"), "{transport}");

@@ -39,6 +39,7 @@ reqwest.workspace = true
 url.workspace = true
 sql-json-path.workspace = true
 time.workspace = true
+x509-parser = "0.18.1"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

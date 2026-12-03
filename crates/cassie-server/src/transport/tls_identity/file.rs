@@ -1,7 +1,7 @@
 use std::fmt;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant, SystemTime};
 
 use rustls::pki_types::{pem::PemObject as _, CertificateDer, PrivateKeyDer};
@@ -58,6 +58,8 @@ pub(crate) fn load_file_tls(
         interval: Duration::from_millis(interval_ms),
         identity: Arc::clone(&identity),
         last_attempt: Mutex::new(Attempt { at: None, stamp }),
+        #[cfg(test)]
+        periodic_waiting: Mutex::new(None),
     });
     let config = ServerConfig::builder()
         .with_no_client_auth()
@@ -247,6 +249,8 @@ pub(super) struct FileResolver {
     interval: Duration,
     identity: Arc<ActiveIdentity>,
     last_attempt: Mutex<Attempt>,
+    #[cfg(test)]
+    periodic_waiting: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 impl FileResolver {
@@ -259,7 +263,19 @@ impl FileResolver {
         periodic: bool,
         open: impl FnOnce(FilePaths<'_>, FileSettings) -> Result<OpenedPair, CassieError>,
     ) -> Arc<CertifiedKey> {
-        let Ok(mut attempt) = self.last_attempt.try_lock() else {
+        let attempt = match self.last_attempt.try_lock() {
+            Err(TryLockError::WouldBlock) if periodic => {
+                // Only the background blocking worker waits for an in-flight
+                // attempt. Handshakes can use the active identity immediately.
+                #[cfg(test)]
+                if let Some(waiting) = self.periodic_waiting.lock().unwrap().take() {
+                    let _ = waiting.send(());
+                }
+                self.last_attempt.lock().map_err(TryLockError::Poisoned)
+            }
+            result => result,
+        };
+        let Ok(mut attempt) = attempt else {
             return self.identity.key();
         };
         let paths = FilePaths {

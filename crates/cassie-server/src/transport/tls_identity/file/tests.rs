@@ -61,6 +61,58 @@ fn should_refresh_a_file_identity_without_a_tls_handshake() {
 }
 
 #[test]
+fn should_complete_a_periodic_refresh_after_lock_contention() {
+    // Arrange
+    let initial = identity(2040);
+    let replacement = identity(2041);
+    runtime().block_on(async {
+        let files = IdentityFiles::new(&initial);
+        let tls = files.load(LOADERS[0]);
+        let active = tls.active_for_test();
+        let resolver = tls.file_for_test();
+        let (_config, _observer) = ExpiryObserver::start(Some(tls), OffsetDateTime::now_utc());
+        let (held, acquired) = tokio::sync::oneshot::channel();
+        let (release, retain) = std::sync::mpsc::channel();
+        let holder = Arc::clone(&resolver);
+        let handshake = tokio::task::spawn_blocking(move || {
+            let _attempt = holder.last_attempt.lock().unwrap();
+            held.send(()).unwrap();
+            let _ = retain.recv();
+        });
+        let hang_guard = Duration::from_secs(3);
+        tokio::time::timeout(hang_guard, acquired)
+            .await
+            .unwrap()
+            .unwrap();
+        let (waiting, contended) = tokio::sync::oneshot::channel();
+        *resolver.periodic_waiting.lock().unwrap() = Some(waiting);
+        files.replace(&replacement);
+
+        // Act
+        let worker = Arc::clone(&resolver);
+        let periodic = tokio::task::spawn_blocking(move || worker.refresh(true));
+        tokio::time::timeout(hang_guard, contended)
+            .await
+            .unwrap()
+            .unwrap();
+        let during = resolver.refresh_with(false, |_, _| {
+            panic!("handshake cannot open files while the gate is held")
+        });
+        release.send(()).unwrap();
+        let updated = tokio::time::timeout(hang_guard, periodic)
+            .await
+            .unwrap()
+            .unwrap();
+        handshake.await.unwrap();
+
+        // Assert
+        assert_eq!(during.cert[0], *initial.cert.der());
+        assert_eq!(updated.cert[0], *replacement.cert.der());
+        assert_eq!(active.expires_at(), rcgen::date_time_ymd(2041, 1, 1));
+    });
+}
+
+#[test]
 fn should_pick_up_file_changes_on_a_full_handshake_before_the_interval() {
     // Arrange
     let initial = identity(2040);

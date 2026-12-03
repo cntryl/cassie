@@ -122,8 +122,11 @@ shared `OTEL_EXPORTER_OTLP_HEADERS`.
 
 Sampling defaults to 1 and accepts ratios from 0 through 1. REST spans include
 the HTTP method and response status only. Pgwire spans report simple statements
-and prepared execution using fixed operation names and error status. Trace
-attributes omit SQL text, SQL parameters, HTTP URLs and headers, credentials,
+and prepared execution using fixed operation names and error status. When a
+Simple Query statement or an extended Execute selects a pgwire ErrorResponse
+within its existing span, `db.response.status_code` contains the ErrorResponse
+SQLSTATE. Successful statements omit this attribute. Trace attributes omit
+error messages, SQL text, SQL parameters, HTTP URLs and headers, credentials,
 peer addresses, table and role names, and row data. Existing tracing events stay
 in local logs. The exporter works asynchronously, drops spans when its bounded
 queue fills, and gives buffered spans up to three seconds to flush at shutdown.

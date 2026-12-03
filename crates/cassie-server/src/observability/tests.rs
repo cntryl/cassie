@@ -91,10 +91,12 @@ use opentelemetry_proto::tonic::{
         trace_service_server::{TraceService, TraceServiceServer},
         ExportTraceServiceRequest, ExportTraceServiceResponse,
     },
-    trace::v1::Span,
+    common::v1::any_value::Value as AttributeValue,
+    trace::v1::{status::StatusCode, Span},
 };
 use std::sync::Arc;
 use tokio::net::TcpListener;
+use tokio_postgres::error::SqlState;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status};
 
@@ -130,13 +132,16 @@ fn should_export_only_allowlisted_transport_trace_data() {
         .unwrap();
 
     // Act
-    let exports = runtime.block_on(export_transport_traces());
+    let (exports, wire_errors) = runtime.block_on(export_transport_traces());
 
     // Assert
-    assert_eq!(exports.len(), 7);
+    assert_eq!(exports.len(), 11);
     let diagnostic = format!("{exports:?}");
     assert!(!diagnostic.contains("private_trace_fixture"));
     assert!(!diagnostic.contains(CLIENT_TRACEPARENT));
+    assert!(!diagnostic.contains(IGNORED_TRACEPARENT));
+    assert!(!diagnostic.contains("generate_series"));
+    assert!(!diagnostic.contains("query result row limit exceeded"));
     let rest = exports
         .iter()
         .find(|span| span.name == "rest.request")
@@ -159,7 +164,7 @@ fn should_export_only_allowlisted_transport_trace_data() {
         .iter()
         .filter(|span| span.name.starts_with("pgwire.") && span.trace_id != CLIENT_TRACE_ID)
         .collect::<Vec<_>>();
-    assert_eq!(independent.len(), 5);
+    assert_eq!(independent.len(), 9);
     assert!(independent.iter().any(|span| span.name == "pgwire.execute"));
     assert!(independent
         .iter()
@@ -172,13 +177,40 @@ fn should_export_only_allowlisted_transport_trace_data() {
             .len(),
         independent.len(),
     );
-    assert!(exports
-        .iter()
-        .filter(|span| span.name.starts_with("pgwire."))
-        .all(|span| span.attributes.is_empty()));
+    assert_pgwire_error_attributes(&exports, wire_errors);
 }
 
-async fn export_transport_traces() -> Vec<Span> {
+fn assert_pgwire_error_attributes(exports: &[Span], wire_errors: [SqlState; 2]) {
+    for ((operation, expected_successes), wire_error) in
+        [("pgwire.simple_query", 6), ("pgwire.execute", 2)]
+            .into_iter()
+            .zip(wire_errors)
+    {
+        assert_eq!(wire_error.code(), "54000");
+        let (failed, succeeded): (Vec<_>, Vec<_>) = exports
+            .iter()
+            .filter(|span| span.name == operation)
+            .partition(|span| {
+                span.status.as_ref().map(|status| status.code) == Some(StatusCode::Error as i32)
+            });
+        assert_eq!(failed.len(), 1, "{operation}");
+        assert_eq!(succeeded.len(), expected_successes, "{operation}");
+        assert!(succeeded.iter().all(|span| span.attributes.is_empty()));
+        let [attribute] = failed[0].attributes.as_slice() else {
+            panic!("{operation} failure must have exactly one attribute");
+        };
+        assert_eq!(attribute.key, "db.response.status_code");
+        assert_eq!(
+            attribute
+                .value
+                .as_ref()
+                .and_then(|value| value.value.as_ref()),
+            Some(&AttributeValue::StringValue(wire_error.code().to_owned())),
+        );
+    }
+}
+
+async fn export_transport_traces() -> (Vec<Span>, [SqlState; 2]) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -202,7 +234,7 @@ async fn export_transport_traces() -> Vec<Span> {
     // The current-thread runtime keeps the transport tasks under this subscriber.
     let _subscriber = tracing::subscriber::set_default(subscriber);
 
-    drive_database_transports().await;
+    let wire_errors = drive_database_transports().await;
     tokio::task::spawn_blocking(move || provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT))
         .await
         .unwrap()
@@ -217,16 +249,17 @@ async fn export_transport_traces() -> Vec<Span> {
                 .flat_map(|scope| scope.spans)
         }));
     }
-    spans
+    (spans, wire_errors)
 }
 
-async fn drive_database_transports() {
+async fn drive_database_transports() -> [SqlState; 2] {
     use cassie::{Cassie, CassieRuntimeConfig};
 
-    let config = CassieRuntimeConfig {
+    let mut config = CassieRuntimeConfig {
         password: uuid::Uuid::new_v4().to_string(),
         ..CassieRuntimeConfig::default()
     };
+    config.limits.max_result_rows = 2;
     let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
     cassie.startup().unwrap();
     let shutdown = Arc::new(Shutdown::new());
@@ -293,11 +326,30 @@ async fn drive_database_transports() {
         .await
         .unwrap();
     assert_eq!(prepared[0].get::<_, String>(0), "private_trace_fixture");
+    let wire_errors = drive_pgwire_execution_failures(&client).await;
     drop(client);
     connection.await.unwrap().unwrap();
     shutdown.request();
     rest_server.await.unwrap().unwrap();
     pgwire_server.await.unwrap().unwrap();
+    wire_errors
+}
+
+async fn drive_pgwire_execution_failures(client: &tokio_postgres::Client) -> [SqlState; 2] {
+    let over_limit = "SELECT n FROM generate_series(1, 3) AS private_trace_fixture(n)";
+    let simple = client.simple_query(over_limit).await.unwrap_err();
+    let recovered = client.simple_query("SELECT 42").await.unwrap();
+    assert_eq!(scalar_rows(&recovered), ["42"]);
+
+    let prepared = client.prepare(over_limit).await.unwrap();
+    let extended = client.query(&prepared, &[]).await.unwrap_err();
+    let recovered = client.query_one("SELECT 43::int4", &[]).await.unwrap();
+    assert_eq!(recovered.get::<_, i32>(0), 43);
+
+    [
+        simple.code().unwrap().clone(),
+        extended.code().unwrap().clone(),
+    ]
 }
 
 fn scalar_rows(result: &[tokio_postgres::SimpleQueryMessage]) -> Vec<&str> {

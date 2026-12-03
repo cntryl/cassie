@@ -302,7 +302,7 @@ fn should_not_leave_strict_mode_after_a_rejected_request() {
 }
 
 #[test]
-fn should_keep_replayable_declaration_after_mixed_ddl_and_row_writes() {
+fn should_keep_replayable_declaration_after_mixed_writes() {
     // Arrange
     let (cassie, session) = sql_fixture();
     declare_replayable(&cassie, &session);

@@ -51,7 +51,7 @@ impl ProjectionWriteMode {
 #[derive(Debug, Default)]
 struct AuthorityState {
     mode: ProjectionWriteMode,
-    /// A write or independently durable effect happened. Sticky: a savepoint
+    /// A write or separately published effect happened. A savepoint
     /// rollback neither clears it nor reopens the declaration window.
     effect_seen: bool,
 }
@@ -115,8 +115,8 @@ impl CassieSession {
     /// # Errors
     ///
     /// `25P01` outside an explicit transaction block, `25P02` in a failed
-    /// block, `22023` for an unknown value and `25000` after the first write or
-    /// independently durable effect of the transaction.
+    /// block, `22023` for an unknown value, `0A000` for strict mode and `25000`
+    /// after the first write or separately published effect of the transaction.
     pub(crate) fn set_projection_write_mode(&self, value: Option<&str>) -> Result<(), CassieError> {
         self.with_owned_setting_transaction(|transaction| {
             match transaction.status {

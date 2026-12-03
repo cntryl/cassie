@@ -160,28 +160,7 @@ async fn dispatch_message(
             let _ = write_half.flush().await;
         }
         FrontendMessage::Sync => {
-            runtime.record_pgwire_message("sync");
-            state.portal_owners.discard_unstarted_traces();
-            #[cfg(test)]
-            super::transactions::observe_portal_cleanup(session);
-            if session.is_implicit_transaction() {
-                let transaction_session = session.clone();
-                let committed =
-                    run_pgwire_blocking(cassie, "pgwire_implicit_commit", move |cassie| {
-                        cassie.commit_transaction(&transaction_session)
-                    })
-                    .await;
-                if let Err(error) = committed {
-                    super::transactions::fail_owned_transaction(session).await;
-                    write_error_response(write_half, &super::errors::cassie_pg_error(&error))
-                        .await
-                        .map_err(|error| ExtendedQueryError::write_failed(&error))?;
-                }
-                super::transactions::clear_owned_idle_portals(runtime, state, session);
-            }
-            super::transactions::clear_owned_idle_portals(runtime, state, session);
-            state.extended_cycle = super::transactions::ExtendedCycle::default();
-            let _ = write_sync_ready(write_half, state, session).await;
+            handle_sync(cassie, runtime, write_half, state, session).await?;
         }
         FrontendMessage::Terminate => return Ok(DispatchOutcome::Break),
         FrontendMessage::CopyData(_) | FrontendMessage::CopyDone | FrontendMessage::CopyFail(_) => {
@@ -204,6 +183,37 @@ async fn dispatch_message(
     }
 
     Ok(DispatchOutcome::Continue)
+}
+
+async fn handle_sync(
+    cassie: Arc<Cassie>,
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    session: &CassieSession,
+) -> Result<(), ExtendedQueryError> {
+    runtime.record_pgwire_message("sync");
+    state.portal_owners.discard_unstarted_traces();
+    #[cfg(test)]
+    super::transactions::observe_portal_cleanup(session);
+    if session.is_implicit_transaction() {
+        let transaction_session = session.clone();
+        let committed = run_pgwire_blocking(cassie, "pgwire_implicit_commit", move |cassie| {
+            cassie.commit_transaction(&transaction_session)
+        })
+        .await;
+        if let Err(error) = committed {
+            super::transactions::fail_owned_transaction(session).await;
+            write_error_response(write_half, &super::errors::cassie_pg_error(&error))
+                .await
+                .map_err(|error| ExtendedQueryError::write_failed(&error))?;
+        }
+        super::transactions::clear_owned_idle_portals(runtime, state, session);
+    }
+    super::transactions::clear_owned_idle_portals(runtime, state, session);
+    state.extended_cycle = super::transactions::ExtendedCycle::default();
+    let _ = write_sync_ready(write_half, state, session).await;
+    Ok(())
 }
 
 /// Reports the settings that changed during the cycle, then `ReadyForQuery`.

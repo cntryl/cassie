@@ -443,7 +443,7 @@ fn assert_successful_retry(sequence_effect: bool) {
 }
 
 #[test]
-fn should_promote_a_real_unique_failure_resolver_sequence_to_a_strict_data_retry() {
+fn should_preserve_the_resolver_sequence_effect_with_a_buffered_data_retry() {
     // Arrange / Act / Assert: the helper executes the real losing-upsert branch and exact phase oracle.
     assert_successful_retry(true);
 }

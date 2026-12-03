@@ -52,8 +52,11 @@ Attach a policy scoped to the configured ARN to the **task role**.
 }
 ```
 
-The listener validates an export before serving. Each export uses a fresh
-passphrase. The encrypted PKCS #8 key is decrypted in memory. After startup
+The listener validates an export before serving. The leaf certificate must be
+within its validity window when first loaded or installed after a refresh.
+Cassie uses UTC and accepts a certificate from `notBefore` up to, but excluding,
+`notAfter`. Each export uses a fresh passphrase. The encrypted PKCS #8 key is
+decrypted in memory. After startup
 Cassie exports again after each configured listener refresh interval. The
 export runs outside the handshake path, including when the listener is idle.
 On failure, Cassie logs a safe error category, retains the last valid

@@ -54,6 +54,7 @@ fn should_refresh_the_acm_identity_while_the_listener_is_idle() {
             Reply::Reject,
             Reply::Export(first),
             Reply::Plaintext(Identity::new(2042)),
+            Reply::Export(Identity::new(2038)),
             Reply::Hold(replacement, replacement_response),
             Reply::Hold(Identity::new(2043), late_response),
         ])
@@ -70,16 +71,15 @@ fn should_refresh_the_acm_identity_while_the_listener_is_idle() {
             .await
             .unwrap();
         let active = tls.active_for_test();
-        let (_config, observer) =
-            ExpiryObserver::start(Some(tls), rcgen::date_time_ymd(2039, 1, 1));
+        let (_config, observer) = ExpiryObserver::start(Some(tls), fixture_now());
         let task = observer.refresh_for_test();
         let first_key = active.key();
         let first_expiry = active.expires_at();
-        for _ in 0..4 {
+        for _ in 0..5 {
             fixture.await_request().await;
         }
         // The refresh loop is serial. The next request proves that the
-        // rejected export finished before the replacement is released.
+        // rejected exports finished before the replacement is released.
         let after_failure = active.key();
         let expiry_after_failure = active.expires_at();
         release_replacement.send(()).unwrap();
@@ -109,8 +109,36 @@ fn should_refresh_the_acm_identity_while_the_listener_is_idle() {
         assert_eq!(active.expires_at(), final_expiry);
         assert!(fixture.arrived.try_recv().is_err());
         let requests = fixture.requests.lock().unwrap();
-        assert_eq!(requests.len(), 5);
+        assert_eq!(requests.len(), 6);
         assert_safe_diagnostics(&traces.lock().unwrap(), &requests);
+    });
+}
+
+#[test]
+fn should_apply_the_managed_leaf_validity_window_at_startup() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (source, _fixture) = offline_source([
+            Reply::Export(Identity::with_window(2038, 2039)),
+            Reply::Export(Identity::with_window(2040, 2041)),
+            Reply::Export(Identity::with_window(2039, 2040)),
+        ])
+        .await;
+        let interval = Duration::from_secs(30);
+
+        // Act
+        let expired_at_now = source.clone().load("rest", interval).await;
+        let future = source.clone().load("rest", interval).await;
+        let starts_at_now = source.load("rest", interval).await;
+
+        // Assert
+        assert!(matches!(expired_at_now, Err(AcmError::Validity)));
+        assert!(matches!(future, Err(AcmError::Validity)));
+        assert!(starts_at_now.is_ok());
     });
 }
 
@@ -191,6 +219,7 @@ fn assert_safe_diagnostics(traces: &[u8], requests: &[Vec<u8>]) {
     assert!(diagnostics.contains("ACM test caller trace before export"));
     assert!(diagnostics.contains("ACM test caller trace after export"));
     assert!(diagnostics.contains("ACM export private key is missing or cannot be decrypted"));
+    assert!(diagnostics.contains("ACM export leaf certificate is outside its UTC validity window"));
     assert!(!diagnostics.contains("-----BEGIN CERTIFICATE-----"));
     assert!(!diagnostics.contains("-----BEGIN PRIVATE KEY-----"));
     assert!(!diagnostics.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----"));
@@ -224,12 +253,17 @@ struct Identity {
 
 impl Identity {
     fn new(expiry_year: i32) -> Self {
+        Self::with_window(1975, expiry_year)
+    }
+
+    fn with_window(start_year: i32, expiry_year: i32) -> Self {
         let root_key = KeyPair::generate().unwrap();
         let mut root = CertificateParams::new(vec!["issuer.invalid".to_owned()]).unwrap();
         root.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
         let root_certificate = root.self_signed(&root_key).unwrap();
         let issuer = rcgen::Issuer::new(root, root_key);
         let mut params = CertificateParams::new(vec!["localhost".to_owned()]).unwrap();
+        params.not_before = rcgen::date_time_ymd(start_year, 1, 1);
         params.not_after = rcgen::date_time_ymd(expiry_year, 1, 1);
         let key = KeyPair::generate().unwrap();
         let certificate = params.signed_by(&key, &issuer).unwrap();
@@ -248,6 +282,10 @@ impl Identity {
             "PrivateKey": private_key,
         })
     }
+}
+
+fn fixture_now() -> time::OffsetDateTime {
+    rcgen::date_time_ymd(2039, 1, 1)
 }
 
 enum Reply {
@@ -323,6 +361,7 @@ async fn offline_source(replies: impl IntoIterator<Item = Reply>) -> (AcmSource,
         AcmSource {
             client,
             arn: ARN.to_owned(),
+            clock: fixture_now,
         },
         Fixture {
             requests,

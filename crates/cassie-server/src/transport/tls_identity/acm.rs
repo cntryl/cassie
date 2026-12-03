@@ -54,6 +54,7 @@ pub(crate) async fn load_acm_tls(
     let source = AcmSource {
         client,
         arn: arn.to_owned(),
+        clock: OffsetDateTime::now_utc,
     };
     source
         .load(protocol, Duration::from_millis(refresh_interval_ms.max(1)))
@@ -64,7 +65,7 @@ pub(crate) async fn load_acm_tls(
 }
 
 #[derive(Debug, thiserror::Error)]
-enum AcmError {
+pub(super) enum AcmError {
     #[error("could not generate an export passphrase")]
     Random,
     #[error("export request timed out")]
@@ -79,17 +80,23 @@ enum AcmError {
     EncryptedKey,
     #[error("exported certificate and key failed TLS identity validation")]
     Identity,
+    #[error("ACM export leaf certificate is outside its UTC validity window")]
+    Validity,
 }
 
 #[cfg_attr(test, derive(Clone))]
 struct AcmSource {
     client: Client,
     arn: String,
+    clock: fn() -> OffsetDateTime,
 }
 
 impl AcmSource {
     async fn load(self, protocol: &'static str, interval: Duration) -> Result<ServerTls, AcmError> {
         let validated = self.export().await?;
+        if !validated.is_valid_at((self.clock)()) {
+            return Err(AcmError::Validity);
+        }
         let identity = Arc::new(ActiveIdentity::new(protocol, validated));
         let config = ServerConfig::builder()
             .with_no_client_auth()
@@ -125,8 +132,7 @@ impl AcmSource {
 
     async fn refresh(&self, active: &ActiveIdentity) -> Result<(), AcmError> {
         let identity = self.export().await?;
-        active.install_managed(identity, OffsetDateTime::now_utc());
-        Ok(())
+        active.install_managed(identity, self.clock)
     }
 }
 

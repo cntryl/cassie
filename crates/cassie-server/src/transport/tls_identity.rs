@@ -39,8 +39,12 @@ pub(crate) fn stage_identity(
         .with_deep_parse_extensions(false)
         .parse(leaf.as_ref())
         .map_err(|_| "leaf certificate expiry could not be read")?;
-    let expires_at = leaf
-        .validity()
+    let validity = leaf.validity();
+    let not_before = validity
+        .not_before
+        .to_datetime()
+        .to_offset(time::UtcOffset::UTC);
+    let expires_at = validity
         .not_after
         .to_datetime()
         .to_offset(time::UtcOffset::UTC);
@@ -58,6 +62,7 @@ pub(crate) fn stage_identity(
     }
     Ok(ValidatedIdentity {
         key: Arc::new(key),
+        not_before,
         expires_at,
     })
 }

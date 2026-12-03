@@ -9,14 +9,21 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
-use super::acm::AcmRefresh;
+use super::acm::{AcmError, AcmRefresh};
 
 const CHECK_PERIOD: Duration = Duration::from_secs(60);
 const WARNING_WINDOW: time::Duration = time::Duration::days(30);
 
 pub(crate) struct ValidatedIdentity {
     pub(super) key: Arc<CertifiedKey>,
+    pub(super) not_before: OffsetDateTime,
     pub(super) expires_at: OffsetDateTime,
+}
+
+impl ValidatedIdentity {
+    pub(super) fn is_valid_at(&self, now: OffsetDateTime) -> bool {
+        self.not_before <= now && now < self.expires_at
+    }
 }
 
 pub(crate) struct ServerTls {
@@ -103,11 +110,20 @@ impl ActiveIdentity {
         Arc::clone(&state.identity.key)
     }
 
-    pub(super) fn install_managed(&self, identity: ValidatedIdentity, now: OffsetDateTime) {
+    pub(super) fn install_managed(
+        &self,
+        identity: ValidatedIdentity,
+        clock: impl FnOnce() -> OffsetDateTime,
+    ) -> Result<(), AcmError> {
         let mut state = self.state.write().expect("TLS identity lock");
         if state.warning.is_some() {
+            let now = clock();
+            if !identity.is_valid_at(now) {
+                return Err(AcmError::Validity);
+            }
             self.install_locked(&mut state, identity, now);
         }
+        Ok(())
     }
 
     fn install_locked(

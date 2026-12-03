@@ -43,7 +43,8 @@ fn should_refresh_a_file_identity_without_a_tls_handshake() {
 
             // Act
             files.replace(&replacement);
-            tokio::time::advance(Duration::from_millis(INTERVAL_MS)).await;
+            // Tokio rounds deadlines up to the next millisecond tick.
+            tokio::time::advance(Duration::from_millis(INTERVAL_MS + 1)).await;
             let started = Instant::now();
             while active.key().cert[0] != *replacement.cert.der() {
                 assert!(

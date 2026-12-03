@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1922,
-    "rust_files": 1883,
-    "rust_test_declarations": 12018,
+    "files": 1924,
+    "rust_files": 1885,
+    "rust_test_declarations": 12020,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12045,
+    "registered_rust_instances": 12047,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -111870,11 +111870,42 @@
       }
     },
     {
+      "id": "tests/pgwire_core/tls/semantics.rs::should_preserve_pgwire_sessions_during_tls_file_rotation",
+      "name": "should_preserve_pgwire_sessions_during_tls_file_rotation",
+      "current_file": "tests/pgwire_core/tls/semantics.rs",
+      "line": 45,
+      "end_line": 109,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_tls::should_preserve_pgwire_sessions_during_tls_file_rotation"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "tls",
+        "directory": "tests/pgwire_core/tls",
+        "file": "tests/pgwire_core/tls/semantics.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_core/tls/semantics.rs::should_execute_pgwire_query_over_negotiated_tls",
       "name": "should_execute_pgwire_query_over_negotiated_tls",
       "current_file": "tests/pgwire_core/tls/semantics.rs",
-      "line": 57,
-      "end_line": 114,
+      "line": 112,
+      "end_line": 169,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111904,8 +111935,8 @@
       "id": "tests/pgwire_core/tls/semantics.rs::should_cancel_active_query_over_required_tls_when_session_capacity_is_full",
       "name": "should_cancel_active_query_over_required_tls_when_session_capacity_is_full",
       "current_file": "tests/pgwire_core/tls/semantics.rs",
-      "line": 117,
-      "end_line": 217,
+      "line": 172,
+      "end_line": 272,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111935,8 +111966,8 @@
       "id": "tests/pgwire_core/tls/semantics.rs::should_reject_invalid_pgwire_tls_identity_before_listening",
       "name": "should_reject_invalid_pgwire_tls_identity_before_listening",
       "current_file": "tests/pgwire_core/tls/semantics.rs",
-      "line": 220,
-      "end_line": 245,
+      "line": 275,
+      "end_line": 300,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -252882,6 +252913,37 @@
       }
     },
     {
+      "id": "tests/rest/tls/rotation.rs::should_preserve_rest_connections_during_tls_file_rotation",
+      "name": "should_preserve_rest_connections_during_tls_file_rotation",
+      "current_file": "tests/rest/tls/rotation.rs",
+      "line": 16,
+      "end_line": 74,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "rest",
+          "name": "rest_tls_rotation::should_preserve_rest_connections_during_tls_file_rotation"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "rest",
+        "category": "queries",
+        "directory": "tests/rest/queries",
+        "file": "tests/rest/queries/rotation.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/rest/transactions/errors.rs::should_map_idle_savepoint_controls_to_rest_bad_requests",
       "name": "should_map_idle_savepoint_controls_to_rest_bad_requests",
       "current_file": "tests/rest/transactions/errors.rs",
@@ -383711,9 +383773,9 @@
       "current_file": "tests/pgwire_core/tls/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 245,
-      "sha256": "df5d5c0693e877e25056db119f34f5a94be1c59a1a4910b8649dfaf25a8d15e0",
-      "test_declarations": 3,
+      "lines": 300,
+      "sha256": "79d7486fa7a4a529490f92531c39611c6d84378ab61126b3e4ace8769ba9d97b",
+      "test_declarations": 4,
       "registered_suites": [
         "pgwire_core"
       ],
@@ -383771,8 +383833,8 @@
       "current_file": "tests/pgwire_core.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 87,
-      "sha256": "bd6af7d62a36abce40f33d06849151e6541ad922a4bf9f984a64919044fb4c87",
+      "lines": 89,
+      "sha256": "ae261280f0d8f8ebfef5c6b6096a1fbce711488957f3badc214ba1b80040740e",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire_core"
@@ -393187,6 +393249,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/rest/tls/rotation.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 111,
+      "sha256": "69dffbe867705780e0b833ceb5a5ae2a6f4e91b782c0116233c928362cb0b55f",
+      "test_declarations": 1,
+      "registered_suites": [
+        "rest"
+      ],
+      "destinations": [
+        "tests/rest/queries/rotation.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/rest/transactions/errors.rs",
       "role": "test_module",
       "action": "keep",
@@ -393205,8 +393282,8 @@
       "current_file": "tests/rest.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 62,
-      "sha256": "e6fe550d1ef7b09d7c85ffbce7cf18785ec2354b8013c81adeef51ddb3683146",
+      "lines": 67,
+      "sha256": "8d1a2b0c5ba7245644b395523c18d4b0717b182253bac11edba17a9fdb31618a",
       "test_declarations": 0,
       "registered_suites": [
         "rest"
@@ -401231,6 +401308,22 @@
       ],
       "destinations": [
         "tests/support/tls.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/support/tls_rotation.rs",
+      "role": "shared_support",
+      "action": "keep",
+      "lines": 67,
+      "sha256": "6e5e683f161f2d73b4d4cf7f45a0c2cdc762defc77c124df1c40d3aa15a48dad",
+      "test_declarations": 0,
+      "registered_suites": [
+        "pgwire_core",
+        "rest"
+      ],
+      "destinations": [
+        "tests/support/tls_rotation.rs"
       ],
       "line_limit": 1000
     },

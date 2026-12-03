@@ -159,6 +159,7 @@ fn should_recover_compatibility_marker_when_the_data_family_is_flushed_before_pr
     // Arrange
     let path =
         std::env::temp_dir().join(format!("cassie-layout-buffered-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&path).expect("create an exclusively owned crash fixture");
 
     // Act
     let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -166,11 +167,36 @@ fn should_recover_compatibility_marker_when_the_data_family_is_flushed_before_pr
         .env(CHILD, &path)
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&output.stderr).contains(MARKER));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.lines().any(|line| line == MARKER),
+        "child did not complete the target flush: {stderr}"
+    );
+    assert!(
+        !output.status.success(),
+        "child unexpectedly exited normally"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
-        assert_eq!(output.status.signal(), Some(6));
+        assert_eq!(output.status.signal(), Some(6), "child did not abort");
+    }
+    #[cfg(windows)]
+    assert!(
+        output.status.code().is_some_and(|code| matches!(
+            u32::from_ne_bytes(code.to_ne_bytes()),
+            3 | 0xC000_0409 | 0x4000_0015
+        )),
+        "child did not abort"
+    );
+    // The only writer of this private fixture has aborted and been reaped.
+    // Remove its stale lease-mutation lock while leaving the lease and WAL intact.
+    if let Err(error) = std::fs::remove_file(path.join(".midge_leader.lock")) {
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "remove the crashed child's lease-mutation lock: {error}"
+        );
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let recovered = loop {
@@ -199,6 +225,8 @@ fn should_recover_compatibility_marker_when_the_data_family_is_flushed_before_pr
             .as_deref(),
         Some(&b"feature"[..])
     );
+    drop(recovered);
+    std::fs::remove_dir_all(path).expect("remove the recovered crash fixture");
 }
 
 fn marker(store: &Midge) -> Vec<u8> {

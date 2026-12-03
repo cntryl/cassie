@@ -13,7 +13,7 @@ mod fixture;
 #[path = "tier4_projection_sustained/verification.rs"]
 mod verification;
 
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn sustained_settings() -> Result<(usize, u64), Box<dyn std::error::Error>> {
     let clients: usize = std::env::var("CASSIE_SUSTAINED_CLIENTS")
         .unwrap_or_else(|_| "1".to_owned())
         .parse()?;
@@ -26,6 +26,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if seconds == 0 || seconds > 600 {
         return Err(std::io::Error::other("seconds must be in 1..=600").into());
     }
+    Ok((clients, seconds))
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let (clients, seconds) = sustained_settings()?;
     let source =
         std::env::var("CASSIE_SUSTAINED_SOURCE").expect("set exact source and build identity");
     let path = std::env::temp_dir().join(format!("cassie-sustained-{}", uuid::Uuid::new_v4()));

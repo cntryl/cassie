@@ -74,12 +74,12 @@ fn should_complete_a_periodic_refresh_after_lock_contention() {
         let (held, acquired) = tokio::sync::oneshot::channel();
         let (release, retain) = std::sync::mpsc::channel();
         let holder = Arc::clone(&resolver);
+        let hang_guard = Duration::from_secs(3);
         let handshake = tokio::task::spawn_blocking(move || {
             let _attempt = holder.last_attempt.lock().unwrap();
             held.send(()).unwrap();
-            let _ = retain.recv();
+            let _ = retain.recv_timeout(hang_guard);
         });
-        let hang_guard = Duration::from_secs(3);
         tokio::time::timeout(hang_guard, acquired)
             .await
             .unwrap()

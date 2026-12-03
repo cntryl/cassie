@@ -10,6 +10,62 @@ fn env_reader_owned(values: HashMap<&'static str, String>) -> impl Fn(&str) -> O
 }
 
 #[test]
+fn should_omit_credentials_from_runtime_configuration_debug_output() {
+    // Arrange
+    let defaults = OpenAiRuntimeConfig::default();
+    let embeddings = OpenAiRuntimeConfig {
+        config: OpenAiConfig {
+            api_key: "synthetic-provider-key".to_string(),
+            ..defaults.config
+        },
+        base_url: Some("https://fixture.invalid/?key=synthetic-url-key".to_string()),
+        ..defaults
+    };
+    let config = CassieRuntimeConfig {
+        pgwire_tls_cert_pem: Some("synthetic-pgwire-certificate".to_string()),
+        pgwire_tls_key_pem: Some("synthetic-pgwire-key".to_string()),
+        rest_tls_cert_pem: Some("synthetic-rest-certificate".to_string()),
+        rest_tls_key_pem: Some("synthetic-rest-key".to_string()),
+        password: "synthetic-root-password".to_string(),
+        embeddings: EmbeddingsRuntimeConfig::OpenAI(embeddings),
+        ..CassieRuntimeConfig::default()
+    };
+
+    // Act
+    let ordinary = format!("{config:?}");
+    let pretty = format!("{config:#?}");
+
+    // Assert
+    for diagnostic in [ordinary, pretty] {
+        assert!(diagnostic.contains("CassieRuntimeConfig"));
+        assert!(diagnostic.contains("127.0.0.1:5432"));
+        assert!(!diagnostic.contains("synthetic-"));
+    }
+}
+
+#[test]
+fn should_omit_retained_identity_from_rest_tls_options_debug_output() {
+    // Arrange
+    let options = crate::app::RestTlsOptions {
+        certificate_path: None,
+        private_key_path: None,
+        certificate_pem: Some("synthetic-rest-options-certificate"),
+        private_key_pem: Some("synthetic-rest-options-key"),
+        refresh_interval_ms: 1234,
+        external_https: false,
+        allow_insecure_non_loopback: false,
+    };
+
+    // Act
+    let diagnostic = format!("{options:#?}");
+
+    // Assert
+    assert!(diagnostic.contains("RestTlsOptions"));
+    assert!(diagnostic.contains("1234"));
+    assert!(!diagnostic.contains("synthetic-"));
+}
+
+#[test]
 fn should_default_security_resource_limits_to_the_public_contract() {
     // Arrange
     // Act

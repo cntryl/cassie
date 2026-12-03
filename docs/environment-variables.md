@@ -24,7 +24,7 @@ source code.
 | `CASSIE_PGWIRE_TLS_KEY_FILE` | PEM private-key path | Unset | Pgwire TLS private key. Must be paired with `CASSIE_PGWIRE_TLS_CERT_FILE`. |
 | `CASSIE_PGWIRE_TLS_CERT_PEM` | PEM certificate-chain value | Unset | Pgwire TLS certificate chain supplied directly. Do not mix with file paths. |
 | `CASSIE_PGWIRE_TLS_KEY_PEM` | PEM private-key value | Unset | Pgwire TLS private key supplied directly. Do not mix with file paths. |
-| `CASSIE_PGWIRE_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Interval between TLS identity validation and reload attempts for pgwire file and PEM sources. |
+| `CASSIE_PGWIRE_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Minimum interval between handshake-driven pgwire TLS identity checks. File identities can pick up replacements. |
 | `CASSIE_PGWIRE_AWS_IAM_TRUST_FILE` | JSON file path | Unset | Enables the AWS IAM pgwire selector when TLS and a root password are configured. See [AWS IAM workload authentication](pgwire-iam-authentication.md). |
 | `CASSIE_PGWIRE_WORKLOAD_TRUST_FILE` | JSON file path | Unset | Enables the AWS, Azure, Google Cloud, and Kubernetes pgwire workload selector when TLS and a root password are configured. Choose file-based or flat trust per server. See [pgwire workload authentication](pgwire-iam-authentication.md). |
 | `CASSIE_PGWIRE_AWS_IAM_ACCOUNT_ID` | 12-digit account ID | Unset | Flat AWS trust. Set with the AWS issuer and audience. |
@@ -40,19 +40,29 @@ source code.
 | `CASSIE_REST_TLS_KEY_FILE` | PEM private-key path | Unset | REST TLS private key. Must be paired with `CASSIE_REST_TLS_CERT_FILE`. |
 | `CASSIE_REST_TLS_CERT_PEM` | PEM certificate-chain value | Unset | REST TLS certificate chain supplied directly. Do not mix with file paths. |
 | `CASSIE_REST_TLS_KEY_PEM` | PEM private-key value | Unset | REST TLS private key supplied directly. Do not mix with file paths. |
-| `CASSIE_REST_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Interval between TLS identity validation and reload attempts for REST file and PEM sources. |
+| `CASSIE_REST_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Minimum interval between handshake-driven REST TLS identity checks. File identities can pick up replacements. |
 | `CASSIE_REST_EXTERNAL_HTTPS` | Boolean | `false` | Allows a private REST HTTP listener behind a trusted HTTPS edge. Enables HSTS and `Secure` login/logout cookies. Pgwire TLS policy remains in effect, and forwarding headers are not trusted. |
 | `CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN` | Boolean | `false` | Allows a plaintext non-loopback listener only for a trusted private hop behind a TLS terminator. |
 | `CASSIE_ADMIN_UI_DIR` | Directory path | `./ui/dist` | Directory containing the built Admin UI assets. |
 
 ### TLS identity sources and rotation
 
-For each listener, configure exactly one complete source: the file pair or the
-PEM-value pair. Mixing sources or configuring only one member of a pair fails
-startup. File identities are checked at startup and at most once every 30
-seconds when a new handshake needs one; a valid replacement is served to new
-handshakes while an invalid replacement preserves the last valid identity.
-Existing sessions are not interrupted.
+For a TLS-enabled listener, configure one complete pair of file paths or PEM
+values. Mixed sources, partial pairs and unusable identities fail startup.
+Cassie checks certificate syntax throughout the chain and checks the leaf
+certificate against its private key.
+
+File identities are read at startup and on the first new handshake. Subsequent
+handshakes check the files after the listener's refresh interval has elapsed
+since the previous attempt. A valid replacement is presented to new TLS
+connections. A failed read or validation logs a warning, keeps the last valid
+identity and retries on a later eligible handshake. Established sessions
+continue using the TLS connection they already negotiated. These checks run at
+handshake time, without a file watcher or background timer.
+
+The PEM-value source uses the values loaded into the running process at
+startup. Handshake checks reuse those values. To serve a different PEM-value
+identity, start Cassie with the replacement values.
 
 Listener values must be literal socket addresses such as `127.0.0.1:5432`,
 `0.0.0.0:8080`, or `[::1]:5432`. Hostnames are not supported, and malformed

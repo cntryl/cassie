@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::sync::{Arc, Mutex, RwLock};
@@ -9,6 +10,7 @@ use rustls::sign::CertifiedKey;
 use rustls::ServerConfig;
 
 use crate::app::CassieError;
+use crate::transport::tls_identity::{certified_key, pem_error_detail};
 
 pub(crate) fn load_server_config(
     certificate_file: Option<&str>,
@@ -31,12 +33,8 @@ pub(crate) fn load_server_config(
 
     let certificates = read_certificates(certificate_file)?;
     let private_key = read_private_key(key_file)?;
-    let certified_key = CertifiedKey::from_der(
-        certificates,
-        private_key,
-        &rustls::crypto::aws_lc_rs::default_provider(),
-    )
-    .map_err(|error| CassieError::Execution(format!("invalid REST TLS identity: {error}")))?;
+    let certified_key = certified_key(certificates, private_key)
+        .map_err(|error| CassieError::Execution(format!("invalid REST TLS identity: {error}")))?;
     let resolver = Arc::new(ReloadingFileResolver {
         certificate_file: certificate_file.to_string(),
         key_file: key_file.to_string(),
@@ -79,7 +77,10 @@ fn certified_key_from_pem(
         rustls::pki_types::CertificateDer::pem_slice_iter(certificate_pem.as_bytes())
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| {
-                CassieError::Execution(format!("invalid REST TLS certificate PEM: {error}"))
+                CassieError::Execution(format!(
+                    "invalid REST TLS certificate PEM: {}",
+                    pem_error_detail(&error)
+                ))
             })?;
     if certificates.is_empty() {
         return Err(CassieError::Execution(
@@ -88,14 +89,13 @@ fn certified_key_from_pem(
     }
     let private_key = rustls::pki_types::PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
         .map_err(|error| {
-            CassieError::Execution(format!("invalid REST TLS private key PEM: {error}"))
+            CassieError::Execution(format!(
+                "invalid REST TLS private key PEM: {}",
+                pem_error_detail(&error)
+            ))
         })?;
-    CertifiedKey::from_der(
-        certificates,
-        private_key,
-        &rustls::crypto::aws_lc_rs::default_provider(),
-    )
-    .map_err(|error| CassieError::Execution(format!("invalid REST TLS identity: {error}")))
+    certified_key(certificates, private_key)
+        .map_err(|error| CassieError::Execution(format!("invalid REST TLS identity: {error}")))
 }
 
 fn read_certificates(
@@ -105,7 +105,10 @@ fn read_certificates(
     let certificates = rustls::pki_types::CertificateDer::pem_reader_iter(file)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| {
-            CassieError::Execution(format!("invalid REST TLS certificate '{path}': {error}"))
+            CassieError::Execution(format!(
+                "invalid REST TLS certificate '{path}': {}",
+                pem_error_detail(&error)
+            ))
         })?;
     if certificates.is_empty() {
         return Err(CassieError::Execution(format!(
@@ -121,7 +124,10 @@ fn read_private_key(path: &str) -> Result<rustls::pki_types::PrivateKeyDer<'stat
         .next()
         .transpose()
         .map_err(|error| {
-            CassieError::Execution(format!("invalid REST TLS private key '{path}': {error}"))
+            CassieError::Execution(format!(
+                "invalid REST TLS private key '{path}': {}",
+                pem_error_detail(&error)
+            ))
         })?
         .ok_or_else(|| {
             CassieError::Execution(format!(
@@ -139,7 +145,6 @@ fn tls_file_error(kind: &str, path: &str, error: &std::io::Error) -> CassieError
     CassieError::Execution(format!("REST TLS {kind} '{path}': {detail}: {error}"))
 }
 
-#[derive(Debug)]
 struct ReloadingFileResolver {
     certificate_file: String,
     key_file: String,
@@ -149,13 +154,21 @@ struct ReloadingFileResolver {
     refresh_gate: Mutex<()>,
 }
 
+impl fmt::Debug for ReloadingFileResolver {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReloadingFileResolver")
+            .field("refresh_interval", &self.refresh_interval)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ResolvesServerCert for ReloadingFileResolver {
     fn resolve(&self, _client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
         Some(self.refresh())
     }
 }
 
-#[derive(Debug)]
 struct ReloadingPemResolver {
     certificate_pem: String,
     key_pem: String,
@@ -163,6 +176,15 @@ struct ReloadingPemResolver {
     refresh_at: RwLock<SystemTime>,
     refresh_interval: Duration,
     refresh_gate: Mutex<()>,
+}
+
+impl fmt::Debug for ReloadingPemResolver {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReloadingPemResolver")
+            .field("refresh_interval", &self.refresh_interval)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ResolvesServerCert for ReloadingPemResolver {
@@ -208,22 +230,14 @@ impl ReloadingPemResolver {
 impl ReloadingFileResolver {
     fn refresh(&self) -> Arc<CertifiedKey> {
         let now = SystemTime::now();
-        if self
-            .refresh_at
-            .read()
-            .expect("TLS refresh lock")
-            .duration_since(now)
-            .is_ok()
+        if !self.refresh_interval.is_zero()
+            && now < *self.refresh_at.read().expect("TLS refresh lock")
         {
             return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
         }
         let _guard = self.refresh_gate.lock().expect("TLS refresh gate");
-        if self
-            .refresh_at
-            .read()
-            .expect("TLS refresh lock")
-            .duration_since(now)
-            .is_ok()
+        if !self.refresh_interval.is_zero()
+            && now < *self.refresh_at.read().expect("TLS refresh lock")
         {
             return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
         }
@@ -232,11 +246,7 @@ impl ReloadingFileResolver {
             read_certificates(&self.certificate_file),
             read_private_key(&self.key_file),
         ) {
-            if let Ok(certified_key) = CertifiedKey::from_der(
-                certificates,
-                private_key,
-                &rustls::crypto::aws_lc_rs::default_provider(),
-            ) {
+            if let Ok(certified_key) = certified_key(certificates, private_key) {
                 let certified_key = Arc::new(certified_key);
                 *self.certified_key.write().expect("TLS resolver lock") =
                     Arc::clone(&certified_key);
@@ -254,8 +264,10 @@ impl ReloadingFileResolver {
 mod tests {
     use std::sync::Arc;
 
-    use super::{load_server_config, read_certificates, read_private_key, ReloadingFileResolver};
-    use rustls::sign::CertifiedKey;
+    use super::{
+        certified_key, load_server_config, read_certificates, read_private_key,
+        ReloadingFileResolver,
+    };
 
     fn temporary_paths() -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         let directory =
@@ -340,11 +352,10 @@ mod tests {
             .expect("certificate identity");
         std::fs::write(&certificate, identity.cert.pem()).expect("certificate fixture");
         std::fs::write(&key, identity.signing_key.serialize_pem()).expect("key fixture");
-        let certified = CertifiedKey::from_der(
+        let certified = certified_key(
             read_certificates(certificate.to_str().expect("certificate path"))
                 .expect("read certificate"),
             read_private_key(key.to_str().expect("key path")).expect("read key"),
-            &rustls::crypto::aws_lc_rs::default_provider(),
         )
         .expect("certified key");
         let resolver = ReloadingFileResolver {
@@ -356,6 +367,8 @@ mod tests {
             refresh_gate: std::sync::Mutex::new(()),
         };
         let before = resolver.refresh();
+        let future_refresh = std::time::SystemTime::now() + std::time::Duration::from_hours(24);
+        *resolver.refresh_at.write().unwrap() = future_refresh;
 
         // Act
         std::fs::write(&certificate, b"invalid certificate").expect("invalid certificate write");
@@ -363,6 +376,7 @@ mod tests {
 
         // Assert
         assert!(Arc::ptr_eq(&before, &after));
+        assert_ne!(*resolver.refresh_at.read().unwrap(), future_refresh);
         let _ = std::fs::remove_dir_all(directory);
     }
 

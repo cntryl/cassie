@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+pub(crate) mod tls_identity;
+
 /// Poll work only while its total deadline remains open. The clock check also
 /// covers a wake where the deadline passed but Tokio's timer has not fired yet.
 pub(crate) async fn run_before_deadline(

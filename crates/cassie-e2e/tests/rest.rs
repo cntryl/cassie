@@ -20,6 +20,8 @@ use cassie_test_support::support_sql;
 use cassie_test_support::support_temp_dirs;
 #[path = "support/tls.rs"]
 mod support_tls;
+#[path = "support/tls_rotation.rs"]
+mod support_tls_rotation;
 
 // Formerly tests/network_listener_authentication.rs.
 #[path = "rest/authentication/network_listener_authentication.rs"]
@@ -44,6 +46,9 @@ mod rest_admin_query_method_errors;
 // Formerly tests/rest_admin_ui_static.rs.
 #[path = "rest/static_ui/admin_ui_static.rs"]
 mod rest_admin_ui_static;
+
+#[path = "rest/tls/rotation.rs"]
+mod rest_tls_rotation;
 
 // Formerly tests/rest_embeddings.rs.
 #[path = "rest/embeddings/semantics/mod.rs"]

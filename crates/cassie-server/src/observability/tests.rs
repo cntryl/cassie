@@ -135,13 +135,14 @@ fn should_export_only_allowlisted_transport_trace_data() {
     let (exports, wire_errors) = runtime.block_on(export_transport_traces());
 
     // Assert
-    assert_eq!(exports.len(), 11);
+    assert_eq!(exports.len(), 13);
     let diagnostic = format!("{exports:?}");
     assert!(!diagnostic.contains("private_trace_fixture"));
     assert!(!diagnostic.contains(CLIENT_TRACEPARENT));
     assert!(!diagnostic.contains(IGNORED_TRACEPARENT));
     assert!(!diagnostic.contains("generate_series"));
     assert!(!diagnostic.contains("query result row limit exceeded"));
+    assert!(!diagnostic.contains("division by zero"));
     let rest = exports
         .iter()
         .find(|span| span.name == "rest.request")
@@ -164,7 +165,7 @@ fn should_export_only_allowlisted_transport_trace_data() {
         .iter()
         .filter(|span| span.name.starts_with("pgwire.") && span.trace_id != CLIENT_TRACE_ID)
         .collect::<Vec<_>>();
-    assert_eq!(independent.len(), 9);
+    assert_eq!(independent.len(), 11);
     assert!(independent.iter().any(|span| span.name == "pgwire.execute"));
     assert!(independent
         .iter()
@@ -180,23 +181,44 @@ fn should_export_only_allowlisted_transport_trace_data() {
     assert_pgwire_error_attributes(&exports, wire_errors);
 }
 
-fn assert_pgwire_error_attributes(exports: &[Span], wire_errors: [SqlState; 2]) {
-    for ((operation, expected_successes), wire_error) in
-        [("pgwire.simple_query", 6), ("pgwire.execute", 2)]
-            .into_iter()
-            .zip(wire_errors)
-    {
-        assert_eq!(wire_error.code(), "54000");
-        let (failed, succeeded): (Vec<_>, Vec<_>) = exports
-            .iter()
-            .filter(|span| span.name == operation)
-            .partition(|span| {
-                span.status.as_ref().map(|status| status.code) == Some(StatusCode::Error as i32)
-            });
-        assert_eq!(failed.len(), 1, "{operation}");
-        assert_eq!(succeeded.len(), expected_successes, "{operation}");
-        assert!(succeeded.iter().all(|span| span.attributes.is_empty()));
-        let [attribute] = failed[0].attributes.as_slice() else {
+fn assert_pgwire_error_attributes(
+    exports: &[Span],
+    [simple_limit, execute_limit, divide]: [SqlState; 3],
+) {
+    assert_eq!(simple_limit.code(), "54000");
+    assert_eq!(execute_limit.code(), "54000");
+    assert_eq!(divide.code(), "22012");
+    let simple = "pgwire.simple_query";
+    let execute = "pgwire.execute";
+    let expected = [
+        (simple, None),
+        (simple, None),
+        (simple, None),
+        (simple, None),
+        (simple, None),
+        (execute, None),
+        (simple, Some(simple_limit.code())),
+        (simple, None),
+        (execute, Some(execute_limit.code())),
+        (execute, None),
+        (execute, Some(divide.code())),
+        (execute, None),
+    ];
+    let pgwire = exports
+        .iter()
+        .filter(|span| span.name.starts_with("pgwire."))
+        .collect::<Vec<_>>();
+    assert_eq!(pgwire.len(), expected.len());
+    for (span, (operation, wire_code)) in pgwire.into_iter().zip(expected) {
+        assert_eq!(span.name, operation);
+        let failed =
+            span.status.as_ref().map(|status| status.code) == Some(StatusCode::Error as i32);
+        assert_eq!(failed, wire_code.is_some(), "{operation}");
+        let Some(wire_code) = wire_code else {
+            assert!(span.attributes.is_empty());
+            continue;
+        };
+        let [attribute] = span.attributes.as_slice() else {
             panic!("{operation} failure must have exactly one attribute");
         };
         assert_eq!(attribute.key, "db.response.status_code");
@@ -205,12 +227,12 @@ fn assert_pgwire_error_attributes(exports: &[Span], wire_errors: [SqlState; 2]) 
                 .value
                 .as_ref()
                 .and_then(|value| value.value.as_ref()),
-            Some(&AttributeValue::StringValue(wire_error.code().to_owned())),
+            Some(&AttributeValue::StringValue(wire_code.to_owned())),
         );
     }
 }
 
-async fn export_transport_traces() -> (Vec<Span>, [SqlState; 2]) {
+async fn export_transport_traces() -> (Vec<Span>, [SqlState; 3]) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -252,7 +274,7 @@ async fn export_transport_traces() -> (Vec<Span>, [SqlState; 2]) {
     (spans, wire_errors)
 }
 
-async fn drive_database_transports() -> [SqlState; 2] {
+async fn drive_database_transports() -> [SqlState; 3] {
     use cassie::{Cassie, CassieRuntimeConfig};
 
     let mut config = CassieRuntimeConfig {
@@ -335,9 +357,13 @@ async fn drive_database_transports() -> [SqlState; 2] {
     wire_errors
 }
 
-async fn drive_pgwire_execution_failures(client: &tokio_postgres::Client) -> [SqlState; 2] {
+async fn drive_pgwire_execution_failures(client: &tokio_postgres::Client) -> [SqlState; 3] {
     let over_limit = "SELECT n FROM generate_series(1, 3) AS private_trace_fixture(n)";
     let simple = client.simple_query(over_limit).await.unwrap_err();
+    assert_eq!(
+        simple.as_db_error().unwrap().message(),
+        "query result row limit exceeded"
+    );
     let recovered = client.simple_query("SELECT 42").await.unwrap();
     assert_eq!(scalar_rows(&recovered), ["42"]);
 
@@ -346,9 +372,19 @@ async fn drive_pgwire_execution_failures(client: &tokio_postgres::Client) -> [Sq
     let recovered = client.query_one("SELECT 43::int4", &[]).await.unwrap();
     assert_eq!(recovered.get::<_, i32>(0), 43);
 
+    let prepared = client
+        .prepare("SELECT 1 / n FROM generate_series(0, 0) AS private_trace_fixture(n)")
+        .await
+        .unwrap();
+    let divide = client.query(&prepared, &[]).await.unwrap_err();
+    assert_eq!(divide.as_db_error().unwrap().message(), "division by zero");
+    let recovered = client.query_one("SELECT 44::int4", &[]).await.unwrap();
+    assert_eq!(recovered.get::<_, i32>(0), 44);
+
     [
         simple.code().unwrap().clone(),
         extended.code().unwrap().clone(),
+        divide.code().unwrap().clone(),
     ]
 }
 

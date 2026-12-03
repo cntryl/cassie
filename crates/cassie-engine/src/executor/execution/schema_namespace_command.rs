@@ -9,6 +9,10 @@ use crate::sql::ast::{
     DropDatabaseStatement, DropSchemaStatement,
 };
 
+#[cfg(test)]
+#[path = "schema_namespace_command/database_retirement_tests.rs"]
+mod database_retirement_tests;
+
 /// Whether `schema` names the system-owned reserved schema.
 fn reserved(cassie: &Cassie, schema: &str) -> bool {
     cassie
@@ -322,12 +326,11 @@ pub(crate) fn drop_database(
     if statement.if_exists && !cassie.catalog.database_exists(&statement.name) {
         return empty_command("DROP DATABASE", controls);
     }
-    let database_family = cassie
-        .midge
-        .get_database(&statement.name)
-        .map_err(QueryError::from)?
-        .map(|database| database.physical_family)
-        .ok_or_else(|| QueryError::General("database metadata is unavailable".to_string()))?;
+    if cassie.midge.get_database(&statement.name)?.is_none() {
+        return Err(QueryError::General(
+            "database metadata is unavailable".to_string(),
+        ));
+    }
     let Some(session) = session else {
         return Err(QueryError::General(
             "DROP DATABASE requires a session".to_string(),
@@ -350,34 +353,31 @@ pub(crate) fn drop_database(
     }
 
     let output = empty_command("DROP DATABASE", controls)?;
-    let public_schema =
-        crate::catalog::canonical_schema_name(&statement.name, crate::catalog::DEFAULT_SCHEMA);
-    // Retire the family with its namespace records in one storage operation.
-    cassie.midge.drop_database(&statement.name)?;
+    cassie
+        .midge
+        .drop_database_with_retirement(&statement.name, |database| {
+            unregister_retired_database(cassie, database);
+        })?;
+    Ok(output)
+}
+
+fn unregister_retired_database(cassie: &Cassie, database: &crate::catalog::DatabaseMeta) {
+    let name = &database.name;
+    let public_schema = crate::catalog::canonical_schema_name(name, crate::catalog::DEFAULT_SCHEMA);
     cassie
         .metadata_write_catalog
-        .unregister_object_comments_for_database(&statement.name);
+        .unregister_object_comments_for_database(name);
     cassie
         .catalog
-        .unregister_role_object_grants_for_database(&database_family);
+        .unregister_role_object_grants_for_database(&database.physical_family);
     cassie.catalog.unregister_namespace(&public_schema);
     cassie
         .catalog
-        .unregister_namespace(&crate::catalog::graph_schema::graph_schema_namespace(
-            &statement.name,
-        ));
-    cassie
-        .catalog
-        .unregister_composite_types_for_database(&statement.name);
-    cassie
-        .catalog
-        .unregister_domain_types_for_database(&statement.name);
-    cassie
-        .catalog
-        .unregister_enum_types_for_database(&statement.name);
-    cassie.catalog.unregister_database(&statement.name);
-
-    Ok(output)
+        .unregister_namespace(&crate::catalog::graph_schema::graph_schema_namespace(name));
+    cassie.catalog.unregister_composite_types_for_database(name);
+    cassie.catalog.unregister_domain_types_for_database(name);
+    cassie.catalog.unregister_enum_types_for_database(name);
+    cassie.catalog.unregister_database(name);
 }
 
 pub(crate) fn alter_schema(

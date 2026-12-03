@@ -349,16 +349,6 @@ pub(super) fn pause_after_drop_resolution() {
     }
 }
 
-thread_local! {
-    static AFTER_DROP_REGISTRY_RETIREMENT: RefCell<Option<DropPause>> = const { RefCell::new(None) };
-}
-
-pub(super) fn pause_after_drop_registry_retirement() {
-    if let Some(pause) = AFTER_DROP_REGISTRY_RETIREMENT.with(RefCell::take) {
-        pause();
-    }
-}
-
 #[test]
 fn should_recover_retired_drop_without_discarding_the_recreated_database() {
     // Arrange
@@ -372,9 +362,7 @@ fn should_recover_retired_drop_without_discarding_the_recreated_database() {
     let original = midge.database_family(database).unwrap().name().to_owned();
     let cancellation = RequestCancellation::new();
     let controls = TestRequest::with_cancellation(cancellation.clone());
-    AFTER_DROP_REGISTRY_RETIREMENT.with(|slot| {
-        slot.replace(Some(Box::new(move || cancellation.cancel())));
-    });
+    let _observer = Midge::observe_next_database_retirement_for_test(move || cancellation.cancel());
 
     // Act
     let interrupted = {

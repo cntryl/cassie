@@ -37,6 +37,11 @@ frontier before requesting native family removal. Cassie submits both commits
 with CloudAsync and observes normal background upload. If the wait fails or is
 interrupted, it leaves the journal for startup recovery.
 
+Once a drop's catalog commit is confirmed, SQL removes the retired database's
+live catalog entries under the schema and family publication guards. A later
+wait or cleanup error is still returned to the caller. A failure before
+confirmed catalog retirement leaves the live entries in place.
+
 Before journaling an empty-only drop, Cassie holds the destination family's
 publication gate from the emptiness check through retirement. A raw native
 write cannot enter that family after retirement is admitted. If Cassie has

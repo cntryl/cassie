@@ -24,6 +24,8 @@ mod cloud_lifecycle_tests;
 mod lifecycle_recovery;
 #[cfg(test)]
 mod native_writer_create_tests;
+#[cfg(any(test, feature = "storage-test-hooks"))]
+mod retirement_test_hook;
 
 /// The resolved physical owner of one logical database.
 #[derive(Debug, Clone)]
@@ -276,6 +278,20 @@ impl Midge {
     /// Returns an error if the database is not empty or its lifecycle cannot be
     /// completed atomically enough for startup recovery to finish it.
     pub fn drop_database(&self, name: &str) -> Result<(), CassieError> {
+        self.drop_database_with_retirement(name, |_| {})
+    }
+
+    /// Notify the engine of confirmed logical retirement before physical cleanup.
+    /// The observer runs under publication guards and updates only live catalogs.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::drop_database`].
+    #[doc(hidden)]
+    pub fn drop_database_with_retirement(
+        &self,
+        name: &str,
+        on_retirement: impl FnOnce(&DatabaseMeta),
+    ) -> Result<(), CassieError> {
         let schema = self.ensure_families_ready()?.schema.clone();
         let metadata = self
             .database_metadata(name)?
@@ -293,7 +309,12 @@ impl Midge {
                 self.publication
                     .begin_database_retirement(family, &publication, name)?;
             self.with_schema_publication(|| {
-                self.finish_verified_database_drop(&schema, &metadata, &mut retirement)
+                self.finish_verified_database_drop(
+                    &schema,
+                    &metadata,
+                    &mut retirement,
+                    on_retirement,
+                )
             })
         })
     }
@@ -303,6 +324,7 @@ impl Midge {
         schema: &ColumnFamilyHandle,
         metadata: &DatabaseMeta,
         retirement: &mut DatabaseRetirement<'_>,
+        on_retirement: impl FnOnce(&DatabaseMeta),
     ) -> Result<(), CassieError> {
         let record = DatabaseLifecycleRecord {
             operation_id: Uuid::new_v4().to_string(),
@@ -344,8 +366,9 @@ impl Midge {
         self.database_families
             .write()
             .remove(&metadata.name.to_ascii_lowercase());
-        #[cfg(test)]
-        publication_tests::pause_after_drop_registry_retirement();
+        on_retirement(metadata);
+        #[cfg(any(test, feature = "storage-test-hooks"))]
+        retirement_test_hook::observe_retirement();
         let drop_result = self
             .wait_before_family_change(catalog_sequence)
             .and_then(|()| self.drop_physical_family_if_present(&metadata.physical_family));

@@ -91,7 +91,7 @@ fn should_retain_a_same_name_replacement_when_an_older_create_resumes_registrati
 }
 
 #[test]
-fn should_reject_late_graph_publication_after_sql_drop_and_same_name_create() {
+fn should_reject_late_graph_publication_for_a_replaced_database() {
     // Arrange
     let cassie = fixture();
     let replacement_session = cassie.create_session("root", None);

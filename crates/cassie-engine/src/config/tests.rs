@@ -532,7 +532,7 @@ const ADMISSION_LIMITS: [(&str, AdmissionLimitField); 8] = [
 ];
 
 #[test]
-fn should_accept_maximum_admission_limits_from_environment_and_at_runtime() {
+fn should_accept_maximum_admission_limits() {
     // Arrange
     let maximum = tokio::sync::Semaphore::MAX_PERMITS;
     let values = ADMISSION_LIMITS.map(|(key, _)| (key, maximum.to_string()));

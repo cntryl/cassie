@@ -22,6 +22,7 @@ const OVERFLOW: usize = 16;
 const HELD_OVERFLOW: usize = 8;
 const BURST: usize = 24;
 const DEADLINE: Duration = Duration::from_secs(30);
+const CANCEL_DEADLINE: Duration = Duration::from_secs(5);
 const QUERY: &str = "SELECT id, title FROM bench_documents WHERE title = $1 LIMIT 20";
 
 struct Connected {
@@ -177,7 +178,7 @@ impl Storm {
         );
         drop(held);
 
-        let _cancel_statement = self.cancel_held_query().await;
+        self.cancel_held_query().await;
 
         close(self.sessions.pop().expect("occupied session")).await;
         let recovery_started = Instant::now();
@@ -214,57 +215,45 @@ impl Storm {
         );
         BURST
     }
-    async fn cancel_held_query(&mut self) -> tokio_postgres::Statement {
-        // Keep a portal suspended so its query cancellation remains registered.
-        let transaction = self.sessions[0]
-            .client
-            .transaction()
-            .await
-            .expect("begin cancellation transaction");
-        let statement = transaction.prepare(QUERY).await.expect("prepare portal");
-        let portal = transaction
-            .bind(&statement, &[&"title-1"])
-            .await
-            .expect("bind portal");
-        assert_eq!(
-            transaction
-                .query_portal(&portal, 1)
+    async fn cancel_held_query(&self) {
+        let client = &self.sessions[0].client;
+        let cancel_token = client.cancel_token();
+        let (_pause, entered, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        let cancel = async {
+            tokio::task::spawn_blocking(move || entered.recv_timeout(CANCEL_DEADLINE))
                 .await
-                .expect("first page")
-                .len(),
-            1
-        );
-        let mut cancel_socket = tokio::net::TcpStream::connect(self.address)
-            .await
-            .expect("connect cancellation lane");
-        transaction
-            .cancel_token()
-            .cancel_query_raw(&mut cancel_socket, NoTls)
-            .await
-            .expect("send cancellation");
-        let mut byte = [0_u8; 1];
-        assert_eq!(
-            tokio::time::timeout(DEADLINE, cancel_socket.read(&mut byte))
+                .expect("sleep-entry observer task")
+                .expect("query reached the sleep boundary");
+            let mut cancel_socket = tokio::net::TcpStream::connect(self.address)
                 .await
-                .expect("cancellation closes")
-                .expect("cancellation read"),
-            0,
-            "cancel response is silent"
-        );
-        let error = transaction
-            .query_portal(&portal, 1)
-            .await
-            .expect_err("portal canceled");
+                .expect("connect cancellation lane");
+            cancel_token
+                .cancel_query_raw(&mut cancel_socket, NoTls)
+                .await
+                .expect("send cancellation");
+            let mut byte = [0_u8; 1];
+            assert_eq!(
+                cancel_socket
+                    .read(&mut byte)
+                    .await
+                    .expect("cancellation EOF"),
+                0,
+                "cancel response is silent"
+            );
+            resume.send(()).expect("resume the canceled query");
+        };
+        // Poll both peers on the benchmark's current-thread runtime so the
+        // server can capture the thread-local pause for this query.
+        let (result, ()) = tokio::time::timeout(CANCEL_DEADLINE, async {
+            tokio::join!(client.simple_query("SELECT pg_sleep(30)"), cancel)
+        })
+        .await
+        .expect("the active query is canceled promptly");
+        let error = result.expect_err("the active query returns a cancellation error");
         assert_eq!(
             error.code().map(tokio_postgres::error::SqlState::code),
             Some("57014")
         );
-        drop(portal);
-        transaction
-            .rollback()
-            .await
-            .expect("rollback canceled transaction");
-        statement
     }
 }
 

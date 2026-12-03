@@ -19,7 +19,7 @@ use tracing::dispatcher::Dispatch;
 use tracing::instrument::WithSubscriber as _;
 use zeroize::Zeroizing;
 
-use super::{stage_identity, ActiveIdentity, ServerTls, ValidatedIdentity};
+use super::{stage_identity, ActiveIdentity, BlockingValidation, ServerTls, ValidatedIdentity};
 use crate::app::CassieError;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -133,16 +133,6 @@ impl AcmSource {
     async fn refresh(&self, active: &ActiveIdentity) -> Result<(), AcmError> {
         let identity = self.export().await?;
         active.install_managed(identity, self.clock)
-    }
-}
-
-struct BlockingValidation<T>(tokio::task::JoinHandle<T>);
-
-impl<T> Drop for BlockingValidation<T> {
-    fn drop(&mut self) {
-        // Abort a queued operation. Tokio cannot interrupt one already
-        // running, and that operation can only return a staged identity.
-        self.0.abort();
     }
 }
 

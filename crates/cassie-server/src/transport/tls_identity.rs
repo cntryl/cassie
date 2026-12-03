@@ -10,9 +10,21 @@ use x509_parser::nom::Parser;
 
 mod acm;
 mod expiry;
+mod file;
 
 pub(crate) use acm::load_acm_tls;
 pub(crate) use expiry::{ActiveIdentity, ExpiryObserver, ServerTls, ValidatedIdentity};
+pub(crate) use file::load_file_tls;
+
+struct BlockingValidation<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for BlockingValidation<T> {
+    fn drop(&mut self) {
+        // Tokio can abort queued blocking work. Already running work may
+        // finish, and its publication still checks listener ownership.
+        self.0.abort();
+    }
+}
 
 pub(crate) fn pem_error_detail(error: &pem::Error) -> Cow<'static, str> {
     Cow::Borrowed(match error {

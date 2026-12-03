@@ -10,6 +10,7 @@ use time::OffsetDateTime;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
 use super::acm::{AcmError, AcmRefresh};
+use super::file::FileResolver;
 
 const CHECK_PERIOD: Duration = Duration::from_secs(60);
 const WARNING_WINDOW: time::Duration = time::Duration::days(30);
@@ -29,7 +30,12 @@ impl ValidatedIdentity {
 pub(crate) struct ServerTls {
     pub(super) config: Arc<ServerConfig>,
     active: Arc<ActiveIdentity>,
-    acm: Option<AcmRefresh>,
+    refresh: Option<IdentityRefresh>,
+}
+
+enum IdentityRefresh {
+    Acm(AcmRefresh),
+    File(Arc<FileResolver>),
 }
 
 impl ServerTls {
@@ -37,18 +43,31 @@ impl ServerTls {
         Self {
             config: Arc::new(config),
             active,
-            acm: None,
+            refresh: None,
         }
     }
 
     pub(super) fn with_acm(mut self, refresh: AcmRefresh) -> Self {
-        self.acm = Some(refresh);
+        self.refresh = Some(IdentityRefresh::Acm(refresh));
+        self
+    }
+
+    pub(super) fn with_file(mut self, resolver: Arc<FileResolver>) -> Self {
+        self.refresh = Some(IdentityRefresh::File(resolver));
         self
     }
 
     #[cfg(test)]
     pub(super) fn active_for_test(&self) -> Arc<ActiveIdentity> {
         Arc::clone(&self.active)
+    }
+
+    #[cfg(test)]
+    pub(super) fn file_for_test(&self) -> Arc<FileResolver> {
+        let Some(IdentityRefresh::File(resolver)) = &self.refresh else {
+            panic!("file-selected TLS identity");
+        };
+        Arc::clone(resolver)
     }
 }
 
@@ -124,6 +143,17 @@ impl ActiveIdentity {
             self.install_locked(&mut state, identity, now);
         }
         Ok(())
+    }
+
+    pub(super) fn install_file_from_worker(
+        &self,
+        identity: ValidatedIdentity,
+        now: OffsetDateTime,
+    ) {
+        let mut state = self.state.write().expect("TLS identity lock");
+        if state.warning.is_some() {
+            self.install_locked(&mut state, identity, now);
+        }
     }
 
     fn install_locked(
@@ -209,7 +239,7 @@ impl ExpiryObserver {
     pub(super) fn refresh_for_test(&self) -> tokio::task::AbortHandle {
         self.refresh
             .as_ref()
-            .expect("managed listener refresh")
+            .expect("listener identity refresh")
             .abort_handle()
     }
 
@@ -221,10 +251,13 @@ impl ExpiryObserver {
             Some(ServerTls {
                 config,
                 active,
-                acm,
+                refresh,
             }) => {
                 let mut observer = Self::observe(Arc::clone(&active), now);
-                observer.refresh = acm.map(|refresh| refresh.spawn(active));
+                observer.refresh = refresh.map(|refresh| match refresh {
+                    IdentityRefresh::Acm(acm) => acm.spawn(active),
+                    IdentityRefresh::File(files) => files.spawn(),
+                });
                 (Some(config), observer)
             }
             None => (

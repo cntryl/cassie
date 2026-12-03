@@ -39,7 +39,13 @@ async fn execute_setup(
     client.write_all(sql.as_bytes()).await.unwrap();
     client.write_u8(0).await.unwrap();
     let transport = crate::transport::TimedWriteTransport::new(
-        PgwireTransport::Plain(stream),
+        PgwireTransport::Plain {
+            socket: stream,
+            prefix: [0; 8],
+            prefix_len: 0,
+            position: 0,
+            read_error: None,
+        },
         Duration::from_secs(10),
     );
     let (reader, _) = tokio::io::split(transport);

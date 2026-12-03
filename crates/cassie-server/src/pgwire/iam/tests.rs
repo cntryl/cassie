@@ -469,6 +469,52 @@ fn should_require_current_iam_authority_for_driver_connections() {
 }
 
 #[test]
+fn should_distinguish_iam_throttling_from_invalid_credentials() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let config = crate::config::CassieRuntimeConfig {
+                pgwire_aws_iam_trust_file: Some("fixture-trust.json".into()),
+                password: "test-root".into(),
+                auth_user_attempts_per_minute: 1,
+                auth_ip_attempts_per_minute: 1,
+                ..crate::config::CassieRuntimeConfig::default()
+            };
+            let cassie = std::sync::Arc::new(
+                crate::Cassie::new_in_memory_with_config(config.clone()).unwrap(),
+            );
+            cassie.startup().unwrap();
+            let (server_tls, client_tls) = tls_identities();
+            let issuer = rotation_tests::IssuerFixture::start(vec![]).await;
+            let (address, server) =
+                start_fixture_pgwire(cassie, config, server_tls, &issuer, 2).await;
+
+            // Act
+            let invalid = connect_driver(address, &client_tls, "invalid-token")
+                .await
+                .expect_err("invalid IAM token");
+            let throttled = connect_driver(address, &client_tls, "invalid-token")
+                .await
+                .expect_err("throttled IAM token");
+
+            // Assert
+            assert_eq!(
+                invalid.code(),
+                Some(&tokio_postgres::error::SqlState::INVALID_AUTHORIZATION_SPECIFICATION)
+            );
+            assert_eq!(
+                throttled.code(),
+                Some(&tokio_postgres::error::SqlState::TOO_MANY_CONNECTIONS)
+            );
+            assert_eq!(issuer.requests(), 0);
+            server.await.unwrap();
+        });
+}
+
+#[test]
 fn should_never_challenge_for_credentials_on_invalid_iam_transport_configuration() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()

@@ -29,6 +29,9 @@ pub struct QuerySnapshot {
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct RestSnapshot {
+    pub active_overflow_connections: u64,
+    pub admission_events_total: BTreeMap<String, u64>,
+    pub active_blocking_workers: u64,
     pub requests_total: u64,
     pub latency_ms_total: u64,
     pub by_method: BTreeMap<String, u64>,
@@ -43,6 +46,9 @@ pub struct RestSnapshot {
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct PgwireSnapshot {
+    pub active_overflow_connections: u64,
+    pub admission_events_total: BTreeMap<String, u64>,
+    pub active_password_auth_workers: u64,
     pub active_sessions: u64,
     pub sessions_started_total: u64,
     pub sessions_finished_total: u64,

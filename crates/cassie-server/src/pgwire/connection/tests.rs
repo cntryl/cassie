@@ -7,6 +7,44 @@ use std::task::{Context, Poll};
 use tokio::io::AsyncWrite;
 
 #[test]
+fn should_leave_authentication_tokens_untouched_when_password_workers_are_full() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut config = CassieRuntimeConfig {
+                password: "test password".to_string(),
+                auth_user_attempts_per_minute: 1,
+                auth_ip_attempts_per_minute: 1,
+                ..CassieRuntimeConfig::default()
+            };
+            config.limits.max_password_auth_workers = 1;
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(config).unwrap());
+            cassie.startup().unwrap();
+            let permit = cassie.runtime().try_begin_password_auth().unwrap();
+            let context = || PasswordAuthContext {
+                user: "root".to_string(),
+                database: None,
+                peer_ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                iam: None,
+            };
+
+            // Act
+            let full = authenticate_startup_credential(Arc::clone(&cassie), context(), "wrong".to_string()).await;
+            drop(permit);
+            let invalid = authenticate_startup_credential(Arc::clone(&cassie), context(), "wrong".to_string()).await;
+            let throttled = authenticate_startup_credential(cassie, context(), "wrong".to_string()).await;
+
+            // Assert
+            assert!(matches!(full, Err(CassieError::Execution(message)) if message == "password authentication capacity exhausted"));
+            assert!(matches!(invalid, Err(CassieError::Unauthorized)));
+            assert!(matches!(throttled, Err(CassieError::AuthenticationRateLimited)));
+        });
+}
+
+#[test]
 fn should_encode_internal_char_zero_with_identity_codes() {
     // Arrange
     let values = ["", "a", "d", "too long"];

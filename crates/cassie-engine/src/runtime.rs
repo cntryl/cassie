@@ -27,6 +27,8 @@ pub mod accounted;
 mod adaptive_metrics;
 #[path = "runtime/admission.rs"]
 mod admission;
+mod parallel_metrics;
+pub use admission::OverflowGuard;
 #[path = "runtime/aggregate_test_pause.rs"]
 pub(crate) mod aggregate_test_pause;
 #[path = "runtime/cache_state.rs"]
@@ -224,6 +226,10 @@ pub struct RuntimeState {
     index_feedback_epoch: AtomicU64,
     active_query_permits: AtomicU64,
     active_operator_workers: AtomicU64,
+    password_auth_workers: Arc<tokio::sync::Semaphore>,
+    rest_blocking_workers: Arc<tokio::sync::Semaphore>,
+    pgwire_overflow_connections: AtomicU64,
+    rest_overflow_connections: AtomicU64,
     pgwire_backends: pgwire_state::PgwireBackendRegistry,
     graph_exact_reads: std::sync::atomic::AtomicBool,
 }
@@ -237,6 +243,12 @@ impl RuntimeState {
         metrics.execution_result_cache.max_entries =
             limits.execution_result_cache_max_entries as u64;
         metrics.execution_result_cache.max_bytes = limits.execution_result_cache_max_bytes as u64;
+        let password_auth_workers = Arc::new(tokio::sync::Semaphore::new(
+            limits.max_password_auth_workers.max(1),
+        ));
+        let rest_blocking_workers = Arc::new(tokio::sync::Semaphore::new(
+            limits.rest_max_blocking_workers.max(1),
+        ));
         Self {
             limits,
             metrics: Mutex::new(metrics),
@@ -252,6 +264,10 @@ impl RuntimeState {
             index_feedback_epoch: AtomicU64::new(0),
             active_query_permits: AtomicU64::new(0),
             active_operator_workers: AtomicU64::new(0),
+            password_auth_workers,
+            rest_blocking_workers,
+            pgwire_overflow_connections: AtomicU64::new(0),
+            rest_overflow_connections: AtomicU64::new(0),
             pgwire_backends: pgwire_state::PgwireBackendRegistry::default(),
             graph_exact_reads: std::sync::atomic::AtomicBool::new(false),
         }
@@ -806,113 +822,6 @@ impl RuntimeState {
 
         let mut metrics = self.metrics.lock().expect("runtime metrics");
         metrics.feedback.evictions += evictions;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_covering_index_scan(&self, rows: usize) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.covering_indexes.scans += 1;
-        metrics.covering_indexes.row_fetches_avoided += rows as u64;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_covering_index_fallback(&self) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.covering_indexes.fallback_scans += 1;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_aggregate_acceleration(&self, accelerated_segments: usize) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.aggregate_acceleration.scans += 1;
-        metrics.aggregate_acceleration.accelerated_segments += accelerated_segments as u64;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if the runtime metrics lock is poisoned.
-    pub fn record_direct_aggregate_acceleration(&self) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.aggregate_acceleration.direct_scans += 1;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_aggregate_acceleration_row_blob_fallback(&self) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.aggregate_acceleration.row_blob_fallbacks += 1;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_parallel_scan(&self, workers: usize, shards: usize, rows: usize) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.parallel_scans.scans += 1;
-        metrics.parallel_scans.workers += workers as u64;
-        metrics.parallel_scans.shards += shards as u64;
-        metrics.parallel_scans.rows += rows as u64;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_parallel_scan_fallback(&self) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.parallel_scans.fallback_scans += 1;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_parallel_scoring(&self, workers: usize, partitions: usize, rows: usize) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.parallel_scoring.scorings += 1;
-        metrics.parallel_scoring.workers += workers as u64;
-        metrics.parallel_scoring.partitions += partitions as u64;
-        metrics.parallel_scoring.rows += rows as u64;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_parallel_scoring_fallback(&self) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.parallel_scoring.fallback_scorings += 1;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_parallel_aggregation(
-        &self,
-        workers: usize,
-        partitions: usize,
-        rows: usize,
-        groups: usize,
-    ) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.parallel_aggregation.aggregations += 1;
-        metrics.parallel_aggregation.workers += workers as u64;
-        metrics.parallel_aggregation.partitions += partitions as u64;
-        metrics.parallel_aggregation.rows += rows as u64;
-        metrics.parallel_aggregation.groups += groups as u64;
-    }
-
-    /// # Panics
-    ///
-    /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_parallel_aggregation_fallback(&self, reason: impl Into<String>) {
-        let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.parallel_aggregation.fallback_aggregations += 1;
-        metrics.parallel_aggregation.last_fallback_reason = reason.into();
     }
 
     /// # Panics

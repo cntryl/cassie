@@ -90,6 +90,10 @@ fn should_reject_pgwire_connections_over_admission_limit() {
         let mut overflow = tokio::net::TcpStream::connect(addr)
             .await
             .expect("connect overflow pgwire");
+        overflow
+            .write_all(&[0, 0, 0, 8, 0, 3, 0, 0])
+            .await
+            .expect("startup frame");
         let (tag, payload) = read_wire_frame(&mut overflow).await;
 
         // Assert
@@ -224,6 +228,10 @@ fn should_emit_no_plaintext_pgwire_rejection_before_required_tls() {
         let mut overflow = tokio::net::TcpStream::connect(address)
             .await
             .expect("connect overflow pgwire");
+        overflow
+            .write_all(&[0, 0, 0, 8, 0, 3, 0, 0])
+            .await
+            .expect("plaintext startup");
         let mut byte = [0_u8; 1];
         let observed = tokio::time::timeout(
             std::time::Duration::from_millis(250),
@@ -295,5 +303,176 @@ fn should_return_rest_admission_503_over_tls() {
     });
 
     let _ = std::fs::remove_dir_all(path);
+    let _ = std::fs::remove_dir_all(tls_dir);
+}
+
+#[test]
+fn should_bound_rest_tls_admission_until_capacity_recovers() {
+    // Arrange
+    let (tls_dir, certificate, key) = tls_identity("rest-handshake-cap");
+    let mut config = runtime_config_with_limits(256, 2);
+    config.rest_tls_cert_file = Some(certificate.to_string_lossy().into_owned());
+    config.rest_tls_key_file = Some(key.to_string_lossy().into_owned());
+    config.limits.rest_max_pending_tls_handshakes = 1;
+    config.limits.rest_max_overflow_connections = 1;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+            cassie.startup().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = std::sync::Arc::new(cassie::shutdown::Shutdown::new());
+            let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
+                listener,
+                cassie.clone(),
+                std::sync::Arc::clone(&shutdown),
+            ));
+            let held = tokio::net::TcpStream::connect(address).await.unwrap();
+            let guard = std::time::Duration::from_secs(10);
+            tokio::time::timeout(guard, async {
+                while cassie
+                    .runtime()
+                    .snapshot()
+                    .rest
+                    .admission_events_total
+                    .get("connection_admitted")
+                    .copied()
+                    .unwrap_or(0)
+                    == 0
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let overflow = tokio::net::TcpStream::connect(address).await.unwrap();
+            tokio::time::timeout(guard, async {
+                while cassie.runtime().snapshot().rest.active_overflow_connections != 1 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+
+            // Act
+            let mut closed = tokio::net::TcpStream::connect(address).await.unwrap();
+            let mut byte = [0];
+            let read = tokio::time::timeout(guard, closed.read(&mut byte))
+                .await
+                .unwrap();
+            drop(overflow);
+            drop(held);
+            tokio::time::timeout(guard, async {
+                loop {
+                    let metrics = cassie.runtime().snapshot().rest;
+                    if metrics.active_overflow_connections == 0
+                        && metrics
+                            .admission_events_total
+                            .get("handshake_finished")
+                            .copied()
+                            .unwrap_or(0)
+                            > 0
+                    {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let client = client_trusting_test_certificate(&certificate);
+            let recovered = tokio::time::timeout(
+                guard,
+                client.get(format!("https://{address}/health")).send(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+            // Assert
+            assert!(matches!(read, Ok(0) | Err(_)));
+            assert!(recovered.status().is_success());
+            let events = cassie.runtime().snapshot().rest.admission_events_total;
+            assert!(events.get("handshake_saturated").copied().unwrap_or(0) > 0);
+            assert!(events.get("overflow_saturated").copied().unwrap_or(0) > 0);
+            shutdown.request();
+            server.await.unwrap().unwrap();
+        });
+    let _ = std::fs::remove_dir_all(tls_dir);
+}
+
+#[test]
+fn should_wait_for_rest_tls_handshake_capacity_before_overflow_response() {
+    // Arrange
+    let (tls_dir, certificate, key) = tls_identity("rest-overflow-waits");
+    let mut config = runtime_config_with_limits(256, 2);
+    config.rest_tls_cert_file = Some(certificate.to_string_lossy().into_owned());
+    config.rest_tls_key_file = Some(key.to_string_lossy().into_owned());
+    config.limits.rest_max_pending_tls_handshakes = 1;
+    config.limits.rest_max_overflow_connections = 1;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let cassie = Cassie::new_in_memory_with_config(config).unwrap();
+            cassie.startup().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = std::sync::Arc::new(cassie::shutdown::Shutdown::new());
+            let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
+                listener,
+                cassie.clone(),
+                std::sync::Arc::clone(&shutdown),
+            ));
+            let held = tokio::net::TcpStream::connect(address).await.unwrap();
+            let guard = std::time::Duration::from_secs(10);
+            tokio::time::timeout(guard, async {
+                while cassie
+                    .runtime()
+                    .snapshot()
+                    .rest
+                    .admission_events_total
+                    .get("connection_admitted")
+                    .copied()
+                    .unwrap_or(0)
+                    == 0
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let client = client_trusting_test_certificate(&certificate);
+            let overflow = tokio::spawn(async move {
+                client.get(format!("https://{address}/health")).send().await
+            });
+            tokio::time::timeout(guard, async {
+                while cassie.runtime().snapshot().rest.active_overflow_connections != 1 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            tokio::task::yield_now().await;
+
+            // Act
+            let blocked_before_release = !overflow.is_finished();
+            drop(held);
+            let response = tokio::time::timeout(guard, overflow)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+
+            // Assert
+            assert!(blocked_before_release);
+            assert_eq!(response.status(), 503);
+            shutdown.request();
+            server.await.unwrap().unwrap();
+        });
     let _ = std::fs::remove_dir_all(tls_dir);
 }

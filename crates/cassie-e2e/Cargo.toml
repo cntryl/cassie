@@ -61,6 +61,7 @@ rust-stemmers.workspace = true
 rustix = { version = "1.1.6", features = ["process"] }
 
 [dev-dependencies]
+cassie-engine = { workspace = true, features = ["transport-test-hooks"] }
 cassie-storage = { workspace = true, features = ["storage-test-hooks"] }
 cntryl-midge = { workspace = true, features = ["failpoints"] }
 fail = "0.5.1"
@@ -359,6 +360,11 @@ path = "benches/tier5_scaling_lifecycle.rs"
 name = "tier5_scaling_transport"
 harness = false
 path = "benches/tier5_scaling_transport.rs"
+
+[[bench]]
+name = "tier5_connection_storm"
+harness = false
+path = "benches/tier5_connection_storm.rs"
 
 [[bench]]
 name = "tier5_time_series_mixed"

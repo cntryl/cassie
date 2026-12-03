@@ -23,7 +23,17 @@ comparable PostgreSQL interface.
 - Startup negotiates protocol version, user, database, and supported parameters.
 - Password authentication uses Cassie roles and stored password hashes.
 - Login roles require a non-empty password; `CREATE ROLE` and `ALTER ROLE` reject an empty password.
-- Invalid known and unknown users follow the same password-verification path. Process-local normalized-user and peer-IP token buckets bound authentication attempts; pgwire intentionally returns the same generic authentication failure when a limit is exhausted.
+- Invalid known and unknown users follow the same password-verification path and return the same authentication failure. Process-local normalized-user and peer-IP token buckets bound authentication attempts; an attempt consumes both credits only when both are available, and successful authentication refunds both. Pgwire password and IAM throttling return SQLSTATE `53300` with a generic throttling message; password-worker saturation returns `53300` with a distinct generic capacity message. Neither response identifies a bucket or validates credentials. REST returns `429` for throttling.
+
+When normal connection admission is full, bounded overflow capacity can process a
+pgwire cancel request or return `53300`, and can return REST `503`. Overflow work
+has a ten-second total deadline. At saturation Cassie may instead close the
+connection, and cancellation is best effort. A TLS-required pgwire listener
+never sends plaintext errors. Overflow work shares each listener's handshake
+limit and waits within its total deadline when that limit is full. Clients should retry retryable admission failures
+with bounded exponential backoff and jitter. REST health and metrics endpoints
+also share admission capacity and may be unavailable during saturation. These
+defaults are starting points, not deployment capacity guarantees.
 - Each authenticated connection is bound to one existing database.
 - Passwordless bootstrap is limited to embedded use without a network listener. Pgwire and REST listener startup reject an empty bootstrap password or a persisted passwordless bootstrap role.
 - The Cassie server binary requires an explicit `CASSIE_ROOT_PASSWORD`; there is no built-in bootstrap password. Non-loopback pgwire and REST listeners require a non-default credential plus Cassie-managed TLS unless `CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN=1` explicitly permits a trusted private hop behind a TLS-terminating reverse proxy or load balancer. Plaintext listener traffic must not be exposed directly to an untrusted network.

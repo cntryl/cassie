@@ -163,7 +163,7 @@ fn assert_observations(observed: &Observations, canaries: &[String]) {
         "wire_redaction_reader",
         "wire_redaction_unknown",
     ];
-    for (observation, user) in observed.wire.iter().zip(users) {
+    for (index, (observation, user)) in observed.wire.iter().zip(users).enumerate() {
         assert_secret_free(&observation.challenge.1, canaries);
         assert_secret_free(&observation.reply.1, canaries);
         assert_eq!(observation.challenge.0, b'R');
@@ -173,10 +173,13 @@ fn assert_observations(observed: &Observations, canaries: &[String]) {
         );
         assert_eq!(observation.reply.0, b'E');
         let fields = wire::parse_error_fields(&observation.reply.1);
-        // PostgreSQL names the requested user for every password failure, so
-        // known, unknown and throttled users differ only by that echoed name.
-        let message = format!("password authentication failed for user \"{user}\"");
-        for (field, expected) in [('S', "FATAL"), ('C', "28P01"), ('M', message.as_str())] {
+        let message = if index == 1 {
+            "authentication rate limit exceeded".to_string()
+        } else {
+            format!("password authentication failed for user \"{user}\"")
+        };
+        let code = if index == 1 { "53300" } else { "28P01" };
+        for (field, expected) in [('S', "FATAL"), ('C', code), ('M', message.as_str())] {
             assert!(
                 fields
                     .iter()
@@ -186,10 +189,6 @@ fn assert_observations(observed: &Observations, canaries: &[String]) {
             );
         }
     }
-    assert!(
-        observed.wire[0].reply == observed.wire[1].reply,
-        "known and throttled wire errors equal"
-    );
     let unknown = String::from_utf8_lossy(&observed.wire[2].reply.1)
         .replace("wire_redaction_unknown", "wire_redaction_reader");
     assert_eq!(

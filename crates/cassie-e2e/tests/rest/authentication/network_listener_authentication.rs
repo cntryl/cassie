@@ -343,7 +343,7 @@ fn should_authenticate_non_empty_password_on_loopback_pgwire_listener() {
 }
 
 #[test]
-fn should_keep_pgwire_authentication_envelope_generic_when_throttled() {
+fn should_distinguish_pgwire_throttling_from_invalid_credentials() {
     // Arrange
     let path = pgwire::data_dir("pgwire-auth-throttle");
     let config = CassieRuntimeConfig {
@@ -360,22 +360,25 @@ fn should_keep_pgwire_authentication_envelope_generic_when_throttled() {
             .await
             .expect("reserve listener");
         let address = listener.local_addr().expect("listener address");
-        drop(listener);
-        let server = tokio::spawn(cassie::pgwire::server::run_with_shutdown(
-            address.to_string(),
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
+            listener,
             Arc::new(cassie),
             config,
             Arc::new(cassie::shutdown::Shutdown::new()),
         ));
-        tokio::time::sleep(Duration::from_millis(50)).await;
 
         // Act
         let invalid = failed_pgwire_auth_payload(address).await;
         let throttled = failed_pgwire_auth_payload(address).await;
 
         // Assert
-        assert_eq!(throttled, invalid);
-        assert!(String::from_utf8_lossy(&throttled).contains("authentication failed"));
+        assert!(pgwire::parse_error_fields(&invalid)
+            .iter()
+            .any(|(key, value)| *key == 'C' && value == "28P01"));
+        assert!(pgwire::parse_error_fields(&throttled)
+            .iter()
+            .any(|(key, value)| *key == 'C' && value == "53300"));
+        assert!(String::from_utf8_lossy(&throttled).contains("authentication rate limit exceeded"));
         server.abort();
         let _ = server.await;
     });

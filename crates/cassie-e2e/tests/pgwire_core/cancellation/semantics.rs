@@ -8,7 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use super::support_pgwire as support;
 
 #[test]
-fn should_cancel_only_the_backend_given_matching_process_id_and_secret() {
+fn should_cancel_an_active_backend_when_normal_session_capacity_is_full() {
     // Arrange
     let path = support::data_dir("cancel-active-query");
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -19,6 +19,7 @@ fn should_cancel_only_the_backend_given_matching_process_id_and_secret() {
     runtime.block_on(async {
         let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
         crate::support_sql::test_root_password().clone_into(&mut config.password);
+        config.limits.pgwire_max_connections = 1;
         let cassie = Cassie::new_in_memory_with_config(config.clone()).unwrap();
         cassie.startup().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

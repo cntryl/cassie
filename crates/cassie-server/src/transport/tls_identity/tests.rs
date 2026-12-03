@@ -80,6 +80,10 @@ fn should_omit_malformed_pem_input_from_tls_startup_errors() {
             let file_key_error = load(file_certificate, file_key, None, None, 30_000).unwrap_err();
 
             // Assert
+            assert!(!file_cert_error
+                .to_string()
+                .contains(file_certificate.unwrap()));
+            assert!(!file_key_error.to_string().contains(file_key.unwrap()));
             for (part, error) in [
                 ("certificate", inline_cert_error),
                 ("private key", inline_key_error),
@@ -101,6 +105,40 @@ fn should_omit_malformed_pem_input_from_tls_startup_errors() {
         }
     }
     std::fs::remove_dir_all(path).expect("remove the TLS redaction fixture");
+}
+
+#[test]
+fn should_omit_tls_file_setting_values_from_startup_errors() {
+    // Arrange
+    const SENTINEL: &str = "synthetic-contents-in-path-setting";
+    let path =
+        std::env::temp_dir().join(format!("cassie-tls-file-source-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&path).expect("own the TLS file source fixture directory");
+    let certificate = path.join("cert.pem");
+    std::fs::write(&certificate, identity().cert.pem()).unwrap();
+    let misplaced = path.join(format!(
+        "-----BEGIN PRIVATE KEY-----\n{SENTINEL}\n-----END PRIVATE KEY-----"
+    ));
+
+    for (transport, load) in LOADERS {
+        // Act
+        let certificate_error = load(misplaced.to_str(), misplaced.to_str(), None, None, 30_000)
+            .expect_err("misplaced certificate settings must fail closed");
+        let key_error = load(certificate.to_str(), misplaced.to_str(), None, None, 30_000)
+            .expect_err("misplaced key settings must fail closed");
+
+        // Assert
+        for (error, setting) in [(certificate_error, "CERT_FILE"), (key_error, "KEY_FILE")] {
+            let diagnostic = error.to_string();
+            assert!(!diagnostic.contains(SENTINEL), "{transport}");
+            assert!(!diagnostic.contains("BEGIN PRIVATE KEY"), "{transport}");
+            assert!(diagnostic.contains(&format!(
+                "CASSIE_{}_TLS_{setting}",
+                transport.to_ascii_uppercase()
+            )));
+        }
+    }
+    std::fs::remove_dir_all(path).expect("remove the TLS file source fixture");
 }
 
 #[test]

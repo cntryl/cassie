@@ -12,6 +12,9 @@ use rustls::ServerConfig;
 use crate::app::CassieError;
 use crate::transport::tls_identity::{certified_key, pem_error_detail};
 
+const CERTIFICATE_FILE_SETTING: &str = "CASSIE_PGWIRE_TLS_CERT_FILE";
+const KEY_FILE_SETTING: &str = "CASSIE_PGWIRE_TLS_KEY_FILE";
+
 pub(crate) fn load_server_config(
     certificate_file: Option<&str>,
     key_file: Option<&str>,
@@ -100,37 +103,39 @@ fn certified_key_from_pem(
 fn read_certificates(
     path: &str,
 ) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, CassieError> {
-    let file = File::open(path).map_err(|error| tls_file_error("certificate", path, &error))?;
+    let file = File::open(path)
+        .map_err(|error| tls_file_error("certificate", CERTIFICATE_FILE_SETTING, &error))?;
     let certificates = rustls::pki_types::CertificateDer::pem_reader_iter(file)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| {
             CassieError::Execution(format!(
-                "invalid pgwire TLS certificate '{path}': {}",
+                "invalid pgwire TLS certificate file ({CERTIFICATE_FILE_SETTING}): {}",
                 pem_error_detail(&error)
             ))
         })?;
     if certificates.is_empty() {
         return Err(CassieError::Execution(format!(
-            "pgwire TLS certificate '{path}' contains no certificates"
+            "pgwire TLS certificate file ({CERTIFICATE_FILE_SETTING}) contains no certificates"
         )));
     }
     Ok(certificates)
 }
 
 fn read_private_key(path: &str) -> Result<rustls::pki_types::PrivateKeyDer<'static>, CassieError> {
-    let file = File::open(path).map_err(|error| tls_file_error("private key", path, &error))?;
+    let file = File::open(path)
+        .map_err(|error| tls_file_error("private key", KEY_FILE_SETTING, &error))?;
     rustls::pki_types::PrivateKeyDer::pem_reader_iter(file)
         .next()
         .transpose()
         .map_err(|error| {
             CassieError::Execution(format!(
-                "invalid pgwire TLS private key '{path}': {}",
+                "invalid pgwire TLS private key file ({KEY_FILE_SETTING}): {}",
                 pem_error_detail(&error)
             ))
         })?
         .ok_or_else(|| {
             CassieError::Execution(format!(
-                "pgwire TLS private key '{path}' contains no private key"
+                "pgwire TLS private key file ({KEY_FILE_SETTING}) contains no private key"
             ))
         })
 }
@@ -250,13 +255,16 @@ impl ReloadingFileResolver {
     }
 }
 
-fn tls_file_error(kind: &str, path: &str, error: &std::io::Error) -> CassieError {
+fn tls_file_error(kind: &str, setting: &str, error: &std::io::Error) -> CassieError {
     let detail = if error.kind() == ErrorKind::NotFound {
         "file not found"
     } else {
         "file could not be read"
     };
-    CassieError::Execution(format!("pgwire TLS {kind} '{path}': {detail}: {error}"))
+    CassieError::Execution(format!(
+        "pgwire TLS {kind} file ({setting}): {detail} ({})",
+        error.kind()
+    ))
 }
 
 #[cfg(test)]

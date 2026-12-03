@@ -5,10 +5,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::shutdown::Shutdown;
+use crate::transport::tls_identity::{load_acm_tls, ExpiryObserver, ServerTls};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
@@ -35,7 +37,7 @@ pub(super) async fn run_server(
     let listen: SocketAddr = addr.parse().map_err(|error| {
         CassieError::Execution(format!("invalid rest address '{addr}': {error}"))
     })?;
-    let tls_config = rest_tls_config(&cassie)?;
+    let tls_config = local_rest_tls_config(&cassie)?;
     let listener = TcpListener::bind(&listen)
         .await
         .map_err(|error| CassieError::Execution(error.to_string()))?;
@@ -49,7 +51,7 @@ pub(super) async fn run_bound_server(
     shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
 ) -> Result<(), CassieError> {
-    let tls_config = rest_tls_config(&cassie)?;
+    let tls_config = local_rest_tls_config(&cassie)?;
     let oidc = super::Oidc::from_env(&cassie)?;
     serve(listener, cassie, shutdown, admin_ui_dir, tls_config, oidc).await
 }
@@ -71,8 +73,11 @@ pub(in crate::rest) async fn run_oidc_test_listener(
     .await
 }
 
-fn rest_tls_config(cassie: &Cassie) -> Result<Option<Arc<rustls::ServerConfig>>, CassieError> {
+fn local_rest_tls_config(cassie: &Cassie) -> Result<Option<ServerTls>, CassieError> {
     let options = cassie.rest_tls_options();
+    if options.acm_cert_arn.is_some() {
+        return Ok(None);
+    }
     crate::rest::tls::load_server_config(
         options.certificate_path,
         options.private_key_path,
@@ -87,13 +92,24 @@ async fn serve(
     cassie: Cassie,
     shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
-    tls_config: Option<Arc<rustls::ServerConfig>>,
+    tls_config: Option<ServerTls>,
     oidc: Option<Arc<super::Oidc>>,
 ) -> Result<(), CassieError> {
     let actual_addr = listener
         .local_addr()
         .map_err(|error| CassieError::Execution(error.to_string()))?;
     cassie.validate_rest_network_listener(actual_addr)?;
+    let options = cassie.rest_tls_options();
+    let tls_config = if let Some(arn) = options.acm_cert_arn {
+        tokio::select! {
+            biased;
+            () = shutdown.wait() => return Ok(()),
+            result = load_acm_tls("rest", arn, options.refresh_interval_ms) => Some(result?),
+        }
+    } else {
+        tls_config
+    };
+    let (tls_config, mut expiry) = ExpiryObserver::start(tls_config, OffsetDateTime::now_utc());
     let (admission, handshakes, overflow) = connection_semaphores(&cassie);
     let cassie = Arc::new(cassie);
     let admin_ui = Arc::new(AdminUiStaticFiles::new(admin_ui_dir));
@@ -108,6 +124,7 @@ async fn serve(
                 tracing::info!(target: "rest", address = %actual_addr, "shutdown requested");
                 break;
             }
+            () = expiry.tick(OffsetDateTime::now_utc) => {}
             accept = listener.accept() => {
                 let (stream, peer) = match accept {
                     Ok(accepted) => { accept_backoff = Duration::from_millis(10); accepted }
@@ -159,25 +176,7 @@ async fn serve(
                 tokio::spawn(async move {
                     let _permit = permit;
                     if let Some(config) = tls_config {
-                        let outcome = tokio::time::timeout(
-                            REST_TLS_HANDSHAKE_TIMEOUT,
-                            TlsAcceptor::from(config).accept(stream),
-                        )
-                        .await;
-                        drop(handshake);
-                        cassie.runtime().record_rest_admission("handshake_finished");
-                        match outcome {
-                            Ok(Ok(stream)) => {
-                                serve_application(stream, cassie, admin_ui, true, peer.ip(), oidc).await;
-                            }
-                            Ok(Err(error)) => {
-                                tracing::debug!(%error, "rest TLS handshake rejected");
-                            }
-                            Err(_) => {
-                                cassie.runtime().record_rest_admission("handshake_timeout");
-                                tracing::debug!("rest TLS handshake timed out");
-                            }
-                        }
+                        serve_tls_application(stream, config, handshake, cassie, admin_ui, peer.ip(), oidc).await;
                     } else {
                         serve_application(stream, cassie, admin_ui, false, peer.ip(), oidc).await;
                     }
@@ -187,6 +186,36 @@ async fn serve(
     }
 
     Ok(())
+}
+
+async fn serve_tls_application(
+    stream: tokio::net::TcpStream,
+    config: Arc<rustls::ServerConfig>,
+    handshake: Option<tokio::sync::OwnedSemaphorePermit>,
+    cassie: Arc<Cassie>,
+    admin_ui: Arc<AdminUiStaticFiles>,
+    peer_ip: std::net::IpAddr,
+    oidc: Option<Arc<super::Oidc>>,
+) {
+    let outcome = tokio::time::timeout(
+        REST_TLS_HANDSHAKE_TIMEOUT,
+        TlsAcceptor::from(config).accept(stream),
+    )
+    .await;
+    drop(handshake);
+    cassie.runtime().record_rest_admission("handshake_finished");
+    match outcome {
+        Ok(Ok(stream)) => {
+            serve_application(stream, cassie, admin_ui, true, peer_ip, oidc).await;
+        }
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "rest TLS handshake rejected");
+        }
+        Err(_) => {
+            cassie.runtime().record_rest_admission("handshake_timeout");
+            tracing::debug!("rest TLS handshake timed out");
+        }
+    }
 }
 
 fn connection_semaphores(cassie: &Cassie) -> (Arc<Semaphore>, Arc<Semaphore>, Arc<Semaphore>) {

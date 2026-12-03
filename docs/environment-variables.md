@@ -24,7 +24,8 @@ source code.
 | `CASSIE_PGWIRE_TLS_KEY_FILE` | PEM private-key path | Unset | Pgwire TLS private key. Must be paired with `CASSIE_PGWIRE_TLS_CERT_FILE`. |
 | `CASSIE_PGWIRE_TLS_CERT_PEM` | PEM certificate-chain value | Unset | Pgwire TLS certificate chain supplied directly. Do not mix with file paths. |
 | `CASSIE_PGWIRE_TLS_KEY_PEM` | PEM private-key value | Unset | Pgwire TLS private key supplied directly. Do not mix with file paths. |
-| `CASSIE_PGWIRE_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Minimum interval between handshake-driven pgwire TLS identity checks. File identities can pick up replacements. |
+| `CASSIE_PGWIRE_TLS_ACM_CERT_ARN` | ACM certificate ARN | Unset | Exports a pgwire identity using the task's AWS credentials. Do not mix with file or PEM values. |
+| `CASSIE_PGWIRE_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Background interval for file and ACM refreshes. Full handshakes can detect file changes earlier. |
 | `CASSIE_PGWIRE_AWS_IAM_TRUST_FILE` | JSON file path | Unset | Enables the AWS IAM pgwire selector when TLS and a root password are configured. See [AWS IAM workload authentication](pgwire-iam-authentication.md). |
 | `CASSIE_PGWIRE_WORKLOAD_TRUST_FILE` | JSON file path | Unset | Enables the AWS, Azure, Google Cloud, and Kubernetes pgwire workload selector when TLS and a root password are configured. Choose file-based or flat trust per server. See [pgwire workload authentication](pgwire-iam-authentication.md). |
 | `CASSIE_PGWIRE_AWS_IAM_ACCOUNT_ID` | 12-digit account ID | Unset | Flat AWS trust. Set with the AWS issuer and audience. |
@@ -40,7 +41,8 @@ source code.
 | `CASSIE_REST_TLS_KEY_FILE` | PEM private-key path | Unset | REST TLS private key. Must be paired with `CASSIE_REST_TLS_CERT_FILE`. |
 | `CASSIE_REST_TLS_CERT_PEM` | PEM certificate-chain value | Unset | REST TLS certificate chain supplied directly. Do not mix with file paths. |
 | `CASSIE_REST_TLS_KEY_PEM` | PEM private-key value | Unset | REST TLS private key supplied directly. Do not mix with file paths. |
-| `CASSIE_REST_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Minimum interval between handshake-driven REST TLS identity checks. File identities can pick up replacements. |
+| `CASSIE_REST_TLS_ACM_CERT_ARN` | ACM certificate ARN | Unset | Exports a REST identity using the task's AWS credentials. Do not mix with file or PEM values. |
+| `CASSIE_REST_TLS_REFRESH_INTERVAL_MS` | Positive integer milliseconds | `30000` | Background interval for file and ACM refreshes. Full handshakes can detect file changes earlier. |
 | `CASSIE_REST_EXTERNAL_HTTPS` | Boolean | `false` | Allows a private REST HTTP listener behind a trusted HTTPS edge. Enables HSTS and `Secure` login/logout cookies. Pgwire TLS policy remains in effect, and forwarding headers are not trusted. |
 | `CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN` | Boolean | `false` | Allows a plaintext non-loopback listener only for a trusted private hop behind a TLS terminator. |
 | `CASSIE_ADMIN_UI_DIR` | Directory path | `./ui/dist` | Directory containing the built Admin UI assets. |
@@ -48,21 +50,37 @@ source code.
 ### TLS identity sources and rotation
 
 For a TLS-enabled listener, configure one complete pair of file paths or PEM
-values. Mixed sources, partial pairs and unusable identities fail startup.
+values, or one ACM certificate ARN. Mixed sources, partial pairs and unusable
+identities fail startup.
 Cassie checks certificate syntax throughout the chain and checks the leaf
 certificate against its private key.
 
-File identities are read at startup and on the first new handshake. Subsequent
-handshakes check the files after the listener's refresh interval has elapsed
-since the previous attempt. A valid replacement is presented to new TLS
-connections. A failed read or validation logs a warning, keeps the last valid
-identity and retries on a later eligible handshake. Established sessions
-continue using the TLS connection they already negotiated. These checks run at
-handshake time, without a file watcher or background timer.
+File identities are read at startup and at the listener's refresh interval,
+including while idle. Full TLS handshakes also check the files' metadata and can
+load a detected replacement before the next interval. The periodic read covers
+changes that preserve file metadata. Certificate and key paths must resolve
+to regular files. A failed read or validation logs a warning
+and keeps the last valid certificate and expiry until a later refresh succeeds.
+Established sessions continue using the TLS connection they already negotiated.
 
 The PEM-value source uses the values loaded into the running process at
 startup. Handshake checks reuse those values. To serve a different PEM-value
 identity, start Cassie with the replacement values.
+
+The ACM source exports the certificate at startup and refreshes it on the
+listener's configured interval, including while idle. Cassie uses the ARN's
+region and the application's AWS credentials. A failed export or validation
+leaves the existing identity active and retries after the interval. See the
+[AWS ACM certificate source guide](tls-acm-source.md).
+
+Pgwire and REST log the active leaf certificate's UTC expiry (`expires_at`)
+with the `protocol` field at listener startup and whenever a different
+certificate chain becomes active. Each TLS listener checks the active expiry at
+startup, on replacement, and once a minute while serving, even with no
+connections. It warns when the certificate has at most 30 days left and when it
+has expired. A rejected refresh leaves the previous certificate and expiry
+active. The minute check only observes expiry. File and ACM interval refreshes
+run in listener-owned background tasks.
 
 Listener values must be literal socket addresses such as `127.0.0.1:5432`,
 `0.0.0.0:8080`, or `[::1]:5432`. Hostnames are not supported, and malformed

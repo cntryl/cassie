@@ -1,6 +1,4 @@
 use std::fmt;
-use std::fs::File;
-use std::io::ErrorKind;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
@@ -8,12 +6,13 @@ use rustls::pki_types::pem::PemObject;
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::ServerConfig;
+use time::OffsetDateTime;
 
 use crate::app::CassieError;
-use crate::transport::tls_identity::{certified_key, pem_error_detail};
-
-const CERTIFICATE_FILE_SETTING: &str = "CASSIE_PGWIRE_TLS_CERT_FILE";
-const KEY_FILE_SETTING: &str = "CASSIE_PGWIRE_TLS_KEY_FILE";
+use crate::transport::tls_identity::{
+    load_file_tls, pem_error_detail, stage_identity, ActiveIdentity, ServerTls, ValidatedIdentity,
+    PGWIRE_FILE_SETTINGS,
+};
 
 pub(crate) fn load_server_config(
     certificate_file: Option<&str>,
@@ -21,7 +20,7 @@ pub(crate) fn load_server_config(
     certificate_pem: Option<&str>,
     key_pem: Option<&str>,
     refresh_interval_ms: u64,
-) -> Result<Option<Arc<ServerConfig>>, CassieError> {
+) -> Result<Option<ServerTls>, CassieError> {
     if certificate_pem.is_some() || key_pem.is_some() {
         let (Some(certificate_pem), Some(key_pem)) = (certificate_pem, key_pem) else {
             return Err(CassieError::Execution(
@@ -33,34 +32,26 @@ pub(crate) fn load_server_config(
     let (Some(certificate_file), Some(key_file)) = (certificate_file, key_file) else {
         return Ok(None);
     };
-    let certificates = read_certificates(certificate_file)?;
-    let private_key = read_private_key(key_file)?;
-    let certified_key = certified_key(certificates, private_key)
-        .map_err(|error| CassieError::Execution(format!("invalid pgwire TLS identity: {error}")))?;
-    let resolver = Arc::new(ReloadingFileResolver {
-        certificate_file: certificate_file.to_string(),
-        key_file: key_file.to_string(),
-        certified_key: RwLock::new(Arc::new(certified_key)),
-        refresh_at: RwLock::new(SystemTime::UNIX_EPOCH),
-        refresh_interval: Duration::from_millis(refresh_interval_ms),
-        refresh_gate: Mutex::new(()),
-    });
-    let config = ServerConfig::builder()
-        .with_no_client_auth()
-        .with_cert_resolver(resolver);
-    Ok(Some(Arc::new(config)))
+    load_file_tls(
+        PGWIRE_FILE_SETTINGS,
+        certificate_file,
+        key_file,
+        refresh_interval_ms,
+    )
+    .map(Some)
 }
 
 fn build_pem_server_config(
     certificate_pem: &str,
     key_pem: &str,
     refresh_interval_ms: u64,
-) -> Result<Option<Arc<ServerConfig>>, CassieError> {
-    let certified_key = certified_key_from_pem(certificate_pem, key_pem)?;
+) -> Result<Option<ServerTls>, CassieError> {
+    let identity = identity_from_pem(certificate_pem, key_pem)?;
+    let identity = Arc::new(ActiveIdentity::new("pgwire", identity));
     let resolver = Arc::new(ReloadingPemResolver {
         certificate_pem: certificate_pem.to_string(),
         key_pem: key_pem.to_string(),
-        certified_key: RwLock::new(Arc::new(certified_key)),
+        identity: Arc::clone(&identity),
         refresh_at: RwLock::new(SystemTime::UNIX_EPOCH),
         refresh_interval: Duration::from_millis(refresh_interval_ms),
         refresh_gate: Mutex::new(()),
@@ -68,13 +59,13 @@ fn build_pem_server_config(
     let config = ServerConfig::builder()
         .with_no_client_auth()
         .with_cert_resolver(resolver);
-    Ok(Some(Arc::new(config)))
+    Ok(Some(ServerTls::new(config, identity)))
 }
 
-fn certified_key_from_pem(
+fn identity_from_pem(
     certificate_pem: &str,
     key_pem: &str,
-) -> Result<CertifiedKey, CassieError> {
+) -> Result<ValidatedIdentity, CassieError> {
     let certificates =
         rustls::pki_types::CertificateDer::pem_slice_iter(certificate_pem.as_bytes())
             .collect::<Result<Vec<_>, _>>()
@@ -96,78 +87,14 @@ fn certified_key_from_pem(
                 pem_error_detail(&error)
             ))
         })?;
-    certified_key(certificates, private_key)
+    stage_identity(certificates, &private_key)
         .map_err(|error| CassieError::Execution(format!("invalid pgwire TLS identity: {error}")))
-}
-
-fn read_certificates(
-    path: &str,
-) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, CassieError> {
-    let file = File::open(path)
-        .map_err(|error| tls_file_error("certificate", CERTIFICATE_FILE_SETTING, &error))?;
-    let certificates = rustls::pki_types::CertificateDer::pem_reader_iter(file)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| {
-            CassieError::Execution(format!(
-                "invalid pgwire TLS certificate file ({CERTIFICATE_FILE_SETTING}): {}",
-                pem_error_detail(&error)
-            ))
-        })?;
-    if certificates.is_empty() {
-        return Err(CassieError::Execution(format!(
-            "pgwire TLS certificate file ({CERTIFICATE_FILE_SETTING}) contains no certificates"
-        )));
-    }
-    Ok(certificates)
-}
-
-fn read_private_key(path: &str) -> Result<rustls::pki_types::PrivateKeyDer<'static>, CassieError> {
-    let file = File::open(path)
-        .map_err(|error| tls_file_error("private key", KEY_FILE_SETTING, &error))?;
-    rustls::pki_types::PrivateKeyDer::pem_reader_iter(file)
-        .next()
-        .transpose()
-        .map_err(|error| {
-            CassieError::Execution(format!(
-                "invalid pgwire TLS private key file ({KEY_FILE_SETTING}): {}",
-                pem_error_detail(&error)
-            ))
-        })?
-        .ok_or_else(|| {
-            CassieError::Execution(format!(
-                "pgwire TLS private key file ({KEY_FILE_SETTING}) contains no private key"
-            ))
-        })
-}
-
-struct ReloadingFileResolver {
-    certificate_file: String,
-    key_file: String,
-    certified_key: RwLock<Arc<CertifiedKey>>,
-    refresh_at: RwLock<SystemTime>,
-    refresh_interval: Duration,
-    refresh_gate: Mutex<()>,
-}
-
-impl fmt::Debug for ReloadingFileResolver {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ReloadingFileResolver")
-            .field("refresh_interval", &self.refresh_interval)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ResolvesServerCert for ReloadingFileResolver {
-    fn resolve(&self, _client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        Some(self.refresh())
-    }
 }
 
 struct ReloadingPemResolver {
     certificate_pem: String,
     key_pem: String,
-    certified_key: RwLock<Arc<CertifiedKey>>,
+    identity: Arc<ActiveIdentity>,
     refresh_at: RwLock<SystemTime>,
     refresh_interval: Duration,
     refresh_gate: Mutex<()>,
@@ -198,7 +125,7 @@ impl ReloadingPemResolver {
             .duration_since(now)
             .is_ok()
         {
-            return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
+            return self.identity.key();
         }
         let _guard = self.refresh_gate.lock().expect("TLS refresh gate");
         if self
@@ -208,73 +135,21 @@ impl ReloadingPemResolver {
             .duration_since(now)
             .is_ok()
         {
-            return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
+            return self.identity.key();
         }
         *self.refresh_at.write().expect("TLS refresh lock") = now + self.refresh_interval;
-        if let Ok(certified_key) = certified_key_from_pem(&self.certificate_pem, &self.key_pem) {
-            let certified_key = Arc::new(certified_key);
-            *self.certified_key.write().expect("TLS resolver lock") = Arc::clone(&certified_key);
-            certified_key
+        if let Ok(identity) = identity_from_pem(&self.certificate_pem, &self.key_pem) {
+            self.identity.install(identity, OffsetDateTime::now_utc())
         } else {
             tracing::warn!("pgwire TLS refresh rejected an invalid certificate identity");
-            Arc::clone(&self.certified_key.read().expect("TLS resolver lock"))
+            self.identity.key()
         }
     }
-}
-
-impl ReloadingFileResolver {
-    fn refresh(&self) -> Arc<CertifiedKey> {
-        let now = SystemTime::now();
-        if !self.refresh_interval.is_zero()
-            && now < *self.refresh_at.read().expect("TLS refresh lock")
-        {
-            return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
-        }
-        let _guard = self.refresh_gate.lock().expect("TLS refresh gate");
-        if !self.refresh_interval.is_zero()
-            && now < *self.refresh_at.read().expect("TLS refresh lock")
-        {
-            return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
-        }
-        *self.refresh_at.write().expect("TLS refresh lock") = now + self.refresh_interval;
-        if let (Ok(certificates), Ok(private_key)) = (
-            read_certificates(&self.certificate_file),
-            read_private_key(&self.key_file),
-        ) {
-            if let Ok(certified_key) = certified_key(certificates, private_key) {
-                let certified_key = Arc::new(certified_key);
-                *self.certified_key.write().expect("TLS resolver lock") =
-                    Arc::clone(&certified_key);
-                return certified_key;
-            }
-            tracing::warn!("pgwire TLS refresh rejected an invalid certificate identity");
-        } else {
-            tracing::warn!("pgwire TLS refresh could not read the configured certificate");
-        }
-        Arc::clone(&self.certified_key.read().expect("TLS resolver lock"))
-    }
-}
-
-fn tls_file_error(kind: &str, setting: &str, error: &std::io::Error) -> CassieError {
-    let detail = if error.kind() == ErrorKind::NotFound {
-        "file not found"
-    } else {
-        "file could not be read"
-    };
-    CassieError::Execution(format!(
-        "pgwire TLS {kind} file ({setting}): {detail} ({})",
-        error.kind()
-    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use super::{
-        certified_key, load_server_config, read_certificates, read_private_key,
-        ReloadingFileResolver,
-    };
+    use super::load_server_config;
 
     #[test]
     fn should_load_valid_pgwire_tls_pem_identity() {
@@ -310,45 +185,5 @@ mod tests {
         // Assert
         assert!(error.to_string().contains("PEM"));
         assert!(error.to_string().contains("together"));
-    }
-
-    #[test]
-    fn should_keep_the_last_good_certificate_when_a_file_refresh_is_invalid() {
-        // Arrange
-        let directory =
-            std::env::temp_dir().join(format!("cassie-pgwire-tls-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).expect("TLS test directory");
-        let certificate = directory.join("cert.pem");
-        let key = directory.join("key.pem");
-        let identity = rcgen::generate_simple_self_signed(vec!["localhost".to_string()])
-            .expect("certificate identity");
-        std::fs::write(&certificate, identity.cert.pem()).expect("certificate fixture");
-        std::fs::write(&key, identity.signing_key.serialize_pem()).expect("key fixture");
-        let certified = certified_key(
-            read_certificates(certificate.to_str().expect("certificate path"))
-                .expect("read certificate"),
-            read_private_key(key.to_str().expect("key path")).expect("read key"),
-        )
-        .expect("certified key");
-        let resolver = ReloadingFileResolver {
-            certificate_file: certificate.to_string_lossy().to_string(),
-            key_file: key.to_string_lossy().to_string(),
-            certified_key: std::sync::RwLock::new(Arc::new(certified)),
-            refresh_at: std::sync::RwLock::new(std::time::SystemTime::UNIX_EPOCH),
-            refresh_interval: std::time::Duration::ZERO,
-            refresh_gate: std::sync::Mutex::new(()),
-        };
-        let before = resolver.refresh();
-        let future_refresh = std::time::SystemTime::now() + std::time::Duration::from_hours(24);
-        *resolver.refresh_at.write().unwrap() = future_refresh;
-
-        // Act
-        std::fs::write(&certificate, b"invalid certificate").expect("invalid certificate write");
-        let after = resolver.refresh();
-
-        // Assert
-        assert!(Arc::ptr_eq(&before, &after));
-        assert_ne!(*resolver.refresh_at.read().unwrap(), future_refresh);
-        let _ = std::fs::remove_dir_all(directory);
     }
 }

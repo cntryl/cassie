@@ -39,6 +39,14 @@ reqwest.workspace = true
 url.workspace = true
 sql-json-path.workspace = true
 time.workspace = true
+x509-parser = "0.18.1"
+aws-config = { version = "=1.13.4", default-features = false, features = ["default-https-client", "rt-tokio"] }
+aws-sdk-acm = { version = "=1.132.0", default-features = false, features = ["default-https-client", "rt-tokio"] }
+pkcs8 = { version = "0.11.0", features = ["pem", "sha1-insecure"] }
+zeroize = "1.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

@@ -25,6 +25,7 @@ pub struct RestTlsOptions<'a> {
     pub private_key_path: Option<&'a str>,
     pub certificate_pem: Option<&'a str>,
     pub private_key_pem: Option<&'a str>,
+    pub acm_cert_arn: Option<&'a str>,
     pub refresh_interval_ms: u64,
     pub external_https: bool,
     pub allow_insecure_non_loopback: bool,
@@ -36,6 +37,7 @@ impl fmt::Debug for RestTlsOptions<'_> {
             .debug_struct("RestTlsOptions")
             .field("files_configured", &self.certificate_path.is_some())
             .field("pem_configured", &self.certificate_pem.is_some())
+            .field("acm_configured", &self.acm_cert_arn.is_some())
             .field("refresh_interval_ms", &self.refresh_interval_ms)
             .field("external_https", &self.external_https)
             .field(
@@ -81,6 +83,7 @@ pub struct Cassie {
     pub(crate) rest_tls_key_file: Option<String>,
     pub(crate) rest_tls_cert_pem: Option<String>,
     pub(crate) rest_tls_key_pem: Option<String>,
+    pub(crate) rest_tls_acm_cert_arn: Option<String>,
     pub(crate) rest_tls_refresh_interval_ms: u64,
     pub(crate) rest_external_https: bool,
     pub(crate) allow_insecure_non_loopback_listen: bool,
@@ -146,7 +149,9 @@ impl Cassie {
     /// Reports whether the REST listener has a configured TLS identity.
     #[must_use]
     pub fn rest_tls_enabled(&self) -> bool {
-        self.rest_tls_cert_file.is_some() || self.rest_tls_cert_pem.is_some()
+        self.rest_tls_cert_file.is_some()
+            || self.rest_tls_cert_pem.is_some()
+            || self.rest_tls_acm_cert_arn.is_some()
     }
 
     /// Reports whether direct TLS or the explicit external-HTTPS deployment
@@ -165,6 +170,7 @@ impl Cassie {
             private_key_path: self.rest_tls_key_file.as_deref(),
             certificate_pem: self.rest_tls_cert_pem.as_deref(),
             private_key_pem: self.rest_tls_key_pem.as_deref(),
+            acm_cert_arn: self.rest_tls_acm_cert_arn.as_deref(),
             refresh_interval_ms: self.rest_tls_refresh_interval_ms,
             external_https: self.rest_external_https,
             allow_insecure_non_loopback: self.allow_insecure_non_loopback_listen,

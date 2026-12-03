@@ -226,7 +226,7 @@ fn assert_pgwire_error_attributes(
             span.status.as_ref().map(|status| status.code) == Some(StatusCode::Error as i32);
         assert_eq!(failed, wire_code.is_some(), "{operation}");
         let Some(wire_code) = wire_code else {
-            assert!(span.attributes.is_empty());
+            assert_eq!(span.attributes.len(), 0);
             continue;
         };
         let [attribute] = span.attributes.as_slice() else {

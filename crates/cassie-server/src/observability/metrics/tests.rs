@@ -228,7 +228,7 @@ fn assert_exported_samples(receipt: &ExportMetricsServiceRequest) {
             _ => panic!("unexpected metric data kind"),
         };
         assert_eq!(points.len(), 1);
-        assert!(points[0].attributes.is_empty());
+        assert_eq!(points[0].attributes.len(), 0);
         let Some(Value::AsInt(value)) = points[0].value else {
             panic!("expected an integer point");
         };
@@ -259,7 +259,7 @@ impl MetricsService for SilentRecorder {
         &self,
         request: Request<ExportMetricsServiceRequest>,
     ) -> Result<Response<ExportMetricsServiceResponse>, Status> {
-        assert!(!request.into_inner().resource_metrics.is_empty());
+        assert_ne!(request.into_inner().resource_metrics.len(), 0);
         self.observed
             .send(())
             .map_err(|_| Status::unavailable("collector test receiver closed"))?;

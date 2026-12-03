@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
 use crate::shutdown::Shutdown;
-use crate::transport::tls_identity::{ExpiryObserver, ServerTls};
+use crate::transport::tls_identity::{load_acm_tls, ExpiryObserver, ServerTls};
 use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 
@@ -32,13 +32,11 @@ pub async fn run_with_shutdown(
         cassie.validate_network_listener(requested_address)?;
         crate::config::validate_pgwire_listener_transport(&config, requested_address)?;
     }
-    let tls_config = crate::pgwire::tls::load_server_config(
-        config.pgwire_tls_cert_file.as_deref(),
-        config.pgwire_tls_key_file.as_deref(),
-        config.pgwire_tls_cert_pem.as_deref(),
-        config.pgwire_tls_key_pem.as_deref(),
-        config.pgwire_tls_refresh_interval_ms,
-    )?;
+    let tls_config = tokio::select! {
+        biased;
+        () = shutdown.wait() => return Ok(()),
+        result = pgwire_tls_config(&config) => result?,
+    };
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| crate::app::CassieError::Execution(e.to_string()))?;
@@ -78,14 +76,30 @@ pub async fn run_with_listener_and_shutdown(
         .map_err(|error| crate::app::CassieError::Execution(error.to_string()))?;
     cassie.validate_network_listener(address)?;
     crate::config::validate_pgwire_listener_transport(&config, address)?;
-    let tls_config = crate::pgwire::tls::load_server_config(
+    let tls_config = tokio::select! {
+        biased;
+        () = shutdown.wait() => return Ok(()),
+        result = pgwire_tls_config(&config) => result?,
+    };
+    serve(listener, cassie, config, tls_config, shutdown).await
+}
+
+async fn pgwire_tls_config(
+    config: &CassieRuntimeConfig,
+) -> Result<Option<ServerTls>, crate::app::CassieError> {
+    crate::config::validate_pgwire_tls_source(config)?;
+    if let Some(arn) = config.pgwire_tls_acm_cert_arn.as_deref() {
+        return load_acm_tls("pgwire", arn, config.pgwire_tls_refresh_interval_ms)
+            .await
+            .map(Some);
+    }
+    crate::pgwire::tls::load_server_config(
         config.pgwire_tls_cert_file.as_deref(),
         config.pgwire_tls_key_file.as_deref(),
         config.pgwire_tls_cert_pem.as_deref(),
         config.pgwire_tls_key_pem.as_deref(),
         config.pgwire_tls_refresh_interval_ms,
-    )?;
-    serve(listener, cassie, config, tls_config, shutdown).await
+    )
 }
 
 async fn serve(

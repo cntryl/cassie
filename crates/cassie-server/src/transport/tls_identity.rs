@@ -4,11 +4,14 @@ use std::sync::Arc;
 use rustls::pki_types::{pem, CertificateDer, PrivateKeyDer};
 use rustls::server::ParsedCertificate;
 use rustls::sign::CertifiedKey;
+use rustls::{Error, InconsistentKeys};
 use x509_parser::certificate::X509CertificateParser;
 use x509_parser::nom::Parser;
 
+mod acm;
 mod expiry;
 
+pub(crate) use acm::load_acm_tls;
 pub(crate) use expiry::{ActiveIdentity, ExpiryObserver, ServerTls, ValidatedIdentity};
 
 pub(crate) fn pem_error_detail(error: &pem::Error) -> Cow<'static, str> {
@@ -25,7 +28,7 @@ pub(crate) fn pem_error_detail(error: &pem::Error) -> Cow<'static, str> {
 
 pub(crate) fn stage_identity(
     certificates: Vec<CertificateDer<'static>>,
-    private_key: PrivateKeyDer<'static>,
+    private_key: &PrivateKeyDer<'_>,
 ) -> Result<ValidatedIdentity, &'static str> {
     for certificate in &certificates {
         ParsedCertificate::try_from(certificate)
@@ -41,15 +44,18 @@ pub(crate) fn stage_identity(
         .not_after
         .to_datetime()
         .to_offset(time::UtcOffset::UTC);
-    let key = CertifiedKey::from_der(
-        certificates,
-        private_key,
-        &rustls::crypto::aws_lc_rs::default_provider(),
-    )
-    .map_err(|error| match error {
-        rustls::Error::InconsistentKeys(_) => "certificate does not match the private key",
-        _ => "certificate or private key could not be loaded",
-    })?;
+    // Load the signing key from a borrowed DER buffer so a decrypted ACM
+    // SecretDocument can erase its temporary plaintext after staging.
+    let signing_key = rustls::crypto::aws_lc_rs::sign::any_supported_type(private_key)
+        .map_err(|_| "certificate or private key could not be loaded")?;
+    let key = CertifiedKey::new(certificates, signing_key);
+    match key.keys_match() {
+        Ok(()) | Err(Error::InconsistentKeys(InconsistentKeys::Unknown)) => {}
+        Err(Error::InconsistentKeys(_)) => {
+            return Err("certificate does not match the private key")
+        }
+        Err(_) => return Err("certificate or private key could not be loaded"),
+    }
     Ok(ValidatedIdentity {
         key: Arc::new(key),
         expires_at,

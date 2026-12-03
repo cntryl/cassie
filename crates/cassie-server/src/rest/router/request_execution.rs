@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::shutdown::Shutdown;
-use crate::transport::tls_identity::{ExpiryObserver, ServerTls};
+use crate::transport::tls_identity::{load_acm_tls, ExpiryObserver, ServerTls};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, StatusCode};
@@ -37,7 +37,11 @@ pub(super) async fn run_server(
     let listen: SocketAddr = addr.parse().map_err(|error| {
         CassieError::Execution(format!("invalid rest address '{addr}': {error}"))
     })?;
-    let tls_config = rest_tls_config(&cassie)?;
+    let tls_config = tokio::select! {
+        biased;
+        () = shutdown.wait() => return Ok(()),
+        result = rest_tls_config(&cassie, listen) => result?,
+    };
     let listener = TcpListener::bind(&listen)
         .await
         .map_err(|error| CassieError::Execution(error.to_string()))?;
@@ -51,7 +55,14 @@ pub(super) async fn run_bound_server(
     shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
 ) -> Result<(), CassieError> {
-    let tls_config = rest_tls_config(&cassie)?;
+    let listen = listener
+        .local_addr()
+        .map_err(|error| CassieError::Execution(error.to_string()))?;
+    let tls_config = tokio::select! {
+        biased;
+        () = shutdown.wait() => return Ok(()),
+        result = rest_tls_config(&cassie, listen) => result?,
+    };
     let oidc = super::Oidc::from_env(&cassie)?;
     serve(listener, cassie, shutdown, admin_ui_dir, tls_config, oidc).await
 }
@@ -73,8 +84,17 @@ pub(in crate::rest) async fn run_oidc_test_listener(
     .await
 }
 
-fn rest_tls_config(cassie: &Cassie) -> Result<Option<ServerTls>, CassieError> {
+async fn rest_tls_config(
+    cassie: &Cassie,
+    listen: SocketAddr,
+) -> Result<Option<ServerTls>, CassieError> {
     let options = cassie.rest_tls_options();
+    if let Some(arn) = options.acm_cert_arn {
+        cassie.validate_rest_network_listener(listen)?;
+        return load_acm_tls("rest", arn, options.refresh_interval_ms)
+            .await
+            .map(Some);
+    }
     crate::rest::tls::load_server_config(
         options.certificate_path,
         options.private_key_path,

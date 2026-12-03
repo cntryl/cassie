@@ -38,7 +38,7 @@ pub(crate) fn load_server_config(
     };
     let certificates = read_certificates(certificate_file)?;
     let private_key = read_private_key(key_file)?;
-    let identity = stage_identity(certificates, private_key)
+    let identity = stage_identity(certificates, &private_key)
         .map_err(|error| CassieError::Execution(format!("invalid pgwire TLS identity: {error}")))?;
     let identity = Arc::new(ActiveIdentity::new("pgwire", identity));
     let resolver = Arc::new(ReloadingFileResolver {
@@ -101,7 +101,7 @@ fn identity_from_pem(
                 pem_error_detail(&error)
             ))
         })?;
-    stage_identity(certificates, private_key)
+    stage_identity(certificates, &private_key)
         .map_err(|error| CassieError::Execution(format!("invalid pgwire TLS identity: {error}")))
 }
 
@@ -244,7 +244,7 @@ impl ReloadingFileResolver {
             read_certificates(&self.certificate_file),
             read_private_key(&self.key_file),
         ) {
-            if let Ok(identity) = stage_identity(certificates, private_key) {
+            if let Ok(identity) = stage_identity(certificates, &private_key) {
                 return self.identity.install(identity, OffsetDateTime::now_utc());
             }
             tracing::warn!("pgwire TLS refresh rejected an invalid certificate identity");
@@ -327,7 +327,7 @@ mod tests {
         let staged = stage_identity(
             read_certificates(certificate.to_str().expect("certificate path"))
                 .expect("read certificate"),
-            read_private_key(key.to_str().expect("key path")).expect("read key"),
+            &read_private_key(key.to_str().expect("key path")).expect("read key"),
         )
         .expect("certified key");
         let resolver = ReloadingFileResolver {

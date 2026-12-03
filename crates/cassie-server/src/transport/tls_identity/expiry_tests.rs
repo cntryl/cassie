@@ -233,7 +233,7 @@ fn staged(identity: &rcgen::CertifiedKey<rcgen::KeyPair>) -> ValidatedIdentity {
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
         identity.signing_key.serialize_der(),
     ));
-    stage_identity(vec![identity.cert.der().clone()], key).unwrap()
+    stage_identity(vec![identity.cert.der().clone()], &key).unwrap()
 }
 
 struct CaptureWriter(Arc<Mutex<Vec<u8>>>);

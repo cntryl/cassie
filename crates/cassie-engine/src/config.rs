@@ -21,7 +21,10 @@ mod workload;
 #[doc(hidden)]
 pub use kubernetes_workload::{kubernetes_service_account, valid_kubernetes_issuer};
 #[doc(hidden)]
-pub use tls::{validate_pgwire_listener_transport, validate_rest_listener_transport};
+pub use tls::{
+    acm_certificate_region, validate_pgwire_listener_transport, validate_pgwire_tls_source,
+    validate_rest_listener_transport,
+};
 pub use workload::{PgwireAwsWorkloadEnv, PgwireAzureWorkloadEnv, PgwireWorkloadEnv};
 #[path = "config/switches.rs"]
 mod switches;
@@ -74,6 +77,12 @@ pub enum CassieRuntimeConfigError {
     #[error("pgwire TLS is required for non-loopback listener '{listener}'")]
     PgwireTlsRequired { listener: String },
 
+    #[error("configure one TLS identity source when using {key}")]
+    ConflictingTlsAcmSource { key: &'static str },
+
+    #[error("{key} must be a valid ACM certificate ARN")]
+    InvalidTlsAcmArn { key: &'static str },
+
     #[error("pgwire listener '{listener}' is not a valid socket address")]
     InvalidPgwireListener { listener: String },
 
@@ -94,6 +103,7 @@ pub struct CassieRuntimeConfig {
     pub pgwire_tls_key_file: Option<String>,
     pub pgwire_tls_cert_pem: Option<String>,
     pub pgwire_tls_key_pem: Option<String>,
+    pub pgwire_tls_acm_cert_arn: Option<String>,
     pub pgwire_tls_refresh_interval_ms: u64,
     pub pgwire_aws_iam_trust_file: Option<String>,
     pub pgwire_workload_trust_file: Option<String>,
@@ -103,6 +113,7 @@ pub struct CassieRuntimeConfig {
     pub rest_tls_key_file: Option<String>,
     pub rest_tls_cert_pem: Option<String>,
     pub rest_tls_key_pem: Option<String>,
+    pub rest_tls_acm_cert_arn: Option<String>,
     pub rest_tls_refresh_interval_ms: u64,
     pub rest_external_https: bool,
     pub allow_insecure_non_loopback_listen: bool,
@@ -136,6 +147,10 @@ impl fmt::Debug for CassieRuntimeConfig {
                 &self.pgwire_tls_cert_pem.is_some(),
             )
             .field(
+                "pgwire_tls_acm_configured",
+                &self.pgwire_tls_acm_cert_arn.is_some(),
+            )
+            .field(
                 "pgwire_tls_refresh_interval_ms",
                 &self.pgwire_tls_refresh_interval_ms,
             )
@@ -144,6 +159,10 @@ impl fmt::Debug for CassieRuntimeConfig {
                 &self.rest_tls_cert_file.is_some(),
             )
             .field("rest_tls_pem_configured", &self.rest_tls_cert_pem.is_some())
+            .field(
+                "rest_tls_acm_configured",
+                &self.rest_tls_acm_cert_arn.is_some(),
+            )
             .field(
                 "rest_tls_refresh_interval_ms",
                 &self.rest_tls_refresh_interval_ms,
@@ -280,6 +299,7 @@ impl Default for CassieRuntimeConfig {
             pgwire_tls_key_file: None,
             pgwire_tls_cert_pem: None,
             pgwire_tls_key_pem: None,
+            pgwire_tls_acm_cert_arn: None,
             pgwire_tls_refresh_interval_ms: 30_000,
             pgwire_aws_iam_trust_file: None,
             pgwire_workload_trust_file: None,
@@ -289,6 +309,7 @@ impl Default for CassieRuntimeConfig {
             rest_tls_key_file: None,
             rest_tls_cert_pem: None,
             rest_tls_key_pem: None,
+            rest_tls_acm_cert_arn: None,
             rest_tls_refresh_interval_ms: 30_000,
             rest_external_https: false,
             allow_insecure_non_loopback_listen: false,
@@ -427,6 +448,7 @@ impl CassieRuntimeConfig {
         config.pgwire_tls_key_file = env_reader("CASSIE_PGWIRE_TLS_KEY_FILE");
         config.pgwire_tls_cert_pem = env_reader("CASSIE_PGWIRE_TLS_CERT_PEM");
         config.pgwire_tls_key_pem = env_reader("CASSIE_PGWIRE_TLS_KEY_PEM");
+        config.pgwire_tls_acm_cert_arn = env_reader("CASSIE_PGWIRE_TLS_ACM_CERT_ARN");
         config.pgwire_tls_refresh_interval_ms =
             parse_positive_u64_from(&env_reader, "CASSIE_PGWIRE_TLS_REFRESH_INTERVAL_MS", 30_000)?;
         config.pgwire_aws_iam_trust_file = env_reader("CASSIE_PGWIRE_AWS_IAM_TRUST_FILE");
@@ -439,6 +461,7 @@ impl CassieRuntimeConfig {
         config.rest_tls_key_file = env_reader("CASSIE_REST_TLS_KEY_FILE");
         config.rest_tls_cert_pem = env_reader("CASSIE_REST_TLS_CERT_PEM");
         config.rest_tls_key_pem = env_reader("CASSIE_REST_TLS_KEY_PEM");
+        config.rest_tls_acm_cert_arn = env_reader("CASSIE_REST_TLS_ACM_CERT_ARN");
         config.rest_tls_refresh_interval_ms =
             parse_positive_u64_from(&env_reader, "CASSIE_REST_TLS_REFRESH_INTERVAL_MS", 30_000)?;
         config.rest_external_https =

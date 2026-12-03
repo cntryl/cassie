@@ -26,6 +26,8 @@ fn should_omit_credentials_from_runtime_configuration_debug_output() {
         pgwire_tls_key_pem: Some("synthetic-pgwire-key".to_string()),
         rest_tls_cert_pem: Some("synthetic-rest-certificate".to_string()),
         rest_tls_key_pem: Some("synthetic-rest-key".to_string()),
+        pgwire_tls_acm_cert_arn: Some("synthetic-pgwire-arn".to_string()),
+        rest_tls_acm_cert_arn: Some("synthetic-rest-arn".to_string()),
         password: "synthetic-root-password".to_string(),
         embeddings: EmbeddingsRuntimeConfig::OpenAI(embeddings),
         ..CassieRuntimeConfig::default()
@@ -51,6 +53,7 @@ fn should_omit_retained_identity_from_rest_tls_options_debug_output() {
         private_key_path: None,
         certificate_pem: Some("synthetic-rest-options-certificate"),
         private_key_pem: Some("synthetic-rest-options-key"),
+        acm_cert_arn: Some("synthetic-rest-options-arn"),
         refresh_interval_ms: 1234,
         external_https: false,
         allow_insecure_non_loopback: false,
@@ -336,6 +339,26 @@ fn should_parse_pgwire_tls_file_paths() {
         config.pgwire_tls_key_file.as_deref(),
         Some("/etc/cassie/tls/key.pem")
     );
+}
+
+#[test]
+fn should_read_each_listener_acm_certificate_arn() {
+    // Arrange
+    let pgwire =
+        "arn:aws:acm:us-east-1:123456789012:certificate/12345678-1234-1234-1234-123456789012";
+    let rest =
+        "arn:aws:acm:us-west-2:123456789012:certificate/22345678-1234-1234-1234-123456789012";
+    let values = HashMap::from([
+        ("CASSIE_PGWIRE_TLS_ACM_CERT_ARN", pgwire),
+        ("CASSIE_REST_TLS_ACM_CERT_ARN", rest),
+    ]);
+
+    // Act
+    let config = CassieRuntimeConfig::from_env_reader(env_reader(values)).unwrap();
+
+    // Assert
+    assert_eq!(config.pgwire_tls_acm_cert_arn.as_deref(), Some(pgwire));
+    assert_eq!(config.rest_tls_acm_cert_arn.as_deref(), Some(rest));
 }
 
 #[test]

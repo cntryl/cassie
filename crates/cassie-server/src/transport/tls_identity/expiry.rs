@@ -9,6 +9,8 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 
+use super::acm::AcmRefresh;
+
 const CHECK_PERIOD: Duration = Duration::from_secs(60);
 const WARNING_WINDOW: time::Duration = time::Duration::days(30);
 
@@ -20,6 +22,7 @@ pub(crate) struct ValidatedIdentity {
 pub(crate) struct ServerTls {
     pub(super) config: Arc<ServerConfig>,
     active: Arc<ActiveIdentity>,
+    acm: Option<AcmRefresh>,
 }
 
 impl ServerTls {
@@ -27,7 +30,13 @@ impl ServerTls {
         Self {
             config: Arc::new(config),
             active,
+            acm: None,
         }
+    }
+
+    pub(super) fn with_acm(mut self, refresh: AcmRefresh) -> Self {
+        self.acm = Some(refresh);
+        self
     }
 }
 
@@ -85,15 +94,31 @@ impl ActiveIdentity {
         now: OffsetDateTime,
     ) -> Arc<CertifiedKey> {
         let mut state = self.state.write().expect("TLS identity lock");
+        self.install_locked(&mut state, identity, now);
+        Arc::clone(&state.identity.key)
+    }
+
+    pub(super) fn install_managed(&self, identity: ValidatedIdentity, now: OffsetDateTime) {
+        let mut state = self.state.write().expect("TLS identity lock");
+        if state.warning.is_some() {
+            self.install_locked(&mut state, identity, now);
+        }
+    }
+
+    fn install_locked(
+        &self,
+        state: &mut IdentityState,
+        identity: ValidatedIdentity,
+        now: OffsetDateTime,
+    ) {
         if state.identity.key.cert != identity.key.cert {
             state.identity = identity;
             if state.warning.is_some() {
                 state.warning = Some(Warning::OutsideWindow);
                 self.report(state.identity.expires_at, "replacement");
-                self.warn_if_due(&mut state, now);
+                self.warn_if_due(state, now);
             }
         }
-        Arc::clone(&state.identity.key)
     }
 
     fn start(&self, now: OffsetDateTime) {
@@ -153,7 +178,10 @@ fn format_expiry(expires_at: OffsetDateTime) -> String {
 }
 
 /// A TLS listener polls this alongside accept and shutdown. Plaintext has no timer.
-pub(crate) struct ExpiryObserver(Option<(Arc<ActiveIdentity>, Interval)>);
+pub(crate) struct ExpiryObserver {
+    schedule: Option<(Arc<ActiveIdentity>, Interval)>,
+    refresh: Option<tokio::task::JoinHandle<()>>,
+}
 
 impl ExpiryObserver {
     pub(crate) fn start(
@@ -161,20 +189,37 @@ impl ExpiryObserver {
         now: OffsetDateTime,
     ) -> (Option<Arc<ServerConfig>>, Self) {
         match tls {
-            Some(ServerTls { config, active }) => (Some(config), Self::observe(active, now)),
-            None => (None, Self(None)),
+            Some(ServerTls {
+                config,
+                active,
+                acm,
+            }) => {
+                let mut observer = Self::observe(Arc::clone(&active), now);
+                observer.refresh = acm.map(|refresh| refresh.spawn(active));
+                (Some(config), observer)
+            }
+            None => (
+                None,
+                Self {
+                    schedule: None,
+                    refresh: None,
+                },
+            ),
         }
     }
 
-    fn observe(active: Arc<ActiveIdentity>, now: OffsetDateTime) -> Self {
+    pub(super) fn observe(active: Arc<ActiveIdentity>, now: OffsetDateTime) -> Self {
         active.start(now);
         let mut interval = tokio::time::interval_at(Instant::now() + CHECK_PERIOD, CHECK_PERIOD);
         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        Self(Some((active, interval)))
+        Self {
+            schedule: Some((active, interval)),
+            refresh: None,
+        }
     }
 
     pub(crate) async fn tick(&mut self, clock: impl FnOnce() -> OffsetDateTime) {
-        if let Some((active, interval)) = self.0.as_mut() {
+        if let Some((active, interval)) = self.schedule.as_mut() {
             interval.tick().await;
             active.check_expiry(clock());
         } else {
@@ -185,8 +230,11 @@ impl ExpiryObserver {
 
 impl Drop for ExpiryObserver {
     fn drop(&mut self) {
-        if let Some((active, _)) = &self.0 {
+        if let Some((active, _)) = &self.schedule {
             active.stop();
+        }
+        if let Some(refresh) = &self.refresh {
+            refresh.abort();
         }
     }
 }

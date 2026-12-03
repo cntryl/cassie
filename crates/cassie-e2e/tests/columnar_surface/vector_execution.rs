@@ -422,6 +422,39 @@ fn should_keep_a_between_predicate_with_a_user_function_on_the_row_path() {
 }
 
 #[test]
+fn should_keep_session_time_zone_comparisons_on_the_row_path() {
+    // Arrange
+    with_pair(|pair| {
+        pair.create(
+            "ranges",
+            "d DATE, ts TIMESTAMPTZ",
+            "('2026-01-15',TIMESTAMPTZ '2026-01-01 05:00:00+00'), \
+             ('2026-04-01',TIMESTAMPTZ '2026-01-01 05:00:00+00')",
+        );
+        let predicate = "ts = DATE '2026-01-01' \
+                         AND d BETWEEN DATE '2026-01-01' AND DATE '2026-03-31'";
+        let sql = format!("SELECT COUNT(*) FROM ranges_col WHERE {predicate}");
+        for (time_zone, expected) in [("America/New_York", 1), ("UTC", 0)] {
+            pair.run(&format!("SET TIME ZONE '{time_zone}'"));
+            let heap = pair.run(&format!(
+                "SELECT COUNT(*) FROM ranges_row WHERE {predicate}"
+            ));
+            let before = vector(pair);
+
+            // Act
+            let column = pair.run(&sql);
+            let delta = vector(pair).since(before);
+
+            // Assert
+            assert_eq!(column, heap, "{time_zone}");
+            assert_eq!(column, vec![vec![Value::Int64(expected)]], "{time_zone}");
+            assert_eq!(delta.batches, 0, "{time_zone}");
+            assert!(delta.row_documents_built > 0, "{time_zone}");
+        }
+    });
+}
+
+#[test]
 fn should_report_not_applicable_for_a_heap_table() {
     // Arrange
     with_pair(|pair| {

@@ -416,12 +416,14 @@ reports `row_documents_delta=0`.
 
 An otherwise eligible aggregate can filter vector batches with `BETWEEN`,
 `NOT BETWEEN`, and their `SYMMETRIC` variants in `WHERE`. The predicate can use
-stored scalar fields, scalar parameters, simple literals and direct canonical
-`DATE 'YYYY-MM-DD'` literals. It can combine these with simple comparisons,
-logical operators and NULL or truth tests. Function calls, subqueries, and other
-expressions in the same predicate keep the existing row path. The typed lane
-filter evaluates the original range expression through the bounded scalar
-evaluator, preserving SQL NULL behavior and operand evaluation order.
+stored DATE, numeric, Boolean, text or UUID fields, corresponding scalar
+parameters, simple literals and direct canonical `DATE 'YYYY-MM-DD'` literals.
+DATE comparisons require DATE or NULL operands. The predicate can combine these
+with simple comparisons, logical operators and NULL or truth tests. Function
+calls, subqueries and comparisons requiring session settings, such as DATE
+against TIMESTAMPTZ, keep the existing row path. The typed lane filter evaluates
+the original range expression through the bounded scalar evaluator, preserving
+SQL NULL behavior and operand evaluation order.
 
 **Open transactions (D5).** A scan merges the session's staged rows serially in
 id order with the persisted batches: an upsert replaces a persisted lane or

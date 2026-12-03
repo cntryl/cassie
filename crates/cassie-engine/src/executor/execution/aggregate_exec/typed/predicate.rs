@@ -3,10 +3,10 @@ use super::{PreparedSpecs, QueryError};
 use crate::catalog::CollectionSchema;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::field_data_type;
-use crate::executor::typed_batch::column_vector_eligibility::supports_type;
 use crate::executor::typed_batch::{capability, TypedBatch};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
+use crate::types::extended::ExtendedType;
 use crate::types::{DataType, Value};
 use std::mem::size_of;
 use std::ops::ControlFlow;
@@ -88,17 +88,23 @@ fn collect_between_where_fields(
     fields: &mut Vec<String>,
     memory: &mut crate::runtime::QueryMemoryReservation,
 ) -> Result<bool, QueryError> {
-    let simple = |expr: &Expr| simple_operand(expr, schema, params);
+    let kind = |expr: &Expr| simple_operand(expr, schema, params);
     match expression {
         Expr::Between {
             expr, low, high, ..
         } => {
-            for operand in [expr, low, high] {
-                if !simple(operand) || !collect_fields(operand, schema, fields, memory)? {
-                    return Ok(false);
-                }
+            let Some(value) = kind(expr) else {
+                return Ok(false);
+            };
+            if ![low, high]
+                .into_iter()
+                .all(|bound| kind(bound).is_some_and(|bound| value.comparable(bound)))
+            {
+                return Ok(false);
             }
-            Ok(true)
+            Ok(collect_fields(expr, schema, fields, memory)?
+                && collect_fields(low, schema, fields, memory)?
+                && collect_fields(high, schema, fields, memory)?)
         }
         Expr::Binary {
             left,
@@ -111,35 +117,84 @@ fn collect_between_where_fields(
         Expr::IsNull { expr, .. } | Expr::TruthTest { expr, .. } | Expr::Not { expr } => {
             collect_between_where_fields(expr, schema, params, fields, memory)
         }
-        Expr::Binary { left, right, .. } if simple(left) && simple(right) => {
+        Expr::Binary { left, right, .. }
+            if kind(left)
+                .zip(kind(right))
+                .is_some_and(|(left, right)| left.comparable(right)) =>
+        {
             collect_fields(expression, schema, fields, memory)
         }
-        _ if simple(expression) => collect_fields(expression, schema, fields, memory),
+        _ if kind(expression).is_some() => collect_fields(expression, schema, fields, memory),
         _ => Ok(false),
     }
 }
 
-fn simple_operand(expression: &Expr, schema: &CollectionSchema, params: &[Value]) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SimpleOperand {
+    Date,
+    Scalar,
+    Null,
+}
+
+impl SimpleOperand {
+    fn comparable(self, other: Self) -> bool {
+        // The session-free evaluator must not promote DATE or parse an
+        // unknown string as a date using its default session settings.
+        self == other || self == Self::Null || other == Self::Null
+    }
+}
+
+fn simple_operand(
+    expression: &Expr,
+    schema: &CollectionSchema,
+    params: &[Value],
+) -> Option<SimpleOperand> {
+    use SimpleOperand::{Date, Null, Scalar};
     match expression {
-        Expr::Column(name) => field_data_type(Some(schema), name).is_some_and(supports_type),
+        Expr::Column(name) => match field_data_type(Some(schema), name)? {
+            DataType::Date | DataType::Extended(ExtendedType::Date) => Some(Date),
+            DataType::Null => Some(Null),
+            DataType::SmallInt
+            | DataType::Int
+            | DataType::BigInt
+            | DataType::Float
+            | DataType::Boolean
+            | DataType::Name
+            | DataType::Text
+            | DataType::Char { .. }
+            | DataType::Varchar { .. }
+            | DataType::Uuid
+            | DataType::Extended(ExtendedType::Real | ExtendedType::Numeric(_)) => Some(Scalar),
+            _ => None,
+        },
         Expr::Param(index) => match params.get(*index) {
-            Some(Value::Typed(value)) => value.kind().is_some(),
-            Some(Value::Array(_) | Value::Json(_) | Value::Vector(_)) => false,
-            _ => true,
+            Some(Value::Typed(value)) => match value.kind() {
+                Some(ExtendedType::Date) => Some(Date),
+                Some(ExtendedType::Real | ExtendedType::Numeric(_)) => Some(Scalar),
+                _ => None,
+            },
+            Some(Value::Int64(_) | Value::Float64(_) | Value::String(_) | Value::Bool(_)) => {
+                Some(Scalar)
+            }
+            Some(Value::Null) | None => Some(Null),
+            _ => None,
         },
         Expr::IntegerLiteral(_)
         | Expr::NumberLiteral(_)
         | Expr::StringLiteral(_)
-        | Expr::BoolLiteral(_)
-        | Expr::Null => true,
+        | Expr::BoolLiteral(_) => Some(Scalar),
+        Expr::Null => Some(Null),
         Expr::Cast {
             expr,
             data_type: DataType::Date,
             source_type: None,
             identity: CastIdentity::Scalar,
-        } => matches!(expr.as_ref(), Expr::StringLiteral(text)
-            if text.len() == 10 && crate::types::temporal::canonical_date(text).is_ok_and(|canonical| canonical == *text)),
-        _ => false,
+        } if matches!(expr.as_ref(), Expr::StringLiteral(text)
+            if text.len() == 10 && crate::types::temporal::canonical_date(text).is_ok_and(|canonical| canonical == *text)) =>
+        {
+            Some(Date)
+        }
+        _ => None,
     }
 }
 

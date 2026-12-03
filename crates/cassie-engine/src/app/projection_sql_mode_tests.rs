@@ -1,6 +1,6 @@
-//! SQL surface and policy selection of `cassie.projection_write_mode` (#1279).
+//! Transaction-local SQL surface of `cassie.projection_write_mode` (#1279).
 
-use crate::app::{Cassie, ProjectionCommitPolicy};
+use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
 
 fn sql_fixture() -> (Cassie, crate::app::CassieSession) {
@@ -224,7 +224,7 @@ fn should_preserve_projector_mode_after_reset_all() {
 }
 
 #[test]
-fn should_select_replayable_policy_for_declared_row_only_transaction() {
+fn should_keep_replayable_declaration_after_row_writes() {
     // Arrange
     let (cassie, session) = sql_fixture();
     declare_replayable(&cassie, &session);
@@ -240,15 +240,20 @@ fn should_select_replayable_policy_for_declared_row_only_transaction() {
     );
 
     // Act
-    let policy = session.projection_commit_policy(false);
+    let mode = cassie
+        .execute_sql(&session, "SHOW cassie.projection_write_mode", vec![])
+        .unwrap();
     execute(&cassie, &session, "COMMIT");
 
     // Assert
-    assert_eq!(policy, ProjectionCommitPolicy::Replayable);
+    assert_eq!(
+        mode.rows(),
+        &[vec![crate::types::Value::String("replayable".into())]]
+    );
 }
 
 #[test]
-fn should_keep_existing_policy_for_undeclared_transaction() {
+fn should_keep_default_declaration_after_undeclared_row_writes() {
     // Arrange
     let (cassie, session) = sql_fixture();
     execute(&cassie, &session, "BEGIN");
@@ -259,11 +264,16 @@ fn should_keep_existing_policy_for_undeclared_transaction() {
     );
 
     // Act
-    let policy = session.projection_commit_policy(false);
+    let mode = cassie
+        .execute_sql(&session, "SHOW cassie.projection_write_mode", vec![])
+        .unwrap();
     execute(&cassie, &session, "COMMIT");
 
     // Assert
-    assert_eq!(policy, ProjectionCommitPolicy::Existing);
+    assert_eq!(
+        mode.rows(),
+        &[vec![crate::types::Value::String("default".into())]]
+    );
 }
 
 #[test]
@@ -292,7 +302,7 @@ fn should_not_leave_strict_mode_after_a_rejected_request() {
 }
 
 #[test]
-fn should_record_strong_effect_classification_for_declared_transaction_with_ddl() {
+fn should_keep_replayable_declaration_after_mixed_ddl_and_row_writes() {
     // Arrange
     let (cassie, session) = sql_fixture();
     declare_replayable(&cassie, &session);
@@ -308,15 +318,20 @@ fn should_record_strong_effect_classification_for_declared_transaction_with_ddl(
     );
 
     // Act
-    let policy = session.projection_commit_policy(false);
+    let mode = cassie
+        .execute_sql(&session, "SHOW cassie.projection_write_mode", vec![])
+        .unwrap();
     execute(&cassie, &session, "COMMIT");
 
     // Assert
-    assert_eq!(policy, ProjectionCommitPolicy::Strict);
+    assert_eq!(
+        mode.rows(),
+        &[vec![crate::types::Value::String("replayable".into())]]
+    );
 }
 
 #[test]
-fn should_keep_sequence_promotion_sticky_after_savepoint_rollback() {
+fn should_keep_declaration_window_closed_after_rolling_back_sequence_effect() {
     // Arrange
     let (cassie, session) = sql_fixture();
     execute(
@@ -332,18 +347,16 @@ fn should_keep_sequence_promotion_sticky_after_savepoint_rollback() {
         "SELECT nextval('replay_sql_mode_sequence')",
     );
     execute(&cassie, &session, "ROLLBACK TO SAVEPOINT before_sequence");
-    execute(
-        &cassie,
-        &session,
-        "INSERT INTO replay_sql_data (value) VALUES (7)",
-    );
-
     // Act
-    let policy = session.projection_commit_policy(false);
-    execute(&cassie, &session, "COMMIT");
+    let declaration = cassie.execute_sql(
+        &session,
+        "SET LOCAL cassie.projection_write_mode = DEFAULT",
+        vec![],
+    );
+    execute(&cassie, &session, "ROLLBACK");
 
     // Assert
-    assert_eq!(policy, ProjectionCommitPolicy::Strict);
+    assert_eq!(declaration.unwrap_err().sql_state(), "25000");
 }
 
 #[test]
@@ -398,13 +411,11 @@ fn should_reset_mode_after_rollback() {
 
     // Act
     execute(&cassie, &session, "ROLLBACK");
-    let policy = session.projection_commit_policy(false);
     let displayed = cassie
         .execute_sql(&session, "SHOW cassie.projection_write_mode", vec![])
         .unwrap();
 
     // Assert
-    assert_eq!(policy, ProjectionCommitPolicy::Existing);
     assert_eq!(
         displayed.rows(),
         &[vec![crate::types::Value::String("default".to_owned())]]
@@ -448,57 +459,62 @@ fn should_reject_targeted_reset_of_projector_mode() {
 }
 
 #[test]
-fn should_promote_declared_transaction_after_truncate() {
+fn should_reject_late_declaration_after_truncate() {
     // Arrange
     let (cassie, session) = sql_fixture();
-    declare_replayable(&cassie, &session);
+    execute(&cassie, &session, "BEGIN");
+    execute(&cassie, &session, "TRUNCATE replay_sql_data");
 
     // Act
-    let truncated = cassie.execute_sql(&session, "TRUNCATE replay_sql_data", vec![]);
-    let policy = session.projection_commit_policy(false);
+    let declaration = cassie.execute_sql(
+        &session,
+        "SET LOCAL cassie.projection_write_mode = 'replayable'",
+        vec![],
+    );
     execute(&cassie, &session, "ROLLBACK");
 
     // Assert
-    assert!(truncated.is_ok());
-    assert_eq!(policy, ProjectionCommitPolicy::Strict);
+    assert_eq!(declaration.unwrap_err().sql_state(), "25000");
 }
 
 #[test]
-fn should_promote_declared_transaction_after_explain() {
+fn should_close_declaration_window_after_explain() {
     // Arrange
     let (cassie, session) = sql_fixture();
-    declare_replayable(&cassie, &session);
-
-    // Act
+    execute(&cassie, &session, "BEGIN");
     execute(
         &cassie,
         &session,
         "EXPLAIN SELECT value FROM replay_sql_data",
     );
-    let policy = session.projection_commit_policy(false);
+
+    // Act
+    let declaration = cassie.execute_sql(
+        &session,
+        "SET LOCAL cassie.projection_write_mode = 'replayable'",
+        vec![],
+    );
     execute(&cassie, &session, "ROLLBACK");
 
     // Assert
-    assert_eq!(policy, ProjectionCommitPolicy::Strict);
+    assert_eq!(declaration.unwrap_err().sql_state(), "25000");
 }
 
 #[test]
-fn should_keep_replayable_policy_after_reads_in_declared_transaction() {
+fn should_allow_declaration_after_reads() {
     // Arrange
     let (cassie, session) = sql_fixture();
-    declare_replayable(&cassie, &session);
-
-    // Act
+    execute(&cassie, &session, "BEGIN");
     execute(&cassie, &session, "SELECT value FROM replay_sql_data");
     execute(&cassie, &session, "SHOW cassie.projection_write_mode");
-    execute(
-        &cassie,
+    // Act
+    let declaration = cassie.execute_sql(
         &session,
-        "INSERT INTO replay_sql_data (value) VALUES (7)",
+        "SET LOCAL cassie.projection_write_mode = 'replayable'",
+        vec![],
     );
-    let policy = session.projection_commit_policy(false);
-    execute(&cassie, &session, "COMMIT");
+    execute(&cassie, &session, "ROLLBACK");
 
     // Assert
-    assert_eq!(policy, ProjectionCommitPolicy::Replayable);
+    assert!(declaration.is_ok());
 }

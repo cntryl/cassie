@@ -214,7 +214,7 @@ impl Cassie {
                 crate::executor::resolve_transaction_conflict_intents(self, staging, controls)
                     .map_err(CassieError::from)?;
                 #[cfg(all(test, feature = "replay-benchmark-observation"))]
-                retry_policy_tests::resolved(self, staging);
+                retry_policy_tests::resolved(self);
                 writes = transaction_write_batches(staging);
                 if writes.is_empty() && additional_data.is_none() {
                     (BTreeMap::new(), false)

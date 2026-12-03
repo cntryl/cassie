@@ -465,11 +465,10 @@ impl Midge {
         )
     }
 
-    /// Finish maintenance after a confirmed local buffered replayable SQL commit.
+    /// Finish maintenance after a confirmed local buffered SQL commit.
     ///
     /// The caller must establish that the exact owning native commit succeeded
-    /// with buffered local policy, that the sealed SQL transaction was wholly
-    /// replayable, and that `relation_id` was captured from that commit. This
+    /// with buffered local policy and that `relation_id` was captured from that commit. This
     /// method does not authenticate those facts. Other callers must use
     /// `refresh_document_maintenance_after_commit`.
     ///

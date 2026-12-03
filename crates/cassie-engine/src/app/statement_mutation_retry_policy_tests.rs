@@ -1,6 +1,5 @@
 //! A real failed adapter proposal precedes resolver effects and native Data retry.
 use super::*;
-use crate::app::ProjectionCommitPolicy;
 use crate::catalog::SequenceCursor;
 use crate::config::CassieRuntimeConfig;
 use crate::midge::adapter::{
@@ -131,7 +130,6 @@ enum Event {
         data: usize,
     },
     Resolved {
-        strong_effect_observed: bool,
         native: SequenceCursor,
         published: SequenceCursor,
     },
@@ -205,14 +203,12 @@ fn sequence(cassie: &Cassie) -> crate::catalog::SequenceMeta {
         .unwrap()
 }
 
-pub(super) fn resolved(cassie: &Cassie, staging: &CassieSession) {
+pub(super) fn resolved(cassie: &Cassie) {
     WITNESS.with(|slot| {
         if let Some(witness) = slot.borrow_mut().as_mut() {
             let published = sequence(cassie);
             let native = cassie.midge.get_sequence(&published.name).unwrap().unwrap();
             witness.events.push(Event::Resolved {
-                strong_effect_observed: staging.projection_commit_policy(false)
-                    == ProjectionCommitPolicy::Strict,
                 native: native.cursor(),
                 published: published.cursor(),
             });
@@ -394,7 +390,6 @@ fn assert_successful_retry(sequence_effect: bool) {
             },
             Event::ResolverEntered { data: 0 },
             Event::Resolved {
-                strong_effect_observed: sequence_effect,
                 native: expected_cursor,
                 published: expected_cursor
             },

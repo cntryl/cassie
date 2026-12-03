@@ -587,7 +587,7 @@ impl CassieSession {
         // COPY rows are staged like any other rows and publish with COMMIT. A
         // COPY fork that finishes after COMMIT sealed the transaction is
         // rejected, so its rows count as a replayable write (#1279).
-        self.note_projection_effect(false);
+        self.note_projection_effect();
         let _controls = crate::midge::adapter::PublicationControlScope::enter(Some(controls));
         self.fork_statement_batch_checked(|transaction| {
             controls.check_interruption()?;

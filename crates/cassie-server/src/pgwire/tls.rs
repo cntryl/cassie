@@ -1,6 +1,4 @@
 use std::fmt;
-use std::fs::File;
-use std::io::ErrorKind;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
@@ -13,10 +11,8 @@ use time::OffsetDateTime;
 use crate::app::CassieError;
 use crate::transport::tls_identity::{
     load_file_tls, pem_error_detail, stage_identity, ActiveIdentity, ServerTls, ValidatedIdentity,
+    PGWIRE_FILE_SETTINGS,
 };
-
-const CERTIFICATE_FILE_SETTING: &str = "CASSIE_PGWIRE_TLS_CERT_FILE";
-const KEY_FILE_SETTING: &str = "CASSIE_PGWIRE_TLS_KEY_FILE";
 
 pub(crate) fn load_server_config(
     certificate_file: Option<&str>,
@@ -37,23 +33,12 @@ pub(crate) fn load_server_config(
         return Ok(None);
     };
     load_file_tls(
-        "pgwire",
+        PGWIRE_FILE_SETTINGS,
         certificate_file,
         key_file,
         refresh_interval_ms,
-        identity_from_files,
     )
     .map(Some)
-}
-
-fn identity_from_files(
-    certificate_path: &str,
-    key_path: &str,
-) -> Result<ValidatedIdentity, CassieError> {
-    let certificates = read_certificates(certificate_path)?;
-    let private_key = read_private_key(key_path)?;
-    stage_identity(certificates, &private_key)
-        .map_err(|error| CassieError::Execution(format!("invalid pgwire TLS identity: {error}")))
 }
 
 fn build_pem_server_config(
@@ -104,46 +89,6 @@ fn identity_from_pem(
         })?;
     stage_identity(certificates, &private_key)
         .map_err(|error| CassieError::Execution(format!("invalid pgwire TLS identity: {error}")))
-}
-
-fn read_certificates(
-    path: &str,
-) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, CassieError> {
-    let file = File::open(path)
-        .map_err(|error| tls_file_error("certificate", CERTIFICATE_FILE_SETTING, &error))?;
-    let certificates = rustls::pki_types::CertificateDer::pem_reader_iter(file)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| {
-            CassieError::Execution(format!(
-                "invalid pgwire TLS certificate file ({CERTIFICATE_FILE_SETTING}): {}",
-                pem_error_detail(&error)
-            ))
-        })?;
-    if certificates.is_empty() {
-        return Err(CassieError::Execution(format!(
-            "pgwire TLS certificate file ({CERTIFICATE_FILE_SETTING}) contains no certificates"
-        )));
-    }
-    Ok(certificates)
-}
-
-fn read_private_key(path: &str) -> Result<rustls::pki_types::PrivateKeyDer<'static>, CassieError> {
-    let file = File::open(path)
-        .map_err(|error| tls_file_error("private key", KEY_FILE_SETTING, &error))?;
-    rustls::pki_types::PrivateKeyDer::pem_reader_iter(file)
-        .next()
-        .transpose()
-        .map_err(|error| {
-            CassieError::Execution(format!(
-                "invalid pgwire TLS private key file ({KEY_FILE_SETTING}): {}",
-                pem_error_detail(&error)
-            ))
-        })?
-        .ok_or_else(|| {
-            CassieError::Execution(format!(
-                "pgwire TLS private key file ({KEY_FILE_SETTING}) contains no private key"
-            ))
-        })
 }
 
 struct ReloadingPemResolver {
@@ -200,18 +145,6 @@ impl ReloadingPemResolver {
             self.identity.key()
         }
     }
-}
-
-fn tls_file_error(kind: &str, setting: &str, error: &std::io::Error) -> CassieError {
-    let detail = if error.kind() == ErrorKind::NotFound {
-        "file not found"
-    } else {
-        "file could not be read"
-    };
-    CassieError::Execution(format!(
-        "pgwire TLS {kind} file ({setting}): {detail} ({})",
-        error.kind()
-    ))
 }
 
 #[cfg(test)]

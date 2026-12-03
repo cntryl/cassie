@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
+use super::{FilePaths, OpenedPair, PGWIRE_FILE_SETTINGS};
 use crate::app::CassieError;
 use crate::transport::tls_identity::{ExpiryObserver, ServerTls};
 
@@ -126,6 +127,112 @@ fn should_discard_a_file_refresh_after_listener_shutdown() {
     });
 }
 
+#[cfg(unix)]
+#[test]
+fn should_reject_a_pair_opened_during_a_temporary_symlink_pivot() {
+    // Arrange
+    let initial = identity(2040);
+    let replacement = identity(2041);
+    let files_a = IdentityFiles::new(&initial);
+    let files_b = IdentityFiles::new(&replacement);
+    let aliases = IdentityFiles::new(&initial);
+    aliases.link_to(&files_a);
+    runtime().block_on(async {
+        let tls = aliases.load(LOADERS[0]);
+        let active = tls.active_for_test();
+        let resolver = tls.file_for_test();
+        let (_config, _observer) = ExpiryObserver::start(Some(tls), OffsetDateTime::now_utc());
+        let intended = aliases.paths().stamp();
+        let alternate = files_b.paths().stamp();
+        assert!(intended != alternate);
+        let before = active.key();
+
+        // Act
+        let resolved = tokio::task::spawn_blocking(move || {
+            resolver.refresh_with(true, |paths, settings| {
+                aliases.link_to(&files_b);
+                let files = OpenedPair::open(paths, settings).unwrap();
+                aliases.link_to(&files_a);
+                assert!(
+                    files.stamp() == alternate,
+                    "the open handles refer to the alternate pair"
+                );
+                assert!(
+                    paths.stamp() == intended,
+                    "the configured paths already returned to the intended pair"
+                );
+                Ok(files)
+            })
+        })
+        .await
+        .unwrap();
+
+        // Assert
+        assert!(Arc::ptr_eq(&resolved, &before));
+        assert_eq!(active.expires_at(), rcgen::date_time_ymd(2040, 1, 1));
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn should_recover_after_rejecting_a_nonregular_tls_descriptor() {
+    // Arrange
+    let initial = identity(2040);
+    let replacement = identity(2041);
+    runtime().block_on(async {
+        let files = IdentityFiles::new(&initial);
+        let tls = files.load(LOADERS[0]);
+        let active = tls.active_for_test();
+        let resolver = tls.file_for_test();
+        let (_config, _observer) = ExpiryObserver::start(Some(tls), OffsetDateTime::now_utc());
+        let before = active.key();
+        std::fs::remove_file(&files.certificate).unwrap();
+        std::fs::create_dir(&files.certificate).unwrap();
+
+        // Act
+        let rejected = OpenedPair::open(files.paths(), PGWIRE_FILE_SETTINGS);
+        let retained = resolver.refresh(true);
+        std::fs::remove_dir(&files.certificate).unwrap();
+        files.replace(&replacement);
+        let recovered = resolver.refresh(true);
+
+        // Assert
+        let Err(error) = rejected else {
+            panic!("a directory is not a certificate file");
+        };
+        let diagnostic = error.to_string();
+        assert!(diagnostic.contains("CASSIE_PGWIRE_TLS_CERT_FILE"));
+        assert!(diagnostic.contains("must be a regular file"));
+        assert!(!diagnostic.contains(files.certificate.to_str().unwrap()));
+        assert!(Arc::ptr_eq(&retained, &before));
+        assert_eq!(recovered.cert[0], *replacement.cert.der());
+        assert_eq!(active.expires_at(), rcgen::date_time_ymd(2041, 1, 1));
+    });
+}
+
+#[test]
+fn should_reject_in_place_changes_to_an_opened_tls_pair() {
+    // Arrange
+    let initial = identity(2040);
+    let replacement = identity(2041);
+    let files = IdentityFiles::new(&initial);
+    let paths = files.paths();
+    let intended = paths.stamp();
+    let opened = OpenedPair::open(paths, PGWIRE_FILE_SETTINGS).unwrap();
+    assert!(opened.stamp() == intended);
+
+    // Act
+    std::fs::write(&files.certificate, replacement.cert.pem()).unwrap();
+    std::fs::write(&files.key, replacement.signing_key.serialize_pem()).unwrap();
+    let chosen = opened.read_checked(paths, PGWIRE_FILE_SETTINGS, intended);
+
+    // Assert
+    let Err(error) = chosen else {
+        panic!("a concurrently changed file pair must be rejected");
+    };
+    assert!(error.to_string().contains("files changed while loading"));
+}
+
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -220,6 +327,25 @@ impl IdentityFiles {
 
     fn replace_key(&self, identity: &rcgen::CertifiedKey<rcgen::KeyPair>) {
         replace(&self.key, &identity.signing_key.serialize_pem());
+    }
+
+    fn paths(&self) -> FilePaths<'_> {
+        FilePaths {
+            certificate: self.certificate.to_str().unwrap(),
+            key: self.key.to_str().unwrap(),
+        }
+    }
+
+    #[cfg(unix)]
+    fn link_to(&self, target: &Self) {
+        for (alias, target) in [
+            (&self.certificate, &target.certificate),
+            (&self.key, &target.key),
+        ] {
+            let staged = alias.with_extension("link");
+            std::os::unix::fs::symlink(target, &staged).unwrap();
+            std::fs::rename(staged, alias).unwrap();
+        }
     }
 }
 

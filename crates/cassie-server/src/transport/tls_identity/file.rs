@@ -1,34 +1,61 @@
 use std::fmt;
-use std::fs;
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use rustls::pki_types::{pem::PemObject as _, CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::ServerConfig;
 use time::OffsetDateTime;
 
-use super::{ActiveIdentity, BlockingValidation, ServerTls, ValidatedIdentity};
+use super::{
+    pem_error_detail, stage_identity, ActiveIdentity, BlockingValidation, ServerTls,
+    ValidatedIdentity,
+};
 use crate::app::CassieError;
 
-type ReadIdentity = fn(&str, &str) -> Result<ValidatedIdentity, CassieError>;
+#[derive(Clone, Copy)]
+pub(crate) struct FileSettings {
+    protocol: &'static str,
+    label: &'static str,
+    certificate: &'static str,
+    key: &'static str,
+}
+
+pub(crate) const PGWIRE_FILE_SETTINGS: FileSettings = FileSettings {
+    protocol: "pgwire",
+    label: "pgwire",
+    certificate: "CASSIE_PGWIRE_TLS_CERT_FILE",
+    key: "CASSIE_PGWIRE_TLS_KEY_FILE",
+};
+
+pub(crate) const REST_FILE_SETTINGS: FileSettings = FileSettings {
+    protocol: "rest",
+    label: "REST",
+    certificate: "CASSIE_REST_TLS_CERT_FILE",
+    key: "CASSIE_REST_TLS_KEY_FILE",
+};
 
 pub(crate) fn load_file_tls(
-    protocol: &'static str,
+    settings: FileSettings,
     certificate_path: &str,
     key_path: &str,
     interval_ms: u64,
-    read_identity: ReadIdentity,
 ) -> Result<ServerTls, CassieError> {
-    let stamp = file_pair_stamp(certificate_path, key_path);
-    let candidate = read_identity(certificate_path, key_path)?;
-    let identity = Arc::new(ActiveIdentity::new(protocol, candidate));
+    let paths = FilePaths {
+        certificate: certificate_path,
+        key: key_path,
+    };
+    let stamp = paths.stamp();
+    let candidate = OpenedPair::open(paths, settings)?.read_checked(paths, settings, stamp)?;
+    let identity = Arc::new(ActiveIdentity::new(settings.protocol, candidate));
     let resolver = Arc::new(FileResolver {
-        protocol,
+        settings,
         certificate_path: certificate_path.to_owned(),
         key_path: key_path.to_owned(),
         interval: Duration::from_millis(interval_ms),
-        read_identity,
         identity: Arc::clone(&identity),
         last_attempt: Mutex::new(Attempt { at: None, stamp }),
     });
@@ -47,12 +74,11 @@ struct FileStamp {
 }
 
 impl FileStamp {
-    fn read(path: &str) -> Option<Self> {
+    fn from_metadata(metadata: &Metadata) -> Self {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt as _;
 
-        let metadata = fs::metadata(path).ok()?;
-        Some(Self {
+        Self {
             length: metadata.len(),
             modified: metadata.modified().ok(),
             #[cfg(unix)]
@@ -62,35 +88,185 @@ impl FileStamp {
                 metadata.ctime(),
                 metadata.ctime_nsec(),
             ),
+        }
+    }
+}
+
+type PairStamp = [Option<FileStamp>; 2];
+
+#[derive(Clone, Copy)]
+struct FilePaths<'a> {
+    certificate: &'a str,
+    key: &'a str,
+}
+
+impl FilePaths<'_> {
+    fn stamp(self) -> PairStamp {
+        [self.certificate, self.key].map(|path| {
+            fs::metadata(path)
+                .ok()
+                .as_ref()
+                .map(FileStamp::from_metadata)
         })
     }
 }
 
-fn file_pair_stamp(certificate_path: &str, key_path: &str) -> [Option<FileStamp>; 2] {
-    [FileStamp::read(certificate_path), FileStamp::read(key_path)]
+struct OpenedPair {
+    certificate: OpenedFile,
+    key: OpenedFile,
+}
+
+impl OpenedPair {
+    fn open(paths: FilePaths<'_>, settings: FileSettings) -> Result<Self, CassieError> {
+        Ok(Self {
+            certificate: OpenedFile::open(
+                paths.certificate,
+                settings.label,
+                "certificate",
+                settings.certificate,
+            )?,
+            key: OpenedFile::open(paths.key, settings.label, "private key", settings.key)?,
+        })
+    }
+
+    fn stamp(&self) -> PairStamp {
+        [Some(self.certificate.stamp), Some(self.key.stamp)]
+    }
+
+    fn read_checked(
+        &self,
+        paths: FilePaths<'_>,
+        settings: FileSettings,
+        expected: PairStamp,
+    ) -> Result<ValidatedIdentity, CassieError> {
+        let changed = || {
+            CassieError::Execution(format!(
+                "{} TLS identity files changed while loading the certificate pair",
+                settings.label
+            ))
+        };
+        if expected != self.stamp() {
+            return Err(changed());
+        }
+        let identity = self.decode(settings)?;
+        let decoded = [&self.certificate.file, &self.key.file]
+            .map(|file| file.metadata().ok().as_ref().map(FileStamp::from_metadata));
+        if decoded != expected || paths.stamp() != expected {
+            return Err(changed());
+        }
+        Ok(identity)
+    }
+
+    fn decode(&self, settings: FileSettings) -> Result<ValidatedIdentity, CassieError> {
+        let protocol = settings.label;
+        let cert_setting = settings.certificate;
+        let key_setting = settings.key;
+        let certificates = CertificateDer::pem_reader_iter(&self.certificate.file)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| {
+                CassieError::Execution(format!(
+                    "invalid {protocol} TLS certificate file ({cert_setting}): {}",
+                    pem_error_detail(&error)
+                ))
+            })?;
+        if certificates.is_empty() {
+            return Err(CassieError::Execution(format!(
+                "{protocol} TLS certificate file ({cert_setting}) contains no certificates"
+            )));
+        }
+        let private_key = PrivateKeyDer::pem_reader_iter(&self.key.file)
+            .next()
+            .transpose()
+            .map_err(|error| {
+                CassieError::Execution(format!(
+                    "invalid {protocol} TLS private key file ({key_setting}): {}",
+                    pem_error_detail(&error)
+                ))
+            })?
+            .ok_or_else(|| {
+                CassieError::Execution(format!(
+                    "{protocol} TLS private key file ({key_setting}) contains no private key"
+                ))
+            })?;
+        stage_identity(certificates, &private_key).map_err(|error| {
+            CassieError::Execution(format!("invalid {protocol} TLS identity: {error}"))
+        })
+    }
+}
+
+struct OpenedFile {
+    file: File,
+    stamp: FileStamp,
+}
+
+impl OpenedFile {
+    fn open(path: &str, protocol: &str, kind: &str, setting: &str) -> Result<Self, CassieError> {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+
+            // A replaced FIFO must not block before we can validate its type.
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let diagnostic = |error: io::Error| {
+            let detail = if error.kind() == io::ErrorKind::NotFound {
+                "file not found"
+            } else {
+                "file could not be read"
+            };
+            CassieError::Execution(format!(
+                "{protocol} TLS {kind} file ({setting}): {detail} ({})",
+                error.kind()
+            ))
+        };
+        let file = options.open(path).map_err(diagnostic)?;
+        let metadata = file.metadata().map_err(diagnostic)?;
+        if !metadata.is_file() {
+            return Err(CassieError::Execution(format!(
+                "{protocol} TLS {kind} file ({setting}) must be a regular file"
+            )));
+        }
+        Ok(Self {
+            file,
+            stamp: FileStamp::from_metadata(&metadata),
+        })
+    }
 }
 
 struct Attempt {
     at: Option<Instant>,
-    stamp: [Option<FileStamp>; 2],
+    stamp: PairStamp,
 }
 
 pub(super) struct FileResolver {
-    protocol: &'static str,
+    settings: FileSettings,
     certificate_path: String,
     key_path: String,
     interval: Duration,
-    read_identity: ReadIdentity,
     identity: Arc<ActiveIdentity>,
     last_attempt: Mutex<Attempt>,
 }
 
 impl FileResolver {
     fn refresh(&self, periodic: bool) -> Arc<CertifiedKey> {
+        self.refresh_with(periodic, OpenedPair::open)
+    }
+
+    fn refresh_with(
+        &self,
+        periodic: bool,
+        open: impl FnOnce(FilePaths<'_>, FileSettings) -> Result<OpenedPair, CassieError>,
+    ) -> Arc<CertifiedKey> {
         let Ok(mut attempt) = self.last_attempt.try_lock() else {
             return self.identity.key();
         };
-        let stamp = file_pair_stamp(&self.certificate_path, &self.key_path);
+        let paths = FilePaths {
+            certificate: &self.certificate_path,
+            key: &self.key_path,
+        };
+        let stamp = paths.stamp();
         if !periodic
             && stamp == attempt.stamp
             && attempt
@@ -103,8 +279,10 @@ impl FileResolver {
         // the next handshake can still notice the newer generation.
         attempt.at = Some(Instant::now());
         attempt.stamp = stamp;
-        match (self.read_identity)(&self.certificate_path, &self.key_path) {
-            Ok(candidate) if stamp == file_pair_stamp(&self.certificate_path, &self.key_path) => {
+        match open(paths, self.settings)
+            .and_then(|opened| opened.read_checked(paths, self.settings, stamp))
+        {
+            Ok(candidate) => {
                 let now = OffsetDateTime::now_utc();
                 if periodic {
                     self.identity.install_file_from_worker(candidate, now);
@@ -112,14 +290,9 @@ impl FileResolver {
                     return self.identity.install(candidate, now);
                 }
             }
-            Ok(_) => tracing::warn!(
-                target: "cassie::tls",
-                protocol = self.protocol,
-                "TLS identity files changed during refresh"
-            ),
             Err(_) => tracing::warn!(
                 target: "cassie::tls",
-                protocol = self.protocol,
+                protocol = self.settings.protocol,
                 "TLS file refresh rejected the configured identity"
             ),
         }

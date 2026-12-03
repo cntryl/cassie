@@ -58,7 +58,8 @@ certificate against its private key.
 File identities are read at startup and at the listener's refresh interval,
 including while idle. Full TLS handshakes also check the files' metadata and can
 load a detected replacement before the next interval. The periodic read covers
-changes that preserve file metadata. A failed read or validation logs a warning
+changes that preserve file metadata. Certificate and key paths must resolve
+to regular files. A failed read or validation logs a warning
 and keeps the last valid certificate and expiry until a later refresh succeeds.
 Established sessions continue using the TLS connection they already negotiated.
 

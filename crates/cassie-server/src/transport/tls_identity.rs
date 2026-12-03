@@ -14,7 +14,7 @@ mod file;
 
 pub(crate) use acm::load_acm_tls;
 pub(crate) use expiry::{ActiveIdentity, ExpiryObserver, ServerTls, ValidatedIdentity};
-pub(crate) use file::load_file_tls;
+pub(crate) use file::{load_file_tls, PGWIRE_FILE_SETTINGS, REST_FILE_SETTINGS};
 
 struct BlockingValidation<T>(tokio::task::JoinHandle<T>);
 

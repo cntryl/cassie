@@ -1,6 +1,7 @@
-use crate::app::{Cassie, CassieError, CassieSession, QueryCancellationHandle};
+use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::midge::adapter::Midge;
+use crate::runtime::QueryCancellationHandle;
 
 const DATABASE: &str = "retirement_test";
 const PUBLIC_SCHEMA: &str = "retirement_test.public";

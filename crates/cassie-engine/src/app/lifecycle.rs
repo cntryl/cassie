@@ -479,7 +479,7 @@ mod tests {
         // Assert
         assert!(matches!(
             result,
-            Err(crate::app::CassieError::Unsupported(_))
+            Err(cassie_storage::StorageError::Unsupported(_))
         ));
         assert!(!cache.exists());
     }

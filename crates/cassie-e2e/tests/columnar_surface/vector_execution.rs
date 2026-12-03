@@ -275,6 +275,182 @@ fn should_aggregate_common_types_through_vector_batches() {
 }
 
 #[test]
+fn should_aggregate_the_bound_uuid_date_range_through_vector_batches() {
+    // Arrange
+    with_pair(|pair| {
+        let columns = "partition_key TEXT NOT NULL, owner_id UUID NOT NULL, \
+                       record_id UUID NOT NULL, occurred_on DATE NOT NULL, \
+                       amount NUMERIC(18,2) NOT NULL, \
+                       PRIMARY KEY (partition_key, owner_id, record_id)";
+        let uuid = |suffix| format!("00000000-0000-0000-0000-{suffix:012}");
+        let values = [
+            (1, 1, 101, "2026-01-01", "90071992547409.93"),
+            (1, 1, 102, "2026-01-02", "0.01"),
+            (1, 2, 103, "2026-02-02", "10.255"),
+            (2, 2, 104, "2026-02-02", "-3.755"),
+            (1, 1, 105, "2026-04-01", "12.00"),
+            (3, 3, 106, "2026-02-02", "700.00"),
+        ]
+        .into_iter()
+        .map(|(part, owner, record, date, amount)| {
+            format!(
+                "('p{part}','{}','{}',DATE '{date}',{amount})",
+                uuid(owner),
+                uuid(record)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+        pair.create("facts", columns, &values);
+        let query = "SELECT COUNT(*),SUM(amount) FROM {facts} WHERE partition_key='p1' \
+                     AND owner_id=$1 AND occurred_on BETWEEN DATE '2026-01-01' AND DATE '2026-03-31'";
+        let bind = |sql: &str| {
+            pair.cassie
+                .execute_sql(&pair.session, sql, vec![Value::String(uuid(1))])
+                .unwrap_or_else(|error| panic!("{sql}: {error}"))
+                .rows()
+                .to_vec()
+        };
+        let heap = bind(&Pair::resolved(query, "facts", ROW));
+        let column_sql = Pair::resolved(query, "facts", COL);
+        let explained = bind(&format!("EXPLAIN {column_sql}"));
+        let before = vector(pair);
+
+        // Act
+        let column = bind(&column_sql);
+        let delta = vector(pair).since(before);
+
+        // Assert
+        assert_eq!(column, heap);
+        assert_eq!(
+            column,
+            vec![vec![Value::Int64(2), Value::from("90071992547409.94")]]
+        );
+        let explained = explained[0][0].as_str().expect("EXPLAIN text");
+        assert_eq!(token(explained, "column_vector"), "eligible", "{explained}");
+        assert!(delta.batches > 0);
+        assert_eq!(delta.row_documents_built, 0);
+    });
+}
+
+#[test]
+fn should_preserve_between_truth_on_vector_batches() {
+    // Arrange
+    with_pair(|pair| {
+        pair.create(
+            "ranges",
+            "d DATE, lo DATE, hi DATE",
+            "('2026-01-01','2026-01-01','2026-03-31'), \
+             ('2026-03-31','2026-03-31','2026-01-01'), \
+             ('2026-04-01','2026-01-01','2026-03-31'), \
+             (NULL,'2026-01-01','2026-03-31'), \
+             ('2026-02-01',NULL,'2026-03-31'), \
+             ('2026-04-01',NULL,'2026-03-31')",
+        );
+        for (predicate, expected) in [
+            ("d BETWEEN lo AND hi", 1),
+            ("d NOT BETWEEN lo AND hi", 3),
+            ("d BETWEEN SYMMETRIC lo AND hi", 2),
+            ("d NOT BETWEEN SYMMETRIC lo AND hi", 1),
+            ("(d BETWEEN lo AND hi) IS UNKNOWN", 2),
+            ("(d BETWEEN SYMMETRIC lo AND hi) IS UNKNOWN", 3),
+        ] {
+            let heap = pair.run(&format!(
+                "SELECT COUNT(*) FROM ranges_row WHERE {predicate}"
+            ));
+            let before = vector(pair);
+
+            // Act
+            let column = pair.run(&format!(
+                "SELECT COUNT(*) FROM ranges_col WHERE {predicate}"
+            ));
+            let delta = vector(pair).since(before);
+
+            // Assert
+            assert_eq!(column, heap, "{predicate}");
+            assert_eq!(column, vec![vec![Value::Int64(expected)]], "{predicate}");
+            assert!(delta.batches > 0, "{predicate}");
+            assert_eq!(delta.row_documents_built, 0, "{predicate}");
+        }
+    });
+}
+
+#[test]
+fn should_keep_a_between_predicate_with_a_user_function_on_the_row_path() {
+    // Arrange
+    with_pair(|pair| {
+        pair.create(
+            "ranges",
+            "d DATE, include_row BOOLEAN",
+            "('2026-01-01',false),('2026-02-01',true),('2026-04-01',true)",
+        );
+        pair.run(
+            r#"CREATE FUNCTION include_fact(flag BOOLEAN) RETURNS BOOLEAN IMMUTABLE AS "flag""#,
+        );
+        let predicate =
+            "include_fact(include_row) AND d BETWEEN DATE '2026-01-01' AND DATE '2026-03-31'";
+        let heap = pair.run(&format!(
+            "SELECT COUNT(*) FROM ranges_row WHERE {predicate}"
+        ));
+        let sql = format!("SELECT COUNT(*) FROM ranges_col WHERE {predicate}");
+        let explained = plan(pair, &sql);
+        let before = vector(pair);
+
+        // Act
+        let column = pair.run(&sql);
+        let delta = vector(pair).since(before);
+
+        // Assert
+        assert_eq!(column, heap);
+        assert_eq!(column, vec![vec![Value::Int64(1)]]);
+        assert_eq!(
+            token(&explained, "column_vector"),
+            "fallback",
+            "{explained}"
+        );
+        assert_eq!(
+            token(&explained, "column_vector_reason"),
+            "column-vector-unsupported-expression"
+        );
+        assert_eq!(delta.batches, 0);
+        assert!(delta.row_documents_built > 0);
+    });
+}
+
+#[test]
+fn should_keep_session_time_zone_comparisons_on_the_row_path() {
+    // Arrange
+    with_pair(|pair| {
+        pair.create(
+            "ranges",
+            "d DATE, ts TIMESTAMPTZ",
+            "('2026-01-15',TIMESTAMPTZ '2026-01-01 05:00:00+00'), \
+             ('2026-04-01',TIMESTAMPTZ '2026-01-01 05:00:00+00')",
+        );
+        let predicate = "ts = DATE '2026-01-01' \
+                         AND d BETWEEN DATE '2026-01-01' AND DATE '2026-03-31'";
+        let sql = format!("SELECT COUNT(*) FROM ranges_col WHERE {predicate}");
+        for (time_zone, expected) in [("America/New_York", 1), ("UTC", 0)] {
+            pair.run(&format!("SET TIME ZONE '{time_zone}'"));
+            let heap = pair.run(&format!(
+                "SELECT COUNT(*) FROM ranges_row WHERE {predicate}"
+            ));
+            let before = vector(pair);
+
+            // Act
+            let column = pair.run(&sql);
+            let delta = vector(pair).since(before);
+
+            // Assert
+            assert_eq!(column, heap, "{time_zone}");
+            assert_eq!(column, vec![vec![Value::Int64(expected)]], "{time_zone}");
+            assert_eq!(delta.batches, 0, "{time_zone}");
+            assert!(delta.row_documents_built > 0, "{time_zone}");
+        }
+    });
+}
+
+#[test]
 fn should_report_not_applicable_for_a_heap_table() {
     // Arrange
     with_pair(|pair| {

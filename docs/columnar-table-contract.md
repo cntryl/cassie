@@ -391,8 +391,8 @@ the operator accepts the plan shape. Supported types: `SMALLINT`, `INT`,
 `BIGINT`, `FLOAT`, `BOOLEAN`, `TEXT`, `VARCHAR`, `CHAR` (native lanes) and
 `NAME`, `UUID`, `DATE`, `TIME`, `TIMESTAMP` and the extended scalar types
 (generic lanes). The shapes are the existing typed ones: `COUNT`, `SUM`, `AVG`,
-`MIN`, `MAX` (and the Boolean aggregates) over numeric columns with a native
-filter, ungrouped or grouped by plain columns, plus the typed projected read
+`MIN`, `MAX` (and the Boolean aggregates) over numeric columns with a supported
+typed filter, ungrouped or grouped by plain columns, plus the typed projected read
 (no `ORDER BY`, `DISTINCT`, window or set operation). Everything else reads row
 documents; `EXPLAIN` says why:
 
@@ -413,6 +413,17 @@ appear on every plan; `EXPLAIN ANALYZE` adds `column_vector_batches_delta`,
 `column_vector_serial_label` (`none` unless the statement ran serially for a
 parallel-contract label below) and `row_documents_delta`. An eligible statement
 reports `row_documents_delta=0`.
+
+An otherwise eligible aggregate can filter vector batches with `BETWEEN`,
+`NOT BETWEEN`, and their `SYMMETRIC` variants in `WHERE`. The predicate can use
+stored DATE, numeric, Boolean, text or UUID fields, corresponding scalar
+parameters, simple literals and direct canonical `DATE 'YYYY-MM-DD'` literals.
+DATE comparisons require DATE or NULL operands. The predicate can combine these
+with simple comparisons, logical operators and NULL or truth tests. Function
+calls, subqueries and comparisons requiring session settings, such as DATE
+against TIMESTAMPTZ, keep the existing row path. The typed lane filter evaluates
+the original range expression through the bounded scalar evaluator, preserving
+SQL NULL behavior and operand evaluation order.
 
 **Open transactions (D5).** A scan merges the session's staged rows serially in
 id order with the persisted batches: an upsert replaces a persisted lane or

@@ -2,11 +2,14 @@
 use super::{PreparedSpecs, QueryError};
 use crate::catalog::CollectionSchema;
 use crate::executor::retained_memory::{add, mul};
+use crate::executor::scan::field_data_type;
 use crate::executor::typed_batch::{capability, TypedBatch};
 use crate::runtime::QueryExecutionControls;
-use crate::sql::ast::{BinaryOp, Expr};
+use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
+use crate::types::extended::ExtendedType;
 use crate::types::{DataType, Value};
 use std::mem::size_of;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 struct Folded {
@@ -26,7 +29,7 @@ pub(super) fn prepare(
     let Some(expression) = expression else {
         return Ok(true);
     };
-    if !collect(expression, schema, prepared)? {
+    if !collect(expression, schema, params, prepared)? {
         return Ok(false);
     }
     prepared
@@ -48,14 +51,151 @@ pub(super) fn prepare(
 fn collect(
     expression: &Expr,
     schema: &CollectionSchema,
+    params: &[Value],
     prepared: &mut PreparedSpecs,
 ) -> Result<bool, QueryError> {
+    if contains_between(expression).is_break() {
+        return collect_between_where_fields(
+            expression,
+            schema,
+            params,
+            &mut prepared.fields,
+            &mut prepared.memory,
+        );
+    }
     collect_fields(
         expression,
         schema,
         &mut prepared.fields,
         &mut prepared.memory,
     )
+}
+
+fn contains_between(expression: &Expr) -> ControlFlow<()> {
+    if matches!(expression, Expr::Between { .. }) {
+        return ControlFlow::Break(());
+    }
+    expression.try_for_each_child(contains_between)
+}
+
+// Only the aggregate WHERE path opts into BETWEEN. Its scalar adapter has no
+// function catalog or session, so every branch of a newly eligible tree must
+// stay within the simple predicate domain, including siblings of BETWEEN.
+fn collect_between_where_fields(
+    expression: &Expr,
+    schema: &CollectionSchema,
+    params: &[Value],
+    fields: &mut Vec<String>,
+    memory: &mut crate::runtime::QueryMemoryReservation,
+) -> Result<bool, QueryError> {
+    let kind = |expr: &Expr| simple_operand(expr, schema, params);
+    match expression {
+        Expr::Between {
+            expr, low, high, ..
+        } => {
+            let Some(value) = kind(expr) else {
+                return Ok(false);
+            };
+            if ![low, high]
+                .into_iter()
+                .all(|bound| kind(bound).is_some_and(|bound| value.comparable(bound)))
+            {
+                return Ok(false);
+            }
+            Ok(collect_fields(expr, schema, fields, memory)?
+                && collect_fields(low, schema, fields, memory)?
+                && collect_fields(high, schema, fields, memory)?)
+        }
+        Expr::Binary {
+            left,
+            op: BinaryOp::And | BinaryOp::Or,
+            right,
+        } => Ok(
+            collect_between_where_fields(left, schema, params, fields, memory)?
+                && collect_between_where_fields(right, schema, params, fields, memory)?,
+        ),
+        Expr::IsNull { expr, .. } | Expr::TruthTest { expr, .. } | Expr::Not { expr } => {
+            collect_between_where_fields(expr, schema, params, fields, memory)
+        }
+        Expr::Binary { left, right, .. }
+            if kind(left)
+                .zip(kind(right))
+                .is_some_and(|(left, right)| left.comparable(right)) =>
+        {
+            collect_fields(expression, schema, fields, memory)
+        }
+        _ if kind(expression).is_some() => collect_fields(expression, schema, fields, memory),
+        _ => Ok(false),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SimpleOperand {
+    Date,
+    Scalar,
+    Null,
+}
+
+impl SimpleOperand {
+    fn comparable(self, other: Self) -> bool {
+        // The session-free evaluator must not promote DATE or parse an
+        // unknown string as a date using its default session settings.
+        self == other || self == Self::Null || other == Self::Null
+    }
+}
+
+fn simple_operand(
+    expression: &Expr,
+    schema: &CollectionSchema,
+    params: &[Value],
+) -> Option<SimpleOperand> {
+    use SimpleOperand::{Date, Null, Scalar};
+    match expression {
+        Expr::Column(name) => match field_data_type(Some(schema), name)? {
+            DataType::Date | DataType::Extended(ExtendedType::Date) => Some(Date),
+            DataType::Null => Some(Null),
+            DataType::SmallInt
+            | DataType::Int
+            | DataType::BigInt
+            | DataType::Float
+            | DataType::Boolean
+            | DataType::Name
+            | DataType::Text
+            | DataType::Char { .. }
+            | DataType::Varchar { .. }
+            | DataType::Uuid
+            | DataType::Extended(ExtendedType::Real | ExtendedType::Numeric(_)) => Some(Scalar),
+            _ => None,
+        },
+        Expr::Param(index) => match params.get(*index) {
+            Some(Value::Typed(value)) => match value.kind() {
+                Some(ExtendedType::Date) => Some(Date),
+                Some(ExtendedType::Real | ExtendedType::Numeric(_)) => Some(Scalar),
+                _ => None,
+            },
+            Some(Value::Int64(_) | Value::Float64(_) | Value::String(_) | Value::Bool(_)) => {
+                Some(Scalar)
+            }
+            Some(Value::Null) | None => Some(Null),
+            _ => None,
+        },
+        Expr::IntegerLiteral(_)
+        | Expr::NumberLiteral(_)
+        | Expr::StringLiteral(_)
+        | Expr::BoolLiteral(_) => Some(Scalar),
+        Expr::Null => Some(Null),
+        Expr::Cast {
+            expr,
+            data_type: DataType::Date,
+            source_type: None,
+            identity: CastIdentity::Scalar,
+        } if matches!(expr.as_ref(), Expr::StringLiteral(text)
+            if text.len() == 10 && crate::types::temporal::canonical_date(text).is_ok_and(|canonical| canonical == *text)) =>
+        {
+            Some(Date)
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn collect_fields(
@@ -232,9 +372,19 @@ fn fold_expression(
     parameters: &mut Vec<Value>,
     controls: &QueryExecutionControls,
     memory: &mut crate::runtime::QueryMemoryReservation,
-) -> Result<(), QueryError> {
-    expression
-        .try_visit_children_mut(|child| fold_expression(child, parameters, controls, memory))?;
+) -> Result<bool, QueryError> {
+    if matches!(expression, Expr::Between { .. }) {
+        // Preserve operand evaluation order in the bounded scalar evaluator.
+        return Ok(true);
+    }
+    let mut contains_between = false;
+    expression.try_visit_children_mut(|child| {
+        contains_between |= fold_expression(child, parameters, controls, memory)?;
+        Ok::<_, QueryError>(())
+    })?;
+    if contains_between {
+        return Ok(true);
+    }
     let (constant, reservation) =
         crate::executor::filter::constant_scalar_with_parameters(expression, parameters, controls)?;
     memory.absorb(reservation);
@@ -248,7 +398,7 @@ fn fold_expression(
         parameters.push(constant.into_value());
         *expression = Expr::Param(index);
     }
-    Ok(())
+    Ok(false)
 }
 
 fn hash_constant(

@@ -60,6 +60,20 @@ impl RuntimeState {
         snapshot.runtime.running_queries = metrics.runtime.running_queries;
         snapshot.runtime.active_operator_workers =
             self.active_operator_workers.load(Ordering::Acquire);
+        snapshot.pgwire.active_password_auth_workers =
+            self.limits
+                .max_password_auth_workers
+                .max(1)
+                .saturating_sub(self.password_auth_workers.available_permits()) as u64;
+        snapshot.rest.active_blocking_workers =
+            self.limits
+                .rest_max_blocking_workers
+                .max(1)
+                .saturating_sub(self.rest_blocking_workers.available_permits()) as u64;
+        snapshot.pgwire.active_overflow_connections =
+            self.pgwire_overflow_connections.load(Ordering::Acquire);
+        snapshot.rest.active_overflow_connections =
+            self.rest_overflow_connections.load(Ordering::Acquire);
         snapshot.plan_cache.entries = self.plan_cache_entry_count() as u64;
         snapshot.plan_cache.max_entries = self.limits.plan_cache_entries as u64;
         let (execution_result_cache_entries, execution_result_cache_bytes) =

@@ -95,6 +95,16 @@ pub fn is_active_for_test(id: Uuid) -> bool {
         .contains_key(&id)
 }
 
+#[doc(hidden)]
+pub fn cancellation_requested_for_test(id: Uuid) -> bool {
+    REGISTRY
+        .lock()
+        .expect("query operation registry")
+        .active
+        .get(&id)
+        .is_some_and(|operation| operation.cancellation.is_canceled())
+}
+
 pub(crate) async fn cancel(id: Uuid, owner: &str, timeout: Duration) -> Result<(), CancelError> {
     let (operation, completed) = {
         let registry = REGISTRY.lock().expect("query operation registry");
@@ -153,18 +163,26 @@ impl Registration {
     }
 
     fn finish(mut self) {
-        self.remove();
+        self.remove(true);
         self.finished = true;
     }
 
-    fn remove(&self) {
+    pub(crate) fn reject_before_worker(mut self) {
+        self.operation.cancellation.cancel();
+        self.remove(false);
+        self.finished = true;
+    }
+
+    fn remove(&self, remember_completion: bool) {
         let mut registry = REGISTRY.lock().expect("query operation registry");
         registry.active.remove(&self.id);
-        registry
-            .completed
-            .push_back((self.id, self.operation.owner.clone()));
-        while registry.completed.len() > COMPLETED_OPERATION_LIMIT {
-            registry.completed.pop_front();
+        if remember_completion {
+            registry
+                .completed
+                .push_back((self.id, self.operation.owner.clone()));
+            while registry.completed.len() > COMPLETED_OPERATION_LIMIT {
+                registry.completed.pop_front();
+            }
         }
         self.operation.completed.notify_waiters();
     }
@@ -174,7 +192,7 @@ impl Drop for Registration {
     fn drop(&mut self) {
         if !self.finished {
             self.operation.cancellation.cancel();
-            self.remove();
+            self.remove(true);
         }
     }
 }

@@ -186,9 +186,9 @@
     ],
     "files": 1922,
     "rust_files": 1883,
-    "rust_test_declarations": 12014,
+    "rust_test_declarations": 12018,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12041,
+    "registered_rust_instances": 12045,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -72802,7 +72802,7 @@
       "name": "should_reject_pgwire_connections_over_admission_limit",
       "current_file": "tests/executor/resources/admission_control.rs",
       "line": 56,
-      "end_line": 114,
+      "end_line": 118,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -72832,8 +72832,8 @@
       "id": "tests/executor/resources/admission_control.rs::should_release_rest_admission_permit_after_overflow_503",
       "name": "should_release_rest_admission_permit_after_overflow_503",
       "current_file": "tests/executor/resources/admission_control.rs",
-      "line": 117,
-      "end_line": 188,
+      "line": 121,
+      "end_line": 192,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -72863,8 +72863,8 @@
       "id": "tests/executor/resources/admission_control.rs::should_emit_no_plaintext_pgwire_rejection_before_required_tls",
       "name": "should_emit_no_plaintext_pgwire_rejection_before_required_tls",
       "current_file": "tests/executor/resources/admission_control.rs",
-      "line": 191,
-      "end_line": 246,
+      "line": 195,
+      "end_line": 254,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -72894,8 +72894,8 @@
       "id": "tests/executor/resources/admission_control.rs::should_return_rest_admission_503_over_tls",
       "name": "should_return_rest_admission_503_over_tls",
       "current_file": "tests/executor/resources/admission_control.rs",
-      "line": 249,
-      "end_line": 299,
+      "line": 257,
+      "end_line": 307,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -72904,6 +72904,68 @@
         {
           "suite": "executor",
           "name": "admission_control::should_return_rest_admission_503_over_tls"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "executor",
+        "category": "resources",
+        "directory": "tests/executor/resources",
+        "file": "tests/executor/resources/admission_control.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/executor/resources/admission_control.rs::should_bound_rest_tls_admission_until_capacity_recovers",
+      "name": "should_bound_rest_tls_admission_until_capacity_recovers",
+      "current_file": "tests/executor/resources/admission_control.rs",
+      "line": 310,
+      "end_line": 405,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "executor",
+          "name": "admission_control::should_bound_rest_tls_admission_until_capacity_recovers"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "executor",
+        "category": "resources",
+        "directory": "tests/executor/resources",
+        "file": "tests/executor/resources/admission_control.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/executor/resources/admission_control.rs::should_wait_for_rest_tls_handshake_capacity_before_overflow_response",
+      "name": "should_wait_for_rest_tls_handshake_capacity_before_overflow_response",
+      "current_file": "tests/executor/resources/admission_control.rs",
+      "line": 408,
+      "end_line": 478,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "executor",
+          "name": "admission_control::should_wait_for_rest_tls_handshake_capacity_before_overflow_response"
         }
       ],
       "attributes": [
@@ -106042,11 +106104,11 @@
       }
     },
     {
-      "id": "tests/pgwire_core/cancellation/semantics.rs::should_cancel_only_the_backend_given_matching_process_id_and_secret",
-      "name": "should_cancel_only_the_backend_given_matching_process_id_and_secret",
+      "id": "tests/pgwire_core/cancellation/semantics.rs::should_cancel_an_active_backend_when_normal_session_capacity_is_full",
+      "name": "should_cancel_an_active_backend_when_normal_session_capacity_is_full",
       "current_file": "tests/pgwire_core/cancellation/semantics.rs",
       "line": 11,
-      "end_line": 95,
+      "end_line": 96,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -106054,7 +106116,7 @@
       "instances": [
         {
           "suite": "pgwire_core",
-          "name": "pgwire_cancellation::should_cancel_only_the_backend_given_matching_process_id_and_secret"
+          "name": "pgwire_cancellation::should_cancel_an_active_backend_when_normal_session_capacity_is_full"
         }
       ],
       "attributes": [
@@ -106076,8 +106138,8 @@
       "id": "tests/pgwire_core/cancellation/semantics.rs::should_ignore_a_cancel_request_given_a_stale_backend_secret",
       "name": "should_ignore_a_cancel_request_given_a_stale_backend_secret",
       "current_file": "tests/pgwire_core/cancellation/semantics.rs",
-      "line": 98,
-      "end_line": 164,
+      "line": 99,
+      "end_line": 165,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111002,11 +111064,42 @@
       }
     },
     {
+      "id": "tests/pgwire_core/startup/negotiation.rs::should_close_silently_when_only_a_short_startup_length_is_sent",
+      "name": "should_close_silently_when_only_a_short_startup_length_is_sent",
+      "current_file": "tests/pgwire_core/startup/negotiation.rs",
+      "line": 554,
+      "end_line": 575,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "startup_negotiation::should_close_silently_when_only_a_short_startup_length_is_sent"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "protocol",
+        "directory": "tests/pgwire_core/protocol",
+        "file": "tests/pgwire_core/protocol/negotiation.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_core/startup/negotiation.rs::should_report_identity_parameters_given_a_completed_startup",
       "name": "should_report_identity_parameters_given_a_completed_startup",
       "current_file": "tests/pgwire_core/startup/negotiation.rs",
-      "line": 554,
-      "end_line": 589,
+      "line": 578,
+      "end_line": 613,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111808,11 +111901,11 @@
       }
     },
     {
-      "id": "tests/pgwire_core/tls/semantics.rs::should_preserve_pgwire_cancel_protocol_over_tls",
-      "name": "should_preserve_pgwire_cancel_protocol_over_tls",
+      "id": "tests/pgwire_core/tls/semantics.rs::should_cancel_active_query_over_required_tls_when_session_capacity_is_full",
+      "name": "should_cancel_active_query_over_required_tls_when_session_capacity_is_full",
       "current_file": "tests/pgwire_core/tls/semantics.rs",
       "line": 117,
-      "end_line": 175,
+      "end_line": 217,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -111820,7 +111913,7 @@
       "instances": [
         {
           "suite": "pgwire_core",
-          "name": "pgwire_tls::should_preserve_pgwire_cancel_protocol_over_tls"
+          "name": "pgwire_tls::should_cancel_active_query_over_required_tls_when_session_capacity_is_full"
         }
       ],
       "attributes": [
@@ -111842,8 +111935,8 @@
       "id": "tests/pgwire_core/tls/semantics.rs::should_reject_invalid_pgwire_tls_identity_before_listening",
       "name": "should_reject_invalid_pgwire_tls_identity_before_listening",
       "current_file": "tests/pgwire_core/tls/semantics.rs",
-      "line": 178,
-      "end_line": 203,
+      "line": 220,
+      "end_line": 245,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -249782,11 +249875,11 @@
       }
     },
     {
-      "id": "tests/rest/authentication/network_listener_authentication.rs::should_keep_pgwire_authentication_envelope_generic_when_throttled",
-      "name": "should_keep_pgwire_authentication_envelope_generic_when_throttled",
+      "id": "tests/rest/authentication/network_listener_authentication.rs::should_distinguish_pgwire_throttling_from_invalid_credentials",
+      "name": "should_distinguish_pgwire_throttling_from_invalid_credentials",
       "current_file": "tests/rest/authentication/network_listener_authentication.rs",
       "line": 346,
-      "end_line": 384,
+      "end_line": 387,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -249794,7 +249887,7 @@
       "instances": [
         {
           "suite": "rest",
-          "name": "network_listener_authentication::should_keep_pgwire_authentication_envelope_generic_when_throttled"
+          "name": "network_listener_authentication::should_distinguish_pgwire_throttling_from_invalid_credentials"
         }
       ],
       "attributes": [
@@ -249816,8 +249909,8 @@
       "id": "tests/rest/authentication/redaction.rs::should_redact_credentials_across_network_authentication_failures",
       "name": "should_redact_credentials_across_network_authentication_failures",
       "current_file": "tests/rest/authentication/redaction.rs",
-      "line": 234,
-      "end_line": 289,
+      "line": 233,
+      "end_line": 288,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -250650,11 +250743,42 @@
       }
     },
     {
+      "id": "tests/rest/queries/admin_query/cancellation.rs::should_retain_registered_worker_after_rest_client_disconnects",
+      "name": "should_retain_registered_worker_after_rest_client_disconnects",
+      "current_file": "tests/rest/queries/admin_query/cancellation.rs",
+      "line": 10,
+      "end_line": 72,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "rest",
+          "name": "rest_admin_query::should_retain_registered_worker_after_rest_client_disconnects"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "rest",
+        "category": "queries/admin_query",
+        "directory": "tests/rest/queries/admin_query",
+        "file": "tests/rest/queries/admin_query/cancellation.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_return_gateway_timeout_for_admin_query_deadlines",
       "name": "should_return_gateway_timeout_for_admin_query_deadlines",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
-      "line": 10,
-      "end_line": 81,
+      "line": 75,
+      "end_line": 146,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -250684,8 +250808,8 @@
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_acknowledge_admin_query_cancellation_before_returning",
       "name": "should_acknowledge_admin_query_cancellation_before_returning",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
-      "line": 84,
-      "end_line": 192,
+      "line": 149,
+      "end_line": 257,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -250715,8 +250839,8 @@
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_return_conflicting_status_given_duplicate_completed_operation_id",
       "name": "should_return_conflicting_status_given_duplicate_completed_operation_id",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
-      "line": 195,
-      "end_line": 273,
+      "line": 260,
+      "end_line": 338,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -380213,9 +380337,9 @@
       "current_file": "tests/executor/resources/admission_control.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 299,
-      "sha256": "c17a245caa14c29d8ee9d6c19dc10cd39764a21abbcfb73954f39418a985f55d",
-      "test_declarations": 4,
+      "lines": 478,
+      "sha256": "8ad6545d427892c2922f24d545b811449ad29b4189916b7a44013040a497ca16",
+      "test_declarations": 6,
       "registered_suites": [
         "executor"
       ],
@@ -383122,8 +383246,8 @@
       "current_file": "tests/pgwire_core/cancellation/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 164,
-      "sha256": "8bb913345c78dc448e84190664419131b01e62ea0476bb8dd52f156e1b987710",
+      "lines": 165,
+      "sha256": "738f284ce482316311f97d50c6f31f4ee31e9b28bebe6c7661067c7d7a24ddc7",
       "test_declarations": 2,
       "registered_suites": [
         "pgwire_core"
@@ -383542,9 +383666,9 @@
       "current_file": "tests/pgwire_core/startup/negotiation.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 589,
-      "sha256": "028152a6bc9f7b9ede9021ca2ddd52c95ed104d6604efbccd55fa917abc55abf",
-      "test_declarations": 17,
+      "lines": 613,
+      "sha256": "a7ff388ffc78adddca4f163010509da49daf8cf565fd00021e45c3fe8f79d1ce",
+      "test_declarations": 18,
       "registered_suites": [
         "pgwire_core"
       ],
@@ -383587,8 +383711,8 @@
       "current_file": "tests/pgwire_core/tls/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 203,
-      "sha256": "ff792c9f3f67ed123446d2780793909b0e94ba68039de91814872ed7c2555036",
+      "lines": 245,
+      "sha256": "df5d5c0693e877e25056db119f34f5a94be1c59a1a4910b8649dfaf25a8d15e0",
       "test_declarations": 3,
       "registered_suites": [
         "pgwire_core"
@@ -392736,8 +392860,8 @@
       "current_file": "tests/rest/authentication/network_listener_authentication.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 384,
-      "sha256": "4a7357a4aa4d6e085e226a5393eac4c2a995daf4aa85c20a2507ab92465f6f56",
+      "lines": 387,
+      "sha256": "59f59ff6da3005b2dd944ba65d59b7bba16c6cddb43487f86d7b46c00aae6d2e",
       "test_declarations": 11,
       "registered_suites": [
         "rest"
@@ -392751,8 +392875,8 @@
       "current_file": "tests/rest/authentication/redaction.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 289,
-      "sha256": "5481cb06dd02d5d9d65684f4578b305785203d16316ad02dbf2a6885653df406",
+      "lines": 288,
+      "sha256": "16e2b62c6caaeb5315d95f336e0a4fa6eaa26b95674e324c7812c1c561960916",
       "test_declarations": 1,
       "registered_suites": [
         "rest"
@@ -392871,9 +392995,9 @@
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 273,
-      "sha256": "09c6c8b68c8954ade8114fd64cf19893b5cbb5fb87b09a7e301b8fb0a0c77311",
-      "test_declarations": 3,
+      "lines": 338,
+      "sha256": "b7cfc599ff851f33556fe0a2f582f94a27e37a67a4674d760fb7a59e95b5e299",
+      "test_declarations": 4,
       "registered_suites": [
         "rest"
       ],

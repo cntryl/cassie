@@ -6,6 +6,59 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+/// Poll work only while its total deadline remains open. The clock check also
+/// covers a wake where the deadline passed but Tokio's timer has not fired yet.
+pub(crate) async fn run_before_deadline(
+    deadline: tokio::time::Instant,
+    work: impl Future<Output = ()>,
+) -> bool {
+    tokio::pin!(work);
+    let guarded = std::future::poll_fn(|context| {
+        if tokio::time::Instant::now() >= deadline {
+            Poll::Ready(false)
+        } else {
+            work.as_mut().poll(context).map(|()| true)
+        }
+    });
+    tokio::select! {
+        biased;
+        () = tokio::time::sleep_until(deadline) => false,
+        completed = guarded => completed,
+    }
+}
+
+pub(crate) fn transient_accept_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::Interrupted
+            | io::ErrorKind::WouldBlock
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::NetworkDown
+            | io::ErrorKind::NetworkUnreachable
+            | io::ErrorKind::HostUnreachable
+    ) || transient_accept_os_error(error)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn transient_accept_os_error(error: &io::Error) -> bool {
+    // ENFILE and EMFILE on the supported Unix targets. Linux accept(2) also
+    // passes pending network errors through the listener; retry its documented
+    // errors even where std maps them to Uncategorized or Unsupported.
+    matches!(error.raw_os_error(), Some(23 | 24))
+        || cfg!(target_os = "linux")
+            && matches!(
+                error.raw_os_error(),
+                Some(64 | 71 | 92 | 95 | 100 | 101 | 112 | 113)
+            )
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn transient_accept_os_error(_: &io::Error) -> bool {
+    false
+}
+
 pub(crate) struct TimedWriteTransport<T> {
     inner: T,
     idle_timeout: Duration,
@@ -97,6 +150,32 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for TimedWriteTransport<T> {
 mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn should_retry_transient_accept_errors_but_propagate_permanent_ones() {
+        // Arrange
+        let temporary = [
+            io::Error::from(io::ErrorKind::Interrupted),
+            io::Error::from(io::ErrorKind::ConnectionAborted),
+            io::Error::from(io::ErrorKind::NetworkDown),
+            io::Error::from(io::ErrorKind::NetworkUnreachable),
+            io::Error::from(io::ErrorKind::HostUnreachable),
+        ];
+        let permanent = io::Error::from(io::ErrorKind::PermissionDenied);
+
+        // Act
+        let retried = temporary.iter().all(transient_accept_error);
+
+        // Assert
+        assert!(retried);
+        assert!(!transient_accept_error(&permanent));
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert!(transient_accept_error(&io::Error::from_raw_os_error(24)));
+        #[cfg(target_os = "linux")]
+        for code in [64, 71, 92, 95, 100, 101, 112, 113] {
+            assert!(transient_accept_error(&io::Error::from_raw_os_error(code)));
+        }
+    }
 
     #[test]
     fn should_fail_a_stalled_writer_after_its_idle_deadline() {

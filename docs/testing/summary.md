@@ -6,9 +6,9 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 1922 |
 | Rust files | 1883 |
-| Rust test declarations | 12014 |
+| Rust test declarations | 12018 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12041 |
+| Static Rust registration instances | 12045 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -39,7 +39,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [domain_models](inventory/domain_models.md) | 94 | 0 |
 | [domain_types](inventory/domain_types.md) | 195 | 0 |
 | [enum_types](inventory/enum_types.md) | 189 | 0 |
-| [executor](inventory/executor.md) | 108 | 0 |
+| [executor](inventory/executor.md) | 110 | 0 |
 | [expression_index_upsert](inventory/expression_index_upsert.md) | 4 | 0 |
 | [graph_guide](inventory/graph_guide.md) | 13 | 0 |
 | [graph_table](inventory/graph_table.md) | 188 | 0 |
@@ -52,14 +52,14 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [parser_types](inventory/parser_types.md) | 405 | 0 |
 | [pg18_parity](inventory/pg18_parity.md) | 16 | 0 |
 | [pgwire_catalogs](inventory/pgwire_catalogs.md) | 605 | 0 |
-| [pgwire_core](inventory/pgwire_core.md) | 196 | 0 |
+| [pgwire_core](inventory/pgwire_core.md) | 197 | 0 |
 | [pgwire_extended](inventory/pgwire_extended.md) | 1050 | 0 |
 | [pgwire_grammar](inventory/pgwire_grammar.md) | 1241 | 8 |
 | [pgwire_types](inventory/pgwire_types.md) | 1252 | 0 |
 | [planner_controls](inventory/planner_controls.md) | 143 | 0 |
 | [query_scan_controls](inventory/query_scan_controls.md) | 62 | 3 |
 | [relational_qualification](inventory/relational_qualification.md) | 77 | 0 |
-| [rest](inventory/rest.md) | 107 | 0 |
+| [rest](inventory/rest.md) | 108 | 0 |
 | [search](inventory/search.md) | 191 | 0 |
 | [sql_contextual_literals](inventory/sql_contextual_literals.md) | 7 | 0 |
 | [sql_derived_sources](inventory/sql_derived_sources.md) | 7 | 0 |

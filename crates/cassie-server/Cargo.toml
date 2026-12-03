@@ -41,6 +41,7 @@ sql-json-path.workspace = true
 time.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace"] }
 tonic = { version = "0.14", default-features = false, features = ["router", "server"] }
 tokio-stream = { version = "0.1", features = ["net"] }

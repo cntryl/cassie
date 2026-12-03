@@ -52,7 +52,13 @@ fn handle_frame<'a>(
             .unwrap();
         let (server, _) = listener.accept().await.unwrap();
         let transport = crate::transport::TimedWriteTransport::new(
-            super::transport::PgwireTransport::Plain(server),
+            super::transport::PgwireTransport::Plain {
+                socket: server,
+                prefix: [0; 8],
+                prefix_len: 0,
+                position: 0,
+                read_error: None,
+            },
             Duration::from_secs(5),
         );
         let (read, _write) = tokio::io::split(transport);
@@ -416,7 +422,13 @@ fn should_keep_the_replacement_healthy_after_an_extended_worker_error() {
             .unwrap();
         let (server, _) = listener.accept().await.unwrap();
         let transport = crate::transport::TimedWriteTransport::new(
-            super::transport::PgwireTransport::Plain(server),
+            super::transport::PgwireTransport::Plain {
+                socket: server,
+                prefix: [0; 8],
+                prefix_len: 0,
+                position: 0,
+                read_error: None,
+            },
             Duration::from_secs(5),
         );
         let (read, _write) = tokio::io::split(transport);

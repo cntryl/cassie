@@ -945,6 +945,19 @@ Tier 5 has explicit query, retrieval, lifecycle, and transport owners. Its requi
 
 Every applicable owner emits evidence for every value on its declared axis. These are manual, environment-labelled scale curves, not production capacity claims.
 
+The `tier5_connection_storm` diagnostic owner holds four authenticated pgwire sessions at a
+four-session plaintext loopback limit with 32 handshake slots and 16 overflow slots, uses SSL negotiation replies to establish that eight overflow sockets are held
+open, and queries on an established client while those sockets remain occupied. It also launches
+24 additional connection attempts, but does not establish their precise overlap with the query.
+It records explicit `53300` rejections, EOF/reset closes, query latency, sample duration,
+runtime metrics during and after the burst, and one process RSS/cumulative CPU sample when `ps` is
+available. That process includes both server and clients and the sample is not a peak measurement.
+It sends a cancellation through the overflow lane after an established client's query enters
+`pg_sleep` while the normal slots remain occupied. It verifies silent closure of the cancellation
+connection and `57014` from the active query, then releases a session and checks that a replacement
+can connect and query, recording recovery time and attempt count. Results describe the local
+fixture and are not deployment capacity qualification.
+
 The projection lifecycle owner measures replay and refresh/rebuild at 10k, 100k, and 250k source
 rows. Its rebuild fixture projects the numeric `score` column so the 250k source-row curve remains
 within the documented 100 MiB query-memory ceiling. Full verification and row-hash repair use the

@@ -101,6 +101,15 @@ async fn serve(
     let iam = super::iam::configure(&cassie, &config, tls_config.is_some())?;
     tracing::info!(target: "pgwire", address = %listen_address, "listening");
     let admission = Arc::new(Semaphore::new(config.limits.pgwire_max_connections.max(1)));
+    let handshakes = Arc::new(Semaphore::new(
+        config.limits.pgwire_max_pending_handshakes.max(1),
+    ));
+    let overflow = Arc::new(Semaphore::new(
+        config.limits.pgwire_max_overflow_connections.max(1),
+    ));
+    let mut accept_backoff = std::time::Duration::from_millis(10);
+    let mut rejected = 0_u64;
+    let mut last_summary = std::time::Instant::now();
 
     loop {
         tokio::select! {
@@ -112,27 +121,40 @@ async fn serve(
             accept = listener.accept() => {
                 match accept {
                     Ok((socket, peer)) => {
-                        let peer_addr = format!("{peer}");
-                        tracing::info!(target: "pgwire", peer = %peer_addr, "accepted");
+                        accept_backoff = std::time::Duration::from_millis(10);
                         if let Err(error) = socket.set_nodelay(true) {
-                            tracing::warn!(
-                                target: "pgwire",
-                                peer = %peer_addr,
-                                %error,
-                                "failed to disable TCP Nagle buffering"
-                            );
+                            tracing::debug!(target: "pgwire", %error, "failed to disable TCP Nagle buffering");
                         }
-                        let Ok(permit) = admission.clone().try_acquire_owned() else {
-                            tracing::warn!(target: "pgwire", peer = %peer_addr, "connection admission rejected");
-                            if require_tls {
-                                drop(socket);
-                                continue;
+                        let permit = admission.clone().try_acquire_owned();
+                        let handshake = handshakes.clone().try_acquire_owned();
+                        if permit.is_err() { cassie.runtime().record_pgwire_admission("connection_saturated"); }
+                        if handshake.is_err() { cassie.runtime().record_pgwire_admission("handshake_saturated"); }
+                        let (Ok(permit), Ok(handshake)) = (permit, handshake) else {
+                            rejected = rejected.saturating_add(1);
+                            if last_summary.elapsed() >= std::time::Duration::from_secs(10) {
+                                tracing::warn!(target: "pgwire", rejected, "connection admission saturated");
+                                last_summary = std::time::Instant::now();
+                                rejected = 0;
                             }
-                            tokio::spawn(async move {
-                                crate::pgwire::connection::reject_too_many_connections(socket).await;
-                            });
+                            if let Ok(overflow_permit) = overflow.clone().try_acquire_owned() {
+                                cassie.runtime().record_pgwire_admission("overflow_admitted");
+                                let overflow_guard = cassie.runtime().begin_overflow(true);
+                                let cassie = cassie.clone();
+                                let tls_config = tls_config.clone();
+                                let write_timeout = std::time::Duration::from_millis(config.limits.pgwire_write_timeout_ms);
+                                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+                                let handshakes = Arc::clone(&handshakes);
+                                tokio::spawn(async move {
+                                    let _permit = overflow_permit;
+                                    let _guard = overflow_guard;
+                                    crate::pgwire::connection::reject_too_many_connections(socket, cassie, tls_config, require_tls, write_timeout, deadline, handshakes).await;
+                                });
+                            } else {
+                                cassie.runtime().record_pgwire_admission("overflow_saturated");
+                            }
                             continue;
                         };
+                        cassie.runtime().record_pgwire_admission("connection_admitted");
                         let cassie = cassie.clone();
                         let config = config.clone();
                         let tls_config = tls_config.clone();
@@ -140,7 +162,7 @@ async fn serve(
                         tokio::spawn(async move {
                             let () = crate::pgwire::connection::worker_lease::with_connection_lease(
                                 permit,
-                                Box::pin(crate::pgwire::connection::run_connection_with_iam(
+                                crate::pgwire::connection::worker_lease::with_handshake_lease(handshake, Box::pin(crate::pgwire::connection::run_connection_with_iam(
                                     socket,
                                     cassie,
                                     config,
@@ -148,12 +170,19 @@ async fn serve(
                                     require_tls,
                                     peer.ip(),
                                     iam,
-                                )),
+                                ))),
                             ).await;
                         });
                     }
                     Err(e) => {
-                        tracing::warn!(target: "pgwire", error = %e, "accept failed");
+                        if !crate::transport::transient_accept_error(&e) {
+                            return Err(crate::app::CassieError::Execution(e.to_string()));
+                        }
+                        tokio::select! {
+                            () = shutdown.wait() => break,
+                            () = tokio::time::sleep(accept_backoff) => {}
+                        }
+                        accept_backoff = (accept_backoff * 2).min(std::time::Duration::from_secs(1));
                     }
                 }
             }

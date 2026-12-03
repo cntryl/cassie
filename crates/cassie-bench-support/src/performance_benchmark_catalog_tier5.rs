@@ -897,4 +897,20 @@ const REMAINING_SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None,
         None
     ),
+    scenario!(
+        "perf.transport.connection_storm.10k",
+        "pgwire",
+        "connection_storm",
+        "tier5_connection_storm",
+        "connection_storm",
+        "10k",
+        10_000,
+        Tier5,
+        Batch,
+        Scaling,
+        "workflow",
+        Disabled,
+        Some(4),
+        None
+    ),
 ];

@@ -181,6 +181,23 @@ impl Drop for PgwireSessionGuard {
 }
 
 impl RuntimeState {
+    /// Returns the active backend query's cancellation state for synchronized transport tests.
+    ///
+    /// # Panics
+    /// Panics if the pgwire backend registry is poisoned.
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pgwire_query_is_canceled_for_test(&self, process_id: i32) -> Option<bool> {
+        self.pgwire_backends
+            .entries
+            .lock()
+            .expect("pgwire backend registry")
+            .get(&process_id)
+            .and_then(|backend| backend.cancellation.as_ref())
+            .map(QueryCancellationHandle::is_canceled)
+    }
+
     /// # Panics
     ///
     /// Panics if the pgwire backend registry is poisoned.

@@ -90,7 +90,10 @@ pub(super) fn execution_descriptor(message: &str) -> CassieErrorDescriptor {
     if message.starts_with("could not identify an equality operator for type ") {
         return bad_request_descriptor("42883", message.to_string());
     }
-    if message.eq_ignore_ascii_case("query admission exhausted") {
+    if message.eq_ignore_ascii_case("query admission exhausted")
+        || message == "password authentication capacity exhausted"
+        || message == "REST worker capacity exhausted"
+    {
         return service_unavailable_descriptor("53300", message.to_string());
     }
     if message.starts_with("query memory budget exceeded:") {

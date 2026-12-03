@@ -15,10 +15,11 @@ impl Cassie {
     ///
     /// # Errors
     ///
-    /// Returns an error when storage or configured providers cannot initialize.
+    /// Returns an error when configuration, storage or provider initialization fails.
     pub fn new_in_memory_with_config(
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
+        runtime_config.limits.validate_admission_limits()?;
         let midge = Arc::new(Midge::new_in_memory_with_limits(
             &runtime_config.database,
             runtime_config.storage_memory_budget_bytes,
@@ -33,11 +34,12 @@ impl Cassie {
     ///
     /// # Errors
     ///
-    /// Returns an error when storage or configured providers cannot initialize.
+    /// Returns an error when configuration, storage or provider initialization fails.
     pub fn new_local_with_data_dir_and_config(
         data_dir: impl AsRef<Path>,
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
+        runtime_config.limits.validate_admission_limits()?;
         let midge = Arc::new(Midge::new_strict_with_data_dir_and_default_database(
             data_dir,
             &runtime_config.database,
@@ -68,6 +70,7 @@ impl Cassie {
         data_dir: impl AsRef<Path>,
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
+        runtime_config.limits.validate_admission_limits()?;
         let midge = Arc::new(Midge::new_with_data_dir_database_and_memory_limits(
             data_dir.as_ref(),
             &runtime_config.database,
@@ -113,7 +116,7 @@ impl Cassie {
         midge.configure_repeatable_history_budget(
             limits.repeatable_read_history_memory_budget_bytes,
         )?;
-        let runtime = Arc::new(RuntimeState::new(limits));
+        let runtime = Arc::new(RuntimeState::new(limits)?);
         let catalog = Catalog::new();
         Ok(Self {
             midge,

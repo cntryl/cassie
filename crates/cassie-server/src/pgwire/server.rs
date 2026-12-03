@@ -25,6 +25,7 @@ pub async fn run_with_shutdown(
     config: CassieRuntimeConfig,
     shutdown: Arc<Shutdown>,
 ) -> Result<(), crate::app::CassieError> {
+    config.limits.validate_admission_limits()?;
     if let Ok(requested_address) = addr.parse::<std::net::SocketAddr>() {
         cassie.validate_network_listener(requested_address)?;
         crate::config::validate_pgwire_listener_transport(&config, requested_address)?;
@@ -46,7 +47,7 @@ pub async fn run_with_shutdown(
 ///
 /// # Errors
 ///
-/// Returns an error when listener policy or TLS identity validation fails.
+/// Returns an error when listener configuration or TLS identity validation fails.
 pub async fn run_with_listener(
     listener: tokio::net::TcpListener,
     cassie: Arc<Cassie>,
@@ -62,13 +63,14 @@ pub async fn run_with_listener(
 ///
 /// # Errors
 ///
-/// Returns an error when listener policy or TLS identity validation fails.
+/// Returns an error when listener configuration or TLS identity validation fails.
 pub async fn run_with_listener_and_shutdown(
     listener: tokio::net::TcpListener,
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
     shutdown: Arc<Shutdown>,
 ) -> Result<(), crate::app::CassieError> {
+    config.limits.validate_admission_limits()?;
     let address = listener
         .local_addr()
         .map_err(|error| crate::app::CassieError::Execution(error.to_string()))?;
@@ -192,5 +194,7 @@ async fn serve(
     Ok(())
 }
 
+#[cfg(test)]
+mod admission_tests;
 #[cfg(test)]
 mod shutdown_tests;

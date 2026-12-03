@@ -502,6 +502,123 @@ fn should_apply_connection_storm_limit_bounds() {
     assert_eq!(config.limits.rest_max_blocking_workers, 5);
 }
 
+type AdmissionLimitField = fn(&mut CassieRuntimeLimits) -> &mut usize;
+
+const ADMISSION_LIMITS: [(&str, AdmissionLimitField); 8] = [
+    ("CASSIE_PGWIRE_MAX_CONNECTIONS", |limits| {
+        &mut limits.pgwire_max_connections
+    }),
+    ("CASSIE_REST_MAX_CONNECTIONS", |limits| {
+        &mut limits.rest_max_connections
+    }),
+    ("CASSIE_PGWIRE_MAX_PENDING_HANDSHAKES", |limits| {
+        &mut limits.pgwire_max_pending_handshakes
+    }),
+    ("CASSIE_REST_MAX_PENDING_TLS_HANDSHAKES", |limits| {
+        &mut limits.rest_max_pending_tls_handshakes
+    }),
+    ("CASSIE_PGWIRE_MAX_OVERFLOW_CONNECTIONS", |limits| {
+        &mut limits.pgwire_max_overflow_connections
+    }),
+    ("CASSIE_REST_MAX_OVERFLOW_CONNECTIONS", |limits| {
+        &mut limits.rest_max_overflow_connections
+    }),
+    ("CASSIE_MAX_PASSWORD_AUTH_WORKERS", |limits| {
+        &mut limits.max_password_auth_workers
+    }),
+    ("CASSIE_REST_MAX_BLOCKING_WORKERS", |limits| {
+        &mut limits.rest_max_blocking_workers
+    }),
+];
+
+#[test]
+fn should_accept_maximum_admission_limits_from_environment_and_at_runtime() {
+    // Arrange
+    let maximum = tokio::sync::Semaphore::MAX_PERMITS;
+    let values = ADMISSION_LIMITS.map(|(key, _)| (key, maximum.to_string()));
+
+    // Act
+    let config = CassieRuntimeConfig::from_env_reader(env_reader_owned(values.into())).unwrap();
+    let mut limits = crate::runtime::RuntimeState::new(config.limits)
+        .unwrap()
+        .limits();
+
+    // Assert
+    for (key, field) in ADMISSION_LIMITS {
+        assert_eq!(*field(&mut limits), maximum, "{key}");
+    }
+}
+
+#[test]
+fn should_reject_admission_limits_above_maximum_from_environment() {
+    // Arrange
+    let maximum = tokio::sync::Semaphore::MAX_PERMITS;
+    let values = [(maximum + 1).to_string(), format!("{}0", usize::MAX)];
+
+    for (key, _) in ADMISSION_LIMITS {
+        for value in &values {
+            // Act
+            let result = CassieRuntimeConfig::from_env_reader(env_reader_owned(HashMap::from([(
+                key,
+                value.clone(),
+            )])));
+
+            // Assert
+            assert!(
+                matches!(
+                    result,
+                    Err(CassieRuntimeConfigError::InvalidAdmissionLimit { key: setting, max })
+                        if setting == key && max == maximum
+                ),
+                "{key} accepted {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn should_reject_programmatic_admission_limits_above_maximum_at_runtime() {
+    for (key, field) in ADMISSION_LIMITS {
+        // Arrange
+        let maximum = tokio::sync::Semaphore::MAX_PERMITS;
+        let mut limits = CassieRuntimeLimits::default();
+        *field(&mut limits) = maximum + 1;
+
+        // Act
+        let result = crate::runtime::RuntimeState::new(limits);
+
+        // Assert
+        assert!(
+            matches!(
+                result,
+                Err(CassieRuntimeConfigError::InvalidAdmissionLimit { key: setting, max })
+                    if setting == key && max == maximum
+            ),
+            "{key} exceeded the runtime permit range"
+        );
+    }
+}
+
+#[test]
+fn should_reject_programmatic_admission_limits_before_opening_local_storage() {
+    // Arrange
+    let path =
+        std::env::temp_dir().join(format!("cassie-invalid-admission-{}", uuid::Uuid::new_v4()));
+    let mut config = CassieRuntimeConfig::default();
+    let maximum = tokio::sync::Semaphore::MAX_PERMITS;
+    config.limits.rest_max_blocking_workers = maximum + 1;
+
+    // Act
+    let result = crate::app::Cassie::new_local_with_data_dir_and_config(&path, config);
+
+    // Assert
+    assert!(
+        matches!(result, Err(crate::app::CassieError::Configuration(message))
+        if message.contains("CASSIE_REST_MAX_BLOCKING_WORKERS") && message.contains(&maximum.to_string()))
+    );
+    assert!(!path.exists());
+}
+
 #[test]
 fn should_parse_execution_result_cache_limits() {
     // Arrange

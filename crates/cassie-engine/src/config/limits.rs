@@ -1,13 +1,90 @@
 use super::{
     parse_bool_from, parse_operator_switching_enabled_from, parse_u16_from, parse_u64_from,
-    parse_usize_from, parse_usize_min_from, CassieRuntimeLimits, ExecutionResultCacheEnabled,
+    parse_usize_from, parse_usize_min_from, CassieRuntimeConfigError, CassieRuntimeLimits,
+    ExecutionResultCacheEnabled,
 };
+
+const PGWIRE_MAX_CONNECTIONS: &str = "CASSIE_PGWIRE_MAX_CONNECTIONS";
+const REST_MAX_CONNECTIONS: &str = "CASSIE_REST_MAX_CONNECTIONS";
+const PGWIRE_MAX_PENDING_HANDSHAKES: &str = "CASSIE_PGWIRE_MAX_PENDING_HANDSHAKES";
+const REST_MAX_PENDING_TLS_HANDSHAKES: &str = "CASSIE_REST_MAX_PENDING_TLS_HANDSHAKES";
+const PGWIRE_MAX_OVERFLOW_CONNECTIONS: &str = "CASSIE_PGWIRE_MAX_OVERFLOW_CONNECTIONS";
+const REST_MAX_OVERFLOW_CONNECTIONS: &str = "CASSIE_REST_MAX_OVERFLOW_CONNECTIONS";
+const MAX_PASSWORD_AUTH_WORKERS: &str = "CASSIE_MAX_PASSWORD_AUTH_WORKERS";
+const REST_MAX_BLOCKING_WORKERS: &str = "CASSIE_REST_MAX_BLOCKING_WORKERS";
+const MAX_ADMISSION_PERMITS: usize = tokio::sync::Semaphore::MAX_PERMITS;
+
+impl CassieRuntimeLimits {
+    /// # Errors
+    /// Returns an error when a semaphore-backed admission limit exceeds the supported range.
+    #[doc(hidden)]
+    pub fn validate_admission_limits(&self) -> Result<(), CassieRuntimeConfigError> {
+        for (key, permits) in [
+            (PGWIRE_MAX_CONNECTIONS, self.pgwire_max_connections),
+            (REST_MAX_CONNECTIONS, self.rest_max_connections),
+            (
+                PGWIRE_MAX_PENDING_HANDSHAKES,
+                self.pgwire_max_pending_handshakes,
+            ),
+            (
+                REST_MAX_PENDING_TLS_HANDSHAKES,
+                self.rest_max_pending_tls_handshakes,
+            ),
+            (
+                PGWIRE_MAX_OVERFLOW_CONNECTIONS,
+                self.pgwire_max_overflow_connections,
+            ),
+            (
+                REST_MAX_OVERFLOW_CONNECTIONS,
+                self.rest_max_overflow_connections,
+            ),
+            (MAX_PASSWORD_AUTH_WORKERS, self.max_password_auth_workers),
+            (REST_MAX_BLOCKING_WORKERS, self.rest_max_blocking_workers),
+        ] {
+            validate_admission_limit(key, permits)?;
+        }
+        Ok(())
+    }
+}
+
+fn invalid_admission_limit(key: &'static str) -> CassieRuntimeConfigError {
+    CassieRuntimeConfigError::InvalidAdmissionLimit {
+        key,
+        max: MAX_ADMISSION_PERMITS,
+    }
+}
+
+fn validate_admission_limit(
+    key: &'static str,
+    permits: usize,
+) -> Result<(), CassieRuntimeConfigError> {
+    if permits > MAX_ADMISSION_PERMITS {
+        return Err(invalid_admission_limit(key));
+    }
+    Ok(())
+}
+
+fn parse_admission_limit(
+    env_reader: &impl Fn(&str) -> Option<String>,
+    key: &'static str,
+    fallback: usize,
+) -> Result<usize, CassieRuntimeConfigError> {
+    let permits = match env_reader(key).as_deref().map(str::parse::<usize>) {
+        Some(Ok(permits)) => permits,
+        Some(Err(error)) if *error.kind() == std::num::IntErrorKind::PosOverflow => {
+            return Err(invalid_admission_limit(key));
+        }
+        _ => fallback,
+    };
+    validate_admission_limit(key, permits)?;
+    Ok(permits.max(1))
+}
 
 pub(super) fn limits_from_env(
     env_reader: &impl Fn(&str) -> Option<String>,
     defaults: &CassieRuntimeLimits,
-) -> CassieRuntimeLimits {
-    CassieRuntimeLimits {
+) -> Result<CassieRuntimeLimits, CassieRuntimeConfigError> {
+    Ok(CassieRuntimeLimits {
         query_timeout_ms: parse_u64_from(
             env_reader,
             "CASSIE_QUERY_TIMEOUT_MS",
@@ -97,15 +174,15 @@ pub(super) fn limits_from_env(
             "CASSIE_VECTORIZED_JOIN_BATCH_SIZE",
             defaults.vectorized_join_batch_size,
         ),
-        ..adaptive_limits_from_env(env_reader, defaults)
-    }
+        ..adaptive_limits_from_env(env_reader, defaults)?
+    })
 }
 
 fn adaptive_limits_from_env(
     env_reader: &impl Fn(&str) -> Option<String>,
     defaults: &CassieRuntimeLimits,
-) -> CassieRuntimeLimits {
-    CassieRuntimeLimits {
+) -> Result<CassieRuntimeLimits, CassieRuntimeConfigError> {
+    Ok(CassieRuntimeLimits {
         adaptive_execution_enabled: parse_bool_from(
             env_reader,
             "CASSIE_ADAPTIVE_EXECUTION_ENABLED",
@@ -161,63 +238,55 @@ fn adaptive_limits_from_env(
             defaults.max_query_workers,
             1,
         ),
-        ..transport_limits_from_env(env_reader, defaults)
-    }
+        ..transport_limits_from_env(env_reader, defaults)?
+    })
 }
 
 fn transport_limits_from_env(
     env_reader: &impl Fn(&str) -> Option<String>,
     defaults: &CassieRuntimeLimits,
-) -> CassieRuntimeLimits {
-    CassieRuntimeLimits {
-        pgwire_max_connections: parse_usize_min_from(
+) -> Result<CassieRuntimeLimits, CassieRuntimeConfigError> {
+    Ok(CassieRuntimeLimits {
+        pgwire_max_connections: parse_admission_limit(
             env_reader,
-            "CASSIE_PGWIRE_MAX_CONNECTIONS",
+            PGWIRE_MAX_CONNECTIONS,
             defaults.pgwire_max_connections,
-            1,
-        ),
-        rest_max_connections: parse_usize_min_from(
+        )?,
+        rest_max_connections: parse_admission_limit(
             env_reader,
-            "CASSIE_REST_MAX_CONNECTIONS",
+            REST_MAX_CONNECTIONS,
             defaults.rest_max_connections,
-            1,
-        ),
-        pgwire_max_pending_handshakes: parse_usize_min_from(
+        )?,
+        pgwire_max_pending_handshakes: parse_admission_limit(
             env_reader,
-            "CASSIE_PGWIRE_MAX_PENDING_HANDSHAKES",
+            PGWIRE_MAX_PENDING_HANDSHAKES,
             defaults.pgwire_max_pending_handshakes,
-            1,
-        ),
-        rest_max_pending_tls_handshakes: parse_usize_min_from(
+        )?,
+        rest_max_pending_tls_handshakes: parse_admission_limit(
             env_reader,
-            "CASSIE_REST_MAX_PENDING_TLS_HANDSHAKES",
+            REST_MAX_PENDING_TLS_HANDSHAKES,
             defaults.rest_max_pending_tls_handshakes,
-            1,
-        ),
-        pgwire_max_overflow_connections: parse_usize_min_from(
+        )?,
+        pgwire_max_overflow_connections: parse_admission_limit(
             env_reader,
-            "CASSIE_PGWIRE_MAX_OVERFLOW_CONNECTIONS",
+            PGWIRE_MAX_OVERFLOW_CONNECTIONS,
             defaults.pgwire_max_overflow_connections,
-            1,
-        ),
-        rest_max_overflow_connections: parse_usize_min_from(
+        )?,
+        rest_max_overflow_connections: parse_admission_limit(
             env_reader,
-            "CASSIE_REST_MAX_OVERFLOW_CONNECTIONS",
+            REST_MAX_OVERFLOW_CONNECTIONS,
             defaults.rest_max_overflow_connections,
-            1,
-        ),
-        max_password_auth_workers: parse_usize_min_from(
+        )?,
+        max_password_auth_workers: parse_admission_limit(
             env_reader,
-            "CASSIE_MAX_PASSWORD_AUTH_WORKERS",
+            MAX_PASSWORD_AUTH_WORKERS,
             defaults.max_password_auth_workers,
-            1,
-        ),
-        rest_max_blocking_workers: parse_usize_min_from(
+        )?,
+        rest_max_blocking_workers: parse_admission_limit(
             env_reader,
-            "CASSIE_REST_MAX_BLOCKING_WORKERS",
+            REST_MAX_BLOCKING_WORKERS,
             defaults.rest_max_blocking_workers,
-            1,
-        ),
+        )?,
         rest_max_sessions_per_user: parse_usize_min_from(
             env_reader,
             "CASSIE_REST_MAX_SESSIONS_PER_USER",
@@ -237,5 +306,5 @@ fn transport_limits_from_env(
         )
         .max(1),
         ..defaults.clone()
-    }
+    })
 }

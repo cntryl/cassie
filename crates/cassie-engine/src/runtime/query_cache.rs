@@ -364,7 +364,7 @@ mod tests {
     ) {
         let path = std::env::temp_dir().join(format!("cassie-cache-{label}-{}", Uuid::new_v4()));
         let midge = Midge::new_with_data_dir(&path).expect("midge");
-        let runtime = RuntimeState::new(limits);
+        let runtime = RuntimeState::new(limits).unwrap();
         test(&midge, &runtime);
         drop(midge);
         let _ = std::fs::remove_dir_all(path);

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::app::CassieError;
-use crate::config::CassieRuntimeLimits;
+use crate::config::{CassieRuntimeConfigError, CassieRuntimeLimits};
 use crate::planner::physical::PhysicalPlan;
 use crate::search::analyzer::AnalyzerConfig;
 use crate::types::Value;
@@ -243,8 +243,10 @@ pub struct RuntimeState {
 }
 
 impl RuntimeState {
-    #[must_use]
-    pub fn new(limits: CassieRuntimeLimits) -> Self {
+    /// # Errors
+    /// Returns an error when a semaphore-backed admission limit exceeds the supported range.
+    pub fn new(limits: CassieRuntimeLimits) -> Result<Self, CassieRuntimeConfigError> {
+        limits.validate_admission_limits()?;
         let mut metrics = RuntimeMetricsState::default();
         metrics.plan_cache.max_entries = limits.plan_cache_entries as u64;
         metrics.feedback.max_entries = limits.feedback_entries as u64;
@@ -257,7 +259,7 @@ impl RuntimeState {
         let rest_blocking_workers = Arc::new(tokio::sync::Semaphore::new(
             limits.rest_max_blocking_workers.max(1),
         ));
-        Self {
+        Ok(Self {
             limits,
             metrics: Mutex::new(metrics),
             query_memory_observation: Mutex::new(controls::QueryMemoryObservation::default()),
@@ -278,7 +280,7 @@ impl RuntimeState {
             rest_overflow_connections: AtomicU64::new(0),
             pgwire_backends: pgwire_state::PgwireBackendRegistry::default(),
             graph_exact_reads: std::sync::atomic::AtomicBool::new(false),
-        }
+        })
     }
 
     pub fn limits(&self) -> CassieRuntimeLimits {

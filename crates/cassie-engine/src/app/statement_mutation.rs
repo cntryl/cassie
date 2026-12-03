@@ -268,7 +268,7 @@ impl Cassie {
         collection: &str,
         report: DocumentWriteBatchReport,
         controls: Option<&QueryExecutionControls>,
-    ) -> Result<(), CassieError> {
+    ) {
         let mut committed = self.account_acknowledged_write_reports(
             BTreeMap::from([(collection.to_owned(), report)]),
             false,
@@ -276,7 +276,6 @@ impl Cassie {
         self.invalidate_acknowledged_copy_hints(&committed);
         committed.copy_finish = true;
         self.finish_staged_write_batches(committed, controls);
-        Ok(())
     }
 
     fn account_acknowledged_write_reports(

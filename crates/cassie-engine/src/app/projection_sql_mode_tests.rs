@@ -48,7 +48,7 @@ fn should_reject_strict_projection_request_before_row_writes() {
 
     // Assert
     assert!(result.is_err());
-    assert!(rows.rows().is_empty());
+    assert_eq!(rows.rows(), []);
 }
 
 #[test]

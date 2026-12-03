@@ -78,9 +78,7 @@ fn should_publish_acknowledged_copy_epoch_before_unavailable_finishing() {
     );
 
     // Act
-    cassie
-        .finish_acknowledged_copy_report(&table, report, Some(&controls))
-        .expect("mandatory memory barrier succeeds despite canceled maintenance");
+    cassie.finish_acknowledged_copy_report(&table, report, Some(&controls));
 
     // Assert
     assert!(cassie.runtime.data_epoch() > old_epoch);
@@ -209,9 +207,7 @@ fn should_preserve_replacement_owner_metadata_when_finishing_a_retired_copy() {
     let before = owner_snapshot(&cassie, &table);
 
     // Act
-    cassie
-        .finish_acknowledged_copy_report(&table, report, None)
-        .expect("retired finishing");
+    cassie.finish_acknowledged_copy_report(&table, report, None);
 
     // Assert
     assert_ne!(old_identity, new_identity);

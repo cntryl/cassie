@@ -184,7 +184,7 @@ fn should_recover_compatibility_marker_when_the_data_family_is_flushed_before_pr
                 if std::time::Instant::now() < deadline
                     && error.to_string().contains("Writer lease held") =>
             {
-                std::thread::sleep(std::time::Duration::from_millis(250))
+                std::thread::sleep(std::time::Duration::from_millis(250));
             }
             Err(error) => panic!("failed to reopen after process loss: {error}"),
         }

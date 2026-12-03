@@ -88,12 +88,14 @@ impl ProjectionWriteAuthority {
         self.state.lock().mode = mode;
     }
 
-    pub(super) fn note_effect(&self, _strict: bool) {
+    pub(super) fn note_effect(&self, strict: bool) {
+        #[cfg(not(test))]
+        let _ = strict;
         let mut state = self.state.lock();
         state.effect_seen = true;
         #[cfg(test)]
         {
-            state.strict_required |= _strict;
+            state.strict_required |= strict;
         }
     }
 

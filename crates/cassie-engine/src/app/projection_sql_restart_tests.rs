@@ -1,5 +1,7 @@
 //! A declared replayable SQL transaction keeps its rows and checkpoint atomic across restart.
 
+use std::io::Write;
+
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 
@@ -244,7 +246,6 @@ fn should_commit_then_abort_as_the_kill_child() {
             .unwrap());
         assert!(cassie.midge.root_hash(&checkpoint).unwrap().is_none());
     }
-    use std::io::Write;
     writeln!(std::io::stderr(), "{COMMITTED_MARKER}").unwrap();
     std::io::stderr().flush().unwrap();
 

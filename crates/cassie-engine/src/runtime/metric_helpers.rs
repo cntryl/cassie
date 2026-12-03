@@ -1,27 +1,3 @@
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-    use std::time::Duration;
-
-    use super::{increment_boundary_counter, increment_boundary_latency};
-
-    #[test]
-    fn should_accumulate_boundary_metrics_under_the_canonical_label() {
-        // Arrange
-        let mut counts = BTreeMap::new();
-        let mut latency = BTreeMap::new();
-
-        // Act
-        increment_boundary_counter(&mut counts, "Query");
-        increment_boundary_counter(&mut counts, "QUERY");
-        increment_boundary_latency(&mut latency, "Query", Duration::from_millis(2));
-        increment_boundary_latency(&mut latency, "QUERY", Duration::from_millis(3));
-
-        // Assert
-        assert_eq!(counts.get("query"), Some(&2));
-        assert_eq!(latency.get("query"), Some(&5));
-    }
-}
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -52,4 +28,29 @@ pub(super) fn increment_boundary_latency(
 ) {
     let bucket = map.entry(operation.to_ascii_lowercase()).or_insert(0);
     *bucket = bucket.saturating_add(super::duration_ms(elapsed));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::time::Duration;
+
+    use super::{increment_boundary_counter, increment_boundary_latency};
+
+    #[test]
+    fn should_accumulate_boundary_metrics_under_the_canonical_label() {
+        // Arrange
+        let mut counts = BTreeMap::new();
+        let mut latency = BTreeMap::new();
+
+        // Act
+        increment_boundary_counter(&mut counts, "Query");
+        increment_boundary_counter(&mut counts, "QUERY");
+        increment_boundary_latency(&mut latency, "Query", Duration::from_millis(2));
+        increment_boundary_latency(&mut latency, "QUERY", Duration::from_millis(3));
+
+        // Assert
+        assert_eq!(counts.get("query"), Some(&2));
+        assert_eq!(latency.get("query"), Some(&5));
+    }
 }

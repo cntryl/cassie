@@ -48,7 +48,7 @@ fn should_reject_strict_projection_request_before_row_writes() {
 
     // Assert
     assert!(result.is_err());
-    assert_eq!(rows.rows(), []);
+    assert_eq!(rows.rows(), &[] as &[Vec<crate::types::Value>]);
 }
 
 #[test]

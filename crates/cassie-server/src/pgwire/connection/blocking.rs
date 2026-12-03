@@ -119,8 +119,18 @@ where
         worker.abort();
         cleanup_test_hooks::queued_abort_requested(probe_key);
     }
-    let result = worker.await;
+    record_pgwire_result(&runtime, operation_name, started_at, worker.await)
+}
 
+fn record_pgwire_result<T, E>(
+    runtime: &crate::runtime::RuntimeState,
+    operation_name: &'static str,
+    started_at: std::time::Instant,
+    result: Result<Result<T, E>, tokio::task::JoinError>,
+) -> Result<T, E>
+where
+    E: From<CassieError>,
+{
     match result {
         Ok(result) => match result {
             Ok(value) => {

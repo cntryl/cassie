@@ -2,19 +2,32 @@
 
 ## Superseding buffered storage policy (2026-12-02)
 
-The product-owner direction in
-[`sql-replayable-transaction-contract.md`](sql-replayable-transaction-contract.md)
-now selects WAL-backed buffered publication for every Cassie-owned Midge
-transaction, not only declared replayable SQL. The strict-preserving and
-per-source-policy conditions in the historical investigations below are
-superseded as a product objective; they remain an accurate record of the
-implementation and evidence before this change. Strict-named requests cannot
-silently promise durability, compatibility upgrade fences cannot be weakened,
-and direct external Midge handles and policy-free native lifecycle/flush APIs
-must be described separately. This selection is not proof of implementation,
-recovery correctness or latency qualification.
+Cassie-owned Midge transactions request WAL-backed publication under the
+[SQL transaction contract](sql-replayable-transaction-contract.md). Local and
+memory writes use `Buffered` and cloud writes use `CloudAsync`. Ordinary SQL and
+maintenance use this policy without a transaction declaration. Synchronous
+durability requests are rejected. Compatibility admission and native lifecycle
+and resource-pressure flushes have their own ordering requirements.
 
-## Projection-write latency direction (2026-12-02)
+For SQL writes with a confirmed native `Buffered` commit, generation-checked
+rollup cleanup drops its transaction when the debt key is absent. A present
+debt still uses the fenced delete. The eager hash path can publish its root and
+metadata together after checking relation identity, generation and observed
+metadata. Maintenance debt remains available for repair when a publication
+fails. [Projection replay contracts](projection-replay-contracts.md) describe
+how hash reads handle outstanding debt.
+
+Maintenance still runs in the write path. The deferred-work designs below
+retain their ownership, conflict, snapshot and recovery proof obligations.
+Recovery and latency qualification require evidence from the buffered path.
+
+## Historical design and evidence
+
+The following sections record the earlier replay-only policy, source and
+experiments. Their synchronous commit and strict-promotion descriptions apply
+to those revisions.
+
+### Projection-write latency direction (2026-12-02)
 
 Cassie's local read-model path should acknowledge a replayable projector
 transaction after its row and checkpoint mutations are accepted together with
@@ -45,7 +58,7 @@ a generation alone cannot identify every same-generation debt replacement.
 The worker and persistent ownership contract remain unselected pending that
 proof; no background repair implementation or latency achievement is claimed.
 
-### Selected first increment: omit an absent rollup-debt deletion
+#### Selected first increment: omit an absent rollup-debt deletion
 
 Rollup refresh currently performs its existing work and then attempts a
 generation-fenced debt deletion even when the rollup-debt key is absent. The
@@ -83,7 +96,7 @@ retain the full ordered gate. Recheck final-head caller-thread commit attempts
 and engine-wide WAL counters separately; a skipped native call is not itself a
 measurement of filesystem syncs or p50 improvement.
 
-### Bounded same-transaction hash construction: investigation only
+#### Bounded same-transaction hash construction: investigation only
 
 The published Midge 0.7 transaction scan merges the transaction's write intents
 with its snapshot, so a bounded heap-row scan can in principle see both prior
@@ -108,7 +121,7 @@ metadata-based threshold may itself be stale. Missing or stale metadata cannot
 establish an exact larger-table count. No
 same-transaction hash publication is selected or implemented by this record.
 
-### Selected next increment: one eager root and metadata publication
+#### Selected next increment: one eager root and metadata publication
 
 For the private finishing path of a known-successful, explicitly replayable
 local buffered SQL transaction only, the existing eager hash rebuild keeps its
@@ -156,7 +169,7 @@ observations, strict/direct controls and actual native sync counts. Authored
 tests are not execution evidence; the full source review and ordered gate
 remain required.
 
-### Measured pgwire COPY-probe lead
+#### Measured pgwire COPY-probe lead
 
 The projector's simple BEGIN, SET LOCAL and COMMIT messages each reach the
 `pgwire_copy_parse` blocking worker, even though the COPY parser rejects their
@@ -192,7 +205,7 @@ an implementation candidate and its proof obligations; it does not assert that
 coalescing is implemented or qualified. Until the obligations below are met,
 existing maintenance remains authoritative.
 
-## Candidate and scope
+### Candidate and scope
 
 For a standalone native replay with no observed column index, retain a Midge
 Data-family read-write transaction beginning after the primary replay commit and
@@ -215,7 +228,7 @@ outcome-unknown continues to use the existing publication recovery fence and mus
 not be described as a rollback. Whether its handling preserves all current replay
 acknowledgement semantics must be proven before implementation.
 
-## Facts and unresolved proof
+### Facts and unresolved proof
 
 Published Midge 0.5.2 assertions compare the transaction's frozen snapshot and
 reject a later sequence change on the asserted key, including change-and-revert.
@@ -260,7 +273,7 @@ The preceding points are acceptance work, not executable evidence. This proposal
 does not change the published Midge dependency or on-disk debt format, downgrade
 WAL durability, or alter strict replay.
 
-### Snapshot-owner limitation
+#### Snapshot-owner limitation
 
 Midge's transaction owns a snapshot pin, and its timeout handling warns but
 retains that pin until the transaction closes; it does not provide a public
@@ -273,7 +286,7 @@ routing alone does not establish the bound. Any new persistent revision or
 staged-assertion support requires its own documented contract and migration or
 lifecycle proof; no unpublished Midge capability is assumed.
 
-## Selected outcome for #1277 (2026-11-15)
+### Selected outcome for #1277 (2026-11-15)
 
 Current post-write maintenance is retained unchanged. Every candidate above
 that removes or coalesces a synchronous maintenance commit is still blocked by
@@ -306,7 +319,7 @@ contract, deterministic index-lifecycle and restart tests for a changed
 maintenance path, and matched latency comparison) apply to a future
 optimization and stay open on #1277.
 
-## Selected reduction: buffered intermediate hash rebuild commits (2026-11-15)
+### Selected reduction: buffered intermediate hash rebuild commits (2026-11-15)
 
 Supersedes "current post-write maintenance is retained unchanged" for the eager
 projection hash rebuild only. The candidates above stay blocked; this one does

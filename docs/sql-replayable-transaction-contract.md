@@ -2,43 +2,29 @@
 
 ## Selected product policy: buffered storage writes
 
-On 2026-12-02 the product owner selected buffered WAL for all Cassie-owned
-Midge writes: ordinary and explicit SQL, COPY, catalog, indexes, maintenance,
-repair and debt, without requiring a per-transaction declaration. Local and
-memory writes request Midge `buffered()`; cloud writes require Midge's
-WAL-backed `cloud_async()` equivalent. `best_effort()` is not allowed.
+Cassie-owned Midge transactions request WAL-backed buffered writes. This
+policy covers ordinary and explicit SQL, COPY, catalog, indexes, maintenance,
+repair and debt without requiring a per-transaction declaration. Local and
+memory writes request Midge `buffered()`. Cloud writes request `cloud_async()`.
 Acknowledged writes can be lost on power loss or before a later flush. When an
 application retains source events and a checkpoint it can recover by replaying
 from the recovered checkpoint; callers without retained input cannot necessarily
 reconstruct lost writes. A single native transaction still publishes its rows,
 indexes, checkpoint and debt atomically, and outcome-unknown fencing remains.
 
-Names and APIs that promise synchronous acknowledgment must not silently report
-success with buffered durability. Until replaced by a truthful contract, an
-explicit strict SQL request, strict replay request, or cloud strict configuration
-must fail before effects. A compatibility upgrade whose safety requires a
-durable marker before a separate feature publication must retain that guarantee
-through a proven atomic design or reject the upgrade; buffering its marker alone
-is not enough. Native transactions returned to an external caller are Midge
-handles whose later commit options Cassie cannot control. Midge's family
-lifecycle, explicit flush and shutdown operations do not take transaction write
-options and are not relabeled as buffered commits.
+Cassie rejects strict SQL and replay requests before effects and strict cloud
+configuration before storage opens. Before a format upgrade can publish data
+that requires a newer reader, Cassie writes the compatibility marker with
+buffered WAL and observes its durable frontier. Failure to establish that
+frontier prevents the feature publication. [Projection replay contracts](projection-replay-contracts.md)
+describe this separate admission step. External native transaction holders
+choose their own Midge commit options. Midge family lifecycle, explicit flush
+and shutdown are separate native operations.
 
-This is the selected target contract, not a claim of implementation or
-qualification. Existing resource-pressure flushes can themselves wait for
-physical work and need separate purpose and ordering review; they are not
-policy-bearing commits. The standalone COPY durability-only flush is not part of the
-selected acknowledgment contract. Multi-transaction recovery and hash/index
-readers require proof, particularly when a buffered repair or debt clear is
-interrupted. Older descriptions below of strict or synchronous behavior are the
-pre-change contract until the implementation and complete gates are updated.
-
-Issue [#1279](https://github.com/cntryl/cassie/issues/1279) adds an explicit
-transaction-local projector mode. This document records the implemented interface and its remaining qualification
-boundaries. Source and tests are identified below; their presence alone does not
-qualify the current commit. The [qualification record](evidence/runtime-closeout-2026-11-17/README.md) distinguishes actual
-`843500f8` default/feature passes, later mechanical changes and affected gates,
-fresh SQL diagnostics, and final publication-head hosted outcomes.
+The write policy and transaction interface are implemented. Recovery across
+interrupted maintenance, hash and index publication, and representative
+end-to-end latency require independent qualification. The historical sections
+below record earlier strict behavior and measurements.
 
 ## SQL interface
 
@@ -109,10 +95,11 @@ The drain/permit design in this section and its candidate client behavior below
 are historical design evidence. The later selected implementation seals COMMIT
 without waiting, as recorded in [Transaction authority within Midge as
 published](transaction-authority-midge-contract.md#3-commit-seals-it-does-not-drain-1279-100).
-The implementation status below describes the current behavior. The old
-drain-specific cancellation and lease requirements do not describe that
-implementation; owner-safe errors, staged publication, policy selection and
-recovery fencing still require independent evidence.
+The remaining sections preserve design and qualification records from before
+the all-buffered policy, including the
+[#1279](https://github.com/cntryl/cassie/issues/1279) implementation and
+[`843500f8` qualification record](evidence/runtime-closeout-2026-11-17/README.md).
+The SQL interface and durability sections above define the current write policy.
 
 A generation-bound transaction owner must be shared by the original session and
 all detached statement forks. It carries the declaration, sticky first-effect
@@ -362,7 +349,7 @@ native writes occurred anywhere in the transaction.
 
 ## Implementation status (#1279)
 
-Implemented; qualification must be checked against the exact current commit:
+The following was implemented and evaluated under the earlier replay-only policy:
 
 - **Interface.** `SET LOCAL cassie.projection_write_mode = 'default' | 'replayable'
   | 'strict'` and `SET LOCAL ... = DEFAULT` inside an explicit, healthy

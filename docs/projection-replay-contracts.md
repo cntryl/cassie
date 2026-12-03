@@ -49,24 +49,16 @@ Cassie must not be treated as the source event store. A Cassie snapshot or proje
 
 ## Replayable durability policy (#1271, implemented with qualification limits)
 
-The default replay API selects buffered local WAL.
-Existing callers that require the previous local acknowledgement should migrate
-to `replay_projection_batch_strict`; on cloud this explicitly waits for the
-strict cloud policy instead of inheriting background upload.
-
-The product-owner decision recorded in
-[`sql-replayable-transaction-contract.md`](sql-replayable-transaction-contract.md)
-selects buffered WAL for every Cassie-owned Midge transaction, including
-ordinary SQL, catalog, repair and maintenance. This change is in progress;
-references below to strict or synchronous acknowledgment describe the
-pre-change contract until the full recovery proof is complete. Strict-named
-requests must not silently succeed without their promised durability.
+Cassie requests WAL-backed buffered publication for its Midge transactions,
+including ordinary SQL, catalog, repair and maintenance. The
+[SQL transaction contract](sql-replayable-transaction-contract.md) describes the
+policy and the limits of its recovery evidence. The strict replay entrypoints
+reject synchronous durability requests before starting replay.
 
 A replayable write is a declaration that the projection can be reconstructed
-from its retained source events. The `replay_projection_batch` API uses buffered
-WAL; `replay_projection_batch_strict` returns an unsupported error before
-effects because Cassie no longer offers synchronous acknowledgment. SQL projector work may use
-uses `BEGIN; SET LOCAL cassie.projection_write_mode = 'replayable';` before any
+from its retained source events. `replay_projection_batch` uses the buffered
+policy. SQL projector work may use
+`BEGIN; SET LOCAL cassie.projection_write_mode = 'replayable';` before any
 writes, followed by row and checkpoint writes in the same transaction. The
 setting is transaction-local, cannot be installed through session/startup SET,
 and must not survive COMMIT, ROLLBACK, a failed transaction, or connection reuse.
@@ -76,14 +68,13 @@ the declared setting and staged changes; separately published sequence effects
 remain subject to their existing transactional and rollback semantics, but no
 longer imply a synchronous durability barrier.
 
-Local replayable commits use Midge `WriteOptions::buffered()` and keep the WAL
-enabled. Their acknowledgement means the transaction is accepted locally, not
-that a power loss cannot discard it. For cloud background mode, replayable
-commits use Midge `cloud_async()`: visibility and local acknowledgement can
-precede remote upload. A requested cloud-strict configuration is rejected
-rather than silently downgraded. Midge `best_effort()` is not a replayable
-policy. Cassie-owned postcommit index and derived commits also use buffered WAL;
-resource-pressure flushes and Midge lifecycle operations are separate APIs.
+Local and memory commits request Midge `WriteOptions::buffered()`. For local
+storage, an acknowledged transaction can be lost on power failure before the
+WAL becomes durable. Cloud commits request `WriteOptions::cloud_async()`, so
+visibility and local acknowledgement can precede remote upload. Cassie rejects
+a strict cloud configuration before opening storage. Cassie-owned postcommit
+index and derived commits also request buffered publication. Resource-pressure
+flushes and Midge lifecycle operations use separate native APIs.
 
 Rows, transactional indexes, duplicate ledger and checkpoint share one commit,
 but that atomicity does not make a buffered acknowledgement durable or make an
@@ -98,10 +89,10 @@ source. Cassie does not currently automate this source coordination. No fixed
 loss window, power-loss guarantee, cloud cache-loss guarantee or throughput
 improvement is claimed without independent qualification.
 
-The replay API policy is implemented in `src/app/replay.rs` and
-`src/midge/adapter/storage_config.rs` (closed
-[#1276](https://github.com/cntryl/cassie/issues/1276)); explicit SQL policy and its
-remaining proof boundaries are recorded in
+The replay API policy is implemented in `crates/cassie-engine/src/app/replay.rs`
+and `crates/cassie-storage/src/adapter/storage_config.rs`. Closed
+[#1276](https://github.com/cntryl/cassie/issues/1276) records the earlier replay
+policy. The SQL policy and its remaining proof boundaries are recorded in
 [Replayable SQL transactions](sql-replayable-transaction-contract.md). The
 maintenance classification work is delivered under closed
 [#1277](https://github.com/cntryl/cassie/issues/1277), while broader #1271
@@ -264,11 +255,11 @@ Preflight and known precommit row-write failures attempt to persist failed fresh
 
 ## Cancellable Replay
 
-`Cassie::replay_projection_batch_cancellable` and
-`Cassie::replay_projection_batch_strict_cancellable` take an explicit
+`Cassie::replay_projection_batch_cancellable` takes an explicit
 `QueryCancellationHandle` ([#1274](https://github.com/cntryl/cassie/issues/1274)).
-The existing `replay_projection_batch` and `replay_projection_batch_strict`
-entrypoints are unchanged and take no handle.
+`replay_projection_batch` observes any ambient request control. Both
+`replay_projection_batch_strict` and `replay_projection_batch_strict_cancellable`
+reject the synchronous durability request before submitting replay work.
 
 - **Authority.** The explicit handle is added to any ambient request
   cancellation or deadline on the calling stack; neither replaces the other.
@@ -284,25 +275,16 @@ entrypoints are unchanged and take no handle.
   retained, and the projection is not marked failed: no failure diagnostic is
   written with the interrupted authority. The same batch can be retried and
   applies every event.
-- **After submission.** A confirmed commit returns success. Its metadata reread
-  and catalog registration run with the request authority retired, so a late
-  cancellation cannot turn a committed batch into an error. Post-commit derived
-  maintenance keeps the request authority as before: if it is interrupted its
-  durable debt remains and is repaired later, without affecting the reported
-  outcome. An unknown native outcome returns the storage error, latches
-  recovery-required fencing and must be reconciled after recovery by retrying
-  the same batch; it is never reported as a cancellation.
-- **Existing entrypoints under an ambient control.** `replay_projection_batch`
-  and `replay_projection_batch_strict` take no handle and behave as before when
-  the calling stack has no request control. When one is present (a REST or SQL
-  request deadline or cancellation), they now observe it at the same check
-  points and return the interruption without writing a failed-projection
-  diagnostic; previously the interruption surfaced only at the publication gate
-  and was followed by an attempted diagnostic write.
-- **Midge boundary.** Published `cntryl-midge` 0.5.2 offers no cancellation of an
-  admitted commit, so a cancellation that arrives during native submission
-  cannot abort it. This is a property of the published API, not a blocker for
-  the contract above.
+- **After submission.** Metadata reread and catalog registration run with the
+  request authority retired. The returned result reflects the confirmed commit
+  and any metadata reread error. Post-commit derived maintenance still observes
+  request cancellation. Interrupted work leaves maintenance debt for repair.
+  An unknown native outcome returns the storage error and latches
+  recovery-required fencing. After recovery, retry the same batch to reconcile
+  its rows, ledger and checkpoint.
+- **Midge boundary.** In published `cntryl-midge` 0.7.0, an admitted native
+  commit may still complete after the caller stops waiting. Cassie reports its
+  outcome independently of a late cancellation.
 
 ## Operator Workflow After Replay Failure
 
@@ -316,17 +298,17 @@ Do not swap an active projection version after a failed replay solely because a 
 
 ## Evidence
 
-The current default-suite evidence below is from
-`843500f857926f3f1986942ae634912eb692bfd2`: 14,460 passed, zero failed and nine
-inherited ignores. The [runtime qualification record](evidence/runtime-closeout-2026-11-17/README.md)
-separates that executed source, subsequent mechanical/name-only changes and
-proofs, affected gates, benchmark source, and final publication-head hosted checks.
+The historical default suite at `843500f857926f3f1986942ae634912eb692bfd2` had
+14,460 passes, zero failures and nine inherited ignores. The
+[runtime qualification record](evidence/runtime-closeout-2026-11-17/README.md)
+documents the source tested, subsequent changes and proofs, affected gates,
+benchmark source and hosted checks from before the all-buffered policy.
 
 - `tests/analytics.rs` module `projection_lifecycle` covers idempotent duplicate
   skip, out-of-order failed freshness, duplicate event ids, restart hydration,
   atomic rows/replay metadata, no-op checkpoints and uncertain-commit retry.
-  These passed at `843500f8`; the earlier `525e9a96` full-suite record remains
-  historical evidence rather than the identity of the current run.
+  These passed at `843500f8`. The `525e9a96` full-suite record is from an earlier
+  run.
 - `src/midge/adapter/statement_read/tests.rs` covers a pinned Data-family snapshot
   for rows, scalar indexes, ledger and checkpoint across a concurrent commit.
   The local-storage counterpart is
@@ -351,12 +333,13 @@ proofs, affected gates, benchmark source, and final publication-head hosted chec
   sizes with one fresh store per cell; they do not establish pgwire latency or
   across-host variance. Their complete source, samples and counter accounting
   are linked from the runtime qualification record.
-- Foreground maintenance remains part of acknowledgement: column/projection-hash
-  maintenance, time-series rebuild and debt cleanup can retain strict barriers.
-  Engine-wide WAL/ledger counters include background work and omit unaccounted
-  filesystem syncs. `wal_accounted_syncs` already includes successful WAL fsync
+- Foreground maintenance was part of acknowledgement in the measured source,
+  where column/projection-hash maintenance, time-series rebuild and debt cleanup
+  could request synchronous commits. Engine-wide WAL/ledger counters include
+  background work and omit unaccounted filesystem syncs.
+  `wal_accounted_syncs` already includes successful WAL fsync
   and ledger syncs; the fields are not added together. No universal physical-sync
-  reduction follows from selecting buffered primary policy. Broader qualification
+  reduction follows from a count of buffered policy requests. Broader qualification
   remains tracked by [#1271](https://github.com/cntryl/cassie/issues/1271).
 - `docs/production-readiness.md` retains the lifecycle, refresh, verification and
   repair contract. Deployment-profile alert thresholds are separate from this

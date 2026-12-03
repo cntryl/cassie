@@ -42,13 +42,13 @@ Every issue and test must serve one of these five product areas:
    `DELETE`; the selected replay contract commits each event batch's row and
    derived-index mutations, duplicate ledger and checkpoint in one transaction
    in the owning database family. Retry the same deterministic batch after an
-   uncertain outcome. Strict-profile atomic publication and bounded local recovery
-   were qualified under [#1270](https://github.com/cntryl/cassie/issues/1270);
-   buffered and cloud recovery qualification remains open. Replay API defaults use
-   WAL-enabled buffered local writes and configured cloud durability; an explicit
-   strict entrypoint is available. PostgreSQL projector mode and broader durability
-   qualification remain under [#1271](https://github.com/cntryl/cassie/issues/1271);
-   the public checkpoint view's same-snapshot behavior remains open under
+   uncertain outcome. Cassie-owned writes use Midge `Buffered` for local and
+   memory storage and `CloudAsync` for cloud storage. Requests for synchronous durability
+   are rejected. [#1270](https://github.com/cntryl/cassie/issues/1270) records the
+   earlier strict-profile atomic publication and bounded local recovery evidence.
+   PostgreSQL projector mode and broader buffered and cloud recovery qualification
+   are tracked under [#1271](https://github.com/cntryl/cassie/issues/1271). The
+   public checkpoint view's same-snapshot behavior is tracked under
    [#1272](https://github.com/cntryl/cassie/issues/1272).
    Cassie does not use cross-database transactions. `COPY` and
    `TRUNCATE` support rebuilds. There is no separate checkpoint or rebuild API.

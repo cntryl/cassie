@@ -4,6 +4,9 @@ use std::io;
 use tokio::io::{AsyncWrite, AsyncWriteExt as _};
 use tracing::{Instrument as _, Span};
 
+#[cfg(test)]
+mod tests;
+
 pub(super) async fn write_terminal(
     write_half: &mut (impl AsyncWrite + Unpin),
     frame: &[u8],

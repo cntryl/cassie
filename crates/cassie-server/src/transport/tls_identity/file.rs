@@ -295,22 +295,21 @@ impl FileResolver {
         // the next handshake can still notice the newer generation.
         attempt.at = Some(Instant::now());
         attempt.stamp = stamp;
-        match open(paths, self.settings)
+        if let Ok(candidate) = open(paths, self.settings)
             .and_then(|opened| opened.read_checked(paths, self.settings, stamp))
         {
-            Ok(candidate) => {
-                let now = OffsetDateTime::now_utc();
-                if periodic {
-                    self.identity.install_file_from_worker(candidate, now);
-                } else {
-                    return self.identity.install(candidate, now);
-                }
+            let now = OffsetDateTime::now_utc();
+            if periodic {
+                self.identity.install_file_from_worker(candidate, now);
+            } else {
+                return self.identity.install(candidate, now);
             }
-            Err(_) => tracing::warn!(
+        } else {
+            tracing::warn!(
                 target: "cassie::tls",
                 protocol = self.settings.protocol,
                 "TLS file refresh rejected the configured identity"
-            ),
+            );
         }
         self.identity.key()
     }

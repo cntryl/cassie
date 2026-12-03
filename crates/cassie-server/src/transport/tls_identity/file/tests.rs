@@ -170,12 +170,12 @@ fn should_discard_a_file_refresh_after_listener_shutdown() {
         files.replace(&replacement);
 
         // Act
-        let resolved = tokio::task::spawn_blocking(move || resolver.refresh(true))
+        let chosen = tokio::task::spawn_blocking(move || resolver.refresh(true))
             .await
             .unwrap();
 
         // Assert
-        assert!(Arc::ptr_eq(&resolved, &initial_key));
+        assert!(Arc::ptr_eq(&chosen, &initial_key));
         assert_eq!(active.expires_at(), rcgen::date_time_ymd(2040, 1, 1));
     });
 }
@@ -201,7 +201,7 @@ fn should_reject_a_pair_opened_during_a_temporary_symlink_pivot() {
         let before = active.key();
 
         // Act
-        let resolved = tokio::task::spawn_blocking(move || {
+        let chosen = tokio::task::spawn_blocking(move || {
             resolver.refresh_with(true, |paths, settings| {
                 aliases.link_to(&files_b);
                 let files = OpenedPair::open(paths, settings).unwrap();
@@ -221,7 +221,7 @@ fn should_reject_a_pair_opened_during_a_temporary_symlink_pivot() {
         .unwrap();
 
         // Assert
-        assert!(Arc::ptr_eq(&resolved, &before));
+        assert!(Arc::ptr_eq(&chosen, &before));
         assert_eq!(active.expires_at(), rcgen::date_time_ymd(2040, 1, 1));
     });
 }

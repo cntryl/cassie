@@ -92,6 +92,50 @@ fn local_pgwire_tls_config(
     )
 }
 
+struct ListenerStartup {
+    address: std::net::SocketAddr,
+    require_tls: bool,
+    iam: Option<Arc<super::iam::Verifier>>,
+    tls: Option<ServerTls>,
+}
+
+async fn prepare_bound_listener(
+    listener: &tokio::net::TcpListener,
+    cassie: &Cassie,
+    config: &CassieRuntimeConfig,
+    tls_config: Option<ServerTls>,
+    shutdown: &Shutdown,
+) -> Result<Option<ListenerStartup>, crate::app::CassieError> {
+    let listen_address = listener
+        .local_addr()
+        .map_err(|error| crate::app::CassieError::Execution(error.to_string()))?;
+    cassie.validate_network_listener(listen_address)?;
+    crate::config::validate_pgwire_listener_transport(config, listen_address)?;
+    let require_tls =
+        !config.allow_insecure_non_loopback_listen && !listen_address.ip().is_loopback();
+    let managed_arn = config.pgwire_tls_acm_cert_arn.as_deref();
+    let iam = super::iam::configure(
+        cassie,
+        config,
+        tls_config.is_some() || managed_arn.is_some(),
+    )?;
+    let tls_config = if let Some(arn) = managed_arn {
+        tokio::select! {
+            biased;
+            () = shutdown.wait() => return Ok(None),
+            result = load_acm_tls("pgwire", arn, config.pgwire_tls_refresh_interval_ms) => Some(result?),
+        }
+    } else {
+        tls_config
+    };
+    Ok(Some(ListenerStartup {
+        address: listen_address,
+        require_tls,
+        iam,
+        tls: tls_config,
+    }))
+}
+
 async fn serve(
     listener: tokio::net::TcpListener,
     cassie: Arc<Cassie>,
@@ -99,37 +143,16 @@ async fn serve(
     tls_config: Option<ServerTls>,
     shutdown: Arc<Shutdown>,
 ) -> Result<(), crate::app::CassieError> {
-    let listen_address = listener
-        .local_addr()
-        .map_err(|error| crate::app::CassieError::Execution(error.to_string()))?;
-    cassie.validate_network_listener(listen_address)?;
-    crate::config::validate_pgwire_listener_transport(&config, listen_address)?;
-    let require_tls =
-        !config.allow_insecure_non_loopback_listen && !listen_address.ip().is_loopback();
-    let managed_arn = config.pgwire_tls_acm_cert_arn.as_deref();
-    let iam = super::iam::configure(
-        &cassie,
-        &config,
-        tls_config.is_some() || managed_arn.is_some(),
-    )?;
-    let tls_config = if let Some(arn) = managed_arn {
-        tokio::select! {
-            biased;
-            () = shutdown.wait() => return Ok(()),
-            result = load_acm_tls("pgwire", arn, config.pgwire_tls_refresh_interval_ms) => Some(result?),
-        }
-    } else {
-        tls_config
+    let Some(startup) =
+        prepare_bound_listener(&listener, &cassie, &config, tls_config, &shutdown).await?
+    else {
+        return Ok(());
     };
-    let (tls_config, mut expiry) = ExpiryObserver::start(tls_config, OffsetDateTime::now_utc());
+    let listen_address = startup.address;
+    let require_tls = startup.require_tls;
+    let (tls_config, mut expiry) = ExpiryObserver::start(startup.tls, OffsetDateTime::now_utc());
     tracing::info!(target: "pgwire", address = %listen_address, "listening");
-    let admission = Arc::new(Semaphore::new(config.limits.pgwire_max_connections.max(1)));
-    let handshakes = Arc::new(Semaphore::new(
-        config.limits.pgwire_max_pending_handshakes.max(1),
-    ));
-    let overflow = Arc::new(Semaphore::new(
-        config.limits.pgwire_max_overflow_connections.max(1),
-    ));
+    let (admission, handshakes, overflow) = connection_semaphores(&config);
     let mut accept_backoff = std::time::Duration::from_millis(10);
     let mut rejected = 0_u64;
     let mut last_summary = std::time::Instant::now();
@@ -182,7 +205,7 @@ async fn serve(
                         let cassie = cassie.clone();
                         let config = config.clone();
                         let tls_config = tls_config.clone();
-                        let iam = iam.clone();
+                        let iam = startup.iam.clone();
                         tokio::spawn(async move {
                             let () = crate::pgwire::connection::worker_lease::with_connection_lease(
                                 permit,
@@ -214,6 +237,20 @@ async fn serve(
     }
 
     Ok(())
+}
+
+fn connection_semaphores(
+    config: &CassieRuntimeConfig,
+) -> (Arc<Semaphore>, Arc<Semaphore>, Arc<Semaphore>) {
+    (
+        Arc::new(Semaphore::new(config.limits.pgwire_max_connections.max(1))),
+        Arc::new(Semaphore::new(
+            config.limits.pgwire_max_pending_handshakes.max(1),
+        )),
+        Arc::new(Semaphore::new(
+            config.limits.pgwire_max_overflow_connections.max(1),
+        )),
+    )
 }
 
 #[cfg(test)]

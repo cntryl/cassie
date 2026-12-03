@@ -33,6 +33,15 @@ pub(crate) async fn load_acm_tls(
     arn: &str,
     refresh_interval_ms: u64,
 ) -> Result<ServerTls, CassieError> {
+    // Keep the SDK's startup state out of the enclosing listener futures.
+    Box::pin(load_acm_identity(protocol, arn, refresh_interval_ms)).await
+}
+
+async fn load_acm_identity(
+    protocol: &'static str,
+    arn: &str,
+    refresh_interval_ms: u64,
+) -> Result<ServerTls, CassieError> {
     let region = crate::config::acm_certificate_region(arn).ok_or_else(|| {
         CassieError::Execution(format!(
             "{protocol} TLS requires a valid ACM certificate ARN"
@@ -143,7 +152,8 @@ fn export_passphrase() -> Result<Zeroizing<[u8; 64]>, AcmError> {
         .fill(&mut entropy[..])
         .map_err(|_| AcmError::Random)?;
     let mut passphrase = Zeroizing::new([0_u8; 64]);
-    for (source, pair) in entropy.iter().zip(passphrase.chunks_exact_mut(2)) {
+    let (pairs, _) = passphrase.as_chunks_mut::<2>();
+    for (source, pair) in entropy.iter().zip(pairs) {
         pair[0] = HEX[usize::from(source >> 4)];
         pair[1] = HEX[usize::from(source & 0x0f)];
     }

@@ -176,25 +176,7 @@ async fn serve(
                 tokio::spawn(async move {
                     let _permit = permit;
                     if let Some(config) = tls_config {
-                        let outcome = tokio::time::timeout(
-                            REST_TLS_HANDSHAKE_TIMEOUT,
-                            TlsAcceptor::from(config).accept(stream),
-                        )
-                        .await;
-                        drop(handshake);
-                        cassie.runtime().record_rest_admission("handshake_finished");
-                        match outcome {
-                            Ok(Ok(stream)) => {
-                                serve_application(stream, cassie, admin_ui, true, peer.ip(), oidc).await;
-                            }
-                            Ok(Err(error)) => {
-                                tracing::debug!(%error, "rest TLS handshake rejected");
-                            }
-                            Err(_) => {
-                                cassie.runtime().record_rest_admission("handshake_timeout");
-                                tracing::debug!("rest TLS handshake timed out");
-                            }
-                        }
+                        serve_tls_application(stream, config, handshake, cassie, admin_ui, peer.ip(), oidc).await;
                     } else {
                         serve_application(stream, cassie, admin_ui, false, peer.ip(), oidc).await;
                     }
@@ -204,6 +186,36 @@ async fn serve(
     }
 
     Ok(())
+}
+
+async fn serve_tls_application(
+    stream: tokio::net::TcpStream,
+    config: Arc<rustls::ServerConfig>,
+    handshake: Option<tokio::sync::OwnedSemaphorePermit>,
+    cassie: Arc<Cassie>,
+    admin_ui: Arc<AdminUiStaticFiles>,
+    peer_ip: std::net::IpAddr,
+    oidc: Option<Arc<super::Oidc>>,
+) {
+    let outcome = tokio::time::timeout(
+        REST_TLS_HANDSHAKE_TIMEOUT,
+        TlsAcceptor::from(config).accept(stream),
+    )
+    .await;
+    drop(handshake);
+    cassie.runtime().record_rest_admission("handshake_finished");
+    match outcome {
+        Ok(Ok(stream)) => {
+            serve_application(stream, cassie, admin_ui, true, peer_ip, oidc).await;
+        }
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "rest TLS handshake rejected");
+        }
+        Err(_) => {
+            cassie.runtime().record_rest_admission("handshake_timeout");
+            tracing::debug!("rest TLS handshake timed out");
+        }
+    }
 }
 
 fn connection_semaphores(cassie: &Cassie) -> (Arc<Semaphore>, Arc<Semaphore>, Arc<Semaphore>) {

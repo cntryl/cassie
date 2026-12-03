@@ -98,6 +98,11 @@ use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status};
 
+const CLIENT_TRACEPARENT: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+const CLIENT_TRACE_ID: [u8; 16] = 0x0af7_6519_16cd_43dd_8448_eb21_1c80_319c_u128.to_be_bytes();
+const CLIENT_SPAN_ID: [u8; 8] = 0xb7ad_6b71_6920_3331_u64.to_be_bytes();
+const IGNORED_TRACEPARENT: &str = "00-50731188d1d29b09c0ad2da22cbd55a8-00f067aa0ba902b7-01";
+
 #[derive(Clone)]
 struct Recorder(tokio::sync::mpsc::UnboundedSender<ExportTraceServiceRequest>);
 
@@ -128,8 +133,10 @@ fn should_export_only_allowlisted_transport_trace_data() {
     let exports = runtime.block_on(export_transport_traces());
 
     // Assert
-    assert_eq!(exports.len(), 3);
-    assert!(!format!("{exports:?}").contains("private_trace_fixture"));
+    assert_eq!(exports.len(), 7);
+    let diagnostic = format!("{exports:?}");
+    assert!(!diagnostic.contains("private_trace_fixture"));
+    assert!(!diagnostic.contains(CLIENT_TRACEPARENT));
     let rest = exports
         .iter()
         .find(|span| span.name == "rest.request")
@@ -141,10 +148,30 @@ fn should_export_only_allowlisted_transport_trace_data() {
         .collect::<Vec<_>>();
     keys.sort_unstable();
     assert_eq!(keys, ["http.request.method", "http.response.status_code"]);
-    assert!(exports
+    let joined = exports
         .iter()
-        .any(|span| span.name == "pgwire.simple_query"));
-    assert!(exports.iter().any(|span| span.name == "pgwire.execute"));
+        .filter(|span| span.trace_id == CLIENT_TRACE_ID)
+        .collect::<Vec<_>>();
+    assert_eq!(joined.len(), 1);
+    assert_eq!(joined[0].name, "pgwire.simple_query");
+    assert_eq!(joined[0].parent_span_id, CLIENT_SPAN_ID);
+    let independent = exports
+        .iter()
+        .filter(|span| span.name.starts_with("pgwire.") && span.trace_id != CLIENT_TRACE_ID)
+        .collect::<Vec<_>>();
+    assert_eq!(independent.len(), 5);
+    assert!(independent.iter().any(|span| span.name == "pgwire.execute"));
+    assert!(independent
+        .iter()
+        .all(|span| span.parent_span_id.is_empty()));
+    assert_eq!(
+        independent
+            .iter()
+            .map(|span| &span.trace_id)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        independent.len(),
+    );
     assert!(exports
         .iter()
         .filter(|span| span.name.starts_with("pgwire."))
@@ -243,19 +270,44 @@ async fn drive_database_transports() {
         .await
         .unwrap();
     let connection = tokio::spawn(connection);
-    client
-        .simple_query("SELECT 'private_trace_fixture'")
+    let leading = format!(" /*traceparent='{CLIENT_TRACEPARENT}'*/ SELECT 'private_trace_fixture'");
+    let misplaced =
+        format!("SELECT 'private_trace_fixture' /*traceparent='{IGNORED_TRACEPARENT}'*/");
+    for sql in [
+        leading.as_str(),
+        "SELECT 'private_trace_fixture'",
+        &misplaced,
+    ] {
+        let result = client.simple_query(sql).await.unwrap();
+        assert_eq!(scalar_rows(&result), ["private_trace_fixture"]);
+    }
+    let batch = client
+        .simple_query(&format!(
+            "/*traceparent='{IGNORED_TRACEPARENT}'*/ SELECT 1; SELECT 2"
+        ))
         .await
         .unwrap();
-    client
+    assert_eq!(scalar_rows(&batch), ["1", "2"]);
+    let prepared = client
         .query("SELECT $1::text", &[&"private_trace_fixture"])
         .await
         .unwrap();
+    assert_eq!(prepared[0].get::<_, String>(0), "private_trace_fixture");
     drop(client);
     connection.await.unwrap().unwrap();
     shutdown.request();
     rest_server.await.unwrap().unwrap();
     pgwire_server.await.unwrap().unwrap();
+}
+
+fn scalar_rows(result: &[tokio_postgres::SimpleQueryMessage]) -> Vec<&str> {
+    result
+        .iter()
+        .filter_map(|message| match message {
+            tokio_postgres::SimpleQueryMessage::Row(row) => row.get(0),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]

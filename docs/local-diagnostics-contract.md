@@ -123,6 +123,21 @@ in local logs. The exporter works asynchronously, drops spans when its bounded
 queue fills, and gives buffered spans up to three seconds to flush at shutdown.
 A missing or unreachable collector leaves the database available.
 
+A standalone pgwire Simple Query can join a caller's trace. Put one canonical
+W3C version `00` parent comment immediately before the statement:
+
+```sql
+/*traceparent='00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'*/ SELECT 1;
+```
+
+Leading ASCII whitespace is allowed. The comment uses lowercase hexadecimal
+with nonzero trace and parent span IDs. Missing, malformed, misplaced or
+multiple leading comments leave the statement independently traced. Batches
+of multiple statements and prepared execution do not consume the comment. The
+server's statement span uses the caller's trace ID and parent span ID within
+the existing sampling policy. Cassie does not retain the context for later
+requests or export the comment as an attribute.
+
 Use the platform log pipeline to collect container output or route logs to a
 Collector with an appropriate log receiver. `GET /metrics` continues to return
 authenticated JSON. To expose selected values to an OpenTelemetry backend, use

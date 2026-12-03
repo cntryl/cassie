@@ -10,6 +10,9 @@ use crate::runtime::RuntimeState;
 use crate::sql::ast::{ParsedStatement, QueryStatement, TransactionAction};
 use std::sync::Arc;
 use tracing::Instrument as _;
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
+mod trace_parent;
 
 pub(super) async fn run_batch(
     cassie: Arc<Cassie>,
@@ -64,6 +67,11 @@ pub(super) async fn run_batch(
             otel.kind = "server",
             otel.status_code = tracing::field::Empty,
         );
+        if standalone && !trace.is_disabled() {
+            if let Some(parent) = trace_parent::leading_remote_parent(&frontend_sql) {
+                let _ = trace.set_parent(parent);
+            }
+        }
         let result = execute_simple_statement(
             cassie.clone(),
             runtime,

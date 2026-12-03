@@ -115,6 +115,44 @@ fn should_trace_each_binding_of_one_prepared_statement() {
 }
 
 #[test]
+fn should_trace_only_the_marked_portal_when_executed_out_of_bind_order() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+    let marked = "private_prepared_trace_fixture_marked";
+    let unmarked = "private_prepared_trace_fixture_unmarked";
+
+    // Act
+    let (exports, results) = runtime.block_on(export_transport_traces(async {
+        let fixture = Fixture::start().await;
+        let mut wire = fixture.connect().await;
+        wire.prepare("statement", "SELECT $1::text").await;
+        let results = wire
+            .cycle(&[
+                FIRST.marker(),
+                bind("marked", "statement", Some(marked)),
+                bind("unmarked", "statement", Some(unmarked)),
+                execute("unmarked", 0),
+                execute("marked", 0),
+                sync(),
+            ])
+            .await;
+        drop(wire);
+        fixture.stop().await;
+        results
+    }));
+
+    // Assert
+    assert_eq!(tags(&results), b"122DCDCZ");
+    assert_eq!(
+        text_rows(&results),
+        [unmarked.as_bytes(), marked.as_bytes()]
+    );
+    assert_parents(&exports, &[None, Some(FIRST)]);
+}
+
+#[test]
 fn should_keep_the_portal_trace_through_its_terminal_page() {
     let _subscriber_lock = subscriber_test_lock();
 

@@ -154,9 +154,10 @@ Parse with statement name `_cassie.traceparent`, zero parameter type OIDs and
 SQL consisting of one canonical version `00` `traceparent` comment. The marker
 returns the standard `ParseComplete` without changing the prepared statement
 registry or the transaction. The following Bind uses the original statement
-name and supplies its parameters as usual. Invalid W3C values within the
-comment do not attach a parent. An invalid marker shape or nonzero parameter
-OIDs return a protocol error without echoing the input.
+name and supplies its parameters as usual. The comment can occupy at most
+73 bytes. Invalid W3C values within that envelope do not attach a parent. An
+oversized marker, invalid marker shape or nonzero parameter OIDs return a
+protocol error without echoing the input.
 
 An accepted Bind attaches the parent to its own portal execution. Each Execute
 through the terminal response uses that parent, including a suspended portal

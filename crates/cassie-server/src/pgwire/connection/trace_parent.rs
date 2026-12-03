@@ -8,6 +8,8 @@ use opentelemetry_sdk::propagation::TraceContextPropagator;
 const TRACEPARENT_BYTES: usize = 55;
 const COMMENT_START: &str = "/*traceparent='";
 const COMMENT_END: &str = "'*/";
+const PREPARED_MARKER_MAX_BYTES: usize =
+    COMMENT_START.len() + TRACEPARENT_BYTES + COMMENT_END.len();
 pub(super) const PREPARED_MARKER_NAME: &str = "_cassie.traceparent";
 
 /// Fixed-size carrier fields for one wire execution. Debug output omits them.
@@ -40,16 +42,14 @@ impl RemoteParent {
 
 /// A reserved Parse carries a comment by itself rather than a SQL statement.
 pub(super) fn prepared_marker(query: &str, oids: &[i32]) -> Result<Option<RemoteParent>, ()> {
+    if query.len() > PREPARED_MARKER_MAX_BYTES || !oids.is_empty() {
+        return Err(());
+    }
     let (value, rest) = query
         .strip_prefix(COMMENT_START)
         .and_then(|body| body.split_once(COMMENT_END))
         .ok_or(())?;
-    if !rest.is_empty()
-        || !oids.is_empty()
-        || value.contains('\'')
-        || value.contains("/*")
-        || value.contains("*/")
-    {
+    if !rest.is_empty() || value.contains('\'') || value.contains("/*") || value.contains("*/") {
         return Err(());
     }
     Ok(parse_remote_context(value).map(|context| {
@@ -124,7 +124,7 @@ impl Extractor for TraceParent<'_> {
 mod tests {
     use opentelemetry::trace::TraceContextExt as _;
 
-    use super::leading_remote_parent;
+    use super::{leading_remote_parent, prepared_marker};
 
     #[test]
     fn should_read_only_the_canonical_leading_pgwire_trace_parent() {
@@ -148,6 +148,24 @@ mod tests {
             0xb7ad_6b71_6920_3331_u64.to_be_bytes()
         );
         assert!(!parent.is_sampled());
+    }
+
+    #[test]
+    fn should_reject_a_prepared_trace_marker_above_the_comment_size() {
+        // Arrange
+        let comment = "/*traceparent='00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'*/";
+        let oversized = comment.replace("-01'", "-001'");
+        let invalid_at_size = comment.replace("-01'", "-z1'");
+
+        // Act
+        let rejected = prepared_marker(&oversized, &[]);
+        let invalid = prepared_marker(&invalid_at_size, &[]);
+        let parameterized = prepared_marker(comment, &[25]);
+
+        // Assert
+        assert!(rejected.is_err());
+        assert!(matches!(invalid, Ok(None)));
+        assert!(parameterized.is_err());
     }
 
     #[test]

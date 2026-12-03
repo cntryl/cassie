@@ -10,8 +10,13 @@ use super::{
     StreamingPortalPageRequest, SuspendedPortalRequest,
 };
 
+use crate::app::{FailureAuthority, FailureAuthorityIdentity};
 use tracing::Instrument as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
+#[cfg(test)]
+#[path = "execute/trace_owner_tests.rs"]
+mod trace_owner_tests;
 
 pub(super) async fn handle_execute(
     cassie: Arc<Cassie>,
@@ -31,11 +36,13 @@ pub(super) async fn handle_execute(
     );
     let parent = state.portal_owners.begin_trace_execution(&portal_name);
     if let Some((owner, parent)) = parent.filter(|_| !trace.is_disabled()) {
-        session.try_with_current_portal_lifetime(|current| {
-            if current == owner {
-                let _ = trace.set_parent(parent.context());
-            }
-        });
+        if trace_owner_matches(session, owner).await {
+            let _ = trace.set_parent(parent.context());
+        } else {
+            state
+                .portal_owners
+                .finish_trace_execution(&portal_name, false);
+        }
     }
     let result = execute(
         cassie,
@@ -58,6 +65,22 @@ pub(super) async fn handle_execute(
         trace.record("db.response.status_code", error.pg_error.code);
     }
     result
+}
+
+async fn trace_owner_matches(session: &CassieSession, expected: FailureAuthorityIdentity) -> bool {
+    let mut observed = None;
+    session.try_with_current_portal_lifetime(|current| observed = Some(current == expected));
+    if let Some(matches) = observed {
+        return matches;
+    }
+    // Wait off the connection task when the owner is contended. Read a separate
+    // snapshot so Execute's normal operation capture and admission stay intact.
+    let session = session.clone();
+    super::super::worker_lease::spawn_owned_blocking(move || {
+        FailureAuthority::capture(&session).identity() == Some(expected)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 async fn execute(

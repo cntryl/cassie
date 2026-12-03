@@ -94,9 +94,10 @@ meaning and JSON type.
 
 ## OpenTelemetry collection
 
-Cassie's server binary can export request traces to an OpenTelemetry Collector
-over OTLP gRPC. Export is disabled by default. Set these variables on the Cassie
-task to enable it with a local Collector sidecar.
+Cassie's server binary can export request traces and selected runtime metrics
+to an OpenTelemetry Collector over OTLP gRPC. Export is disabled by default.
+Set these variables on the Cassie task to enable it with a local Collector
+sidecar.
 
 ```sh
 OTEL_ENABLED=true
@@ -104,7 +105,9 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 CASSIE_OTEL_SAMPLE_RATIO=0.1
 ```
 
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` overrides the shared endpoint when set.
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` override the shared endpoint for their
+respective signals when set.
 Supply an HTTP or HTTPS gRPC origin without a path. The Collector must enable
 its OTLP gRPC receiver. Use HTTPS for remote or authenticated collectors.
 Cassie validates HTTPS using the task image's system trust roots. Keep HTTP
@@ -113,6 +116,9 @@ If the collector requires authentication, supply
 `OTEL_EXPORTER_OTLP_TRACES_HEADERS` or `OTEL_EXPORTER_OTLP_HEADERS` from the
 deployment's secret configuration. Keep header values out of logs and task
 definition source. [OpenTelemetry Collector configuration](https://opentelemetry.io/docs/collector/configuration/)
+
+For metrics authentication, use `OTEL_EXPORTER_OTLP_METRICS_HEADERS` or the
+shared `OTEL_EXPORTER_OTLP_HEADERS`.
 
 Sampling defaults to 1 and accepts ratios from 0 through 1. REST spans include
 the HTTP method and response status only. Pgwire spans report simple statements
@@ -140,9 +146,23 @@ requests or export the comment as an attribute.
 
 Use the platform log pipeline to collect container output or route logs to a
 Collector with an appropriate log receiver. `GET /metrics` continues to return
-authenticated JSON. To expose selected values to an OpenTelemetry backend, use
-a trusted adapter that authenticates to Cassie and maps the JSON fields to
-metric instruments.
+authenticated JSON.
+
+The OTLP metrics reader observes four series from the live runtime every
+60 seconds. These points have no attributes. The resource reports Cassie's
+service name and version.
+
+| Metric | Kind | Source |
+| --- | --- | --- |
+| `cassie.pgwire.active_sessions` | Gauge | Current pgwire sessions |
+| `cassie.query.active` | Gauge | Current running queries |
+| `cassie.query.accounted_memory` | Gauge | Bytes in the runtime's current query memory observation |
+| `cassie.query.admission_rejections` | Cumulative counter | Query-worker admission rejections |
+
+The admission metric counts unavailable worker permits. Query-memory budget
+rejections are separate. Metrics export uses a bounded gRPC timeout, and the
+SDK's metrics reader waits at most five seconds for shutdown. An unavailable
+collector does not prevent the database from serving requests.
 
 Readiness probes can use `/readyz` without converting metrics. Client-side
 tracing can measure calls to Cassie independently of server-side spans.

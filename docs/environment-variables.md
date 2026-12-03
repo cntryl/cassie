@@ -54,8 +54,8 @@ certificate against its private key.
 
 File identities are read at startup and on the first new handshake. Subsequent
 handshakes check the files after the listener's refresh interval has elapsed
-since the previous attempt. A valid replacement is presented to new TLS
-connections. A failed read or validation logs a warning, keeps the last valid
+since the previous attempt. A valid replacement is presented on new full TLS
+handshakes. A failed read or validation logs a warning, keeps the last valid
 identity and retries on a later eligible handshake. Established sessions
 continue using the TLS connection they already negotiated. These checks run at
 handshake time. Cassie does not watch the certificate files.

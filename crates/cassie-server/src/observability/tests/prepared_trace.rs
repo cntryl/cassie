@@ -204,6 +204,73 @@ fn should_keep_the_portal_trace_through_its_terminal_page() {
     );
 }
 
+#[test]
+fn should_trace_only_the_statement_owned_terminal_writes() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+    let query = format!(
+        "{} SELECT n FROM generate_series(1, 2) AS s(n)\0",
+        FIRST.comment()
+    );
+
+    // Act
+    let (exports, (simple, paged)) = runtime.block_on(export_transport_traces(async {
+        let fixture = Fixture::start().await;
+        let mut wire = fixture.connect().await;
+        let unowned = wire.cycle(&[frame(b'Q', b"\0")]).await;
+        assert_eq!(tags(&unowned), b"IZ");
+        let simple = wire.cycle(&[frame(b'Q', query.as_bytes())]).await;
+        wire.prepare("series", "SELECT n FROM generate_series(1, 2) AS s(n)")
+            .await;
+        let paged = wire
+            .cycle(&[
+                SECOND.marker(),
+                bind("paged", "series", None),
+                execute("paged", 1),
+                frame(b'H', &[]),
+                execute("paged", 1),
+                execute("paged", 1),
+                sync(),
+            ])
+            .await;
+        wire.prepare("empty", "").await;
+        let empty = wire
+            .cycle(&[bind("empty", "empty", None), execute("empty", 0), sync()])
+            .await;
+        assert_eq!(tags(&empty), b"2IZ");
+        drop(wire);
+        fixture.stop().await;
+        (simple, paged)
+    }));
+
+    // Assert
+    assert_eq!(tags(&simple), b"TDDCZ");
+    assert_eq!(text_rows(&simple), [b"1", b"2"]);
+    assert_eq!(tags(&paged), b"12DsDsCZ");
+    assert_eq!(text_rows(&paged), [b"1", b"2"]);
+    assert_parents(&exports, &[Some(SECOND), Some(SECOND), Some(SECOND), None]);
+    let (responses, statements): (Vec<_>, Vec<_>) = exports
+        .iter()
+        .partition(|span| span.name == "pgwire.response.write");
+    assert_eq!(responses.len(), 5);
+    assert_eq!(statements.len(), 5);
+    assert_eq!(statements[0].name, "pgwire.simple_query");
+    assert_eq!(statements[0].trace_id, FIRST.trace.to_be_bytes());
+    assert_eq!(statements[0].parent_span_id, FIRST.span.to_be_bytes());
+    for (response, statement) in responses.into_iter().zip(statements) {
+        assert_eq!(response.trace_id, statement.trace_id);
+        assert_eq!(response.parent_span_id, statement.span_id);
+        assert_eq!(
+            response.kind,
+            opentelemetry_proto::tonic::trace::v1::span::SpanKind::Internal as i32
+        );
+        assert_eq!(response.attributes.len(), 0);
+        assert_eq!(response.events.len(), 0);
+    }
+}
+
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

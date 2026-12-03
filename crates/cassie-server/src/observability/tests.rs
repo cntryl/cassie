@@ -139,6 +139,12 @@ fn should_export_only_allowlisted_transport_trace_data() {
         runtime.block_on(export_transport_traces(drive_database_transports()));
 
     // Assert
+    let diagnostic = format!("{exports:?}");
+    let (responses, exports): (Vec<_>, Vec<_>) = exports
+        .into_iter()
+        .partition(|span| span.name == "pgwire.response.write");
+    assert_eq!(responses.len(), 9);
+    assert!(responses.iter().all(|span| span.attributes.is_empty()));
     assert_eq!(exports.len(), 13, "collector span census: {:?}", {
         exports
             .iter()
@@ -150,7 +156,6 @@ fn should_export_only_allowlisted_transport_trace_data() {
             })
             .collect::<Vec<_>>()
     });
-    let diagnostic = format!("{exports:?}");
     assert!(!diagnostic.contains("private_trace_fixture"));
     assert!(!diagnostic.contains(CLIENT_TRACEPARENT));
     assert!(!diagnostic.contains(IGNORED_TRACEPARENT));

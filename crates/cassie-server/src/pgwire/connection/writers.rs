@@ -205,16 +205,9 @@ pub(super) async fn write_simple_query_result(
             frames.row(index, row, columns, &[])?;
             write_half.write_all(frames.bytes()).await?;
         }
-        frames.completion(false)?;
-        write_half.write_all(frames.bytes()).await?;
-        write_half.flush().await?;
-        return Ok(());
     }
-
     frames.completion(false)?;
-    write_half.write_all(frames.bytes()).await?;
-    write_half.flush().await?;
-    Ok(())
+    super::response_write::write_terminal(write_half, frames.bytes()).await
 }
 
 pub(super) async fn write_parse_complete(
@@ -260,7 +253,7 @@ pub(super) async fn write_no_data(write_half: &mut (impl AsyncWrite + Unpin)) ->
 pub(super) async fn write_empty_query_response(
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> io::Result<()> {
-    write_backend_frame(write_half, b'I', &[]).await
+    super::response_write::write_terminal(write_half, b"I\0\0\0\x04").await
 }
 
 pub(super) fn append_row_description_frame(

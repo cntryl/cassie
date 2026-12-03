@@ -168,6 +168,14 @@ whose first Execute has yet to run. Failure, cancellation, portal replacement,
 portal close and rollback retire the attached context. Cassie leaves SQL text,
 parameter values and the carrier out of the export.
 
+The `pgwire.response.write` child span covers the write of an already encoded
+statement terminal frame and that write's immediate flush. It covers
+`CommandComplete` for Simple Query and Execute, plus `PortalSuspended` and
+`EmptyQueryResponse` for Execute. The span uses the existing statement trace
+and reports an error status on a failed write or flush. The child omits
+statement or response data. Earlier data rows, error-response handling,
+connection-level Flush and Sync, and `ReadyForQuery` are outside this phase.
+
 Use the platform log pipeline to collect container output or route logs to a
 Collector with an appropriate log receiver. `GET /metrics` continues to return
 authenticated JSON.

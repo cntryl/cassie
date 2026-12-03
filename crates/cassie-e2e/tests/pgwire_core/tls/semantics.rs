@@ -1,12 +1,13 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use cassie::config::CassieRuntimeConfig;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio_rustls::rustls::pki_types::ServerName;
-use tokio_rustls::rustls::{ClientConfig, RootCertStore};
-use tokio_rustls::TlsConnector;
 
 use super::support_pgwire as support;
+use super::support_tls_rotation::{
+    connect_with_expected_leaf, generate_tls_identity, TlsIdentityFiles,
+};
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
@@ -37,20 +38,74 @@ async fn connect_tls(
         .await
         .expect("SSL response");
     assert_eq!(response, *b"S");
-    let mut roots = RootCertStore::empty();
-    roots.add(certificate).expect("root certificate");
-    let client = ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    TlsConnector::from(Arc::new(client))
-        .connect(
-            ServerName::try_from("localhost")
-                .expect("server name")
-                .to_owned(),
-            socket,
-        )
+    connect_with_expected_leaf(socket, certificate).await
+}
+
+#[test]
+fn should_preserve_pgwire_sessions_during_tls_file_rotation() {
+    // Arrange
+    let original = generate_tls_identity();
+    let replacement = generate_tls_identity();
+    let files = TlsIdentityFiles::new("pgwire-tls-rotation", &original);
+    runtime().block_on(async {
+        let cassie = crate::support_sql::new_in_memory_cassie().expect("cassie");
+        cassie.startup().expect("startup");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind listener");
+        let address = listener.local_addr().expect("listener address");
+        let config = CassieRuntimeConfig {
+            password: crate::support_sql::test_root_password().to_owned(),
+            pgwire_tls_cert_file: Some(files.certificate.to_string_lossy().into_owned()),
+            pgwire_tls_key_file: Some(files.key.to_string_lossy().into_owned()),
+            pgwire_tls_refresh_interval_ms: 0,
+            ..CassieRuntimeConfig::default()
+        };
+        let shutdown = Arc::new(cassie::shutdown::Shutdown::new());
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
+            listener,
+            Arc::new(cassie),
+            config,
+            Arc::clone(&shutdown),
+        ));
+
+        // Act
+        let frames = tokio::time::timeout(Duration::from_secs(15), async {
+            let established = connect_tls(address, original.cert.der().clone()).await;
+            let (mut reader, mut writer) = tokio::io::split(established);
+            support::complete_startup(&mut reader, &mut writer).await;
+            files.install(&replacement);
+            drop(connect_tls(address, replacement.cert.der().clone()).await);
+
+            // An original signing key paired with the replacement certificate
+            // must leave the previously served replacement identity in place.
+            std::fs::write(&files.key, original.signing_key.serialize_pem()).unwrap();
+            drop(connect_tls(address, replacement.cert.der().clone()).await);
+            files.install(&original);
+            drop(connect_tls(address, original.cert.der().clone()).await);
+
+            writer
+                .write_all(&support::simple_query_frame("SELECT 1"))
+                .await
+                .unwrap();
+            support::read_frames_until_ready(&mut reader).await
+        })
         .await
-        .expect("TLS handshake")
+        .expect("TLS rotation connections finish");
+
+        // Assert
+        assert!(frames.iter().any(|(tag, _)| *tag == b'D'));
+        assert_eq!(
+            frames.last().map(|frame| frame.1.as_slice()),
+            Some(b"I".as_slice())
+        );
+        shutdown.request();
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    });
 }
 
 #[test]

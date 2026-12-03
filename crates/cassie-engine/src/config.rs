@@ -1,4 +1,4 @@
-use std::env;
+use std::{env, fmt};
 
 use crate::embeddings::openai::OpenAiConfig;
 
@@ -87,7 +87,7 @@ pub const AWS_IAM_PGWIRE_SELECTOR: &str = "cassie_aws_iam";
 /// Nonsecret pgwire startup user that selects cloud workload authentication.
 pub const WORKLOAD_PGWIRE_SELECTOR: &str = "cassie_workload";
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CassieRuntimeConfig {
     pub pgwire_listen: String,
     pub pgwire_tls_cert_file: Option<String>,
@@ -119,6 +119,44 @@ pub struct CassieRuntimeConfig {
     pub storage_memtable_size_bytes: Option<usize>,
     pub limits: CassieRuntimeLimits,
     pub embeddings: EmbeddingsRuntimeConfig,
+}
+
+impl fmt::Debug for CassieRuntimeConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CassieRuntimeConfig")
+            .field("pgwire_listen", &self.pgwire_listen)
+            .field("rest_listen", &self.rest_listen)
+            .field(
+                "pgwire_tls_files_configured",
+                &self.pgwire_tls_cert_file.is_some(),
+            )
+            .field(
+                "pgwire_tls_pem_configured",
+                &self.pgwire_tls_cert_pem.is_some(),
+            )
+            .field(
+                "pgwire_tls_refresh_interval_ms",
+                &self.pgwire_tls_refresh_interval_ms,
+            )
+            .field(
+                "rest_tls_files_configured",
+                &self.rest_tls_cert_file.is_some(),
+            )
+            .field("rest_tls_pem_configured", &self.rest_tls_cert_pem.is_some())
+            .field(
+                "rest_tls_refresh_interval_ms",
+                &self.rest_tls_refresh_interval_ms,
+            )
+            .field("rest_external_https", &self.rest_external_https)
+            .field(
+                "allow_insecure_non_loopback_listen",
+                &self.allow_insecure_non_loopback_listen,
+            )
+            .field("database", &self.database)
+            .field("limits", &self.limits)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone)]

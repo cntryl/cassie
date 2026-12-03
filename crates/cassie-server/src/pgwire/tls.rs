@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::sync::{Arc, Mutex, RwLock};
@@ -9,6 +10,10 @@ use rustls::sign::CertifiedKey;
 use rustls::ServerConfig;
 
 use crate::app::CassieError;
+use crate::transport::tls_identity::{certified_key, pem_error_detail};
+
+const CERTIFICATE_FILE_SETTING: &str = "CASSIE_PGWIRE_TLS_CERT_FILE";
+const KEY_FILE_SETTING: &str = "CASSIE_PGWIRE_TLS_KEY_FILE";
 
 pub(crate) fn load_server_config(
     certificate_file: Option<&str>,
@@ -74,7 +79,10 @@ fn certified_key_from_pem(
         rustls::pki_types::CertificateDer::pem_slice_iter(certificate_pem.as_bytes())
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| {
-                CassieError::Execution(format!("invalid pgwire TLS certificate PEM: {error}"))
+                CassieError::Execution(format!(
+                    "invalid pgwire TLS certificate PEM: {}",
+                    pem_error_detail(&error)
+                ))
             })?;
     if certificates.is_empty() {
         return Err(CassieError::Execution(
@@ -83,7 +91,10 @@ fn certified_key_from_pem(
     }
     let private_key = rustls::pki_types::PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
         .map_err(|error| {
-            CassieError::Execution(format!("invalid pgwire TLS private key PEM: {error}"))
+            CassieError::Execution(format!(
+                "invalid pgwire TLS private key PEM: {}",
+                pem_error_detail(&error)
+            ))
         })?;
     certified_key(certificates, private_key)
         .map_err(|error| CassieError::Execution(format!("invalid pgwire TLS identity: {error}")))
@@ -92,47 +103,43 @@ fn certified_key_from_pem(
 fn read_certificates(
     path: &str,
 ) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, CassieError> {
-    let file = File::open(path).map_err(|error| tls_file_error("certificate", path, &error))?;
+    let file = File::open(path)
+        .map_err(|error| tls_file_error("certificate", CERTIFICATE_FILE_SETTING, &error))?;
     let certificates = rustls::pki_types::CertificateDer::pem_reader_iter(file)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| {
-            CassieError::Execution(format!("invalid pgwire TLS certificate '{path}': {error}"))
+            CassieError::Execution(format!(
+                "invalid pgwire TLS certificate file ({CERTIFICATE_FILE_SETTING}): {}",
+                pem_error_detail(&error)
+            ))
         })?;
     if certificates.is_empty() {
         return Err(CassieError::Execution(format!(
-            "pgwire TLS certificate '{path}' contains no certificates"
+            "pgwire TLS certificate file ({CERTIFICATE_FILE_SETTING}) contains no certificates"
         )));
     }
     Ok(certificates)
 }
 
 fn read_private_key(path: &str) -> Result<rustls::pki_types::PrivateKeyDer<'static>, CassieError> {
-    let file = File::open(path).map_err(|error| tls_file_error("private key", path, &error))?;
+    let file = File::open(path)
+        .map_err(|error| tls_file_error("private key", KEY_FILE_SETTING, &error))?;
     rustls::pki_types::PrivateKeyDer::pem_reader_iter(file)
         .next()
         .transpose()
         .map_err(|error| {
-            CassieError::Execution(format!("invalid pgwire TLS private key '{path}': {error}"))
+            CassieError::Execution(format!(
+                "invalid pgwire TLS private key file ({KEY_FILE_SETTING}): {}",
+                pem_error_detail(&error)
+            ))
         })?
         .ok_or_else(|| {
             CassieError::Execution(format!(
-                "pgwire TLS private key '{path}' contains no private key"
+                "pgwire TLS private key file ({KEY_FILE_SETTING}) contains no private key"
             ))
         })
 }
 
-fn certified_key(
-    certificates: Vec<rustls::pki_types::CertificateDer<'static>>,
-    private_key: rustls::pki_types::PrivateKeyDer<'static>,
-) -> Result<CertifiedKey, rustls::Error> {
-    CertifiedKey::from_der(
-        certificates,
-        private_key,
-        &rustls::crypto::aws_lc_rs::default_provider(),
-    )
-}
-
-#[derive(Debug)]
 struct ReloadingFileResolver {
     certificate_file: String,
     key_file: String,
@@ -142,13 +149,21 @@ struct ReloadingFileResolver {
     refresh_gate: Mutex<()>,
 }
 
+impl fmt::Debug for ReloadingFileResolver {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReloadingFileResolver")
+            .field("refresh_interval", &self.refresh_interval)
+            .finish_non_exhaustive()
+    }
+}
+
 impl ResolvesServerCert for ReloadingFileResolver {
     fn resolve(&self, _client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
         Some(self.refresh())
     }
 }
 
-#[derive(Debug)]
 struct ReloadingPemResolver {
     certificate_pem: String,
     key_pem: String,
@@ -156,6 +171,15 @@ struct ReloadingPemResolver {
     refresh_at: RwLock<SystemTime>,
     refresh_interval: Duration,
     refresh_gate: Mutex<()>,
+}
+
+impl fmt::Debug for ReloadingPemResolver {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReloadingPemResolver")
+            .field("refresh_interval", &self.refresh_interval)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ResolvesServerCert for ReloadingPemResolver {
@@ -201,22 +225,14 @@ impl ReloadingPemResolver {
 impl ReloadingFileResolver {
     fn refresh(&self) -> Arc<CertifiedKey> {
         let now = SystemTime::now();
-        if self
-            .refresh_at
-            .read()
-            .expect("TLS refresh lock")
-            .duration_since(now)
-            .is_ok()
+        if !self.refresh_interval.is_zero()
+            && now < *self.refresh_at.read().expect("TLS refresh lock")
         {
             return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
         }
         let _guard = self.refresh_gate.lock().expect("TLS refresh gate");
-        if self
-            .refresh_at
-            .read()
-            .expect("TLS refresh lock")
-            .duration_since(now)
-            .is_ok()
+        if !self.refresh_interval.is_zero()
+            && now < *self.refresh_at.read().expect("TLS refresh lock")
         {
             return Arc::clone(&self.certified_key.read().expect("TLS resolver lock"));
         }
@@ -225,11 +241,7 @@ impl ReloadingFileResolver {
             read_certificates(&self.certificate_file),
             read_private_key(&self.key_file),
         ) {
-            if let Ok(certified_key) = CertifiedKey::from_der(
-                certificates,
-                private_key,
-                &rustls::crypto::aws_lc_rs::default_provider(),
-            ) {
+            if let Ok(certified_key) = certified_key(certificates, private_key) {
                 let certified_key = Arc::new(certified_key);
                 *self.certified_key.write().expect("TLS resolver lock") =
                     Arc::clone(&certified_key);
@@ -243,13 +255,16 @@ impl ReloadingFileResolver {
     }
 }
 
-fn tls_file_error(kind: &str, path: &str, error: &std::io::Error) -> CassieError {
+fn tls_file_error(kind: &str, setting: &str, error: &std::io::Error) -> CassieError {
     let detail = if error.kind() == ErrorKind::NotFound {
         "file not found"
     } else {
         "file could not be read"
     };
-    CassieError::Execution(format!("pgwire TLS {kind} '{path}': {detail}: {error}"))
+    CassieError::Execution(format!(
+        "pgwire TLS {kind} file ({setting}): {detail} ({})",
+        error.kind()
+    ))
 }
 
 #[cfg(test)]
@@ -324,6 +339,8 @@ mod tests {
             refresh_gate: std::sync::Mutex::new(()),
         };
         let before = resolver.refresh();
+        let future_refresh = std::time::SystemTime::now() + std::time::Duration::from_hours(24);
+        *resolver.refresh_at.write().unwrap() = future_refresh;
 
         // Act
         std::fs::write(&certificate, b"invalid certificate").expect("invalid certificate write");
@@ -331,6 +348,7 @@ mod tests {
 
         // Assert
         assert!(Arc::ptr_eq(&before, &after));
+        assert_ne!(*resolver.refresh_at.read().unwrap(), future_refresh);
         let _ = std::fs::remove_dir_all(directory);
     }
 }

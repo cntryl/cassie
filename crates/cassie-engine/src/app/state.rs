@@ -1,3 +1,5 @@
+use std::fmt;
+
 use super::auth::LazyPasswordHash;
 use super::auth_rate_limit::AuthRateLimiter;
 use super::iam_roles::PgwireWorkloadSelectors;
@@ -16,7 +18,7 @@ pub struct CassieRuntimeConfigState {
 }
 
 /// Passive REST TLS deployment settings for the HTTP adapter.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 #[doc(hidden)]
 pub struct RestTlsOptions<'a> {
     pub certificate_path: Option<&'a str>,
@@ -26,6 +28,22 @@ pub struct RestTlsOptions<'a> {
     pub refresh_interval_ms: u64,
     pub external_https: bool,
     pub allow_insecure_non_loopback: bool,
+}
+
+impl fmt::Debug for RestTlsOptions<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RestTlsOptions")
+            .field("files_configured", &self.certificate_path.is_some())
+            .field("pem_configured", &self.certificate_pem.is_some())
+            .field("refresh_interval_ms", &self.refresh_interval_ms)
+            .field("external_https", &self.external_https)
+            .field(
+                "allow_insecure_non_loopback",
+                &self.allow_insecure_non_loopback,
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone)]

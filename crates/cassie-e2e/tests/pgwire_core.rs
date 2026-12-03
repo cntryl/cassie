@@ -4,6 +4,8 @@
 use cassie_test_support::support_pgwire;
 use cassie_test_support::support_sql;
 use cassie_test_support::support_temp_dirs;
+#[path = "support/tls_rotation.rs"]
+mod support_tls_rotation;
 #[path = "support/wire_queries.rs"]
 mod support_type_metadata_contract;
 #[path = "support/wire_bind.rs"]

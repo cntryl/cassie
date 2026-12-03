@@ -1,6 +1,7 @@
 //! Ordered statement execution within an accepted Simple Query boundary.
 
 use super::state::SessionState;
+use super::trace_parent;
 use super::writers::{self, write_simple_query_result, write_wire_notice, WireNotice};
 use super::{
     cassie_pg_error, run_pgwire_blocking, transactions, write_empty_query_response,
@@ -12,9 +13,6 @@ use crate::sql::ast::{ParsedStatement, QueryStatement, TransactionAction};
 use std::sync::Arc;
 use tracing::Instrument as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
-
-#[path = "simple_execution/trace_parent.rs"]
-mod trace_parent;
 
 pub(super) async fn run_batch(
     cassie: Arc<Cassie>,

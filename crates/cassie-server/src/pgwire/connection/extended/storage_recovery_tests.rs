@@ -124,6 +124,7 @@ fn should_reject_bind_before_retaining_a_new_portal_after_quarantine() {
             parameter_formats: Vec::new(),
             parameters: Vec::new(),
             result_formats: Vec::new(),
+            trace_parent: None,
         },
     ));
 

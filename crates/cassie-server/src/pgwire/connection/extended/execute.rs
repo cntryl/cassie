@@ -10,7 +10,13 @@ use super::{
     StreamingPortalPageRequest, SuspendedPortalRequest,
 };
 
+use crate::app::{FailureAuthority, FailureAuthorityIdentity};
 use tracing::Instrument as _;
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
+#[cfg(test)]
+#[path = "execute/trace_owner_tests.rs"]
+mod trace_owner_tests;
 
 pub(super) async fn handle_execute(
     cassie: Arc<Cassie>,
@@ -28,22 +34,53 @@ pub(super) async fn handle_execute(
         otel.status_code = tracing::field::Empty,
         db.response.status_code = tracing::field::Empty,
     );
+    let parent = state.portal_owners.begin_trace_execution(&portal_name);
+    if let Some((owner, parent)) = parent.filter(|_| !trace.is_disabled()) {
+        if trace_owner_matches(session, owner).await {
+            let _ = trace.set_parent(parent.context());
+        } else {
+            state
+                .portal_owners
+                .finish_trace_execution(&portal_name, false);
+        }
+    }
     let result = execute(
         cassie,
         runtime,
         write_half,
         state,
         session,
-        portal_name,
+        &portal_name,
         max_rows,
     )
     .instrument(trace.clone())
     .await;
+    if parent.is_some() {
+        state
+            .portal_owners
+            .finish_trace_execution(&portal_name, result.is_ok());
+    }
     if let Err(error) = &result {
         trace.record("otel.status_code", "ERROR");
         trace.record("db.response.status_code", error.pg_error.code);
     }
     result
+}
+
+async fn trace_owner_matches(session: &CassieSession, expected: FailureAuthorityIdentity) -> bool {
+    let mut observed = None;
+    session.try_with_current_portal_lifetime(|current| observed = Some(current == expected));
+    if let Some(matches) = observed {
+        return matches;
+    }
+    // Wait off the connection task when the owner is contended. Read a separate
+    // snapshot so Execute's normal operation capture and admission stay intact.
+    let session = session.clone();
+    super::super::worker_lease::spawn_owned_blocking(move || {
+        FailureAuthority::capture(&session).identity() == Some(expected)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 async fn execute(
@@ -52,18 +89,18 @@ async fn execute(
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
-    portal_name: String,
+    portal_name: &str,
     max_rows: i32,
 ) -> Result<(), ExtendedQueryError> {
     runtime.record_pgwire_extended_query();
-    if let Some(owner) = state.portal_owner_identity(&portal_name) {
+    if let Some(owner) = state.portal_owner_identity(portal_name) {
         session.expect_portal_owner(owner);
     }
-    let quarantined = admit_recovery_execute(&cassie, state, &portal_name)?;
+    let quarantined = admit_recovery_execute(&cassie, state, portal_name)?;
     let (max_rows, first_execute) =
-        transaction_boundary::prepare_execute(state, session, &portal_name, max_rows)?;
-    let (portal, suspended) = take_portal_execution(state, &portal_name)
-        .ok_or_else(|| missing_portal_error(&portal_name))?;
+        transaction_boundary::prepare_execute(state, session, portal_name, max_rows)?;
+    let (portal, suspended) = take_portal_execution(state, portal_name)
+        .ok_or_else(|| missing_portal_error(portal_name))?;
 
     if let Some(suspended) = suspended.filter(|_| !quarantined) {
         return resume_admitted_portal(
@@ -73,7 +110,7 @@ async fn execute(
             SuspendedPortalRequest {
                 state,
                 session,
-                portal_name: &portal_name,
+                portal_name,
                 portal: &portal,
                 suspended,
                 max_rows,
@@ -82,7 +119,7 @@ async fn execute(
         .await;
     }
     if let Some(command) = portal.completed_command.as_deref().filter(|_| !quarantined) {
-        return rerun_completed_portal(write_half, state, session, &portal_name, command).await;
+        return rerun_completed_portal(write_half, state, session, portal_name, command).await;
     }
 
     let prepared = prepared_for_portal(state, &portal)?;
@@ -107,8 +144,7 @@ async fn execute(
     if let Some(authority) = session.operation_failure_authority() {
         state.adopt_operation_portals(authority);
     }
-    if streamable_portal_query(&prepared, max_rows)
-        && state.portal_reads.get(&portal_name).is_none()
+    if streamable_portal_query(&prepared, max_rows) && state.portal_reads.get(portal_name).is_none()
     {
         super::super::transactions::capture_and_validate_protocol_owner(session)
             .await
@@ -119,7 +155,7 @@ async fn execute(
             StreamingPortalPageRequest {
                 state,
                 session,
-                portal_name: &portal_name,
+                portal_name,
                 portal: &portal,
                 prepared: &prepared,
                 max_rows,
@@ -136,7 +172,7 @@ async fn execute(
         state,
         session,
         PreparedPortalRequest {
-            portal_name: &portal_name,
+            portal_name,
             portal: &portal,
             prepared: &prepared,
             parsed,

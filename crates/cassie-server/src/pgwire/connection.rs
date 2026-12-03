@@ -65,6 +65,7 @@ mod state;
 #[cfg(test)]
 #[path = "connection/tests.rs"]
 mod tests;
+mod trace_parent;
 #[path = "connection/transactions.rs"]
 mod transactions;
 #[path = "connection/transport.rs"]
@@ -630,6 +631,7 @@ async fn handle_ready(
         .await;
     }
     if next_tag == b'Q' {
+        state.pending_trace_parent = None;
         return Box::pin(handle_simple_query(
             cassie, runtime, reader, write_half, state,
         ))
@@ -685,6 +687,7 @@ async fn handle_sync_wait(
         state::FrontendMessage::Sync => {
             runtime.record_pgwire_message("sync");
             *awaiting_sync = false;
+            state.portal_owners.discard_unstarted_traces();
             state.extended_cycle = transactions::ExtendedCycle::default();
             #[cfg(test)]
             if !state.invalidate_portals_on_sync {

@@ -1,6 +1,8 @@
 use super::*;
 use std::sync::{Mutex, MutexGuard};
 
+mod prepared_trace;
+
 // Tracing caches first-use callsite interest across threads. Serialize the
 // transport fixtures that exercise these callsites with or without a subscriber.
 static SUBSCRIBER_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -133,7 +135,8 @@ fn should_export_only_allowlisted_transport_trace_data() {
         .unwrap();
 
     // Act
-    let (exports, wire_errors) = runtime.block_on(export_transport_traces());
+    let (exports, wire_errors) =
+        runtime.block_on(export_transport_traces(drive_database_transports()));
 
     // Assert
     assert_eq!(exports.len(), 13, "collector span census: {:?}", {
@@ -243,7 +246,7 @@ fn assert_pgwire_error_attributes(
     }
 }
 
-async fn export_transport_traces() -> (Vec<Span>, [SqlState; 3]) {
+async fn export_transport_traces<T>(run: impl std::future::Future<Output = T>) -> (Vec<Span>, T) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -267,7 +270,7 @@ async fn export_transport_traces() -> (Vec<Span>, [SqlState; 3]) {
     // The current-thread runtime keeps the transport tasks under this subscriber.
     let _subscriber = tracing::subscriber::set_default(subscriber);
 
-    let wire_errors = drive_database_transports().await;
+    let receipt = run.await;
     tokio::task::spawn_blocking(move || provider.shutdown_with_timeout(SHUTDOWN_TIMEOUT))
         .await
         .unwrap()
@@ -282,7 +285,7 @@ async fn export_transport_traces() -> (Vec<Span>, [SqlState; 3]) {
                 .flat_map(|scope| scope.spans)
         }));
     }
-    (spans, wire_errors)
+    (spans, receipt)
 }
 
 async fn drive_database_transports() -> [SqlState; 3] {

@@ -142,10 +142,31 @@ W3C version `00` parent comment immediately before the statement:
 Leading ASCII whitespace is allowed. The comment uses lowercase hexadecimal
 with nonzero trace and parent span IDs. Missing, malformed, misplaced or
 multiple leading comments leave the statement independently traced. Batches
-of multiple statements and prepared execution do not consume the comment. The
-server's statement span uses the caller's trace ID and parent span ID within
-the existing sampling policy. Cassie does not retain the context for later
-requests or export the comment as an attribute.
+of multiple statements do not consume the comment. The server's statement span
+uses the caller's trace ID and parent span ID within the existing sampling policy.
+Cassie does not retain the context for later requests or export the comment as an
+attribute.
+
+Cassie advertises `cassie_traceparent=1` in a startup `ParameterStatus` message
+for clients that can send a per-execution parent with the extended protocol.
+Send any ordinary Parse first. Immediately before the intended Bind, send a
+Parse with statement name `_cassie.traceparent`, zero parameter type OIDs and
+SQL consisting of one canonical version `00` `traceparent` comment. The marker
+returns the standard `ParseComplete` without changing the prepared statement
+registry or the transaction. The following Bind uses the original statement
+name and supplies its parameters as usual. The comment can occupy at most
+73 bytes. Invalid W3C values within that envelope do not attach a parent. An
+oversized marker, invalid marker shape or nonzero parameter OIDs return a
+protocol error without echoing the input.
+
+An accepted Bind attaches the parent to its own portal execution. Each Execute
+through the terminal response uses that parent, including a suspended portal
+resumed within the same explicit transaction after Sync. A later Execute of a
+completed portal gets an independent span. A different frame, an error or a
+Sync discards a pending marker. Sync also drops the parent of an accepted Bind
+whose first Execute has yet to run. Failure, cancellation, portal replacement,
+portal close and rollback retire the attached context. Cassie leaves SQL text,
+parameter values and the carrier out of the export.
 
 Use the platform log pipeline to collect container output or route logs to a
 Collector with an appropriate log receiver. `GET /metrics` continues to return

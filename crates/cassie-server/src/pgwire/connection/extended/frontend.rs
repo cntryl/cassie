@@ -1,4 +1,5 @@
 //! One extended-protocol message retains its operation through async output.
+use super::super::trace_parent::{prepared_marker, PREPARED_MARKER_NAME};
 use super::{
     dispatch_message, read_frontend_message, write_error_response, Arc, AsyncWrite, Cassie,
     CassieSession, ConnectionStep, FrontendMessage, HandshakeError, HandshakeState, PgWireError,
@@ -61,6 +62,35 @@ async fn reject_frontend_read(
     .await
 }
 
+async fn handle_trace_marker(
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    awaiting_sync: &mut bool,
+    session: &CassieSession,
+    query: &str,
+    parameter_type_oids: &[i32],
+) -> ConnectionStep {
+    runtime.record_pgwire_message("parse");
+    let Ok(parent) = prepared_marker(query, parameter_type_oids) else {
+        runtime.record_pgwire_protocol_error();
+        return fail_frontend_message(
+            write_half,
+            runtime,
+            state,
+            awaiting_sync,
+            session,
+            &PgWireError::protocol("invalid traceparent control Parse"),
+        )
+        .await;
+    };
+    if super::write_parse_complete(write_half).await.is_err() {
+        return ConnectionStep::Break;
+    }
+    state.pending_trace_parent = parent;
+    ConnectionStep::Continue(HandshakeState::Ready)
+}
+
 pub(in crate::pgwire::connection) async fn handle_frontend_message(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -70,6 +100,7 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
     awaiting_sync: &mut bool,
     session: &CassieSession,
 ) -> ConnectionStep {
+    let trace_parent = state.pending_trace_parent.take();
     let message = match read_frontend_message(reader).await {
         Ok(message) => message,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
@@ -78,6 +109,26 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
                 .await;
         }
     };
+
+    if let FrontendMessage::Parse {
+        name,
+        query,
+        parameter_type_oids,
+    } = &message
+    {
+        if name == PREPARED_MARKER_NAME {
+            return handle_trace_marker(
+                runtime,
+                write_half,
+                state,
+                awaiting_sync,
+                session,
+                query,
+                parameter_type_oids,
+            )
+            .await;
+        }
+    }
 
     let operation_session = session.with_new_wire_operation();
     let session = &operation_session;
@@ -98,7 +149,7 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
         write_half,
         state,
         session,
-        message,
+        (message, trace_parent),
     )
     .await;
     #[cfg(test)]

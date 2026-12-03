@@ -1,13 +1,21 @@
 //! Accounted transaction-lifetime ownership for connection-local wire portals.
 
 use crate::app::{CassieError, FailureAuthorityIdentity};
+use crate::pgwire::connection::trace_parent::RemoteParent;
 use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
 
 #[derive(Debug)]
 struct PortalOwner {
     name: String,
     identity: FailureAuthorityIdentity,
+    trace: Option<PortalTrace>,
     _name_memory: QueryMemoryReservation,
+}
+
+#[derive(Debug)]
+struct PortalTrace {
+    parent: RemoteParent,
+    suspended: bool,
 }
 
 #[derive(Debug)]
@@ -67,6 +75,7 @@ impl PortalOwners {
         Ok(PreparedPortalOwner(PortalOwner {
             name: owned_name,
             identity,
+            trace: None,
             _name_memory: name_memory,
         }))
     }
@@ -83,6 +92,59 @@ impl PortalOwners {
             debug_assert!(self.owners.len() < self.owners.capacity());
             self.owners.push(owner);
         }
+    }
+
+    pub(in crate::pgwire::connection) fn attach_trace_parent(
+        &mut self,
+        name: &str,
+        parent: Option<RemoteParent>,
+    ) {
+        if let Some(parent) = parent {
+            self.owner_mut(name).expect("published Bind owner").trace = Some(PortalTrace {
+                parent,
+                suspended: false,
+            });
+        }
+    }
+
+    pub(in crate::pgwire::connection) fn begin_trace_execution(
+        &mut self,
+        name: &str,
+    ) -> Option<(FailureAuthorityIdentity, RemoteParent)> {
+        let owner = self.owner_mut(name)?;
+        let trace = owner.trace.as_mut()?;
+        trace.suspended = false;
+        Some((owner.identity, trace.parent))
+    }
+
+    pub(in crate::pgwire::connection) fn report_trace_suspension(&mut self, name: &str) {
+        if let Some(trace) = self.owner_mut(name).and_then(|owner| owner.trace.as_mut()) {
+            trace.suspended = true;
+        }
+    }
+
+    pub(in crate::pgwire::connection) fn finish_trace_execution(
+        &mut self,
+        name: &str,
+        succeeded: bool,
+    ) {
+        if let Some(owner) = self.owner_mut(name) {
+            if !succeeded || owner.trace.as_ref().is_some_and(|trace| !trace.suspended) {
+                owner.trace = None;
+            }
+        }
+    }
+
+    pub(in crate::pgwire::connection) fn discard_unstarted_traces(&mut self) {
+        for owner in &mut self.owners {
+            if owner.trace.as_ref().is_some_and(|trace| !trace.suspended) {
+                owner.trace = None;
+            }
+        }
+    }
+
+    fn owner_mut(&mut self, name: &str) -> Option<&mut PortalOwner> {
+        self.owners.iter_mut().find(|owner| owner.name == name)
     }
 
     pub(in crate::pgwire::connection) fn belongs_to(

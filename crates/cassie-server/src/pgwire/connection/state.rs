@@ -1,3 +1,4 @@
+use super::trace_parent::RemoteParent;
 use super::{CassieSession, ReadyState};
 use crate::pgwire::protocol::{Portal, PreparedStatement};
 use crate::runtime::{PgwireSecretKey, QueryExecutionControls, RuntimeState};
@@ -132,6 +133,7 @@ pub(super) struct SessionState {
     pub(super) invalidate_portals_on_sync: bool,
     pub(super) portal_invalidation_owner: Option<crate::app::FailureAuthority>,
     pub(super) extended_cycle: super::transactions::ExtendedCycle,
+    pub(super) pending_trace_parent: Option<RemoteParent>,
 }
 
 impl SessionState {
@@ -165,6 +167,7 @@ impl SessionState {
             invalidate_portals_on_sync: false,
             portal_invalidation_owner: None,
             extended_cycle: super::transactions::ExtendedCycle::default(),
+            pending_trace_parent: None,
         }
     }
 

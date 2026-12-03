@@ -40,6 +40,7 @@ pub(super) async fn write_parameter_statuses(
     statuses.push(("is_superuser".to_string(), is_superuser.to_string()));
     statuses.push(("session_authorization".to_string(), session.user.clone()));
     statuses.push(("in_hot_standby".to_string(), "off".to_string()));
+    statuses.push(("cassie_traceparent".to_owned(), "1".to_owned()));
     for (key, value) in &statuses {
         write_parameter_status(write_half, key, value).await?;
     }

@@ -242,7 +242,11 @@ impl Midge {
         super::schema_write_control::pause_before_schema_write_commit(
             super::schema_write_control::SchemaWritePausePoint::DatabaseCreateFinalize,
         );
-        if let Err(error) = self.publish_database_family(finalize, &staged) {
+        let family = DatabaseFamily {
+            metadata: staged.metadata.clone(),
+            handle: staged.handle.clone(),
+        };
+        if let Err(error) = self.publish_database_family(finalize, family) {
             let _ = self.abort_staged_database_family(&staged);
             return Err(error);
         }
@@ -578,24 +582,25 @@ impl Midge {
 
         Self::write_database_metadata(&mut tx, &staged.metadata)?;
         Self::delete_lifecycle_record(&mut tx, &staged.operation_id)?;
-        self.publish_database_family(tx, &staged)
+        self.publish_database_family(
+            tx,
+            DatabaseFamily {
+                metadata: staged.metadata,
+                handle: staged.handle,
+            },
+        )
     }
 
     fn publish_database_family(
         &self,
         tx: super::AdapterTransaction,
-        staged: &StagedDatabaseFamily,
+        family: DatabaseFamily,
     ) -> Result<(), CassieError> {
         self.with_schema_publication(|| {
             tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
-            self.database_families.write().insert(
-                staged.metadata.name.to_ascii_lowercase(),
-                DatabaseFamily {
-                    metadata: staged.metadata.clone(),
-                    handle: staged.handle.clone(),
-                },
-            );
+            let name = family.metadata.name.to_ascii_lowercase();
+            self.database_families.write().insert(name, family);
             Ok(())
         })
     }

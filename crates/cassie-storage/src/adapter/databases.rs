@@ -19,6 +19,8 @@ use super::{
     CassieError, ColumnFamilyHandle, DatabaseMeta, Midge, Query, RawStorageEntry, TransactionMode,
 };
 
+#[cfg(test)]
+mod cloud_lifecycle_tests;
 mod lifecycle_recovery;
 #[cfg(test)]
 mod native_writer_create_tests;
@@ -59,7 +61,7 @@ impl Midge {
         &self,
         schema: &ColumnFamilyHandle,
     ) -> Result<DatabaseFamily, CassieError> {
-        let mut tx = self.begin_schema_tx_for_handle(schema, TransactionMode::ReadWrite)?;
+        let tx = self.begin_schema_tx_for_handle(schema, TransactionMode::ReadWrite)?;
         if let Some(metadata) = Self::load_database_from_tx(&tx, &self.default_database)? {
             drop(tx);
             return self.resolve_database_family(&metadata);
@@ -72,11 +74,7 @@ impl Midge {
             name: metadata.name.clone(),
             physical_family: metadata.physical_family.clone(),
         };
-        Self::write_lifecycle_record(&mut tx, &record)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-
-        let handle = self.create_physical_family(&metadata.physical_family)?;
+        let handle = self.create_journaled_physical_family(tx, &record)?;
         let mut finalize = self.begin_schema_tx_for_handle(schema, TransactionMode::ReadWrite)?;
         Self::write_database_metadata(&mut finalize, &metadata)?;
         Self::delete_lifecycle_record(&mut finalize, &record.operation_id)?;
@@ -188,7 +186,7 @@ impl Midge {
             ));
         }
         let schema = self.ensure_families_ready()?.schema.clone();
-        let mut tx = self.begin_schema_tx_for_handle(&schema, TransactionMode::ReadWrite)?;
+        let tx = self.begin_schema_tx_for_handle(&schema, TransactionMode::ReadWrite)?;
         if let Some(metadata) = Self::load_database_from_tx(&tx, name)? {
             drop(tx);
             let _ = self.resolve_database_family(&metadata)?;
@@ -202,11 +200,7 @@ impl Midge {
             name: metadata.name.clone(),
             physical_family: metadata.physical_family.clone(),
         };
-        Self::write_lifecycle_record(&mut tx, &record)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-
-        let handle = self.create_physical_family(&metadata.physical_family)?;
+        let handle = self.create_journaled_physical_family(tx, &record)?;
         let mut finalize = self.begin_schema_tx_for_handle(&schema, TransactionMode::ReadWrite)?;
         if Self::load_database_from_tx(&finalize, name)?.is_some() {
             drop(finalize);
@@ -344,9 +338,7 @@ impl Midge {
                 catalog.delete(key).map_err(CassieError::from)?;
             }
         }
-        catalog
-            .commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
+        let catalog_sequence = self.commit_before_family_change(catalog)?;
 
         retirement.mark_registry_retired();
         self.database_families
@@ -354,7 +346,10 @@ impl Midge {
             .remove(&metadata.name.to_ascii_lowercase());
         #[cfg(test)]
         publication_tests::pause_after_drop_registry_retirement();
-        if let Err(error) = self.drop_physical_family_if_present(&metadata.physical_family) {
+        let drop_result = self
+            .wait_before_family_change(catalog_sequence)
+            .and_then(|()| self.drop_physical_family_if_present(&metadata.physical_family));
+        if let Err(error) = drop_result {
             self.publication.retain_incomplete_retirement(retirement);
             return Err(error);
         }
@@ -449,11 +444,8 @@ impl Midge {
             name: metadata.name.clone(),
             physical_family: metadata.physical_family.clone(),
         };
-        let mut tx = self.begin_schema_rw_tx()?;
-        Self::write_lifecycle_record(&mut tx, &record)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        let handle = self.create_physical_family(&metadata.physical_family)?;
+        let tx = self.begin_schema_rw_tx()?;
+        let handle = self.create_journaled_physical_family(tx, &record)?;
         Ok(StagedDatabaseFamily {
             metadata,
             handle,
@@ -621,6 +613,43 @@ impl Midge {
         self.publication
             .family(schema.id())
             .with_current_operation(operation)
+    }
+
+    fn create_journaled_physical_family(
+        &self,
+        mut tx: super::AdapterTransaction,
+        record: &DatabaseLifecycleRecord,
+    ) -> Result<ColumnFamilyHandle, CassieError> {
+        Self::write_lifecycle_record(&mut tx, record)?;
+        let sequence = self.commit_before_family_change(tx)?;
+        self.wait_before_family_change(sequence)?;
+        self.create_physical_family(&record.physical_family)
+    }
+
+    // Cloud DDL publishes a native family change independently of WAL upload.
+    // Its catalog prerequisite must survive the loss of the local cache first.
+    fn commit_before_family_change(
+        &self,
+        tx: super::AdapterTransaction,
+    ) -> Result<Option<u64>, CassieError> {
+        let options = self.write_options_buffered();
+        if options.is_cloud_async() {
+            return tx
+                .commit_with_native_sequence(options)
+                .map(Some)
+                .map_err(CassieError::from);
+        }
+        tx.commit(options).map_err(CassieError::from)?;
+        Ok(None)
+    }
+
+    fn wait_before_family_change(&self, sequence: Option<u64>) -> Result<(), CassieError> {
+        if let Some(sequence) = sequence {
+            #[cfg(test)]
+            cloud_lifecycle_tests::observe_before_fence(sequence);
+            self.wait_for_cloud_wal_sequence(sequence)?;
+        }
+        Ok(())
     }
 
     fn create_physical_family(&self, name: &str) -> Result<ColumnFamilyHandle, CassieError> {

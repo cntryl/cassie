@@ -22,6 +22,17 @@ a flush or an early cloud seal for this admission. If the marker outcome or its
 durable frontier cannot be established, activation fails without publishing the
 new-format data. An in-memory engine does not have a persistent downgrade fence.
 
+Cloud database-family lifecycle changes also have an ordering fence. Default
+database creation, explicit database creation and restore staging commit the
+create intent with CloudAsync, then wait for the cloud durable WAL frontier to
+cover that exact commit before requesting the native family creation. Drop
+commits the catalog removal with CloudAsync and retires the in-memory owner
+before it waits for the catalog commit's sequence. Only then may native family
+removal proceed. Both waits observe normal Midge background upload. An
+interrupted create leaves its journal for recovery, and an interrupted drop
+leaves its retired family closed to writes for startup recovery. Ordinary
+transaction acknowledgement follows the buffered policy below.
+
 Cassie replay is a local read-model ingestion contract. The source event stream, event ordering policy, retry policy, and projection handler code remain application-owned. Cassie owns local projection rows, replay checkpoint metadata, duplicate detection, freshness state, metrics, and catalog diagnostics.
 
 This surface is Cassie-specific and part of the local projection lifecycle in

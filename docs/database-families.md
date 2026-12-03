@@ -30,6 +30,13 @@ the catalog record only after the family exists. Empty-only database drops use
 the same journal so startup can finish an interrupted drop or remove an
 orphaned create/restore family.
 
+In cloud storage, the create intent must reach the cloud durable WAL frontier
+before Midge publishes the native family. A drop retires the catalog and
+in-memory owner, then waits for the catalog-removal commit to reach the cloud
+frontier before requesting native family removal. Cassie submits both commits
+with CloudAsync and observes normal background upload. If the wait fails or is
+interrupted, it leaves the journal for startup recovery.
+
 Before journaling an empty-only drop, Cassie holds the destination family's
 publication gate from the emptiness check through retirement. A raw native
 write cannot enter that family after retirement is admitted. If Cassie has
@@ -56,8 +63,8 @@ family listing must show the replacement present and the journaled family
 absent. Cassie checks this evidence under the schema publication guard before
 replaying any entry, so another pending operation cannot change the evidence.
 A journal for a different database that claims either family makes ownership
-ambiguous. For a proven replacement, Cassie synchronously deletes only the
-obsolete intent. The published family retains its identity and rows across
+ambiguous. For a proven replacement, Cassie removes only the obsolete intent
+with the buffered write policy. The published family retains its identity and rows across
 subsequent restarts. Ambiguous ownership, invalid records, and storage errors
 fail startup.
 This layout has not shipped. No migration utility is required: every
@@ -120,8 +127,8 @@ Logical database image streams fence captured schema/data epochs and physical
 family ownership before chunks and footer publication. Concurrent changes reject
 the stream; consumers must discard partial bytes. Restore validates complete
 framing before publication and rejects a target that became occupied during
-upload. Disposable staging is flushed before Midge safe-drop, and abort is
-idempotent after cleanup. See [storage qualification](storage-recovery-qualification.md)
+upload. Abort uses Midge's discard-unflushed drop for the unpublished staging
+family and is idempotent after cleanup. See [storage qualification](storage-recovery-qualification.md)
 for finite witnesses and explicit deployment boundaries.
 
 Database images carry the 0.1.0 layout marker. Catalog and database-qualified

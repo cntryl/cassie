@@ -236,19 +236,7 @@ impl Midge {
                     frontier::FrontierKind::Cloud
                 }
             };
-            frontier::wait_for_frontier(
-                kind,
-                sequence,
-                std::time::Duration::from_secs(30),
-                || {
-                    self.publication.ensure_recovered()?;
-                    let frontiers = self.engine.metrics().get_durability_frontiers();
-                    Ok((
-                        frontiers.wal_local_durable_seq,
-                        frontiers.wal_cloud_durable_seq,
-                    ))
-                },
-            )?;
+            self.wait_for_wal_frontier(kind, sequence)?;
         }
         *fenced = Some(target);
         Ok(())

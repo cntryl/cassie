@@ -1,12 +1,36 @@
 //! Observe Midge's naturally advancing WAL frontier without requesting a flush.
 use std::time::{Duration, Instant};
 
-use crate::adapter::CassieError;
+use crate::adapter::{CassieError, Midge};
 
 #[derive(Clone, Copy)]
 pub(super) enum FrontierKind {
     Local,
     Cloud,
+}
+
+impl Midge {
+    pub(in crate::adapter) fn wait_for_cloud_wal_sequence(
+        &self,
+        sequence: u64,
+    ) -> Result<(), CassieError> {
+        self.wait_for_wal_frontier(FrontierKind::Cloud, sequence)
+    }
+
+    pub(super) fn wait_for_wal_frontier(
+        &self,
+        kind: FrontierKind,
+        sequence: u64,
+    ) -> Result<(), CassieError> {
+        wait_for_frontier(kind, sequence, Duration::from_secs(30), || {
+            self.publication.ensure_recovered()?;
+            let frontiers = self.engine.metrics().get_durability_frontiers();
+            Ok((
+                frontiers.wal_local_durable_seq,
+                frontiers.wal_cloud_durable_seq,
+            ))
+        })
+    }
 }
 
 pub(in crate::adapter) fn lock_interruptibly<T>(
@@ -40,7 +64,7 @@ pub(super) fn wait_for_frontier(
         }
         if Instant::now() >= deadline {
             return Err(CassieError::StorageBootstrap(format!(
-                "timed out waiting for compatibility marker WAL frontier {sequence}"
+                "timed out waiting for durable WAL frontier {sequence}"
             )));
         }
         std::thread::park_timeout(Duration::from_millis(2));

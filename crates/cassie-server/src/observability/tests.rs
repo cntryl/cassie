@@ -1,10 +1,11 @@
 use super::*;
 use std::sync::{Mutex, MutexGuard};
 
-// Tracing caches callsite interest across active subscribers.
+// Tracing caches first-use callsite interest across threads. Serialize the
+// transport fixtures that exercise these callsites with or without a subscriber.
 static SUBSCRIBER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-fn subscriber_test_lock() -> MutexGuard<'static, ()> {
+pub(super) fn subscriber_test_lock() -> MutexGuard<'static, ()> {
     SUBSCRIBER_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

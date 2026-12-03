@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status};
 
+use super::super::tests::subscriber_test_lock;
 use super::{build_provider, shutdown, MetricsConfig, EXPORT_TIMEOUT};
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,6 +68,8 @@ fn should_require_an_enabled_exporter_with_a_valid_metrics_origin() {
 
 #[test]
 fn should_export_allowlisted_runtime_metrics_while_pgwire_is_live() {
+    let _subscriber_lock = subscriber_test_lock();
+
     // Arrange
     runtime().block_on(async {
         let collector = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -124,6 +127,8 @@ fn should_export_allowlisted_runtime_metrics_while_pgwire_is_live() {
 
 #[test]
 fn should_serve_pgwire_before_a_metrics_collector_responds() {
+    let _subscriber_lock = subscriber_test_lock();
+
     // Arrange
     runtime().block_on(async {
         let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();

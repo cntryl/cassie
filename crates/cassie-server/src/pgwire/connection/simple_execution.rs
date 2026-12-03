@@ -13,6 +13,7 @@ use std::sync::Arc;
 use tracing::Instrument as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
+#[path = "simple_execution/trace_parent.rs"]
 mod trace_parent;
 
 pub(super) async fn run_batch(

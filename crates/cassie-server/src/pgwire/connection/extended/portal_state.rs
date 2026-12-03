@@ -1,5 +1,6 @@
 use tokio::io::AsyncWrite;
 
+use super::super::response_write::write_terminal;
 use super::super::result_frames::PortalFrameOwner;
 use super::super::result_frames::QueryResultFrames;
 use super::super::writers::ensure_row_widths;
@@ -618,7 +619,9 @@ async fn write_prepared_portal_page_frames(
     frames
         .completion(remains_suspended)
         .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
-    write_frame(write_half, frames.bytes()).await?;
+    write_terminal(write_half, frames.bytes())
+        .await
+        .map_err(|error| ExtendedQueryError::write_failed(&error))?;
     Ok(row_description_sent)
 }
 
@@ -644,7 +647,9 @@ pub(super) async fn write_completed_portal(
     frames
         .completion(false)
         .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
-    write_frame(write_half, frames.bytes()).await
+    write_terminal(write_half, frames.bytes())
+        .await
+        .map_err(|error| ExtendedQueryError::write_failed(&error))
 }
 
 /// `completed_command` marker for a completed portal that returned no rows and

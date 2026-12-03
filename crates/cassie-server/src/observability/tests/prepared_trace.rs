@@ -204,6 +204,161 @@ fn should_keep_the_portal_trace_through_its_terminal_page() {
     );
 }
 
+#[test]
+fn should_trace_only_the_statement_owned_terminal_writes() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+    let query = format!(
+        "{} SELECT n FROM generate_series(1, 2) AS s(n)\0",
+        FIRST.comment()
+    );
+
+    // Act
+    let (exports, (simple, paged)) = runtime.block_on(export_transport_traces(async {
+        let fixture = Fixture::start().await;
+        let mut wire = fixture.connect().await;
+        let unowned = wire.cycle(&[frame(b'Q', b"\0")]).await;
+        assert_eq!(tags(&unowned), b"IZ");
+        let simple = wire.cycle(&[frame(b'Q', query.as_bytes())]).await;
+        wire.prepare("series", "SELECT n FROM generate_series(1, 2) AS s(n)")
+            .await;
+        let paged = wire
+            .cycle(&[
+                SECOND.marker(),
+                bind("paged", "series", None),
+                execute("paged", 1),
+                frame(b'H', &[]),
+                execute("paged", 1),
+                execute("paged", 1),
+                sync(),
+            ])
+            .await;
+        wire.prepare("empty", "").await;
+        let empty = wire
+            .cycle(&[bind("empty", "empty", None), execute("empty", 0), sync()])
+            .await;
+        assert_eq!(tags(&empty), b"2IZ");
+        drop(wire);
+        fixture.stop().await;
+        (simple, paged)
+    }));
+
+    // Assert
+    assert_eq!(tags(&simple), b"TDDCZ");
+    assert_eq!(text_rows(&simple), [b"1", b"2"]);
+    assert_eq!(tags(&paged), b"12DsDsCZ");
+    assert_eq!(text_rows(&paged), [b"1", b"2"]);
+    assert_parents(&exports, &[Some(SECOND), Some(SECOND), Some(SECOND), None]);
+    let (responses, statements): (Vec<_>, Vec<_>) = exports
+        .iter()
+        .partition(|span| span.name == "pgwire.response.write");
+    assert_eq!(responses.len(), 5);
+    assert_eq!(statements.len(), 5);
+    assert_eq!(statements[0].name, "pgwire.simple_query");
+    assert_eq!(statements[0].trace_id, FIRST.trace.to_be_bytes());
+    assert_eq!(statements[0].parent_span_id, FIRST.span.to_be_bytes());
+    for (response, statement) in responses.into_iter().zip(statements) {
+        assert_eq!(response.trace_id, statement.trace_id);
+        assert_eq!(response.parent_span_id, statement.span_id);
+        assert_eq!(
+            response.kind,
+            opentelemetry_proto::tonic::trace::v1::span::SpanKind::Internal as i32
+        );
+        assert_eq!(response.attributes.len(), 0);
+        assert_eq!(response.events.len(), 0);
+    }
+}
+
+#[test]
+fn should_trace_a_canceled_prepared_execute_without_a_terminal_write_child() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+
+    // Act
+    let (exports, (canceled, recovered)) = runtime.block_on(export_transport_traces(async {
+        let fixture = Fixture::start().await;
+        let (mut wire, backend_key) = fixture.connect_with_backend_key().await;
+        wire.prepare("sleep", "SELECT pg_sleep($1::float8)").await;
+        wire.write(&[FIRST.marker(), bind("active", "sleep", Some("30"))])
+            .await;
+        assert_eq!(wire.read().await.0, b'1');
+        assert_eq!(wire.read().await.0, b'2');
+        // Bind is complete before the hook is installed, and no Sync has retired the marker.
+        let (_pause, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+        wire.write(&[execute("active", 0), sync()]).await;
+        tokio::task::spawn_blocking(move || selected.recv_timeout(Duration::from_secs(5)))
+            .await
+            .unwrap()
+            .expect("marked Execute entered pg_sleep");
+        fixture.cancel(backend_key).await;
+        resume.send(()).unwrap();
+        let canceled = wire.read_until_ready().await;
+        let recovered = wire
+            .cycle(&[
+                bind("recovery", "sleep", Some("0")),
+                execute("recovery", 0),
+                sync(),
+            ])
+            .await;
+        drop(wire);
+        fixture.stop().await;
+        (canceled, recovered)
+    }));
+
+    // Assert
+    assert_eq!(tags(&canceled), b"EZ");
+    assert!(canceled[0].1.windows(7).any(|field| field == b"C57014\0"));
+    assert_eq!(canceled[1].1, b"I");
+    assert_eq!(tags(&recovered), b"2DCZ");
+    assert_eq!(text_rows(&recovered), [b"".as_slice()]);
+    assert_canceled_execute_trace(&exports);
+}
+
+fn assert_canceled_execute_trace(exports: &[Span]) {
+    let (responses, statements): (Vec<_>, Vec<_>) = exports
+        .iter()
+        .partition(|span| span.name == "pgwire.response.write");
+    let [canceled, recovered] = statements.as_slice() else {
+        panic!("expected two Execute statement spans");
+    };
+    assert_eq!(canceled.name, "pgwire.execute");
+    assert_eq!(canceled.trace_id, FIRST.trace.to_be_bytes());
+    assert_eq!(canceled.parent_span_id, FIRST.span.to_be_bytes());
+    assert_eq!(
+        canceled.status.as_ref().map(|status| status.code),
+        Some(super::StatusCode::Error as i32)
+    );
+    assert!(canceled
+        .status
+        .as_ref()
+        .is_some_and(|status| status.message.is_empty()));
+    let [attribute] = canceled.attributes.as_slice() else {
+        panic!("cancellation should only export SQLSTATE");
+    };
+    assert_eq!(attribute.key, "db.response.status_code");
+    assert_eq!(
+        attribute
+            .value
+            .as_ref()
+            .and_then(|value| value.value.as_ref()),
+        Some(&super::AttributeValue::StringValue("57014".into()))
+    );
+    assert_eq!(recovered.name, "pgwire.execute");
+    assert_ne!(recovered.trace_id, canceled.trace_id);
+    assert_eq!(recovered.parent_span_id.len(), 0);
+    assert_eq!(recovered.attributes.len(), 0);
+    let [delivery] = responses.as_slice() else {
+        panic!("only recovery should export a terminal write span");
+    };
+    assert_eq!(delivery.trace_id, recovered.trace_id);
+    assert_eq!(delivery.parent_span_id, recovered.span_id);
+    assert_eq!(delivery.attributes.len(), 0);
+}
+
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -272,6 +427,10 @@ impl Fixture {
     }
 
     async fn connect(&self) -> Wire {
+        self.connect_with_backend_key().await.0
+    }
+
+    async fn connect_with_backend_key(&self) -> (Wire, [u8; 8]) {
         let mut wire = Wire(BufStream::new(
             TcpStream::connect(self.address).await.unwrap(),
         ));
@@ -285,7 +444,30 @@ impl Fixture {
         assert!(startup
             .iter()
             .any(|(tag, body)| *tag == b'S' && body == b"cassie_traceparent\x001\x00"));
-        wire
+        let key = startup
+            .iter()
+            .find(|(tag, _)| *tag == b'K')
+            .expect("BackendKeyData")
+            .1
+            .as_slice()
+            .try_into()
+            .expect("3.0 backend key");
+        (wire, key)
+    }
+
+    async fn cancel(&self, key: [u8; 8]) {
+        let mut body = 80_877_102_i32.to_be_bytes().to_vec();
+        body.extend_from_slice(&key);
+        let count = tokio::time::timeout(Duration::from_secs(5), async {
+            let mut socket = TcpStream::connect(self.address).await.unwrap();
+            socket.write_all(&frame_body(&body)).await.unwrap();
+            socket.shutdown().await.unwrap();
+            let mut reply = [0_u8; 1];
+            socket.read(&mut reply).await.unwrap()
+        })
+        .await
+        .expect("CancelRequest completed");
+        assert_eq!(count, 0);
     }
 
     async fn stop(self) {
@@ -320,6 +502,10 @@ impl Wire {
 
     async fn cycle(&mut self, messages: &[Vec<u8>]) -> Vec<Message> {
         self.write(messages).await;
+        self.read_until_ready().await
+    }
+
+    async fn read_until_ready(&mut self) -> Vec<Message> {
         let mut frames = Vec::new();
         loop {
             let message = self.read().await;

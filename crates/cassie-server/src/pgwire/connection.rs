@@ -52,6 +52,7 @@ pub(crate) use overflow::reject_too_many_connections;
 mod portal_reads;
 #[path = "connection/readers.rs"]
 mod readers;
+mod response_write;
 #[path = "connection/result_frames.rs"]
 mod result_frames;
 #[path = "connection/simple_execution.rs"]

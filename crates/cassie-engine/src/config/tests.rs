@@ -577,6 +577,31 @@ fn should_reject_admission_limits_above_maximum_from_environment() {
 }
 
 #[test]
+fn should_preserve_admission_defaults_for_malformed_values_with_overflowing_prefixes() {
+    // Arrange
+    let unsigned = format!("{}0x", usize::MAX);
+    let signed = format!("+{}0x", usize::MAX);
+    let values = HashMap::from([
+        ("CASSIE_PGWIRE_MAX_CONNECTIONS", unsigned),
+        ("CASSIE_REST_MAX_CONNECTIONS", signed),
+    ]);
+
+    // Act
+    let config = CassieRuntimeConfig::from_env_reader(env_reader_owned(values)).unwrap();
+
+    // Assert
+    let defaults = CassieRuntimeLimits::default();
+    assert_eq!(
+        config.limits.pgwire_max_connections,
+        defaults.pgwire_max_connections
+    );
+    assert_eq!(
+        config.limits.rest_max_connections,
+        defaults.rest_max_connections
+    );
+}
+
+#[test]
 fn should_reject_programmatic_admission_limits_above_maximum_at_runtime() {
     for (key, field) in ADMISSION_LIMITS {
         // Arrange

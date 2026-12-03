@@ -69,12 +69,21 @@ fn parse_admission_limit(
     key: &'static str,
     fallback: usize,
 ) -> Result<usize, CassieRuntimeConfigError> {
-    let permits = match env_reader(key).as_deref().map(str::parse::<usize>) {
-        Some(Ok(permits)) => permits,
-        Some(Err(error)) if *error.kind() == std::num::IntErrorKind::PosOverflow => {
-            return Err(invalid_admission_limit(key));
+    let permits = if let Some(value) = env_reader(key) {
+        match value.parse::<usize>() {
+            Ok(permits) => permits,
+            Err(error) if *error.kind() == std::num::IntErrorKind::PosOverflow => {
+                // Parsing can report overflow before it reaches a malformed suffix.
+                let digits = value.strip_prefix('+').unwrap_or(&value);
+                if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(invalid_admission_limit(key));
+                }
+                fallback
+            }
+            Err(_) => fallback,
         }
-        _ => fallback,
+    } else {
+        fallback
     };
     validate_admission_limit(key, permits)?;
     Ok(permits.max(1))

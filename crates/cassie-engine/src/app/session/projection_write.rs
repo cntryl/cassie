@@ -23,7 +23,6 @@ pub(crate) enum ProjectionWriteMode {
     #[default]
     Default,
     Replayable,
-    Strict,
 }
 
 impl ProjectionWriteMode {
@@ -31,7 +30,6 @@ impl ProjectionWriteMode {
         match self {
             Self::Default => "default",
             Self::Replayable => "replayable",
-            Self::Strict => "strict",
         }
     }
 
@@ -39,35 +37,23 @@ impl ProjectionWriteMode {
         match value.trim().to_ascii_lowercase().as_str() {
             "default" => Ok(Self::Default),
             "replayable" => Ok(Self::Replayable),
-            "strict" => Ok(Self::Strict),
+            "strict" => Err(CassieError::Unsupported(
+                "strict durability is unavailable under Cassie's buffered WAL policy".to_owned(),
+            )),
             _ => Err(CassieError::InvalidParameterValue(format!(
                 "invalid value for parameter \"{PROJECTION_WRITE_MODE}\": \"{value}\"; \
-                 expected default, replayable or strict"
+                 expected default or replayable"
             ))),
         }
     }
 }
 
-/// The policy a commit of this transaction's own Data writes must use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProjectionCommitPolicy {
-    /// The existing policy for undeclared transactions.
-    Existing,
-    /// Buffered local WAL or the configured lazy cloud policy.
-    Replayable,
-    /// Local synchronous or cloud-strict publication: declared `strict`, or
-    /// declared `replayable` with any non-replayable effect.
-    Strict,
-}
-
 #[derive(Debug, Default)]
 struct AuthorityState {
     mode: ProjectionWriteMode,
-    /// A write or independently durable effect happened. Sticky: a savepoint
+    /// A write or separately published effect happened. A savepoint
     /// rollback neither clears it nor reopens the declaration window.
     effect_seen: bool,
-    /// An effect that is not a replayable row write happened. Sticky.
-    strict_required: bool,
 }
 
 /// Generation-bound owner of one transaction's projection write declaration.
@@ -86,10 +72,8 @@ impl ProjectionWriteAuthority {
         self.state.lock().mode = mode;
     }
 
-    pub(super) fn note_effect(&self, strict: bool) {
-        let mut state = self.state.lock();
-        state.effect_seen = true;
-        state.strict_required |= strict;
+    pub(super) fn note_effect(&self) {
+        self.state.lock().effect_seen = true;
     }
 
     fn declare(&self, mode: ProjectionWriteMode, staged_effects: bool) -> Result<(), CassieError> {
@@ -105,21 +89,6 @@ impl ProjectionWriteAuthority {
         }
         state.mode = mode;
         Ok(())
-    }
-
-    fn commit_policy(&self, strict_effects: bool) -> ProjectionCommitPolicy {
-        let state = self.state.lock();
-        match state.mode {
-            ProjectionWriteMode::Default => ProjectionCommitPolicy::Existing,
-            ProjectionWriteMode::Replayable if !state.strict_required && !strict_effects => {
-                ProjectionCommitPolicy::Replayable
-            }
-            // A declared transaction with any non-replayable effect is promoted
-            // to the strictest policy, never merely back to the default.
-            ProjectionWriteMode::Replayable | ProjectionWriteMode::Strict => {
-                ProjectionCommitPolicy::Strict
-            }
-        }
     }
 }
 
@@ -146,8 +115,8 @@ impl CassieSession {
     /// # Errors
     ///
     /// `25P01` outside an explicit transaction block, `25P02` in a failed
-    /// block, `22023` for an unknown value and `25000` after the first write or
-    /// independently durable effect of the transaction.
+    /// block, `22023` for an unknown value, `0A000` for strict mode and `25000`
+    /// after the first write or separately published effect of the transaction.
     pub(crate) fn set_projection_write_mode(&self, value: Option<&str>) -> Result<(), CassieError> {
         self.with_owned_setting_transaction(|transaction| {
             match transaction.status {
@@ -181,53 +150,32 @@ impl CassieSession {
         Ok(())
     }
 
-    /// Records a write (`strict == false`) or an effect that requires the
-    /// existing strict policy. Shared with every fork of this transaction.
-    pub(crate) fn note_projection_effect(&self, strict: bool) {
+    /// Closes the declaration window for every fork of this transaction.
+    pub(crate) fn note_projection_effect(&self) {
         let transaction = self.transaction.lock();
         if self.ensure_operation_current_locked(&transaction).is_ok() {
-            transaction.projection_write.note_effect(strict);
+            transaction.projection_write.note_effect();
         }
     }
 
-    /// Classifies a statement at its execution boundary. Row DML is a
-    /// replayable write. Reads, settings and transaction control are not
-    /// effects. `COPY` stages rows and is a replayable write; a sequence
-    /// advance in its defaults or query is classified where the value is
-    /// recorded. Everything else, including DDL, security, procedure calls and
-    /// EXPLAIN (which may execute its statement), conservatively promotes a
-    /// declared transaction to the strict policy.
+    /// Closes the declaration window when a statement can write. Read paths
+    /// record sequence effects separately when admitting the cursor update.
     pub(crate) fn note_statement_projection_effect(
         &self,
         statement: &QueryStatement,
     ) -> Result<(), CassieError> {
-        let strict = match statement {
+        if matches!(
+            statement,
             QueryStatement::Select(_)
-            | QueryStatement::Show(_)
-            | QueryStatement::Set(_)
-            | QueryStatement::Transaction(_) => return Ok(()),
-            QueryStatement::Insert(_)
-            | QueryStatement::Update(_)
-            | QueryStatement::Delete(_)
-            | QueryStatement::Copy(_) => false,
-            _ => true,
-        };
+                | QueryStatement::Show(_)
+                | QueryStatement::Set(_)
+                | QueryStatement::Transaction(_)
+        ) {
+            return Ok(());
+        }
         let transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
-        transaction.projection_write.note_effect(strict);
+        transaction.projection_write.note_effect();
         Ok(())
-    }
-
-    /// The policy for committing this transaction's own Data writes.
-    /// `strict_effects` reports effects only visible at commit, such as a
-    /// staged transactional DDL overlay.
-    pub(crate) fn projection_commit_policy(&self, strict_effects: bool) -> ProjectionCommitPolicy {
-        let transaction = self.transaction.lock();
-        if transaction.status == SessionTransactionStatus::Idle || transaction.implicit {
-            return ProjectionCommitPolicy::Existing;
-        }
-        transaction
-            .projection_write
-            .commit_policy(strict_effects || transaction.catalog_overlay.is_some())
     }
 }

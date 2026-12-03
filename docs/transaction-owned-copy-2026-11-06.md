@@ -488,6 +488,12 @@ stale-maintenance probes remain unexecuted until the coherent bundle gate.
 
 ## Acknowledged COPY batches and ancillary maintenance (v0.5.0)
 
+The current [buffered write contract](sql-replayable-transaction-contract.md)
+applies to idle and transactional COPY. Cassie acknowledges idle COPY without
+the explicit durability flush described in this v0.5.0 record. The
+acknowledgement can precede the durable frontier, so a recovered projection may
+need replay from retained source data.
+
 The [selected post-commit correction](https://github.com/cntryl/cassie/issues/1113#issuecomment-6879905302) applies the existing SQL DML finishing contract to idle COPY. A known-successful source write report supplies the affected count and data epoch. Cassie must account for that known logical commit, publish its runtime epoch and invalidate stale in-memory cardinality hints for the same captured relation identity before fallible maintenance; the publication/owner guard spans checking the actual storage descriptor’s relation ID against the acknowledged report and clearing its hint. Catalog OIDs are not a substitute for that storage identity, and a retired owner cannot clear hints belonging to a same-name replacement. Because COPY retains its buffered write options, its mandatory flush of the canonical COPY target’s owning database data family, through the existing published Midge `flush_cf` path, remains a barrier before guarded best-effort statistics, projection or rollup finishing and before returning the COPY affected count. Flush errors retain their native classification and quarantine behavior; a logical commit alone does not establish a durable local ACK. After the barrier succeeds, unavailable ancillary maintenance is diagnostic state, not authority to replay the committed batch. Source-generation and maintenance-debt barriers remain in force. Explicit-transaction COPY continues to stage under its transaction owner with the existing write options.
 
 Failures before an acknowledged source report retain their typed classification. A native unknown outcome still quarantines the instance; ancillary maintenance cannot clear that latch or turn an unknown outcome into success. This contract does not authorize automatic retries or string-based commit classification.

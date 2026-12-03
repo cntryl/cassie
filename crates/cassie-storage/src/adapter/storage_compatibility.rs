@@ -1,8 +1,11 @@
 //! Monotonic minimum-reader admission using the existing schema-family marker.
 use super::Midge;
 use crate::adapter::key_encoding;
-use crate::adapter::CassieError;
+use crate::adapter::{CassieError, Query};
 use cntryl_midge::TransactionMode;
+
+#[path = "storage_compatibility/frontier.rs"]
+pub(super) mod frontier;
 
 pub(super) const V020_LAYOUT_VERSION: &str = "cassie-midge-layout-v2-0.2.0";
 
@@ -12,7 +15,7 @@ const V050_COLUMNAR_LAYOUT_VERSION: &str = "cassie-midge-layout-v4-0.5.0-columna
 
 /// Ordered minimum-reader levels; a marker never moves to a lower level.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Compatibility {
+pub(super) enum Compatibility {
     V1,
     V020,
     V020IndexGeneration,
@@ -43,6 +46,49 @@ impl Compatibility {
 }
 
 impl Midge {
+    pub(super) fn incompatible_layout_marker(value: &[u8]) -> CassieError {
+        let version = String::from_utf8_lossy(value);
+        let expected = String::from_utf8_lossy(key_encoding::LAYOUT_MARKER_VALUE);
+        let upgraded = V020_LAYOUT_VERSION;
+        CassieError::StorageBootstrap(format!(
+            "incompatible Midge storage layout: found marker '{version}'; expected baseline marker '{expected}' or upgrade marker '{upgraded}'; preserve the data directory and use a compatible Cassie reader"
+        ))
+    }
+
+    pub(super) fn missing_layout_marker(family: &str) -> CassieError {
+        CassieError::StorageBootstrap(format!(
+            "missing persisted Midge storage layout marker: family '{family}' already exists or contains records; expected baseline marker '{}'; preserve the data directory and restore a validated backup",
+            key_encoding::LAYOUT_VERSION
+        ))
+    }
+
+    pub(super) fn existing_unmarked_family(&self) -> Result<Option<String>, CassieError> {
+        for family in self
+            .engine
+            .list_column_families()
+            .map_err(CassieError::from)?
+        {
+            if !matches!(
+                family.name(),
+                crate::adapter::SCHEMA_FAMILY_NAME
+                    | crate::adapter::TEMP_FAMILY_NAME
+                    | crate::adapter::DEFAULT_FAMILY_NAME
+            ) {
+                return Ok(Some(family.name().to_owned()));
+            }
+            let read = self.begin_raw_adapter_tx(family.id(), TransactionMode::ReadOnly)?;
+            let entries = read
+                .scan(&Query::new().limit(1))
+                .map_err(CassieError::from)?
+                .try_collect()
+                .map_err(CassieError::from)?;
+            if !entries.is_empty() {
+                return Ok(Some(family.name().to_owned()));
+            }
+        }
+        Ok(None)
+    }
+
     /// A new pinned expression contract requires a reader that understands it.
     /// Validate the record before calling; this fence precedes feature mutation.
     ///
@@ -129,8 +175,7 @@ impl Midge {
             .ok_or_else(|| Self::incompatible_layout_marker(&marker))
     }
 
-    /// Acknowledges the minimum reader before a separate feature transaction publishes.
-    /// A failure never authorizes that feature publication, even if the marker is visible.
+    /// Publishes and passively fences the minimum reader before feature writes.
     ///
     /// # Errors
     /// Returns an error if the requested layout is unsupported or its marker cannot be validated.
@@ -142,7 +187,28 @@ impl Midge {
         let schema = self.ensure_families_ready()?.schema.id();
         #[cfg(test)]
         tests::before_marker_lock();
-        let _marker_guard = self.compatibility_gate.lock();
+        let mut fenced = frontier::lock_interruptibly(&self.compatibility_gate)?;
+        self.publication.ensure_recovered()?;
+        if fenced.is_some_and(|level| level >= required) {
+            return Ok(());
+        }
+        self.fence_storage_compatibility(schema, required, &mut fenced)
+    }
+
+    pub(super) fn fence_existing_storage_compatibility(
+        &self,
+        schema: cntryl_midge::ColumnFamilyId,
+    ) -> Result<(), CassieError> {
+        let mut fenced = frontier::lock_interruptibly(&self.compatibility_gate)?;
+        self.fence_storage_compatibility(schema, Compatibility::V1, &mut fenced)
+    }
+
+    fn fence_storage_compatibility(
+        &self,
+        schema: cntryl_midge::ColumnFamilyId,
+        required: Compatibility,
+        fenced: &mut Option<Compatibility>,
+    ) -> Result<(), CassieError> {
         self.publication.ensure_recovered()?;
         let mut transaction = self.begin_raw_adapter_tx(schema, TransactionMode::ReadWrite)?;
         let key = key_encoding::layout_marker_key();
@@ -152,19 +218,28 @@ impl Midge {
             .ok_or_else(|| Self::missing_layout_marker(crate::adapter::SCHEMA_FAMILY_NAME))?;
         let current = Compatibility::parse(&marker)
             .ok_or_else(|| Self::incompatible_layout_marker(&marker))?;
-        if required == Compatibility::V1 || required < current {
+        let target = required.max(current);
+        if fenced.is_some_and(|level| level >= target) {
             return Ok(());
         }
 
-        // Reassert even an existing v2 marker: a previous OutcomeUnknown may
-        // have made these bytes visible without acknowledging their durability.
-        // A nonempty commit reaches Midge's cloud durability finalizer.
         transaction
-            .put(key, required.as_str().as_bytes().to_vec(), None)
+            .put(key, target.as_str().as_bytes().to_vec(), None)
             .map_err(CassieError::from)?;
-        transaction
-            .commit(self.write_policy.compatibility_upgrade())
-            .map_err(CassieError::from)
+        let sequence = transaction
+            .commit_with_native_sequence(self.write_policy.compatibility_upgrade())
+            .map_err(CassieError::from)?;
+        if !self.compatibility_is_memory {
+            let kind = match self.write_policy {
+                super::super::storage_config::WritePolicy::Local => frontier::FrontierKind::Local,
+                super::super::storage_config::WritePolicy::CloudBackground => {
+                    frontier::FrontierKind::Cloud
+                }
+            };
+            self.wait_for_wal_frontier(kind, sequence)?;
+        }
+        *fenced = Some(target);
+        Ok(())
     }
 }
 

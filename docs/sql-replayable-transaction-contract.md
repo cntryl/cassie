@@ -1,11 +1,30 @@
 # Replayable SQL transactions: design and proof gate
 
-Issue [#1279](https://github.com/cntryl/cassie/issues/1279) adds an explicit
-transaction-local projector mode. This document records the implemented interface and its remaining qualification
-boundaries. Source and tests are identified below; their presence alone does not
-qualify the current commit. The [qualification record](evidence/runtime-closeout-2026-11-17/README.md) distinguishes actual
-`843500f8` default/feature passes, later mechanical changes and affected gates,
-fresh SQL diagnostics, and final publication-head hosted outcomes.
+## Selected product policy: buffered storage writes
+
+Cassie-owned Midge transactions request WAL-backed buffered writes. This
+policy covers ordinary and explicit SQL, COPY, catalog, indexes, maintenance,
+repair and debt without requiring a per-transaction declaration. Local and
+memory writes request Midge `buffered()`. Cloud writes request `cloud_async()`.
+Acknowledged writes can be lost on power loss or before a later flush. When an
+application retains source events and a checkpoint it can recover by replaying
+from the recovered checkpoint; callers without retained input cannot necessarily
+reconstruct lost writes. A single native transaction still publishes its rows,
+indexes, checkpoint and debt atomically, and outcome-unknown fencing remains.
+
+Cassie rejects strict SQL and replay requests before effects and strict cloud
+configuration before storage opens. Before a format upgrade can publish data
+that requires a newer reader, Cassie writes the compatibility marker with
+buffered WAL and observes its durable frontier. Failure to establish that
+frontier prevents the feature publication. [Projection replay contracts](projection-replay-contracts.md)
+describe this separate admission step. External native transaction holders
+choose their own Midge commit options. Midge family lifecycle, explicit flush
+and shutdown are separate native operations.
+
+The write policy and transaction interface are implemented. Recovery across
+interrupted maintenance, hash and index publication, and representative
+end-to-end latency require independent qualification. The historical sections
+below record earlier strict behavior and measurements.
 
 ## SQL interface
 
@@ -19,14 +38,11 @@ COMMIT;
 ```
 
 The setting belongs to one explicit transaction, not the connection or a session
-settings map. Case-insensitive values are `default`, `replayable`, and `strict`.
-`default` selects the existing policy; `replayable` opts an entirely replayable
-transaction into buffered local WAL or asynchronous cloud upload; `strict`
-selects synchronous local WAL or cloud-strict publication. A configured
-cloud-strict policy is never downgraded. Mixed transactions require the strictest
-actual effect: declared replayable mode cannot weaken DDL, sequence, security or
-any other effect requiring strict durability. Unknown effects select strict.
-Best-effort/no-WAL is not a projector mode.
+settings map. Case-insensitive `default` and `replayable` both use Cassie's
+buffered local WAL or asynchronous cloud upload. A request for `strict` is
+rejected before effects; a strict cloud configuration is rejected before open.
+DDL, sequence and security writes also use buffered WAL. Best-effort/no-WAL is
+not a supported Cassie write policy.
 
 Only `SET LOCAL` in an explicit, healthy transaction can set the mode. An
 outside or implicit transaction reports `25P01`; an invalid value reports
@@ -40,16 +56,15 @@ nonlocal `SET ... DEFAULT` cannot modify the mode; `RESET ALL` retains its
 existing behavior for session parameters and does not rewrite transaction mode.
 
 `SHOW` and `current_setting` expose the current declared mode, `default` when
-there is no declaration. That declaration is not a durability receipt: mixed
-effects may promote the final commit to strict, and `default` retains existing
-cloud-background semantics rather than implying cloud-strict acknowledgement.
+there is no declaration. That declaration is not a durability receipt and
+does not imply synchronous or cloud-strict acknowledgement.
 Output memory/admission must succeed before a setting change, as for existing
 session commands. Simple and extended pgwire and embedded execution must agree.
 
 `SAVEPOINT` and `ROLLBACK TO` restore the declaration visible at the savepoint;
 first-write history and independently durable effects remain sticky for the
-outer transaction. Thus rolling back a sequence advance cannot relax durability
-or reopen the declaration window. Full COMMIT or ROLLBACK retires the authority,
+outer transaction. Thus rolling back a sequence advance cannot reopen the
+declaration window. Full COMMIT or ROLLBACK retires the authority,
 including on failed blocks and pool reuse; `AND CHAIN` creates a fresh default
 transaction. No effectful statement is repeated merely to settle its mode.
 
@@ -63,18 +78,16 @@ A SQL checkpoint table does not supply the replay API's event ledger; after an
 unknown outcome the projector must use its own idempotency and reconciliation
 protocol rather than assuming atomic rows alone prevent duplicate effects.
 Unknown native outcomes use existing fencing and recovery rather than claiming a
-rollback. Ordinary SQL and autocommit retain their existing policy. PostgreSQL wire COPY
+rollback. Ordinary SQL and autocommit use buffered WAL. PostgreSQL wire COPY
 FROM remains supported inside explicit transactions, including its existing
-staging, savepoint, sequence and cancellation behavior. A pure transactional COPY joins the containing projector transaction and may
-use its replayable policy once COPY owner admission is proven; sequence defaults,
-DDL or any other stronger actual effects promote that transaction to strict.
-COPY TO may execute a SELECT with independently durable functions, so its
-actual effects also require admission and classification. The streamed COPY
+staging, savepoint, sequence and cancellation behavior. A transactional COPY
+joins the containing transaction once COPY owner admission is proven. Sequence
+defaults and other effects use buffered WAL. COPY TO may execute a SELECT with
+side effects, so those effects still require owner admission. The streamed COPY
 owner lives across wire messages through completion, error or disconnect; no
-late CopyDone-only permit can protect earlier effects. Autocommit COPY retains
-its existing policy and explicit durability barrier.
-Postcommit maintenance may still
-perform synchronous work before acknowledgement.
+late CopyDone-only permit can protect earlier effects. Autocommit COPY uses
+buffered WAL without its former durability-only family flush. Resource-pressure
+flushes and lifecycle operations are separate from the transaction policy.
 
 ## Superseded admission design and its proof obligations
 
@@ -82,10 +95,11 @@ The drain/permit design in this section and its candidate client behavior below
 are historical design evidence. The later selected implementation seals COMMIT
 without waiting, as recorded in [Transaction authority within Midge as
 published](transaction-authority-midge-contract.md#3-commit-seals-it-does-not-drain-1279-100).
-The implementation status below describes the current behavior. The old
-drain-specific cancellation and lease requirements do not describe that
-implementation; owner-safe errors, staged publication, policy selection and
-recovery fencing still require independent evidence.
+The remaining sections preserve design and qualification records from before
+the all-buffered policy, including the
+[#1279](https://github.com/cntryl/cassie/issues/1279) implementation and
+[`843500f8` qualification record](evidence/runtime-closeout-2026-11-17/README.md).
+The SQL interface and durability sections above define the current write policy.
 
 A generation-bound transaction owner must be shared by the original session and
 all detached statement forks. It carries the declaration, sticky first-effect
@@ -335,7 +349,7 @@ native writes occurred anywhere in the transaction.
 
 ## Implementation status (#1279)
 
-Implemented; qualification must be checked against the exact current commit:
+The following was implemented and evaluated under the earlier replay-only policy:
 
 - **Interface.** `SET LOCAL cassie.projection_write_mode = 'default' | 'replayable'
   | 'strict'` and `SET LOCAL ... = DEFAULT` inside an explicit, healthy

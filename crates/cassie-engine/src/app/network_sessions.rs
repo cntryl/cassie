@@ -191,7 +191,7 @@ fn issue_transaction(
         None,
     )
     .map_err(CassieError::from)?;
-    tx.commit(cassie.midge.write_options_sync())
+    tx.commit(cassie.midge.write_options_buffered())
         .map_err(CassieError::from)?;
     Ok(token)
 }

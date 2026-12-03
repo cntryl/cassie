@@ -5,12 +5,176 @@ use std::time::Duration;
 
 use cassie_core::types::{DataType, FieldSchema, Schema};
 
-use super::{CassieError, Midge, COLUMN_BATCH_ARTIFACT};
+use super::{CassieError, Midge, COLUMN_BATCH_ARTIFACT, ROLLUP_ARTIFACT};
 
 type Pause = Box<dyn FnOnce()>;
 
 thread_local! {
     static AFTER_DEBT_READ: RefCell<Option<Pause>> = const { RefCell::new(None) };
+}
+
+fn rollup_fixture() -> (Midge, String, u64) {
+    let midge = Midge::new_in_memory("postgres").expect("memory fixture");
+    let collection = midge.canonical_collection_name("rollup_cleanup");
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "value".to_owned(),
+                    data_type: DataType::Int,
+                    nullable: false,
+                }],
+            },
+        )
+        .expect("create source");
+    put_row(&midge, &collection, 1);
+    let generation = midge
+        .collection_generation(&collection)
+        .expect("generation");
+    (midge, collection, generation)
+}
+
+fn write_rollup_debt(midge: &Midge, collection: &str, generation: u64) {
+    let mut tx = midge
+        .begin_data_rw_tx_for(collection)
+        .expect("data transaction");
+    Midge::record_rollup_maintenance_debt_in_tx(&mut tx, collection, generation)
+        .expect("stage rollup debt");
+    tx.commit(midge.write_options_buffered())
+        .expect("commit rollup debt");
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_skip_native_commit_only_when_rollup_debt_is_absent() {
+    // Arrange
+    let (midge, collection, generation) = rollup_fixture();
+
+    // Act
+    let (absent, absent_commits) = crate::adapter::observe_native_commits(|| {
+        midge.clear_rollup_maintenance_debt_if_present(&collection, generation)
+    });
+    write_rollup_debt(&midge, &collection, generation);
+    let (present, present_commits) = crate::adapter::observe_native_commits(|| {
+        midge.clear_rollup_maintenance_debt_if_present(&collection, generation)
+    });
+
+    // Assert
+    absent.expect("absent debt cleanup");
+    present.expect("present debt cleanup");
+    assert_eq!(absent_commits.attempted, 0);
+    assert_eq!(present_commits.local_buffered_attempts, 1);
+    assert!(midge
+        .maintenance_debt_for(&collection, ROLLUP_ARTIFACT)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn should_preserve_rollup_debt_created_after_an_absence_observation() {
+    // Arrange
+    let (midge, collection, generation) = rollup_fixture();
+    let (paused, after_read) = mpsc::channel();
+    let (release, proceed) = mpsc::channel();
+
+    // Act
+    let debt = thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            AFTER_DEBT_READ.with(|slot| {
+                slot.replace(Some(Box::new(move || {
+                    paused.send(()).expect("absence observed");
+                    proceed
+                        .recv_timeout(Duration::from_secs(5))
+                        .expect("debt inserted");
+                })));
+            });
+            midge.clear_rollup_maintenance_debt_if_present(&collection, generation)
+        });
+        after_read
+            .recv_timeout(Duration::from_secs(5))
+            .expect("cleanup paused");
+        write_rollup_debt(&midge, &collection, generation);
+        let debt = midge
+            .maintenance_debt_for(&collection, ROLLUP_ARTIFACT)
+            .unwrap();
+        release.send(()).expect("resume cleanup");
+        worker
+            .join()
+            .expect("cleanup worker")
+            .expect("cleanup result");
+        debt
+    });
+
+    // Assert
+    assert!(debt.is_some());
+    assert_eq!(
+        midge
+            .maintenance_debt_for(&collection, ROLLUP_ARTIFACT)
+            .unwrap(),
+        debt
+    );
+}
+
+#[test]
+fn should_preserve_rollup_debt_for_a_newer_generation() {
+    // Arrange
+    let (midge, collection, old_generation) = rollup_fixture();
+    put_row(&midge, &collection, 2);
+    let current = midge.collection_generation(&collection).unwrap();
+    write_rollup_debt(&midge, &collection, current);
+
+    // Act
+    midge
+        .clear_rollup_maintenance_debt_if_present(&collection, old_generation)
+        .unwrap();
+    let debt = midge
+        .maintenance_debt_for(&collection, ROLLUP_ARTIFACT)
+        .unwrap();
+
+    // Assert
+    assert!(current > old_generation);
+    assert_eq!(debt.expect("newer debt").target_generation, current);
+}
+
+#[test]
+fn should_report_buffered_publication_only_for_a_native_commit() {
+    // Arrange
+    use crate::adapter::documents::{DocumentWriteBatchOptions, DocumentWriteOp};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    let (midge, collection, _) = rollup_fixture();
+    let mut options = DocumentWriteBatchOptions::buffered(midge.write_options_buffered());
+    options.refresh_after_commit = false;
+    let writes = |id: &str| {
+        BTreeMap::from([(
+            collection.clone(),
+            vec![DocumentWriteOp::Put {
+                id: id.to_owned(),
+                payload: serde_json::json!({"value": 3}),
+            }],
+        )])
+    };
+
+    // Act
+    let native = midge
+        .apply_document_write_batches_with_options(&writes("native"), &options)
+        .unwrap();
+    let overlay = Arc::new(parking_lot::Mutex::new(
+        crate::adapter::StorageOverlay::default(),
+    ));
+    let scope = midge
+        .enter_transactional_ddl_scope("postgres", overlay, true)
+        .unwrap();
+    let staged = midge
+        .apply_document_write_batches_with_options(&writes("staged"), &options)
+        .unwrap();
+    drop(scope);
+
+    // Assert
+    assert!(native[&collection].native_buffered_commit);
+    assert!(!staged[&collection].native_buffered_commit);
 }
 
 pub(super) fn pause_after_debt_read() {

@@ -7,7 +7,7 @@ use mode::{ReplayMode, Shape};
 use std::ffi::OsStr;
 
 #[test]
-fn should_default_to_strict_replay_mode() {
+fn should_default_to_buffered_replay_mode() {
     // Arrange
     let input = None;
 
@@ -15,11 +15,11 @@ fn should_default_to_strict_replay_mode() {
     let mode = ReplayMode::parse(input);
 
     // Assert
-    assert_eq!(mode, Ok(ReplayMode::Strict));
+    assert_eq!(mode, Ok(ReplayMode::Buffered));
 }
 
 #[test]
-fn should_select_each_explicit_replay_mode() {
+fn should_accept_only_the_supported_local_replay_mode() {
     // Arrange
     let modes = [OsStr::new("local_strict"), OsStr::new("local_buffered")];
 
@@ -27,7 +27,9 @@ fn should_select_each_explicit_replay_mode() {
     let actual = modes.map(|mode| ReplayMode::parse(Some(mode)));
 
     // Assert
-    assert_eq!(actual, [Ok(ReplayMode::Strict), Ok(ReplayMode::Buffered)]);
+    let [strict, buffered] = actual;
+    assert!(strict.is_err());
+    assert_eq!(buffered, Ok(ReplayMode::Buffered));
 }
 
 #[test]
@@ -59,26 +61,19 @@ fn should_reject_non_unicode_replay_mode() {
 #[test]
 fn should_report_the_selected_replay_api_policy() {
     // Arrange
-    let modes = [ReplayMode::Strict, ReplayMode::Buffered];
+    let mode = ReplayMode::Buffered;
 
     // Act
-    let actual = modes.map(|mode| (mode.label(), mode.api(), mode.native_policy()));
+    let actual = (mode.label(), mode.api(), mode::LOCAL_NATIVE_POLICY);
 
     // Assert
     assert_eq!(
         actual,
-        [
-            (
-                "local_strict",
-                "replay_projection_batch_strict",
-                "local_sync"
-            ),
-            (
-                "local_buffered",
-                "replay_projection_batch",
-                "local_buffered"
-            ),
-        ]
+        (
+            "local_buffered",
+            "replay_projection_batch",
+            "local_buffered"
+        )
     );
 }
 
@@ -90,18 +85,18 @@ fn should_select_sql_projector_replay_modes() {
     // Act
     let actual = modes.map(|mode| {
         let mode = ReplayMode::parse(Some(mode)).unwrap();
-        (mode.label(), mode.native_policy(), mode.is_sql())
+        (mode.label(), mode::LOCAL_NATIVE_POLICY, mode.is_sql())
     });
 
     // Assert
     assert_eq!(
         actual,
         [
-            ("sql_default", "local_sync", true),
+            ("sql_default", "local_buffered", true),
             ("sql_replayable", "local_buffered", true),
         ]
     );
-    assert!(!ReplayMode::Strict.is_sql());
+    assert!(!ReplayMode::Buffered.is_sql());
 }
 
 #[test]

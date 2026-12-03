@@ -297,7 +297,7 @@ impl FailureAuthority {
         {
             return Err(super::sequence_effect::changed());
         }
-        transaction.projection_write.note_effect(true);
+        transaction.projection_write.note_effect();
         Ok(())
     }
 }

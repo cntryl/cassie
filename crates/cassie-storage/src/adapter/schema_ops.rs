@@ -141,7 +141,7 @@ impl Midge {
         namespaces.retain(|entry| entry != &stored);
         Self::save_namespaces(&mut tx, &namespaces)?;
 
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -255,7 +255,7 @@ impl Midge {
         }
 
         super::check_namespace_metadata_rename_failure_point()?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -339,7 +339,7 @@ impl Midge {
         )
         .map_err(CassieError::from)?;
 
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         check_field_add_failure_point()?;
         self.complete_field_add_data(&pending)?;
@@ -420,7 +420,7 @@ impl Midge {
         )
         .map_err(CassieError::from)?;
 
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         check_field_drop_failure_point()?;
         schema_ops_field_maintenance::complete_field_drop_data(self, &pending)?;
@@ -530,7 +530,7 @@ impl Midge {
             .map_err(CassieError::from)?;
         }
         super::check_view_rename_publication_failure_point()?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         check_field_rename_failure_point()?;
         schema_ops_field_maintenance::complete_field_rename_data(self, &pending)?;
@@ -589,7 +589,7 @@ impl Midge {
             .map_err(CassieError::from)?;
         super::check_view_rename_publication_failure_point()?;
         schema_tx
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         check_collection_rename_failure_point()?;
         self.complete_collection_rename_data(current_name, next_name)?;
@@ -643,7 +643,7 @@ impl Midge {
                 .map_err(CassieError::from)?;
         }
         data_tx
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         self.rebuild_time_series_indexes_for_collection(next_name)?;
         self.rebuild_projection_hashes(next_name)?;
@@ -743,7 +743,7 @@ impl Midge {
             generation,
         )?;
         data_tx
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         self.complete_column_batch_maintenance(&pending.collection, generation, None)?;
         self.complete_projection_hash_maintenance(&pending.collection, generation, 0)
@@ -758,7 +758,7 @@ impl Midge {
             return Ok(());
         }
 
-        let mut write_options = DocumentWriteBatchOptions::sync(self.write_options_sync());
+        let mut write_options = DocumentWriteBatchOptions::buffered(self.write_options_buffered());
         write_options.normalized_vector_collection = Some(pending.collection.clone());
         write_options.refresh_after_commit = false;
         for batch in self.scan_documents_batched(&pending.collection, 256)? {
@@ -854,7 +854,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         tx.delete(Self::field_add_operation_key(collection, field))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -902,7 +902,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         tx.delete(Self::field_rename_operation_key(collection, current, next))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 

@@ -162,8 +162,7 @@ impl Cassie {
     /// Replay a reconstructible projection with buffered local WAL or the
     /// configured cloud durability policy. A successful result need not survive
     /// loss of local storage; callers must reconcile the recovered checkpoint
-    /// with retained source events. Use [`Self::replay_projection_batch_strict`]
-    /// when the acknowledgement must use local sync or cloud-strict durability.
+    /// with retained source events.
     ///
     /// # Errors
     ///
@@ -175,16 +174,19 @@ impl Cassie {
         self.replay_projection_batch_with_options(batch, self.midge.write_options_replayable())
     }
 
-    /// Replay with local synchronous or cloud-strict durability.
+    /// Rejects the retired synchronous-durability replay request.
     ///
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn replay_projection_batch_strict(
         &self,
-        batch: ProjectionReplayBatch,
+        _batch: ProjectionReplayBatch,
     ) -> Result<ProjectionReplayReport, CassieError> {
-        self.replay_projection_batch_with_options(batch, self.midge.write_options_strict_replay())
+        self.check_storage_recovery_required()?;
+        Err(CassieError::Unsupported(
+            "strict replay durability is unavailable under Cassie's buffered WAL policy".to_owned(),
+        ))
     }
 
     /// Replay like [`Self::replay_projection_batch`], observing `cancellation`
@@ -211,9 +213,7 @@ impl Cassie {
         self.replay_projection_batch_controlled(batch, self.midge.write_options_replayable())
     }
 
-    /// Cancellable replay with local synchronous or cloud-strict durability.
-    /// See [`Self::replay_projection_batch_cancellable`] for the cancellation
-    /// contract.
+    /// Rejects the retired synchronous-durability replay request.
     ///
     /// # Errors
     ///
@@ -221,11 +221,13 @@ impl Cassie {
     /// storage, or execution fails.
     pub fn replay_projection_batch_strict_cancellable(
         &self,
-        batch: ProjectionReplayBatch,
-        cancellation: &super::QueryCancellationHandle,
+        _batch: ProjectionReplayBatch,
+        _cancellation: &super::QueryCancellationHandle,
     ) -> Result<ProjectionReplayReport, CassieError> {
-        let _scope = PublicationControlScope::enter_for_replay(cancellation);
-        self.replay_projection_batch_controlled(batch, self.midge.write_options_strict_replay())
+        self.check_storage_recovery_required()?;
+        Err(CassieError::Unsupported(
+            "strict replay durability is unavailable under Cassie's buffered WAL policy".to_owned(),
+        ))
     }
 
     fn replay_projection_batch_controlled(
@@ -457,7 +459,7 @@ impl Cassie {
         }
         let controls = self.runtime.query_controls(std::time::Instant::now());
         let _ = crate::executor::refresh_rollups_for_source_with_report_external(
-            self, projection, changes, &controls,
+            self, projection, changes, &controls, false,
         );
     }
 

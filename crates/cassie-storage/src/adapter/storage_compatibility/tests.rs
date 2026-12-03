@@ -14,6 +14,221 @@ fn memory_store() -> Midge {
     store
 }
 
+#[test]
+fn should_cancel_while_waiting_for_the_compatibility_gate() {
+    // Arrange
+    let store = memory_store();
+    let held = store.compatibility_gate.lock();
+    let cancellation = cassie_core::request::RequestCancellation::new();
+    let (waiting, observed) = std::sync::mpsc::channel();
+    let (done, finished) = std::sync::mpsc::channel();
+    let result = std::thread::scope(|scope| {
+        let worker_cancellation = cancellation.clone();
+        let worker_store = &store;
+        let worker = scope.spawn(move || {
+            let _controls = crate::adapter::NativePublicationControlScope::enter_for_replay(
+                &worker_cancellation,
+            );
+            let _observer = observe_marker_lock(move || waiting.send(()).unwrap());
+            let result = worker_store.require_storage_layout_version(V2);
+            done.send(()).unwrap();
+            result
+        });
+        observed
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+
+        // Act
+        cancellation.cancel();
+        let completed = finished.recv_timeout(std::time::Duration::from_secs(5));
+        drop(held);
+        let result = worker.join().unwrap();
+        assert!(
+            completed.is_ok(),
+            "canceled waiter must retire while the gate is held"
+        );
+        result
+    });
+
+    // Assert
+    assert!(matches!(result, Err(CassieError::QueryCanceled)));
+}
+
+#[test]
+fn should_fence_the_fresh_baseline_marker_before_data_family_publication() {
+    // Arrange
+    let path =
+        std::env::temp_dir().join(format!("cassie-layout-baseline-{}", uuid::Uuid::new_v4()));
+    let store =
+        Midge::new_local_short_lease_for_test(&path, "postgres", std::time::Duration::from_secs(2))
+            .unwrap();
+    let schema = store.get_or_create_family(StorageFamily::Schema).unwrap();
+    store.ensure_lexkey_layout_ready(&schema).unwrap();
+
+    // Act
+    store
+        .fence_existing_storage_compatibility(schema.id())
+        .unwrap();
+    let frontier = store.engine.metrics().get_durability_frontiers();
+
+    // Assert
+    assert!(frontier.wal_local_durable_seq >= frontier.current_sequence);
+    assert!(matches!(
+        *store.compatibility_gate.lock(),
+        Some(super::Compatibility::V1)
+    ));
+}
+
+#[test]
+fn should_quarantine_an_unknown_compatibility_marker_commit() {
+    for after_success in [false, true] {
+        // Arrange
+        let store = memory_store();
+        if after_success {
+            crate::adapter::inject_native_commit_unknown_after_success();
+        } else {
+            crate::adapter::inject_native_commit_unknown_before_commit();
+        }
+
+        // Act
+        let result = store.require_storage_layout_version(V2);
+
+        // Assert
+        assert!(result.is_err());
+        assert!(store.check_storage_recovery_required().is_err());
+        assert!(matches!(
+            *store.compatibility_gate.lock(),
+            Some(super::Compatibility::V1)
+        ));
+    }
+}
+
+#[cfg(feature = "replay-benchmark-observation")]
+#[test]
+fn should_fence_a_local_marker_through_the_natural_wal_frontier_once() {
+    // Arrange
+    let path =
+        std::env::temp_dir().join(format!("cassie-layout-frontier-{}", uuid::Uuid::new_v4()));
+    let store =
+        Midge::new_local_short_lease_for_test(&path, "postgres", std::time::Duration::from_secs(2))
+            .unwrap();
+    store.ensure_families_ready().unwrap();
+
+    // Act
+    let (first, first_writes) =
+        crate::adapter::observe_native_commits(|| store.require_storage_layout_version(V2));
+    let first_frontier = store.engine.metrics().get_durability_frontiers();
+    let (second, second_writes) =
+        crate::adapter::observe_native_commits(|| store.require_storage_layout_version(V2));
+
+    // Assert
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(first_writes.local_buffered_attempts, 1);
+    assert_eq!(first_writes.local_sync_attempts, 0);
+    assert!(first_frontier.wal_local_durable_seq >= first_frontier.current_sequence);
+    assert_eq!(second_writes.attempted, 0);
+}
+
+#[test]
+fn should_recover_compatibility_marker_when_the_data_family_is_flushed_before_process_loss() {
+    const CHILD: &str = "CASSIE_TEST_BUFFERED_LAYOUT_CHILD";
+    const MARKER: &str = "cassie-buffered-layout-flush-complete";
+    const TEST: &str = "adapter::core::storage_compatibility::tests::should_recover_compatibility_marker_when_the_data_family_is_flushed_before_process_loss";
+    if let Some(path) = std::env::var_os(CHILD) {
+        use std::io::Write;
+        let store = Midge::new_local_short_lease_for_test(
+            &path,
+            "postgres",
+            std::time::Duration::from_secs(2),
+        )
+        .unwrap();
+        store.ensure_families_ready().unwrap();
+        store.require_storage_layout_version(V2).unwrap();
+        store
+            .raw_put(StorageFamily::Data, b"buffered-layout-probe", b"feature")
+            .unwrap();
+        store
+            .flush_data_family_for_collection("postgres.public.probe")
+            .unwrap();
+        writeln!(std::io::stderr(), "{MARKER}").unwrap();
+        std::io::stderr().flush().unwrap();
+        std::process::abort();
+    }
+
+    // Arrange
+    let path =
+        std::env::temp_dir().join(format!("cassie-layout-buffered-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&path).expect("create an exclusively owned crash fixture");
+
+    // Act
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST, "--test-threads=1"])
+        .env(CHILD, &path)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.lines().any(|line| line == MARKER),
+        "child did not complete the target flush: {stderr}"
+    );
+    assert!(
+        !output.status.success(),
+        "child unexpectedly exited normally"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(output.status.signal(), Some(6), "child did not abort");
+    }
+    #[cfg(windows)]
+    assert!(
+        output.status.code().is_some_and(|code| matches!(
+            u32::from_ne_bytes(code.to_ne_bytes()),
+            3 | 0xC000_0409 | 0x4000_0015
+        )),
+        "child did not abort"
+    );
+    // The only writer of this private fixture has aborted and been reaped.
+    // Remove its stale lease-mutation lock while leaving the lease and WAL intact.
+    if let Err(error) = std::fs::remove_file(path.join(".midge_leader.lock")) {
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "remove the crashed child's lease-mutation lock: {error}"
+        );
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let recovered = loop {
+        match Midge::new_local_short_lease_for_test(
+            &path,
+            "postgres",
+            std::time::Duration::from_secs(2),
+        ) {
+            Ok(store) => break store,
+            Err(error)
+                if std::time::Instant::now() < deadline
+                    && error.to_string().contains("Writer lease held") =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Err(error) => panic!("failed to reopen after process loss: {error}"),
+        }
+    };
+
+    // Assert
+    assert_eq!(recovered.storage_layout_version().unwrap(), V2);
+    assert_eq!(
+        recovered
+            .raw_get(StorageFamily::Data, b"buffered-layout-probe")
+            .unwrap()
+            .as_deref(),
+        Some(&b"feature"[..])
+    );
+    drop(recovered);
+    std::fs::remove_dir_all(path).expect("remove the recovered crash fixture");
+}
+
 fn marker(store: &Midge) -> Vec<u8> {
     store
         .raw_scan_prefix(StorageFamily::Schema, b"")
@@ -143,7 +358,7 @@ fn should_serialize_simultaneous_requests_for_the_same_upgrade() {
 }
 
 #[test]
-fn should_reassert_an_existing_v2_marker_with_a_new_durability_barrier() {
+fn should_reuse_a_previously_fenced_v2_marker() {
     // Arrange
     let store = memory_store();
     store
@@ -155,7 +370,7 @@ fn should_reassert_an_existing_v2_marker_with_a_new_durability_barrier() {
             .engine
             .begin_tx(schema, cntryl_midge::TransactionMode::ReadOnly)
             .expect("current sequence")
-            .commit_with_sequence(cntryl_midge::WriteOptions::sync())
+            .commit_with_sequence(cntryl_midge::WriteOptions::buffered())
             .expect("read snapshot sequence")
     };
     let first = sequence();
@@ -165,26 +380,19 @@ fn should_reassert_an_existing_v2_marker_with_a_new_durability_barrier() {
         .expect("reassert known bytes");
     let second = sequence();
     // Assert
-    assert!(
-        second > first,
-        "locally visible bytes cannot bypass a fresh acknowledged write"
-    );
+    assert_eq!(second, first, "a proven marker need not be rewritten");
     assert_eq!(marker(&store), V2.as_bytes());
 }
 
 #[test]
-fn should_require_strict_durability_for_compatibility_anchors_in_every_storage_mode() {
+fn should_use_wal_backed_buffered_options_for_compatibility_anchors() {
     // Arrange
     use crate::adapter::storage_config::WritePolicy;
     let cases = [
-        (WritePolicy::Local, cntryl_midge::WriteOptions::sync()),
+        (WritePolicy::Local, cntryl_midge::WriteOptions::buffered()),
         (
             WritePolicy::CloudBackground,
-            cntryl_midge::WriteOptions::cloud_strict(),
-        ),
-        (
-            WritePolicy::CloudStrict,
-            cntryl_midge::WriteOptions::cloud_strict(),
+            cntryl_midge::WriteOptions::cloud_async(),
         ),
     ];
     // Act

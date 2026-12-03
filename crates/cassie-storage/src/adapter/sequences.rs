@@ -12,7 +12,7 @@ impl Midge {
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(key_encoding::sequence_key(&metadata.name), value, None)
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -69,7 +69,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&stored_name)?;
         tx.delete(key_encoding::sequence_key(&stored_name))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -189,7 +189,7 @@ impl Midge {
         super::schema_write_control::pause_before_schema_write_commit(
             super::schema_write_control::SchemaWritePausePoint::SequenceNextValue,
         );
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok((result, metadata))
     }

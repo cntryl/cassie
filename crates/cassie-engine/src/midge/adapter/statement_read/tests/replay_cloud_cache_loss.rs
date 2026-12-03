@@ -49,32 +49,22 @@ fn should_open_simulated_cloud_with_explicit_short_lease_skew() {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Profile {
-    ApiStrict,
     ApiReplayable,
-    SqlStrict,
     SqlReplayable,
 }
 
 impl Profile {
     const fn label(self) -> &'static str {
         match self {
-            Self::ApiStrict => "api_strict",
             Self::ApiReplayable => "api_replayable",
-            Self::SqlStrict => "sql_strict",
             Self::SqlReplayable => "sql_replayable",
         }
     }
 
     const fn test_name(self) -> &'static str {
         match self {
-            Self::ApiStrict => {
-                "midge::adapter::statement_read::tests::replay_cloud_cache_loss::should_recover_strict_api_acknowledgement_after_simulated_cloud_cache_loss"
-            }
             Self::ApiReplayable => {
                 "midge::adapter::statement_read::tests::replay_cloud_cache_loss::should_reconcile_api_prefix_after_simulated_cloud_cache_loss"
-            }
-            Self::SqlStrict => {
-                "midge::adapter::statement_read::tests::replay_cloud_cache_loss::should_recover_strict_sql_acknowledgement_after_simulated_cloud_cache_loss"
             }
             Self::SqlReplayable => {
                 "midge::adapter::statement_read::tests::replay_cloud_cache_loss::should_reconcile_sql_prefix_after_simulated_cloud_cache_loss"
@@ -83,24 +73,20 @@ impl Profile {
     }
 
     const fn is_api(self) -> bool {
-        matches!(self, Self::ApiStrict | Self::ApiReplayable)
-    }
-
-    const fn is_strict(self) -> bool {
-        matches!(self, Self::ApiStrict | Self::SqlStrict)
+        matches!(self, Self::ApiReplayable)
     }
 }
 
 #[test]
-fn should_recover_strict_api_acknowledgement_after_simulated_cloud_cache_loss() {
+fn should_reject_strict_simulated_cloud_configuration() {
     // Arrange
-    let profile = Profile::ApiStrict;
+    let fixture = CacheFixture::new();
 
     // Act
-    let recovered = run_cache_loss(profile);
+    let opened = open_cloud(&fixture.cache(), true);
 
     // Assert
-    assert_eq!(recovered, 2);
+    assert!(matches!(opened, Err(CassieError::Unsupported(_))));
 }
 
 #[test]
@@ -113,18 +99,6 @@ fn should_reconcile_api_prefix_after_simulated_cloud_cache_loss() {
 
     // Assert
     assert!(matches!(recovered, 1 | 2));
-}
-
-#[test]
-fn should_recover_strict_sql_acknowledgement_after_simulated_cloud_cache_loss() {
-    // Arrange
-    let profile = Profile::SqlStrict;
-
-    // Act
-    let recovered = run_cache_loss(profile);
-
-    // Assert
-    assert_eq!(recovered, 2);
 }
 
 #[test]
@@ -408,24 +382,16 @@ fn event(position: u64) -> ProjectionReplayBatch {
 
 fn apply_event(cassie: &Cassie, profile: Profile, position: u64) {
     if profile.is_api() {
-        let report = if profile.is_strict() {
-            cassie.replay_projection_batch_strict(event(position))
-        } else {
-            cassie.replay_projection_batch(event(position))
-        }
-        .expect("acknowledge real replay batch");
+        let report = cassie
+            .replay_projection_batch(event(position))
+            .expect("acknowledge real replay batch");
         assert_eq!(report.applied_event_count, 1);
     } else {
         let session = cassie.create_session("projector", None);
-        let mode = if profile.is_strict() {
-            "strict"
-        } else {
-            "replayable"
-        };
         let title = if position == 1 { "before" } else { "after" };
         for sql in [
             "BEGIN".to_owned(),
-            format!("SET LOCAL cassie.projection_write_mode = '{mode}'"),
+            "SET LOCAL cassie.projection_write_mode = 'replayable'".to_owned(),
             format!("INSERT INTO {TABLE} (id, title) VALUES ({position}, '{title}')"),
             format!("UPDATE cloud_cache_checkpoint SET position = {position} WHERE id = 1"),
             "COMMIT".to_owned(),
@@ -438,7 +404,7 @@ fn apply_event(cassie: &Cassie, profile: Profile, position: u64) {
 }
 
 fn baseline(cache: &Path, profile: Profile) {
-    let cassie = start_cloud(cache, true);
+    let cassie = start_cloud(cache, false);
     let session = cassie.create_session("projector", None);
     for sql in [
         "CREATE TABLE cloud_cache_docs (id BIGINT PRIMARY KEY, title TEXT)",
@@ -448,14 +414,9 @@ fn baseline(cache: &Path, profile: Profile) {
     ] {
         cassie
             .execute_sql(&session, sql, vec![])
-            .expect("create strictly remote baseline");
+            .expect("create remote baseline");
     }
-    let strict = if profile.is_api() {
-        Profile::ApiStrict
-    } else {
-        Profile::SqlStrict
-    };
-    apply_event(&cassie, strict, 1);
+    apply_event(&cassie, profile, 1);
     assert_state(&cassie, profile, 1);
     let midge = Arc::clone(&cassie.midge);
     cassie.shutdown();
@@ -578,12 +539,9 @@ fn child_main(cache: &Path, profile: Profile) -> ! {
 
 fn reconcile(cassie: &Cassie, profile: Profile, recovered: u64) {
     if profile.is_api() {
-        let report = if profile.is_strict() {
-            cassie.replay_projection_batch_strict(event(2))
-        } else {
-            cassie.replay_projection_batch(event(2))
-        }
-        .expect("rewind and replay retained event");
+        let report = cassie
+            .replay_projection_batch(event(2))
+            .expect("rewind and replay retained event");
         assert_eq!(report.applied_event_count, u64::from(recovered == 1));
         assert_eq!(report.skipped_duplicate_count, u64::from(recovered == 2));
         assert_state(cassie, profile, 2);
@@ -636,9 +594,6 @@ fn run_cache_loss(profile: Profile) -> u64 {
     );
     let cassie = recover_cloud(&owned.cache());
     let position = recovered_position(&cassie, profile);
-    if profile.is_strict() {
-        assert_eq!(position, 2);
-    }
     assert_state(&cassie, profile, position);
     reconcile(&cassie, profile, position);
     println!(

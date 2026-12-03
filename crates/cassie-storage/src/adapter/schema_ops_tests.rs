@@ -90,7 +90,7 @@ fn should_recover_the_exact_recorded_legacy_timestamp_default() {
         None,
     )
     .expect("write legacy pending record");
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .expect("commit pending record");
 
     // Act

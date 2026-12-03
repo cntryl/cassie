@@ -49,7 +49,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/bench_diagnostics/graph_topology.rs` | test_module | 246 | 7 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/graph_topology.rs` |
 | `tests/bench_diagnostics/relations/semantics.rs` | test_module | 57 | 2 | bench_diagnostics | keep | `tests/bench_diagnostics/relations/semantics.rs` |
 | `tests/bench_diagnostics/replay_index_metadata.rs` | test_module | 152 | 4 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/indexes/replay_index_metadata.rs` |
-| `tests/bench_diagnostics/replay_mode.rs` | test_module | 197 | 11 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/replay_mode.rs` |
+| `tests/bench_diagnostics/replay_mode.rs` | test_module | 192 | 11 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/replay_mode.rs` |
 | `tests/bench_diagnostics/replay_read_ownership.rs` | test_module | 311 | 9 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/security/replay_read_ownership.rs` |
 | `tests/bench_diagnostics.rs` | cargo_target | 38 | 1 | bench_diagnostics | keep_harness_and_extract_tests | `tests/bench_diagnostics.rs`; `tests/bench_diagnostics/semantics/semantics.rs` |
 | `tests/bench_operations/artifacts/ann_recall.rs` | test_module | 258 | 5 | bench_operations | keep | `tests/bench_operations/artifacts/ann_recall.rs` |
@@ -393,7 +393,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/domain_models/time_series/indexes/time_series_indexes/parameters.rs` | test_module | 78 | 1 | domain_models | keep | `tests/domain_models/time_series/indexes/time_series_indexes/parameters.rs` |
 | `tests/domain_models/time_series/indexes/time_series_indexes/restart.rs` | test_module | 105 | 1 | domain_models | keep | `tests/domain_models/time_series/indexes/time_series_indexes/restart.rs` |
 | `tests/domain_models/time_series/indexes/time_series_indexes/semantics.rs` | test_module | 717 | 11 | domain_models | keep | `tests/domain_models/time_series/indexes/time_series_indexes/semantics.rs` |
-| `tests/domain_models/time_series/mixed_workload.rs` | test_module | 685 | 1 | domain_models | move_with_module_alias | `tests/domain_models/time_series/queries/mixed_workload.rs` |
+| `tests/domain_models/time_series/mixed_workload.rs` | test_module | 681 | 1 | domain_models | move_with_module_alias | `tests/domain_models/time_series/queries/mixed_workload.rs` |
 | `tests/domain_models/time_series/partitions/time_series_partition_delimiters.rs` | test_module | 187 | 2 | domain_models | keep | `tests/domain_models/time_series/partitions/time_series_partition_delimiters.rs` |
 | `tests/domain_models/time_series/qualification.rs` | test_module | 178 | 2 | domain_models | keep | `tests/domain_models/time_series/qualification.rs` |
 | `tests/domain_models/time_series/queries/calendar_dashboard.rs` | test_module | 762 | 2 | domain_models | keep | `tests/domain_models/time_series/queries/calendar_dashboard.rs` |
@@ -1739,6 +1739,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/storage_indexes/read_paths/scalar_read_equivalence.rs` | test_module | 447 | 8 | storage_indexes | keep | `tests/storage_indexes/read_paths/scalar_read_equivalence.rs` |
 | `tests/storage_indexes/row_codec/midge_row_blob_layout.rs` | test_module | 476 | 7 | storage_indexes | keep | `tests/storage_indexes/row_codec/midge_row_blob_layout.rs` |
 | `tests/storage_indexes/snapshots/snapshot_restore.rs` | test_module | 410 | 9 | storage_indexes | keep | `tests/storage_indexes/snapshots/snapshot_restore.rs` |
+| `tests/storage_indexes/storage/buffered_model_writes.rs` | test_module | 221 | 7 | storage_indexes | split_by_contract | `tests/storage_indexes/aggregates/grouping/buffered_model_writes.rs`; `tests/storage_indexes/storage/buffered_model_writes.rs` |
 | `tests/storage_indexes/storage/column_name_reuse_resolution.rs` | test_module | 158 | 3 | storage_indexes | keep | `tests/storage_indexes/storage/column_name_reuse_resolution.rs` |
 | `tests/storage_indexes/storage/columnar_lifecycle.rs` | test_module | 733 | 22 | storage_indexes | keep | `tests/storage_indexes/storage/columnar_lifecycle.rs` |
 | `tests/storage_indexes/storage/in_memory.rs` | test_module | 61 | 1 | storage_indexes | move_with_module_alias | `tests/storage_indexes/resources/in_memory.rs` |
@@ -1751,7 +1752,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/storage_indexes/storage/midge_namespace_hydration.rs` | test_module | 252 | 5 | storage_indexes | keep | `tests/storage_indexes/storage/midge_namespace_hydration.rs` |
 | `tests/storage_indexes/storage/midge_release_051.rs` | test_module | 183 | 4 | storage_indexes | keep | `tests/storage_indexes/storage/midge_release_051.rs` |
 | `tests/storage_indexes/types/temporal/instant_equality.rs` | test_module | 52 | 1 | storage_indexes | keep | `tests/storage_indexes/types/temporal/instant_equality.rs` |
-| `tests/storage_indexes.rs` | cargo_target | 131 | 0 | storage_indexes | keep | `tests/storage_indexes.rs` |
+| `tests/storage_indexes.rs` | cargo_target | 135 | 0 | storage_indexes | keep | `tests/storage_indexes.rs` |
 | `tests/support/adaptive_evidence.rs` | shared_support | 552 | 0 | metrics | keep | `tests/support/adaptive_evidence.rs` |
 | `tests/support/alias_fixture.rs` | shared_support | 52 | 0 | sql_queries | keep | `tests/support/alias_fixture.rs` |
 | `tests/support/array_order.rs` | shared_support | 29 | 0 | analytics, executor | keep | `tests/support/array_order.rs` |

@@ -343,7 +343,7 @@ impl Midge {
                     tx.rollback().map_err(CassieError::from)?;
                     return Err(error);
                 }
-                tx.commit(self.write_options_sync())
+                tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)
             })?;
             self.vector_index_maintenance_metrics

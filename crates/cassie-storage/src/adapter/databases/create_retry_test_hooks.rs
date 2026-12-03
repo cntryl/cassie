@@ -47,7 +47,7 @@ pub fn seed_create_retry(midge: &Midge) -> CreateRetrySeed {
     };
     let mut tx = midge.begin_schema_rw_tx().unwrap();
     Midge::write_lifecycle_record(&mut tx, &intent).unwrap();
-    tx.commit(midge.write_options_sync()).unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
     CreateRetrySeed {
         operation_id: intent.operation_id,
         staged_family: abandoned.physical_family,
@@ -198,7 +198,7 @@ pub fn persist_ambiguity(
             .unwrap();
         }
     }
-    tx.commit(midge.write_options_sync()).unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
 }
 
 /// Replaces one intent with two overlapping family owners in selectable journal order.
@@ -232,7 +232,7 @@ pub fn persist_overlapping_intents(
     };
     Midge::write_lifecycle_record(&mut tx, &intent).unwrap();
     Midge::write_lifecycle_record(&mut tx, &sibling).unwrap();
-    tx.commit(midge.write_options_sync()).unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
 }
 
 /// Persists an orphan create and replacement drop beside the retry intent.
@@ -254,7 +254,7 @@ pub fn persist_independent_intents(midge: &Midge, replacement_family: &str) -> S
         };
         Midge::write_lifecycle_record(&mut tx, &record).unwrap();
     }
-    tx.commit(midge.write_options_sync()).unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
     orphan.physical_family
 }
 

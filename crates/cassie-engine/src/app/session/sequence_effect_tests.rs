@@ -81,10 +81,9 @@ fn should_reject_a_sequence_effect_after_its_transaction_is_replaced() {
 
     // Assert
     assert_eq!(admitted.unwrap_err().sql_state(), "25000");
-    assert_eq!(
-        session.projection_commit_policy(false),
-        super::ProjectionCommitPolicy::Existing
-    );
+    assert!(session
+        .set_projection_write_mode(Some("replayable"))
+        .is_ok());
 }
 
 #[test]
@@ -106,10 +105,9 @@ fn should_reject_a_detached_sequence_effect_without_root_lineage() {
     // Assert
     assert!(admitted.is_err());
     assert_eq!(rebound_admission.unwrap_err().sql_state(), "25000");
-    assert_eq!(
-        session.projection_commit_policy(false),
-        super::ProjectionCommitPolicy::Existing
-    );
+    assert!(session
+        .set_projection_write_mode(Some("replayable"))
+        .is_ok());
 }
 
 #[test]
@@ -202,15 +200,12 @@ fn should_reject_a_sequence_effect_from_a_restored_savepoint_epoch() {
 
     // Assert
     assert!(admitted.is_err());
-    assert_eq!(
-        session.projection_commit_policy(false),
-        super::ProjectionCommitPolicy::Replayable
-    );
+    assert!(session.set_projection_write_mode(None).is_ok());
 }
 
 #[test]
 #[cfg(feature = "replay-benchmark-observation")]
-fn should_promote_data_policy_before_an_admitted_sequence_effect_reaches_storage() {
+fn should_commit_buffered_when_admitted_sequence_effect_has_not_reached_storage() {
     // Arrange
     let (cassie, session) = fixture();
     cassie
@@ -239,8 +234,8 @@ fn should_promote_data_policy_before_an_admitted_sequence_effect_reaches_storage
 
     // Assert
     commit.unwrap();
-    assert_eq!(writes.first_policy, Some("local_sync"));
-    assert_eq!(writes.primary_buffered_attempts, 0);
+    assert_eq!(writes.first_policy, Some("local_buffered"));
+    assert!(writes.primary_buffered_attempts > 0);
     assert_eq!(sequence.unwrap_err().sql_state(), "25000");
     let cursor = cassie
         .catalog

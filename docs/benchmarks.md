@@ -7,6 +7,10 @@ records write/clean-reopen diagnostics; the separately selected
 read campaign, source-copy ownership, execution-path attestation and operator
 interpretation. Diagnostic profiles and counters are not durability receipts.
 
+To localize a slow projector write, run `python3 scripts/projection-write-diagnose.py`.
+It reports the five pgwire exchanges and native commit counts from the same
+transaction. [Short diagnostic and measured baseline](projection-write-diagnosis.md)
+
 ## Running registered benchmarks
 
 `tools/benchmark_workflows.py` reads the shared `cassie-bench` registry and

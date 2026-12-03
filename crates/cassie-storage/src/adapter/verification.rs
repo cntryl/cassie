@@ -3,11 +3,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     check_document_write_storage_failure_injection, check_projection_output_failure_point,
-    encode_row, CassieError, Midge, ProjectionMeta, ProjectionOutputFailurePoint, RowSchema,
+    encode_row, AdapterTransaction, CassieError, Midge, ProjectionMeta,
+    ProjectionOutputFailurePoint, Query, RowSchema,
 };
 
 #[path = "verification/encoding.rs"]
 mod encoding;
+#[path = "verification/hash_metadata.rs"]
+mod hash_metadata;
 #[path = "verification/snapshot.rs"]
 mod snapshot;
 pub use snapshot::ProjectionManifestSnapshot;
@@ -140,6 +143,7 @@ impl Midge {
     ) -> Result<Option<RowHashRecord>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
+        require_complete_hashes(&tx, &collection)?;
         let Some(raw) = tx
             .get(&Self::row_hash_key(&collection, row_id))
             .map_err(CassieError::from)?
@@ -156,8 +160,12 @@ impl Midge {
     /// Returns an error when validation, storage, or execution fails.
     pub fn list_row_hashes(&self, collection: &str) -> Result<Vec<RowHashRecord>, CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let entries =
-            self.raw_scan_prefix_for_collection(&collection, &Self::row_hash_prefix(&collection))?;
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        require_complete_hashes(&tx, &collection)?;
+        let entries = super::collect_scan(
+            tx.scan(&Query::new().prefix(Self::row_hash_prefix(&collection).into()))
+                .map_err(CassieError::from)?,
+        )?;
         let mut out = Vec::with_capacity(entries.len());
         for (_key, raw_value) in entries {
             let Ok(record) = serde_json::from_slice::<RowHashRecord>(&raw_value) else {
@@ -174,8 +182,12 @@ impl Midge {
     /// Returns an error when validation, storage, or execution fails.
     pub fn list_range_hashes(&self, collection: &str) -> Result<Vec<RangeHashRecord>, CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let entries = self
-            .raw_scan_prefix_for_collection(&collection, &Self::range_hash_prefix(&collection))?;
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        require_complete_hashes(&tx, &collection)?;
+        let entries = super::collect_scan(
+            tx.scan(&Query::new().prefix(Self::range_hash_prefix(&collection).into()))
+                .map_err(CassieError::from)?,
+        )?;
         let mut out = Vec::with_capacity(entries.len());
         for (_key, raw_value) in entries {
             let Ok(record) = serde_json::from_slice::<RangeHashRecord>(&raw_value) else {
@@ -193,18 +205,10 @@ impl Midge {
     pub fn root_hash(&self, collection: &str) -> Result<Option<RootHashRecord>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
-        let Some(raw) = tx
-            .get(&Self::root_hash_key(&collection))
-            .map_err(CassieError::from)?
-        else {
-            return Ok(None);
-        };
-        let root: RootHashRecord = serde_json::from_slice(&raw)
-            .map_err(|error| CassieError::Parse(format!("invalid root hash metadata: {error}")))?;
-        if root.built_generation != self.collection_generation(&collection)? {
+        if has_hash_debt(&tx, &collection)? {
             return Ok(None);
         }
-        Ok(Some(root))
+        snapshot::read_root(&tx, &collection)
     }
 
     /// # Errors
@@ -235,10 +239,23 @@ impl Midge {
         &self,
         collection: &str,
     ) -> Result<RootHashRecord, CassieError> {
+        self.rebuild_projection_hashes_inner(collection, None)
+    }
+
+    pub(super) fn rebuild_projection_hashes_inner(
+        &self,
+        collection: &str,
+        replayable_relation: Option<u64>,
+    ) -> Result<RootHashRecord, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let write_gate = self.collection_write_gate(&collection);
         let _write_guard = write_gate.lock();
         let row_schema = self.row_schema(&collection)?;
+        if replayable_relation.is_some_and(|relation| relation != row_schema.relation_id) {
+            return Err(CassieError::Execution(
+                "projection relation changed before hash rebuild".to_owned(),
+            ));
+        }
         let generation = self.collection_generation(&collection)?;
         let documents = self.scan_documents(&collection)?;
         let mut live_ids = BTreeSet::new();
@@ -287,11 +304,9 @@ impl Midge {
             .map(|(key, _)| key),
         );
 
-        // Everything before root publication is derived, guarded by durable
-        // maintenance debt and rebuilt from rows. Local durability is a prefix
-        // frontier, so the synchronous root commit below also makes these
-        // commits durable; a crash before it leaves a prefix of this same
-        // sequence, with no root. Cloud policies return their sync option here.
+        // These publications are derived and rebuilt from rows. Each uses the
+        // WAL-backed buffered policy; neither root nor metadata publication
+        // promises that an acknowledged write survived a crash.
         let intermediate = self.write_options_buffered();
         let mut tx = self.begin_data_rw_tx_for(&collection)?;
         tx.delete(Self::root_hash_key(&collection))
@@ -317,14 +332,22 @@ impl Midge {
             }
             tx.commit(intermediate).map_err(CassieError::from)?;
         }
-        // Root publication stays synchronous: it is the durability barrier for
-        // the whole rebuild.
-        let mut tx = self.begin_data_rw_tx_for(&collection)?;
-        write_root_hash_record_to_tx(&mut tx, &root)?;
-        tx.commit(self.write_options_sync())
-            .map_err(CassieError::from)?;
-
-        self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
+        // Publish the root and metadata after all derived batches are visible.
+        if let Some(relation) = replayable_relation {
+            self.publish_replayable_root_and_metadata(
+                &collection,
+                relation,
+                &records,
+                &ranges,
+                &root,
+            )?;
+        } else {
+            let mut tx = self.begin_data_rw_tx_for(&collection)?;
+            write_root_hash_record_to_tx(&mut tx, &root)?;
+            tx.commit(self.write_options_buffered())
+                .map_err(CassieError::from)?;
+            self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
+        }
         Ok(root)
     }
 
@@ -383,7 +406,7 @@ impl Midge {
                     tx.rollback().map_err(CassieError::from)?;
                     return Err(error);
                 }
-                tx.commit(self.write_options_sync())
+                tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)
             })?;
             report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
@@ -415,7 +438,7 @@ impl Midge {
                 tx.rollback().map_err(CassieError::from)?;
                 return Err(error);
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)
         })?;
         report.stats.batch_flushes = report.stats.batch_flushes.saturating_add(1);
@@ -433,6 +456,15 @@ impl Midge {
         collection: &str,
         row_delta: i64,
     ) -> Result<(), CassieError> {
+        self.refresh_projection_hashes_after_write_inner(collection, row_delta, None)
+    }
+
+    pub(super) fn refresh_projection_hashes_after_write_inner(
+        &self,
+        collection: &str,
+        row_delta: i64,
+        replayable_relation: Option<u64>,
+    ) -> Result<(), CassieError> {
         let metadata = self.projection_metadata(collection)?;
         let current_rows = metadata
             .as_ref()
@@ -443,7 +475,7 @@ impl Midge {
             .max(0)
             .unsigned_abs();
         if current_rows <= EAGER_HASH_REBUILD_ROW_LIMIT {
-            self.rebuild_projection_hashes(collection)?;
+            self.rebuild_projection_hashes_inner(collection, replayable_relation)?;
         } else {
             self.mark_projection_hashes_stale(collection, current_rows)?;
         }
@@ -584,65 +616,6 @@ impl Midge {
         Ok(())
     }
 
-    fn update_projection_hash_metadata(
-        &self,
-        collection: &str,
-        rows: &[RowHashRecord],
-        ranges: &[RangeHashRecord],
-        root: &RootHashRecord,
-    ) -> Result<(), CassieError> {
-        let mut metadata = self.projection_metadata(collection)?.unwrap_or_else(|| {
-            ProjectionMeta::new(
-                collection,
-                u32::try_from(root.schema_epoch).unwrap_or(u32::MAX),
-            )
-        });
-        let state = root.state.as_projection_state();
-        let computed_ms = Some(root.computed_ms);
-        metadata.hashes = crate::catalog::ProjectionHashMeta {
-            algorithm: hash_algorithm_metadata(),
-            rows: crate::catalog::ProjectionHashCoverageMeta {
-                state: if rows.is_empty() {
-                    crate::catalog::ProjectionVerificationState::Empty
-                } else {
-                    state.clone()
-                },
-                row_count: rows.len() as u64,
-                range_count: 0,
-                source_checkpoint: metadata.source_checkpoint.clone(),
-                projection_version_id: metadata.active_version.clone(),
-                last_computed_ms: computed_ms,
-                digest: None,
-                last_error: None,
-            },
-            ranges: crate::catalog::ProjectionHashCoverageMeta {
-                state: if ranges.is_empty() {
-                    crate::catalog::ProjectionVerificationState::Empty
-                } else {
-                    state.clone()
-                },
-                row_count: rows.len() as u64,
-                range_count: ranges.len() as u64,
-                source_checkpoint: metadata.source_checkpoint.clone(),
-                projection_version_id: metadata.active_version.clone(),
-                last_computed_ms: computed_ms,
-                digest: None,
-                last_error: None,
-            },
-            root: crate::catalog::ProjectionHashCoverageMeta {
-                state,
-                row_count: root.row_count,
-                range_count: root.range_count,
-                source_checkpoint: metadata.source_checkpoint.clone(),
-                projection_version_id: metadata.active_version.clone(),
-                last_computed_ms: computed_ms,
-                digest: Some(root.digest.clone()),
-                last_error: None,
-            },
-        };
-        self.put_projection_metadata(&metadata)
-    }
-
     fn mark_projection_hashes_stale(
         &self,
         collection: &str,
@@ -666,6 +639,27 @@ impl Midge {
         metadata.hashes.root.last_computed_ms = Some(now_ms());
         self.put_projection_metadata(&metadata)
     }
+}
+
+fn has_hash_debt(tx: &AdapterTransaction, collection: &str) -> Result<bool, CassieError> {
+    tx.get(&Midge::maintenance_debt_key(
+        collection,
+        super::maintenance::PROJECTION_HASH_ARTIFACT,
+    ))
+    .map(|value| value.is_some())
+    .map_err(CassieError::from)
+}
+
+pub(super) fn require_complete_hashes(
+    tx: &AdapterTransaction,
+    collection: &str,
+) -> Result<(), CassieError> {
+    if has_hash_debt(tx, collection)? {
+        return Err(CassieError::Execution(format!(
+            "projection hashes are incomplete for '{collection}': maintenance is pending"
+        )));
+    }
+    Ok(())
 }
 
 fn hash_algorithm_metadata() -> crate::catalog::ProjectionHashAlgorithmMeta {

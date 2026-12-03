@@ -327,7 +327,7 @@ impl Midge {
         super::schema_write_control::pause_before_schema_write_commit(
             super::schema_write_control::SchemaWritePausePoint::CollectionCreate,
         );
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok((
             !schema_exists && existing_metadata.is_none(),

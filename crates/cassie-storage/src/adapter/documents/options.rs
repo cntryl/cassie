@@ -63,22 +63,6 @@ impl DocumentWriteBatchOptions {
     }
 
     #[must_use]
-    pub fn sync(commit: WriteOptions) -> Self {
-        Self {
-            commit,
-            data_database: None,
-            additional_data_writes: Vec::new(),
-            rollup_change_fields: Vec::new(),
-            publication_marker: None,
-            refresh_after_commit: true,
-            normalized_vector_collection: None,
-            record_rollup_maintenance_debt: false,
-            record_materialized_projection_maintenance_debt: false,
-            replay: None,
-        }
-    }
-
-    #[must_use]
     pub fn buffered(commit: WriteOptions) -> Self {
         Self {
             commit,

@@ -1,5 +1,7 @@
 //! A declared replayable SQL transaction keeps its rows and checkpoint atomic across restart.
 
+use std::io::Write;
+
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
 
@@ -168,21 +170,45 @@ fn should_recover_the_projection_atomically_without_a_shutdown() {
 
 const KILL_PATH: &str = "CASSIE_TEST_KILL_CHILD_PATH";
 const KILL_MODE: &str = "CASSIE_TEST_KILL_CHILD_MODE";
+const KILL_METADATA_FAILURE: &str = "CASSIE_TEST_KILL_METADATA_FAILURE";
+const COMMITTED_MARKER: &str = "cassie-restart-child-commit-acknowledged";
 const KILL_CHILD: &str =
     "app::projection_sql_restart_tests::should_commit_then_abort_as_the_kill_child";
 
 /// Runs this test binary as a child that commits and then aborts without any
 /// shutdown, so the store is left exactly as a killed process leaves it.
 fn commit_in_a_child_that_aborts(path: &std::path::Path, mode: &str) {
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    commit_in_a_child_with_failure_that_aborts(path, mode, false);
+}
+
+fn commit_in_a_child_with_failure_that_aborts(
+    path: &std::path::Path,
+    mode: &str,
+    metadata_failure: bool,
+) {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", KILL_CHILD, "--test-threads=1"])
         .env(KILL_PATH, path)
         .env(KILL_MODE, mode)
+        .env(
+            KILL_METADATA_FAILURE,
+            if metadata_failure { "1" } else { "0" },
+        )
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .stderr(std::process::Stdio::piped())
+        .output()
         .unwrap();
-    assert!(!status.success());
+    assert!(!output.status.success());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(output.status.signal(), Some(6), "child did not abort");
+    }
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(COMMITTED_MARKER),
+        "child did not acknowledge its commit: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn recovered_tables(path: &std::path::Path) -> [usize; 2] {
@@ -207,22 +233,94 @@ fn should_commit_then_abort_as_the_kill_child() {
 
     // Act
     declare_mode_and_write(&cassie, &session, mode.to_str().unwrap(), 3);
+    let metadata_failure = std::env::var(KILL_METADATA_FAILURE).as_deref() == Ok("1");
+    if metadata_failure {
+        crate::midge::adapter::set_projection_metadata_persistence_failure_point(true);
+    }
     run(&cassie, &session, "COMMIT");
+    if metadata_failure {
+        let checkpoint = cassie.midge.canonical_collection_name("restart_checkpoint");
+        assert!(cassie
+            .midge
+            .has_projection_hash_maintenance_debt(&checkpoint)
+            .unwrap());
+        assert!(cassie.midge.root_hash(&checkpoint).unwrap().is_none());
+    }
+    writeln!(std::io::stderr(), "{COMMITTED_MARKER}").unwrap();
+    std::io::stderr().flush().unwrap();
 
     // Assert: unreachable. The process ends here without running any teardown.
     std::process::abort();
 }
 
 #[test]
-fn should_recover_a_strict_declared_commit_after_the_process_is_killed() {
+fn should_repair_failed_replayable_hash_publication_after_process_loss() {
+    // Arrange
+    let path = path();
+    commit_in_a_child_with_failure_that_aborts(&path, "replayable", true);
+
+    // Act
+    let recovered = open_after_kill(&path);
+    let session = recovered.create_session("projector", None);
+    let source = recovered
+        .midge
+        .canonical_collection_name("restart_checkpoint");
+    let manifest = recovered
+        .midge
+        .projection_manifest_snapshot(&source, true)
+        .unwrap();
+
+    // Assert
+    let data = recovered
+        .execute_sql(
+            &session,
+            "SELECT value FROM restart_data ORDER BY value",
+            vec![],
+        )
+        .unwrap();
+    let checkpoint = recovered
+        .execute_sql(&session, "SELECT position FROM restart_checkpoint", vec![])
+        .unwrap();
+    assert_eq!(
+        data.rows(),
+        &[
+            vec![crate::types::Value::Int64(0)],
+            vec![crate::types::Value::Int64(1)],
+            vec![crate::types::Value::Int64(2)]
+        ]
+    );
+    assert_eq!(checkpoint.rows(), &[vec![crate::types::Value::Int64(1)]]);
+    let root = manifest.root.expect("repaired checkpoint root");
+    assert_eq!(root.row_count, 1);
+    assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));
+    assert!(!recovered
+        .midge
+        .has_projection_hash_maintenance_debt(&source)
+        .unwrap());
+}
+
+#[test]
+fn should_reject_strict_declaration_before_persisting_the_transaction() {
     // Arrange
     let path = path();
 
     // Act
-    commit_in_a_child_that_aborts(&path, "strict");
+    let cassie = open(&path);
+    let session = cassie.create_session("projector", None);
+    create_tables(&cassie, &session);
+    run(&cassie, &session, "BEGIN");
+    let rejected = cassie.execute_sql(
+        &session,
+        "SET LOCAL cassie.projection_write_mode = 'strict'",
+        vec![],
+    );
+    assert!(rejected.is_err());
+    run(&cassie, &session, "ROLLBACK");
+    cassie.shutdown();
+    drop(cassie);
 
     // Assert
-    assert_eq!(recovered_tables(&path), [3, 1]);
+    assert_eq!(recovered_tables(&path), [0, 0]);
 }
 
 #[test]
@@ -236,4 +334,57 @@ fn should_recover_a_replayable_commit_all_or_nothing_after_the_process_is_killed
 
     // Assert
     assert!(tables == [3, 1] || tables == [0, 0]);
+}
+
+#[test]
+fn should_replay_from_the_recovered_checkpoint_after_a_replayable_process_loss() {
+    // Arrange
+    let path = path();
+    commit_in_a_child_that_aborts(&path, "replayable");
+    let recovered = open_after_kill(&path);
+    let session = recovered.create_session("projector", None);
+    let rows = |sql| {
+        recovered
+            .execute_sql(&session, sql, vec![])
+            .unwrap()
+            .rows()
+            .to_vec()
+    };
+    let checkpoint_before = rows("SELECT position FROM restart_checkpoint");
+    let data_before = rows("SELECT value FROM restart_data ORDER BY value");
+    let expected_data = vec![
+        vec![crate::types::Value::Int64(0)],
+        vec![crate::types::Value::Int64(1)],
+        vec![crate::types::Value::Int64(2)],
+    ];
+    let expected_checkpoint = vec![vec![crate::types::Value::Int64(1)]];
+
+    // Act
+    if checkpoint_before.is_empty() {
+        declare_and_write(&recovered, &session, 3);
+        run(&recovered, &session, "COMMIT");
+    }
+    let data_after = rows("SELECT value FROM restart_data ORDER BY value");
+    let checkpoint_after = rows("SELECT position FROM restart_checkpoint");
+
+    // Assert
+    assert!(
+        (checkpoint_before.is_empty() && data_before.is_empty())
+            || (checkpoint_before == expected_checkpoint && data_before == expected_data)
+    );
+    assert_eq!(data_after, expected_data);
+    assert_eq!(checkpoint_after, expected_checkpoint);
+    for table in ["restart_data", "restart_checkpoint"] {
+        let collection = recovered.midge.canonical_collection_name(table);
+        let manifest = recovered
+            .midge
+            .projection_manifest_snapshot(&collection, true)
+            .unwrap();
+        let root = manifest.root.expect("recovered current hash root");
+        assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));
+        assert!(!recovered
+            .midge
+            .has_projection_hash_maintenance_debt(&collection)
+            .unwrap());
+    }
 }

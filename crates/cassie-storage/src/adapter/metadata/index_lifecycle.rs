@@ -66,7 +66,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(metadata)
     }
@@ -162,7 +162,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         publish(metadata);
         Ok(())
@@ -220,7 +220,7 @@ impl Midge {
             } else {
                 let mut tx = self.begin_schema_rw_tx()?;
                 let id = Self::allocate_object_id_to_tx(&mut tx)?;
-                tx.commit(self.write_options_sync())
+                tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)?;
                 id
             };

@@ -88,7 +88,7 @@ impl RetainedRowFence {
             retained();
         }
         controls.check_interruption()?;
-        let options = self.midge.write_options_sync();
+        let options = self.midge.write_options_buffered();
         self.transaction
             .commit(options)
             .map_err(|error| match error {

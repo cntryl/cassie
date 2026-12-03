@@ -43,7 +43,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&metadata.name)?;
         metadata.database_id = Self::ensure_database_identity(&mut tx)?;
         Self::write_property_graph(&mut tx, &metadata)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(metadata)
     }
@@ -87,7 +87,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(canonical_name)?;
         tx.delete(key_encoding::property_graph_key(canonical_name))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -106,7 +106,7 @@ impl Midge {
         tx.delete(key_encoding::property_graph_key(previous_name))
             .map_err(CassieError::from)?;
         Self::write_property_graph(&mut tx, renamed)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 }

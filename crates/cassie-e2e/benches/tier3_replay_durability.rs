@@ -1,4 +1,4 @@
-//! Local strict or buffered replay evidence. One process owns one fresh engine.
+//! Local buffered replay evidence. One process owns one fresh engine.
 //! Results report foreground native commits and engine-wide sync counters separately.
 
 use cassie::app::{Cassie, ProjectionReplayBatch, ProjectionReplayEvent};
@@ -129,21 +129,14 @@ fn create_fixture(
 }
 
 /// Populates duplicate/no-op inputs before the measured counter window.
-fn seed_workload(
-    cassie: &Cassie,
-    mode: ReplayMode,
-    workload: Workload,
-    inputs: &mut [ProjectionReplayBatch],
-) {
+fn seed_workload(cassie: &Cassie, workload: Workload, inputs: &mut [ProjectionReplayBatch]) {
     if workload != Workload::Apply {
         // Populate the same row/checkpoint shape before measurement. Duplicate
         // lanes repeat those event ids; no-op lanes submit empty batches.
         for batch in &*inputs {
-            match mode {
-                ReplayMode::Strict => cassie.replay_projection_batch_strict(batch.clone()),
-                _ => cassie.replay_projection_batch(batch.clone()),
-            }
-            .expect("seed replay workload");
+            cassie
+                .replay_projection_batch(batch.clone())
+                .expect("seed replay workload");
         }
         if workload == Workload::Noop {
             for batch in inputs {
@@ -168,10 +161,7 @@ fn measure_batch(
         result.expect("SQL projector transaction");
         commits
     } else {
-        let (report, commits) = observe_native_commits(|| match mode {
-            ReplayMode::Strict => cassie.replay_projection_batch_strict(batch),
-            _ => cassie.replay_projection_batch(batch),
-        });
+        let (report, commits) = observe_native_commits(|| cassie.replay_projection_batch(batch));
         let report = report.expect("replay batch");
         assert_eq!(
             (report.applied_event_count, report.skipped_duplicate_count),
@@ -182,8 +172,12 @@ fn measure_batch(
     let elapsed_ns = start.elapsed().as_nanos();
     assert_eq!(
         commits.first_policy,
-        Some(mode.native_policy()),
+        Some(mode::LOCAL_NATIVE_POLICY),
         "native commit must match the selected benchmark profile"
+    );
+    assert_eq!(
+        commits.local_buffered_attempts, commits.attempted,
+        "every foreground commit must use the local buffered policy"
     );
     (elapsed_ns, commits)
 }
@@ -250,7 +244,7 @@ fn run_producer() {
     create_fixture(&cassie, &session, mode, shape);
     let projection = cassie.midge.canonical_collection_name("replay_bench");
     let mut inputs = prepare_batches(&projection, batches, batch_size);
-    seed_workload(&cassie, mode, workload, &mut inputs);
+    seed_workload(&cassie, workload, &mut inputs);
     let setup_ns = setup_start.elapsed().as_nanos();
     let before = cassie
         .midge
@@ -293,7 +287,7 @@ fn run_producer() {
             "mode": mode.label(),
             "shape": shape.label(),
             "workload": workload.label(),
-            "selected_primary_policy": mode.native_policy(),
+            "selected_primary_policy": mode::LOCAL_NATIVE_POLICY,
             "query_memory_budget_bytes": query_memory_budget_bytes,
             "query_timeout_ms": query_timeout_ms,
             "submitted_events": submitted_events,

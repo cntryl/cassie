@@ -1,12 +1,211 @@
 # Replay maintenance coalescing: proof gate
 
+## Superseding buffered storage policy (2026-12-02)
+
+Cassie-owned Midge transactions request WAL-backed publication under the
+[SQL transaction contract](sql-replayable-transaction-contract.md). Local and
+memory writes use `Buffered` and cloud writes use `CloudAsync`. Ordinary SQL and
+maintenance use this policy without a transaction declaration. Synchronous
+durability requests are rejected. Compatibility admission and native lifecycle
+and resource-pressure flushes have their own ordering requirements.
+
+For SQL writes with a confirmed native `Buffered` commit, generation-checked
+rollup cleanup drops its transaction when the debt key is absent. A present
+debt still uses the fenced delete. The eager hash path can publish its root and
+metadata together after checking relation identity, generation and observed
+metadata. Maintenance debt remains available for repair when a publication
+fails. [Projection replay contracts](projection-replay-contracts.md) describe
+how hash reads handle outstanding debt.
+
+Maintenance still runs in the write path. The deferred-work designs below
+retain their ownership, conflict, snapshot and recovery proof obligations.
+Recovery and latency qualification require evidence from the buffered path.
+
+## Historical design and evidence
+
+The following sections record the earlier replay-only policy, source and
+experiments. Their synchronous commit and strict-promotion descriptions apply
+to those revisions.
+
+### Projection-write latency direction (2026-12-02)
+
+Cassie's local read-model path should acknowledge a replayable projector
+transaction after its row and checkpoint mutations are accepted together with
+Midge's buffered WAL policy. Rebuildable maintenance must not force the writer
+to wait for synchronous publication when correct reads and recovery can be
+preserved through durable debt and an exact fallback. Ordinary SQL, declared
+strict transactions, and transactions promoted by non-replayable effects keep
+their existing strict policy. This is a target contract; existing post-commit
+paths still perform synchronous writes until each is changed and qualified.
+
+The primary transaction must preserve atomic rows, checkpoint, transactional
+indexes, collection generations, and applicable maintenance debt. An admitted
+buffered commit can be lost after a crash; recovery must use the recovered
+Cassie checkpoint and replay retained source events. Do not replace buffered
+WAL with `best_effort` or claim power-loss qualification from a process restart.
+The exact final effective policy and known successful commit outcome, rather
+than the requested setting alone, select any replayable-only path. A failed or
+unknown outcome must retain its existing conflict and recovery fencing.
+
+Deferred work needs a bounded owner, durable and generation-checked artifact
+ownership, retry and restart behavior, and snapshot-consistent query fallbacks.
+Column-batch readers already reject debt; other paths require proof before they
+can defer work. In particular, direct row-hash reads, hash listings, manifest
+export, projection freshness views, rollups, materialized projections, concurrent
+index creation, and retained statement snapshots must not silently report stale
+artifacts as current. A process-local queue alone is not recovery evidence, and
+a generation alone cannot identify every same-generation debt replacement.
+The worker and persistent ownership contract remain unselected pending that
+proof; no background repair implementation or latency achievement is claimed.
+
+#### Selected first increment: omit an absent rollup-debt deletion
+
+Rollup refresh currently performs its existing work and then attempts a
+generation-fenced debt deletion even when the rollup-debt key is absent. The
+empty native transaction uses a synchronous policy and can act as an incidental
+durability barrier for earlier buffered writes. The selected local replayable
+increment leaves all refresh, index, column, hash, and other artifact work in
+place. After an actual successful, final local buffered SQL transaction, its
+rollup-debt cleanup may read the debt key in the existing short-lived,
+generation-checked transaction. If that key is absent in the transaction's
+snapshot, it drops the transaction without writing or committing. This makes
+no inference about whether an index, rollup, or future maintenance is needed.
+A debt inserted concurrently after the absence read survives because this
+branch performs no mutation. A present debt retains the existing fenced delete
+and synchronous commit. Unknown outcomes are not retried.
+
+Removing the empty synchronous commit deliberately removes its incidental
+barrier: an acknowledged buffered transaction can disappear after a crash,
+consistent with the replayable policy. It can also remove a prefix barrier for
+other earlier buffered commits in the same Midge engine; those commits retain
+their own documented durability policies. The existing primary strict commit and
+all strict/default, mixed-effect, cloud, staged-DDL, direct replay API,
+standalone COPY, and present-debt paths retain their current behavior. COPY
+inside an explicit transaction follows that transaction's actual final policy:
+it is eligible when wholly replayable and follows the strict path when promoted.
+This is a narrow
+acknowledgement change, not a claim that the complete transaction has no other
+synchronous work or meets the latency target.
+
+Before qualification, synchronized regressions must establish absent versus
+concurrently inserted debt, existing debt and a real rollup, relation/generation
+replacement, actual final buffered versus strict/default/mixed policy, and
+restart plus replay from the recovered checkpoint. Observe the relevant native
+commit source, distinguish an absent unexecuted baseline from measured RED, and
+retain the full ordered gate. Recheck final-head caller-thread commit attempts
+and engine-wide WAL counters separately; a skipped native call is not itself a
+measurement of filesystem syncs or p50 improvement.
+
+#### Bounded same-transaction hash construction: investigation only
+
+The published Midge 0.7 transaction scan merges the transaction's write intents
+with its snapshot, so a bounded heap-row scan can in principle see both prior
+rows and this transaction's staged puts and deletes. The existing 256-row hash
+segments can all shift after an insertion or deletion; a candidate must calculate
+every affected segment and root. A current root does not prove that external
+raw writes maintained row hashes. The exposed row-hash timestamps also require
+an explicit compatibility decision if unchanged row hashes are reused.
+
+The source-backed Jev choice selected retaining the existing path while the
+bounded authoritative-scan alternative is unproven (0.90 versus 0.10); hash
+reuse received 0.00. Adversarial leads for phantom rows, lock inversion, failure
+and unknown outcomes, atomic snapshot changes, true count and byte limits, and
+observable timestamps each require focused evidence. Jev is not proof. A
+candidate must guard the entire scan-to-commit interval against both adapter
+range deletes and escaped native writable transactions without deadlocking with
+repeatable-read commits, preserve the existing raw interop boundary, and fall
+back before staging any partial derived publication when eligibility fails.
+The proposed true 512-row cap would stop covering the growing data collection
+after row 512; the checkpoint collection remains small, and the baseline's
+metadata-based threshold may itself be stale. Missing or stale metadata cannot
+establish an exact larger-table count. No
+same-transaction hash publication is selected or implemented by this record.
+
+#### Selected next increment: one eager root and metadata publication
+
+For the private finishing path of a known-successful, explicitly replayable
+local buffered SQL transaction only, the existing eager hash rebuild keeps its
+row scan, canonical row and range writes, range layout, threshold and debt
+recording. Its final newly built root and merged projection-hash metadata may
+publish together in one synchronous transaction in the owning database family.
+The same snapshot must establish the original relation identity and built
+generation, and the write must assert the exact observed metadata so a
+concurrent checkpoint, version, definition or other metadata update cannot be
+overwritten. Existing definition compatibility checks and metadata-persistence
+failure injection apply. A known conflict or failure leaves the primary write
+committed and hash maintenance debt available for the existing repair path;
+an unknown native outcome quarantines the instance and is never retried blindly.
+No new debt deletion is combined with this transaction. Direct rebuild, strict,
+default, promoted, cloud, staged, and direct replay paths retain their existing
+publication order and barriers.
+
+The storage helper is public only to cross the engine/storage crate boundary;
+it does not itself authenticate SQL mode or the primary commit receipt. Its
+caller must supply a relation identity from an exact, known-successful native
+buffered SQL commit whose sealed effective policy is replayable. The engine
+call site enforces this precondition. Existing public direct-rebuild and
+maintenance entry points keep their original behavior.
+
+This deliberately changes the replayable private path's observable intermediate
+state. Today a root can be synchronously durable and visible with older metadata
+before a later metadata failure; the combined transaction publishes both or
+neither, and a failure may leave no current root while debt remains. A crash can
+likewise preserve a different prefix before this synchronous transaction. The
+atomic row/checkpoint transaction and its replayable WAL policy do not change.
+The root API returns no root when one is missing or generation-mismatched, and
+the debt remains eligible for retry. Range-list and metadata readers do not
+generally consult that debt; startup may continue after a repair failure, so
+each affected reader must be verified individually and metadata alone must not
+be represented as proof of a current root. This change does not
+solve the existing same-generation debt ownership problem and does not optimize
+the stale-coverage branch of the growing data collection above the threshold.
+
+Jev selected this narrowly scoped root-plus-metadata option at 0.92, conditional
+on focused proof; existing behavior scored 0.07. Required synchronized tests
+cover metadata changes between snapshot and commit, relation replacement and
+generation change, metadata and row-batch failpoints, known failure and unknown
+before/after native publication, repair and local process restart, snapshot
+observations, strict/direct controls and actual native sync counts. Authored
+tests are not execution evidence; the full source review and ordered gate
+remain required.
+
+#### Measured pgwire COPY-probe lead
+
+The projector's simple BEGIN, SET LOCAL and COMMIT messages each reach the
+`pgwire_copy_parse` blocking worker, even though the COPY parser rejects their
+leading keyword. A fixed-size ASCII check can identify a subset of those
+non-COPY inputs without scanning unbounded SQL on the connection task. This is
+an attribution lead, not an implemented optimization or a claim that COPY
+parsing is the dominant end-to-end cost.
+The preliminary local and memory per-exchange worker observations used source
+`dcecc555b0d12693caed121f71c6c3337eaed5ad`, the
+`replay-benchmark-observation` feature, three warmups and ten samples under
+contention. Their global counters may include other work and are not latency
+acceptance evidence. Local receipts were retained under the integration
+worktree's ignored `target/assembly-line/projection-write/preliminary-worker-{local,memory}.json`.
+
+The worker also runs the deferred schema-cleanup sweep before simple-query
+preflight. Cleanup markers are durable and `pending_schema_cleanups()` reads
+storage; no reliable cheap in-memory absence indicator has been established.
+A pending index cleanup can prevent index-name reuse, so omitting or moving the
+sweep for arbitrary SQL can change the next statement's outcome. The worker
+also owns the existing debug-injected retryable failure boundary. Any future
+bypass must preserve COPY/error routing, cleanup timing or an explicitly selected
+replacement contract, worker ownership and cancellation, and error precedence;
+it needs synchronized real-wire and pending-cleanup coverage. Existing
+`docs/pgwire-blocking-cleanup.md` remains authoritative for started workers.
+Jev selected proof before implementation (1.0) over immediate bypass (0.0),
+with cleanup eligibility, worker lifetime, and error precedence as specific
+leads; that result is not executable evidence. This bundle retains the existing
+COPY worker while those obligations are open.
+
 Issue [#1277](https://github.com/cntryl/cassie/issues/1277) investigates a
 bounded optimization of replay's postcommit maintenance. This document records
 an implementation candidate and its proof obligations; it does not assert that
 coalescing is implemented or qualified. Until the obligations below are met,
 existing maintenance remains authoritative.
 
-## Candidate and scope
+### Candidate and scope
 
 For a standalone native replay with no observed column index, retain a Midge
 Data-family read-write transaction beginning after the primary replay commit and
@@ -29,7 +228,7 @@ outcome-unknown continues to use the existing publication recovery fence and mus
 not be described as a rollback. Whether its handling preserves all current replay
 acknowledgement semantics must be proven before implementation.
 
-## Facts and unresolved proof
+### Facts and unresolved proof
 
 Published Midge 0.5.2 assertions compare the transaction's frozen snapshot and
 reject a later sequence change on the asserted key, including change-and-revert.
@@ -74,7 +273,7 @@ The preceding points are acceptance work, not executable evidence. This proposal
 does not change the published Midge dependency or on-disk debt format, downgrade
 WAL durability, or alter strict replay.
 
-### Snapshot-owner limitation
+#### Snapshot-owner limitation
 
 Midge's transaction owns a snapshot pin, and its timeout handling warns but
 retains that pin until the transaction closes; it does not provide a public
@@ -87,7 +286,7 @@ routing alone does not establish the bound. Any new persistent revision or
 staged-assertion support requires its own documented contract and migration or
 lifecycle proof; no unpublished Midge capability is assumed.
 
-## Selected outcome for #1277 (2026-11-15)
+### Selected outcome for #1277 (2026-11-15)
 
 Current post-write maintenance is retained unchanged. Every candidate above
 that removes or coalesces a synchronous maintenance commit is still blocked by
@@ -120,7 +319,7 @@ contract, deterministic index-lifecycle and restart tests for a changed
 maintenance path, and matched latency comparison) apply to a future
 optimization and stay open on #1277.
 
-## Selected reduction: buffered intermediate hash rebuild commits (2026-11-15)
+### Selected reduction: buffered intermediate hash rebuild commits (2026-11-15)
 
 Supersedes "current post-write maintenance is retained unchanged" for the eager
 projection hash rebuild only. The candidates above stay blocked; this one does

@@ -49,6 +49,8 @@ pub struct PgwireSnapshot {
     pub active_overflow_connections: u64,
     pub admission_events_total: BTreeMap<String, u64>,
     pub active_password_auth_workers: u64,
+    #[cfg(feature = "replay-benchmark-observation")]
+    pub worker_observations: BTreeMap<String, super::PgwireWorkerTotals>,
     pub active_sessions: u64,
     pub sessions_started_total: u64,
     pub sessions_finished_total: u64,

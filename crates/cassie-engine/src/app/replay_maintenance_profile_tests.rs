@@ -1,4 +1,4 @@
-//! Derived state after replay under the strict and replayable profiles (#1277).
+//! Derived state after buffered SQL and replay writes (#1277).
 //!
 //! The eager hash rebuild buffers its intermediate commits. These tests pin
 //! what a reader and a later repair observe for each index lifecycle and for an
@@ -11,11 +11,11 @@ use crate::types::Value;
 
 #[derive(Clone, Copy, Debug)]
 enum Profile {
-    Strict,
+    DefaultSql,
     Replayable,
 }
 
-const PROFILES: [Profile; 2] = [Profile::Strict, Profile::Replayable];
+const PROFILES: [Profile; 2] = [Profile::DefaultSql, Profile::Replayable];
 
 struct Fixture {
     cassie: Cassie,
@@ -66,6 +66,14 @@ impl Fixture {
     }
 
     fn replay(&self, profile: Profile, position: u64, title: &str) {
+        if matches!(profile, Profile::DefaultSql) {
+            self.run("BEGIN");
+            self.run(&format!(
+                "INSERT INTO maintained_docs (title) VALUES ('{title}')"
+            ));
+            self.run("COMMIT");
+            return;
+        }
         let batch = ProjectionReplayBatch {
             projection: self.projection.clone(),
             source_identity: "orders".to_owned(),
@@ -79,11 +87,7 @@ impl Fixture {
                 payload: Some(serde_json::json!({"title": title})),
             }],
         };
-        let report = match profile {
-            Profile::Strict => self.cassie.replay_projection_batch_strict(batch),
-            Profile::Replayable => self.cassie.replay_projection_batch(batch),
-        }
-        .unwrap();
+        let report = self.cassie.replay_projection_batch(batch).unwrap();
         assert_eq!(report.applied_event_count, 1);
     }
 

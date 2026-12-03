@@ -172,7 +172,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         #[cfg(test)]
         super::index_publication::replay_tests::after_vector_journal();
@@ -196,7 +196,7 @@ impl Midge {
                     .map_err(CassieError::from)?;
             }
             // Injected storage failures stay aimed at the data commit that follows staging.
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)
         })
     }
@@ -270,7 +270,7 @@ impl Midge {
                 }
             }
         } else if !rows.is_empty() {
-            let mut options = DocumentWriteBatchOptions::sync(self.write_options_sync());
+            let mut options = DocumentWriteBatchOptions::buffered(self.write_options_buffered());
             options.publication_marker =
                 Some((marker.clone(), pending.publication_id.as_bytes().to_vec()));
             options.record_rollup_maintenance_debt = pending.record_rollup_maintenance_debt;
@@ -324,7 +324,7 @@ impl Midge {
             &publication.index.name,
         ))
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -348,7 +348,7 @@ impl Midge {
     ) -> Result<(), CassieError> {
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         tx.delete(marker).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -419,7 +419,7 @@ impl Midge {
             for (key, _) in chunk {
                 tx.delete(key.clone()).map_err(CassieError::from)?;
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
         }
         Ok(())
@@ -474,7 +474,7 @@ impl Midge {
                 for (key, _) in chunk {
                     tx.delete(key.clone()).map_err(CassieError::from)?;
                 }
-                tx.commit(self.write_options_sync())
+                tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)?;
             }
 
@@ -492,7 +492,7 @@ impl Midge {
                         tx.delete(key.clone()).map_err(CassieError::from)?;
                     }
                 }
-                tx.commit(self.write_options_sync())
+                tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)?;
             }
         }

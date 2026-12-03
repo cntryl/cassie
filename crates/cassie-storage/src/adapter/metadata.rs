@@ -71,7 +71,7 @@ impl Midge {
     fn allocate_object_id_once(&self) -> Result<u64, CassieError> {
         let mut tx = self.begin_schema_rw_tx()?;
         let id = Self::allocate_object_id_to_tx(&mut tx)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(id)
     }
@@ -183,7 +183,7 @@ impl Midge {
                     data_tx.delete(key).map_err(CassieError::from)?;
                 }
                 data_tx
-                    .commit(self.write_options_sync())
+                    .commit(self.write_options_buffered())
                     .map_err(CassieError::from)?;
             }
             check_index_drop_failure_point()?;
@@ -191,7 +191,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&stored_collection)?;
         tx.delete(Self::index_key(&stored_collection, &stored_name))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -226,7 +226,7 @@ impl Midge {
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(Self::rollup_key(&metadata.name), value, None)
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -281,7 +281,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&source)?;
         tx.delete(Self::rollup_key(&stored_name))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -298,7 +298,7 @@ impl Midge {
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(Self::retention_key(&metadata.name), value, None)
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -351,7 +351,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&collection)?;
         tx.delete(Self::retention_key(&stored_name))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -364,7 +364,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         tx.delete(Self::vector_index_key(collection, field))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
 
         let prefixes = [
@@ -388,7 +388,7 @@ impl Midge {
             ))
             .map_err(CassieError::from)?;
         data_tx
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -409,7 +409,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -453,7 +453,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -506,7 +506,7 @@ impl Midge {
             .map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(Self::constraints_key(&collection), value, None)
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -585,7 +585,7 @@ impl Midge {
         stats.built_generation = self.collection_generation(&collection)?;
         let mut tx = self.begin_data_rw_tx_for(&collection)?;
         Self::save_cardinality_stats_to_tx(&mut tx, &collection, &stats)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -598,7 +598,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&collection)?;
         tx.delete(Self::cardinality_key(&collection))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -672,7 +672,7 @@ impl Midge {
         let value =
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(key, value, None).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -722,7 +722,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&canonical)?;
         tx.delete(Self::function_key(&canonical))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -742,7 +742,7 @@ impl Midge {
         let value =
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(key, value, None).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -792,7 +792,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&canonical)?;
         tx.delete(Self::procedure_key(&canonical))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -813,7 +813,7 @@ impl Midge {
         let value =
             serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(key, value, None).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -862,7 +862,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&canonical)?;
         tx.delete(Self::view_key(&canonical))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -876,7 +876,7 @@ impl Midge {
         let value =
             serde_json::to_vec(metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
         tx.put(key, value, None).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }
@@ -930,7 +930,7 @@ impl Midge {
             Self::delete_aws_iam_bindings_to_tx(&mut tx, role.object_id)?;
         }
         tx.delete(role_key).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }

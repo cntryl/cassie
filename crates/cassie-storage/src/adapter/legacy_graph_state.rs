@@ -40,7 +40,7 @@ impl Midge {
             for key in keys {
                 tx.delete(key).map_err(CassieError::from)?;
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
         }
         Ok(removed)

@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1921,
-    "rust_files": 1882,
-    "rust_test_declarations": 12011,
+    "files": 1922,
+    "rust_files": 1883,
+    "rust_test_declarations": 12018,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12038,
+    "registered_rust_instances": 12045,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -6725,8 +6725,8 @@
       }
     },
     {
-      "id": "tests/bench_diagnostics/replay_mode.rs::should_default_to_strict_replay_mode",
-      "name": "should_default_to_strict_replay_mode",
+      "id": "tests/bench_diagnostics/replay_mode.rs::should_default_to_buffered_replay_mode",
+      "name": "should_default_to_buffered_replay_mode",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
       "line": 10,
       "end_line": 19,
@@ -6737,7 +6737,7 @@
       "instances": [
         {
           "suite": "bench_diagnostics",
-          "name": "replay_mode::should_default_to_strict_replay_mode"
+          "name": "replay_mode::should_default_to_buffered_replay_mode"
         }
       ],
       "attributes": [
@@ -6756,11 +6756,11 @@
       }
     },
     {
-      "id": "tests/bench_diagnostics/replay_mode.rs::should_select_each_explicit_replay_mode",
-      "name": "should_select_each_explicit_replay_mode",
+      "id": "tests/bench_diagnostics/replay_mode.rs::should_accept_only_the_supported_local_replay_mode",
+      "name": "should_accept_only_the_supported_local_replay_mode",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
       "line": 22,
-      "end_line": 31,
+      "end_line": 33,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -6768,7 +6768,7 @@
       "instances": [
         {
           "suite": "bench_diagnostics",
-          "name": "replay_mode::should_select_each_explicit_replay_mode"
+          "name": "replay_mode::should_accept_only_the_supported_local_replay_mode"
         }
       ],
       "attributes": [
@@ -6790,8 +6790,8 @@
       "id": "tests/bench_diagnostics/replay_mode.rs::should_reject_unknown_replay_mode",
       "name": "should_reject_unknown_replay_mode",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
-      "line": 34,
-      "end_line": 43,
+      "line": 36,
+      "end_line": 45,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -6821,8 +6821,8 @@
       "id": "tests/bench_diagnostics/replay_mode.rs::should_reject_non_unicode_replay_mode",
       "name": "should_reject_non_unicode_replay_mode",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
-      "line": 47,
-      "end_line": 57,
+      "line": 49,
+      "end_line": 59,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -6853,8 +6853,8 @@
       "id": "tests/bench_diagnostics/replay_mode.rs::should_report_the_selected_replay_api_policy",
       "name": "should_report_the_selected_replay_api_policy",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
-      "line": 60,
-      "end_line": 83,
+      "line": 62,
+      "end_line": 78,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -6884,8 +6884,8 @@
       "id": "tests/bench_diagnostics/replay_mode.rs::should_select_sql_projector_replay_modes",
       "name": "should_select_sql_projector_replay_modes",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
-      "line": 86,
-      "end_line": 105,
+      "line": 81,
+      "end_line": 100,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -6915,8 +6915,8 @@
       "id": "tests/bench_diagnostics/replay_mode.rs::should_select_indexed_shape_unless_unindexed_is_requested",
       "name": "should_select_indexed_shape_unless_unindexed_is_requested",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
-      "line": 108,
-      "end_line": 123,
+      "line": 103,
+      "end_line": 118,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -6946,8 +6946,8 @@
       "id": "tests/bench_diagnostics/replay_mode.rs::should_select_distinct_replay_workload_expectations",
       "name": "should_select_distinct_replay_workload_expectations",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
-      "line": 126,
-      "end_line": 143,
+      "line": 121,
+      "end_line": 138,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -6977,8 +6977,8 @@
       "id": "tests/bench_diagnostics/replay_mode.rs::should_reject_ledger_workloads_for_sql_projector_lanes",
       "name": "should_reject_ledger_workloads_for_sql_projector_lanes",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
-      "line": 146,
-      "end_line": 161,
+      "line": 141,
+      "end_line": 156,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7008,8 +7008,8 @@
       "id": "tests/bench_diagnostics/replay_mode.rs::should_accept_a_complete_bucket_of_exact_title_values",
       "name": "should_accept_a_complete_bucket_of_exact_title_values",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
-      "line": 167,
-      "end_line": 176,
+      "line": 162,
+      "end_line": 171,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7039,8 +7039,8 @@
       "id": "tests/bench_diagnostics/replay_mode.rs::should_reject_invalid_title_bucket_results",
       "name": "should_reject_invalid_title_bucket_results",
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
-      "line": 179,
-      "end_line": 197,
+      "line": 174,
+      "end_line": 192,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -360424,6 +360424,223 @@
       }
     },
     {
+      "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_default_row_inserts_in_each_transaction_mode",
+      "name": "should_buffer_default_row_inserts_in_each_transaction_mode",
+      "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+      "line": 31,
+      "end_line": 49,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "buffered_model_writes::should_buffer_default_row_inserts_in_each_transaction_mode"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "storage",
+        "directory": "tests/storage_indexes/storage",
+        "file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_property_graph_writes",
+      "name": "should_buffer_property_graph_writes",
+      "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+      "line": 52,
+      "end_line": 77,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "buffered_model_writes::should_buffer_property_graph_writes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "storage",
+        "directory": "tests/storage_indexes/storage",
+        "file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_writes_to_column_tables",
+      "name": "should_buffer_writes_to_column_tables",
+      "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+      "line": 80,
+      "end_line": 99,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "buffered_model_writes::should_buffer_writes_to_column_tables"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "storage",
+        "directory": "tests/storage_indexes/storage",
+        "file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_time_series_index_maintenance",
+      "name": "should_buffer_time_series_index_maintenance",
+      "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+      "line": 102,
+      "end_line": 128,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "buffered_model_writes::should_buffer_time_series_index_maintenance"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "storage",
+        "directory": "tests/storage_indexes/storage",
+        "file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_time_series_retention_over_rollups",
+      "name": "should_buffer_time_series_retention_over_rollups",
+      "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+      "line": 131,
+      "end_line": 163,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "buffered_model_writes::should_buffer_time_series_retention_over_rollups"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "aggregates/grouping",
+        "directory": "tests/storage_indexes/aggregates/grouping",
+        "file": "tests/storage_indexes/aggregates/grouping/buffered_model_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_hnsw_index_maintenance",
+      "name": "should_buffer_hnsw_index_maintenance",
+      "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+      "line": 166,
+      "end_line": 190,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "buffered_model_writes::should_buffer_hnsw_index_maintenance"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "storage",
+        "directory": "tests/storage_indexes/storage",
+        "file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/storage_indexes/storage/buffered_model_writes.rs::should_buffer_ivfflat_index_maintenance",
+      "name": "should_buffer_ivfflat_index_maintenance",
+      "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+      "line": 193,
+      "end_line": 221,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "buffered_model_writes::should_buffer_ivfflat_index_maintenance"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "storage",
+        "directory": "tests/storage_indexes/storage",
+        "file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/storage_indexes/storage/column_name_reuse_resolution.rs::should_read_null_for_readded_column_on_every_read_path",
       "name": "should_read_null_for_readded_column_on_every_read_path",
       "current_file": "tests/storage_indexes/storage/column_name_reuse_resolution.rs",
@@ -374027,8 +374244,8 @@
       "current_file": "tests/bench_diagnostics/replay_mode.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 197,
-      "sha256": "11b1a6dda83611334fbb1d669f28a39c8c0498e0944a456a6519445d14b53bb3",
+      "lines": 192,
+      "sha256": "079450db6cf80d1eeff2420d90be39cfcb17d4c56dce1048428770ac1273f745",
       "test_declarations": 11,
       "registered_suites": [
         "bench_diagnostics"
@@ -379140,8 +379357,8 @@
       "current_file": "tests/domain_models/time_series/mixed_workload.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 685,
-      "sha256": "2cff575733e1da26bea6f2e440bbf8467849c779117e8206ff7a3a0c77d6ad9a",
+      "lines": 681,
+      "sha256": "51c7528f82bb0c9c8af1629025dd09ea881b80041ab2a8411133a849b0fd3a19",
       "test_declarations": 1,
       "registered_suites": [
         "domain_models"
@@ -399302,6 +399519,22 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/storage_indexes/storage/buffered_model_writes.rs",
+      "role": "test_module",
+      "action": "split_by_contract",
+      "lines": 221,
+      "sha256": "428c2daaf5a1a140e46d07e215f90bcc7b6974d3ca99164b23e2406dfe2653d7",
+      "test_declarations": 7,
+      "registered_suites": [
+        "storage_indexes"
+      ],
+      "destinations": [
+        "tests/storage_indexes/aggregates/grouping/buffered_model_writes.rs",
+        "tests/storage_indexes/storage/buffered_model_writes.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/storage_indexes/storage/column_name_reuse_resolution.rs",
       "role": "test_module",
       "action": "keep",
@@ -399485,8 +399718,8 @@
       "current_file": "tests/storage_indexes.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 131,
-      "sha256": "4706b3e66579de7787bd7569c96590077a217f5a957bf73ab98985b91b43fbe8",
+      "lines": 135,
+      "sha256": "0a4d15848793b4ec495105e0d1387685a6c510ef5632570f980f3a41d943dd62",
       "test_declarations": 0,
       "registered_suites": [
         "storage_indexes"

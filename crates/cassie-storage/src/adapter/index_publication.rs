@@ -216,7 +216,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(pending)
     }
@@ -339,7 +339,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         tx.delete(Self::index_publication_key(collection, name))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -404,7 +404,7 @@ impl Midge {
             ))
             .map_err(CassieError::from)?;
             return tx
-                .commit(self.write_options_sync())
+                .commit(self.write_options_buffered())
                 .map_err(CassieError::from);
         }
     }
@@ -421,7 +421,7 @@ impl Midge {
             None,
         )
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 }

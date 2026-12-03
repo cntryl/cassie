@@ -8,7 +8,7 @@ use super::{
 };
 
 const COLUMN_BATCH_ARTIFACT: &str = "column_batch";
-const PROJECTION_HASH_ARTIFACT: &str = "projection_hash";
+pub(super) const PROJECTION_HASH_ARTIFACT: &str = "projection_hash";
 pub(crate) const ROLLUP_ARTIFACT: &str = "rollup";
 pub(crate) const MATERIALIZED_PROJECTION_ARTIFACT: &str = "materialized_projection";
 const FULLTEXT_ARTIFACT_PREFIX: &str = "fulltext:";
@@ -216,11 +216,31 @@ impl Midge {
         target_generation: u64,
         row_delta: i64,
     ) -> Result<(), CassieError> {
+        self.complete_projection_hash_maintenance_inner(
+            collection,
+            target_generation,
+            row_delta,
+            None,
+        )
+    }
+
+    fn complete_projection_hash_maintenance_inner(
+        &self,
+        collection: &str,
+        target_generation: u64,
+        row_delta: i64,
+        replayable_relation: Option<u64>,
+    ) -> Result<(), CassieError> {
         let _source = super::commit_source::CommitSourceScope::enter(
             super::commit_source::CommitSource::HashMaintenance,
         );
-        let refresh = check_projection_hash_maintenance_failure_point()
-            .and_then(|()| self.refresh_projection_hashes_after_write(collection, row_delta));
+        let refresh = check_projection_hash_maintenance_failure_point().and_then(|()| {
+            self.refresh_projection_hashes_after_write_inner(
+                collection,
+                row_delta,
+                replayable_relation,
+            )
+        });
         if let Err(error) = refresh {
             self.record_maintenance_failure(
                 collection,
@@ -239,15 +259,32 @@ impl Midge {
         artifact: &str,
         target_generation: u64,
     ) -> Result<(), CassieError> {
+        self.clear_maintenance_debt_inner(collection, artifact, target_generation, false)
+    }
+
+    fn clear_maintenance_debt_inner(
+        &self,
+        collection: &str,
+        artifact: &str,
+        target_generation: u64,
+        skip_absent: bool,
+    ) -> Result<(), CassieError> {
         let collection = self.canonical_collection_name(collection);
         let Some(mut tx) = self.begin_maintenance_debt_change(&collection, target_generation)?
         else {
             return Ok(());
         };
+        let debt_key = Self::maintenance_debt_key(&collection, artifact);
+        if skip_absent && tx.get(&debt_key).map_err(CassieError::from)?.is_none() {
+            #[cfg(test)]
+            tests::pause_after_debt_read();
+            #[cfg(feature = "replay-benchmark-observation")]
+            super::native_metrics::observe_empty_rollup_cleanup_skip();
+            return Ok(());
+        }
         #[cfg(test)]
         tests::pause_after_debt_read();
-        tx.delete(Self::maintenance_debt_key(&collection, artifact))
-            .map_err(CassieError::from)?;
+        tx.delete(debt_key).map_err(CassieError::from)?;
         self.commit_maintenance_debt_change(tx, &collection, target_generation)
     }
 
@@ -330,7 +367,7 @@ impl Midge {
         collection: &str,
         target_generation: u64,
     ) -> Result<(), CassieError> {
-        match tx.commit(self.write_options_sync()) {
+        match tx.commit(self.write_options_buffered()) {
             Err(AdapterCommitError::Native(cntryl_midge::MidgeError::WriteConflict(_)))
                 if self.collection_generation(collection)? != target_generation =>
             {
@@ -361,6 +398,22 @@ impl Midge {
         target_generation: u64,
     ) -> Result<(), CassieError> {
         self.clear_maintenance_debt(collection, ROLLUP_ARTIFACT, target_generation)
+    }
+
+    /// Clears existing rollup debt, without publishing an empty cleanup when absent.
+    ///
+    /// This is only for a known-successful local buffered SQL commit. The
+    /// absence branch omits an otherwise empty buffered publication.
+    ///
+    /// # Errors
+    /// Returns an error when the debt cannot be read or removed.
+    #[doc(hidden)]
+    pub fn clear_rollup_maintenance_debt_if_present(
+        &self,
+        collection: &str,
+        target_generation: u64,
+    ) -> Result<(), CassieError> {
+        self.clear_maintenance_debt_inner(collection, ROLLUP_ARTIFACT, target_generation, true)
     }
 
     ///
@@ -404,6 +457,46 @@ impl Midge {
         row_delta: i64,
         changed_ids: &[String],
     ) -> Result<(), CassieError> {
+        self.refresh_document_maintenance_after_commit_inner(
+            collection,
+            row_delta,
+            changed_ids,
+            None,
+        )
+    }
+
+    /// Finish maintenance after a confirmed local buffered SQL commit.
+    ///
+    /// The caller must establish that the exact owning native commit succeeded
+    /// with buffered local policy and that `relation_id` was captured from that commit. This
+    /// method does not authenticate those facts. Other callers must use
+    /// `refresh_document_maintenance_after_commit`.
+    ///
+    /// # Errors
+    /// Returns an error if maintenance cannot be refreshed.
+    #[doc(hidden)]
+    pub fn refresh_replayable_sql_maintenance_after_commit(
+        &self,
+        collection: &str,
+        row_delta: i64,
+        changed_ids: &[String],
+        relation_id: u64,
+    ) -> Result<(), CassieError> {
+        self.refresh_document_maintenance_after_commit_inner(
+            collection,
+            row_delta,
+            changed_ids,
+            Some(relation_id),
+        )
+    }
+
+    fn refresh_document_maintenance_after_commit_inner(
+        &self,
+        collection: &str,
+        row_delta: i64,
+        changed_ids: &[String],
+        replayable_relation: Option<u64>,
+    ) -> Result<(), CassieError> {
         let generation = self.collection_generation(collection)?;
         if self
             .collection_uses_column_store(collection)
@@ -415,8 +508,12 @@ impl Midge {
         }
         let column_batches =
             self.complete_column_batch_maintenance(collection, generation, Some(changed_ids));
-        let projection_hashes =
-            self.complete_projection_hash_maintenance(collection, generation, row_delta);
+        let projection_hashes = self.complete_projection_hash_maintenance_inner(
+            collection,
+            generation,
+            row_delta,
+            replayable_relation,
+        );
         column_batches.and(projection_hashes)
     }
 

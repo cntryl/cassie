@@ -491,7 +491,7 @@ fn should_capture_matching_validation_views_while_a_publisher_waits() {
         .expect("seed transaction");
     seed.put(key.to_vec(), b"before".to_vec(), None)
         .expect("seed");
-    seed.commit(midge.write_options_sync())
+    seed.commit(midge.write_options_buffered())
         .expect("seed commit");
     let request = TestRequest::default();
     let other = Arc::clone(&midge);
@@ -523,7 +523,7 @@ fn should_capture_matching_validation_views_while_a_publisher_waits() {
                     .put(key.to_vec(), b"after".to_vec(), None)
                     .expect("competing row");
                 writer
-                    .commit(other.write_options_sync())
+                    .commit(other.write_options_buffered())
                     .expect("competing commit");
             });
             waiting_rx
@@ -542,7 +542,7 @@ fn should_capture_matching_validation_views_while_a_publisher_waits() {
             &crate::adapter::transactions::ExpectedStorageValue::Present(visible.to_vec()),
         )
         .expect("assert retained view");
-    let validation = fence.commit(midge.write_options_sync());
+    let validation = fence.commit(midge.write_options_buffered());
 
     // Assert
     assert_eq!(visible.as_ref(), b"before");

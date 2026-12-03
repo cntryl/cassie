@@ -249,7 +249,7 @@ fn should_refuse_database_drop_for_a_current_row_without_catalog_or_sidecars() {
         .put(key.clone(), row.clone(), None)
         .expect("store raw row");
     writer
-        .commit(midge.write_options_sync())
+        .commit(midge.write_options_buffered())
         .expect("publish raw row");
     assert_eq!(
         midge.database_catalog_entries(database).expect("catalog"),
@@ -294,7 +294,7 @@ fn should_refuse_database_drop_for_retained_hash_or_catalog_contents() {
     let key = super::key_encoding::row_hash_key("retained_hash.public.docs", "native-row");
     writer.put(key, vec![1], None).expect("store retained hash");
     writer
-        .commit(midge.write_options_sync())
+        .commit(midge.write_options_buffered())
         .expect("publish retained hash");
     midge
         .create_collection(
@@ -349,16 +349,6 @@ pub(super) fn pause_after_drop_resolution() {
     }
 }
 
-thread_local! {
-    static AFTER_DROP_REGISTRY_RETIREMENT: RefCell<Option<DropPause>> = const { RefCell::new(None) };
-}
-
-pub(super) fn pause_after_drop_registry_retirement() {
-    if let Some(pause) = AFTER_DROP_REGISTRY_RETIREMENT.with(RefCell::take) {
-        pause();
-    }
-}
-
 #[test]
 fn should_recover_retired_drop_without_discarding_the_recreated_database() {
     // Arrange
@@ -372,9 +362,7 @@ fn should_recover_retired_drop_without_discarding_the_recreated_database() {
     let original = midge.database_family(database).unwrap().name().to_owned();
     let cancellation = RequestCancellation::new();
     let controls = TestRequest::with_cancellation(cancellation.clone());
-    AFTER_DROP_REGISTRY_RETIREMENT.with(|slot| {
-        slot.replace(Some(Box::new(move || cancellation.cancel())));
-    });
+    let _observer = Midge::observe_next_database_retirement_for_test(move || cancellation.cancel());
 
     // Act
     let interrupted = {
@@ -392,7 +380,7 @@ fn should_recover_retired_drop_without_discarding_the_recreated_database() {
         .database_tx(database, super::TransactionMode::ReadWrite)
         .unwrap();
     write.put(key.clone(), row.clone(), None).unwrap();
-    write.commit(midge.write_options_sync()).unwrap();
+    write.commit(midge.write_options_buffered()).unwrap();
     drop(midge);
 
     // Assert
@@ -538,7 +526,7 @@ fn write_after_drop_empty_check(
             .and_then(|mut tx| {
                 tx.put(key.to_vec(), row.to_vec(), None)
                     .map_err(CassieError::from)?;
-                tx.commit(midge.write_options_sync())
+                tx.commit(midge.write_options_buffered())
                     .map_err(CassieError::from)
             });
         release.send(()).expect("resume database retirement");

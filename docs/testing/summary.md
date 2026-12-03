@@ -4,11 +4,11 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 1921 |
-| Rust files | 1882 |
-| Rust test declarations | 12011 |
+| Files under `tests/` | 1922 |
+| Rust files | 1883 |
+| Rust test declarations | 12018 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12038 |
+| Static Rust registration instances | 12045 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -68,7 +68,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [sql_queries](inventory/sql_queries.md) | 2137 | 0 |
 | [sql_relation_identifiers](inventory/sql_relation_identifiers.md) | 8 | 0 |
 | [sql_set_operations](inventory/sql_set_operations.md) | 12 | 0 |
-| [storage_indexes](inventory/storage_indexes.md) | 300 | 0 |
+| [storage_indexes](inventory/storage_indexes.md) | 307 | 0 |
 | [support](inventory/support.md) | 27 | 0 |
 | [temporal_predicate_literals](inventory/temporal_predicate_literals.md) | 1 | 0 |
 | [test_inventory](inventory/test_inventory.md) | 6 | 0 |

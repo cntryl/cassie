@@ -58,7 +58,7 @@ impl Midge {
                 None,
             )
             .map_err(CassieError::from)?;
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
             check_unique_constraint_cleanup_failure_point()?;
             self.complete_unique_constraint_cleanup(&cleanup)
@@ -113,7 +113,7 @@ impl Midge {
                 for (key, _) in entries {
                     tx.delete(key).map_err(CassieError::from)?;
                 }
-                tx.commit(self.write_options_sync())
+                tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)?;
             }
         }
@@ -123,7 +123,7 @@ impl Midge {
             &cleanup.collection,
         ))
         .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 }

@@ -1,6 +1,5 @@
 //! A real failed adapter proposal precedes resolver effects and native Data retry.
 use super::*;
-use crate::app::ProjectionCommitPolicy;
 use crate::catalog::SequenceCursor;
 use crate::config::CassieRuntimeConfig;
 use crate::midge::adapter::{
@@ -131,7 +130,6 @@ enum Event {
         data: usize,
     },
     Resolved {
-        policy: ProjectionCommitPolicy,
         native: SequenceCursor,
         published: SequenceCursor,
     },
@@ -205,13 +203,12 @@ fn sequence(cassie: &Cassie) -> crate::catalog::SequenceMeta {
         .unwrap()
 }
 
-pub(super) fn resolved(cassie: &Cassie, staging: &CassieSession) {
+pub(super) fn resolved(cassie: &Cassie) {
     WITNESS.with(|slot| {
         if let Some(witness) = slot.borrow_mut().as_mut() {
             let published = sequence(cassie);
             let native = cassie.midge.get_sequence(&published.name).unwrap().unwrap();
             witness.events.push(Event::Resolved {
-                policy: staging.projection_commit_policy(false),
                 native: native.cursor(),
                 published: published.cursor(),
             });
@@ -379,11 +376,7 @@ fn assert_successful_retry(sequence_effect: bool) {
     } else {
         fixture.cursor
     };
-    let expected_policy = if sequence_effect {
-        DurabilityPolicy::Sync
-    } else {
-        DurabilityPolicy::Buffered
-    };
+    let expected_policy = DurabilityPolicy::Buffered;
 
     // Assert
     result.unwrap();
@@ -397,11 +390,6 @@ fn assert_successful_retry(sequence_effect: bool) {
             },
             Event::ResolverEntered { data: 0 },
             Event::Resolved {
-                policy: if sequence_effect {
-                    ProjectionCommitPolicy::Strict
-                } else {
-                    ProjectionCommitPolicy::Replayable
-                },
                 native: expected_cursor,
                 published: expected_cursor
             },
@@ -416,18 +404,15 @@ fn assert_successful_retry(sequence_effect: bool) {
         1,
         "actual native Data attempts: {report:?}"
     );
-    assert_eq!(
-        report.data[0].policy,
-        if sequence_effect {
-            "local_sync"
-        } else {
-            "local_buffered"
-        }
-    );
+    assert_eq!(report.data[0].policy, "local_buffered");
     assert!(report.data[0].succeeded);
     assert!(!report.data[0].outcome_unknown);
     assert_eq!(report.native.failed, 0);
     assert_eq!(report.native.outcome_unknown, 0);
+    assert_eq!(
+        report.native.empty_rollup_cleanup_skips, 2,
+        "the confirmed buffered retry selects cleanup behavior"
+    );
     assert_eq!(rows.rows(), &[vec![Value::Int64(1)]]);
     assert_eq!(checkpoint.rows(), &[vec![Value::Int64(7)]]);
     let published = sequence(&fixture.cassie);
@@ -458,7 +443,7 @@ fn assert_successful_retry(sequence_effect: bool) {
 }
 
 #[test]
-fn should_promote_a_real_unique_failure_resolver_sequence_to_a_strict_data_retry() {
+fn should_preserve_the_resolver_sequence_effect_with_a_buffered_data_retry() {
     // Arrange / Act / Assert: the helper executes the real losing-upsert branch and exact phase oracle.
     assert_successful_retry(true);
 }
@@ -504,6 +489,7 @@ fn should_fence_an_unknown_response_after_native_data_success_without_resolving_
     );
     assert!(report.native.succeeded > 0);
     assert_eq!(report.native.failed, 0);
+    assert_eq!(report.native.empty_rollup_cleanup_skips, 0);
     assert_eq!(
         report.native.outcome_unknown, 0,
         "native success precedes the simulated unknown response"

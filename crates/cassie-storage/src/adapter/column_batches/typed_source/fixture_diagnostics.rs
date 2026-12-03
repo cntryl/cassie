@@ -55,7 +55,7 @@ impl Midge {
             None,
         )
         .map_err(StorageError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(StorageError::from)
     }
 

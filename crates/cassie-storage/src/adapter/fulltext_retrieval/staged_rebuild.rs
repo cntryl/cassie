@@ -56,7 +56,7 @@ impl Midge {
         let mut tx = self.begin_data_rw_tx_for(&collection)?;
         tx.delete(Self::fulltext_index_key(relation_id, index_id))
             .map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         let prefix = Self::fulltext_index_artifact_prefix(relation_id, index_id);
         tally.pieces_deleted = self.delete_fulltext_artifacts_in_batches(&collection, &prefix)?;
@@ -71,7 +71,7 @@ impl Midge {
                 tx.put(key.clone(), value.clone(), None)
                     .map_err(CassieError::from)?;
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
         }
 
@@ -87,7 +87,7 @@ impl Midge {
         if let Some(pause) = pause {
             pause_before_schema_write_commit(pause);
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(tally)
     }
@@ -116,7 +116,7 @@ impl Midge {
             for key in keys {
                 tx.delete(key).map_err(CassieError::from)?;
             }
-            tx.commit(self.write_options_sync())
+            tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
         }
     }

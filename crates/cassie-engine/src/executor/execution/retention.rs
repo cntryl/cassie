@@ -280,6 +280,7 @@ fn enforce_with_held_referential_gates(
         &crate::midge::adapter::documents::RollupSourceChangeReport::default(),
         user_functions,
         controls,
+        false,
     )?;
     Ok((deleted, skipped, timestamp_millis(enforce_at)))
 }

@@ -1,6 +1,10 @@
 // Consolidated integration suite: storage_indexes.
 // Shared fixtures live in tests/support; former test targets remain named modules.
 
+#[cfg(feature = "replay-benchmark-observation")]
+#[path = "storage_indexes/storage/buffered_model_writes.rs"]
+mod buffered_model_writes;
+
 #[path = "storage_indexes/storage/columnar_lifecycle.rs"]
 mod columnar_lifecycle;
 #[path = "storage_indexes/storage/in_memory.rs"]

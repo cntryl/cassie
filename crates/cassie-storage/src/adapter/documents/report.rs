@@ -149,6 +149,9 @@ pub struct DocumentWriteBatchReport {
     pub stats: crate::operation_stats::ProjectionWriteStats,
     pub data_epoch: Option<u64>,
     pub rollup_changes: RollupSourceChangeReport,
+    /// The owning batch was confirmed by a native local buffered commit.
+    /// Staged overlays and suppressed publications never set this receipt.
+    pub native_buffered_commit: bool,
 }
 
 impl DocumentWriteBatchReport {

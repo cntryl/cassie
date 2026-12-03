@@ -59,7 +59,7 @@ impl Midge {
         namespaces.sort();
         namespaces.dedup();
         Self::save_namespaces(&mut tx, &namespaces)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok((namespace, types))
     }

@@ -29,8 +29,8 @@ pub(super) fn writer_loop(
         let started = Instant::now();
         let commit_gate = shared.writer_gate.lock().expect("writer gate mutex");
         cassie
-            .replay_projection_batch_strict(batch)
-            .unwrap_or_else(|error| panic!("strict projection writer failed: {error}"));
+            .replay_projection_batch(batch)
+            .unwrap_or_else(|error| panic!("projection writer failed: {error}"));
         drop(commit_gate);
         shared.record_commit(&mutations, started.elapsed());
     }

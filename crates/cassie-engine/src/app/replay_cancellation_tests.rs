@@ -169,8 +169,7 @@ fn should_report_success_when_canceled_after_native_commit_confirmation() {
     });
 
     // Act
-    let result =
-        cassie.replay_projection_batch_strict_cancellable(batch(&projection), &cancellation);
+    let result = cassie.replay_projection_batch_cancellable(batch(&projection), &cancellation);
     let state = replay_state(&cassie, &projection);
     let catalog_checkpoint = cassie
         .catalog
@@ -213,8 +212,7 @@ fn should_report_unknown_outcome_instead_of_cancellation_after_submission() {
     crate::midge::adapter::inject_native_commit_unknown_after_success();
 
     // Act
-    let result =
-        cassie.replay_projection_batch_strict_cancellable(batch(&projection), &cancellation);
+    let result = cassie.replay_projection_batch_cancellable(batch(&projection), &cancellation);
     let fenced = cassie.midge.projection_metadata(&projection);
     cassie.shutdown();
     drop(cassie);

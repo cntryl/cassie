@@ -27,7 +27,7 @@ impl Midge {
             .map_err(|error| CassieError::Parse(format!("serialize object comment: {error}")))?;
         let mut tx = self.begin_database_adapter_tx(&database, TransactionMode::ReadWrite)?;
         tx.put(key, value, None).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -98,7 +98,7 @@ impl Midge {
         );
         let mut tx = self.begin_database_adapter_tx(&database, TransactionMode::ReadWrite)?;
         tx.delete(key).map_err(CassieError::from)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -115,7 +115,7 @@ impl Midge {
     ) -> Result<(), CassieError> {
         let mut tx = self.begin_database_adapter_tx(database, TransactionMode::ReadWrite)?;
         Self::delete_object_comments_for_object_to_tx(&mut tx, class_oid, object_oid)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 

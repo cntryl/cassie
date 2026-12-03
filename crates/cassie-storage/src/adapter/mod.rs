@@ -40,7 +40,8 @@ mod iam_role_bindings;
 mod native_metrics;
 #[cfg(feature = "replay-benchmark-observation")]
 pub use native_metrics::{
-    observe_native_commits, NativeCommitObservation, NativeDurabilityMetrics,
+    observe_native_commits, observe_pgwire_post_commit, observe_pgwire_worker,
+    NativeCommitObservation, NativeDurabilityMetrics, PgwireWorkerObservation,
 };
 mod object_comments;
 mod publication;
@@ -590,7 +591,7 @@ impl Midge {
         let mut tx = self.begin_schema_rw_tx()?;
         let next = Self::load_schema_epoch_from_tx(&tx)?.saturating_add(1);
         Self::save_schema_epoch_to_tx(&mut tx, next)?;
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(next)
     }

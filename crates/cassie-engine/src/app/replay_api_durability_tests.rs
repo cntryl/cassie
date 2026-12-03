@@ -34,6 +34,31 @@ fn batch(projection: &str) -> ProjectionReplayBatch {
 }
 
 #[test]
+fn should_reject_strict_replay_without_applying_rows_or_checkpoint() {
+    // Arrange
+    let (cassie, projection) = fixture();
+    let before = cassie
+        .midge
+        .projection_metadata(&projection)
+        .unwrap()
+        .unwrap();
+
+    // Act
+    let result = cassie.replay_projection_batch_strict(batch(&projection));
+    let after = cassie
+        .midge
+        .projection_metadata(&projection)
+        .unwrap()
+        .unwrap();
+    let document = cassie.midge.get_document(&projection, "doc-1").unwrap();
+
+    // Assert
+    assert!(result.is_err());
+    assert!(document.is_none());
+    assert_eq!(after.source_checkpoint, before.source_checkpoint);
+}
+
+#[test]
 fn should_use_buffered_wal_for_default_replay() {
     // Arrange
     let (cassie, projection) = fixture();
@@ -60,7 +85,7 @@ fn should_use_buffered_wal_for_default_replay() {
 }
 
 #[test]
-fn should_use_synchronous_wal_for_strict_replay() {
+fn should_not_submit_a_strict_replay_commit() {
     // Arrange
     let (cassie, projection) = fixture();
 
@@ -69,9 +94,8 @@ fn should_use_synchronous_wal_for_strict_replay() {
         observe_native_commits(|| cassie.replay_projection_batch_strict(batch(&projection)));
 
     // Assert
-    assert_eq!(result.unwrap().applied_event_count, 1);
-    assert_eq!(writes.first_policy, Some("local_sync"));
-    assert!(writes.local_sync_attempts > 0);
+    assert!(result.is_err());
+    assert_eq!(writes.attempted, 0);
     assert_eq!(writes.primary_buffered_attempts, 0);
     assert_eq!(writes.best_effort_attempts, 0);
     assert_eq!(
@@ -82,7 +106,7 @@ fn should_use_synchronous_wal_for_strict_replay() {
             .unwrap()
             .source_checkpoint
             .as_deref(),
-        Some("checkpoint-1")
+        None
     );
 }
 
@@ -90,9 +114,7 @@ fn should_use_synchronous_wal_for_strict_replay() {
 fn should_use_replayable_policy_for_metadata_only_batches() {
     // Arrange
     let (cassie, projection) = fixture();
-    cassie
-        .replay_projection_batch_strict(batch(&projection))
-        .unwrap();
+    cassie.replay_projection_batch(batch(&projection)).unwrap();
     let mut empty = batch(&projection);
     empty.batch_id = "empty".to_owned();
     empty.events.clear();
@@ -115,12 +137,10 @@ fn should_use_replayable_policy_for_metadata_only_batches() {
 }
 
 #[test]
-fn should_use_strict_policy_for_metadata_only_batches() {
+fn should_reject_strict_metadata_only_batches_without_writes() {
     // Arrange
     let (cassie, projection) = fixture();
-    cassie
-        .replay_projection_batch_strict(batch(&projection))
-        .unwrap();
+    cassie.replay_projection_batch(batch(&projection)).unwrap();
     let mut empty = batch(&projection);
     empty.batch_id = "empty".to_owned();
     empty.events.clear();
@@ -132,14 +152,10 @@ fn should_use_strict_policy_for_metadata_only_batches() {
         observe_native_commits(|| cassie.replay_projection_batch_strict(batch(&projection)));
 
     // Assert
-    assert_eq!(empty_result.unwrap().applied_event_count, 0);
-    assert_eq!(duplicate_result.unwrap().skipped_duplicate_count, 1);
-    assert_eq!(empty_writes.first_policy, Some("local_sync"));
-    assert_eq!(duplicate_writes.first_policy, Some("local_sync"));
-    assert!(empty_writes.local_sync_attempts > 0);
-    assert!(duplicate_writes.local_sync_attempts > 0);
-    assert_eq!(empty_writes.local_buffered_attempts, 0);
-    assert_eq!(duplicate_writes.local_buffered_attempts, 0);
+    assert!(empty_result.is_err());
+    assert!(duplicate_result.is_err());
+    assert_eq!(empty_writes.attempted, 0);
+    assert_eq!(duplicate_writes.attempted, 0);
 }
 
 fn delete_missing(projection: &str) -> ProjectionReplayBatch {
@@ -157,9 +173,7 @@ fn delete_missing(projection: &str) -> ProjectionReplayBatch {
 fn should_use_replayable_policy_for_missing_row_deletion() {
     // Arrange
     let (cassie, projection) = fixture();
-    cassie
-        .replay_projection_batch_strict(batch(&projection))
-        .unwrap();
+    cassie.replay_projection_batch(batch(&projection)).unwrap();
 
     // Act
     let (result, writes) =
@@ -182,12 +196,10 @@ fn should_use_replayable_policy_for_missing_row_deletion() {
 }
 
 #[test]
-fn should_use_strict_policy_for_missing_row_deletion() {
+fn should_reject_strict_missing_row_deletion_without_advancing_checkpoint() {
     // Arrange
     let (cassie, projection) = fixture();
-    cassie
-        .replay_projection_batch_strict(batch(&projection))
-        .unwrap();
+    cassie.replay_projection_batch(batch(&projection)).unwrap();
 
     // Act
     let (result, writes) = observe_native_commits(|| {
@@ -195,8 +207,8 @@ fn should_use_strict_policy_for_missing_row_deletion() {
     });
 
     // Assert
-    assert_eq!(result.unwrap().applied_event_count, 1);
-    assert_eq!(writes.first_policy, Some("local_sync"));
+    assert!(result.is_err());
+    assert_eq!(writes.attempted, 0);
     assert_eq!(writes.best_effort_attempts, 0);
     assert_eq!(
         cassie
@@ -206,25 +218,19 @@ fn should_use_strict_policy_for_missing_row_deletion() {
             .unwrap()
             .source_checkpoint
             .as_deref(),
-        Some("checkpoint-2")
+        Some("checkpoint-1")
     );
 }
 
-fn cloud_policy_case(
-    configured_strict: bool,
-    explicit_strict: bool,
-) -> (u64, Option<&'static str>, u64) {
+fn cloud_policy_case() -> (u64, Option<&'static str>, u64) {
     let path = std::env::temp_dir().join(format!(
         "cassie-replay-cloud-policy-{}",
         uuid::Uuid::new_v4()
     ));
     let config = CassieRuntimeConfig::default();
-    let midge = crate::midge::adapter::Midge::new_cloud_simulated_for_test(
-        &path,
-        &config.database,
-        configured_strict,
-    )
-    .unwrap();
+    let midge =
+        crate::midge::adapter::Midge::new_cloud_simulated_for_test(&path, &config.database, false)
+            .unwrap();
     let cassie = Cassie::new_with_midge_and_config(std::sync::Arc::new(midge), config).unwrap();
     cassie.startup().unwrap();
     let session = cassie.create_session("tester", None);
@@ -236,13 +242,8 @@ fn cloud_policy_case(
         )
         .unwrap();
     let projection = cassie.midge.canonical_collection_name("replay_policy_docs");
-    let (result, writes) = observe_native_commits(|| {
-        if explicit_strict {
-            cassie.replay_projection_batch_strict(batch(&projection))
-        } else {
-            cassie.replay_projection_batch(batch(&projection))
-        }
-    });
+    let (result, writes) =
+        observe_native_commits(|| cassie.replay_projection_batch(batch(&projection)));
     let applied = result.unwrap().applied_event_count;
     cassie.shutdown();
     drop(session);
@@ -254,21 +255,11 @@ fn cloud_policy_case(
 #[test]
 fn should_apply_selected_cloud_policy_to_replay_commit() {
     // Arrange
-    let cases = [(false, false), (false, true), (true, false), (true, true)];
-
     // Act
-    let observed = cases.map(|(configured, explicit)| cloud_policy_case(configured, explicit));
+    let observed = cloud_policy_case();
 
     // Assert
-    assert_eq!(
-        observed,
-        [
-            (1, Some("cloud_async"), 0),
-            (1, Some("cloud_strict"), 0),
-            (1, Some("cloud_strict"), 0),
-            (1, Some("cloud_strict"), 0),
-        ]
-    );
+    assert_eq!(observed, (1, Some("cloud_async"), 0));
 }
 
 #[test]

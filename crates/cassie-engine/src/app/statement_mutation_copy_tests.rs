@@ -78,9 +78,7 @@ fn should_publish_acknowledged_copy_epoch_before_unavailable_finishing() {
     );
 
     // Act
-    cassie
-        .finish_acknowledged_copy_report(&table, report, Some(&controls))
-        .expect("mandatory memory barrier succeeds despite canceled maintenance");
+    cassie.finish_acknowledged_copy_report(&table, report, Some(&controls));
 
     // Assert
     assert!(cassie.runtime.data_epoch() > old_epoch);
@@ -209,9 +207,7 @@ fn should_preserve_replacement_owner_metadata_when_finishing_a_retired_copy() {
     let before = owner_snapshot(&cassie, &table);
 
     // Act
-    cassie
-        .finish_acknowledged_copy_report(&table, report, None)
-        .expect("retired finishing");
+    cassie.finish_acknowledged_copy_report(&table, report, None);
 
     // Assert
     assert_ne!(old_identity, new_identity);
@@ -223,7 +219,7 @@ fn should_preserve_replacement_owner_metadata_when_finishing_a_retired_copy() {
 }
 
 #[test]
-fn should_flush_the_copy_target_database_family() {
+fn should_publish_copy_without_a_durability_only_family_flush() {
     // Arrange
     let (cassie, admin, _) = fixture();
     cassie
@@ -260,7 +256,7 @@ fn should_flush_the_copy_target_database_family() {
     // Assert
     assert_eq!(affected, 1);
     assert_ne!(expected, default);
-    assert_eq!(actual, Some(expected));
+    assert_eq!(actual, None);
     assert_eq!(
         count(&cassie, &tenant, "SELECT id FROM tenant_copy"),
         vec![vec![Value::Int64(7)]]

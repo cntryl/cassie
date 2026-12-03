@@ -174,7 +174,7 @@ impl Midge {
         Self::save_collections(&mut schema_tx, &collections)?;
         schema_tx.delete(schema_key).map_err(CassieError::from)?;
         schema_tx
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(relation_id)
     }
@@ -246,7 +246,7 @@ impl Midge {
         }
         if !remove_name_keys {
             return data_tx
-                .commit(self.write_options_sync())
+                .commit(self.write_options_buffered())
                 .map_err(CassieError::from);
         }
         let debt_entries = collect_scan(
@@ -274,7 +274,7 @@ impl Midge {
             .delete(Self::root_hash_key(name))
             .map_err(CassieError::from)?;
         data_tx
-            .commit(self.write_options_sync())
+            .commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 }

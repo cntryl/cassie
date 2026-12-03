@@ -21,8 +21,51 @@ fn put(midge: &Midge, key: &[u8], value: &[u8]) {
         .put(key.to_vec(), value.to_vec(), None)
         .expect("put");
     transaction
-        .commit(midge.write_options_sync())
+        .commit(midge.write_options_buffered())
         .expect("commit");
+}
+
+#[test]
+fn should_scan_the_complete_staged_snapshot() {
+    // Arrange
+    let midge = memory_engine();
+    put(&midge, b"hash-proof/a", b"old-a");
+    put(&midge, b"hash-proof/b", b"old-b");
+    let mut tx = writer(&midge);
+    tx.put(b"hash-proof/a".to_vec(), b"new-a".to_vec(), None)
+        .unwrap();
+    tx.delete(b"hash-proof/b".to_vec()).unwrap();
+    tx.put(b"hash-proof/c".to_vec(), b"new-c".to_vec(), None)
+        .unwrap();
+    tx.put(b"hash-proof/d".to_vec(), b"new-d".to_vec(), None)
+        .unwrap();
+    tx.put(b"hash-proof/e".to_vec(), b"new-e".to_vec(), None)
+        .unwrap();
+
+    // Act
+    let scan = tx
+        .scan(
+            &cntryl_midge::Query::new()
+                .prefix(b"hash-proof/".as_slice().into())
+                .limit(3),
+        )
+        .unwrap();
+    let entries = scan
+        .map(|entry| {
+            let (key, value) = entry.unwrap();
+            (key.to_vec(), value.to_vec())
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(
+        entries,
+        vec![
+            (b"hash-proof/a".to_vec(), b"new-a".to_vec()),
+            (b"hash-proof/c".to_vec(), b"new-c".to_vec()),
+            (b"hash-proof/d".to_vec(), b"new-d".to_vec())
+        ]
+    );
 }
 
 #[test]
@@ -46,7 +89,7 @@ fn should_reject_retained_row_assertion_after_aba() {
         .expect("prepare retained writer");
 
     // Act
-    let result = retained.commit(midge.write_options_sync());
+    let result = retained.commit(midge.write_options_buffered());
 
     // Assert
     assert!(matches!(
@@ -90,7 +133,7 @@ fn should_allow_disjoint_retained_row_assertion_with_shared_metadata_write() {
         .put(shared.to_vec(), vec![1], None)
         .expect("shared metadata");
     other
-        .commit(midge.write_options_sync())
+        .commit(midge.write_options_buffered())
         .expect("commit other writer");
     let current = writer(&midge);
     let latest = current
@@ -107,7 +150,7 @@ fn should_allow_disjoint_retained_row_assertion_with_shared_metadata_write() {
         .expect("fresh derived metadata");
 
     // Act
-    let result = retained.commit(midge.write_options_sync());
+    let result = retained.commit(midge.write_options_buffered());
 
     // Assert
     result.expect("shared metadata is not a whole-write conflict fence");
@@ -145,7 +188,7 @@ fn should_expose_distinct_native_views_when_a_writer_bypasses_collection_gates()
             .put(row.to_vec(), b"after".to_vec(), None)
             .expect("native put");
         native
-            .commit(midge.write_options_sync())
+            .commit(midge.write_options_buffered())
             .expect("native commit");
         let newer = writer(&midge);
         (older, newer)
@@ -181,7 +224,7 @@ fn should_reject_a_newer_expected_value_against_an_older_assertion_snapshot() {
         .expect("assertion admission does not equate the two snapshots");
 
     // Act
-    let result = older.commit(midge.write_options_sync());
+    let result = older.commit(midge.write_options_buffered());
 
     // Assert
     assert!(matches!(
@@ -208,7 +251,7 @@ fn should_reject_assertion_only_retained_row_validation_after_aba() {
     put(&midge, row, b"original");
 
     // Act
-    let result = retained.commit(midge.write_options_sync());
+    let result = retained.commit(midge.write_options_buffered());
 
     // Assert
     assert!(matches!(
@@ -247,12 +290,12 @@ fn should_allow_disjoint_assertion_only_validation_without_mutating_shared_metad
         .put(shared.to_vec(), vec![1], None)
         .expect("other metadata");
     other
-        .commit(midge.write_options_sync())
+        .commit(midge.write_options_buffered())
         .expect("other commit");
 
     // Act
     retained
-        .commit(midge.write_options_sync())
+        .commit(midge.write_options_buffered())
         .expect("assertion-only disjoint validation");
 
     // Assert

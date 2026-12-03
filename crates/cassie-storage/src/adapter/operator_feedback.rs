@@ -61,7 +61,7 @@ impl Midge {
             tx.put(Self::runtime_feedback_key(key), value, None)
                 .map_err(CassieError::from)?;
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
 
@@ -91,7 +91,7 @@ impl Midge {
             tx.put(Self::runtime_feedback_key(key), value, None)
                 .map_err(CassieError::from)?;
         }
-        tx.commit(self.write_options_sync())
+        tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
     }

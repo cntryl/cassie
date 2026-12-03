@@ -418,13 +418,13 @@ mod tests {
         token
     }
 
-    fn assert_cloud_startup_and_mutations(strict: bool) {
+    fn assert_cloud_startup_and_mutations() {
         // Arrange
         let cache =
             std::env::temp_dir().join(format!("cassie-cloud-startup-{}", uuid::Uuid::new_v4()));
         let config = CassieRuntimeConfig::default();
         let midge = Arc::new(
-            Midge::new_cloud_simulated_for_test(&cache, &config.database, strict)
+            Midge::new_cloud_simulated_for_test(&cache, &config.database, false)
                 .expect("open simulated cloud"),
         );
         let cassie =
@@ -463,12 +463,24 @@ mod tests {
     #[test]
     fn should_support_background_cloud_storage_lifecycle() {
         // Arrange / Act / Assert
-        assert_cloud_startup_and_mutations(false);
+        assert_cloud_startup_and_mutations();
     }
 
     #[test]
-    fn should_support_strict_cloud_storage_lifecycle() {
-        // Arrange / Act / Assert
-        assert_cloud_startup_and_mutations(true);
+    fn should_reject_strict_cloud_storage_before_creating_a_cache() {
+        // Arrange
+        let cache =
+            std::env::temp_dir().join(format!("cassie-cloud-strict-{}", uuid::Uuid::new_v4()));
+        let config = CassieRuntimeConfig::default();
+
+        // Act
+        let result = Midge::new_cloud_simulated_for_test(&cache, &config.database, true);
+
+        // Assert
+        assert!(matches!(
+            result,
+            Err(cassie_storage::StorageError::Unsupported(_))
+        ));
+        assert!(!cache.exists());
     }
 }

@@ -123,7 +123,8 @@ pub struct Midge {
     pub(super) engine: Engine,
     write_policy: super::storage_config::WritePolicy,
     pub(super) native_memory_configuration: NativeMemoryConfiguration,
-    compatibility_gate: Mutex<()>,
+    compatibility_gate: Mutex<Option<storage_compatibility::Compatibility>>,
+    compatibility_is_memory: bool,
     bootstrap_gate: Mutex<()>,
     pub(super) storage_layout: OnceLock<StorageLayout>,
     pub(super) database_families: RwLock<BTreeMap<String, super::DatabaseFamily>>,
@@ -322,11 +323,13 @@ impl Midge {
         writer_handoff_enabled: bool,
     ) -> Result<Self, CassieError> {
         let native_memory_configuration = NativeMemoryConfiguration::from_options(&options);
+        let compatibility_is_memory = matches!(options.storage(), cntryl_midge::Storage::InMemory);
         Ok(Self {
             engine: open_midge_engine(options, writer_handoff_enabled)?,
             native_memory_configuration,
             write_policy,
-            compatibility_gate: Mutex::new(()),
+            compatibility_gate: Mutex::new(None),
+            compatibility_is_memory,
             bootstrap_gate: Mutex::new(()),
             storage_layout: OnceLock::new(),
             database_families: RwLock::new(BTreeMap::new()),
@@ -404,6 +407,12 @@ impl Midge {
         lease_ttl: std::time::Duration,
         lease_clock_skew_tolerance: std::time::Duration,
     ) -> Result<Self, CassieError> {
+        if strict {
+            return Err(CassieError::Unsupported(
+                "strict cloud durability is unavailable under Cassie's buffered WAL policy"
+                    .to_owned(),
+            ));
+        }
         let options = cntryl_midge::OpenOptions::cloud_simulated(
             cache_path.as_ref(),
             "cassie-test",
@@ -413,11 +422,7 @@ impl Midge {
         .lease_clock_skew_tolerance(lease_clock_skew_tolerance)
         .build()
         .map_err(CassieError::from)?;
-        let write_policy = if strict {
-            super::storage_config::WritePolicy::CloudStrict
-        } else {
-            super::storage_config::WritePolicy::CloudBackground
-        };
+        let write_policy = super::storage_config::WritePolicy::CloudBackground;
         Self::open_with_write_policy(options, default_database, write_policy, false)
     }
 
@@ -503,18 +508,8 @@ impl Midge {
     }
 
     #[must_use]
-    pub fn write_options_sync(&self) -> WriteOptions {
-        self.write_policy.sync()
-    }
-
-    #[must_use]
     pub fn write_options_replayable(&self) -> WriteOptions {
         self.write_policy.replayable()
-    }
-
-    #[must_use]
-    pub fn write_options_strict_replay(&self) -> WriteOptions {
-        self.write_policy.strict_replay()
     }
 
     #[must_use]
@@ -624,6 +619,7 @@ impl Midge {
         }
 
         self.ensure_lexkey_layout_ready(&schema)?;
+        self.fence_existing_storage_compatibility(schema.id())?;
         self.replay_database_lifecycle_operations(&schema)?;
         let default_family = self.ensure_default_database(&schema)?;
         let database_families = self.load_database_families(&schema)?;
@@ -647,7 +643,7 @@ impl Midge {
         if self.storage_layout.get().is_none() {
             #[cfg(test)]
             bootstrap_tests::before_bootstrap_gate();
-            let _guard = self.bootstrap_gate.lock();
+            let _guard = storage_compatibility::frontier::lock_interruptibly(&self.bootstrap_gate)?;
             if self.storage_layout.get().is_none() {
                 #[cfg(test)]
                 bootstrap_tests::initializing_bootstrap();
@@ -679,7 +675,7 @@ impl Midge {
                 }
                 tx.put(marker_key, key_encoding::LAYOUT_MARKER_VALUE.to_vec(), None)
                     .map_err(CassieError::from)?;
-                tx.commit(self.write_options_sync())
+                tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)
             }
         }
@@ -703,47 +699,6 @@ impl Midge {
                 None => Ok(()),
             },
         }
-    }
-
-    fn incompatible_layout_marker(value: &[u8]) -> CassieError {
-        let version = String::from_utf8_lossy(value);
-        let expected = String::from_utf8_lossy(key_encoding::LAYOUT_MARKER_VALUE);
-        let upgraded = storage_compatibility::V020_LAYOUT_VERSION;
-        CassieError::StorageBootstrap(format!(
-            "incompatible Midge storage layout: found marker '{version}'; expected baseline marker '{expected}' or upgrade marker '{upgraded}'; preserve the data directory and use a compatible Cassie reader"
-        ))
-    }
-
-    fn missing_layout_marker(family: &str) -> CassieError {
-        CassieError::StorageBootstrap(format!(
-            "missing persisted Midge storage layout marker: family '{family}' already exists or contains records; expected baseline marker '{}'; preserve the data directory and restore a validated backup",
-            key_encoding::LAYOUT_VERSION
-        ))
-    }
-
-    fn existing_unmarked_family(&self) -> Result<Option<String>, CassieError> {
-        for family in self
-            .engine
-            .list_column_families()
-            .map_err(CassieError::from)?
-        {
-            if !matches!(
-                family.name(),
-                super::SCHEMA_FAMILY_NAME | super::TEMP_FAMILY_NAME | super::DEFAULT_FAMILY_NAME
-            ) {
-                return Ok(Some(family.name().to_owned()));
-            }
-            let read = self.begin_raw_adapter_tx(family.id(), TransactionMode::ReadOnly)?;
-            let entries = read
-                .scan(&Query::new().limit(1))
-                .map_err(CassieError::from)?
-                .try_collect()
-                .map_err(CassieError::from)?;
-            if !entries.is_empty() {
-                return Ok(Some(family.name().to_owned()));
-            }
-        }
-        Ok(None)
     }
 
     fn reject_legacy_layout_prefixes(&self) -> Result<(), CassieError> {
@@ -1010,7 +965,7 @@ mod tests {
                     .into()
             )
         );
-        assert_eq!(midge.write_options_sync(), WriteOptions::cloud_async());
+        assert_eq!(midge.write_options_buffered(), WriteOptions::cloud_async());
         drop(midge);
         for attempt in 0..10 {
             match std::fs::remove_dir_all(&cache) {

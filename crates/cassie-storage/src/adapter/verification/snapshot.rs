@@ -45,6 +45,7 @@ impl Midge {
                 "projection '{projection}' has an output outside its owning database"
             )));
         }
+        super::require_complete_hashes(&tx, &output)?;
         let root = read_root(&tx, &output)?;
         let mut ranges: Vec<RangeHashRecord> =
             read_hashes(&tx, Self::range_hash_prefix(&output), "range")?;
@@ -126,7 +127,10 @@ fn match_manifest_alias(
     Ok(matched)
 }
 
-fn read_root(tx: &AdapterTransaction, output: &str) -> Result<Option<RootHashRecord>, CassieError> {
+pub(super) fn read_root(
+    tx: &AdapterTransaction,
+    output: &str,
+) -> Result<Option<RootHashRecord>, CassieError> {
     let Some(raw) = tx
         .get(&Midge::root_hash_key(output))
         .map_err(CassieError::from)?

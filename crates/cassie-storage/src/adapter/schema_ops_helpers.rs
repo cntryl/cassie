@@ -16,7 +16,7 @@ pub(super) fn clear_pending_collection_rename(
     let mut tx = midge.begin_data_rw_tx_for(current)?;
     tx.delete(Midge::schema_operation_key(current, next))
         .map_err(CassieError::from)?;
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .map_err(CassieError::from)
 }
 
@@ -28,7 +28,7 @@ pub(super) fn clear_pending_field_drop(
     let mut tx = midge.begin_data_rw_tx_for(collection)?;
     tx.delete(Midge::field_drop_operation_key(collection, field))
         .map_err(CassieError::from)?;
-    tx.commit(midge.write_options_sync())
+    tx.commit(midge.write_options_buffered())
         .map_err(CassieError::from)
 }
 
@@ -280,7 +280,7 @@ pub(super) fn delete_dropped_field_data(
         Midge::unique_constraint_reservation_field_prefix(collection, field),
     )?;
     data_tx
-        .commit(midge.write_options_sync())
+        .commit(midge.write_options_buffered())
         .map_err(CassieError::from)?;
     Ok(())
 }

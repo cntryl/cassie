@@ -26,7 +26,7 @@ fn put(midge: &Midge, key: &[u8], value: &[u8]) {
 }
 
 #[test]
-fn should_scan_snapshot_and_staged_row_changes_as_one_bounded_view() {
+fn should_scan_the_complete_staged_snapshot() {
     // Arrange
     let midge = memory_engine();
     put(&midge, b"hash-proof/a", b"old-a");

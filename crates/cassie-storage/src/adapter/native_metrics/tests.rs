@@ -58,7 +58,7 @@ fn should_attribute_worker_commits_without_interfering_with_nested_native_observ
 
 #[cfg(feature = "replay-benchmark-observation")]
 #[test]
-fn should_count_nested_post_commit_work_only_once_and_restore_scope_after_unwind() {
+fn should_restore_nested_post_commit_scope_after_unwind() {
     // Arrange
     let panic = std::panic::catch_unwind(|| {
         super::observe_pgwire_worker(|| {

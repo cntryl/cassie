@@ -297,7 +297,7 @@ fn should_skip_absent_rollup_cleanup_only_for_effective_buffered_sql_commits() {
 }
 
 #[test]
-fn should_use_the_sealed_transaction_policy_for_transactional_copy_and_checkpoint() {
+fn should_buffer_transactional_copy_with_checkpoint() {
     for mixed in [false, true] {
         // Arrange
         let (cassie, session) = sql_fixture();

@@ -287,7 +287,7 @@ impl PreparedWorkerFixture {
 }
 
 #[test]
-fn should_attribute_prepared_wire_writes_and_their_commit_to_their_own_workers() {
+fn should_attribute_prepared_transaction_writes_to_their_workers() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

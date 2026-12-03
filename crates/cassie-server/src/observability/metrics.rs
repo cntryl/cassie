@@ -34,7 +34,7 @@ pub(crate) fn init(runtime: &Arc<RuntimeState>) -> Option<SdkMeterProvider> {
     let configured =
         MetricsConfig::from_env_reader(|key| std::env::var(key).ok()).and_then(|config| {
             config
-                .map(|config| build_provider(&config, runtime))
+                .map(|config| build_provider(&config, runtime, EXPORT_TIMEOUT))
                 .transpose()
         });
     match configured {
@@ -49,12 +49,13 @@ pub(crate) fn init(runtime: &Arc<RuntimeState>) -> Option<SdkMeterProvider> {
 fn build_provider(
     config: &MetricsConfig,
     runtime: &Arc<RuntimeState>,
+    export_timeout: Duration,
 ) -> Result<SdkMeterProvider, &'static str> {
     let mut builder = MetricExporter::builder()
         .with_tonic()
         .with_endpoint(config.endpoint.as_str())
         .with_temporality(Temporality::Cumulative)
-        .with_timeout(EXPORT_TIMEOUT);
+        .with_timeout(export_timeout);
     if config.endpoint.scheme() == "https" {
         builder =
             builder.with_tls_config(tonic::transport::ClientTlsConfig::new().with_native_roots());
@@ -72,7 +73,9 @@ fn build_provider(
     let meter = provider.meter("cassie");
     meter
         .u64_observable_gauge("cassie.pgwire.active_sessions")
-        .with_description("Current authenticated pgwire sessions")
+        .with_description(
+            "Active admitted pgwire connection handlers including startup and authentication",
+        )
         .with_unit("{session}")
         .with_callback(observe(runtime, |snapshot| snapshot.pgwire.active_sessions))
         .build();

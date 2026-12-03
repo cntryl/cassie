@@ -10,11 +10,11 @@ use opentelemetry_proto::tonic::{
     metrics::v1::{metric::Data, number_data_point::Value, AggregationTemporality},
 };
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status};
 
-use super::{build_provider, shutdown, MetricsConfig};
+use super::{build_provider, shutdown, MetricsConfig, EXPORT_TIMEOUT};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,7 +78,7 @@ fn should_export_allowlisted_runtime_metrics_while_pgwire_is_live() {
                 .serve_with_incoming(TcpListenerStream::new(collector)),
         );
         let (cassie, pgwire_config) = database();
-        let provider = build_provider(&config, cassie.runtime()).unwrap();
+        let provider = build_provider(&config, cassie.runtime(), EXPORT_TIMEOUT).unwrap();
         let pgwire = Pgwire::new(cassie, pgwire_config).await;
         let runtime = pgwire.cassie.runtime();
         let weak = Arc::downgrade(runtime);
@@ -126,25 +126,59 @@ fn should_export_allowlisted_runtime_metrics_while_pgwire_is_live() {
 fn should_serve_pgwire_before_a_metrics_collector_responds() {
     // Arrange
     runtime().block_on(async {
-        // A bound endpoint with no collector processing connections or RPCs.
         let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (cassie, pgwire_config) = database();
-        let provider = build_provider(&metrics_config(&silent), cassie.runtime()).unwrap();
+        let provider = build_provider(
+            &metrics_config(&silent),
+            cassie.runtime(),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        let (observed, mut arrived) = mpsc::unbounded_channel();
+        let (release, hold) = watch::channel(false);
+        let collector = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(MetricsServiceServer::new(SilentRecorder { observed, hold }))
+                .serve_with_incoming(TcpListenerStream::new(silent)),
+        );
         let pgwire = Pgwire::new(cassie, pgwire_config).await;
+        let flushing = provider.clone();
+        let flush = tokio::task::spawn_blocking(move || flushing.force_flush());
+        tokio::time::timeout(Duration::from_secs(3), arrived.recv())
+            .await
+            .expect("collector received the export")
+            .expect("collector is live");
 
         // Act
-        let rows = pgwire.client.query("SELECT 42::int", &[]).await.unwrap();
+        let rows = tokio::time::timeout(
+            Duration::from_secs(3),
+            pgwire.client.query("SELECT 42::int", &[]),
+        )
+        .await
+        .expect("query completed while the collector held the export")
+        .unwrap();
+        let export_pending = !flush.is_finished();
         let stopped = tokio::time::timeout(
             Duration::from_secs(6),
             tokio::task::spawn_blocking(move || shutdown(Some(provider))),
         )
         .await
         .unwrap();
+        let export_pending_at_shutdown = !flush.is_finished();
+        release.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(3), flush)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
 
         // Assert
         assert_eq!(rows[0].get::<_, i32>(0), 42);
+        assert!(export_pending);
+        assert!(export_pending_at_shutdown);
         assert!(stopped.is_ok());
         pgwire.stop().await;
+        collector.abort();
     });
 }
 
@@ -168,6 +202,12 @@ fn assert_exported_samples(receipt: &ExportMetricsServiceRequest) {
         .iter()
         .flat_map(|scope| &scope.metrics)
     {
+        if metric.name == "cassie.pgwire.active_sessions" {
+            assert_eq!(
+                metric.description,
+                "Active admitted pgwire connection handlers including startup and authentication"
+            );
+        }
         let points = match metric.data.as_ref().unwrap() {
             Data::Gauge(gauge) => &gauge.data_points,
             Data::Sum(sum) => {
@@ -200,6 +240,28 @@ fn assert_exported_samples(receipt: &ExportMetricsServiceRequest) {
         ])
     );
     assert!(!format!("{receipt:?}").contains("private_metrics_fixture"));
+}
+
+#[derive(Clone)]
+struct SilentRecorder {
+    observed: mpsc::UnboundedSender<()>,
+    hold: watch::Receiver<bool>,
+}
+
+#[tonic::async_trait]
+impl MetricsService for SilentRecorder {
+    async fn export(
+        &self,
+        request: Request<ExportMetricsServiceRequest>,
+    ) -> Result<Response<ExportMetricsServiceResponse>, Status> {
+        assert!(!request.into_inner().resource_metrics.is_empty());
+        self.observed
+            .send(())
+            .map_err(|_| Status::unavailable("collector test receiver closed"))?;
+        let mut hold = self.hold.clone();
+        let _ = hold.wait_for(|released| *released).await;
+        Ok(Response::new(ExportMetricsServiceResponse::default()))
+    }
 }
 
 fn metrics_config(collector: &TcpListener) -> MetricsConfig {

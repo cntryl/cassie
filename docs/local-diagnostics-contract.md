@@ -154,7 +154,7 @@ service name and version.
 
 | Metric | Kind | Source |
 | --- | --- | --- |
-| `cassie.pgwire.active_sessions` | Gauge | Current pgwire sessions |
+| `cassie.pgwire.active_sessions` | Gauge | Active admitted pgwire connection handlers, including startup and authentication |
 | `cassie.query.active` | Gauge | Current running queries |
 | `cassie.query.accounted_memory` | Gauge | Bytes in the runtime's current query memory observation |
 | `cassie.query.admission_rejections` | Cumulative counter | Query-worker admission rejections |

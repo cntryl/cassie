@@ -1,5 +1,9 @@
 use super::{Cassie, CassieError, CatalogObjectKind};
 use crate::catalog::{canonical_schema_name, DatabaseMeta, DEFAULT_SCHEMA};
+use crate::midge::adapter::DatabaseCreateOutcome;
+
+#[cfg(test)]
+mod tests;
 
 impl Cassie {
     #[doc(hidden)]
@@ -15,28 +19,36 @@ impl Cassie {
             ));
         }
 
-        if let Some(database) = self.midge.get_database(name)? {
-            if if_not_exists {
-                return Ok(database);
+        let database = match self.midge.create_database_with_owner(name, None)? {
+            DatabaseCreateOutcome::Created(database) => database,
+            DatabaseCreateOutcome::Existing(database) if if_not_exists => return Ok(database),
+            DatabaseCreateOutcome::Existing(database) => {
+                return Err(CassieError::CatalogObjectAlreadyExists {
+                    kind: CatalogObjectKind::Database,
+                    name: database.name,
+                });
             }
-            return Err(CassieError::CatalogObjectAlreadyExists {
-                kind: CatalogObjectKind::Database,
-                name: database.name,
-            });
-        }
+        };
 
-        self.midge.create_database(name, None)?;
-        let database = self.midge.get_database(name)?.ok_or_else(|| {
-            CassieError::StorageRetryable(
-                format!("database '{name}' metadata was unavailable after creation").into(),
-            )
-        })?;
         let public_schema = canonical_schema_name(&database.name, DEFAULT_SCHEMA);
-        let public_namespace = self.midge.create_namespace(&public_schema)?;
-        self.catalog.register_database_metadata(database.clone());
-        self.catalog.register_namespace_meta(public_namespace);
+        let public_namespace = self
+            .midge
+            .with_database_owner(&database, || self.midge.create_namespace(&public_schema))??;
+        #[cfg(test)]
+        tests::pause_create_at(tests::CreatePhase::PublicNamespacePrepared);
+        self.midge.with_database_owner(&database, || {
+            self.catalog.register_database_metadata(database.clone());
+            self.catalog.register_namespace_meta(public_namespace);
+        })?;
         self.bump_schema_epoch_and_invalidate_query_cache()?;
-        self.ensure_graph_schema(&database.name)?;
+        #[cfg(test)]
+        tests::pause_create_at(tests::CreatePhase::DatabaseRegistered);
+        let graph_created = self.midge.with_database_owner(&database, || {
+            self.ensure_graph_schema_metadata(&database.name)
+        })??;
+        if graph_created {
+            self.bump_schema_epoch_and_invalidate_query_cache()?;
+        }
 
         Ok(database)
     }

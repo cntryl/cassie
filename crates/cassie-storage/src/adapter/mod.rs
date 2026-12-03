@@ -415,6 +415,8 @@ pub use column_store::{ColumnPruning, ColumnPruningState};
 pub use database_catalog_rewrite::{
     is_database_catalog_entry, rewrite_database_data_entry, validate_database_catalog_entry,
 };
+#[doc(hidden)]
+pub use databases::DatabaseCreateOutcome;
 pub(super) use databases::DatabaseFamily;
 pub use databases::StagedDatabaseFamily;
 #[doc(hidden)]

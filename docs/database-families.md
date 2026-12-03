@@ -42,6 +42,16 @@ live catalog entries under the schema and family publication guards. A later
 wait or cleanup error is still returned to the caller. A failure before
 confirmed catalog retirement leaves the live entries in place.
 
+Create and restore finalization publish the persistent database registry and
+the adapter's family entry under the schema publication guard. SQL CREATE
+uses the physical identity returned by that commit to prepare the public
+namespace and register the live database, namespace and reserved graph
+metadata. Each phase checks the persistent and adapter owners while holding
+the expected family guard followed by the schema guard. If a drop retires the
+family during creation, the late phase fails before it can register an old
+owner or modify a replacement. Feedback, schema epoch updates and deferred
+cleanup run outside these storage guards.
+
 Before journaling an empty-only drop, Cassie holds the destination family's
 publication gate from the emptiness check through retirement. A raw native
 write cannot enter that family after retirement is admitted. If Cassie has

@@ -34,6 +34,13 @@ pub struct DatabaseFamily {
     pub handle: ColumnFamilyHandle,
 }
 
+#[derive(Debug)]
+#[doc(hidden)]
+pub enum DatabaseCreateOutcome {
+    Existing(DatabaseMeta),
+    Created(DatabaseMeta),
+}
+
 #[derive(Debug, Clone)]
 pub struct StagedDatabaseFamily {
     pub metadata: DatabaseMeta,
@@ -172,15 +179,29 @@ impl Midge {
         Self::load_database_from_tx(&tx, database)
     }
 
-    /// # Errors
+    /// Ensures a database exists, preserving any current owner found at entry.
     ///
-    /// Returns an error if the database already exists, the lifecycle journal
-    /// cannot be persisted, or its physical family cannot be created.
+    /// # Errors
+    /// Returns an error if lifecycle publication fails or a competing create
+    /// publishes the name after staging starts.
     pub fn create_database(
         &self,
         name: &str,
         description: Option<String>,
     ) -> Result<(), CassieError> {
+        self.create_database_with_owner(name, description).map(drop)
+    }
+
+    /// Returns the exact metadata read or committed during database creation.
+    ///
+    /// # Errors
+    /// Returns an error when the lifecycle journal, physical family, or registry cannot be published.
+    #[doc(hidden)]
+    pub fn create_database_with_owner(
+        &self,
+        name: &str,
+        description: Option<String>,
+    ) -> Result<DatabaseCreateOutcome, CassieError> {
         let name = name.trim();
         if name.is_empty() {
             return Err(CassieError::InvalidQuery(
@@ -192,7 +213,7 @@ impl Midge {
         if let Some(metadata) = Self::load_database_from_tx(&tx, name)? {
             drop(tx);
             let _ = self.resolve_database_family(&metadata)?;
-            return Ok(());
+            return Ok(DatabaseCreateOutcome::Existing(metadata));
         }
 
         let metadata = DatabaseMeta::new(name, description);
@@ -203,38 +224,29 @@ impl Midge {
             physical_family: metadata.physical_family.clone(),
         };
         let handle = self.create_journaled_physical_family(tx, &record)?;
+        let staged = StagedDatabaseFamily {
+            metadata,
+            handle,
+            operation_id: record.operation_id,
+        };
         let mut finalize = self.begin_schema_tx_for_handle(&schema, TransactionMode::ReadWrite)?;
         if Self::load_database_from_tx(&finalize, name)?.is_some() {
             drop(finalize);
-            let staged = StagedDatabaseFamily {
-                metadata,
-                handle,
-                operation_id: record.operation_id,
-            };
             self.abort_staged_database_family(&staged)?;
             return Err(CassieError::InvalidQuery(format!(
                 "database '{name}' was published while creation was staged"
             )));
         }
-        Self::write_database_metadata(&mut finalize, &metadata)?;
-        Self::delete_lifecycle_record(&mut finalize, &record.operation_id)?;
+        Self::write_database_metadata(&mut finalize, &staged.metadata)?;
+        Self::delete_lifecycle_record(&mut finalize, &staged.operation_id)?;
         super::schema_write_control::pause_before_schema_write_commit(
             super::schema_write_control::SchemaWritePausePoint::DatabaseCreateFinalize,
         );
-        if let Err(error) = finalize.commit(self.write_options_buffered()) {
-            let staged = StagedDatabaseFamily {
-                metadata: metadata.clone(),
-                handle,
-                operation_id: record.operation_id,
-            };
+        if let Err(error) = self.publish_database_family(finalize, &staged) {
             let _ = self.abort_staged_database_family(&staged);
-            return Err(CassieError::from(error));
+            return Err(error);
         }
-        self.database_families.write().insert(
-            metadata.name.to_ascii_lowercase(),
-            DatabaseFamily { metadata, handle },
-        );
-        Ok(())
+        Ok(DatabaseCreateOutcome::Created(staged.metadata))
     }
 
     /// Checks for retained rows or catalog entries without changing the database.
@@ -566,16 +578,26 @@ impl Midge {
 
         Self::write_database_metadata(&mut tx, &staged.metadata)?;
         Self::delete_lifecycle_record(&mut tx, &staged.operation_id)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        self.database_families.write().insert(
-            staged.metadata.name.to_ascii_lowercase(),
-            DatabaseFamily {
-                metadata: staged.metadata,
-                handle: staged.handle,
-            },
-        );
-        Ok(())
+        self.publish_database_family(tx, &staged)
+    }
+
+    fn publish_database_family(
+        &self,
+        tx: super::AdapterTransaction,
+        staged: &StagedDatabaseFamily,
+    ) -> Result<(), CassieError> {
+        self.with_schema_publication(|| {
+            tx.commit(self.write_options_buffered())
+                .map_err(CassieError::from)?;
+            self.database_families.write().insert(
+                staged.metadata.name.to_ascii_lowercase(),
+                DatabaseFamily {
+                    metadata: staged.metadata.clone(),
+                    handle: staged.handle.clone(),
+                },
+            );
+            Ok(())
+        })
     }
 
     ///
@@ -636,6 +658,47 @@ impl Midge {
         self.publication
             .family(schema.id())
             .with_current_operation(operation)
+    }
+
+    /// Runs database metadata publication while the exact physical owner is current.
+    ///
+    /// # Errors
+    /// Returns an error when the family was retired or the publication guards reject admission.
+    #[doc(hidden)]
+    pub fn with_database_owner<T>(
+        &self,
+        expected: &DatabaseMeta,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, CassieError> {
+        let schema = self.ensure_families_ready()?.schema.clone();
+        let changed = || {
+            CassieError::NotFound(format!(
+                "database '{}' no longer owns the family selected for publication",
+                expected.name
+            ))
+        };
+        let handle = self
+            .engine
+            .get_column_family(&expected.physical_family)
+            .ok_or_else(changed)?;
+        self.publication
+            .family(handle.id())
+            .with_current_operation(|| {
+                self.with_schema_publication(|| {
+                    let stored = self.load_database_without_layout(&expected.name, &schema)?;
+                    let registered = self
+                        .database_families
+                        .read()
+                        .get(&expected.name.to_ascii_lowercase())
+                        .is_some_and(|family| {
+                            family.handle.id() == handle.id() && family.metadata == *expected
+                        });
+                    if !registered || stored.as_ref() != Some(expected) {
+                        return Err(changed());
+                    }
+                    Ok(operation())
+                })
+            })
     }
 
     fn create_journaled_physical_family(

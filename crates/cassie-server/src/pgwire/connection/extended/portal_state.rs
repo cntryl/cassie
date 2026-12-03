@@ -245,6 +245,7 @@ pub(super) async fn write_materialized_result(
         row_description_sent,
         &completion,
         suspended,
+        suspend_frame,
     );
     if let Some(owner) = frame_owner {
         if state
@@ -349,6 +350,7 @@ pub(super) async fn write_suspended_result(
                 page_len,
                 row_description_sent,
                 remains_suspended,
+                suspend_frame,
             },
             (&mut frame_owner, cancellation.as_ref()),
         );
@@ -367,6 +369,7 @@ struct SuspendedPage {
     page_len: usize,
     row_description_sent: bool,
     remains_suspended: bool,
+    suspend_frame: bool,
 }
 
 fn finish_suspended_page(
@@ -383,6 +386,7 @@ fn finish_suspended_page(
         page_len,
         row_description_sent,
         remains_suspended,
+        suspend_frame,
     } = page;
     suspended.row_offset += page_len;
     suspended.row_description_sent = row_description_sent;
@@ -395,6 +399,7 @@ fn finish_suspended_page(
         row_description_sent,
         &completion,
         retained,
+        suspend_frame,
     );
     publish_retained_portal_frames(state, portal_name, remains_suspended, frame_owner);
     if !remains_suspended {
@@ -506,6 +511,7 @@ pub(super) async fn write_streaming_result(
         row_description_sent,
         &completion,
         suspended,
+        suspend_frame,
     );
     Ok(has_more)
 }
@@ -651,8 +657,14 @@ fn store_portal_state(
     row_description_sent: bool,
     completion: &QueryResult,
     suspended: Option<PortalSuspended>,
+    suspend_frame: bool,
 ) {
     if let Some(portal) = state.portals.get_mut(portal_name) {
+        // An exact row-limit fill can emit PortalSuspended without retaining rows.
+        // Keep the trace until the next Execute sends CommandComplete.
+        if suspend_frame {
+            state.portal_owners.report_trace_suspension(portal_name);
+        }
         portal.described |= row_description_sent;
         if suspended.is_none() {
             // Only row-returning portals report an empty completion when

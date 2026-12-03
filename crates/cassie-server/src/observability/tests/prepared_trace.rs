@@ -1,0 +1,375 @@
+use super::{
+    export_transport_traces, subscriber_test_lock, Arc, Duration, Shutdown, Span, TcpListener,
+};
+use cassie::{Cassie, CassieRuntimeConfig};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, BufStream};
+use tokio::net::TcpStream;
+
+#[derive(Clone, Copy)]
+struct Parent {
+    trace: u128,
+    span: u64,
+}
+
+impl Parent {
+    fn comment(self) -> String {
+        format!(
+            "/*traceparent='00-{:032x}-{:016x}-01'*/",
+            self.trace, self.span
+        )
+    }
+
+    fn marker(self) -> Vec<u8> {
+        parse("_cassie.traceparent", &self.comment())
+    }
+}
+
+const FIRST: Parent = Parent {
+    trace: 0x1111,
+    span: 0x1112,
+};
+const SECOND: Parent = Parent {
+    trace: 0x2221,
+    span: 0x2222,
+};
+const UNUSED: Parent = Parent {
+    trace: 0x3331,
+    span: 0x3332,
+};
+const INPUT: &str = "private_prepared_trace_fixture";
+
+#[test]
+fn should_trace_each_binding_of_one_prepared_statement() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+
+    // Act
+    let (exports, ()) = runtime.block_on(export_transport_traces(async {
+        let fixture = Fixture::start().await;
+        let mut wire = fixture.connect().await;
+        wire.prepare("statement", "SELECT $1::text").await;
+        assert_eq!(
+            fixture
+                .cassie
+                .runtime()
+                .snapshot()
+                .pgwire
+                .prepared_statements,
+            1
+        );
+        wire.one_text(FIRST.marker()).await;
+        wire.one_text(SECOND.marker()).await;
+        wire.default_text().await;
+        let malformed = wire
+            .cycle(&[UNUSED.marker(), frame(b'B', b"\0"), sync()])
+            .await;
+        assert_eq!(tags(&malformed), b"1EZ");
+        assert!(malformed[1].1.windows(7).any(|field| field == b"C08P01\0"));
+        wire.default_text().await;
+        let rejected = wire
+            .cycle(&[
+                UNUSED.marker(),
+                parse(
+                    "_cassie.traceparent",
+                    "SELECT 'private_prepared_trace_fixture'",
+                ),
+                sync(),
+            ])
+            .await;
+        assert_eq!(tags(&rejected), b"1EZ");
+        let diagnostic = String::from_utf8_lossy(&rejected[1].1);
+        assert!(diagnostic.contains("C08P01\0"));
+        assert!(!diagnostic.contains(INPUT));
+        wire.default_text().await;
+        wire.one_text(Parent { trace: 0, span: 4 }.marker()).await;
+        let interrupted = wire
+            .cycle(&[
+                UNUSED.marker(),
+                frame(b'H', &[]),
+                bind("", "statement", Some(INPUT)),
+                execute("", 0),
+                sync(),
+            ])
+            .await;
+        assert_eq!(tags(&interrupted), b"12DCZ");
+        assert_eq!(
+            fixture
+                .cassie
+                .runtime()
+                .snapshot()
+                .pgwire
+                .prepared_statements,
+            1
+        );
+        drop(wire);
+        fixture.stop().await;
+    }));
+
+    // Assert
+    assert_parents(
+        &exports,
+        &[Some(FIRST), Some(SECOND), None, None, None, None, None],
+    );
+}
+
+#[test]
+fn should_keep_the_portal_trace_through_its_terminal_page() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    let runtime = runtime();
+
+    // Act
+    let (exports, ()) = runtime.block_on(export_transport_traces(async {
+        let fixture = Fixture::start().await;
+        let mut wire = fixture.connect().await;
+        assert_eq!(tags(&wire.cycle(&[frame(b'Q', b"BEGIN\0")]).await), b"CZ");
+        wire.prepare("series", "SELECT n FROM generate_series(1, 2) AS s(n)")
+            .await;
+        let abandoned = wire
+            .cycle(&[UNUSED.marker(), bind("abandoned", "series", None), sync()])
+            .await;
+        assert_eq!(tags(&abandoned), b"12Z");
+        let after_sync = wire.cycle(&[execute("abandoned", 0), sync()]).await;
+        assert_eq!(tags(&after_sync), b"DDCZ");
+        assert_eq!(text_rows(&after_sync), [b"1", b"2"]);
+
+        let first = wire
+            .cycle(&[
+                FIRST.marker(),
+                bind("paged", "series", None),
+                execute("paged", 1),
+                sync(),
+            ])
+            .await;
+        assert_eq!(tags(&first), b"12DsZ");
+        assert_eq!(text_rows(&first), [b"1"]);
+        let second = wire
+            .cycle(&[frame(b'C', b"Sseries\0"), execute("paged", 1), sync()])
+            .await;
+        assert_eq!(tags(&second), b"3DsZ");
+        assert_eq!(text_rows(&second), [b"2"]);
+        let terminal = wire.cycle(&[execute("paged", 1), sync()]).await;
+        assert_eq!(tags(&terminal), b"CZ");
+        let after = wire.cycle(&[execute("paged", 1), sync()]).await;
+        assert_eq!(tags(&after), b"CZ");
+        drop(wire);
+        fixture.stop().await;
+    }));
+
+    // Assert
+    assert_parents(
+        &exports,
+        &[None, Some(FIRST), Some(FIRST), Some(FIRST), None],
+    );
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+fn assert_parents(exports: &[Span], expected: &[Option<Parent>]) {
+    let spans = exports
+        .iter()
+        .filter(|span| span.name == "pgwire.execute")
+        .collect::<Vec<_>>();
+    assert_eq!(spans.len(), expected.len());
+    for (span, expected) in spans.into_iter().zip(expected) {
+        if let Some(expected) = expected {
+            assert_eq!(span.trace_id, expected.trace.to_be_bytes());
+            assert_eq!(span.parent_span_id, expected.span.to_be_bytes());
+        } else {
+            assert_eq!(span.parent_span_id.len(), 0);
+            assert_ne!(span.trace_id, FIRST.trace.to_be_bytes());
+            assert_ne!(span.trace_id, SECOND.trace.to_be_bytes());
+            assert_ne!(span.trace_id, UNUSED.trace.to_be_bytes());
+        }
+        assert_eq!(span.attributes.len(), 0);
+    }
+    let diagnostic = format!("{exports:?}");
+    assert!(!diagnostic.contains(INPUT));
+    for parent in [FIRST, SECOND, UNUSED] {
+        assert!(!diagnostic.contains(&parent.comment()));
+    }
+}
+
+struct Fixture {
+    cassie: Arc<Cassie>,
+    address: std::net::SocketAddr,
+    password: String,
+    shutdown: Arc<Shutdown>,
+    server: tokio::task::JoinHandle<Result<(), cassie::CassieError>>,
+}
+
+impl Fixture {
+    async fn start() -> Self {
+        let config = CassieRuntimeConfig {
+            password: uuid::Uuid::new_v4().to_string(),
+            ..CassieRuntimeConfig::default()
+        };
+        let password = config.password.clone();
+        let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+        cassie.startup().unwrap();
+        let shutdown = Arc::new(Shutdown::new());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
+            listener,
+            Arc::clone(&cassie),
+            config,
+            Arc::clone(&shutdown),
+        ));
+        Self {
+            cassie,
+            address,
+            password,
+            shutdown,
+            server,
+        }
+    }
+
+    async fn connect(&self) -> Wire {
+        let mut wire = Wire(BufStream::new(
+            TcpStream::connect(self.address).await.unwrap(),
+        ));
+        let mut startup = 196_608_i32.to_be_bytes().to_vec();
+        startup.extend_from_slice(b"user\0root\0database\0postgres\0\0");
+        wire.write(&[frame_body(&startup)]).await;
+        assert_eq!(wire.read().await, (b'R', 3_i32.to_be_bytes().to_vec()));
+        let mut password = self.password.as_bytes().to_vec();
+        password.push(0);
+        let startup = wire.cycle(&[frame(b'p', &password)]).await;
+        assert!(startup
+            .iter()
+            .any(|(tag, body)| *tag == b'S' && body == b"cassie_traceparent\x001\x00"));
+        wire
+    }
+
+    async fn stop(self) {
+        self.shutdown.request();
+        self.server.await.unwrap().unwrap();
+    }
+}
+
+type Message = (u8, Vec<u8>);
+
+struct Wire(BufStream<TcpStream>);
+
+impl Wire {
+    async fn write(&mut self, messages: &[Vec<u8>]) {
+        for message in messages {
+            self.0.write_all(message).await.unwrap();
+        }
+        self.0.flush().await.unwrap();
+    }
+
+    async fn read(&mut self) -> Message {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let tag = self.0.read_u8().await.unwrap();
+            let size = self.0.read_u32().await.unwrap() - 4;
+            let mut body = vec![0; usize::try_from(size).unwrap()];
+            self.0.read_exact(&mut body).await.unwrap();
+            (tag, body)
+        })
+        .await
+        .expect("pgwire response frame")
+    }
+
+    async fn cycle(&mut self, messages: &[Vec<u8>]) -> Vec<Message> {
+        self.write(messages).await;
+        let mut frames = Vec::new();
+        loop {
+            let message = self.read().await;
+            let ready = message.0 == b'Z';
+            frames.push(message);
+            if ready {
+                return frames;
+            }
+        }
+    }
+
+    async fn prepare(&mut self, name: &str, sql: &str) {
+        assert_eq!(tags(&self.cycle(&[parse(name, sql), sync()]).await), b"1Z");
+    }
+
+    async fn one_text(&mut self, marker: Vec<u8>) {
+        let messages = self
+            .cycle(&[
+                marker,
+                bind("", "statement", Some(INPUT)),
+                execute("", 0),
+                sync(),
+            ])
+            .await;
+        assert_eq!(tags(&messages), b"12DCZ");
+        assert_eq!(&messages[2].1[6..], INPUT.as_bytes());
+    }
+
+    async fn default_text(&mut self) {
+        let messages = self
+            .cycle(&[bind("", "statement", Some(INPUT)), execute("", 0), sync()])
+            .await;
+        assert_eq!(tags(&messages), b"2DCZ");
+        assert_eq!(&messages[1].1[6..], INPUT.as_bytes());
+    }
+}
+
+fn tags(messages: &[Message]) -> Vec<u8> {
+    messages.iter().map(|(tag, _)| *tag).collect()
+}
+
+fn text_rows(messages: &[Message]) -> Vec<&[u8]> {
+    messages
+        .iter()
+        .filter(|(tag, _)| *tag == b'D')
+        .map(|(_, body)| &body[6..])
+        .collect()
+}
+
+fn frame_body(body: &[u8]) -> Vec<u8> {
+    let mut encoded = u32::try_from(body.len() + 4)
+        .unwrap()
+        .to_be_bytes()
+        .to_vec();
+    encoded.extend_from_slice(body);
+    encoded
+}
+
+fn frame(tag: u8, payload: &[u8]) -> Vec<u8> {
+    let mut encoded = vec![tag];
+    encoded.extend(frame_body(payload));
+    encoded
+}
+
+fn parse(name: &str, sql: &str) -> Vec<u8> {
+    frame(b'P', format!("{name}\0{sql}\0\0\0").as_bytes())
+}
+
+fn bind(portal: &str, statement: &str, parameter: Option<&str>) -> Vec<u8> {
+    let mut payload = format!("{portal}\0{statement}\0").into_bytes();
+    payload.extend_from_slice(&0_i16.to_be_bytes());
+    if let Some(parameter) = parameter {
+        payload.extend_from_slice(&1_i16.to_be_bytes());
+        payload.extend_from_slice(&i32::try_from(parameter.len()).unwrap().to_be_bytes());
+        payload.extend_from_slice(parameter.as_bytes());
+    } else {
+        payload.extend_from_slice(&0_i16.to_be_bytes());
+    }
+    payload.extend_from_slice(&0_i16.to_be_bytes());
+    frame(b'B', &payload)
+}
+
+fn execute(portal: &str, max_rows: i32) -> Vec<u8> {
+    let mut payload = format!("{portal}\0").into_bytes();
+    payload.extend_from_slice(&max_rows.to_be_bytes());
+    frame(b'E', &payload)
+}
+
+fn sync() -> Vec<u8> {
+    frame(b'S', &[])
+}

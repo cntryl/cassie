@@ -1,17 +1,75 @@
 use opentelemetry::propagation::{Extractor, TextMapPropagator};
-use opentelemetry::trace::TraceContextExt as _;
+use opentelemetry::trace::{
+    SpanContext, SpanId, TraceContextExt as _, TraceFlags, TraceId, TraceState,
+};
 use opentelemetry::Context;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 
 const TRACEPARENT_BYTES: usize = 55;
+const COMMENT_START: &str = "/*traceparent='";
+const COMMENT_END: &str = "'*/";
+pub(super) const PREPARED_MARKER_NAME: &str = "_cassie.traceparent";
+
+/// Fixed-size carrier fields for one wire execution. Debug output omits them.
+#[derive(Clone, Copy)]
+pub(super) struct RemoteParent {
+    trace_id: [u8; 16],
+    span_id: [u8; 8],
+    flags: TraceFlags,
+}
+
+impl std::fmt::Debug for RemoteParent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RemoteParent")
+            .finish_non_exhaustive()
+    }
+}
+
+impl RemoteParent {
+    pub(super) fn context(self) -> Context {
+        Context::new().with_remote_span_context(SpanContext::new(
+            TraceId::from_bytes(self.trace_id),
+            SpanId::from_bytes(self.span_id),
+            self.flags,
+            true,
+            TraceState::default(),
+        ))
+    }
+}
+
+/// A reserved Parse carries a comment by itself rather than a SQL statement.
+pub(super) fn prepared_marker(query: &str, oids: &[i32]) -> Result<Option<RemoteParent>, ()> {
+    let (value, rest) = query
+        .strip_prefix(COMMENT_START)
+        .and_then(|body| body.split_once(COMMENT_END))
+        .ok_or(())?;
+    if !rest.is_empty()
+        || !oids.is_empty()
+        || value.contains('\'')
+        || value.contains("/*")
+        || value.contains("*/")
+    {
+        return Err(());
+    }
+    Ok(parse_remote_context(value).map(|context| {
+        let span = context.span();
+        let parent = span.span_context();
+        RemoteParent {
+            trace_id: parent.trace_id().to_bytes(),
+            span_id: parent.span_id().to_bytes(),
+            flags: parent.trace_flags(),
+        }
+    }))
+}
 
 /// Reads only the first, fixed-width SQL comment carrier on the wire request.
 pub(super) fn leading_remote_parent(frontend_sql: &str) -> Option<Context> {
     let (value, rest) = frontend_sql
         .trim_ascii_start()
-        .strip_prefix("/*traceparent='")?
+        .strip_prefix(COMMENT_START)?
         .split_at_checked(TRACEPARENT_BYTES)?;
-    let statement = rest.strip_prefix("'*/")?.trim_ascii_start();
+    let statement = rest.strip_prefix(COMMENT_END)?.trim_ascii_start();
     if statement.is_empty()
         || statement.starts_with(';')
         || statement.starts_with("/*")
@@ -20,10 +78,15 @@ pub(super) fn leading_remote_parent(frontend_sql: &str) -> Option<Context> {
         return None;
     }
 
-    // The SDK supports later W3C versions and a permissive input shape. The
-    // SQL carrier only accepts the exact lowercase version 00 layout.
+    parse_remote_context(value)
+}
+
+fn parse_remote_context(value: &str) -> Option<Context> {
+    // The SDK supports later W3C versions and a permissive input shape. Both
+    // carriers only accept the exact lowercase version 00 layout.
     let bytes = value.as_bytes();
-    if !bytes.starts_with(b"00-")
+    if bytes.len() != TRACEPARENT_BYTES
+        || !bytes.starts_with(b"00-")
         || bytes[35] != b'-'
         || bytes[52] != b'-'
         || !bytes[3..35]

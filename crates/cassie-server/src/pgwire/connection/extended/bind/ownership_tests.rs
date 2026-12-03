@@ -81,6 +81,7 @@ fn should_reject_stale_bind_without_replacing_a_newer_portal() {
             parameter_formats: Vec::new(),
             parameters: Vec::new(),
             result_formats: Vec::new(),
+            trace_parent: None,
         },
     ));
     // Assert
@@ -131,6 +132,7 @@ fn should_publish_an_idle_bind_without_starting_a_mutation_transaction() {
                 parameter_formats: Vec::new(),
                 parameters: Vec::new(),
                 result_formats: Vec::new(),
+                trace_parent: None,
             },
         ))
         .expect("idle Bind");
@@ -184,6 +186,7 @@ fn should_share_one_statement_allocation_with_its_portal() {
                 parameter_formats: Vec::new(),
                 parameters: Vec::new(),
                 result_formats: Vec::new(),
+                trace_parent: None,
             },
         ))
         .expect("Bind");

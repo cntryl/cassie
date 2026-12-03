@@ -8,12 +8,15 @@ use super::{
     Portal, RuntimeState, SessionState, MAX_PORTALS_PER_CONNECTION,
 };
 
+use super::super::trace_parent::RemoteParent;
+
 pub(super) struct BindRequest {
     pub(super) portal: String,
     pub(super) statement: String,
     pub(super) parameter_formats: Vec<i16>,
     pub(super) parameters: Vec<Option<Vec<u8>>>,
     pub(super) result_formats: Vec<i16>,
+    pub(super) trace_parent: Option<RemoteParent>,
 }
 
 pub(super) async fn handle_bind(
@@ -30,6 +33,7 @@ pub(super) async fn handle_bind(
         parameter_formats,
         parameters,
         result_formats,
+        trace_parent,
     } = bind;
     validate_format_codes(&parameter_formats, "parameter")?;
     validate_format_codes(&result_formats, "result")?;
@@ -111,6 +115,9 @@ pub(super) async fn handle_bind(
                 MAX_PORTALS_PER_CONNECTION,
             );
             if published.is_ok() {
+                state
+                    .portal_owners
+                    .attach_trace_parent(&portal_name, trace_parent);
                 state
                     .portal_statements
                     .insert(portal_name, retained_statement);

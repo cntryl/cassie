@@ -90,13 +90,15 @@ pub(super) use frontend::handle_frontend_message;
 
 use frontend::DispatchOutcome;
 
+use super::trace_parent::RemoteParent;
+
 async fn dispatch_message(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
-    message: FrontendMessage,
+    (message, trace_parent): (FrontendMessage, Option<RemoteParent>),
 ) -> Result<DispatchOutcome, ExtendedQueryError> {
     state.sync_sql_deallocations(session, runtime);
     match message {
@@ -134,6 +136,7 @@ async fn dispatch_message(
                 parameter_formats,
                 parameters,
                 result_formats,
+                trace_parent,
             };
             handle_bind(cassie, runtime, write_half, state, session, bind).await?;
         }
@@ -158,6 +161,7 @@ async fn dispatch_message(
         }
         FrontendMessage::Sync => {
             runtime.record_pgwire_message("sync");
+            state.portal_owners.discard_unstarted_traces();
             #[cfg(test)]
             super::transactions::observe_portal_cleanup(session);
             if session.is_implicit_transaction() {

@@ -277,6 +277,8 @@ fn should_hold_worker_capacity_after_request_future_is_dropped() {
 #[test]
 fn should_release_operation_registration_when_worker_admission_fails() {
     // Arrange
+    use crate::rest::query_operations::{self, CancelError};
+
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -288,12 +290,8 @@ fn should_release_operation_registration_when_worker_admission_fails() {
             let permit = cassie.runtime().try_begin_rest_worker().unwrap();
             let id = Uuid::new_v4();
             let cancellation = QueryCancellationHandle::new();
-            let registration = crate::rest::query_operations::register(
-                id,
-                "owner".to_string(),
-                cancellation.clone(),
-            )
-            .unwrap();
+            let registration =
+                query_operations::register(id, "owner".to_string(), cancellation.clone()).unwrap();
 
             // Act
             let result = run_rest_blocking_route_with_cancellation(
@@ -306,12 +304,18 @@ fn should_release_operation_registration_when_worker_admission_fails() {
                 |_, _| panic!("unadmitted work must not execute"),
             )
             .await;
+            let active_after_rejection = query_operations::is_active_for_test(id);
+            let cancel_result = query_operations::cancel(id, "owner", Duration::ZERO).await;
+            drop(permit);
+            let retry =
+                query_operations::register(id, "owner".to_string(), QueryCancellationHandle::new());
 
             // Assert
             assert!(matches!(result, Err((StatusCode::SERVICE_UNAVAILABLE, _))));
-            assert!(!crate::rest::query_operations::is_active_for_test(id));
+            assert!(!active_after_rejection);
             assert!(cancellation.is_canceled());
-            drop(permit);
+            assert_eq!(cancel_result, Err(CancelError::NotFound));
+            assert!(retry.is_ok());
         });
 }
 

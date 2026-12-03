@@ -555,7 +555,9 @@ pub(super) async fn run_rest_blocking_route_with_cancellation(
     let permit = cassie.runtime().try_begin_rest_worker();
     let result = match permit {
         None => {
-            drop(registration);
+            if let Some(registration) = registration {
+                registration.reject_before_worker();
+            }
             Err(RestBlockingError::Engine(CassieError::Execution(
                 "REST worker capacity exhausted".into(),
             )))

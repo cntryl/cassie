@@ -321,14 +321,10 @@ fn should_aggregate_the_bound_uuid_date_range_through_vector_batches() {
         let delta = vector(pair).since(before);
 
         // Assert
-        let total = cassie::types::extended::numeric::parse_text("90071992547409.94").unwrap();
         assert_eq!(column, heap);
         assert_eq!(
             column,
-            vec![vec![
-                Value::Int64(2),
-                Value::Typed(cassie::types::typed::TypedValue::Numeric(total))
-            ]]
+            vec![vec![Value::Int64(2), Value::from("90071992547409.94")]]
         );
         let explained = explained[0][0].as_str().expect("EXPLAIN text");
         assert_eq!(token(explained, "column_vector"), "eligible", "{explained}");

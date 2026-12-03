@@ -135,7 +135,17 @@ fn should_export_only_allowlisted_transport_trace_data() {
     let (exports, wire_errors) = runtime.block_on(export_transport_traces());
 
     // Assert
-    assert_eq!(exports.len(), 13);
+    assert_eq!(exports.len(), 13, "collector span census: {:?}", {
+        exports
+            .iter()
+            .map(|span| {
+                (
+                    span.name.as_str(),
+                    span.status.as_ref().map(|status| status.code),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
     let diagnostic = format!("{exports:?}");
     assert!(!diagnostic.contains("private_trace_fixture"));
     assert!(!diagnostic.contains(CLIENT_TRACEPARENT));

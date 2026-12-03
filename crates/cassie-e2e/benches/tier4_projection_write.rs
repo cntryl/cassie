@@ -416,7 +416,7 @@ impl Fixture {
             (address, Some(handle))
         };
         let (client, connection) = tokio_postgres::Config::new()
-            .host(&addr.ip().to_string())
+            .host(addr.ip().to_string())
             .port(addr.port())
             .user("root")
             .password(&config.password)
@@ -503,7 +503,7 @@ async fn perform(
                 sequence,
                 trace,
             )
-            .await?
+            .await?;
         }
         "insert_transaction" => {
             fixture.client.batch_execute("BEGIN").await?;

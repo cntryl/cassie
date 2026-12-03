@@ -32,11 +32,7 @@ pub async fn run_with_shutdown(
         cassie.validate_network_listener(requested_address)?;
         crate::config::validate_pgwire_listener_transport(&config, requested_address)?;
     }
-    let tls_config = tokio::select! {
-        biased;
-        () = shutdown.wait() => return Ok(()),
-        result = pgwire_tls_config(&config) => result?,
-    };
+    let tls_config = local_pgwire_tls_config(&config)?;
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| crate::app::CassieError::Execution(e.to_string()))?;
@@ -76,22 +72,16 @@ pub async fn run_with_listener_and_shutdown(
         .map_err(|error| crate::app::CassieError::Execution(error.to_string()))?;
     cassie.validate_network_listener(address)?;
     crate::config::validate_pgwire_listener_transport(&config, address)?;
-    let tls_config = tokio::select! {
-        biased;
-        () = shutdown.wait() => return Ok(()),
-        result = pgwire_tls_config(&config) => result?,
-    };
+    let tls_config = local_pgwire_tls_config(&config)?;
     serve(listener, cassie, config, tls_config, shutdown).await
 }
 
-async fn pgwire_tls_config(
+fn local_pgwire_tls_config(
     config: &CassieRuntimeConfig,
 ) -> Result<Option<ServerTls>, crate::app::CassieError> {
     crate::config::validate_pgwire_tls_source(config)?;
-    if let Some(arn) = config.pgwire_tls_acm_cert_arn.as_deref() {
-        return load_acm_tls("pgwire", arn, config.pgwire_tls_refresh_interval_ms)
-            .await
-            .map(Some);
+    if config.pgwire_tls_acm_cert_arn.is_some() {
+        return Ok(None);
     }
     crate::pgwire::tls::load_server_config(
         config.pgwire_tls_cert_file.as_deref(),
@@ -116,7 +106,21 @@ async fn serve(
     crate::config::validate_pgwire_listener_transport(&config, listen_address)?;
     let require_tls =
         !config.allow_insecure_non_loopback_listen && !listen_address.ip().is_loopback();
-    let iam = super::iam::configure(&cassie, &config, tls_config.is_some())?;
+    let managed_arn = config.pgwire_tls_acm_cert_arn.as_deref();
+    let iam = super::iam::configure(
+        &cassie,
+        &config,
+        tls_config.is_some() || managed_arn.is_some(),
+    )?;
+    let tls_config = if let Some(arn) = managed_arn {
+        tokio::select! {
+            biased;
+            () = shutdown.wait() => return Ok(()),
+            result = load_acm_tls("pgwire", arn, config.pgwire_tls_refresh_interval_ms) => Some(result?),
+        }
+    } else {
+        tls_config
+    };
     let (tls_config, mut expiry) = ExpiryObserver::start(tls_config, OffsetDateTime::now_utc());
     tracing::info!(target: "pgwire", address = %listen_address, "listening");
     let admission = Arc::new(Semaphore::new(config.limits.pgwire_max_connections.max(1)));

@@ -15,6 +15,8 @@ use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::ServerConfig;
 use time::OffsetDateTime;
+use tracing::dispatcher::Dispatch;
+use tracing::instrument::WithSubscriber as _;
 use zeroize::Zeroizing;
 
 use super::{stage_identity, ActiveIdentity, ServerTls, ValidatedIdentity};
@@ -22,6 +24,9 @@ use crate::app::CassieError;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PBKDF2_ITERATIONS: u32 = 1_000_000;
+const MAX_CERTIFICATE_BYTES: usize = 32_768;
+const MAX_CHAIN_BYTES: usize = 2_097_152;
+const MAX_ENCRYPTED_KEY_BYTES: usize = 524_288;
 
 pub(crate) async fn load_acm_tls(
     protocol: &'static str,
@@ -33,33 +38,29 @@ pub(crate) async fn load_acm_tls(
             "{protocol} TLS requires a valid ACM certificate ARN"
         ))
     })?;
-    let config = tokio::time::timeout(
-        REQUEST_TIMEOUT,
-        aws_config::defaults(aws_config::BehaviorVersion::latest())
+    let client = tokio::time::timeout(REQUEST_TIMEOUT, async {
+        let config = aws_config::defaults(aws_config::BehaviorVersion::latest())
             .region(Region::new(region.to_owned()))
-            .load(),
-    )
+            .load()
+            .await;
+        let mut builder = aws_sdk_acm::config::Builder::from(&config);
+        // Always use the service endpoint resolved for the ARN's region.
+        builder.set_endpoint_url(None);
+        Client::from_conf(builder.build())
+    })
+    .with_subscriber(Dispatch::none())
     .await
     .map_err(|_| CassieError::Execution(format!("{protocol} TLS ACM SDK setup timed out")))?;
-    let mut builder = aws_sdk_acm::config::Builder::from(&config);
-    // Always use the service endpoint resolved for the ARN's region.
-    builder.set_endpoint_url(None);
     let source = AcmSource {
-        client: Client::from_conf(builder.build()),
+        client,
         arn: arn.to_owned(),
     };
-    let validated = source.export().await.map_err(|error| {
-        CassieError::Execution(format!("{protocol} TLS ACM startup export failed: {error}"))
-    })?;
-    let identity = Arc::new(ActiveIdentity::new(protocol, validated));
-    let config = ServerConfig::builder()
-        .with_no_client_auth()
-        .with_cert_resolver(Arc::new(AcmResolver(Arc::clone(&identity))));
-    Ok(ServerTls::new(config, identity).with_acm(AcmRefresh {
-        source,
-        protocol,
-        interval: Duration::from_millis(refresh_interval_ms.max(1)),
-    }))
+    source
+        .load(protocol, Duration::from_millis(refresh_interval_ms.max(1)))
+        .await
+        .map_err(|error| {
+            CassieError::Execution(format!("{protocol} TLS ACM startup export failed: {error}"))
+        })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -72,40 +73,70 @@ enum AcmError {
     Export,
     #[error("ACM export lacks a valid certificate chain")]
     Certificate,
+    #[error("ACM export exceeded a certificate or encrypted key size limit")]
+    ResponseLimit,
     #[error("ACM export private key is missing or cannot be decrypted")]
     EncryptedKey,
     #[error("exported certificate and key failed TLS identity validation")]
     Identity,
 }
 
+#[cfg_attr(test, derive(Clone))]
 struct AcmSource {
     client: Client,
     arn: String,
 }
 
 impl AcmSource {
+    async fn load(self, protocol: &'static str, interval: Duration) -> Result<ServerTls, AcmError> {
+        let validated = self.export().await?;
+        let identity = Arc::new(ActiveIdentity::new(protocol, validated));
+        let config = ServerConfig::builder()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(AcmResolver(Arc::clone(&identity))));
+        Ok(ServerTls::new(config, identity).with_acm(AcmRefresh {
+            source: self,
+            protocol,
+            interval,
+        }))
+    }
+
     async fn export(&self) -> Result<ValidatedIdentity, AcmError> {
         let passphrase = export_passphrase()?;
-        let output = tokio::time::timeout(
-            REQUEST_TIMEOUT,
+        // Smithy TRACE can format serialized bodies. Scope silence to the SDK
+        // polls, so Cassie's fixed diagnostics still reach the caller.
+        let output = tokio::time::timeout(REQUEST_TIMEOUT, async {
             self.client
                 .export_certificate()
                 .certificate_arn(self.arn.as_str())
                 .passphrase(Blob::new(passphrase.to_vec()))
-                .send(),
-        )
+                .send()
+                .await
+        })
+        .with_subscriber(Dispatch::none())
         .await
         .map_err(|_| AcmError::Timeout)?
         .map_err(|_| AcmError::Export)?;
-        tokio::task::spawn_blocking(move || validate_export(&output, &passphrase[..]))
-            .await
-            .map_err(|_| AcmError::Identity)?
+        let mut validation = BlockingValidation(tokio::task::spawn_blocking(move || {
+            validate_export(&output, &passphrase[..])
+        }));
+        (&mut validation.0).await.map_err(|_| AcmError::Identity)?
     }
 
     async fn refresh(&self, active: &ActiveIdentity) -> Result<(), AcmError> {
         let identity = self.export().await?;
         active.install_managed(identity, OffsetDateTime::now_utc());
         Ok(())
+    }
+}
+
+struct BlockingValidation<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for BlockingValidation<T> {
+    fn drop(&mut self) {
+        // Abort a queued operation. Tokio cannot interrupt one already
+        // running, and that operation can only return a staged identity.
+        self.0.abort();
     }
 }
 
@@ -129,6 +160,13 @@ fn validate_export(
 ) -> Result<ValidatedIdentity, AcmError> {
     let leaf = output.certificate().ok_or(AcmError::Certificate)?;
     let chain = output.certificate_chain().ok_or(AcmError::Certificate)?;
+    let pem = output.private_key().ok_or(AcmError::EncryptedKey)?;
+    if leaf.len() > MAX_CERTIFICATE_BYTES
+        || chain.len() > MAX_CHAIN_BYTES
+        || pem.len() > MAX_ENCRYPTED_KEY_BYTES
+    {
+        return Err(AcmError::ResponseLimit);
+    }
     let mut certificates = CertificateDer::pem_slice_iter(leaf.as_bytes())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| AcmError::Certificate)?;
@@ -141,7 +179,6 @@ fn validate_export(
     if certificates.len() == 1 {
         return Err(AcmError::Certificate);
     }
-    let pem = output.private_key().ok_or(AcmError::EncryptedKey)?;
     let private_key = decrypt_aws_key(pem, passphrase)?;
     let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(private_key.as_bytes()));
     stage_identity(certificates, &private_key).map_err(|_| AcmError::Identity)

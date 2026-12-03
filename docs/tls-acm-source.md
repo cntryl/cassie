@@ -61,5 +61,10 @@ certificate and its expiry, and tries again at the next interval. New full
 TLS handshakes see a successfully refreshed identity. Established sessions
 continue on their original TLS connections.
 
+Cassie disables SDK tracing while configuring the client and polling an export
+to keep serialized credentials and certificate data out of caller diagnostics.
+Validation checks the service's documented response member limits before
+decoding PEM or decrypting the key.
+
 Live ACM export, renewal and Fargate qualification are pending. The local
 counterpart uses synthetic credentials and an isolated endpoint fixture.

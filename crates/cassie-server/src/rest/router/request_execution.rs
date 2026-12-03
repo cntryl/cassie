@@ -37,11 +37,7 @@ pub(super) async fn run_server(
     let listen: SocketAddr = addr.parse().map_err(|error| {
         CassieError::Execution(format!("invalid rest address '{addr}': {error}"))
     })?;
-    let tls_config = tokio::select! {
-        biased;
-        () = shutdown.wait() => return Ok(()),
-        result = rest_tls_config(&cassie, listen) => result?,
-    };
+    let tls_config = local_rest_tls_config(&cassie)?;
     let listener = TcpListener::bind(&listen)
         .await
         .map_err(|error| CassieError::Execution(error.to_string()))?;
@@ -55,14 +51,7 @@ pub(super) async fn run_bound_server(
     shutdown: Arc<Shutdown>,
     admin_ui_dir: PathBuf,
 ) -> Result<(), CassieError> {
-    let listen = listener
-        .local_addr()
-        .map_err(|error| CassieError::Execution(error.to_string()))?;
-    let tls_config = tokio::select! {
-        biased;
-        () = shutdown.wait() => return Ok(()),
-        result = rest_tls_config(&cassie, listen) => result?,
-    };
+    let tls_config = local_rest_tls_config(&cassie)?;
     let oidc = super::Oidc::from_env(&cassie)?;
     serve(listener, cassie, shutdown, admin_ui_dir, tls_config, oidc).await
 }
@@ -84,16 +73,10 @@ pub(in crate::rest) async fn run_oidc_test_listener(
     .await
 }
 
-async fn rest_tls_config(
-    cassie: &Cassie,
-    listen: SocketAddr,
-) -> Result<Option<ServerTls>, CassieError> {
+fn local_rest_tls_config(cassie: &Cassie) -> Result<Option<ServerTls>, CassieError> {
     let options = cassie.rest_tls_options();
-    if let Some(arn) = options.acm_cert_arn {
-        cassie.validate_rest_network_listener(listen)?;
-        return load_acm_tls("rest", arn, options.refresh_interval_ms)
-            .await
-            .map(Some);
+    if options.acm_cert_arn.is_some() {
+        return Ok(None);
     }
     crate::rest::tls::load_server_config(
         options.certificate_path,
@@ -116,6 +99,16 @@ async fn serve(
         .local_addr()
         .map_err(|error| CassieError::Execution(error.to_string()))?;
     cassie.validate_rest_network_listener(actual_addr)?;
+    let options = cassie.rest_tls_options();
+    let tls_config = if let Some(arn) = options.acm_cert_arn {
+        tokio::select! {
+            biased;
+            () = shutdown.wait() => return Ok(()),
+            result = load_acm_tls("rest", arn, options.refresh_interval_ms) => Some(result?),
+        }
+    } else {
+        tls_config
+    };
     let (tls_config, mut expiry) = ExpiryObserver::start(tls_config, OffsetDateTime::now_utc());
     let (admission, handshakes, overflow) = connection_semaphores(&cassie);
     let cassie = Arc::new(cassie);

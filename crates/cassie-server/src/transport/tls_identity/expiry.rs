@@ -38,6 +38,11 @@ impl ServerTls {
         self.acm = Some(refresh);
         self
     }
+
+    #[cfg(test)]
+    pub(super) fn active_for_test(&self) -> Arc<ActiveIdentity> {
+        Arc::clone(&self.active)
+    }
 }
 
 impl fmt::Debug for ServerTls {
@@ -184,6 +189,14 @@ pub(crate) struct ExpiryObserver {
 }
 
 impl ExpiryObserver {
+    #[cfg(test)]
+    pub(super) fn refresh_for_test(&self) -> tokio::task::AbortHandle {
+        self.refresh
+            .as_ref()
+            .expect("managed listener refresh")
+            .abort_handle()
+    }
+
     pub(crate) fn start(
         tls: Option<ServerTls>,
         now: OffsetDateTime,

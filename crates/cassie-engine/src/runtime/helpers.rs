@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn should_reuse_cached_plan_arc_on_lookup() {
         // Arrange
-        let runtime = RuntimeState::new(crate::config::CassieRuntimeLimits::default());
+        let runtime = RuntimeState::new(crate::config::CassieRuntimeLimits::default()).unwrap();
         let key = PlanCacheKey {
             sql_fingerprint: 42,
             schema_epoch: 1,

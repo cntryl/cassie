@@ -61,7 +61,8 @@ fn should_account_variable_width_replacement_under_the_result_cache_byte_limit()
         execution_result_cache_max_entries: 8,
         execution_result_cache_max_bytes: limit,
         ..CassieRuntimeLimits::default()
-    });
+    })
+    .unwrap();
     let first = key(1);
     let second = key(2);
     runtime.execution_result_cache_store(&first, small.clone());
@@ -104,7 +105,8 @@ fn should_preserve_returned_result_ownership_after_cache_retirement() {
         execution_result_cache_max_entries: 2,
         execution_result_cache_max_bytes: 1_000_000,
         ..CassieRuntimeLimits::default()
-    });
+    })
+    .unwrap();
     let first = key(1);
     let second = key(2);
     let third = key(3);
@@ -153,7 +155,7 @@ fn should_preserve_returned_result_ownership_after_cache_retirement() {
 #[test]
 fn should_keep_the_highest_data_epoch_when_a_late_publication_arrives() {
     // Arrange
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
 
     // Act
     runtime.set_data_epoch(6);
@@ -166,7 +168,7 @@ fn should_keep_the_highest_data_epoch_when_a_late_publication_arrives() {
 #[test]
 fn should_keep_the_highest_schema_epoch_when_a_late_publication_arrives() {
     // Arrange
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
 
     // Act
     runtime.set_schema_epoch(6);
@@ -179,7 +181,7 @@ fn should_keep_the_highest_schema_epoch_when_a_late_publication_arrives() {
 #[test]
 fn should_not_invalidate_result_cache_when_a_stale_data_epoch_is_published() {
     // Arrange
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     runtime.set_data_epoch(6);
     let mut current = key(1);
     current.data_epoch = 6;
@@ -195,7 +197,7 @@ fn should_not_invalidate_result_cache_when_a_stale_data_epoch_is_published() {
 #[test]
 fn should_not_store_result_keyed_at_an_older_data_epoch_than_the_runtime() {
     // Arrange
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     runtime.set_data_epoch(6);
     let mut stale = key(1);
     stale.data_epoch = 5;
@@ -210,7 +212,7 @@ fn should_not_store_result_keyed_at_an_older_data_epoch_than_the_runtime() {
 #[test]
 fn should_not_store_result_keyed_at_an_older_schema_epoch_than_the_runtime() {
     // Arrange
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     runtime.set_schema_epoch(3);
     let mut stale = key(1);
     stale.schema_epoch = 2;
@@ -225,7 +227,7 @@ fn should_not_store_result_keyed_at_an_older_schema_epoch_than_the_runtime() {
 #[test]
 fn should_store_result_keyed_at_the_current_data_epoch() {
     // Arrange
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     runtime.set_data_epoch(6);
     let mut current = key(1);
     current.data_epoch = 6;

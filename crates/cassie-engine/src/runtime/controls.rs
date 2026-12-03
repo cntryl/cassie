@@ -745,7 +745,7 @@ mod tests {
     #[test]
     fn should_observe_query_memory_until_the_last_result_alias_is_dropped() {
         // Arrange
-        let runtime = super::RuntimeState::new(CassieRuntimeLimits::default());
+        let runtime = super::RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
         let controls = controls_with_budget(1_048_576);
         let tracker = controls.memory.downgrade();
         let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
@@ -775,7 +775,7 @@ mod tests {
     #[test]
     fn should_observe_memory_peak_when_a_retained_output_lease_grows() {
         // Arrange
-        let runtime = super::RuntimeState::new(CassieRuntimeLimits::default());
+        let runtime = super::RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
         let controls = controls_with_budget(1_048_576);
         let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
         builder

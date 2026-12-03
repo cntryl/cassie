@@ -141,7 +141,8 @@ mod tests {
             max_password_auth_workers: 1,
             rest_max_blocking_workers: 1,
             ..CassieRuntimeLimits::default()
-        });
+        })
+        .unwrap();
 
         // Act
         let password = runtime.try_begin_password_auth().expect("password permit");
@@ -179,7 +180,7 @@ mod tests {
             max_query_workers: 1,
             ..CassieRuntimeLimits::default()
         };
-        let runtime = Arc::new(RuntimeState::new(limits));
+        let runtime = Arc::new(RuntimeState::new(limits).unwrap());
 
         // Act
         let first = runtime.try_begin_running_query();
@@ -198,10 +199,13 @@ mod tests {
     #[test]
     fn should_reject_the_next_query_given_the_worker_cap_is_exhausted() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits {
-            max_query_workers: 1,
-            ..CassieRuntimeLimits::default()
-        }));
+        let runtime = Arc::new(
+            RuntimeState::new(CassieRuntimeLimits {
+                max_query_workers: 1,
+                ..CassieRuntimeLimits::default()
+            })
+            .unwrap(),
+        );
         let active = runtime.try_begin_running_query().expect("first permit");
 
         // Act
@@ -215,10 +219,13 @@ mod tests {
     #[test]
     fn should_release_query_worker_admission_after_cancellation() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits {
-            max_query_workers: 1,
-            ..CassieRuntimeLimits::default()
-        }));
+        let runtime = Arc::new(
+            RuntimeState::new(CassieRuntimeLimits {
+                max_query_workers: 1,
+                ..CassieRuntimeLimits::default()
+            })
+            .unwrap(),
+        );
         let canceled = runtime.try_begin_running_query().expect("active query");
 
         // Act
@@ -232,10 +239,13 @@ mod tests {
     #[test]
     fn should_release_query_worker_admission_after_panic() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits {
-            max_query_workers: 1,
-            ..CassieRuntimeLimits::default()
-        }));
+        let runtime = Arc::new(
+            RuntimeState::new(CassieRuntimeLimits {
+                max_query_workers: 1,
+                ..CassieRuntimeLimits::default()
+            })
+            .unwrap(),
+        );
         let worker_runtime = Arc::clone(&runtime);
 
         // Act

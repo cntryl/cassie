@@ -69,7 +69,7 @@ mod tests {
             parallel_scan_workers: 2,
             ..CassieRuntimeLimits::default()
         };
-        let runtime = Arc::new(RuntimeState::new(limits));
+        let runtime = Arc::new(RuntimeState::new(limits).unwrap());
         let first = runtime
             .try_acquire_operator_workers(2)
             .expect("first operator permits");

@@ -49,7 +49,7 @@ fn should_reject_a_cache_hit_before_exposing_rows_to_an_underbudget_query() {
     // Arrange
     let producer = controls(1_048_576);
     let requester = controls(1);
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     let key = key();
     runtime.execution_result_cache_store(&key, result(&producer));
     assert!(runtime.execution_result_cache_lookup(&key).is_some());
@@ -79,7 +79,7 @@ fn should_skip_optional_cache_insertion_before_unadmitted_capacity_growth() {
     let occupied = producer
         .reserve_query_memory(1_048_576 - producer.current_query_memory_bytes())
         .expect("fill remaining budget");
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     let key = key();
 
     // Act
@@ -107,7 +107,7 @@ fn should_skip_optional_cache_insertion_before_unadmitted_capacity_growth() {
 fn should_release_cache_backing_capacity_after_invalidation() {
     // Arrange
     let producer = controls(1_048_576);
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     let result = result(&producer);
     let alias = result.clone();
     runtime.execution_result_cache_store(&key(), result);
@@ -130,7 +130,7 @@ fn should_release_cache_backing_capacity_after_invalidation() {
 fn should_count_a_shared_physical_payload_once_across_cached_keys() {
     // Arrange
     let producer = controls(1_048_576);
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     let result = result(&producer);
     let mut second = key();
     second.sql_fingerprint += 1;
@@ -166,7 +166,7 @@ fn should_preserve_resident_key_leases_when_a_different_producer_replaces_the_pa
     // Arrange
     let first = controls(1_048_576);
     let second = controls(1_048_576);
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     runtime.execution_result_cache_store(&key(), result(&first));
 
     // Act
@@ -198,7 +198,7 @@ fn should_leave_existing_cache_owners_unchanged_when_second_container_admission_
     // Arrange
     let producer = controls(1_048_576);
     let requester = controls(1_048_576);
-    let runtime = RuntimeState::new(CassieRuntimeLimits::default());
+    let runtime = RuntimeState::new(CassieRuntimeLimits::default()).unwrap();
     let result = result(&producer);
     for fingerprint in 0..4 {
         let mut key = key();

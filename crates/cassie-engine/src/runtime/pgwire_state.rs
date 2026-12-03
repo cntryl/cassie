@@ -395,8 +395,8 @@ mod tests {
     #[test]
     fn should_attach_aggregate_pause_only_to_the_selected_instance_with_backend() {
         // Arrange
-        let first = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
-        let second = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let first = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
+        let second = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let target = first.register_pgwire_backend();
         let sibling = first.register_pgwire_backend();
         let other = second.register_pgwire_backend();
@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn should_clear_only_the_unclaimed_backend_pause_when_its_guard_drops() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let target = runtime.register_pgwire_backend();
         let (guard, selected, _resume) = runtime
             .pause_backend_after_aggregate_input(target.process_id(), target.secret_key())
@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn should_reject_wrong_backend_identity_with_duplicate_pending_pause() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let target = runtime.register_pgwire_backend();
         let wrong = other_key(target.secret_key());
 
@@ -483,7 +483,7 @@ mod tests {
     #[test]
     fn should_release_unclaimed_pause_when_backend_unregisters() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let target = runtime.register_pgwire_backend();
         let process_id = target.process_id();
         let secret_key = target.secret_key().clone();
@@ -508,7 +508,7 @@ mod tests {
     #[test]
     fn should_keep_aggregate_with_sleep_pause_on_the_same_backend_query() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let target = runtime.register_pgwire_backend();
         let (_aggregate_guard, aggregate_reached, aggregate_resume) = runtime
             .pause_backend_after_aggregate_input(target.process_id(), target.secret_key())
@@ -543,7 +543,7 @@ mod tests {
     #[test]
     fn should_keep_claimed_pause_in_clones_when_old_guard_drops() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let target = runtime.register_pgwire_backend();
         let (old_guard, old_reached, old_resume) = runtime
             .pause_backend_after_aggregate_input(target.process_id(), target.secret_key())
@@ -584,7 +584,7 @@ mod tests {
     #[test]
     fn should_leave_pending_pause_for_a_new_query_when_a_portal_resumes() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let target = runtime.register_pgwire_backend();
         let suspended = target.begin_query().suspend();
         let (_guard, selected, resume) = runtime
@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn should_ignore_cancel_for_suspended_portal_before_resume() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let registration = runtime.register_pgwire_backend();
         let suspended = registration.begin_query().suspend();
 
@@ -629,7 +629,7 @@ mod tests {
     #[test]
     fn should_replace_canceled_portal_with_fresh_query_generation() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let registration = runtime.register_pgwire_backend();
         let suspended = registration.begin_query().suspend();
 
@@ -652,7 +652,7 @@ mod tests {
     #[test]
     fn should_ignore_wrong_pgwire_cancel_secret() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let registration = runtime.register_pgwire_backend();
         let query = registration.begin_query();
         let cancellation = query.handle();
@@ -669,7 +669,7 @@ mod tests {
     #[test]
     fn should_not_overwrite_live_backend_when_process_id_counter_reuses_it() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let first = runtime.register_pgwire_backend();
         let live_id = first.process_id();
         runtime
@@ -692,7 +692,7 @@ mod tests {
     #[test]
     fn should_skip_non_positive_process_ids_after_counter_wrap() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         runtime
             .pgwire_backends
             .next_process_id
@@ -710,7 +710,7 @@ mod tests {
     #[test]
     fn should_ignore_stale_registration_cleanup_for_a_replacement_entry() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let stale = runtime.register_pgwire_backend();
         let stale_query = stale.begin_query();
         let stale_handle = stale_query.handle();
@@ -750,7 +750,7 @@ mod tests {
     #[test]
     fn should_ignore_stale_query_guard_cleanup_for_a_replacement_entry() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let stale = runtime.register_pgwire_backend();
         let stale_query = stale.begin_query();
         let stale_handle = stale_query.handle();
@@ -789,7 +789,7 @@ mod tests {
     #[test]
     fn should_not_cancel_replacement_with_stale_secret_key() {
         // Arrange
-        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()));
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
         let stale = runtime.register_pgwire_backend();
         let stale_secret = stale.secret_key().clone();
         let process_id = stale.process_id();

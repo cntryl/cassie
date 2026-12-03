@@ -45,6 +45,7 @@ pub const PGWIRE_BINARY_QUERY: &str =
     "SELECT score, title FROM bench_documents WHERE score = $1 LIMIT 20";
 const PGWIRE_FIXTURE_ROWS: u64 = 10_000;
 const PGWIRE_RESULT_ROWS: u64 = 20;
+const PGWIRE_CANCELLATION_DEADLINE: Duration = Duration::from_secs(5);
 
 pub struct PgwireTransportBenchContext {
     cassie: Arc<Cassie>,
@@ -307,41 +308,41 @@ pub async fn pgwire_transport_portal_fetch(ctx: &PgwireTransportBenchContext) ->
 }
 
 pub async fn pgwire_transport_cancellation(ctx: &PgwireTransportBenchContext) -> usize {
-    let statement = ctx.portal_statement.clone();
-    let mut client = ctx.client().lock().await;
-    let transaction = client
-        .transaction()
-        .await
-        .expect("begin cancellation benchmark transaction");
-    let portal = transaction
-        .bind(&statement, &[&"title-1"])
-        .await
-        .expect("bind cancellation benchmark portal");
-    let initial = transaction
-        .query_portal(&portal, 1)
-        .await
-        .expect("suspend cancellation benchmark portal");
-    assert_eq!(initial.len(), 1, "cancellation preflight cardinality");
-    transaction
-        .cancel_token()
-        .cancel_query(NoTls)
-        .await
-        .expect("send pgwire cancellation request");
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    let error = transaction
-        .query_portal(&portal, 1)
-        .await
-        .expect_err("canceled portal returned no row page");
+    let client = ctx.client().lock().await;
+    let cancel_token = client.cancel_token();
+    let (_pause, entered, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+    let cancel = async {
+        tokio::task::spawn_blocking(move || entered.recv_timeout(PGWIRE_CANCELLATION_DEADLINE))
+            .await
+            .expect("sleep-entry observer task")
+            .expect("query reached the sleep boundary");
+        let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", ctx.port))
+            .await
+            .expect("connect cancellation socket");
+        cancel_token
+            .cancel_query_raw(&mut socket, NoTls)
+            .await
+            .expect("send pgwire cancellation request");
+        let mut response = [0_u8; 1];
+        assert_eq!(
+            socket.read(&mut response).await.expect("cancellation EOF"),
+            0,
+            "cancel response is silent"
+        );
+        resume.send(()).expect("resume the canceled query");
+    };
+    // The server captures the pause on the benchmark's current-thread runtime.
+    let (result, ()) = tokio::time::timeout(PGWIRE_CANCELLATION_DEADLINE, async {
+        tokio::join!(client.simple_query("SELECT pg_sleep(30)"), cancel)
+    })
+    .await
+    .expect("the active query is canceled promptly");
+    let error = result.expect_err("the active query returns a cancellation error");
     assert_eq!(
         error.code().map(tokio_postgres::error::SqlState::code),
         Some("57014"),
         "pgwire cancellation SQLSTATE"
     );
-    drop(portal);
-    transaction
-        .rollback()
-        .await
-        .expect("rollback cancellation benchmark transaction");
     std::hint::black_box(1)
 }
 

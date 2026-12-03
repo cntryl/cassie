@@ -29,7 +29,8 @@ impl CacheFixture {
             execution_result_cache_enabled: ExecutionResultCacheEnabled::disabled(),
             ..CassieRuntimeLimits::default()
         };
-        let plan_runtime = Arc::new(RuntimeState::new(plan_limits));
+        let plan_runtime =
+            Arc::new(RuntimeState::new(plan_limits).expect("benchmark runtime limits"));
         for fingerprint in 0..entries {
             plan_runtime.plan_cache_store(plan_key(usize_to_u64(fingerprint)), plan.clone(), false);
         }
@@ -44,7 +45,8 @@ impl CacheFixture {
                 execution_result_cache_max_bytes: 64 * 1024 * 1024,
                 ..CassieRuntimeLimits::default()
             };
-            let runtime = Arc::new(RuntimeState::new(result_limits));
+            let runtime =
+                Arc::new(RuntimeState::new(result_limits).expect("benchmark runtime limits"));
             for fingerprint in 0..entries {
                 let key = result_key(usize_to_u64(fingerprint));
                 runtime

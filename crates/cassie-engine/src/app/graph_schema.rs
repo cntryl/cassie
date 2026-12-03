@@ -18,10 +18,17 @@ impl Cassie {
     /// through the supported schema migration workflow, then retry), `XX000`
     /// when the system-owned schema is incomplete, and storage errors.
     pub fn ensure_graph_schema(&self, database: &str) -> Result<(), CassieError> {
+        if self.ensure_graph_schema_metadata(database)? {
+            self.bump_schema_epoch_and_invalidate_query_cache()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn ensure_graph_schema_metadata(&self, database: &str) -> Result<bool, CassieError> {
         match self.catalog.graph_schema_state(database) {
             GraphSchemaState::SystemOwned => {
                 if self.catalog.graph_descriptors(database).is_some() {
-                    Ok(())
+                    Ok(false)
                 } else {
                     Err(DiagnosticError::new(
                         "XX000",
@@ -44,8 +51,7 @@ impl Cassie {
                 for metadata in types {
                     self.catalog.register_composite_type(metadata);
                 }
-                self.bump_schema_epoch_and_invalidate_query_cache()?;
-                Ok(())
+                Ok(true)
             }
         }
     }

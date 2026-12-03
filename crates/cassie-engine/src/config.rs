@@ -41,6 +41,9 @@ pub enum CassieRuntimeConfigError {
     #[error("{key} must be a positive unsigned millisecond count")]
     InvalidTlsRefreshInterval { key: &'static str },
 
+    #[error("{key} must be at or below {max} permits (effective range: 1..={max})")]
+    InvalidAdmissionLimit { key: &'static str, max: usize },
+
     #[error("{key} must be set before starting Cassie servers")]
     PasswordEnvironmentMissing { key: &'static str },
 
@@ -452,7 +455,7 @@ impl CassieRuntimeConfig {
                 return Err(CassieRuntimeConfigError::UnsupportedEmbeddingProvider { provider });
             }
         };
-        config.limits = limits_from_env(&env_reader, &config.limits);
+        config.limits = limits_from_env(&env_reader, &config.limits)?;
         config.storage_memory_budget_bytes = native_memory::optional_positive_bytes(
             &env_reader,
             "CASSIE_STORAGE_MEMORY_BUDGET_BYTES",

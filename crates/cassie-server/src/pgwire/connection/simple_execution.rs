@@ -1,15 +1,20 @@
 //! Ordered statement execution within an accepted Simple Query boundary.
 
 use super::state::SessionState;
-use super::writers::WireNotice;
+use super::writers::{self, write_simple_query_result, write_wire_notice, WireNotice};
 use super::{
-    cassie_pg_error, execute_simple_statement, transactions, write_empty_query_response,
-    write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieSession,
+    cassie_pg_error, run_pgwire_blocking, transactions, write_empty_query_response,
+    write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieError, CassieSession,
+    PgWireError,
 };
 use crate::runtime::RuntimeState;
 use crate::sql::ast::{ParsedStatement, QueryStatement, TransactionAction};
 use std::sync::Arc;
 use tracing::Instrument as _;
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
+
+#[path = "simple_execution/trace_parent.rs"]
+mod trace_parent;
 
 pub(super) async fn run_batch(
     cassie: Arc<Cassie>,
@@ -63,15 +68,25 @@ pub(super) async fn run_batch(
             "pgwire.simple_query",
             otel.kind = "server",
             otel.status_code = tracing::field::Empty,
+            db.response.status_code = tracing::field::Empty,
         );
+        if standalone && !trace.is_disabled() {
+            if let Some(parent) = trace_parent::leading_remote_parent(&frontend_sql) {
+                let _ = trace.set_parent(parent);
+            }
+        }
         let result = execute_simple_statement(
             cassie.clone(),
             runtime,
             write_half,
             state,
             session,
-            (statement, Arc::clone(&frontend_sql)),
-            notice,
+            SimpleStatement {
+                sql: statement,
+                frontend_sql: Arc::clone(&frontend_sql),
+                notice,
+                trace: &trace,
+            },
         )
         .instrument(trace.clone())
         .await;
@@ -84,6 +99,97 @@ pub(super) async fn run_batch(
         }
     }
     Ok(operation)
+}
+
+struct SimpleStatement<'a> {
+    sql: String,
+    frontend_sql: Arc<str>,
+    notice: Option<WireNotice>,
+    trace: &'a tracing::Span,
+}
+
+async fn execute_simple_statement(
+    cassie: Arc<Cassie>,
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    session: &CassieSession,
+    statement: SimpleStatement<'_>,
+) -> Result<bool, ()> {
+    let SimpleStatement {
+        sql,
+        frontend_sql,
+        notice,
+        trace,
+    } = statement;
+    let registration = state.backend_registration.as_ref().ok_or(())?;
+    let cancellation = registration.begin_query();
+    let cancellation_handle = cancellation.handle();
+    let execution_session = session.clone();
+    session.note_operation_worker_started();
+    let query_result =
+        run_pgwire_blocking(Arc::clone(&cassie), "pgwire_simple_query", move |cassie| {
+            cassie.execute_pgwire_sql_with_cancellation(
+                &execution_session,
+                (&sql, &frontend_sql),
+                &cancellation_handle,
+            )
+        })
+        .await;
+    #[cfg(test)]
+    super::wire_failure_test_hooks::after_worker(&cassie, session);
+    drop(cancellation);
+    transactions::clear_owned_idle_portals(runtime, state, session);
+
+    match query_result {
+        Ok(result) => {
+            if let Some(notice) = notice {
+                write_wire_notice(write_half, &notice)
+                    .await
+                    .map_err(|_| ())?;
+            }
+            match write_simple_query_result(write_half, result).await {
+                Ok(()) => Ok(true),
+                Err(error) if writers::query_memory_error(&error).is_some() => {
+                    transactions::fail_owned_transaction(session).await;
+                    let error = writers::query_memory_error(&error).expect("query memory error");
+                    write_statement_error(write_half, trace, &cassie_pg_error(error)).await
+                }
+                Err(error) if writers::is_backend_frame_too_large(&error) => {
+                    transactions::fail_owned_transaction(session).await;
+                    let resource_limit = CassieError::ResourceLimit(error.to_string());
+                    write_statement_error(write_half, trace, &cassie_pg_error(&resource_limit))
+                        .await
+                }
+                Err(error) if writers::is_row_shape_mismatch(&error) => {
+                    transactions::fail_owned_transaction(session).await;
+                    write_statement_error(
+                        write_half,
+                        trace,
+                        &PgWireError::internal(error.to_string()),
+                    )
+                    .await
+                }
+                Err(_) => Err(()),
+            }
+        }
+        Err(error) => {
+            runtime.record_pgwire_protocol_error();
+            write_statement_error(write_half, trace, &cassie_pg_error(&error)).await
+        }
+    }
+}
+
+async fn write_statement_error(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    trace: &tracing::Span,
+    error: &PgWireError,
+) -> Result<bool, ()> {
+    trace.record("db.response.status_code", error.code);
+    write_error_response(write_half, error)
+        .await
+        .map(|()| false)
+        .map_err(|_| ())
 }
 
 async fn run_indexed_table_batch(
@@ -100,7 +206,7 @@ async fn run_indexed_table_batch(
     let cancellation = registration.begin_query();
     let cancellation_handle = cancellation.handle();
     let worker_session = operation.clone();
-    let result = super::run_pgwire_blocking(cassie, "pgwire_schema_batch", move |cassie| {
+    let result = run_pgwire_blocking(cassie, "pgwire_schema_batch", move |cassie| {
         cassie.execute_pgwire_indexed_table_batch(
             &worker_session,
             &statements,

@@ -26,6 +26,7 @@ pub(super) async fn handle_execute(
         "pgwire.execute",
         otel.kind = "server",
         otel.status_code = tracing::field::Empty,
+        db.response.status_code = tracing::field::Empty,
     );
     let result = execute(
         cassie,
@@ -38,8 +39,9 @@ pub(super) async fn handle_execute(
     )
     .instrument(trace.clone())
     .await;
-    if result.is_err() {
+    if let Err(error) = &result {
         trace.record("otel.status_code", "ERROR");
+        trace.record("db.response.status_code", error.pg_error.code);
     }
     result
 }

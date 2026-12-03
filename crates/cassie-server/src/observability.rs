@@ -9,6 +9,7 @@ use tracing_subscriber::{
 };
 use url::Url;
 
+pub(super) mod metrics;
 #[cfg(test)]
 mod tests;
 
@@ -25,28 +26,10 @@ impl TraceConfig {
     fn from_env_reader(
         reader: impl Fn(&str) -> Option<String>,
     ) -> Result<Option<Self>, &'static str> {
-        match reader("OTEL_ENABLED").as_deref() {
-            None | Some("false") => return Ok(None),
-            Some("true") => {}
-            Some(_) => return Err("OTEL_ENABLED must be true or false"),
+        if !telemetry_enabled(&reader)? {
+            return Ok(None);
         }
-
-        let value = reader("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-            .or_else(|| reader("OTEL_EXPORTER_OTLP_ENDPOINT"))
-            .unwrap_or_else(|| "http://localhost:4317".to_owned());
-        let endpoint =
-            Url::parse(&value).map_err(|_| "OTLP endpoint must be an HTTP(S) gRPC origin")?;
-        if !matches!(endpoint.scheme(), "http" | "https")
-            || endpoint.host_str().is_none()
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.path() != "/"
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
-        {
-            return Err("OTLP endpoint must be an HTTP(S) gRPC origin");
-        }
-
+        let endpoint = otlp_endpoint(&reader, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")?;
         let sample_ratio = reader("CASSIE_OTEL_SAMPLE_RATIO")
             .as_deref()
             .unwrap_or("1")
@@ -59,6 +42,36 @@ impl TraceConfig {
             sample_ratio,
         }))
     }
+}
+
+fn telemetry_enabled(reader: &impl Fn(&str) -> Option<String>) -> Result<bool, &'static str> {
+    match reader("OTEL_ENABLED").as_deref() {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err("OTEL_ENABLED must be true or false"),
+    }
+}
+
+fn otlp_endpoint(
+    reader: &impl Fn(&str) -> Option<String>,
+    signal_endpoint: &str,
+) -> Result<Url, &'static str> {
+    const INVALID_ORIGIN: &str = "OTLP endpoint must be an HTTP(S) gRPC origin";
+    let value = reader(signal_endpoint)
+        .or_else(|| reader("OTEL_EXPORTER_OTLP_ENDPOINT"))
+        .unwrap_or_else(|| "http://localhost:4317".to_owned());
+    let endpoint = Url::parse(&value).map_err(|_| INVALID_ORIGIN)?;
+    if !matches!(endpoint.scheme(), "http" | "https")
+        || endpoint.host_str().is_none()
+        || !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.path() != "/"
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return Err(INVALID_ORIGIN);
+    }
+    Ok(endpoint)
 }
 
 pub(super) fn init() -> Option<trace::SdkTracerProvider> {
@@ -102,12 +115,6 @@ fn build_provider(config: &TraceConfig) -> Result<trace::SdkTracerProvider, &'st
     let exporter = builder
         .build()
         .map_err(|_| "OTLP gRPC exporter setup failed")?;
-    let resource = Resource::builder_empty()
-        .with_attributes([
-            KeyValue::new("service.name", "cassie"),
-            KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
-        ])
-        .build();
     let batch = trace::BatchSpanProcessor::builder(exporter)
         .with_batch_config(
             trace::BatchConfigBuilder::default()
@@ -118,10 +125,19 @@ fn build_provider(config: &TraceConfig) -> Result<trace::SdkTracerProvider, &'st
         )
         .build();
     Ok(trace::SdkTracerProvider::builder()
-        .with_resource(resource)
+        .with_resource(resource())
         .with_sampler(trace::Sampler::TraceIdRatioBased(config.sample_ratio))
         .with_span_processor(batch)
         .build())
+}
+
+fn resource() -> Resource {
+    Resource::builder_empty()
+        .with_attributes([
+            KeyValue::new("service.name", "cassie"),
+            KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
+        ])
+        .build()
 }
 
 fn trace_layer<S>(tracer: trace::SdkTracer) -> impl tracing_subscriber::Layer<S>

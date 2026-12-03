@@ -92,12 +92,13 @@ use transport::PgwireTransport;
 
 type PgwireReader =
     BufReader<tokio::io::ReadHalf<crate::transport::TimedWriteTransport<PgwireTransport>>>;
+#[cfg(test)]
+use writers::write_simple_query_result;
 use writers::{
     write_auth_cleartext, write_auth_ok, write_backend_key_data, write_copy_data, write_copy_done,
     write_copy_in_response, write_copy_out_response, write_empty_query_response,
     write_error_response, write_negotiate_protocol_version, write_notice_response,
-    write_parameter_statuses, write_ready_for_query, write_simple_query_result, write_wire_notice,
-    WireNotice,
+    write_parameter_statuses, write_ready_for_query,
 };
 
 pub(crate) fn benchmark_encode_data_row(
@@ -885,80 +886,6 @@ async fn write_simple_query_error(
         ConnectionStep::Break
     } else {
         ConnectionStep::Continue(HandshakeState::Ready)
-    }
-}
-
-async fn execute_simple_statement(
-    cassie: Arc<Cassie>,
-    runtime: &crate::runtime::RuntimeState,
-    write_half: &mut (impl AsyncWrite + Unpin),
-    state: &mut SessionState,
-    session: &CassieSession,
-    query: (String, Arc<str>),
-    notice: Option<WireNotice>,
-) -> Result<bool, ()> {
-    let registration = state.backend_registration.as_ref().ok_or(())?;
-    let cancellation = registration.begin_query();
-    let cancellation_handle = cancellation.handle();
-    let execution_session = session.clone();
-    session.note_operation_worker_started();
-    let query_result =
-        run_pgwire_blocking(Arc::clone(&cassie), "pgwire_simple_query", move |cassie| {
-            cassie.execute_pgwire_sql_with_cancellation(
-                &execution_session,
-                (&query.0, &query.1),
-                &cancellation_handle,
-            )
-        })
-        .await;
-    #[cfg(test)]
-    wire_failure_test_hooks::after_worker(&cassie, session);
-    drop(cancellation);
-    transactions::clear_owned_idle_portals(runtime, state, session);
-
-    match query_result {
-        Ok(result) => {
-            if let Some(notice) = notice {
-                write_wire_notice(write_half, &notice)
-                    .await
-                    .map_err(|_| ())?;
-            }
-            match write_simple_query_result(write_half, result).await {
-                Ok(()) => Ok(true),
-                Err(error) if writers::query_memory_error(&error).is_some() => {
-                    transactions::fail_owned_transaction(session).await;
-                    let error = writers::query_memory_error(&error).expect("query memory error");
-                    write_error_response(write_half, &cassie_pg_error(error))
-                        .await
-                        .map(|()| false)
-                        .map_err(|_| ())
-                }
-                Err(error) if writers::is_backend_frame_too_large(&error) => {
-                    transactions::fail_owned_transaction(session).await;
-                    let resource_limit = CassieError::ResourceLimit(error.to_string());
-                    write_error_response(write_half, &cassie_pg_error(&resource_limit))
-                        .await
-                        .map(|()| false)
-                        .map_err(|_| ())
-                }
-                Err(error) if writers::is_row_shape_mismatch(&error) => {
-                    transactions::fail_owned_transaction(session).await;
-                    write_error_response(write_half, &PgWireError::internal(error.to_string()))
-                        .await
-                        .map(|()| false)
-                        .map_err(|_| ())
-                }
-                Err(_) => Err(()),
-            }
-        }
-        Err(error) => {
-            runtime.record_pgwire_protocol_error();
-            let pg_error = cassie_pg_error(&error);
-            write_error_response(write_half, &pg_error)
-                .await
-                .map(|()| false)
-                .map_err(|_| ())
-        }
     }
 }
 

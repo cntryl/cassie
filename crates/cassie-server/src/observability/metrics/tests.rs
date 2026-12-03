@@ -1,0 +1,368 @@
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use cassie::{shutdown::Shutdown, Cassie, CassieRuntimeConfig};
+use opentelemetry_proto::tonic::{
+    collector::metrics::v1::{
+        metrics_service_server::{MetricsService, MetricsServiceServer},
+        ExportMetricsServiceRequest, ExportMetricsServiceResponse,
+    },
+    metrics::v1::{metric::Data, number_data_point::Value, AggregationTemporality},
+};
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, watch};
+use tokio_stream::wrappers::TcpListenerStream;
+use tonic::{Request, Response, Status};
+
+use super::super::tests::subscriber_test_lock;
+use super::{build_provider, shutdown, MetricsConfig, EXPORT_TIMEOUT};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[test]
+fn should_use_the_signal_specific_metrics_endpoint() {
+    // Arrange
+    let reader = |key: &str| match key {
+        "OTEL_ENABLED" => Some("true".to_owned()),
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" => Some("http://metrics.example:4317".to_owned()),
+        "OTEL_EXPORTER_OTLP_ENDPOINT" => Some("http://shared.example:4317".to_owned()),
+        _ => None,
+    };
+
+    // Act
+    let metrics = MetricsConfig::from_env_reader(reader).unwrap().unwrap();
+    let shared = MetricsConfig::from_env_reader(|key| {
+        (key != "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+            .then(|| reader(key))
+            .flatten()
+    })
+    .unwrap()
+    .unwrap();
+
+    // Assert
+    assert_eq!(metrics.endpoint.as_str(), "http://metrics.example:4317/");
+    assert_eq!(shared.endpoint.as_str(), "http://shared.example:4317/");
+}
+
+#[test]
+fn should_require_an_enabled_exporter_with_a_valid_metrics_origin() {
+    // Arrange
+    let endpoint = "https://secret:private@collector.example/otlp";
+    let reader = |key: &str, enabled: bool| match key {
+        "OTEL_ENABLED" if enabled => Some("true".to_owned()),
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" => Some(endpoint.to_owned()),
+        _ => None,
+    };
+
+    // Act
+    let disabled = MetricsConfig::from_env_reader(|key| reader(key, false));
+    let invalid = MetricsConfig::from_env_reader(|key| reader(key, true));
+
+    // Assert
+    assert!(matches!(disabled, Ok(None)));
+    assert!(matches!(
+        invalid,
+        Err("OTLP endpoint must be an HTTP(S) gRPC origin")
+    ));
+}
+
+#[test]
+fn should_export_allowlisted_runtime_metrics_while_pgwire_is_live() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    runtime().block_on(async {
+        let collector = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = metrics_config(&collector);
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        let server = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(MetricsServiceServer::new(Recorder(sender)))
+                .serve_with_incoming(TcpListenerStream::new(collector)),
+        );
+        let (cassie, pgwire_config) = database();
+        let provider = build_provider(&config, cassie.runtime(), EXPORT_TIMEOUT).unwrap();
+        let pgwire = Pgwire::new(cassie, pgwire_config).await;
+        let runtime = pgwire.cassie.runtime();
+        let weak = Arc::downgrade(runtime);
+        let guard = runtime.try_begin_running_query().unwrap();
+        assert!(runtime.try_begin_running_query().is_none());
+        let controls = runtime.query_controls(Instant::now());
+        let memory = controls.reserve_query_memory(4096).unwrap();
+        runtime.record_query_memory(&controls);
+
+        // Act
+        let flush = provider.clone();
+        tokio::time::timeout(
+            Duration::from_secs(6),
+            tokio::task::spawn_blocking(move || flush.force_flush()),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        let receipt = tokio::time::timeout(Duration::from_secs(3), receiver.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Assert
+        assert_exported_samples(&receipt);
+        drop(memory);
+        drop(guard);
+        pgwire.stop().await;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while weak.upgrade().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("metrics must not retain runtime state");
+        tokio::task::spawn_blocking(move || shutdown(Some(provider)))
+            .await
+            .unwrap();
+        server.abort();
+    });
+}
+
+#[test]
+fn should_serve_pgwire_before_a_metrics_collector_responds() {
+    let _subscriber_lock = subscriber_test_lock();
+
+    // Arrange
+    runtime().block_on(async {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (cassie, pgwire_config) = database();
+        let provider = build_provider(
+            &metrics_config(&silent),
+            cassie.runtime(),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        let (observed, mut arrived) = mpsc::unbounded_channel();
+        let (release, hold) = watch::channel(false);
+        let collector = tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(MetricsServiceServer::new(SilentRecorder { observed, hold }))
+                .serve_with_incoming(TcpListenerStream::new(silent)),
+        );
+        let pgwire = Pgwire::new(cassie, pgwire_config).await;
+        let flushing = provider.clone();
+        let flush = tokio::task::spawn_blocking(move || flushing.force_flush());
+        tokio::time::timeout(Duration::from_secs(3), arrived.recv())
+            .await
+            .expect("collector received the export")
+            .expect("collector is live");
+
+        // Act
+        let rows = tokio::time::timeout(
+            Duration::from_secs(3),
+            pgwire.client.query("SELECT 42::int", &[]),
+        )
+        .await
+        .expect("query completed while the collector held the export")
+        .unwrap();
+        let export_pending = !flush.is_finished();
+        let stopped = tokio::time::timeout(
+            Duration::from_secs(6),
+            tokio::task::spawn_blocking(move || shutdown(Some(provider))),
+        )
+        .await
+        .unwrap();
+        let export_pending_at_shutdown = !flush.is_finished();
+        release.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(3), flush)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        // Assert
+        assert_eq!(rows[0].get::<_, i32>(0), 42);
+        assert!(export_pending);
+        assert!(export_pending_at_shutdown);
+        assert!(stopped.is_ok());
+        pgwire.stop().await;
+        collector.abort();
+    });
+}
+
+fn assert_exported_samples(receipt: &ExportMetricsServiceRequest) {
+    assert_eq!(receipt.resource_metrics.len(), 1);
+    let resource_metrics = &receipt.resource_metrics[0];
+    let mut keys = resource_metrics
+        .resource
+        .as_ref()
+        .unwrap()
+        .attributes
+        .iter()
+        .map(|attribute| attribute.key.as_str())
+        .collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(keys, ["service.name", "service.version"]);
+    let mut values = BTreeMap::new();
+    let mut has_admission_sum = false;
+    for metric in resource_metrics
+        .scope_metrics
+        .iter()
+        .flat_map(|scope| &scope.metrics)
+    {
+        if metric.name == "cassie.pgwire.active_sessions" {
+            assert_eq!(
+                metric.description,
+                "Active admitted pgwire connection handlers including startup and authentication"
+            );
+        }
+        let points = match metric.data.as_ref().unwrap() {
+            Data::Gauge(gauge) => &gauge.data_points,
+            Data::Sum(sum) => {
+                assert_eq!(metric.name, "cassie.query.admission_rejections");
+                assert!(sum.is_monotonic);
+                has_admission_sum = true;
+                assert_eq!(
+                    sum.aggregation_temporality,
+                    AggregationTemporality::Cumulative as i32
+                );
+                &sum.data_points
+            }
+            _ => panic!("unexpected metric data kind"),
+        };
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0].attributes.len(), 0);
+        let Some(Value::AsInt(value)) = points[0].value else {
+            panic!("expected an integer point");
+        };
+        assert!(values.insert(metric.name.as_str(), value).is_none());
+    }
+    assert!(has_admission_sum);
+    assert_eq!(
+        values,
+        BTreeMap::from([
+            ("cassie.pgwire.active_sessions", 1),
+            ("cassie.query.active", 1),
+            ("cassie.query.accounted_memory", 4096),
+            ("cassie.query.admission_rejections", 1),
+        ])
+    );
+    assert!(!format!("{receipt:?}").contains("private_metrics_fixture"));
+}
+
+#[derive(Clone)]
+struct SilentRecorder {
+    observed: mpsc::UnboundedSender<()>,
+    hold: watch::Receiver<bool>,
+}
+
+#[tonic::async_trait]
+impl MetricsService for SilentRecorder {
+    async fn export(
+        &self,
+        request: Request<ExportMetricsServiceRequest>,
+    ) -> Result<Response<ExportMetricsServiceResponse>, Status> {
+        assert_ne!(request.into_inner().resource_metrics.len(), 0);
+        self.observed
+            .send(())
+            .map_err(|_| Status::unavailable("collector test receiver closed"))?;
+        let mut hold = self.hold.clone();
+        let _ = hold.wait_for(|released| *released).await;
+        Ok(Response::new(ExportMetricsServiceResponse::default()))
+    }
+}
+
+fn metrics_config(collector: &TcpListener) -> MetricsConfig {
+    let endpoint = format!("http://{}", collector.local_addr().unwrap());
+    MetricsConfig::from_env_reader(|key| match key {
+        "OTEL_ENABLED" => Some("true".to_owned()),
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" => Some(endpoint.clone()),
+        _ => None,
+    })
+    .unwrap()
+    .unwrap()
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[derive(Clone)]
+struct Recorder(mpsc::UnboundedSender<ExportMetricsServiceRequest>);
+
+#[tonic::async_trait]
+impl MetricsService for Recorder {
+    async fn export(
+        &self,
+        request: Request<ExportMetricsServiceRequest>,
+    ) -> Result<Response<ExportMetricsServiceResponse>, Status> {
+        self.0
+            .send(request.into_inner())
+            .map_err(|_| Status::unavailable("collector test receiver closed"))?;
+        Ok(Response::new(ExportMetricsServiceResponse::default()))
+    }
+}
+
+struct Pgwire {
+    cassie: Arc<Cassie>,
+    client: tokio_postgres::Client,
+    connection: tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,
+    shutdown: Arc<Shutdown>,
+    server: tokio::task::JoinHandle<Result<(), cassie::CassieError>>,
+}
+
+impl Pgwire {
+    async fn new(cassie: Arc<Cassie>, config: CassieRuntimeConfig) -> Self {
+        cassie.startup().unwrap();
+        let shutdown = Arc::new(Shutdown::new());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
+            listener,
+            Arc::clone(&cassie),
+            config.clone(),
+            Arc::clone(&shutdown),
+        ));
+        let (client, socket) = tokio_postgres::Config::new()
+            .host("127.0.0.1")
+            .port(address.port())
+            .user("root")
+            .dbname("postgres")
+            .password(config.password)
+            .connect_timeout(Duration::from_secs(3))
+            .connect(tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        let connection = tokio::spawn(socket);
+        let rows = client
+            .query("SELECT 'private_metrics_fixture'::text", &[])
+            .await
+            .unwrap();
+        assert_eq!(rows[0].get::<_, String>(0), "private_metrics_fixture");
+        Self {
+            cassie,
+            client,
+            connection,
+            shutdown,
+            server,
+        }
+    }
+
+    async fn stop(self) {
+        drop(self.client);
+        self.connection.await.unwrap().unwrap();
+        self.shutdown.request();
+        self.server.await.unwrap().unwrap();
+        self.cassie.shutdown();
+    }
+}
+
+fn database() -> (Arc<Cassie>, CassieRuntimeConfig) {
+    let mut config = CassieRuntimeConfig {
+        password: "private_metrics_fixture".to_owned(),
+        ..CassieRuntimeConfig::default()
+    };
+    config.limits.max_query_workers = 1;
+    let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+    (cassie, config)
+}

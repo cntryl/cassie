@@ -94,9 +94,10 @@ meaning and JSON type.
 
 ## OpenTelemetry collection
 
-Cassie's server binary can export request traces to an OpenTelemetry Collector
-over OTLP gRPC. Export is disabled by default. Set these variables on the Cassie
-task to enable it with a local Collector sidecar.
+Cassie's server binary can export request traces and selected runtime metrics
+to an OpenTelemetry Collector over OTLP gRPC. Export is disabled by default.
+Set these variables on the Cassie task to enable it with a local Collector
+sidecar.
 
 ```sh
 OTEL_ENABLED=true
@@ -104,7 +105,9 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 CASSIE_OTEL_SAMPLE_RATIO=0.1
 ```
 
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` overrides the shared endpoint when set.
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` override the shared endpoint for their
+respective signals when set.
 Supply an HTTP or HTTPS gRPC origin without a path. The Collector must enable
 its OTLP gRPC receiver. Use HTTPS for remote or authenticated collectors.
 Cassie validates HTTPS using the task image's system trust roots. Keep HTTP
@@ -114,20 +117,55 @@ If the collector requires authentication, supply
 deployment's secret configuration. Keep header values out of logs and task
 definition source. [OpenTelemetry Collector configuration](https://opentelemetry.io/docs/collector/configuration/)
 
+For metrics authentication, use `OTEL_EXPORTER_OTLP_METRICS_HEADERS` or the
+shared `OTEL_EXPORTER_OTLP_HEADERS`.
+
 Sampling defaults to 1 and accepts ratios from 0 through 1. REST spans include
 the HTTP method and response status only. Pgwire spans report simple statements
-and prepared execution using fixed operation names and error status. Trace
-attributes omit SQL text, SQL parameters, HTTP URLs and headers, credentials,
+and prepared execution using fixed operation names and error status. When a
+Simple Query statement or an extended Execute selects a pgwire ErrorResponse
+within its existing span, `db.response.status_code` contains the ErrorResponse
+SQLSTATE. Successful statements omit this attribute. Trace attributes omit
+error messages, SQL text, SQL parameters, HTTP URLs and headers, credentials,
 peer addresses, table and role names, and row data. Existing tracing events stay
 in local logs. The exporter works asynchronously, drops spans when its bounded
 queue fills, and gives buffered spans up to three seconds to flush at shutdown.
 A missing or unreachable collector leaves the database available.
 
+A standalone pgwire Simple Query can join a caller's trace. Put one canonical
+W3C version `00` parent comment immediately before the statement:
+
+```sql
+/*traceparent='00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01'*/ SELECT 1;
+```
+
+Leading ASCII whitespace is allowed. The comment uses lowercase hexadecimal
+with nonzero trace and parent span IDs. Missing, malformed, misplaced or
+multiple leading comments leave the statement independently traced. Batches
+of multiple statements and prepared execution do not consume the comment. The
+server's statement span uses the caller's trace ID and parent span ID within
+the existing sampling policy. Cassie does not retain the context for later
+requests or export the comment as an attribute.
+
 Use the platform log pipeline to collect container output or route logs to a
 Collector with an appropriate log receiver. `GET /metrics` continues to return
-authenticated JSON. To expose selected values to an OpenTelemetry backend, use
-a trusted adapter that authenticates to Cassie and maps the JSON fields to
-metric instruments.
+authenticated JSON.
+
+The OTLP metrics reader observes four series from the live runtime every
+60 seconds. These points have no attributes. The resource reports Cassie's
+service name and version.
+
+| Metric | Kind | Source |
+| --- | --- | --- |
+| `cassie.pgwire.active_sessions` | Gauge | Active admitted pgwire connection handlers, including startup and authentication |
+| `cassie.query.active` | Gauge | Current running queries |
+| `cassie.query.accounted_memory` | Gauge | Bytes in the runtime's current query memory observation |
+| `cassie.query.admission_rejections` | Cumulative counter | Query-worker admission rejections |
+
+The admission metric counts unavailable worker permits. Query-memory budget
+rejections are separate. Metrics export uses a bounded gRPC timeout, and the
+SDK's metrics reader waits at most five seconds for shutdown. An unavailable
+collector does not prevent the database from serving requests.
 
 Readiness probes can use `/readyz` without converting metrics. Client-side
 tracing can measure calls to Cassie independently of server-side spans.

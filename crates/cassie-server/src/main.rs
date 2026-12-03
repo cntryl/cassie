@@ -9,17 +9,23 @@ fn main() -> Result<(), CassieError> {
         .enable_all()
         .build()
         .map_err(|error| CassieError::Execution(format!("Tokio runtime setup failed: {error}")))?;
-    let provider = {
+    let traces = {
         let _runtime = runtime.enter();
         observability::init()
     };
+    let mut metrics = None;
 
     let result = (|| {
         let config = CassieRuntimeConfig::from_server_env()?;
         let cassie = Arc::new(Cassie::new()?);
+        metrics = {
+            let _runtime = runtime.enter();
+            observability::metrics::init(cassie.runtime())
+        };
         runtime.block_on(run(cassie, config))
     })();
-    observability::shutdown(provider);
+    observability::metrics::shutdown(metrics);
+    observability::shutdown(traces);
     result
 }
 

@@ -112,12 +112,14 @@ for Collector and transport setup.
 
 | Variable | Allowed value | Default | Purpose |
 | --- | --- | --- | --- |
-| `OTEL_ENABLED` | `true` or `false` | `false` | Enables OTLP gRPC trace export in the Cassie server binary. |
+| `OTEL_ENABLED` | `true` or `false` | `false` | Enables OTLP gRPC trace and runtime metric export in the Cassie server binary. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | HTTP(S) gRPC origin | `http://localhost:4317` | Shared Collector address. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | HTTP(S) gRPC origin | Unset | Trace-specific Collector address. |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | HTTP(S) gRPC origin | Unset | Metrics-specific Collector address. |
 | `CASSIE_OTEL_SAMPLE_RATIO` | Number from 0 through 1 | `1` | Fraction of server traces sampled. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | OTLP metadata header settings | Unset | Shared gRPC export headers. Supply credentials from deployment secrets. |
 | `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | OTLP metadata header settings | Unset | Trace-specific gRPC export headers. |
+| `OTEL_EXPORTER_OTLP_METRICS_HEADERS` | OTLP metadata header settings | Unset | Metrics-specific gRPC export headers. |
 
 ## UI sign-in with OpenID Connect
 

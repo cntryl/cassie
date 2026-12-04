@@ -571,7 +571,7 @@ fn should_reopen_a_policy_at_its_cursor_after_a_failed_batch() {
 
     // Act
     install_hook(Boundary::BeforeBatchPublication, move || {
-        cancellation.cancel()
+        cancellation.cancel();
     });
     let failed = enforce(&cassie, RetentionEnforcementMode::DueAt, DUE, &controls);
     let after = stored_policy(&cassie).expect("durable progress after cancellation");

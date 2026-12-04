@@ -6,6 +6,10 @@ use super::{
 use crate::catalog::{RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege};
 use std::collections::{BTreeSet, HashSet};
 
+#[cfg(test)]
+#[path = "roles/connect_concurrency_tests.rs"]
+mod connect_concurrency_tests;
+
 impl Cassie {
     /// Creates a database-scoped REST session after applying the authenticated role snapshot.
     ///
@@ -269,6 +273,9 @@ impl Cassie {
             });
         };
 
+        #[cfg(test)]
+        connect_concurrency_tests::pause_after_role_lookup();
+
         if role.is_admin {
             if let Some(false) = login {
                 return Err(CassieError::Unsupported(
@@ -524,6 +531,8 @@ impl Cassie {
                 name: normalized,
             });
         };
+        #[cfg(test)]
+        connect_concurrency_tests::pause_after_role_lookup();
         if role.is_admin {
             return Err(CassieError::Unsupported(
                 "bootstrap administrators always have access to every database".to_string(),

@@ -530,43 +530,72 @@ mod tests {
     }
 
     #[test]
-    fn should_apply_supplied_limits_to_environment_selected_persistent_storage() {
+    fn should_apply_supplied_limits_to_environment_selected_local_storage() {
         // Arrange
-        let modes = [
-            HashMap::from([("CASSIE_STORAGE_MODE", "local")]),
-            HashMap::from([
-                ("CASSIE_STORAGE_MODE", "cloud"),
-                ("CASSIE_STORAGE_PROVIDER", "aws-s3"),
-                ("CASSIE_STORAGE_BUCKET", "bucket"),
-                ("CASSIE_STORAGE_REGION", "us-east-1"),
-            ]),
-        ];
+        let read = reader(HashMap::from([("CASSIE_STORAGE_MODE", "local")]));
 
         // Act
-        let options = modes
-            .into_iter()
-            .map(|values| {
-                let read = reader(values);
-                super::open_config_from_with_memory_limits(
-                    Path::new("./unused"),
-                    &read,
-                    Some(192 * 1024 * 1024),
-                    Some(32 * 1024 * 1024),
-                )
-                .expect("persistent storage with explicit memory limits")
-                .open_options
-            })
-            .collect::<Vec<_>>();
+        let options = super::open_config_from_with_memory_limits(
+            Path::new("./unused"),
+            &read,
+            Some(192 * 1024 * 1024),
+            Some(32 * 1024 * 1024),
+        )
+        .expect("local storage with explicit memory limits")
+        .open_options;
 
         // Assert
-        for option in options {
-            assert_eq!(option.memory_budget_bytes(), 192 * 1024 * 1024);
-            assert_eq!(option.memtable_size_limit(), 32 * 1024 * 1024);
-        }
+        assert_eq!(options.memory_budget_bytes(), 192 * 1024 * 1024);
+        assert_eq!(options.memtable_size_limit(), 32 * 1024 * 1024);
     }
 
     #[test]
-    fn should_reject_incompatible_native_memory_limits_in_cloud_mode() {
+    fn should_keep_the_previous_cloud_replay_profile_with_supplied_native_limits() {
+        // Arrange
+        let read = reader(HashMap::from([
+            ("CASSIE_STORAGE_MODE", "cloud"),
+            ("CASSIE_STORAGE_PROVIDER", "sqrzl-s3"),
+        ]));
+        let default = open_config_from(Path::new("./unused"), &read)
+            .expect("existing native open profile")
+            .open_options;
+
+        // Act
+        let supplied = super::open_config_from_with_memory_limits(
+            Path::new("./unused"),
+            &read,
+            Some(192 * 1024 * 1024),
+            Some(32 * 1024 * 1024),
+        )
+        .expect("cloud storage with previous native reopen options")
+        .open_options;
+
+        // Assert
+        assert_eq!(supplied.memory_budget(), cntryl_midge::MemoryBudget::Auto);
+        assert_eq!(
+            supplied.memory_budget_bytes(),
+            default.memory_budget_bytes()
+        );
+        assert_eq!(
+            supplied.memtable_size_limit(),
+            default.memtable_size_limit()
+        );
+        assert_eq!(
+            supplied.memtable_flush_threshold(),
+            default.memtable_flush_threshold()
+        );
+        assert_eq!(
+            supplied.transaction_memory_pool_size(),
+            default.transaction_memory_pool_size()
+        );
+        assert_eq!(
+            supplied.cloud_write_policy_value(),
+            default.cloud_write_policy_value()
+        );
+    }
+
+    #[test]
+    fn should_preserve_cloud_open_eligibility_with_an_oversized_memtable_override() {
         // Arrange
         let read = reader(HashMap::from([
             ("CASSIE_STORAGE_MODE", "cloud"),
@@ -574,16 +603,15 @@ mod tests {
         ]));
 
         // Act
-        let error = super::open_config_from_with_memory_limits(
+        let config = super::open_config_from_with_memory_limits(
             Path::new("./unused"),
             &read,
             Some(192 * 1024 * 1024),
             Some(128 * 1024 * 1024),
-        )
-        .expect_err("native builder must validate both memtable generations");
+        );
 
         // Assert
-        assert!(error.to_string().contains("memtables"), "{error}");
+        assert!(config.is_ok(), "cloud can reopen with its previous profile");
     }
 
     #[test]

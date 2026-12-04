@@ -15,6 +15,8 @@ pub(super) fn enforce_due(
     let tick_us = super::timestamp_micros(tick)?;
     let collections = cassie.referential_write_collections(&metadata.collection);
     let mut attempted = metadata.clone();
+    #[cfg(test)]
+    super::ownership_tests::reach(super::ownership_tests::Boundary::WaitingForGate);
     let result = cassie.midge.with_collection_write_gates(&collections, || {
         let outcome = (|| {
             let mut current = current_policy(cassie, metadata);

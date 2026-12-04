@@ -26,11 +26,12 @@ const EXPIRED: &str = "2026-01-01T00:00:00Z";
 const AT_CUTOFF: &str = "2026-01-02T00:00:00Z";
 const LATER: &str = "2026-01-08T00:00:00Z";
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
+const OWNER_PAUSE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Boundary {
     CapturedOwner,
-    GateCheck,
+    WaitingForGate,
     BeforeBatchPublication,
 }
 
@@ -176,7 +177,7 @@ impl PausedEnforcement {
             install_hook(boundary, move || {
                 reached_tx.send(()).expect("signal retention boundary");
                 resume
-                    .recv_timeout(HANDOFF_TIMEOUT)
+                    .recv_timeout(OWNER_PAUSE_TIMEOUT)
                     .expect("release retention boundary");
             });
             enforce(
@@ -232,8 +233,8 @@ fn tick_during_control(
         let cassie = cassie.clone();
         thread::spawn(move || {
             let gate_tx = progress_tx.clone();
-            install_hook(Boundary::GateCheck, move || {
-                gate_tx.send(()).expect("control reached gate check");
+            install_hook(Boundary::WaitingForGate, move || {
+                gate_tx.send(()).expect("control reached gate wait");
             });
             let result = control(&cassie, &cassie.runtime.query_controls(Instant::now()));
             let _ = progress_tx.send(());
@@ -241,7 +242,7 @@ fn tick_during_control(
         })
     };
     // The old path completes the mutation here. The gated path reaches its
-    // interruption check while the tick still owns the gate.
+    // gate wait while the tick still owns the gate.
     progress_rx
         .recv_timeout(HANDOFF_TIMEOUT)
         .expect("control reached the tick boundary");
@@ -356,8 +357,8 @@ fn should_cancel_a_gate_wait_before_the_scheduled_owner_releases() {
     let waiter = {
         let cassie = cassie.clone();
         thread::spawn(move || {
-            install_hook(Boundary::CapturedOwner, move || {
-                entered_tx.send(()).expect("waiter captured its owner");
+            install_hook(Boundary::WaitingForGate, move || {
+                entered_tx.send(()).expect("waiter reached the gate wait");
             });
             let result = enforce(&cassie, RetentionEnforcementMode::DueAt, DUE, &controls);
             let _ = finished_tx.send(result);
@@ -369,7 +370,7 @@ fn should_cancel_a_gate_wait_before_the_scheduled_owner_releases() {
     cancellation.cancel();
     let while_owned = finished_rx.recv_timeout(HANDOFF_TIMEOUT);
     let owner_result = owner.finish().expect("owner completes normally");
-    join_test_thread(waiter, "canceled retention waiter");
+    let () = join_test_thread(waiter, "canceled retention waiter");
 
     // Assert
     assert!(

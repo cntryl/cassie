@@ -500,7 +500,11 @@ impl Cassie {
             // Interrupted before native submission: nothing was published and
             // this is not a projection failure, so no diagnostic is persisted
             // with the already-interrupted authority.
-            Err(error @ (CassieError::QueryCanceled | CassieError::DeadlineExceeded)) => {
+            Err(
+                error @ (CassieError::QueryCanceled
+                | CassieError::DeadlineExceeded
+                | CassieError::RestDeadlineExceeded),
+            ) => {
                 return Err(error);
             }
             Err(CassieError::StorageRetryable(error))

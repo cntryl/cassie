@@ -1,7 +1,7 @@
 use super::{Arc, CassieError, CassieRuntimeLimits, Duration, Instant, RuntimeState};
 use cassie_core::request::{
-    Interruption, InterruptionError, RequestCancellation, RequestMemory, RequestMemoryReservation,
-    RequestMemoryTracker,
+    DeadlineOrigin, Interruption, InterruptionError, RequestCancellation, RequestMemory,
+    RequestMemoryReservation, RequestMemoryTracker,
 };
 use std::sync::Weak;
 
@@ -192,6 +192,7 @@ pub struct QueryExecutionControls {
     pub max_result_rows: usize,
     pub query_memory_budget_bytes: usize,
     pub cte_recursion_depth: usize,
+    rest_deadline: Option<Instant>,
     cancellation: QueryCancellationHandle,
     relational_cte_boundary: bool,
     memory: RequestMemory,
@@ -402,15 +403,41 @@ impl QueryExecutionControls {
     /// Returns the cancellation or deadline error when execution should stop.
     #[doc(hidden)]
     pub fn check_interruption(&self) -> Result<(), CassieError> {
-        self.interruption().check().map_err(|error| match error {
+        let interruption = self.interruption();
+        interruption.check().map_err(|error| match error {
             InterruptionError::Canceled => CassieError::QueryCanceled,
+            InterruptionError::DeadlineExceeded
+                if interruption.deadline_origin() == DeadlineOrigin::Rest =>
+            {
+                CassieError::RestDeadlineExceeded
+            }
             InterruptionError::DeadlineExceeded => CassieError::DeadlineExceeded,
         })
     }
 
     #[must_use]
     pub fn interruption(&self) -> Interruption<'_> {
+        if let Some(rest) = self
+            .rest_deadline
+            .filter(|rest| self.deadline.is_none_or(|query| *rest <= query))
+        {
+            return Interruption::new(Some(rest), &self.cancellation.0)
+                .with_deadline_origin(DeadlineOrigin::Rest);
+        }
         Interruption::new(self.deadline, &self.cancellation.0)
+    }
+
+    pub(crate) fn with_deadline_provenance(&self, error: CassieError) -> CassieError {
+        if matches!(error, CassieError::DeadlineExceeded)
+            && self.interruption().deadline_origin() == DeadlineOrigin::Rest
+        {
+            return CassieError::RestDeadlineExceeded;
+        }
+        error
+    }
+
+    pub(crate) fn retire_rest_deadline_for_conversion(&mut self) {
+        self.rest_deadline = None;
     }
 
     #[must_use]
@@ -474,6 +501,8 @@ impl QueryExecutionControls {
         Self {
             statement_read: None,
             deadline,
+            rest_deadline:
+                crate::midge::adapter::NativePublicationControlScope::current_rest_deadline(),
             max_result_rows: limits.max_result_rows,
             query_memory_budget_bytes: limits.query_memory_budget_bytes,
             cte_recursion_depth: limits.cte_recursion_depth,
@@ -567,7 +596,8 @@ impl QueryExecutionControls {
 
     #[must_use]
     pub fn is_timed_out(&self) -> bool {
-        self.deadline
+        self.interruption()
+            .deadline()
             .is_some_and(|deadline| Instant::now() >= deadline)
     }
 

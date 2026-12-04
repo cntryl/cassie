@@ -206,7 +206,8 @@ fn evaluate_pg_input_is_valid(
                 error @ QueryError::Cassie(
                     crate::app::CassieError::ResourceLimit(_)
                     | crate::app::CassieError::QueryCanceled
-                    | crate::app::CassieError::DeadlineExceeded,
+                    | crate::app::CassieError::DeadlineExceeded
+                    | crate::app::CassieError::RestDeadlineExceeded,
                 ),
             ) = result
             {

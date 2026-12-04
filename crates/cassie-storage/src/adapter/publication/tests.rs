@@ -272,7 +272,9 @@ fn should_preserve_the_outer_rest_deadline_inside_sql_scopes() {
     // Assert
     assert!(matches!(
         blocked,
-        Err(AdapterCommitError::Cassie(CassieError::DeadlineExceeded))
+        Err(AdapterCommitError::Cassie(
+            CassieError::RestDeadlineExceeded
+        ))
     ));
     assert!(!submitted.get());
     assert!(restored.is_ok(), "stack scopes retire the REST deadline");

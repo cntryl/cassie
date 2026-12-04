@@ -279,6 +279,6 @@ fn should_stop_uncontrolled_replay_at_an_expired_ambient_deadline() {
     let state = replay_state(&cassie, &projection);
 
     // Assert
-    assert!(matches!(result, Err(CassieError::DeadlineExceeded)));
+    assert!(matches!(result, Err(CassieError::RestDeadlineExceeded)));
     assert_eq!(state, (false, false, None, None));
 }

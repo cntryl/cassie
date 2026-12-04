@@ -805,6 +805,7 @@ fn is_folding_error(error: &QueryError) -> bool {
                 | crate::app::CassieError::ResourceLimit(_)
                 | crate::app::CassieError::QueryCanceled
                 | crate::app::CassieError::DeadlineExceeded
+                | crate::app::CassieError::RestDeadlineExceeded
         )
     ) || matches!(
         error,

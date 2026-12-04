@@ -94,10 +94,19 @@ pub enum InterruptionError {
     DeadlineExceeded,
 }
 
+/// Origin of the effective request deadline.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeadlineOrigin {
+    Query,
+    Rest,
+}
+
 /// A live cancellation borrow and an absolute request deadline.
 #[derive(Debug, Clone, Copy)]
 pub struct Interruption<'a> {
     deadline: Option<Instant>,
+    deadline_origin: DeadlineOrigin,
     cancellation: &'a RequestCancellation,
 }
 
@@ -106,8 +115,22 @@ impl<'a> Interruption<'a> {
     pub const fn new(deadline: Option<Instant>, cancellation: &'a RequestCancellation) -> Self {
         Self {
             deadline,
+            deadline_origin: DeadlineOrigin::Query,
             cancellation,
         }
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_deadline_origin(mut self, origin: DeadlineOrigin) -> Self {
+        self.deadline_origin = origin;
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn deadline_origin(&self) -> DeadlineOrigin {
+        self.deadline_origin
     }
 
     #[must_use]

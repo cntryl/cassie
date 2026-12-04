@@ -26,6 +26,7 @@ fn is_query_control_error(error: &crate::app::CassieError) -> bool {
         error,
         crate::app::CassieError::QueryCanceled
             | crate::app::CassieError::DeadlineExceeded
+            | crate::app::CassieError::RestDeadlineExceeded
             | crate::app::CassieError::ResourceLimit(_)
     )
 }

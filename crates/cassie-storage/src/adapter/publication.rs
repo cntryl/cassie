@@ -449,6 +449,19 @@ impl NativePublicationControlScope {
         Self::replace(Some(controls))
     }
 
+    /// Returns the REST deadline enclosing the current blocking worker.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn current_rest_deadline() -> Option<Instant> {
+        CURRENT_CONTROLS.with(|slot| {
+            slot.borrow()
+                .as_ref()?
+                .rest
+                .as_ref()
+                .map(|rest| rest.deadline)
+        })
+    }
+
     /// Adds an explicit replay cancellation handle to the ambient authority.
     #[doc(hidden)]
     #[must_use]

@@ -433,7 +433,8 @@ fn rejected_cast(
     crate::sql::literal_inputs::rejects_cast_with_controls(expression, Some(controls)).map_err(
         |error| match error {
             crate::app::CassieError::QueryCanceled => ParameterAdmissionError::Canceled,
-            crate::app::CassieError::DeadlineExceeded => ParameterAdmissionError::Deadline,
+            crate::app::CassieError::DeadlineExceeded
+            | crate::app::CassieError::RestDeadlineExceeded => ParameterAdmissionError::Deadline,
             crate::app::CassieError::ResourceLimit(message) => {
                 ParameterAdmissionError::Memory(message)
             }

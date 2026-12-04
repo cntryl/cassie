@@ -585,12 +585,15 @@ impl Midge {
     /// # Errors
     /// Returns an error if the owner changed or the publication could not complete.
     #[doc(hidden)]
-    pub fn with_expected_database_publication<T>(
+    pub fn with_expected_database_publication<T, E>(
         &self,
         expected: &crate::catalog::DatabaseMeta,
         controls: &StorageRequestContext<'_>,
-        operation: impl FnOnce() -> Result<T, CassieError>,
-    ) -> Result<T, CassieError> {
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<CassieError>,
+    {
         let family = self.database_owner_handle(expected)?;
         self.publication
             .family(family.id())

@@ -378,3 +378,37 @@ fn should_recheck_a_modifying_cte_target_without_advancing_its_outer_view() {
     assert_eq!(updated.rows(), &[row(2, 0)]);
     assert_eq!(rows.rows(), &[row(1, 2)]);
 }
+
+#[test]
+fn should_recheck_a_modifying_cte_target_with_its_original_source_tuple() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE cte_pair_target (id INT PRIMARY KEY, k INT, n INT)",
+        "CREATE TABLE cte_pair_source (k INT PRIMARY KEY, delta INT)",
+        "INSERT INTO cte_pair_target VALUES (1, 1, 0), (2, 2, 0)",
+        "INSERT INTO cte_pair_source VALUES (1, 10), (2, 100)",
+        "BEGIN",
+        "UPDATE cte_pair_target SET k = 2, n = 5 WHERE id = 1",
+    ];
+
+    // Act
+    let (cassie, session, result) = super::repeatable_write_tests::run_blocked_update(
+        &setup,
+        "WITH affected AS (
+             UPDATE cte_pair_target t SET n = t.n + s.delta
+             FROM cte_pair_source s WHERE t.id = 1 AND t.k = s.k
+             RETURNING t.id AS id, t.n AS n
+         ) SELECT id, n FROM affected",
+    );
+
+    // Assert
+    assert_eq!(result.rows(), &[] as &[Vec<Value>]);
+    let stored = cassie
+        .execute_sql(
+            &session,
+            "SELECT k, n FROM cte_pair_target WHERE id = 1",
+            Vec::new(),
+        )
+        .expect("read current target");
+    assert_eq!(stored.rows(), &[vec![Value::Int64(2), Value::Int64(5)]]);
+}

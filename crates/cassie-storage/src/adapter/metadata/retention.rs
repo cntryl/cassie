@@ -39,7 +39,8 @@ impl Midge {
         Ok((database, Self::retention_key(&metadata.name), value))
     }
 
-    /// Reads one policy from the current committed Data family of its expected owner.
+    /// Reads one catalog control record from the current committed Data family
+    /// of its expected owner before retention admits row work.
     ///
     /// # Errors
     ///
@@ -62,8 +63,6 @@ impl Midge {
             return Ok(None);
         };
         context.check_interruption()?;
-        let _memory = context
-            .reserve(cassie_core::request::accounted::json::serialized_decode_bytes(raw.len())?)?;
         let metadata = serde_json::from_slice(&raw).map_err(|error| {
             CassieError::Parse(format!("invalid retention policy '{name}': {error}"))
         })?;

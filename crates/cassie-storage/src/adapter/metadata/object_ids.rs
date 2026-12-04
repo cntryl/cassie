@@ -14,7 +14,7 @@ impl Midge {
         Self::allocate_object_ids_to_tx(tx, 0).map(|[id]| id)
     }
 
-    fn allocate_object_ids_to_tx<const COUNT: usize>(
+    pub(in crate::adapter) fn allocate_object_ids_to_tx<const COUNT: usize>(
         tx: &mut AdapterTransaction,
         floor: u64,
     ) -> Result<[u64; COUNT], CassieError> {
@@ -49,39 +49,20 @@ impl Midge {
     pub(in crate::adapter) fn allocate_object_ids<const COUNT: usize>(
         &self,
     ) -> Result<[u64; COUNT], CassieError> {
-        self.allocate_object_ids_above(0)
-    }
-
-    pub(in crate::adapter) fn allocate_object_ids_above<const COUNT: usize>(
-        &self,
-        floor: u64,
-    ) -> Result<[u64; COUNT], CassieError> {
         const MAX_ATTEMPTS: usize = 64;
         for _ in 1..MAX_ATTEMPTS {
-            match self.allocate_object_ids_once(floor) {
+            match self.allocate_object_ids_once() {
                 Err(error)
                     if error.storage_retry_kind() == Some(StorageRetryKind::WriteConflict) => {}
                 outcome => return outcome,
             }
         }
-        self.allocate_object_ids_once(floor)
+        self.allocate_object_ids_once()
     }
 
-    fn allocate_object_ids_once<const COUNT: usize>(
-        &self,
-        floor: u64,
-    ) -> Result<[u64; COUNT], CassieError> {
+    fn allocate_object_ids_once<const COUNT: usize>(&self) -> Result<[u64; COUNT], CassieError> {
         let mut tx = self.begin_schema_rw_tx()?;
-        let ids = Self::allocate_object_ids_to_tx(&mut tx, floor)?;
-        if floor != 0
-            && ids
-                .iter()
-                .any(|id| cassie_core::catalog::object_identity::normal_oid(*id).is_none())
-        {
-            return Err(CassieError::Execution(
-                "restored object ID space exhausted".to_owned(),
-            ));
-        }
+        let ids = Self::allocate_object_ids_to_tx(&mut tx, 0)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(ids)

@@ -375,11 +375,7 @@ impl DatabaseRestoreSession {
             std::mem::take(&mut self.catalog_entries),
         );
         self.phase = RestorePhase::Closed;
-        if let Err(error) = publication {
-            let _ = self.cassie.midge.abort_staged_database_family(&staged);
-            return Err(error);
-        }
-        self.cassie.bump_schema_epoch_and_invalidate_query_cache()
+        publication
     }
 
     /// Remove staged data and journal state without exposing the target.

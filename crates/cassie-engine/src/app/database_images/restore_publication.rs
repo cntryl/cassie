@@ -16,6 +16,32 @@ impl Cassie {
         source: &str,
         entries: Vec<(Vec<u8>, Vec<u8>)>,
     ) -> Result<(), CassieError> {
+        let feedback = match self.prepare_and_publish_database_restore(staged, source, entries) {
+            Ok(feedback) => feedback,
+            Err(error) => {
+                // Outcome-unknown publication latches recovery, which prevents
+                // cleanup from discarding a family that may have been published.
+                let _ = self.midge.abort_staged_database_family(staged);
+                return Err(error);
+            }
+        };
+        let cleared = self.midge.clear_runtime_feedback_records();
+        self.runtime
+            .record_storage_access("schema", true, cleared.is_ok());
+        self.feedback_reconciliation_required
+            .store(cleared.is_err(), std::sync::atomic::Ordering::SeqCst);
+        cleared
+            .map_err(|error| CassieError::Storage(format!("clear operator feedback: {error}")))?;
+        drop(feedback);
+        self.run_deferred_schema_cleanup()
+    }
+
+    fn prepare_and_publish_database_restore(
+        &self,
+        staged: &StagedDatabaseFamily,
+        source: &str,
+        entries: Vec<(Vec<u8>, Vec<u8>)>,
+    ) -> Result<parking_lot::MutexGuard<'_, ()>, CassieError> {
         #[cfg(test)]
         super::publication_tests::pause_at(super::publication_tests::HydrationPoint::BeforeLoading);
         let catalog = self
@@ -38,18 +64,26 @@ impl Cassie {
                 staged.metadata.name
             )));
         }
-        self.midge
-            .publish_staged_database_restore(staged, catalog, |owner, catalog| {
-                install_restored_database(&self.publication_catalog, owner, catalog);
-            })?;
-        Ok(())
+        // Retain feedback serialization after the app writer leaves so stale
+        // records can be retired before a reader persists new-epoch feedback.
+        let feedback = self.feedback_persistence_lock.lock();
+        let schema_epoch =
+            self.midge
+                .publish_staged_database_restore(staged, catalog, |owner, catalog| {
+                    install_restored_database(&self.publication_catalog, owner, catalog);
+                })?;
+        self.runtime.record_storage_access("schema", true, true);
+        self.runtime.set_schema_epoch(schema_epoch);
+        self.invalidate_plan_cache();
+        self.runtime.invalidate_execution_result_cache();
+        Ok(feedback)
     }
 }
 
 fn install_restored_database(
     live: &Catalog,
     owner: &DatabaseMeta,
-    mut catalog: RestoredDatabaseCatalog,
+    catalog: RestoredDatabaseCatalog,
 ) {
     for namespace in catalog.namespaces {
         live.register_namespace_meta(namespace);
@@ -73,13 +107,6 @@ fn install_restored_database(
     for projection in catalog.projections {
         live.register_projection_metadata(projection);
     }
-    catalog.indexes.sort_unstable_by(|left, right| {
-        left.catalog_oid()
-            .is_none()
-            .cmp(&right.catalog_oid().is_none())
-            .then_with(|| left.collection.cmp(&right.collection))
-            .then_with(|| left.name.cmp(&right.name))
-    });
     for mut index in catalog.indexes {
         index.clear_storage_ids();
         live.register_index(index);

@@ -151,15 +151,17 @@ the stream; consumers must discard partial bytes. Restore validates complete
 framing before publication and rejects a target that became occupied during
 upload or catalog preparation. Peer databases stay available while restore
 prepares the catalog. Final publication validates the exact staged physical
-family, records the durable owner and its imported allocator boundary together,
-and installs that database's live records under the catalog publication guard.
+family and commits the durable owner, imported allocator boundary, and schema
+epoch together. Cassie installs that database's live records and invalidates
+query caches under the catalog publication guard.
 Abort uses Midge's discard-unflushed drop for the unpublished staging family
 and is idempotent after cleanup. See [storage qualification](storage-recovery-qualification.md)
 for finite witnesses and explicit deployment boundaries.
 
 Database images carry the 0.1.0 layout marker. Restore rewrites catalog and
-database-qualified recovery records, including extension owners and schemas,
-to the target database. Database-local row and sidecar keys retain their
+database-qualified recovery records, including extension owners and schemas
+and stored view binding databases, to the target database. Database-local row
+and sidecar keys retain their
 physical identifiers. The target advances the durable allocator past imported
 physical identities so later allocations cannot reuse them after restart.
 Images carrying an earlier pre-release layout require recreation from a 0.1.0

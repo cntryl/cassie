@@ -28,6 +28,7 @@ pub struct RestoredCollection {
 pub struct RestoredDatabaseCatalog {
     pub(super) owner: DatabaseMeta,
     pub(super) imported_frontier: u64,
+    pub(super) graph_namespace_to_stage: Option<String>,
     pub namespaces: Vec<NamespaceMeta>,
     pub collections: Vec<RestoredCollection>,
     pub projections: Vec<ProjectionMeta>,
@@ -54,6 +55,7 @@ impl Midge {
         let mut catalog = RestoredDatabaseCatalog {
             owner: owner.clone(),
             imported_frontier: 0,
+            graph_namespace_to_stage: None,
             namespaces: Self::load_restored_namespaces(tx, database)?,
             collections: Self::load_restored_collections(tx, database)?,
             projections: relation_records(
@@ -121,6 +123,14 @@ impl Midge {
             )?,
         };
         catalog.validate_definitions()?;
+        catalog.validate_target_references(database)?;
+        catalog.indexes.sort_unstable_by(|left, right| {
+            left.catalog_oid()
+                .is_none()
+                .cmp(&right.catalog_oid().is_none())
+                .then_with(|| left.collection.cmp(&right.collection))
+                .then_with(|| left.name.cmp(&right.name))
+        });
         for record in &mut catalog.vector_indexes {
             Self::hydrate_restored_vector_index(tx, record)?;
         }
@@ -217,6 +227,50 @@ impl Midge {
 }
 
 impl RestoredDatabaseCatalog {
+    fn validate_target_references(&self, database: &str) -> Result<(), CassieError> {
+        for rollup in &self.rollups {
+            require_relation_owner(&rollup.source_collection, database)?;
+            require_relation_owner(&rollup.output_collection, database)?;
+        }
+        for policy in &self.retention_policies {
+            require_relation_owner(&policy.collection, database)?;
+        }
+        for view in &self.views {
+            if !view.function_dependency_database.is_empty()
+                && !view
+                    .function_dependency_database
+                    .eq_ignore_ascii_case(database)
+            {
+                return Err(CassieError::Parse(format!(
+                    "restored view '{}' refers to another database context",
+                    view.name
+                )));
+            }
+        }
+        for projection in &self.projections {
+            if let Some(definition) = &projection.materialized {
+                let relations = definition
+                    .source_collections
+                    .iter()
+                    .chain(std::iter::once(&definition.output_collection))
+                    .chain(
+                        projection
+                            .versions
+                            .iter()
+                            .map(|version| &version.output_collection),
+                    );
+                for relation in relations {
+                    // Embedded definitions can retain short names; their
+                    // owning database still comes from the projection record.
+                    if let Some(owner) = relation_database_name(relation) {
+                        require_owner(relation, Some(owner), database)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate_definitions(&self) -> Result<(), CassieError> {
         for projection in &self.projections {
             if let Some(definition) = &projection.materialized {
@@ -268,6 +322,10 @@ fn require_owner(name: &str, owner: Option<String>, database: &str) -> Result<()
     )))
 }
 
+fn require_relation_owner(name: &str, database: &str) -> Result<(), CassieError> {
+    require_owner(name, relation_database_name(name), database)
+}
+
 fn relation_records<T: DeserializeOwned>(
     tx: &AdapterTransaction,
     database: &str,
@@ -277,7 +335,7 @@ fn relation_records<T: DeserializeOwned>(
     read_records(tx, prefix, |key, raw| {
         let record = decode_record(key, raw)?;
         let relation = name(&record);
-        require_owner(relation, relation_database_name(relation), database)?;
+        require_relation_owner(relation, database)?;
         Ok(record)
     })
 }

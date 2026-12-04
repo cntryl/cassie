@@ -1,5 +1,5 @@
 use super::{CassieError, Midge, RawStorageEntry};
-use crate::catalog::{canonical_schema_name, parse_name, ParsedName};
+use crate::catalog::{canonical_schema_name, parse_name, ParsedName, ViewMeta};
 
 const DATABASE_NAME_COMPONENT_INDEX: usize = 3;
 
@@ -258,6 +258,9 @@ pub(super) fn rewrite_catalog_value(
     if matches!(family, "projection-event") {
         return Ok(raw.to_vec());
     }
+    if family == "view" {
+        return rewrite_view(raw, source, target);
+    }
     let mut value: serde_json::Value = serde_json::from_slice(raw).map_err(|error| {
         CassieError::Parse(format!("invalid database catalog image value: {error}"))
     })?;
@@ -286,7 +289,7 @@ pub(super) fn rewrite_catalog_value(
         "schema-operation" => {
             rewrite_fields(&mut value, &["current_name", "next_name"], source, target);
         }
-        "view" | "sequence" | "function" | "procedure" | "namespace" | "collection-meta" => {
+        "sequence" | "function" | "procedure" | "namespace" | "collection-meta" => {
             rewrite_fields(&mut value, &["name"], source, target);
         }
         "constraints" => rewrite_constraints(&mut value, source, target),
@@ -305,6 +308,18 @@ pub(super) fn rewrite_catalog_value(
         }
     }
     serde_json::to_vec(&value).map_err(|error| CassieError::Parse(error.to_string()))
+}
+
+fn rewrite_view(raw: &[u8], source: &str, target: &str) -> Result<Vec<u8>, CassieError> {
+    let mut view: ViewMeta = serde_json::from_slice(raw)
+        .map_err(|error| CassieError::Parse(format!("invalid view in database image: {error}")))?;
+    view.name = rewrite_scoped_name(&view.name, source, target);
+    if !view.function_dependency_database.is_empty()
+        || !view.function_dependency_search_path.is_empty()
+    {
+        view.function_dependency_database = target.to_owned();
+    }
+    serde_json::to_vec(&view).map_err(|error| CassieError::Parse(error.to_string()))
 }
 
 fn rewrite_index_publication(value: &mut serde_json::Value, source: &str, target: &str) {

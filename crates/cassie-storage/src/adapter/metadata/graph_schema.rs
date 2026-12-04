@@ -44,10 +44,11 @@ impl Midge {
     pub(in crate::adapter) fn stage_restored_graph_schema(
         &self,
         staged: &StagedDatabaseFamily,
+        schema_tx: &mut AdapterTransaction,
         imported_frontier: u64,
-    ) -> Result<Option<(NamespaceMeta, Vec<CompositeTypeMeta>)>, CassieError> {
+        canonical: String,
+    ) -> Result<(NamespaceMeta, Vec<CompositeTypeMeta>), CassieError> {
         let database = &staged.metadata.name;
-        let canonical = self.canonical_namespace_name(&graph_schema_namespace(database));
         let mut tx = self
             .begin_raw_adapter_tx(staged.handle.id(), cntryl_midge::TransactionMode::ReadWrite)?;
         tx.set_conflict_policy(cntryl_midge::ConflictPolicy::AbortOnWriteConflict);
@@ -56,11 +57,12 @@ impl Midge {
             .map_err(CassieError::from)?
             .is_some()
         {
-            return Ok(None);
+            return Err(CassieError::InvalidQuery(format!(
+                "staged graph namespace '{canonical}' changed during restore"
+            )));
         }
-        let ids = self.allocate_object_ids_above::<GRAPH_SCHEMA_ID_COUNT>(imported_frontier)?;
+        let ids = Self::allocate_object_ids_to_tx(schema_tx, imported_frontier)?;
         self.write_graph_schema(tx, database, canonical, ids)
-            .map(Some)
     }
 
     fn write_graph_schema(

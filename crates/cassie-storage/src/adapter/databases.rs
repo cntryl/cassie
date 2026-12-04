@@ -239,9 +239,9 @@ impl Midge {
         );
         let result = self.publish_staged_database_family(
             &staged,
-            0,
             |_| format!("database '{name}' was published while creation was staged"),
-            |_| {},
+            |_| Ok(()),
+            |_, ()| {},
         );
         if let Err(error) = result {
             let _ = self.abort_staged_database_family(&staged);
@@ -522,13 +522,13 @@ impl Midge {
             .map_err(CassieError::from)
     }
 
-    fn publish_staged_database_family(
+    fn publish_staged_database_family<T, U>(
         &self,
         staged: &StagedDatabaseFamily,
-        imported_frontier: u64,
         occupied: impl FnOnce(&str) -> String,
-        on_publication: impl FnOnce(&DatabaseMeta),
-    ) -> Result<(), CassieError> {
+        prepare: impl FnOnce(&mut super::AdapterTransaction) -> Result<T, CassieError>,
+        on_publication: impl FnOnce(&DatabaseMeta, T) -> U,
+    ) -> Result<U, CassieError> {
         self.publication
             .family(staged.handle.id())
             .with_current_operation(|| {
@@ -540,7 +540,7 @@ impl Midge {
                     if self.database_owner_handle(&staged.metadata)?.id() != staged.handle.id() {
                         return Err(database_owner_changed(&staged.metadata));
                     }
-                    Self::reserve_imported_object_ids(&mut tx, imported_frontier)?;
+                    let pending = prepare(&mut tx)?;
                     Self::write_database_metadata(&mut tx, &staged.metadata)?;
                     Self::delete_lifecycle_record(&mut tx, &staged.operation_id)?;
                     tx.commit(self.write_options_buffered())
@@ -551,8 +551,7 @@ impl Midge {
                     };
                     let name = family.metadata.name.to_ascii_lowercase();
                     self.database_families.write().insert(name, family);
-                    on_publication(&staged.metadata);
-                    Ok(())
+                    Ok(on_publication(&staged.metadata, pending))
                 })
             })
     }

@@ -6,6 +6,7 @@ use crate::adapter::database_catalog_rewrite::{
     validate_database_catalog_entry,
 };
 use crate::adapter::{CassieError, RawStorageEntry, TransactionMode};
+use crate::catalog::graph_schema::graph_schema_namespace;
 
 mod catalog;
 mod object_ids;
@@ -26,12 +27,14 @@ impl Midge {
         self.write_restored_catalog(staged, source, entries)?;
         let tx = self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadOnly)?;
         let mut catalog = Self::load_restored_catalog(&tx, &staged.metadata)?;
-        let frontier = catalog.object_id_frontier(&tx)?;
-        drop(tx);
-        catalog.imported_frontier = frontier;
-        if let Some((namespace, types)) = self.stage_restored_graph_schema(staged, frontier)? {
-            catalog.namespaces.push(namespace);
-            catalog.composite_types = types;
+        catalog.imported_frontier = catalog.object_id_frontier(&tx)?;
+        let graph_schema = graph_schema_namespace(&staged.metadata.name);
+        if !catalog
+            .namespaces
+            .iter()
+            .any(|namespace| namespace.name == graph_schema)
+        {
+            catalog.graph_namespace_to_stage = Some(graph_schema);
         }
         Ok(catalog)
     }
@@ -81,15 +84,34 @@ impl Midge {
         staged: &StagedDatabaseFamily,
         catalog: RestoredDatabaseCatalog,
         install: impl FnOnce(&DatabaseMeta, RestoredDatabaseCatalog),
-    ) -> Result<(), CassieError> {
+    ) -> Result<u64, CassieError> {
         if catalog.owner != staged.metadata {
             return Err(super::database_owner_changed(&staged.metadata));
         }
         self.publish_staged_database_family(
             staged,
-            catalog.imported_frontier,
             |name| format!("restore target database '{name}' already exists"),
-            |owner| install(owner, catalog),
+            |tx| {
+                let mut catalog = catalog;
+                if let Some(graph_schema) = catalog.graph_namespace_to_stage.take() {
+                    let (namespace, types) = self.stage_restored_graph_schema(
+                        staged,
+                        tx,
+                        catalog.imported_frontier,
+                        graph_schema,
+                    )?;
+                    catalog.namespaces.push(namespace);
+                    catalog.composite_types = types;
+                } else {
+                    Self::reserve_imported_object_ids(tx, catalog.imported_frontier)?;
+                }
+                let schema_epoch = Self::advance_schema_epoch_in_tx(tx)?;
+                Ok((catalog, schema_epoch))
+            },
+            |owner, (catalog, schema_epoch)| {
+                install(owner, catalog);
+                schema_epoch
+            },
         )
     }
 }

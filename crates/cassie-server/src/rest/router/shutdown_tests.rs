@@ -290,6 +290,63 @@ fn should_return_408_when_the_rest_worker_observes_its_deadline_first() {
     });
 }
 
+async fn direct_query_deadline_response(
+    rest_age: Duration,
+    query_age: Duration,
+) -> (StatusCode, usize) {
+    let fixture = BoundRest::start().await;
+    let (allow_timer, timer) = oneshot::channel();
+    let mut limits = fixture.cassie.runtime().limits();
+    limits.query_timeout_ms = 1;
+    let observed_at = Instant::now();
+    arm(Probe {
+        deadline: Some(observed_at - rest_age),
+        timer: Some(timer),
+        before: Some(Box::new(move |cancellation| {
+            QueryExecutionControls::with_cancellation(
+                &limits,
+                observed_at - query_age,
+                cancellation.clone(),
+            )
+            .check_interruption()
+        })),
+        ..Probe::default()
+    });
+    let status = within(fixture.start_insert().await).await.unwrap();
+    drop(allow_timer);
+    let rows = fixture.rows();
+    fixture.stop().await;
+    (status, rows)
+}
+
+#[test]
+fn should_report_the_earlier_rest_deadline_from_query_controls() {
+    // Arrange
+    let driver = runtime();
+    let rest_age = Duration::from_secs(2);
+    let query_age = Duration::from_secs(1);
+
+    // Act
+    let result = driver.block_on(direct_query_deadline_response(rest_age, query_age));
+
+    // Assert
+    assert_eq!(result, (StatusCode::REQUEST_TIMEOUT, 0));
+}
+
+#[test]
+fn should_report_the_earlier_query_deadline_from_query_controls() {
+    // Arrange
+    let driver = runtime();
+    let rest_age = Duration::from_secs(1);
+    let query_age = Duration::from_secs(2);
+
+    // Act
+    let result = driver.block_on(direct_query_deadline_response(rest_age, query_age));
+
+    // Assert
+    assert_eq!(result, (StatusCode::GATEWAY_TIMEOUT, 0));
+}
+
 #[test]
 fn should_return_408_when_the_rest_timer_cancels_admitted_work_first() {
     // Arrange

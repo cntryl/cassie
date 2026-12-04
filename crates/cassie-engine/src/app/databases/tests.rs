@@ -239,9 +239,9 @@ fn should_retire_a_durable_only_owner_on_conditional_drop() {
 #[test]
 fn should_reject_conditional_drop_of_a_nonempty_durable_only_owner() {
     // Arrange
+    const OCCUPIED: &str = "create_publication_race.retained_schema";
     let cassie = fixture();
     let owner = cancel_create_after_public_namespace(&cassie);
-    const OCCUPIED: &str = "create_publication_race.retained_schema";
     let namespace = cassie
         .midge
         .create_namespace(OCCUPIED)
@@ -293,7 +293,10 @@ fn should_remove_retired_extension_metadata_before_reusing_the_database_name() {
     // Assert
     let replacement = cassie.midge.get_database(DATABASE).unwrap().unwrap();
     assert_ne!(retired.physical_family, replacement.physical_family);
-    assert_eq!(cassie.midge.list_extensions().unwrap(), [peer.clone()]);
+    assert_eq!(
+        cassie.midge.list_extensions().unwrap().as_slice(),
+        std::slice::from_ref(&peer)
+    );
     assert_eq!(cassie.catalog.get_extension(DATABASE, "pgcrypto"), None);
     assert_eq!(
         cassie.catalog.get_extension("postgres", "pgcrypto"),

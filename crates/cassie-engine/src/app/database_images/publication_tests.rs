@@ -552,7 +552,7 @@ fn should_reopen_an_imported_relation_without_reusing_its_physical_id() {
     let source = memory();
     let (imported_id, imported_high_water) = seed_analytical_image(&source);
     let directory = LocalDirectory(
-        std::env::temp_dir().join(format!("cassie-image-owner-{}", uuid::Uuid::new_v4(),)),
+        std::env::temp_dir().join(format!("cassie-image-owner-{}", uuid::Uuid::new_v4())),
     );
     let target = local(&directory.0);
     stage_restore(&target, &image(&source))

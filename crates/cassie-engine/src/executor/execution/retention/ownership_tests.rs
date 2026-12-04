@@ -15,8 +15,9 @@ use crate::runtime::test_sync::join_test_thread;
 use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::{
     AlterRetentionPolicyAction, AlterRetentionPolicyStatement, CreateRetentionPolicyStatement,
-    EnforceRetentionPolicyStatement, RetentionEnforcementMode,
+    EnforceRetentionPolicyStatement, QueryStatement, RetentionEnforcementMode,
 };
+use crate::sql::binder::{bind_with_context, BindingContext};
 use crate::types::Value;
 
 const TABLE: &str = "postgres.public.retention_events";
@@ -349,6 +350,41 @@ fn should_allow_prebound_retention_create_if_not_exists_without_a_target() {
     // Assert
     assert_eq!(duplicate.command(), "CREATE RETENTION POLICY");
     assert_eq!(stored_policy(&cassie), Some(before));
+}
+
+#[test]
+fn should_keep_a_bound_retention_create_no_op_after_drop() {
+    // Arrange
+    let cassie = fixture();
+    let parsed = crate::sql::parse_statement(
+        "CREATE RETENTION POLICY IF NOT EXISTS retention_policy
+         ON postgres.public.retention_events USING event_at RETAIN FOR '2 days'",
+    )
+    .expect("parse same-database qualified target");
+    let context = BindingContext::scoped("postgres".to_owned(), vec!["public".to_owned()]);
+    let bound = bind_with_context(parsed.clone(), &cassie.catalog, &context)
+        .expect("an extant policy skips target binding");
+    let QueryStatement::CreateRetentionPolicy(request) = bound.statement.statement else {
+        panic!("expected a bound retention CREATE");
+    };
+
+    // Act
+    sql(&cassie, "DROP RETENTION POLICY retention_policy");
+    let fresh = bind_with_context(parsed, &cassie.catalog, &context);
+    let result = create_retention_policy(
+        &cassie,
+        None,
+        &request,
+        &cassie.runtime.query_controls(Instant::now()),
+    )
+    .expect("execute the original no-op");
+
+    // Assert
+    assert!(matches!(fresh, Err(CassieError::Unsupported(message))
+        if message.contains("cross-database relation references")));
+    assert_eq!(result.command(), "CREATE RETENTION POLICY");
+    assert_eq!(stored_policy(&cassie), None);
+    assert_eq!(cassie.catalog.get_retention_policy(POLICY), None);
 }
 
 #[test]

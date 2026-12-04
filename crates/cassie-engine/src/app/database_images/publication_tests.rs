@@ -615,3 +615,97 @@ fn should_reopen_an_imported_relation_without_reusing_its_physical_id() {
     assert_ne!(replacement_id, imported_id);
     assert!(first_allocation > imported_high_water);
 }
+
+fn legacy_index_image(index: &str) -> Vec<u8> {
+    let source = memory();
+    let session = source.create_session("root", None);
+    sql(&source, &session, "CREATE TABLE owner_rows (amount INT)");
+    sql(&source, &session, "INSERT INTO owner_rows VALUES (42)");
+    sql(
+        &source,
+        &session,
+        &format!("CREATE INDEX {index} ON owner_rows (amount)"),
+    );
+    source
+        .midge
+        .update_index_metadata(
+            "postgres.public.owner_rows",
+            &format!("postgres.public.{index}"),
+            |metadata| {
+                assert!(metadata.options.remove("__cassie_catalog_oid").is_some());
+                Ok(())
+            },
+            |_| {},
+        )
+        .expect("write legacy index metadata");
+    image(&source)
+}
+
+fn restored_index_oid(cassie: &Cassie, database: &str, index: &str) -> QueryResult {
+    let session = cassie.create_session("root", Some(database.to_owned()));
+    sql(
+        cassie,
+        &session,
+        &format!("SELECT oid::text FROM pg_catalog.pg_class WHERE relname = '{index}'"),
+    )
+}
+
+#[test]
+fn should_preserve_colliding_legacy_restore_index_oids_after_reopen() {
+    // Arrange
+    // Both names hash to the same legacy fallback OID in their restored databases.
+    const PEER_INDEX: &str = "i_3599f7b4ff04c582";
+    const RESTORED_INDEX: &str = "i_55b72c941642c6ea";
+    let directory = LocalDirectory(
+        std::env::temp_dir().join(format!("cassie-image-index-{}", uuid::Uuid::new_v4())),
+    );
+    let target = local(&directory.0);
+    let mut peer_restore = target.begin_database_restore("z_peer").unwrap();
+    peer_restore
+        .push_chunk(&legacy_index_image(PEER_INDEX))
+        .unwrap();
+    peer_restore.finish().expect("restore first legacy index");
+    let peer_before = restored_index_oid(&target, "z_peer", PEER_INDEX);
+
+    // Act
+    let mut imported = target.begin_database_restore("a_restore").unwrap();
+    imported
+        .push_chunk(&legacy_index_image(RESTORED_INDEX))
+        .unwrap();
+    imported.finish().expect("restore colliding legacy index");
+    let imported_before = restored_index_oid(&target, "a_restore", RESTORED_INDEX);
+    let peer_after = restored_index_oid(&target, "z_peer", PEER_INDEX);
+    target.shutdown();
+    drop(target);
+    let reopened = local(&directory.0);
+
+    // Assert
+    assert_eq!(
+        peer_before.rows(),
+        &[vec![Value::String("2793791311".into())]]
+    );
+    assert_eq!(peer_after.rows(), peer_before.rows());
+    assert_eq!(
+        imported_before.rows(),
+        &[vec![Value::String("2793791312".into())]]
+    );
+    for (database, index, before) in [
+        ("z_peer", PEER_INDEX, peer_before),
+        ("a_restore", RESTORED_INDEX, imported_before),
+    ] {
+        assert_eq!(
+            restored_index_oid(&reopened, database, index).rows(),
+            before.rows()
+        );
+        // Updating uses an exact physical metadata key without a fallback scan.
+        reopened
+            .midge
+            .update_index_metadata(
+                &format!("{database}.public.owner_rows"),
+                &format!("{database}.public.{index}"),
+                |_| Ok(()),
+                |_| {},
+            )
+            .expect("restored index has its exact target key");
+    }
+}

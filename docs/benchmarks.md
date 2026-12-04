@@ -37,17 +37,17 @@ admission during binding, while the historical `perf.sql.parameter_binding.128`
 measured wire value decoding, now covered by `bind_parameter_decode` in the
 server's `tier2_subsystem_protocol_handlers` benchmark.
 
-The `database_schema_setup` cases in `tier5_scaling_lifecycle` time database
-creation, pgwire connection, and 160 table definitions, four indexes, and three
-property graphs. The cases vary how many populated databases remain live,
-how many databases have been through a complete create/drop cycle, and whether
-one, four, or nine clients provision independent databases. The benchmark
-verifies graph and column-table reads and confirms DROP after removing schema
-objects outside the timed interval.
+The [database schema setup diagnostic](../crates/cassie-e2e/benches/database_schema_setup.py)
+uses Docker and `psql` to time CREATE DATABASE and schema setup through pgwire.
+The schema contains 160 tables, four indexes, and three property graphs. Each
+case gets a disposable memory-mode server. Empty churn and populated churn
+verify every DROP, while the retained case leaves populated peers live for
+comparison. The parallel cases run four and nine independent clients with
+authentication admission sized for the workload. The script reports per-database timings and errors as JSON lines and returns a
+failure status if any case fails.
 
 ```sh
-CASSIE_STORAGE_MODE=memory STRESS_FILTER=database_schema_setup \
-  python3 tools/benchmark_workflows.py run tier5_scaling_lifecycle --profile smoke
+python3 crates/cassie-e2e/benches/database_schema_setup.py --image "$CASSIE_IMAGE"
 ```
 
 GitHub Actions uses `ubuntu-24.04-arm` and the Rust 1.100.0 toolchain pinned in

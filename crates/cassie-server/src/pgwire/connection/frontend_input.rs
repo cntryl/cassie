@@ -53,3 +53,32 @@ pub(super) async fn test_reader(frame: &[u8]) -> (PgwireReader, DuplexStream) {
     peer.write_all(frame).await.expect("send frontend frame");
     (BufReader::with_capacity(1, source), peer)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{AtomicBool, DispatchAdmission, Ordering, Shutdown};
+
+    #[test]
+    fn should_not_admit_a_frame_completed_after_transport_disconnect() {
+        // Arrange
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let shutdown = Shutdown::new();
+        let disconnected = AtomicBool::new(false);
+        let admission = DispatchAdmission {
+            shutdown: &shutdown,
+            disconnected: &disconnected,
+        };
+
+        // Act
+        let frame = runtime.block_on(admission.read(async {
+            disconnected.store(true, Ordering::Relaxed);
+            b'Q'
+        }));
+
+        // Assert
+        assert_eq!(frame, None);
+    }
+}

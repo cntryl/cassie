@@ -23446,8 +23446,8 @@
       }
     },
     {
-      "id": "tests/catalog_security/ddl/schema_write_conflicts.rs::should_publish_both_concurrent_database_creates_and_recover_their_physical_owners",
-      "name": "should_publish_both_concurrent_database_creates_and_recover_their_physical_owners",
+      "id": "tests/catalog_security/ddl/schema_write_conflicts.rs::should_recover_both_concurrent_database_owners_after_restart",
+      "name": "should_recover_both_concurrent_database_owners_after_restart",
       "current_file": "tests/catalog_security/ddl/schema_write_conflicts.rs",
       "line": 172,
       "end_line": 233,
@@ -23458,7 +23458,7 @@
       "instances": [
         {
           "suite": "catalog_security",
-          "name": "schema_write_conflicts::should_publish_both_concurrent_database_creates_and_recover_their_physical_owners"
+          "name": "schema_write_conflicts::should_recover_both_concurrent_database_owners_after_restart"
         }
       ],
       "attributes": [
@@ -375885,7 +375885,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 274,
-      "sha256": "1f9a677b46256dd4cf38a8ac1b3fd2168ff1f44afb4132eaa674d2ef90124274",
+      "sha256": "321069869af372435053dffb637094552b01b4a6c56eee1ad71d8abb8d205893",
       "test_declarations": 3,
       "registered_suites": [
         "catalog_security"

@@ -7,11 +7,12 @@ use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http1::SendRequest;
 use hyper::{Request, StatusCode};
 use hyper_util::rt::TokioIo;
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::request_execution::lifecycle_test_hooks::{arm, Probe};
+use super::request_execution::lifecycle_test_hooks::{arm, observe_connection_close, Probe};
 use crate::app::{Cassie, CassieError};
 use crate::config::CassieRuntimeConfig;
 use crate::midge::adapter::{NativePublicationControlScope, PublicationControlScope};
@@ -136,6 +137,24 @@ impl BoundRest {
         })
     }
 
+    async fn start_registered_insert(&self, id: uuid::Uuid) -> TcpStream {
+        let body = serde_json::json!({
+            "database": "postgres",
+            "operation_id": id,
+            "sql": INSERT,
+        })
+        .to_string();
+        let request = format!(
+            "POST /api/v1/admin/query/execute HTTP/1.1\r\nHost: {}\r\nCookie: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            self.address,
+            self.cookie,
+            body.len(),
+        );
+        let mut client = TcpStream::connect(self.address).await.unwrap();
+        client.write_all(request.as_bytes()).await.unwrap();
+        client
+    }
+
     fn rows(&self) -> usize {
         self.cassie
             .execute_sql(
@@ -250,6 +269,57 @@ fn should_keep_the_rest_listener_owned_until_admitted_work_finishes() {
         );
         assert_eq!(status, StatusCode::OK);
         assert_eq!(rows, 1);
+    });
+}
+
+#[test]
+fn should_retain_listener_cleanup_after_a_rest_peer_disconnect() {
+    // Arrange
+    runtime().block_on(async {
+        let fixture = BoundRest::start().await;
+        let runtime = Arc::clone(fixture.cassie.runtime());
+        let operation = uuid::Uuid::new_v4();
+        let (closed, transport_closed) = oneshot::channel();
+        observe_connection_close(closed);
+        let (pause, observed, release) = worker_pause();
+        arm(Probe {
+            before: Some(Box::new(|cancellation| {
+                pause(cancellation);
+                NativePublicationControlScope::check_current().map_err(Into::into)
+            })),
+            ..Probe::default()
+        });
+        let client = fixture.start_registered_insert(operation).await;
+        let cancellation = within(observed).await.unwrap();
+
+        // Act
+        drop(client);
+        within(cancellation.wait_canceled()).await;
+        within(transport_closed).await.unwrap();
+        fixture.shutdown.request();
+        within(async {
+            while TcpStream::connect(fixture.address).await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        let retained = !fixture.server.is_finished();
+        let active = crate::rest::query_operations::is_active_for_test(operation);
+        let occupied = runtime.try_begin_rest_worker().is_none();
+        release.send(()).unwrap();
+        fixture.stop().await;
+
+        // Assert
+        assert!(active);
+        assert!(occupied);
+        assert!(
+            retained,
+            "the REST listener returned while the disconnected worker was held"
+        );
+        assert!(!crate::rest::query_operations::is_active_for_test(
+            operation
+        ));
+        assert!(runtime.try_begin_rest_worker().is_some());
     });
 }
 

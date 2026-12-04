@@ -338,6 +338,8 @@ where
         }
         result = &mut connection => result,
     };
+    #[cfg(test)]
+    lifecycle_test_hooks::connection_closed();
     if let Err(error) = result {
         tracing::warn!(%error, "rest connection error");
     }

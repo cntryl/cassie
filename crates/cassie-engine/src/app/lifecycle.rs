@@ -5,6 +5,23 @@ use super::{
     Mutex, Ordering, Path, RuntimeState,
 };
 use crate::catalog::{canonical_schema_name, DEFAULT_SCHEMA};
+use crate::midge::adapter::EnvironmentOpenFailure;
+
+/// One server storage-open failure, before startup hydration.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum ServerOpenFailure {
+    LeaseHeld(Box<CassieError>),
+    Terminal(Box<CassieError>),
+}
+
+impl ServerOpenFailure {
+    fn into_error(self) -> CassieError {
+        match self {
+            Self::LeaseHeld(error) | Self::Terminal(error) => *error,
+        }
+    }
+}
 
 impl Cassie {
     /// Creates an isolated ephemeral instance using Midge's in-memory storage.
@@ -40,9 +57,11 @@ impl Cassie {
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
         runtime_config.limits.validate_admission_limits()?;
-        let midge = Arc::new(Midge::new_strict_with_data_dir_and_default_database(
+        let midge = Arc::new(Midge::new_local_with_limits(
             data_dir,
             &runtime_config.database,
+            runtime_config.storage_memory_budget_bytes,
+            runtime_config.storage_memtable_size_bytes,
         )?);
         Self::new_with_midge_and_config(midge, runtime_config)
     }
@@ -70,14 +89,37 @@ impl Cassie {
         data_dir: impl AsRef<Path>,
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
-        runtime_config.limits.validate_admission_limits()?;
-        let midge = Arc::new(Midge::new_with_data_dir_database_and_memory_limits(
+        Self::try_open_for_server(data_dir, runtime_config).map_err(ServerOpenFailure::into_error)
+    }
+
+    /// Attempts one open with the server's finalized runtime configuration.
+    /// # Errors
+    /// Separates an ordinary cloud writer-lease conflict from other startup failures.
+    #[doc(hidden)]
+    pub fn try_open_for_server(
+        data_dir: impl AsRef<Path>,
+        runtime_config: CassieRuntimeConfig,
+    ) -> Result<Self, ServerOpenFailure> {
+        runtime_config
+            .limits
+            .validate_admission_limits()
+            .map_err(|error| ServerOpenFailure::Terminal(Box::new(error.into())))?;
+        let midge = Midge::open_environment_storage(
             data_dir.as_ref(),
             &runtime_config.database,
             runtime_config.storage_memory_budget_bytes,
             runtime_config.storage_memtable_size_bytes,
-        )?);
-        Self::new_with_midge_and_config(midge, runtime_config)
+        )
+        .map_err(|failure| match failure {
+            EnvironmentOpenFailure::CloudLeaseHeld(error) => {
+                ServerOpenFailure::LeaseHeld(Box::new(error.into()))
+            }
+            EnvironmentOpenFailure::Terminal(error) => {
+                ServerOpenFailure::Terminal(Box::new(error.into()))
+            }
+        })?;
+        Self::new_with_midge_and_config(Arc::new(midge), runtime_config)
+            .map_err(|error| ServerOpenFailure::Terminal(Box::new(error)))
     }
 
     #[cfg(test)]

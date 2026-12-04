@@ -80,25 +80,27 @@ fn should_retain_native_rejection_of_an_incompatible_memory_profile() {
 }
 
 #[test]
-fn should_ignore_memory_only_settings_for_an_explicit_local_instance() {
+fn should_apply_explicit_native_memory_limits_to_local_storage() {
     // Arrange
     let path = std::env::temp_dir().join(format!(
         "cassie-native-memory-scope-{}",
         uuid::Uuid::new_v4()
     ));
     let config = CassieRuntimeConfig {
-        storage_memory_budget_bytes: Some(1024 * 1024 * 1024),
-        storage_memtable_size_bytes: Some(512 * 1024 * 1024),
+        storage_memory_budget_bytes: Some(192 * 1024 * 1024),
+        storage_memtable_size_bytes: Some(32 * 1024 * 1024),
         ..CassieRuntimeConfig::default()
     };
 
     // Act
     let cassie = Cassie::new_local_with_data_dir_and_config(&path, config)
-        .expect("memory-only settings do not change local construction");
-    let actual = cassie.midge.native_memory_configuration();
+        .expect("configured local instance");
+    let actual = cassie.midge.native_memory_configuration().clone();
+    drop(cassie);
+    std::fs::remove_dir_all(path).expect("local fixture cleanup");
 
     // Assert
     assert_eq!(actual.mode, "local");
-    drop(cassie);
-    std::fs::remove_dir_all(path).expect("local fixture cleanup");
+    assert_eq!(actual.total, 192 * 1024 * 1024);
+    assert_eq!(actual.memtable_limit, 32 * 1024 * 1024);
 }

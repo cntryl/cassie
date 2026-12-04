@@ -257,8 +257,7 @@ impl Midge {
         )
     }
 
-    /// Opens local storage with the requested native memory limits.
-    ///
+    /// Opens environment-selected storage with the requested native memory limits.
     /// # Errors
     /// Returns an error if the storage path or memory limits cannot be opened.
     pub fn new_with_data_dir_database_and_memory_limits(
@@ -267,18 +266,11 @@ impl Midge {
         budget: Option<usize>,
         memtable: Option<usize>,
     ) -> Result<Self, CassieError> {
-        let config =
-            super::storage_config::open_config_with_memory_limits(data_dir, budget, memtable)?;
-        Self::open_with_write_policy(
-            config.open_options,
-            database,
-            config.write_policy,
-            config.writer_handoff.is_some(),
-        )
+        Self::open_environment_storage(data_dir, database, budget, memtable)
+            .map_err(super::EnvironmentOpenFailure::into_error)
     }
 
     /// Opens an in-memory Midge instance.
-    ///
     /// # Errors
     /// Returns an error if Midge cannot initialize its in-memory store.
     pub fn new_in_memory(default_database: impl Into<String>) -> Result<Self, CassieError> {
@@ -295,7 +287,6 @@ impl Midge {
     }
 
     /// Opens an in-memory Midge instance with optional native memory limits.
-    ///
     /// # Errors
     /// Returns an error if Midge cannot initialize with the requested limits.
     pub fn new_in_memory_with_limits(
@@ -307,7 +298,11 @@ impl Midge {
             return Self::new_in_memory(default_database);
         }
         super::storage_config::reject_handoff_for_memory_storage()?;
-        let options = super::native_memory::in_memory_options(budget, memtable)?;
+        let options = super::native_memory::build_options_with_limits(
+            cntryl_midge::OpenOptions::in_memory(),
+            budget,
+            memtable,
+        )?;
         Self::open_with_write_policy(
             options,
             default_database,
@@ -316,7 +311,7 @@ impl Midge {
         )
     }
 
-    fn open_with_write_policy(
+    pub(super) fn open_with_write_policy(
         options: cntryl_midge::OpenOptions,
         default_database: impl Into<String>,
         write_policy: super::storage_config::WritePolicy,
@@ -455,13 +450,25 @@ impl Midge {
         data_dir: impl AsRef<Path>,
         default_database: impl Into<String>,
     ) -> Result<Self, CassieError> {
+        Self::new_local_with_limits(data_dir, default_database, None, None)
+    }
+
+    /// Opens explicit local storage with optional native memory limits.
+    /// # Errors
+    /// Returns an error if the directory or requested limits cannot be opened.
+    pub fn new_local_with_limits(
+        data_dir: impl AsRef<Path>,
+        default_database: impl Into<String>,
+        budget: Option<usize>,
+        memtable: Option<usize>,
+    ) -> Result<Self, CassieError> {
         let writer_handoff = super::storage_config::writer_handoff_from_process_env()?;
         let builder = cntryl_midge::OpenOptions::local(data_dir.as_ref());
         let builder = match writer_handoff {
             Some(handoff) => builder.writer_handoff(handoff.midge_config()),
             None => builder,
         };
-        let options = builder.build().map_err(CassieError::from)?;
+        let options = super::native_memory::build_options_with_limits(builder, budget, memtable)?;
         Self::open_with_write_policy(
             options,
             default_database,

@@ -15,12 +15,90 @@ pub(super) fn execute_atomic_dml(
     controls: &QueryExecutionControls,
     wait_for_unique_owner: bool,
     include_preimages: bool,
-    mut execute: impl FnMut(
+    execute: impl FnMut(
         &Cassie,
         &CassieSession,
         &QueryExecutionControls,
     ) -> Result<QueryResult, QueryError>,
 ) -> Result<QueryResult, QueryError> {
+    Ok(execute_atomic_dml_attempt(
+        cassie,
+        session,
+        table,
+        controls,
+        AtomicDmlOptions {
+            wait_for_unique_owner,
+            include_preimages,
+            recheck_row_owners: false,
+        },
+        execute,
+    )?
+    .expect("this DML does not retry row admission"))
+}
+
+pub(super) fn execute_atomic_row_dml<A>(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    table: &str,
+    controls: &QueryExecutionControls,
+    admit: impl Fn(&CassieSession) -> Result<Option<A>, QueryError>,
+    mut execute: impl FnMut(
+        &Cassie,
+        &CassieSession,
+        &QueryExecutionControls,
+        Option<&A>,
+    ) -> Result<QueryResult, QueryError>,
+) -> Result<QueryResult, QueryError> {
+    let fallback = session
+        .is_none()
+        .then(|| cassie.create_session("root", None));
+    let session = session.or(fallback.as_ref()).expect("DML session");
+    loop {
+        check_timeout(controls)?;
+        let admitted = admit(session)?;
+        let result = execute_atomic_dml_attempt(
+            cassie,
+            Some(session),
+            table,
+            controls,
+            AtomicDmlOptions {
+                wait_for_unique_owner: false,
+                include_preimages: true,
+                recheck_row_owners: admitted.is_none() && !session.is_transaction_active(),
+            },
+            |cassie, working, controls| execute(cassie, working, controls, admitted.as_ref()),
+        )?;
+        if let Some(result) = result {
+            return Ok(result);
+        }
+        // A row owner registered after the fast-path check. The collection gates
+        // have been released, so admission can wait while that owner commits.
+    }
+}
+
+struct AtomicDmlOptions {
+    wait_for_unique_owner: bool,
+    include_preimages: bool,
+    recheck_row_owners: bool,
+}
+
+fn execute_atomic_dml_attempt(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    table: &str,
+    controls: &QueryExecutionControls,
+    options: AtomicDmlOptions,
+    mut execute: impl FnMut(
+        &Cassie,
+        &CassieSession,
+        &QueryExecutionControls,
+    ) -> Result<QueryResult, QueryError>,
+) -> Result<Option<QueryResult>, QueryError> {
+    let AtomicDmlOptions {
+        wait_for_unique_owner,
+        include_preimages,
+        recheck_row_owners,
+    } = options;
     let fallback = session
         .is_none()
         .then(|| cassie.create_session("root", None));
@@ -29,6 +107,9 @@ pub(super) fn execute_atomic_dml(
     let mut pending_attempt: Option<PendingUniqueDml> = None;
     loop {
         let attempt = cassie.midge.with_collection_write_gates(&collections, || {
+            if recheck_row_owners && cassie.transaction_unique_waits.has_row_owners() {
+                return Ok(AtomicDmlAttempt::NeedsRowAdmission);
+            }
             if let Some(pending) = pending_attempt.take() {
                 let Some(original) =
                     session.filter(|session| pending.batch.matches_current_owner(session))
@@ -69,7 +150,8 @@ pub(super) fn execute_atomic_dml(
         })?;
 
         match attempt {
-            AtomicDmlAttempt::Published(result) => return Ok(result),
+            AtomicDmlAttempt::Published(result) => return Ok(Some(result)),
+            AtomicDmlAttempt::NeedsRowAdmission => return Ok(None),
             AtomicDmlAttempt::Wait {
                 pending,
                 key,
@@ -183,6 +265,7 @@ struct PendingUniqueDml {
 }
 
 enum AtomicDmlAttempt {
+    NeedsRowAdmission,
     Published(QueryResult),
     Wait {
         pending: Box<PendingUniqueDml>,

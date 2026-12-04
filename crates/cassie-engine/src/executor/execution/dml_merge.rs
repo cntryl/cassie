@@ -1,6 +1,6 @@
 //! `MERGE INTO target USING source ON condition WHEN ...`.
 //!
-//! The target snapshot and the source are joined once. Source rows are
+//! The initial target snapshot and source determine the candidate pairs. Source rows are
 //! processed in order: each matched pair takes the first `WHEN MATCHED` clause
 //! whose condition holds, and an unmatched source row the first `WHEN NOT
 //! MATCHED [BY TARGET]` clause. Target rows no source row matched then take
@@ -11,10 +11,12 @@
 use std::collections::HashSet;
 
 use super::dml_joined::{
-    combined_row, joined_returning_schema, match_rows, payload_row, row_image_entries, source_rows,
-    target_rows, ExecutionScope, JoinedTarget, SourceRows,
+    combined_row, current_target_rows, joined_returning_schema, match_rows, pair_matches,
+    payload_row, row_image_entries, source_rows, target_rows, ExecutionScope, JoinedTarget,
+    SourceRows,
 };
 use super::dml_joined_update::{delete_target_row, update_target_row};
+use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::{
     build_dml_result, check_timeout, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
     CollectionSchema, DmlResultContext, Expr, FunctionMeta, HashMap, QueryError,
@@ -29,7 +31,7 @@ struct MergeRun<'a> {
     scope: ExecutionScope<'a>,
     statement: &'a MergeStatement,
     target: JoinedTarget<'a>,
-    source: SourceRows,
+    source: &'a SourceRows,
     targets: Vec<BatchRow>,
     prepared_row_subqueries: Vec<Vec<super::dml_row_subquery::PreparedRowSubquery>>,
     modified: HashSet<usize>,
@@ -44,6 +46,7 @@ pub(in crate::executor::execution) fn execute_merge(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
+    admitted: Option<&AdmittedRows>,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
     let schema = cassie.catalog.get_schema(&statement.table).ok_or_else(|| {
@@ -53,21 +56,28 @@ pub(in crate::executor::execution) fn execute_merge(
         .alias
         .clone()
         .unwrap_or_else(|| crate::catalog::local_name(&statement.table));
-    // Every read of the statement, including the subqueries in its
-    // conditions and actions, sees the data as it was when the statement
-    // began; the working batch's own writes stay invisible to them.
-    let statement_controls = crate::executor::execution::entrypoints::statement_read_controls(
-        cassie, session, controls,
+    // Source rows and expression subqueries retain the statement-start view.
+    let statement_controls = super::dml_update::expression_read_controls(
+        cassie,
+        session,
+        controls,
+        admitted.map(|rows| rows.expression_read.as_ref()),
     )?;
-    let controls = &statement_controls;
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
-        controls,
+        controls: &statement_controls,
     };
-    let source = source_rows(&scope, &statement.source)?;
+    let captured_source;
+    let join = admitted.map(|rows| rows.join.as_ref().expect("MERGE admission"));
+    let source = if let Some(join) = join {
+        &join.source
+    } else {
+        captured_source = source_rows(&scope, &statement.source)?;
+        &captured_source
+    };
     let outer_qualifiers = source
         .fields
         .iter()
@@ -78,7 +88,15 @@ pub(in crate::executor::execution) fn execute_merge(
         .collect::<HashSet<_>>();
     let folded_statement = prepare_merge_statement(&scope, statement, &outer_qualifiers)?;
     let statement = &folded_statement;
-    let targets = target_rows(&scope, &statement.table)?;
+    let targets = if let Some(admitted) = admitted {
+        current_target_rows(
+            &ExecutionScope { controls, ..scope },
+            &statement.table,
+            &admitted.ids,
+        )?
+    } else {
+        target_rows(&scope, &statement.table)?
+    };
     let prepared_row_subqueries =
         prepare_merge_row_subqueries(&scope, statement, &outer_qualifiers)?;
     let mut run = MergeRun {
@@ -96,34 +114,10 @@ pub(in crate::executor::execution) fn execute_merge(
         affected: 0,
         returning: Vec::new(),
     };
-    let matches = match_rows(
-        &run.scope,
-        &run.target,
-        &run.targets,
-        &run.source,
-        Some(&statement.on),
-    )?;
-    let mut matched_targets = vec![false; run.targets.len()];
-    for (source_index, target_indexes) in matches.iter().enumerate() {
-        if target_indexes.is_empty() {
-            run.not_matched_by_target(source_index)?;
-            continue;
-        }
-        for target_index in target_indexes {
-            matched_targets[*target_index] = true;
-            run.matched(*target_index, Some(source_index), MergeMatch::Matched)?;
-        }
-    }
-    if statement
-        .clauses
-        .iter()
-        .any(|clause| clause.kind == MergeMatch::NotMatchedBySource)
-    {
-        for (target_index, matched) in matched_targets.into_iter().enumerate() {
-            if !matched {
-                run.matched(target_index, None, MergeMatch::NotMatchedBySource)?;
-            }
-        }
+    if let Some(join) = join {
+        run.apply_admitted_pairs(join)?;
+    } else {
+        run.apply_initial_pairs()?;
     }
     let returning_schema = joined_returning_schema(
         &schema,
@@ -142,7 +136,7 @@ pub(in crate::executor::execution) fn execute_merge(
             user_functions,
             command_prefix: "MERGE",
             controls,
-            statement_read_controls: controls,
+            statement_read_controls: &statement_controls,
             returning_schema: Some(&returning_schema),
         },
         run.affected,
@@ -150,7 +144,7 @@ pub(in crate::executor::execution) fn execute_merge(
     )
 }
 
-pub(super) fn prepare_merge_statement(
+fn prepare_merge_statement(
     scope: &ExecutionScope<'_>,
     statement: &MergeStatement,
     outer_qualifiers: &HashSet<String>,
@@ -223,6 +217,90 @@ fn prepare_merge_row_subqueries(
 }
 
 impl<'a> MergeRun<'a> {
+    fn apply_initial_pairs(&mut self) -> Result<(), QueryError> {
+        let matches = match_rows(
+            &self.scope,
+            &self.target,
+            &self.targets,
+            self.source,
+            Some(&self.statement.on),
+        )?;
+        let mut matched_targets = vec![false; self.targets.len()];
+        for (source_index, target_indexes) in matches.iter().enumerate() {
+            if target_indexes.is_empty() {
+                self.not_matched_by_target(source_index)?;
+            }
+            for &target_index in target_indexes {
+                matched_targets[target_index] = true;
+                self.matched(target_index, Some(source_index), MergeMatch::Matched)?;
+            }
+        }
+        if self.has_by_source_clause() {
+            for (target_index, matched) in matched_targets.into_iter().enumerate() {
+                if !matched {
+                    self.matched(target_index, None, MergeMatch::NotMatchedBySource)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_admitted_pairs(&mut self, join: &AdmittedJoin) -> Result<(), QueryError> {
+        let current = join.current_indexes(&self.targets, self.scope.controls)?;
+        let mut initially_matched = vec![false; current.len()];
+        let by_source = self.has_by_source_clause();
+        for (source_index, target_indexes) in join.matches.iter().enumerate() {
+            if target_indexes.is_empty() {
+                self.not_matched_by_target(source_index)?;
+            }
+            for &initial_index in target_indexes {
+                initially_matched[initial_index] = true;
+                self.recheck_pair(current[initial_index], source_index, by_source)?;
+            }
+        }
+        if by_source {
+            for (current_index, matched) in current.into_iter().zip(initially_matched) {
+                if let (Some(index), false) = (current_index, matched) {
+                    self.matched(index, None, MergeMatch::NotMatchedBySource)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn recheck_pair(
+        &mut self,
+        current: Option<usize>,
+        source_index: usize,
+        by_source: bool,
+    ) -> Result<(), QueryError> {
+        check_timeout(self.scope.controls)?;
+        if let Some(index) = current {
+            if pair_matches(
+                &self.scope,
+                &self.target,
+                self.source,
+                (&self.targets[index], &self.source.rows[source_index]),
+                Some(&self.statement.on),
+            )? {
+                return self.matched(index, Some(source_index), MergeMatch::Matched);
+            }
+            // A surviving target whose original ON pair no longer holds can
+            // take BY SOURCE before the original source takes BY TARGET.
+            if by_source {
+                self.matched(index, None, MergeMatch::NotMatchedBySource)?;
+            }
+        }
+        self.not_matched_by_target(source_index)
+    }
+
+    fn has_by_source_clause(&self) -> bool {
+        self.statement
+            .clauses
+            .iter()
+            .any(|clause| clause.kind == MergeMatch::NotMatchedBySource)
+    }
+
     fn source_row(&self, index: Option<usize>) -> Option<&[Value]> {
         index.map(|index| self.source.rows[index].as_slice())
     }
@@ -266,7 +344,7 @@ impl<'a> MergeRun<'a> {
         let row = combined_row(
             &self.target,
             Some(&self.targets[target_index]),
-            &self.source,
+            self.source,
             self.source_row(source_index),
             Vec::new(),
         );
@@ -327,7 +405,7 @@ impl<'a> MergeRun<'a> {
         let row = combined_row(
             &self.target,
             None,
-            &self.source,
+            self.source,
             self.source_row(Some(source_index)),
             Vec::new(),
         );
@@ -455,7 +533,7 @@ impl<'a> MergeRun<'a> {
         let row = combined_row(
             &self.target,
             image.as_ref(),
-            &self.source,
+            self.source,
             self.source_row(source_index),
             extras,
         );

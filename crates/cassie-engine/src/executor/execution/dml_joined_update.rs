@@ -2,9 +2,11 @@
 //! mutation (including `MERGE ... THEN UPDATE`) applies.
 
 use super::dml_joined::{
-    combined_row, joined_returning_schema, match_rows, payload_row, row_image_entries, source_rows,
-    target_rows, ExecutionScope, JoinedTarget, SourceRows,
+    combined_row, current_target_rows, join_condition, joined_returning_schema, match_rows,
+    pair_matches, payload_row, row_image_entries, source_rows, target_rows, ExecutionScope,
+    JoinedTarget, SourceRows,
 };
+use super::dml_row_claims::{AdmittedJoin, AdmittedRows};
 use super::dml_update::{updated_payload_from_row, AdmittedUpdateRows, AssignmentTarget};
 use super::{
     build_dml_result, check_timeout, dml_referential_actions, row_id_from_batch_row,
@@ -255,15 +257,16 @@ pub(super) fn execute_joined_update(
         user_functions,
         controls: &statement_controls,
     };
-    let mut targets = target_rows(&scope, &statement.table)?;
-    if let Some(admitted) = admitted {
-        admitted.restrict(&mut targets, &statement_controls)?;
-    }
+    let targets = if let Some(admitted) = admitted {
+        current_target_rows(&scope, &statement.table, &admitted.ids)?
+    } else {
+        target_rows(&scope, &statement.table)?
+    };
     let expression_controls = super::dml_update::expression_read_controls(
         cassie,
         session,
         &statement_controls,
-        admitted,
+        admitted.and_then(|rows| rows.expression_read.as_deref()),
     )?;
     let scope = ExecutionScope {
         controls: &expression_controls,
@@ -421,10 +424,14 @@ pub(super) fn execute_joined_delete(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
+    admitted: Option<&AdmittedRows>,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
-    let statement_controls = crate::executor::execution::entrypoints::statement_read_controls(
-        cassie, session, controls,
+    let statement_controls = super::dml_update::expression_read_controls(
+        cassie,
+        session,
+        controls,
+        admitted.map(|rows| rows.expression_read.as_ref()),
     )?;
     let schema = cassie.catalog.get_schema(&statement.table).ok_or_else(|| {
         QueryError::General(format!("collection '{}' not found", statement.table))
@@ -445,15 +452,29 @@ pub(super) fn execute_joined_delete(
         user_functions,
         controls: &statement_controls,
     };
-    let targets = target_rows(&scope, &statement.table)?;
-    let source = joined_source(&scope, statement.using.as_ref())?;
-    let matches = match_rows(
-        &scope,
-        &target,
-        &targets,
-        &source,
-        statement.filter.as_ref(),
-    )?;
+    let captured_source;
+    let (targets, source, matches) = if let Some(admitted) = admitted {
+        let join = admitted.join.as_ref().expect("joined DELETE admission");
+        let targets = current_target_rows(
+            &ExecutionScope { controls, ..scope },
+            &statement.table,
+            &admitted.ids,
+        )?;
+        let matches =
+            recheck_delete_pairs(&scope, &target, &targets, join, statement.filter.as_ref())?;
+        (targets, &join.source, matches)
+    } else {
+        let targets = target_rows(&scope, &statement.table)?;
+        captured_source = joined_source(&scope, statement.using.as_ref())?;
+        let matches = match_rows(
+            &scope,
+            &target,
+            &targets,
+            &captured_source,
+            statement.filter.as_ref(),
+        )?;
+        (targets, &captured_source, matches)
+    };
     let mut deleted = 0usize;
     let mut returning_rows = Vec::new();
     for (target_index, source_index) in first_matches(&matches, targets.len())
@@ -478,7 +499,7 @@ pub(super) fn execute_joined_delete(
             returning_rows.push(combined_row(
                 &target,
                 Some(&payload_row(&row_id, &schema, &before)),
-                &source,
+                source,
                 Some(source.rows[source_index].as_slice()),
                 images,
             ));
@@ -507,6 +528,40 @@ pub(super) fn execute_joined_delete(
         deleted,
         returning_rows,
     )
+}
+
+fn recheck_delete_pairs(
+    scope: &ExecutionScope<'_>,
+    target: &JoinedTarget<'_>,
+    targets: &[BatchRow],
+    join: &AdmittedJoin,
+    condition: Option<&Expr>,
+) -> Result<Vec<Vec<usize>>, QueryError> {
+    let indexes = join.current_indexes(targets, scope.controls)?;
+    let condition = join_condition(scope, target, &join.source, condition)?;
+    join.matches
+        .iter()
+        .zip(&join.source.rows)
+        .map(|(matches, source_row)| {
+            let mut retained = Vec::new();
+            for &initial in matches {
+                check_timeout(scope.controls)?;
+                let Some(current) = indexes[initial] else {
+                    continue;
+                };
+                if pair_matches(
+                    scope,
+                    target,
+                    &join.source,
+                    (&targets[current], source_row),
+                    condition.as_ref(),
+                )? {
+                    retained.push(current);
+                }
+            }
+            Ok(retained)
+        })
+        .collect()
 }
 
 /// Deletes the stored target row `row_id` with its referential actions and

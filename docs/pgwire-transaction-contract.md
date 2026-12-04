@@ -141,9 +141,10 @@ produces `(1, 10, 20)`, and two overlapping
 `UPDATE l SET a = a + 1` statements produce `a = 2`. A row that no concurrent
 transaction changed retains the existing staged-payload result.
 
-This contract applies to READ COMMITTED row updates. An autocommit `UPDATE` waits for
-any transaction that already owns a target row and holds only a temporary claim for the
-statement; it adds no cost when no transaction owns rows.
+An autocommit `UPDATE` waits for any transaction that already owns a target row
+and holds only a temporary claim for the statement. Its ownerless fast path
+rechecks the registry under the collection gates. If an owner has appeared,
+the statement releases the gates before entering row admission.
 REPEATABLE READ does not wait-and-reapply: its retained row fence remains the
 first-committer-wins check and returns SQLSTATE `40001` with
 `could not serialize access due to concurrent update`. The row ownership wait
@@ -159,13 +160,24 @@ and `should_apply_overlapping_read_committed_increments_twice`.
 `DELETE` (including `DELETE ... USING`) and `MERGE` use the same row admission as
 `UPDATE`, independent of any PRIMARY KEY or UNIQUE constraint, so keyless tables are
 covered. An explicit READ COMMITTED statement claims the target rows it matched before
-taking collection gates and waits for any other transaction that owns one of them. After
-the wait it reads fresh committed data: a row removed by the owner is not resurrected, and
-an increment committed by the owner is observed, not overwritten. `MERGE` claims the
-target rows its `ON` condition matches, or every target row when it has a
-`WHEN NOT MATCHED BY SOURCE` clause. Claims are retained until the transaction resolves.
-An autocommit `DELETE` or `MERGE` waits for existing owners and holds a temporary claim
-only for the statement, as autocommit `UPDATE` does. Focused regressions are in
+taking collection gates and waits for any other transaction that owns one of them.
+It rechecks those target identities against their current committed rows. For
+example, a row that becomes eligible while a DELETE waits remains outside that
+DELETE's target set. DELETE USING rechecks each original pair with its
+statement-start source tuple.
+
+MERGE claims the target rows its `ON` condition matches, or every visible target
+row when it has a `WHEN NOT MATCHED BY SOURCE` clause. It rechecks each original
+pair with the current target, then starts from the first applicable WHEN clause.
+If the current target no longer satisfies the pair's `ON` condition, it can take
+`WHEN NOT MATCHED BY SOURCE` before the original source can take
+`WHEN NOT MATCHED BY TARGET`. A deleted target leaves only the source action.
+A source tuple that started unmatched cannot gain a match during the wait.
+These transitions follow [PostgreSQL 18 READ COMMITTED](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED).
+
+Claims are retained until the transaction resolves. An autocommit DELETE or
+MERGE uses the same temporary claim and fast-path recheck as autocommit UPDATE.
+Focused regressions are in
 `crates/cassie-engine/src/app/query_transactions/row_claim_dml_tests.rs`.
 
 ## Projector concurrency boundary for v0.1.0

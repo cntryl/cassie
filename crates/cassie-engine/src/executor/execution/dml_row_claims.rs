@@ -8,17 +8,18 @@
 //! Claims are held until the owning transaction resolves. An autocommit statement waits for
 //! existing owners but retains nothing once it finishes.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use uuid::Uuid;
 
-use super::dml_joined::{match_rows, source_rows, target_rows, ExecutionScope, JoinedTarget};
+use super::dml_joined::{
+    match_rows, source_rows, target_rows, ExecutionScope, JoinedTarget, SourceRows,
+};
 use super::dml_joined_update::{joined_schema_and_qualifier, joined_source};
-use super::dml_merge::prepare_merge_statement;
 use super::dml_update::matched_dml_rows;
 use super::{
-    row_id_from_batch_row, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
+    row_id_from_batch_row, BatchRow, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
     QueryExecutionControls,
 };
 use crate::app::{RowKeyClaim, TransactionUniqueWaits};
@@ -28,6 +29,75 @@ use crate::sql::ast::{DeleteStatement, MergeMatch, MergeStatement};
 pub(in crate::executor::execution) struct RowClaim {
     waits: Arc<TransactionUniqueWaits>,
     owner: Uuid,
+}
+
+pub(in crate::executor::execution) struct AdmittedRows {
+    pub(super) ids: BTreeSet<String>,
+    pub(super) expression_read: Arc<crate::app::StatementDataRead>,
+    pub(super) join: Option<AdmittedJoin>,
+    _claim: Option<RowClaim>,
+}
+
+/// Source rows and their statement-start target pairs. A target can occur in
+/// multiple pairs, and a source row with no pair stays unmatched.
+pub(super) struct AdmittedJoin {
+    pub(super) source: SourceRows,
+    pub(super) matches: Vec<Vec<usize>>,
+    target_ids: Vec<String>,
+}
+
+impl AdmittedJoin {
+    fn new(
+        source: SourceRows,
+        targets: &[BatchRow],
+        matches: Vec<Vec<usize>>,
+    ) -> Result<Self, QueryError> {
+        let target_ids = targets
+            .iter()
+            .map(row_id_from_batch_row)
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            source,
+            matches,
+            target_ids,
+        })
+    }
+
+    fn admitted_ids(&self, include_unmatched: bool) -> BTreeSet<String> {
+        if include_unmatched {
+            self.target_ids.iter().cloned().collect()
+        } else {
+            self.matches
+                .iter()
+                .flatten()
+                .map(|index| self.target_ids[*index].clone())
+                .collect()
+        }
+    }
+
+    /// Map statement-start target indexes to their current rows. Deleted or
+    /// unadmitted targets have no current row in this map.
+    pub(super) fn current_indexes(
+        &self,
+        targets: &[BatchRow],
+        controls: &QueryExecutionControls,
+    ) -> Result<Vec<Option<usize>>, QueryError> {
+        let current = targets
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                super::check_timeout(controls)?;
+                Ok((row_id_from_batch_row(row)?, index))
+            })
+            .collect::<Result<HashMap<_, _>, QueryError>>()?;
+        self.target_ids
+            .iter()
+            .map(|id| {
+                super::check_timeout(controls)?;
+                Ok(current.get(id).copied())
+            })
+            .collect()
+    }
 }
 
 impl Drop for RowClaim {
@@ -69,20 +139,30 @@ fn admit(
     session: Option<&CassieSession>,
     table: &str,
     controls: &QueryExecutionControls,
-    select: impl FnOnce() -> Result<BTreeSet<String>, QueryError>,
-) -> Result<Option<RowClaim>, QueryError> {
+    select: impl FnOnce(
+        &QueryExecutionControls,
+    ) -> Result<(BTreeSet<String>, Option<AdmittedJoin>), QueryError>,
+) -> Result<Option<AdmittedRows>, QueryError> {
     let Some(participation) = participation(cassie, session) else {
         return Ok(None);
     };
-    let ids = select()?;
-    if ids.is_empty() {
-        return Ok(None);
-    }
+    let controls = super::super::entrypoints::statement_read_controls(cassie, session, controls)?;
+    let (ids, join) = select(&controls)?;
     let (waits, owner, temporary) = match participation {
         Participation::Transaction(waits, owner) => (waits, owner, false),
         Participation::Statement(waits) => (waits, Uuid::new_v4(), true),
     };
-    claim_with_wait(waits, owner, table, &ids, temporary, controls)
+    let claim = if ids.is_empty() {
+        None
+    } else {
+        claim_with_wait(waits, owner, table, &ids, temporary, &controls)?
+    };
+    Ok(Some(AdmittedRows {
+        ids,
+        expression_read: Arc::clone(controls.statement_read().expect("DML read owner")),
+        join,
+        _claim: claim,
+    }))
 }
 
 /// Claim `ids` for `owner`, waiting for other owners first. A temporary claim is
@@ -128,10 +208,12 @@ pub(in crate::executor::execution) fn admit_delete_rows(
     params: &[crate::types::Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<Option<RowClaim>, QueryError> {
-    admit(cassie, session, &statement.table, controls, || {
+) -> Result<Option<AdmittedRows>, QueryError> {
+    admit(cassie, session, &statement.table, controls, |controls| {
         if super::dml_joined_update::delete_is_joined(statement) {
-            return joined_delete_ids(cassie, session, statement, params, user_functions, controls);
+            let join =
+                initial_delete_join(cassie, session, statement, params, user_functions, controls)?;
+            return Ok((join.admitted_ids(false), Some(join)));
         }
         let subqueries = super::dml_subqueries::RowSubqueries {
             cassie,
@@ -142,7 +224,7 @@ pub(in crate::executor::execution) fn admit_delete_rows(
             table: &statement.table,
             alias: statement.alias.as_deref(),
         };
-        matched_dml_rows(
+        let ids = matched_dml_rows(
             cassie,
             session,
             &statement.table,
@@ -153,27 +235,25 @@ pub(in crate::executor::execution) fn admit_delete_rows(
         )?
         .iter()
         .map(row_id_from_batch_row)
-        .collect()
+        .collect::<Result<_, _>>()?;
+        Ok((ids, None))
     })
 }
 
-fn joined_delete_ids(
+fn initial_delete_join(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     statement: &DeleteStatement,
     params: &[crate::types::Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<BTreeSet<String>, QueryError> {
-    let controls = crate::executor::execution::entrypoints::statement_read_controls(
-        cassie, session, controls,
-    )?;
+) -> Result<AdmittedJoin, QueryError> {
     let scope = ExecutionScope {
         cassie,
         session,
         params,
         user_functions,
-        controls: &controls,
+        controls,
     };
     let (schema, qualifier) =
         joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
@@ -191,11 +271,7 @@ fn joined_delete_ids(
         &source,
         statement.filter.as_ref(),
     )?;
-    matches
-        .iter()
-        .flatten()
-        .map(|index| row_id_from_batch_row(&targets[*index]))
-        .collect()
+    AdmittedJoin::new(source, &targets, matches)
 }
 
 /// Claim the target rows a `MERGE` can update or delete. `WHEN NOT MATCHED BY SOURCE`
@@ -207,47 +283,30 @@ pub(in crate::executor::execution) fn admit_merge_rows(
     params: &[crate::types::Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<Option<RowClaim>, QueryError> {
-    admit(cassie, session, &statement.table, controls, || {
-        let controls = crate::executor::execution::entrypoints::statement_read_controls(
-            cassie, session, controls,
-        )?;
+) -> Result<Option<AdmittedRows>, QueryError> {
+    admit(cassie, session, &statement.table, controls, |controls| {
         let scope = ExecutionScope {
             cassie,
             session,
             params,
             user_functions,
-            controls: &controls,
+            controls,
         };
         let (schema, qualifier) =
             joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
         let source = source_rows(&scope, &statement.source)?;
-        let outer_qualifiers = source
-            .fields
-            .iter()
-            .map(|field| field.qualifier.clone())
-            .chain(std::iter::once(qualifier.clone()))
-            .map(|qualifier| qualifier.to_ascii_lowercase())
-            .chain(std::iter::once(String::new()))
-            .collect::<HashSet<_>>();
-        let folded = prepare_merge_statement(&scope, statement, &outer_qualifiers)?;
         let target = JoinedTarget {
             table: &statement.table,
             qualifier: &qualifier,
             schema: &schema,
         };
         let targets = target_rows(&scope, &statement.table)?;
-        let reaches_unmatched = folded
+        let reaches_unmatched = statement
             .clauses
             .iter()
             .any(|clause| clause.kind == MergeMatch::NotMatchedBySource);
-        if reaches_unmatched {
-            return targets.iter().map(row_id_from_batch_row).collect();
-        }
-        match_rows(&scope, &target, &targets, &source, Some(&folded.on))?
-            .iter()
-            .flatten()
-            .map(|index| row_id_from_batch_row(&targets[*index]))
-            .collect()
+        let matches = match_rows(&scope, &target, &targets, &source, Some(&statement.on))?;
+        let join = AdmittedJoin::new(source, &targets, matches)?;
+        Ok((join.admitted_ids(reaches_unmatched), Some(join)))
     })
 }

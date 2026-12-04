@@ -15,29 +15,9 @@ mod admission_tests;
 pub(in crate::executor::execution) struct AdmittedUpdateRows {
     pub(super) ids: BTreeSet<String>,
     pub(super) joined_source: Option<super::dml_joined::SourceRows>,
-    expression_read: Option<std::sync::Arc<crate::app::StatementDataRead>>,
+    pub(super) expression_read: Option<std::sync::Arc<crate::app::StatementDataRead>>,
     /// Temporary claim of an autocommit statement, released when the statement ends.
     claim: Option<super::dml_row_claims::RowClaim>,
-}
-
-impl AdmittedUpdateRows {
-    /// Keep scan order and discard newly visible target rows before evaluating WHERE.
-    pub(super) fn restrict(
-        &self,
-        rows: &mut Vec<BatchRow>,
-        controls: &QueryExecutionControls,
-    ) -> Result<(), QueryError> {
-        let mut retained = 0;
-        for index in 0..rows.len() {
-            check_timeout(controls)?;
-            if self.ids.contains(&row_id_from_batch_row(&rows[index])?) {
-                rows.swap(retained, index);
-                retained += 1;
-            }
-        }
-        rows.truncate(retained);
-        Ok(())
-    }
 }
 
 struct PreparedUpdateRow {
@@ -80,7 +60,10 @@ pub(in crate::executor::execution) fn execute_update(
     }
     let returning_read_controls = if expression_needs_snapshot(statement) {
         Some(expression_read_controls(
-            cassie, session, controls, admitted,
+            cassie,
+            session,
+            controls,
+            admitted.and_then(|rows| rows.expression_read.as_deref()),
         )?)
     } else {
         None
@@ -107,7 +90,7 @@ pub(in crate::executor::execution) fn execute_update(
         } else {
             statement_read_controls
         },
-        admitted,
+        admitted.map(|rows| &rows.ids),
     )?;
     let mut folded = statement.clone();
     for (_, expr) in &mut folded.assignments {
@@ -189,11 +172,9 @@ pub(super) fn expression_read_controls(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     controls: &QueryExecutionControls,
-    admitted: Option<&AdmittedUpdateRows>,
+    original_read: Option<&crate::app::StatementDataRead>,
 ) -> Result<QueryExecutionControls, QueryError> {
-    if let Some((working, read)) =
-        session.zip(admitted.and_then(|rows| rows.expression_read.as_deref()))
-    {
+    if let Some((working, read)) = session.zip(original_read) {
         let rebound = working.rebind_statement_read(read, controls)?;
         return Ok(controls.with_statement_read(Some(rebound)));
     }
@@ -315,27 +296,30 @@ pub(super) fn matched_dml_rows(
     filter_expr: Option<&Expr>,
     subqueries: &super::dml_subqueries::RowSubqueries<'_>,
     controls: &QueryExecutionControls,
-    admitted: Option<&AdmittedUpdateRows>,
+    admitted: Option<&BTreeSet<String>>,
 ) -> Result<Vec<BatchRow>, QueryError> {
+    let request = super::dml_keyed_rows::DmlRowRequest {
+        cassie,
+        session,
+        table,
+        filter: filter_expr,
+        params: subqueries.params,
+    };
+    if let Some(ids) = admitted {
+        let rows = super::dml_keyed_rows::current_target_rows(&request, ids, controls)?;
+        return if let Some(filter_expr) = filter_expr {
+            subqueries.filter(rows, filter_expr)
+        } else {
+            Ok(rows)
+        };
+    }
     let statement_controls = crate::executor::execution::entrypoints::statement_read_controls(
         cassie, session, controls,
     )?;
     let controls = &statement_controls;
     let (_read_scope, _overlay_scope) =
         crate::executor::execution::entrypoints::enter_statement_read(controls);
-    let mut rows = super::dml_keyed_rows::candidate_rows(
-        &super::dml_keyed_rows::DmlRowRequest {
-            cassie,
-            session,
-            table,
-            filter: filter_expr,
-            params: subqueries.params,
-        },
-        controls,
-    )?;
-    if let Some(admitted) = admitted {
-        admitted.restrict(&mut rows, controls)?;
-    }
+    let rows = super::dml_keyed_rows::candidate_rows(&request, controls)?;
     if let Some(filter_expr) = filter_expr {
         subqueries.filter(rows, filter_expr)
     } else {

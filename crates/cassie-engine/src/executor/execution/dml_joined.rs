@@ -8,7 +8,7 @@
 
 use std::collections::HashMap as StdHashMap;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::{
     batch, check_timeout, ensure_query_memory_budget, execute_plan, filter, scan, BatchRow, Cassie,
@@ -68,6 +68,24 @@ pub(super) fn target_rows(
     let batches = scan::scan(scope.cassie, scope.session, table, &controls)?;
     ensure_query_memory_budget(&controls, &batches)?;
     Ok(batch::flatten_batches(batches))
+}
+
+pub(super) fn current_target_rows(
+    scope: &ExecutionScope<'_>,
+    table: &str,
+    ids: &BTreeSet<String>,
+) -> Result<Vec<BatchRow>, QueryError> {
+    super::dml_keyed_rows::current_target_rows(
+        &super::dml_keyed_rows::DmlRowRequest {
+            cassie: scope.cassie,
+            session: scope.session,
+            table,
+            filter: None,
+            params: scope.params,
+        },
+        ids,
+        &scope.controls.for_uncapped_input(),
+    )
 }
 
 /// Runs the bound source query once.
@@ -240,22 +258,7 @@ pub(super) fn match_rows(
     source: &SourceRows,
     condition: Option<&Expr>,
 ) -> Result<Vec<Vec<usize>>, QueryError> {
-    let outer_qualifiers = source
-        .fields
-        .iter()
-        .map(|field| field.qualifier.to_ascii_lowercase())
-        .chain(std::iter::once(target.qualifier.to_ascii_lowercase()))
-        .chain(std::iter::once(String::new()))
-        .collect::<HashSet<_>>();
-    let condition = condition
-        .map(|condition| {
-            super::dml_subqueries::resolve_statement_subqueries_with_outer(
-                scope,
-                condition,
-                &outer_qualifiers,
-            )
-        })
-        .transpose()?;
+    let condition = join_condition(scope, target, source, condition)?;
     let candidates = condition
         .as_ref()
         .and_then(|condition| hashed_candidates(target, targets, source, condition));
@@ -272,40 +275,13 @@ pub(super) fn match_rows(
             if evaluated.is_multiple_of(CHECK_INTERVAL) {
                 check_timeout(scope.controls)?;
             }
-            let Some(condition) = condition.as_ref() else {
-                hits.push(target_index);
-                continue;
-            };
-            let row = combined_row(
+            if pair_matches(
+                scope,
                 target,
-                Some(&targets[target_index]),
                 source,
-                Some(source_row),
-                Vec::new(),
-            );
-            let matches = if condition.contains_subquery() {
-                match super::dml_subqueries::evaluate_joined(scope, &row, condition)? {
-                    Value::Bool(true) => true,
-                    Value::Bool(false) | Value::Null => false,
-                    _ => {
-                        return Err(QueryError::General(
-                            "argument of WHERE must be type boolean".into(),
-                        ));
-                    }
-                }
-            } else {
-                filter::eval_scalar(
-                    &row,
-                    condition,
-                    scope.params,
-                    None,
-                    scope.user_functions,
-                    None,
-                    scope.session,
-                )?
-                .is_true()?
-            };
-            if matches {
+                (&targets[target_index], source_row),
+                condition.as_ref(),
+            )? {
                 hits.push(target_index);
             }
         }
@@ -313,6 +289,68 @@ pub(super) fn match_rows(
     }
     check_timeout(scope.controls)?;
     Ok(matches)
+}
+
+pub(super) fn join_condition(
+    scope: &ExecutionScope<'_>,
+    target: &JoinedTarget<'_>,
+    source: &SourceRows,
+    condition: Option<&Expr>,
+) -> Result<Option<Expr>, QueryError> {
+    let outer_qualifiers = source
+        .fields
+        .iter()
+        .map(|field| field.qualifier.to_ascii_lowercase())
+        .chain(std::iter::once(target.qualifier.to_ascii_lowercase()))
+        .chain(std::iter::once(String::new()))
+        .collect();
+    condition
+        .map(|condition| {
+            super::dml_subqueries::resolve_statement_subqueries_with_outer(
+                scope,
+                condition,
+                &outer_qualifiers,
+            )
+        })
+        .transpose()
+}
+
+pub(super) fn pair_matches(
+    scope: &ExecutionScope<'_>,
+    target: &JoinedTarget<'_>,
+    source: &SourceRows,
+    (target_row, source_row): (&BatchRow, &[Value]),
+    condition: Option<&Expr>,
+) -> Result<bool, QueryError> {
+    let Some(condition) = condition else {
+        return Ok(true);
+    };
+    let row = combined_row(
+        target,
+        Some(target_row),
+        source,
+        Some(source_row),
+        Vec::new(),
+    );
+    if condition.contains_subquery() {
+        return match super::dml_subqueries::evaluate_joined(scope, &row, condition)? {
+            Value::Bool(value) => Ok(value),
+            Value::Null => Ok(false),
+            _ => Err(QueryError::General(
+                "argument of WHERE must be type boolean".into(),
+            )),
+        };
+    }
+    filter::eval_scalar(
+        &row,
+        condition,
+        scope.params,
+        None,
+        scope.user_functions,
+        None,
+        scope.session,
+    )?
+    .is_true()
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]

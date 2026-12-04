@@ -237,4 +237,89 @@ mod tests {
         assert!(result.is_none());
         assert!(closed.load(Ordering::SeqCst));
     }
+
+    #[test]
+    fn should_cancel_a_queued_native_open_on_shutdown() {
+        // Arrange
+        use std::future::{poll_fn, Future};
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .max_blocking_threads(1)
+            .build()
+            .expect("runtime with one blocking slot");
+        let entered_blocker = Arc::new(Notify::new());
+        let retry_queued = Arc::new(Notify::new());
+        let stop = Arc::new(Notify::new());
+        let stop_observed = Arc::new(Notify::new());
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let (release, wait_for_release) = mpsc::channel();
+        let wait_for_release = Arc::new(Mutex::new(wait_for_release));
+
+        // Act
+        runtime.block_on(async {
+            let started = tokio::time::Instant::now();
+            let opener = tokio::spawn({
+                let entered_blocker = Arc::clone(&entered_blocker);
+                let retry_queued = Arc::clone(&retry_queued);
+                let stop = Arc::clone(&stop);
+                let stop_observed = Arc::clone(&stop_observed);
+                let attempts = Arc::clone(&attempts);
+                async move {
+                    let mut signal = std::pin::pin!(stop.notified());
+                    let mut polls_after_retry_due = 0;
+                    open_with_retry(
+                        move || {
+                            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                                let entered_blocker = Arc::clone(&entered_blocker);
+                                let wait_for_release = Arc::clone(&wait_for_release);
+                                drop(tokio::task::spawn_blocking(move || {
+                                    entered_blocker.notify_one();
+                                    wait_for_release
+                                        .lock()
+                                        .unwrap()
+                                        .recv_timeout(Duration::from_secs(5))
+                                        .expect("release the occupied blocking slot");
+                                }));
+                                Err(OpenFailure::LeaseHeld(lease_error()))
+                            } else {
+                                Ok(())
+                            }
+                        },
+                        std::pin::pin!(poll_fn(|cx| {
+                            if started.elapsed() >= Duration::from_secs(1) {
+                                polls_after_retry_due += 1;
+                                // The timer and submit checks precede awaiting the queued task.
+                                if polls_after_retry_due == 3 {
+                                    retry_queued.notify_one();
+                                }
+                            }
+                            signal.as_mut().poll(cx).map(|()| {
+                                stop_observed.notify_one();
+                                Ok(())
+                            })
+                        })),
+                        Duration::from_secs(2),
+                    )
+                    .await
+                }
+            });
+            entered_blocker.notified().await;
+            tokio::task::yield_now().await;
+            tokio::time::advance(Duration::from_secs(1)).await;
+            retry_queued.notified().await;
+            tokio::time::advance(Duration::from_secs(2)).await;
+            stop.notify_one();
+            stop_observed.notified().await;
+            release
+                .send(())
+                .expect("release the blocking slot after stopping");
+            let result = opener.await.expect("startup task").expect("server stops");
+
+            // Assert
+            assert!(result.is_none());
+            assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        });
+    }
 }

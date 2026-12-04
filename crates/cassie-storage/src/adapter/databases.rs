@@ -417,7 +417,7 @@ impl Midge {
         let current: DatabaseMeta = serde_json::from_slice(&bytes)
             .map_err(|error| CassieError::Parse(format!("invalid database metadata: {error}")))?;
         if current.physical_family != expected.physical_family {
-            return Err(database_owner_changed(expected));
+            return Err(changed());
         }
         tx.assert_value(key, Some(bytes.to_vec()))
             .map_err(CassieError::from)
@@ -684,7 +684,7 @@ impl Midge {
                             family.handle.id() == handle.id() && family.metadata == *expected
                         });
                     if !registered || stored.as_ref() != Some(expected) {
-                        return Err(changed());
+                        return Err(database_owner_changed(expected));
                     }
                     Ok(operation())
                 })

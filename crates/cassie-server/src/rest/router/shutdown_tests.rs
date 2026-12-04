@@ -379,3 +379,51 @@ fn should_keep_a_confirmed_rest_write_successful_after_the_http_timer() {
         assert_eq!(status, StatusCode::OK);
     });
 }
+
+#[test]
+fn should_preserve_an_explicit_rest_cancellation_when_the_http_timer_fires() {
+    // Arrange
+    runtime().block_on(async {
+        let fixture = BoundRest::start().await;
+        let (allow_timer, timer) = oneshot::channel();
+        let (pause, observed, release) = worker_pause();
+        arm(Probe {
+            timer: Some(timer),
+            before: Some(Box::new(|cancellation| {
+                pause(cancellation);
+                NativePublicationControlScope::check_current().map_err(Into::into)
+            })),
+            ..Probe::default()
+        });
+        let request = fixture.start_insert().await;
+        let cancellation = within(observed).await.unwrap();
+
+        // Act
+        cancellation.cancel();
+        allow_timer.send(()).unwrap();
+        within(async {
+            while fixture
+                .cassie
+                .runtime()
+                .snapshot()
+                .rest
+                .admission_events_total
+                .get("worker_timeout")
+                .copied()
+                .unwrap_or(0)
+                == 0
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        release.send(()).unwrap();
+        let status = within(request).await.unwrap();
+        let rows = fixture.rows();
+        fixture.stop().await;
+
+        // Assert
+        assert_eq!(status.as_u16(), 499);
+        assert_eq!(rows, 0);
+    });
+}

@@ -284,6 +284,35 @@ fn should_keep_the_restore_target_private_during_catalog_preparation() {
 }
 
 #[test]
+fn should_preserve_the_allocator_boundary_when_another_database_wins_restore() {
+    // Arrange
+    let source = memory();
+    let (imported_id, _) = seed_analytical_image(&source);
+    let target = memory();
+    let prior = target.midge.allocate_object_id().unwrap();
+    assert!(prior + 1 < imported_id);
+    let root = target.create_session("root", None);
+    let restore = stage_restore(&target, &image(&source));
+
+    // Act
+    let (finished, allocated) =
+        with_paused_hydration(restore, HydrationPoint::AfterLoading, || {
+            sql(&target, &root, "CREATE DATABASE restored");
+            target
+                .midge
+                .namespace_metadata("restored.public")
+                .unwrap()
+                .expect("winning public namespace")
+                .object_id
+        });
+
+    // Assert
+    assert!(matches!(finished, Err(CassieError::InvalidQuery(_))));
+    assert_eq!(allocated, prior + 1, "imported relation ID {imported_id}");
+    let _ = restored_catalog_owners(&target);
+}
+
+#[test]
 fn should_restore_extension_metadata_only_in_the_target_database() {
     // Arrange
     let source = memory();

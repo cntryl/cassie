@@ -29,12 +29,16 @@ fn cassie_with_deferred_table_drop() -> (
 fn should_keep_public_schema_in_storage_when_drop_database_is_refused() {
     // Arrange
     let (cassie, postgres, _reader) = cassie_with_deferred_table_drop();
+    let owner = cassie.midge.get_database("tenant_b").unwrap().unwrap();
 
     // Act
-    let refused = cassie.execute_sql(&postgres, "DROP DATABASE tenant_b", vec![]);
+    let refused = cassie
+        .execute_sql(&postgres, "DROP DATABASE tenant_b", vec![])
+        .expect_err("the active reader still owns the retired rows");
 
     // Assert
-    assert!(refused.is_err(), "retained rows must refuse the drop");
+    assert_eq!(refused.sql_state(), "55P03");
+    assert_eq!(cassie.midge.get_database("tenant_b").unwrap(), Some(owner));
     assert!(
         cassie
             .midge
@@ -49,17 +53,16 @@ fn should_keep_public_schema_in_storage_when_drop_database_is_refused() {
 fn should_drop_database_after_deferred_cleanup_drains() {
     // Arrange
     let (cassie, postgres, reader) = cassie_with_deferred_table_drop();
-    assert!(cassie
-        .execute_sql(&postgres, "DROP DATABASE tenant_b", vec![])
-        .is_err());
     drop(reader);
-    cassie
-        .run_deferred_schema_cleanup_for_diagnostics()
-        .unwrap();
 
     // Act
+    let pending = cassie
+        .execute_sql(&postgres, "DROP DATABASE tenant_b", vec![])
+        .expect_err("physical cleanup is pending at the start of the command");
     let dropped = cassie.execute_sql(&postgres, "DROP DATABASE tenant_b", vec![]);
 
     // Assert
-    assert!(dropped.is_ok(), "drained database must be droppable");
+    assert_eq!(pending.sql_state(), "55P03");
+    dropped.expect("ordinary statement completion drains the retired table for retry");
+    assert!(cassie.midge.get_database("tenant_b").unwrap().is_none());
 }

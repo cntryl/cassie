@@ -3,7 +3,9 @@ use super::composite_types::validate_composite_type;
 use super::{key_encoding, CassieError, Midge};
 use crate::catalog::graph_schema::{build_graph_types, graph_schema_namespace};
 use crate::catalog::{CompositeTypeMeta, NamespaceMeta};
-use cassie_core::types::graph_identity::GRAPH_SCHEMA_OWNER;
+use cassie_core::types::graph_identity::{GraphTypeKind, GRAPH_SCHEMA_OWNER};
+
+const GRAPH_SCHEMA_ID_COUNT: usize = 1 + GraphTypeKind::ALL.len() * 3;
 
 impl Midge {
     /// Creates the system-owned `cassie_graph` namespace and its three
@@ -34,10 +36,16 @@ impl Midge {
                 ),
             ));
         }
+        let [namespace_id, type_ids @ ..] = self.allocate_object_ids::<GRAPH_SCHEMA_ID_COUNT>()?;
         let mut namespace = NamespaceMeta::new(&canonical, None);
-        namespace.object_id = self.allocate_object_id()?;
+        namespace.object_id = namespace_id;
         namespace.system_owner = Some(GRAPH_SCHEMA_OWNER.to_owned());
-        let types = build_graph_types(database, || self.allocate_object_id())?;
+        let mut type_ids = type_ids.into_iter();
+        let types = build_graph_types(database, || {
+            type_ids.next().ok_or_else(|| {
+                CassieError::Execution("reserved graph schema object IDs exhausted".to_owned())
+            })
+        })?;
         for metadata in &types {
             validate_composite_type(metadata)?;
             let value = serde_json::to_vec(metadata).map_err(|error| {

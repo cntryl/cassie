@@ -387,8 +387,16 @@ operator; ordinary result sets and portal pages report their returned-row count.
 
 An unchanged catalog snapshot with no staged storage metadata does not publish,
 advance the schema epoch or conflict merely because another session published
-unrelated metadata. Genuine explicit transactional DDL retains its version
-conflict check; Cassie does not replay explicit user transactions. The concurrent
+unrelated metadata. For genuine transactional DDL, catalog publication checks
+the metadata of the database that owns the staged writes, its physical family
+identity, and shared authorization dependencies. If another database publishes
+first, Cassie checks those dependencies before writing durable changes and
+installs only the owning catalog records after commit. Changes to the owning
+database's dependencies still fail with `40001`. Writable `REPEATABLE READ`
+DDL uses the same database boundary for definition checks before binding.
+Standalone implicit `CREATE TABLE` without `LIKE` or `AS` stages the owning
+database's catalog records so setup avoids copying unrelated table metadata.
+Cassie does not replay explicit user transactions. The concurrent
 cold/warm, no-op, conflict, cancellation and nested CTAS probes belong to the
 coherent bundle's executable gate; executed results are recorded in its PR.
 This contract selection alone does not claim container publication.
@@ -824,7 +832,13 @@ restriction applies to the destination physical family. An issued raw writer
 cannot be observed through its final outcome, so a drop of that family is
 refused until a new storage instance recovers after the old handles close.
 Once retirement is admitted, a new raw writer for that family is rejected.
-See [database lifetime](database-families.md).
+
+For a logically empty database with deferred schema cleanup in the target
+physical family, `DROP DATABASE` returns `55P03` (`lock_not_available`). The
+database stays registered while cleanup is pending. Statement completion can
+reclaim the artifacts after older readers release their schema epochs, and a
+subsequent `DROP DATABASE` can retire the database after checking physical
+emptiness. See [database lifetime](database-families.md).
 
 The exact public native factories are `schema_tx`, `data_tx`, `database_tx`,
 `temp_tx`, `default_tx` and `begin_families_tx`. `Midge.engine` is private to the

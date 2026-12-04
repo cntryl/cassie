@@ -153,7 +153,8 @@ fn should_reject_stale_root_mutations_without_changing_the_replacement() {
     );
     let local = operation.set_local_setting("statement_timeout", "1");
     let isolation = operation.set_transaction_isolation("repeatable read");
-    let catalog = operation.begin_transaction_catalog_overlay(&cassie.catalog, &controls);
+    let catalog =
+        operation.begin_transaction_catalog_overlay(&cassie.catalog, "postgres", false, &controls);
     let overlay = operation.transaction_storage_overlay();
 
     // Assert
@@ -189,7 +190,7 @@ fn should_not_export_a_replacements_mutable_catalog_alias_to_an_old_operation() 
         std::time::Instant::now(),
     );
     session
-        .begin_transaction_catalog_overlay(&cassie.catalog, &controls)
+        .begin_transaction_catalog_overlay(&cassie.catalog, "postgres", false, &controls)
         .unwrap();
 
     // Act

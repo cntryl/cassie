@@ -17,6 +17,7 @@ use super::Catalog;
 
 mod heap;
 use heap::HeapBytes;
+mod database_scope;
 mod delta;
 mod exact_eq;
 use delta::{clone_delta_map, delta_map_bytes, is_transaction_map};
@@ -166,6 +167,10 @@ impl Catalog {
     /// Creates a private catalog view for one explicit transaction.
     #[must_use]
     pub(crate) fn detached_transaction_snapshot(&self) -> Self {
+        self.detached_transaction_snapshot_at(self.version())
+    }
+
+    pub(crate) fn detached_transaction_snapshot_at(&self, version: u64) -> Self {
         Self {
             databases: Arc::new(RwLock::new(self.databases.read().clone())),
             collections: Arc::new(RwLock::new(self.collections.read().clone())),
@@ -203,7 +208,7 @@ impl Catalog {
             maintenance_debts: Arc::new(RwLock::new(self.maintenance_debts.read().clone())),
             object_comments: Arc::new(RwLock::new(self.object_comments.read().clone())),
             role_object_grants: Arc::new(RwLock::new(self.role_object_grants.read().clone())),
-            version: Arc::new(AtomicU64::new(self.version())),
+            version: Arc::new(AtomicU64::new(version)),
         }
     }
 

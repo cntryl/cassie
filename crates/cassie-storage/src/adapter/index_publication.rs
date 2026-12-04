@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{CassieError, IndexKind, IndexMeta, Midge, Query};
+use super::{collect_scan, CassieError, IndexKind, IndexMeta, Midge, Query};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) enum IndexPublicationState {
@@ -173,7 +173,14 @@ impl Midge {
     ) -> Result<bool, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let _fresh_reads = super::NativeStatementReadScope::enter(None, None);
-        for (_key, raw) in self.scan_database_families(&Self::index_publication_prefix())? {
+        let entries = {
+            let tx = self.publication_guard_read(&collection, true)?;
+            let scan = tx
+                .scan(&Query::new().prefix(Self::index_publication_prefix().into()))
+                .map_err(CassieError::from)?;
+            collect_scan(scan)?
+        };
+        for (_, raw) in entries {
             let pending =
                 serde_json::from_slice::<PendingIndexPublication>(&raw).map_err(|error| {
                     CassieError::Parse(format!("invalid index publication: {error}"))

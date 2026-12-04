@@ -2,12 +2,12 @@ use super::support_sql as support;
 
 use std::sync::{Arc, Barrier};
 
-use cassie::app::{Cassie, CassieError, StorageRetryKind};
+use cassie::app::{Cassie, CassieError};
 use cassie::catalog::DatabaseMeta;
 use cassie::config::CassieRuntimeConfig;
 use cassie::midge::adapter::{
     schema_write_conflict_test_guard, schema_write_conflict_worker_guard,
-    set_schema_write_commit_barriers, SchemaWritePausePoint, StorageError,
+    set_schema_write_commit_barriers, SchemaWritePausePoint,
 };
 use cntryl_midge::{TransactionMode, WriteOptions};
 
@@ -169,7 +169,7 @@ fn should_retry_one_conflicting_nextval_before_returning_unique_values() {
 }
 
 #[test]
-fn should_preserve_concurrent_database_creates_across_retry_restart() {
+fn should_recover_both_concurrent_database_owners_after_restart() {
     // Arrange
     let _test_guard = schema_write_conflict_test_guard();
     let path = support::data_dir("database-write-conflicts");
@@ -207,41 +207,11 @@ fn should_preserve_concurrent_database_creates_across_retry_restart() {
     let outcomes = workers
         .map(|worker| cassie::runtime::test_sync::join_test_thread(worker, "database worker"));
     cleanup.disarm();
-    let (winner, loser, error) = match outcomes {
-        [(winner, Ok(())), (loser, Err(error))] | [(loser, Err(error)), (winner, Ok(()))] => {
-            (winner, loser, error)
-        }
-        other => panic!("expected one successful create and one conflict or stall: {other:?}"),
-    };
-    let error = CassieError::from(error);
-    let CassieError::StorageRetryable(retry) = error else {
-        panic!("unexpected database creation error: {error}");
-    };
-    assert!(
-        matches!(
-            retry.kind(),
-            StorageRetryKind::WriteConflict | StorageRetryKind::WriteStall
-        ),
-        "unexpected retryable error: {retry}"
-    );
-    eprintln!(
-        "concurrent create: {winner} succeeded, {loser} returned {:?}",
-        retry.kind()
-    );
-    assert!(cassie.midge.get_database(loser).unwrap().is_none());
-    assert!(matches!(
-        cassie.midge.database_family(loser),
-        Err(StorageError::NotFound(_))
-    ));
-
-    let winner_owner = write_database_sentinel(&cassie, winner);
-    cassie
-        .midge
-        .create_database(loser, None)
-        .expect("retry losing create");
-    let loser_owner = write_database_sentinel(&cassie, loser);
-    assert_ne!(winner_owner.physical_family, loser_owner.physical_family);
-    let owners = [winner_owner, loser_owner];
+    let owners = outcomes.map(|(database, outcome)| {
+        outcome.expect("concurrent database create succeeds");
+        write_database_sentinel(&cassie, database)
+    });
+    assert_ne!(owners[0].physical_family, owners[1].physical_family);
     assert_database_sentinels(&cassie, &owners);
     let registry = cassie.midge.list_databases().expect("read live registry");
     assert!(owners.iter().all(|owner| registry.contains(owner)));
@@ -262,7 +232,7 @@ fn should_preserve_concurrent_database_creates_across_retry_restart() {
     std::fs::remove_dir_all(path).expect("remove reopened local store");
 }
 
-const DATABASE_SENTINEL: &[u8] = b"database-create-retry-sentinel";
+const DATABASE_SENTINEL: &[u8] = b"concurrent-database-create-sentinel";
 
 fn write_database_sentinel(cassie: &Cassie, database: &str) -> DatabaseMeta {
     let owner = cassie

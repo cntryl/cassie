@@ -255,12 +255,11 @@ impl Midge {
         else {
             return Ok((false, 0, Vec::new()));
         };
-        let storage_id = needs_storage_id
-            .then(|| self.allocate_object_id())
+        let new_ids = needs_storage_id
+            .then(|| self.allocate_object_ids())
             .transpose()?;
-        let row_type_ids = needs_storage_id
-            .then(|| Ok::<_, CassieError>((self.allocate_object_id()?, self.allocate_object_id()?)))
-            .transpose()?;
+        let storage_id = new_ids.map(|[storage_id, _, _]| storage_id);
+        let row_type_ids = new_ids.map(|[_, row_type, row_array]| (row_type, row_array));
         let mut tx = self.begin_data_rw_tx_for(&name)?;
 
         let schema_key = Self::collection_schema_key(&name);

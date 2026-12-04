@@ -37,6 +37,21 @@ admission during binding, while the historical `perf.sql.parameter_binding.128`
 measured wire value decoding, now covered by `bind_parameter_decode` in the
 server's `tier2_subsystem_protocol_handlers` benchmark.
 
+The [database schema setup diagnostic](../crates/cassie-e2e/benches/database_schema_setup.py)
+uses Docker and `psql` to time CREATE DATABASE and schema setup through pgwire.
+The schema contains 160 tables, four indexes, and three property graphs. Each
+case gets a disposable memory-mode server. Empty churn and populated churn
+verify every DROP, while the retained case leaves populated peers live for
+comparison. The parallel cases run four and nine independent clients with
+authentication admission sized for the workload. The diagnostic retries DROP
+for up to 20 seconds when Cassie reports `55P03` during deferred schema cleanup.
+The JSON lines include per-database timings, initial DROP refusals, retry
+counts, and final errors. A failed case returns a nonzero exit status.
+
+```sh
+python3 crates/cassie-e2e/benches/database_schema_setup.py --image "$CASSIE_IMAGE"
+```
+
 GitHub Actions uses `ubuntu-24.04-arm` and the Rust 1.100.0 toolchain pinned in
 `rust-toolchain.toml`. Bench Smoke (`bench-smoke.yml`) compiles workspace bench targets on relevant pull requests;
 manual dispatch also runs registered timed and product smoke owners.

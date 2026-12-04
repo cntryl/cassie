@@ -590,12 +590,17 @@ impl Midge {
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn bump_schema_epoch(&self) -> Result<u64, CassieError> {
-        let mut tx = self.begin_schema_rw_tx()?;
-        let next = Self::load_schema_epoch_from_tx(&tx)?.saturating_add(1);
-        Self::save_schema_epoch_to_tx(&mut tx, next)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        Ok(next)
+        let layout = self.ensure_families_ready()?;
+        self.publication
+            .family(layout.schema.id())
+            .with_current_operation(|| {
+                let mut tx = self.begin_schema_rw_tx()?;
+                let next = Self::load_schema_epoch_from_tx(&tx)?.saturating_add(1);
+                Self::save_schema_epoch_to_tx(&mut tx, next)?;
+                tx.commit(self.write_options_buffered())
+                    .map_err(CassieError::from)?;
+                Ok(next)
+            })
     }
 
     fn load_collections(

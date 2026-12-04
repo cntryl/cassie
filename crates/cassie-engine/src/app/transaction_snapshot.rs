@@ -48,7 +48,11 @@ impl Cassie {
         }
         let _publication = self.catalog_publication.read();
         if parsed.statement.family() != crate::sql::ast::StatementFamily::Runtime {
-            session.check_repeatable_catalog_write(&self.publication_catalog, controls)?;
+            session.check_repeatable_catalog_write(
+                &self.publication_catalog,
+                session.current_database().unwrap_or(&self.default_database),
+                controls,
+            )?;
         }
         let owner = if let Some(bound) = bound {
             Some(bound.catalog())

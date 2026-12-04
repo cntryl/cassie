@@ -218,11 +218,7 @@ impl Midge {
                     CassieError::Parse("index metadata is missing its storage id".to_string())
                 })?
             } else {
-                let mut tx = self.begin_schema_rw_tx()?;
-                let id = Self::allocate_object_id_to_tx(&mut tx)?;
-                tx.commit(self.write_options_buffered())
-                    .map_err(CassieError::from)?;
-                id
+                self.allocate_object_id()?
             };
         metadata.set_storage_ids(relation_id, storage_id);
         Ok(metadata)

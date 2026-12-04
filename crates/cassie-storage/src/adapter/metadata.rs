@@ -18,62 +18,12 @@ mod extensions;
 mod graph_schema;
 #[path = "metadata/index_lifecycle.rs"]
 mod index_lifecycle;
+#[path = "metadata/object_ids.rs"]
+mod object_ids;
 
 impl Midge {
     pub(super) fn collection_generation_key(collection: &str) -> Vec<u8> {
         key_encoding::collection_generation_key(collection)
-    }
-
-    pub(super) fn allocate_object_id_to_tx(
-        tx: &mut crate::adapter::AdapterTransaction,
-    ) -> Result<u64, CassieError> {
-        let key = key_encoding::object_id_counter_key();
-        let current = tx
-            .get(&key)
-            .map_err(CassieError::from)?
-            .map_or(Ok(0_u64), |raw| {
-                serde_json::from_slice(&raw).map_err(|error| {
-                    CassieError::Parse(format!("invalid object id counter: {error}"))
-                })
-            })?;
-        let next = next_catalog_object_id(current)?;
-        tx.put(
-            key,
-            serde_json::to_vec(&next).map_err(|error| CassieError::Parse(error.to_string()))?,
-            None,
-        )
-        .map_err(CassieError::from)?;
-        Ok(next)
-    }
-
-    /// Allocates one stable catalog object identity from the persistent counter.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the counter cannot be read or committed.
-    pub fn allocate_object_id(&self) -> Result<u64, CassieError> {
-        const MAX_ATTEMPTS: usize = 64;
-        let mut attempt = 1;
-        loop {
-            match self.allocate_object_id_once() {
-                Err(error)
-                    if error.storage_retry_kind()
-                        == Some(crate::adapter::StorageRetryKind::WriteConflict)
-                        && attempt < MAX_ATTEMPTS =>
-                {
-                    attempt += 1;
-                }
-                outcome => return outcome,
-            }
-        }
-    }
-
-    fn allocate_object_id_once(&self) -> Result<u64, CassieError> {
-        let mut tx = self.begin_schema_rw_tx()?;
-        let id = Self::allocate_object_id_to_tx(&mut tx)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        Ok(id)
     }
 
     /// # Errors
@@ -128,6 +78,12 @@ impl Midge {
     /// Returns an error when validation, storage, or execution fails.
     pub fn list_indexes(&self) -> Result<Vec<IndexMeta>, CassieError> {
         let entries = self.scan_database_families(&Self::index_prefix())?;
+        Self::decode_index_definitions(entries)
+    }
+
+    fn decode_index_definitions(
+        entries: Vec<super::RawStorageEntry>,
+    ) -> Result<Vec<IndexMeta>, CassieError> {
         let mut out = Vec::with_capacity(entries.len());
 
         for (_key, raw_value) in entries {
@@ -628,7 +584,12 @@ impl Midge {
             }
         }
 
-        for index in self.list_indexes()? {
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let indexes = collect_scan(
+            tx.scan(&Query::new().prefix(Self::index_collection_prefix(&collection).into()))
+                .map_err(CassieError::from)?,
+        )?;
+        for index in Self::decode_index_definitions(indexes)? {
             if index.collection != collection {
                 continue;
             }
@@ -642,7 +603,17 @@ impl Midge {
             );
         }
 
-        for record in self.list_vector_indexes_canonical()? {
+        // Membership uses the vector definition's source field; derived graph
+        // or training state has no effect on the count.
+        let vectors = tx
+            .scan(&Query::new().prefix(Self::vector_index_collection_prefix(&collection).into()))
+            .map_err(CassieError::from)?;
+        for entry in vectors {
+            let (_, value) = entry.map_err(CassieError::from)?;
+            let Ok(record) = serde_json::from_slice::<crate::embeddings::VectorIndexRecord>(&value)
+            else {
+                continue;
+            };
             if record.collection != collection {
                 continue;
             }
@@ -656,6 +627,7 @@ impl Midge {
             );
         }
 
+        drop(tx);
         self.save_cardinality_stats(&collection, &stats)?;
         Ok(stats)
     }
@@ -1002,17 +974,3 @@ impl Midge {
 #[cfg(test)]
 #[path = "metadata/index_definition_readback_tests.rs"]
 mod index_definition_readback_tests;
-
-fn next_catalog_object_id(current: u64) -> Result<u64, CassieError> {
-    const LEGACY_VECTOR_OID_RANGE: std::ops::RangeInclusive<u64> = 100_001..=132_767;
-    let next = current
-        .checked_add(1)
-        .ok_or_else(|| CassieError::Execution("object id space exhausted".to_string()))?;
-    let oid = u64::from(cassie_core::types::object_id::FIRST_NORMAL_OBJECT_ID)
-        .checked_add(next)
-        .ok_or_else(|| CassieError::Execution("object id space exhausted".to_string()))?;
-    if LEGACY_VECTOR_OID_RANGE.contains(&oid) {
-        return Ok(132_767 - u64::from(cassie_core::types::object_id::FIRST_NORMAL_OBJECT_ID) + 1);
-    }
-    Ok(next)
-}

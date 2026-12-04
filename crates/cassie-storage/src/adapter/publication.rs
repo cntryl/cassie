@@ -578,6 +578,29 @@ impl Midge {
         let gate = self.publication.family(family.id());
         gate.with_operation(controls, operation)
     }
+
+    /// Guards publication for an exact physical owner captured earlier.
+    /// The caller acquires any collection write gates first.
+    ///
+    /// # Errors
+    /// Returns an error if the owner changed or the publication could not complete.
+    #[doc(hidden)]
+    pub fn with_expected_database_publication<T, E>(
+        &self,
+        expected: &crate::catalog::DatabaseMeta,
+        controls: &StorageRequestContext<'_>,
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<CassieError>,
+    {
+        let family = self.database_owner_handle(expected)?;
+        self.publication
+            .family(family.id())
+            .with_operation(controls, || {
+                self.with_database_owner(expected, operation)?
+            })
+    }
 }
 
 #[cfg(test)]

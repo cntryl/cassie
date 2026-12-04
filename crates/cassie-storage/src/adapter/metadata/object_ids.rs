@@ -1,0 +1,86 @@
+//! Reserve durable object identities from the shared schema-family counter.
+
+use super::{key_encoding, CassieError, Midge};
+use crate::adapter::{AdapterTransaction, StorageRetryKind};
+
+#[cfg(test)]
+#[path = "object_ids/tests.rs"]
+mod tests;
+
+impl Midge {
+    pub(in crate::adapter) fn allocate_object_id_to_tx(
+        tx: &mut AdapterTransaction,
+    ) -> Result<u64, CassieError> {
+        Self::allocate_object_ids_to_tx(tx).map(|[id]| id)
+    }
+
+    fn allocate_object_ids_to_tx<const COUNT: usize>(
+        tx: &mut AdapterTransaction,
+    ) -> Result<[u64; COUNT], CassieError> {
+        let key = key_encoding::object_id_counter_key();
+        let mut current = tx
+            .get(&key)
+            .map_err(CassieError::from)?
+            .map_or(Ok(0_u64), |raw| {
+                serde_json::from_slice(&raw).map_err(|error| {
+                    CassieError::Parse(format!("invalid object id counter: {error}"))
+                })
+            })?;
+        let mut ids = [0; COUNT];
+        for id in &mut ids {
+            current = next_catalog_object_id(current)?;
+            *id = current;
+        }
+        tx.put(
+            key,
+            serde_json::to_vec(&current).map_err(|error| CassieError::Parse(error.to_string()))?,
+            None,
+        )
+        .map_err(CassieError::from)?;
+        Ok(ids)
+    }
+
+    /// Allocates one stable catalog object identity from the persistent counter.
+    ///
+    /// # Errors
+    /// Returns an error when the counter cannot be read or committed.
+    pub fn allocate_object_id(&self) -> Result<u64, CassieError> {
+        self.allocate_object_ids().map(|[id]| id)
+    }
+
+    pub(in crate::adapter) fn allocate_object_ids<const COUNT: usize>(
+        &self,
+    ) -> Result<[u64; COUNT], CassieError> {
+        const MAX_ATTEMPTS: usize = 64;
+        for _ in 1..MAX_ATTEMPTS {
+            match self.allocate_object_ids_once() {
+                Err(error)
+                    if error.storage_retry_kind() == Some(StorageRetryKind::WriteConflict) => {}
+                outcome => return outcome,
+            }
+        }
+        self.allocate_object_ids_once()
+    }
+
+    fn allocate_object_ids_once<const COUNT: usize>(&self) -> Result<[u64; COUNT], CassieError> {
+        let mut tx = self.begin_schema_rw_tx()?;
+        let ids = Self::allocate_object_ids_to_tx(&mut tx)?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)?;
+        Ok(ids)
+    }
+}
+
+fn next_catalog_object_id(current: u64) -> Result<u64, CassieError> {
+    const LEGACY_VECTOR_OID_RANGE: std::ops::RangeInclusive<u64> = 100_001..=132_767;
+    let next = current
+        .checked_add(1)
+        .ok_or_else(|| CassieError::Execution("object id space exhausted".to_string()))?;
+    let oid = u64::from(cassie_core::types::object_id::FIRST_NORMAL_OBJECT_ID)
+        .checked_add(next)
+        .ok_or_else(|| CassieError::Execution("object id space exhausted".to_string()))?;
+    if LEGACY_VECTOR_OID_RANGE.contains(&oid) {
+        return Ok(132_767 - u64::from(cassie_core::types::object_id::FIRST_NORMAL_OBJECT_ID) + 1);
+    }
+    Ok(next)
+}

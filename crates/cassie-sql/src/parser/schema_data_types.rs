@@ -26,15 +26,14 @@ pub(in crate::parser) fn parse_data_type(raw: &str) -> Result<DataType, SqlError
                 return Ok(DataType::Array(Box::new(DataType::Composite(composite))));
             }
         }
-    }
-    if let (Err(_), Some(composite)) = (&parsed, super::super::type_scope::resolve_named_type(raw))
-    {
-        let composite = DataType::Composite(composite);
-        return Ok(if is_sql_standard_array {
-            DataType::Array(Box::new(composite))
-        } else {
-            composite
-        });
+        if let Some(composite) = super::super::type_scope::resolve_named_type(raw) {
+            let composite = DataType::Composite(composite);
+            return Ok(if is_sql_standard_array {
+                DataType::Array(Box::new(composite))
+            } else {
+                composite
+            });
+        }
     }
     let data_type = parsed.map_err(|message| {
         if message.starts_with("NUMERIC precision")
@@ -182,5 +181,76 @@ fn legacy_sql_type_alias(raw: &str) -> Option<&'static str> {
         Some("string")
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_data_type, DataType};
+    use crate::parser::with_type_scope;
+    use cassie_core::types::{CompositeField, CompositeRef, CompositeType};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn should_resolve_scoped_types_only_when_builtin_type_parsing_fails() {
+        // Arrange
+        let address = CompositeRef::new(CompositeType {
+            oid: 16_384,
+            array_oid: 16_385,
+            qualified_name: "postgres.public.address".to_owned(),
+            name: "address".to_owned(),
+            revision: 1,
+            fields: vec![CompositeField {
+                name: "line".to_owned(),
+                data_type: DataType::Text,
+            }],
+            dropped_positions: Vec::new(),
+        });
+        let lookups = Rc::new(RefCell::new(Vec::new()));
+        let resolver = {
+            let lookups = Rc::clone(&lookups);
+            let address = address.clone();
+            Rc::new(move |raw: &str| {
+                lookups.borrow_mut().push(raw.to_owned());
+                matches!(raw, "address" | "BIGINT").then(|| address.clone())
+            })
+        };
+
+        // Act
+        let [integer, bracket_array, standard_array, custom, custom_brackets, custom_standard, missing] =
+            with_type_scope(resolver, || {
+                [
+                    "BIGINT",
+                    "BIGINT[]",
+                    "TEXT ARRAY",
+                    "address",
+                    "address[][]",
+                    "address ARRAY",
+                    "unregistered_type",
+                ]
+                .map(parse_data_type)
+            });
+
+        // Assert
+        assert_eq!(integer.unwrap(), DataType::BigInt);
+        assert_eq!(
+            bracket_array.unwrap(),
+            DataType::Array(Box::new(DataType::BigInt))
+        );
+        assert_eq!(
+            standard_array.unwrap(),
+            DataType::Array(Box::new(DataType::Text))
+        );
+        let address = DataType::Composite(address);
+        assert_eq!(custom.unwrap(), address);
+        let address_array = DataType::Array(Box::new(address));
+        assert_eq!(custom_brackets.unwrap(), address_array);
+        assert_eq!(custom_standard.unwrap(), address_array);
+        assert!(missing.is_err());
+        assert_eq!(
+            *lookups.borrow(),
+            ["address", "address", "address", "unregistered_type"],
+        );
     }
 }

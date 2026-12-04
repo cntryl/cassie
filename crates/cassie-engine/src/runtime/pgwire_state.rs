@@ -15,6 +15,7 @@ struct RegisteredBackend {
     generation: u64,
     secret_key: PgwireSecretKey,
     cancellation: Option<QueryCancellationHandle>,
+    transport_disconnected: bool,
     aggregate_pause: Option<Arc<super::aggregate_test_pause::QueryAggregateTestPause>>,
 }
 
@@ -71,6 +72,29 @@ impl PgwireBackendRegistration {
         self.begin_query_with_handle(QueryCancellationHandle::new(), false)
     }
 
+    /// Returns a notifier bound to this backend's transport and generation.
+    #[doc(hidden)]
+    pub fn transport_disconnect_notifier(&self) -> impl FnOnce() + Send + 'static {
+        let runtime = Arc::clone(&self.runtime);
+        let process_id = self.process_id;
+        let generation = self.generation;
+        move || {
+            if let Some(backend) = runtime
+                .pgwire_backends
+                .entries
+                .lock()
+                .expect("pgwire backend registry")
+                .get_mut(&process_id)
+                .filter(|backend| backend.generation == generation)
+            {
+                backend.transport_disconnected = true;
+                if let Some(cancellation) = &backend.cancellation {
+                    cancellation.cancel();
+                }
+            }
+        }
+    }
+
     #[doc(hidden)]
     pub fn clear_query(&self, cancellation: &QueryCancellationHandle) {
         if let Some(backend) = self
@@ -112,6 +136,9 @@ impl PgwireBackendRegistration {
                 })
             {
                 backend.aggregate_pause = None;
+            }
+            if backend.transport_disconnected {
+                cancellation.cancel();
             }
             backend.cancellation = Some(cancellation.clone());
         }
@@ -240,6 +267,7 @@ impl RuntimeState {
                 generation,
                 secret_key: secret_key.clone(),
                 cancellation: None,
+                transport_disconnected: false,
                 aggregate_pause: None,
             },
         );
@@ -650,6 +678,24 @@ mod tests {
     }
 
     #[test]
+    fn should_cancel_query_registered_after_its_transport_disconnects() {
+        // Arrange
+        let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
+        let disconnected = runtime.register_pgwire_backend();
+        let connected = runtime.register_pgwire_backend();
+        let notify_disconnect = disconnected.transport_disconnect_notifier();
+
+        // Act
+        notify_disconnect();
+        let late_query = disconnected.begin_query();
+        let other_query = connected.begin_query();
+
+        // Assert
+        assert!(late_query.handle().is_canceled());
+        assert!(!other_query.handle().is_canceled());
+    }
+
+    #[test]
     fn should_ignore_wrong_pgwire_cancel_secret() {
         // Arrange
         let runtime = Arc::new(RuntimeState::new(CassieRuntimeLimits::default()).unwrap());
@@ -731,6 +777,7 @@ mod tests {
                     generation: replacement_generation,
                     secret_key: replacement_secret.clone(),
                     cancellation: Some(replacement_handle.clone()),
+                    transport_disconnected: false,
                     aggregate_pause: None,
                 },
             );
@@ -771,6 +818,7 @@ mod tests {
                     generation: replacement_generation,
                     secret_key: replacement_secret.clone(),
                     cancellation: Some(replacement_handle.clone()),
+                    transport_disconnected: false,
                     aggregate_pause: None,
                 },
             );

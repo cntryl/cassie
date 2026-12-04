@@ -14,7 +14,6 @@ use tokio::sync::{oneshot, Semaphore};
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::shutdown::Shutdown;
-use crate::types::Value;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum WorkerBoundary {

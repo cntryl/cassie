@@ -206,6 +206,7 @@ async fn serve(
                         let config = config.clone();
                         let tls_config = tls_config.clone();
                         let iam = startup.iam.clone();
+                        let shutdown = Arc::clone(&shutdown);
                         tokio::spawn(async move {
                             let () = crate::pgwire::connection::worker_lease::with_connection_lease(
                                 permit,
@@ -213,10 +214,10 @@ async fn serve(
                                     socket,
                                     cassie,
                                     config,
-                                    tls_config,
-                                    require_tls,
+                                    (tls_config, require_tls),
                                     peer.ip(),
                                     iam,
+                                    &shutdown,
                                 ))),
                             ).await;
                         });

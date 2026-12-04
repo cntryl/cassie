@@ -6,7 +6,6 @@ use crate::config::CassieRuntimeConfig;
 use crate::pgwire::protocol::Portal;
 use std::sync::mpsc;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 
 #[derive(Clone, Copy)]
 enum Site {
@@ -107,31 +106,18 @@ async fn handle_frame(
     frame: &[u8],
     awaiting_sync: &mut bool,
 ) -> Vec<u8> {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("listener");
-    let mut client = tokio::net::TcpStream::connect(listener.local_addr().expect("address"))
-        .await
-        .expect("client");
-    let (server, _) = listener.accept().await.expect("accepted connection");
-    let transport = crate::transport::TimedWriteTransport::new(
-        super::transport::PgwireTransport::Plain {
-            socket: server,
-            prefix: [0; 8],
-            prefix_len: 0,
-            position: 0,
-            read_error: None,
-        },
-        Duration::from_secs(5),
-    );
-    let (read, _write) = tokio::io::split(transport);
-    let mut reader = tokio::io::BufReader::new(read);
-    client.write_all(frame).await.expect("send frame");
+    let (mut reader, _peer) = super::frontend_input::test_reader(frame).await;
+    let shutdown = crate::shutdown::Shutdown::new();
+    let disconnected = std::sync::atomic::AtomicBool::new(false);
+    let admission = super::DispatchAdmission {
+        shutdown: &shutdown,
+        disconnected: &disconnected,
+    };
     let mut output = Vec::new();
     let step = Box::pin(super::handle_ready(
         Arc::clone(cassie),
         cassie.runtime(),
-        &mut reader,
+        (&mut reader, &admission),
         &mut output,
         state,
         awaiting_sync,

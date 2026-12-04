@@ -363,6 +363,16 @@ resolves both implicit and explicit ownership to idle, as PostgreSQL ends the
 block when COMMIT itself fails; never emit successful ready with an unresolved
 commit. Socket loss cannot undo an already completed commit.
 
+Simple Query and standalone Execute retain their active cancellation and deadline
+through implicit publication. Sync registers its own controls when it starts an
+implicit commit. Cancellation before publication returns SQLSTATE `57014` and
+leaves staged changes unpublished. Confirmed publication remains successful.
+
+Accepted sessions observe the shutdown latch before admitting a new frontend
+frame. The connection retains admitted work and cleanup until its owners finish.
+One socket reader keeps bounded look-ahead in frontend order. EOF or reset
+cancels the active operation on that backend and wakes any pending frontend read.
+
 ### Schema setup publication
 
 Standalone wire `CREATE SCHEMA`, non-CTAS `CREATE TABLE`,

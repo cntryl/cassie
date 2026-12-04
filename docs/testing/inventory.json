@@ -186,9 +186,9 @@
     ],
     "files": 1924,
     "rust_files": 1885,
-    "rust_test_declarations": 12024,
+    "rust_test_declarations": 12028,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12051,
+    "registered_rust_instances": 12055,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -23446,11 +23446,11 @@
       }
     },
     {
-      "id": "tests/catalog_security/ddl/schema_write_conflicts.rs::should_preserve_concurrent_database_creates_across_retry_restart",
-      "name": "should_preserve_concurrent_database_creates_across_retry_restart",
+      "id": "tests/catalog_security/ddl/schema_write_conflicts.rs::should_publish_both_concurrent_database_creates_and_recover_their_physical_owners",
+      "name": "should_publish_both_concurrent_database_creates_and_recover_their_physical_owners",
       "current_file": "tests/catalog_security/ddl/schema_write_conflicts.rs",
       "line": 172,
-      "end_line": 263,
+      "end_line": 233,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -23458,7 +23458,7 @@
       "instances": [
         {
           "suite": "catalog_security",
-          "name": "schema_write_conflicts::should_preserve_concurrent_database_creates_across_retry_restart"
+          "name": "schema_write_conflicts::should_publish_both_concurrent_database_creates_and_recover_their_physical_owners"
         }
       ],
       "attributes": [
@@ -281929,11 +281929,135 @@
       }
     },
     {
+      "id": "tests/sql_mutations/transactions/multi_database.rs::should_commit_overlapping_ddl_in_separate_databases",
+      "name": "should_commit_overlapping_ddl_in_separate_databases",
+      "current_file": "tests/sql_mutations/transactions/multi_database.rs",
+      "line": 79,
+      "end_line": 107,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::multi_database::should_commit_overlapping_ddl_in_separate_databases"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/multi_database.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/multi_database.rs::should_keep_repeatable_read_ddl_valid_after_another_database_changes",
+      "name": "should_keep_repeatable_read_ddl_valid_after_another_database_changes",
+      "current_file": "tests/sql_mutations/transactions/multi_database.rs",
+      "line": 110,
+      "end_line": 135,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::multi_database::should_keep_repeatable_read_ddl_valid_after_another_database_changes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/multi_database.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/multi_database.rs::should_preserve_a_grant_published_in_another_database_during_ddl",
+      "name": "should_preserve_a_grant_published_in_another_database_during_ddl",
+      "current_file": "tests/sql_mutations/transactions/multi_database.rs",
+      "line": 138,
+      "end_line": 177,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::multi_database::should_preserve_a_grant_published_in_another_database_during_ddl"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/multi_database.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/multi_database.rs::should_not_commit_staged_ddl_into_a_recreated_database",
+      "name": "should_not_commit_staged_ddl_into_a_recreated_database",
+      "current_file": "tests/sql_mutations/transactions/multi_database.rs",
+      "line": 180,
+      "end_line": 203,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "postgresql18_transactional_ddl::multi_database::should_not_commit_staged_ddl_into_a_recreated_database"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/multi_database.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/sql_mutations/transactions/multi_database.rs::should_change_a_table_definition_inside_a_transaction_after_create_database",
       "name": "should_change_a_table_definition_inside_a_transaction_after_create_database",
       "current_file": "tests/sql_mutations/transactions/multi_database.rs",
-      "line": 79,
-      "end_line": 125,
+      "line": 206,
+      "end_line": 252,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -281963,8 +282087,8 @@
       "id": "tests/sql_mutations/transactions/multi_database.rs::should_roll_back_a_transactional_table_while_another_database_exists",
       "name": "should_roll_back_a_transactional_table_while_another_database_exists",
       "current_file": "tests/sql_mutations/transactions/multi_database.rs",
-      "line": 128,
-      "end_line": 151,
+      "line": 255,
+      "end_line": 278,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -281994,8 +282118,8 @@
       "id": "tests/sql_mutations/transactions/multi_database.rs::should_keep_transactional_ddl_working_in_both_databases_after_restart",
       "name": "should_keep_transactional_ddl_working_in_both_databases_after_restart",
       "current_file": "tests/sql_mutations/transactions/multi_database.rs",
-      "line": 154,
-      "end_line": 180,
+      "line": 281,
+      "end_line": 307,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375760,8 +375884,8 @@
       "current_file": "tests/catalog_security/ddl/schema_write_conflicts.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 304,
-      "sha256": "d4357df5c4ab7f28903555958bbceb9d854be8223eb0210927978aefe99aa7e4",
+      "lines": 274,
+      "sha256": "1f9a677b46256dd4cf38a8ac1b3fd2168ff1f44afb4132eaa674d2ef90124274",
       "test_declarations": 3,
       "registered_suites": [
         "catalog_security"
@@ -395401,9 +395525,9 @@
       "current_file": "tests/sql_mutations/transactions/multi_database.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 180,
-      "sha256": "4a9bb8ecf29598897588a73c991244fe07451b281c10f4fa65c7c39913517546",
-      "test_declarations": 4,
+      "lines": 307,
+      "sha256": "ac48a03c188c16e9cf26eddaee48ecba2a92cde610cb05e98c39729e4cd0eb44",
+      "test_declarations": 8,
       "registered_suites": [
         "sql_mutations"
       ],

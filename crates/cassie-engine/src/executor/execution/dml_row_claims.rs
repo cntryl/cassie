@@ -25,6 +25,10 @@ use super::{
 use crate::app::{RowKeyClaim, TransactionUniqueWaits};
 use crate::sql::ast::{DeleteStatement, MergeMatch, MergeStatement};
 
+#[cfg(test)]
+#[path = "dml_row_claim_memory_tests.rs"]
+mod memory_tests;
+
 /// Releases an autocommit statement's temporary claims when the statement finishes.
 pub(in crate::executor::execution) struct RowClaim {
     waits: Arc<TransactionUniqueWaits>,
@@ -51,6 +55,7 @@ impl AdmittedJoin {
         source: SourceRows,
         targets: &[BatchRow],
         matches: Vec<Vec<usize>>,
+        _controls: &QueryExecutionControls,
     ) -> Result<Self, QueryError> {
         let target_ids = targets
             .iter()
@@ -271,7 +276,7 @@ fn initial_delete_join(
         &source,
         statement.filter.as_ref(),
     )?;
-    AdmittedJoin::new(source, &targets, matches)
+    AdmittedJoin::new(source, &targets, matches, controls)
 }
 
 /// Claim the target rows a `MERGE` can update or delete. `WHEN NOT MATCHED BY SOURCE`
@@ -306,7 +311,7 @@ pub(in crate::executor::execution) fn admit_merge_rows(
             .iter()
             .any(|clause| clause.kind == MergeMatch::NotMatchedBySource);
         let matches = match_rows(&scope, &target, &targets, &source, Some(&statement.on))?;
-        let join = AdmittedJoin::new(source, &targets, matches)?;
+        let join = AdmittedJoin::new(source, &targets, matches, controls)?;
         Ok((join.admitted_ids(reaches_unmatched), Some(join)))
     })
 }

@@ -363,6 +363,42 @@ fn should_restore_extension_metadata_only_in_the_target_database() {
     );
 }
 
+#[test]
+fn should_bind_a_restored_view_to_its_target_database() {
+    // Arrange
+    let source = memory();
+    let source_session = source.create_session("root", None);
+    for statement in [
+        "CREATE TABLE view_rows (amount INT)",
+        "INSERT INTO view_rows VALUES (10)",
+        "CREATE VIEW view_owner AS SELECT amount FROM view_rows",
+    ] {
+        sql(&source, &source_session, statement);
+    }
+    let target = memory();
+    let peer = target.create_session("root", None);
+    sql(&target, &peer, "CREATE TABLE view_rows (amount INT)");
+    sql(&target, &peer, "INSERT INTO view_rows VALUES (70)");
+
+    // Act
+    stage_restore(&target, &image(&source)).finish().unwrap();
+    let restored = target.create_session("root", Some(RESTORED.to_owned()));
+    let view = sql(&target, &restored, "SELECT amount FROM view_owner");
+
+    // Assert
+    assert_eq!(view.rows(), &[vec![Value::Int64(10)]]);
+    assert_eq!(
+        sql(&target, &peer, "SELECT amount FROM view_rows").rows(),
+        &[vec![Value::Int64(70)]]
+    );
+    let stored = target
+        .midge
+        .get_view("restored.public.view_owner")
+        .unwrap()
+        .expect("durable view definition");
+    assert_eq!(stored.function_dependency_database, RESTORED);
+}
+
 fn relation_id(cassie: &Cassie, collection: &str) -> u64 {
     cassie
         .midge

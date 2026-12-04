@@ -30,6 +30,9 @@ use crate::midge::adapter::RootHashRecord;
 #[cfg(test)]
 #[path = "materialized_projection_test_support.rs"]
 pub(super) mod test_support;
+#[cfg(test)]
+#[path = "materialized_projection/freshness_tests.rs"]
+mod freshness_tests;
 
 pub(super) use super::materialized_projection_maintenance::mark_source_projections_stale;
 
@@ -743,6 +746,8 @@ pub(super) fn build_specific_version(
             &[],
             read_controls.as_ref().unwrap_or(controls),
         )?;
+        #[cfg(test)]
+        freshness_tests::after_defining_scan();
         metadata.source_generations = materialized
             .source_collections
             .iter()

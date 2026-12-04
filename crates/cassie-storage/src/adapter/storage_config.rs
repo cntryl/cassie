@@ -93,9 +93,7 @@ fn open_config_from_with_memory_limits(
     memtable: Option<usize>,
 ) -> Result<StorageConfig, CassieError> {
     let writer_handoff = writer_handoff_from_env(read_env)?;
-    let mode = env_non_empty(read_env, "CASSIE_STORAGE_MODE")
-        .unwrap_or_else(|| "local".to_string())
-        .to_ascii_lowercase();
+    let mode = storage_mode_from(read_env);
     let (builder, write_policy) = match mode.as_str() {
         "memory" => {
             if writer_handoff.is_some() {
@@ -129,11 +127,23 @@ fn open_config_from_with_memory_limits(
         Some(handoff) => builder.writer_handoff(handoff.midge_config()),
         None => builder,
     };
+    let (budget, memtable) = if write_policy == WritePolicy::CloudBackground {
+        // Lowering Midge 0.7 cloud memory can reject previously acknowledged WAL during replay.
+        (None, None)
+    } else {
+        (budget, memtable)
+    };
     Ok(StorageConfig {
         open_options: super::native_memory::build_options_with_limits(builder, budget, memtable)?,
         write_policy,
         writer_handoff,
     })
+}
+
+pub(super) fn storage_mode_from(read_env: &impl Fn(&str) -> Option<String>) -> String {
+    env_non_empty(read_env, "CASSIE_STORAGE_MODE")
+        .unwrap_or_else(|| "local".to_string())
+        .to_ascii_lowercase()
 }
 
 fn writer_handoff_from_env(

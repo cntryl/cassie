@@ -21,6 +21,13 @@ impl EnvironmentOpenFailure {
 }
 
 impl Midge {
+    /// Reports whether environment-selected storage uses the cloud replay profile.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn environment_uses_cloud_storage() -> bool {
+        storage_config::storage_mode_from(&|key| std::env::var(key).ok()) == "cloud"
+    }
+
     /// Opens storage once, preserving an ordinary cloud lease conflict for server startup.
     /// # Errors
     /// Returns the configuration error or exact native open error.

@@ -11,21 +11,37 @@ const AUTH_WORKER_MEMORY_SHARE: usize = 128 * 1024 * 1024;
 pub(super) fn configure(config: &mut CassieRuntimeConfig) -> Result<(), CassieError> {
     let memory_limit = detected_cgroup_memory_limit();
     let parallelism = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let automatic_native_budget = if config.storage_memory_budget_bytes.is_none()
+    let cloud_storage = cassie::midge::adapter::Midge::environment_uses_cloud_storage();
+    if cloud_storage
+        && (config.storage_memory_budget_bytes.is_some()
+            || config.storage_memtable_size_bytes.is_some())
+    {
+        tracing::warn!(
+            ignored_storage_memory_budget_bytes = config.storage_memory_budget_bytes.is_some(),
+            ignored_storage_memtable_size_bytes = config.storage_memtable_size_bytes.is_some(),
+            "Cloud storage keeps the native automatic memory profile for WAL replay"
+        );
+    }
+    let automatic_native_budget = if !cloud_storage
+        && config.storage_memory_budget_bytes.is_none()
         && memory_limit.is_some_and(|limit| limit >= 8)
     {
         Some(cassie::midge::adapter::Midge::automatic_memory_budget_bytes()?)
     } else {
         None
     };
-    apply_container_limits(config, memory_limit, parallelism, automatic_native_budget)?;
+    apply_container_limits(
+        config,
+        memory_limit,
+        parallelism,
+        automatic_native_budget,
+        cloud_storage,
+    )?;
     if let Some(memory_limit) = memory_limit {
         let limits = &config.limits;
         tracing::info!(
             cgroup_memory_limit_bytes = memory_limit,
             effective_cpus = parallelism,
-            storage_memory_budget_bytes = config.storage_memory_budget_bytes,
-            storage_memtable_size_bytes = config.storage_memtable_size_bytes,
             query_memory_budget_bytes = limits.query_memory_budget_bytes,
             execution_result_cache_max_bytes = limits.execution_result_cache_max_bytes,
             repeatable_read_history_memory_budget_bytes =
@@ -53,6 +69,7 @@ fn apply_container_limits(
     memory_limit: Option<usize>,
     parallelism: usize,
     automatic_native_budget: Option<usize>,
+    cloud_storage: bool,
 ) -> Result<(), CassieError> {
     let Some(memory_limit) = memory_limit else {
         return Ok(());
@@ -63,13 +80,15 @@ fn apply_container_limits(
             "cgroup memory limit of {memory_limit} bytes cannot fit native storage and query budgets"
         )));
     }
-    let storage_cap = query_allowance * 3;
-    config.storage_memory_budget_bytes = Some(
-        config
-            .storage_memory_budget_bytes
-            .or(automatic_native_budget)
-            .map_or(storage_cap, |requested| requested.min(storage_cap)),
-    );
+    if !cloud_storage {
+        let storage_cap = query_allowance * 3;
+        config.storage_memory_budget_bytes = Some(
+            config
+                .storage_memory_budget_bytes
+                .or(automatic_native_budget)
+                .map_or(storage_cap, |requested| requested.min(storage_cap)),
+        );
+    }
     let limits = &mut config.limits;
     let auxiliary_cap = memory_limit / 32;
     limits.execution_result_cache_max_bytes =
@@ -132,19 +151,17 @@ fn cgroup_memory_limit_from(read: impl Fn(&Path) -> io::Result<String>) -> Optio
         .and_then(absolute_cgroup_path)?;
     let mountinfo = read(Path::new("/proc/self/mountinfo")).ok()?;
     let mountpoint = Path::new("/sys/fs/cgroup");
-    let mut roots = mountinfo.lines().filter_map(|line| {
+    let mut mounts = mountinfo.lines().filter_map(|line| {
         let (info, device) = line.split_once(" - ")?;
-        if device.split_whitespace().next()? != "cgroup2" {
-            return None;
-        }
         let mut fields = info.split_whitespace().skip(3);
-        let root = fields.next().and_then(absolute_cgroup_path)?;
-        (Path::new(fields.next()?) == mountpoint).then_some(root)
+        let root = fields.next()?;
+        (Path::new(fields.next()?) == mountpoint).then_some((root, device))
     });
-    let root = roots.next()?;
-    if roots.next().is_some() {
+    let (root, device) = mounts.next()?;
+    if mounts.next().is_some() || device.split_whitespace().next()? != "cgroup2" {
         return None;
     }
+    let root = absolute_cgroup_path(root)?;
     let path = mountpoint.join(membership.strip_prefix(root).ok()?);
     let mut finite = None;
     for ancestor in path
@@ -305,6 +322,23 @@ mod tests {
     }
 
     #[test]
+    fn should_decline_a_cgroup_mount_hidden_by_another_filesystem() {
+        // Arrange
+        let mounts = format!("{MOUNT}13 3 0:101 / /sys/fs/cgroup ro - tmpfs tmpfs rw\n");
+        let files = BTreeMap::from([
+            ("/proc/self/cgroup", "0::/service/team\n"),
+            ("/proc/self/mountinfo", mounts.as_str()),
+            ("/sys/fs/cgroup/team/memory.max", "134217728\n"),
+        ]);
+
+        // Act
+        let detected = cgroup_memory_limit_from(|path| read_fixture(&files, path));
+
+        // Assert
+        assert_eq!(detected, None);
+    }
+
+    #[test]
     fn should_decline_an_inaccessible_cgroup_limit() {
         // Arrange
         let files = BTreeMap::from([
@@ -365,7 +399,7 @@ mod tests {
         config.limits.parallel_aggregation_workers = 16;
 
         // Act
-        apply_container_limits(&mut config, Some(512 * MIB), 1, Some(256 * MIB))
+        apply_container_limits(&mut config, Some(512 * MIB), 1, Some(256 * MIB), false)
             .expect("small server profile");
 
         // Assert
@@ -391,7 +425,7 @@ mod tests {
         config.limits.query_memory_budget_bytes = 24 * MIB;
 
         // Act
-        apply_container_limits(&mut config, Some(512 * MIB), 8, None)
+        apply_container_limits(&mut config, Some(512 * MIB), 8, None, false)
             .expect("small server profile");
 
         // Assert
@@ -415,7 +449,7 @@ mod tests {
         config.limits.execution_result_cache_max_bytes = 0;
 
         // Act
-        apply_container_limits(&mut config, Some(512 * MIB), 8, None)
+        apply_container_limits(&mut config, Some(512 * MIB), 8, None, false)
             .expect("small server profile");
 
         // Assert
@@ -434,7 +468,7 @@ mod tests {
         let mut config = CassieRuntimeConfig::default();
 
         // Act
-        apply_container_limits(&mut config, None, 1, None).expect("existing server profile");
+        apply_container_limits(&mut config, None, 1, None, false).expect("existing server profile");
 
         // Assert
         assert!(config.storage_memory_budget_bytes.is_none());
@@ -448,7 +482,7 @@ mod tests {
         let mut config = CassieRuntimeConfig::default();
 
         // Act
-        let error = apply_container_limits(&mut config, Some(4), 1, None)
+        let error = apply_container_limits(&mut config, Some(4), 1, None, false)
             .expect_err("cannot assign nonzero native pools from four bytes");
 
         // Assert
@@ -462,10 +496,25 @@ mod tests {
         let automatic = 512 * MIB;
 
         // Act
-        apply_container_limits(&mut config, Some(8 * 1024 * MIB), 1, Some(automatic))
+        apply_container_limits(&mut config, Some(8 * 1024 * MIB), 1, Some(automatic), false)
             .expect("server profile");
 
         // Assert
         assert_eq!(config.storage_memory_budget_bytes, Some(automatic));
+    }
+
+    #[test]
+    fn should_apply_cloud_query_admission_without_deriving_a_native_override() {
+        // Arrange
+        let mut config = CassieRuntimeConfig::default();
+
+        // Act
+        apply_container_limits(&mut config, Some(512 * MIB), 1, None, true)
+            .expect("cloud server profile");
+
+        // Assert
+        assert!(config.storage_memory_budget_bytes.is_none());
+        assert_eq!(config.limits.max_query_workers, 1);
+        assert!(config.limits.pgwire_max_connections < 256);
     }
 }

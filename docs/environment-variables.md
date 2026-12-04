@@ -150,8 +150,8 @@ names belong in `CASSIE_STORAGE_PROVIDER`, never in `CASSIE_STORAGE_MODE`.
 | --- | --- | --- | --- |
 | `CASSIE_STORAGE_MODE` | `memory`, `local`, or `cloud` | `local` | Selects ephemeral memory, persistent local disk, or cloud-backed storage. |
 | `CASSIE_STORAGE_PATH` | Directory path | `./.cassie` | Persistent data directory when `CASSIE_STORAGE_MODE=local`. |
-| `CASSIE_STORAGE_MEMORY_BUDGET_BYTES` | Positive integer bytes | Unset | Optional native Midge memory budget for memory, local, or cloud storage. |
-| `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` | Positive integer bytes | Unset | Optional native Midge memtable size. Midge validates it against its memory pools. |
+| `CASSIE_STORAGE_MEMORY_BUDGET_BYTES` | Positive integer bytes | Unset | Optional native Midge memory budget for memory or local storage. |
+| `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` | Positive integer bytes | Unset | Optional native Midge memtable size for memory or local storage. Midge validates it against its memory pools. |
 | `CASSIE_STORAGE_PROVIDER` | Provider identifier listed below | Unset | Required when `CASSIE_STORAGE_MODE=cloud`. |
 | `CASSIE_STORAGE_CLOUD_DURABILITY` | `background` | `background` | Cloud writes acknowledge local visibility and upload asynchronously. `strict` is rejected; Cassie does not offer synchronous cloud acknowledgment. Used only when `CASSIE_STORAGE_MODE=cloud`. |
 | `CASSIE_STORAGE_PREFIX` | Object-key prefix | Empty | Optional namespace prefix for cloud objects. |
@@ -185,7 +185,7 @@ retains ownership until it returns, and the server closes any engine that
 opened during shutdown before exiting. The retry window limits when another
 attempt may start. It does not cancel an in-progress native open.
 
-These two native-memory options apply to environment-selected storage and
+These two native-memory options apply to memory and local storage, including
 explicit local or in-memory Cassie constructors supplied with runtime
 configuration. Midge validates that its budget has room for two memtable
 generations and the transaction and compaction pools. Persistent modes also
@@ -193,10 +193,17 @@ need SST read capacity. The SQL request budget and cloud WAL upload memory are
 separate limits. Effective native options and observed runtime memtable and
 snapshot metrics describe configuration and usage, respectively.
 
-When the native budget is unset and no finite server cgroup policy applies,
-Midge uses its automatic memory budget in all three modes. Midge derives it
-from roughly half of the effective system memory limit, accounting for
-cgroups where available. It uses 512 MiB when it cannot determine that limit.
+Cloud storage keeps Midge's automatic memory and memtable configuration.
+Reducing native memory can prevent Midge 0.7 from replaying existing cloud
+WAL. A crash and reopen probe acknowledged a 7 MiB raw value at 256 MiB,
+then failed replay at 192 MiB because the decoded transaction exceeded the
+smaller replay limit. Reopening at the original budget recovered the value.
+The cloud constructor therefore retains the prior profile while the server
+applies its separate workload admission limits.
+
+Midge's automatic native memory budget uses roughly half of the effective
+system memory limit, accounting for cgroups where available. It uses 512 MiB
+when it cannot determine that limit.
 
 During projector catch-up, writes across many tables can fill the aggregate
 memtable allowance even when no individual table has reached its flush
@@ -306,13 +313,15 @@ settings are retained. The server uses these effective settings for storage,
 query execution, and both listeners. Embedded constructors use the supplied
 runtime configuration directly.
 
-The native memory limit is capped at three eighths of the detected limit.
-When the native setting is absent, the lower of this ceiling and the native
-automatic budget applies.
+For local and memory storage, the native memory limit is capped at three
+eighths of the detected limit. When the native setting is absent, the lower
+of this ceiling and the native automatic budget applies. Cloud storage uses
+its native automatic profile.
 One eighth is the accounted query allowance used to size the per-query budget
 and active worker count. The result cache and the per-database-family RR
 history limit are each capped at one thirty-second. At 512 MiB and one
-effective CPU, the resulting maxima are 192 MiB for native memory, 64 MiB
+effective CPU, the resulting maxima are 192 MiB for local or in-memory
+native storage, 64 MiB
 per active query with one worker, 16 MiB for the result cache, one password
 worker, 64 admitted pgwire connections, and 32 REST connections. A default
 query's 10 MiB budget remains 10 MiB.

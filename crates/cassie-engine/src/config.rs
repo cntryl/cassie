@@ -124,9 +124,9 @@ pub struct CassieRuntimeConfig {
     pub auth_ip_attempts_per_minute: usize,
     pub auth_rate_limit_max_entries: usize,
     pub embeddings_max_response_bytes: usize,
-    /// Optional native Midge memory budget in bytes.
+    /// Optional native Midge memory budget in bytes for local or in-memory storage.
     pub storage_memory_budget_bytes: Option<usize>,
-    /// Optional native Midge memtable limit in bytes.
+    /// Optional native Midge memtable limit in bytes for local or in-memory storage.
     pub storage_memtable_size_bytes: Option<usize>,
     pub limits: CassieRuntimeLimits,
     pub embeddings: EmbeddingsRuntimeConfig,

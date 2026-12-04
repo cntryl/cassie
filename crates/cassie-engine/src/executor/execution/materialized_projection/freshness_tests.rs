@@ -99,3 +99,113 @@ fn should_keep_base_rows_committed_between_projection_scan_and_generation_captur
     // Assert
     assert_eq!(rows, vec![vec![Value::Int64(10)], vec![Value::Int64(20)]]);
 }
+
+#[test]
+fn should_keep_the_retained_base_row_visible_after_projection_activation() {
+    // Arrange
+    let (cassie, publisher) = fixture();
+    let reader = cassie.create_session("reader", None);
+    execute(
+        &cassie,
+        &reader,
+        "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    );
+    execute(&cassie, &reader, BASE_QUERY);
+
+    // Act
+    execute(
+        &cassie,
+        &publisher,
+        "ALTER MATERIALIZED PROJECTION freshness_projection BUILD VERSION",
+    );
+    execute(
+        &cassie,
+        &publisher,
+        "ALTER MATERIALIZED PROJECTION freshness_projection ACTIVATE VERSION v2",
+    );
+    let rows = execute(
+        &cassie,
+        &reader,
+        "SELECT amount FROM freshness_source WHERE amount >= 10 ORDER BY amount",
+    );
+    execute(&cassie, &reader, "ROLLBACK");
+
+    // Assert
+    assert_eq!(rows, vec![vec![Value::Int64(10)]]);
+}
+
+#[test]
+fn should_fall_back_when_the_selected_projection_version_has_older_source_rows() {
+    // Arrange
+    let (cassie, session) = fixture();
+    execute(
+        &cassie,
+        &session,
+        "ALTER MATERIALIZED PROJECTION freshness_projection BUILD VERSION",
+    );
+    execute(&cassie, &session, CONCURRENT_INSERT);
+    execute(&cassie, &session, REFRESH);
+
+    // Act
+    execute(
+        &cassie,
+        &session,
+        "ALTER MATERIALIZED PROJECTION freshness_projection ACTIVATE VERSION v2",
+    );
+    let rows = execute(&cassie, &session, BASE_QUERY);
+
+    // Assert
+    assert_eq!(rows, vec![vec![Value::Int64(10)], vec![Value::Int64(20)]]);
+}
+
+#[test]
+fn should_fall_back_when_a_replacement_source_reuses_the_old_generation() {
+    // Arrange
+    let (cassie, session) = fixture();
+    execute(
+        &cassie,
+        &session,
+        "ALTER MATERIALIZED PROJECTION freshness_projection BUILD VERSION",
+    );
+    let original = cassie
+        .midge
+        .row_schema("freshness_source")
+        .expect("original source schema");
+    let original_generation = cassie
+        .midge
+        .collection_generation("freshness_source")
+        .expect("original source generation");
+    execute(&cassie, &session, "DROP TABLE freshness_source");
+    execute(
+        &cassie,
+        &session,
+        "CREATE TABLE freshness_source (amount INT)",
+    );
+    execute(&cassie, &session, CONCURRENT_INSERT);
+    assert_ne!(
+        cassie
+            .midge
+            .row_schema("freshness_source")
+            .unwrap()
+            .relation_id,
+        original.relation_id
+    );
+    assert_eq!(
+        cassie
+            .midge
+            .collection_generation("freshness_source")
+            .unwrap(),
+        original_generation
+    );
+
+    // Act
+    execute(
+        &cassie,
+        &session,
+        "ALTER MATERIALIZED PROJECTION freshness_projection ACTIVATE VERSION v2",
+    );
+    let rows = execute(&cassie, &session, BASE_QUERY);
+
+    // Assert
+    assert_eq!(rows, vec![vec![Value::Int64(20)]]);
+}

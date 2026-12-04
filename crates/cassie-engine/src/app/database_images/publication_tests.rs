@@ -203,15 +203,16 @@ fn should_reject_restore_publication_after_database_owner_replacement() {
     let target = memory();
     let root = target.create_session("root", None);
     let restore = stage_restore(&target, &image(&source));
+    let restore_owner = restore
+        .staged
+        .as_ref()
+        .expect("private owner")
+        .metadata
+        .clone();
 
     // Act
-    let (finished, (retired, replacement)) =
+    let (finished, replacement) =
         with_paused_hydration(restore, HydrationPoint::AfterLoading, || {
-            let retired = target
-                .midge
-                .get_database(RESTORED)
-                .unwrap()
-                .expect("staged owner was committed");
             sql(&target, &root, "DROP DATABASE IF EXISTS restored");
             sql(&target, &root, "CREATE DATABASE restored");
             let replacement = target
@@ -230,13 +231,14 @@ fn should_reject_restore_publication_after_database_owner_replacement() {
                 &replacement_session,
                 "INSERT INTO replacement_rows VALUES (71)",
             );
-            (retired, replacement)
+            replacement
         });
 
     // Assert
-    assert_ne!(retired.physical_family, replacement.physical_family);
+    assert_ne!(restore_owner.physical_family, replacement.physical_family);
     assert!(
-        matches!(finished, Err(CassieError::NotFound(_))),
+        matches!(&finished, Err(CassieError::NotFound(message) | CassieError::InvalidQuery(message))
+            if message.contains(RESTORED)),
         "{finished:?}"
     );
     assert_eq!(
@@ -251,6 +253,83 @@ fn should_reject_restore_publication_after_database_owner_replacement() {
     assert_eq!(
         sql(&target, &session, "SELECT amount FROM replacement_rows").rows(),
         &[vec![Value::Int64(71)]]
+    );
+}
+
+#[test]
+fn should_keep_the_restore_target_private_during_catalog_preparation() {
+    // Arrange
+    let source = memory();
+    let target = memory();
+    let restore = stage_restore(&target, &image(&source));
+
+    // Act
+    let (finished, (admission, durable)) =
+        with_paused_hydration(restore, HydrationPoint::AfterLoading, || {
+            (
+                target.ensure_database_exists(RESTORED),
+                target.midge.get_database(RESTORED).unwrap(),
+            )
+        });
+
+    // Assert
+    finished.expect("publish prepared database");
+    assert!(
+        matches!(admission, Err(CassieError::CatalogObjectNotFound { name, .. }) if name == RESTORED)
+    );
+    assert_eq!(durable, None);
+    target
+        .ensure_database_exists(RESTORED)
+        .expect("admit published target");
+}
+
+#[test]
+fn should_restore_extension_metadata_only_in_the_target_database() {
+    // Arrange
+    let source = memory();
+    let source_session = source.create_session("root", None);
+    let _ = source
+        .midge
+        .allocate_object_id()
+        .expect("offset source object IDs");
+    sql(&source, &source_session, "CREATE EXTENSION pgcrypto");
+    let mut imported = source
+        .catalog
+        .get_extension("postgres", "pgcrypto")
+        .unwrap();
+    imported.database = RESTORED.to_owned();
+    let target = memory();
+    let peer_session = target.create_session("root", None);
+    sql(&target, &peer_session, "CREATE EXTENSION pgcrypto");
+    let peer = target
+        .catalog
+        .get_extension("postgres", "pgcrypto")
+        .unwrap();
+    assert_ne!(peer.object_id, imported.object_id);
+    let mut restore = stage_restore(&target, &image(&source));
+
+    // Act
+    restore.finish().expect("publish the target extension");
+
+    // Assert
+    assert_eq!(
+        (
+            target.catalog.get_extension("postgres", "pgcrypto"),
+            target.catalog.get_extension(RESTORED, "pgcrypto")
+        ),
+        (Some(peer.clone()), Some(imported.clone())),
+    );
+    let extensions = target.midge.list_extensions().expect("durable extensions");
+    assert_eq!(extensions, [peer, imported]);
+    let restored = target.create_session("root", Some(RESTORED.to_owned()));
+    assert_eq!(
+        sql(
+            &target,
+            &restored,
+            "SELECT digest('hello', 'sha256') IS NOT NULL"
+        )
+        .rows(),
+        &[vec![Value::Bool(true)]]
     );
 }
 

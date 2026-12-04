@@ -69,6 +69,16 @@ pub(super) fn build_options_with_limits(
 }
 
 impl Midge {
+    /// Resolves the published engine's automatic total without opening storage.
+    /// # Errors
+    /// Returns an error if Midge cannot build its default memory options.
+    pub fn automatic_memory_budget_bytes() -> Result<usize, CassieError> {
+        let options = OpenOptions::in_memory()
+            .build()
+            .map_err(CassieError::from)?;
+        Ok(options.memory_budget_bytes())
+    }
+
     /// Actual options captured immediately before opening this engine.
     #[must_use]
     pub fn native_memory_configuration(&self) -> &NativeMemoryConfiguration {

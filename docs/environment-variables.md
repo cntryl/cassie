@@ -295,6 +295,8 @@ query execution, and both listeners. Embedded constructors use the supplied
 runtime configuration directly.
 
 The native memory limit is capped at three eighths of the detected limit.
+When the native setting is absent, the lower of this ceiling and the native
+automatic budget applies.
 One eighth is the accounted query allowance used to size the per-query budget
 and active worker count. The result cache and the per-database-family RR
 history limit are each capped at one thirty-second. At 512 MiB and one
@@ -306,7 +308,7 @@ query's 10 MiB budget remains 10 MiB.
 The listener counts use a nominal 512 KiB per connection for sizing ordinary
 session overhead. The native cloud WAL upload pool, wire-body allocations,
 retained portals, allocator overhead, and kernel memory have independent
-lifetimes or limits. The startup policy reserves headroom for these consumers
+lifetimes or limits. The startup policy leaves sizing headroom for these consumers
 but does not account their aggregate bytes or impose a process RSS ceiling.
 At saturation, clients can see SQLSTATE `53300` or connection loss when the
 overflow path itself is full. Reconnect with backoff rather than immediately

@@ -69,9 +69,11 @@ same-statement mutation or constraint machinery.
 
 READ COMMITTED row admission retains the initial target identities. After
 admission, recheck only those identities against current committed target rows
-under the write gates. DELETE USING and MERGE use the source tuples that
-originally paired with each target. Their subqueries and other source reads
-continue to use the captured command view.
+under the write gates. UPDATE FROM, DELETE USING and MERGE use the source
+tuples that originally paired with each target. Their subqueries and other
+source reads use the captured command view. Request memory reservations cover
+the joined source rows, target identities and pair indexes retained by row
+admission.
 
 Each action in a data-modifying WITH statement uses the shared command view
 for its source, expression subqueries and prior staged writes. After acquiring

@@ -6,15 +6,15 @@
 //! conjuncts when every key is a plain scalar and evaluating the full condition
 //! on each candidate pair.
 
-use std::collections::HashMap as StdHashMap;
-
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap as StdHashMap};
+use std::mem::size_of;
 
 use super::{
     batch, check_timeout, ensure_query_memory_budget, execute_plan, filter, scan, BatchRow, Cassie,
     CassieSession, CollectionSchema, CteContext, Expr, FieldMeta, FunctionMeta, HashMap,
     LogicalPlan, QueryError, QueryExecutionControls, QuerySource, Value,
 };
+use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
 use crate::sql::ast::{MutationSource, MutationSourceField, ReturningAliases, SelectStatement};
 use crate::types::row_identity::ROW_IDENTITY_COLUMN;
 
@@ -41,6 +41,30 @@ impl SourceRows {
             fields: Vec::new(),
             rows: vec![Vec::new()],
         }
+    }
+
+    /// Source values are detached from the SELECT row owners during materialization.
+    /// Account for that backing when holding them past target admission.
+    pub(super) fn retained_bytes(
+        &self,
+        controls: &QueryExecutionControls,
+    ) -> Result<usize, QueryError> {
+        let slots = add(
+            mul(self.fields.capacity(), size_of::<MutationSourceField>())?,
+            mul(self.rows.capacity(), size_of::<Vec<Value>>())?,
+        )?;
+        let fields = self.fields.iter().try_fold(slots, |bytes, field| {
+            let names = add(field.qualifier.capacity(), field.column.capacity())?;
+            let heap = add(names, data_type_clone_bytes(&field.data_type)?)?;
+            add(bytes, heap)
+        })?;
+        self.rows.iter().try_fold(fields, |bytes, row| {
+            check_timeout(controls)?;
+            let bytes = add(bytes, mul(row.capacity(), size_of::<Value>())?)?;
+            Ok(row
+                .iter()
+                .try_fold(bytes, |bytes, value| add(bytes, value_clone_bytes(value)?))?)
+        })
     }
 }
 

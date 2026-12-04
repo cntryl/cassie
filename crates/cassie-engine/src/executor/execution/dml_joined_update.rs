@@ -185,15 +185,15 @@ pub(super) fn joined_source(
     )
 }
 
-/// Find the initial target identities with the same joined predicate used by UPDATE.
-pub(super) fn initial_update_rows(
+/// Find the originating source and target pairs for UPDATE.
+pub(super) fn initial_update_join(
     cassie: &Cassie,
     session: &CassieSession,
     statement: &UpdateStatement,
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<(std::collections::BTreeSet<String>, SourceRows), QueryError> {
+) -> Result<AdmittedJoin, QueryError> {
     let controls = crate::executor::execution::entrypoints::statement_read_controls(
         cassie,
         Some(session),
@@ -222,12 +222,7 @@ pub(super) fn initial_update_rows(
         &source,
         statement.filter.as_ref(),
     )?;
-    let ids = first_matches(&matches, targets.len())
-        .into_iter()
-        .zip(&targets)
-        .filter_map(|(source_index, row)| source_index.map(|_| row_id_from_batch_row(row)))
-        .collect::<Result<_, _>>()?;
-    Ok((ids, source))
+    AdmittedJoin::new(source, &targets, matches, &controls)
 }
 
 pub(super) fn execute_joined_update(
@@ -273,14 +268,23 @@ pub(super) fn execute_joined_update(
         ..scope
     };
     let fresh_source;
-    let source = if let Some(source) = admitted.and_then(|initial| initial.joined_source.as_ref()) {
-        source
+    let (source, matches) = if let Some(join) = admitted.and_then(|initial| initial.join.as_ref()) {
+        let matches =
+            recheck_join_pairs(&scope, &target, &targets, join, statement.filter.as_ref())?;
+        (&join.source, matches)
     } else {
         fresh_source = joined_source(&scope, statement.from.as_ref())?;
-        &fresh_source
+        let matches = match_rows(
+            &scope,
+            &target,
+            &targets,
+            &fresh_source,
+            statement.filter.as_ref(),
+        )?;
+        (&fresh_source, matches)
     };
     let (updated, returning_rows) =
-        apply_joined_update(&scope, &target, statement, &targets, source)?;
+        apply_joined_update(&scope, &target, statement, &targets, source, &matches)?;
     let returning_schema = joined_returning_schema(
         &schema,
         &qualifier,
@@ -312,13 +316,13 @@ fn apply_joined_update(
     statement: &UpdateStatement,
     targets: &[BatchRow],
     source: &SourceRows,
+    matches: &[Vec<usize>],
 ) -> Result<(usize, Vec<BatchRow>), QueryError> {
-    let matches = match_rows(scope, target, targets, source, statement.filter.as_ref())?;
     let (assignments, row_subqueries) =
         prepare_joined_assignments(scope, statement, source, target.qualifier)?;
     let mut updated = 0usize;
     let mut returning_rows = Vec::new();
-    for (target_index, source_index) in first_matches(&matches, targets.len())
+    for (target_index, source_index) in first_matches(matches, targets.len())
         .into_iter()
         .enumerate()
     {
@@ -461,7 +465,7 @@ pub(super) fn execute_joined_delete(
             &admitted.ids,
         )?;
         let matches =
-            recheck_delete_pairs(&scope, &target, &targets, join, statement.filter.as_ref())?;
+            recheck_join_pairs(&scope, &target, &targets, join, statement.filter.as_ref())?;
         (targets, &join.source, matches)
     } else {
         let targets = target_rows(&scope, &statement.table)?;
@@ -530,7 +534,7 @@ pub(super) fn execute_joined_delete(
     )
 }
 
-fn recheck_delete_pairs(
+fn recheck_join_pairs(
     scope: &ExecutionScope<'_>,
     target: &JoinedTarget<'_>,
     targets: &[BatchRow],

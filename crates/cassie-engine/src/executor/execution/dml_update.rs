@@ -14,8 +14,9 @@ mod admission_tests;
 /// Initial target identities owned by this explicit READ COMMITTED statement.
 pub(in crate::executor::execution) struct AdmittedUpdateRows {
     pub(super) ids: BTreeSet<String>,
-    pub(super) joined_source: Option<super::dml_joined::SourceRows>,
+    pub(super) join: Option<super::dml_row_claims::AdmittedJoin>,
     pub(super) expression_read: Option<std::sync::Arc<crate::app::StatementDataRead>>,
+    _target_memory: Option<crate::runtime::QueryMemoryReservation>,
     /// Temporary claim of an autocommit statement, released when the statement ends.
     claim: Option<super::dml_row_claims::RowClaim>,
 }
@@ -226,8 +227,8 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
         })
         .transpose()?;
     let controls = expression_controls.as_ref().unwrap_or(controls);
-    let (ids, joined_source) = if super::dml_joined_update::update_is_joined(statement) {
-        let (ids, source) = super::dml_joined_update::initial_update_rows(
+    let (ids, join) = if super::dml_joined_update::update_is_joined(statement) {
+        let join = super::dml_joined_update::initial_update_join(
             cassie,
             session,
             statement,
@@ -235,7 +236,7 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
             user_functions,
             controls,
         )?;
-        (ids, Some(source))
+        (join.admitted_ids(false), Some(join))
     } else {
         let subqueries = super::dml_subqueries::RowSubqueries {
             cassie,
@@ -261,10 +262,15 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
             .collect::<Result<_, _>>()?;
         (ids, None)
     };
+    let target_memory = join
+        .as_ref()
+        .map(|_| super::dml_row_claims::reserve_target_ids(&ids, controls))
+        .transpose()?;
     let mut initial = AdmittedUpdateRows {
         claim: None,
         ids,
-        joined_source,
+        join,
+        _target_memory: target_memory,
         expression_read: expression_controls
             .as_ref()
             .and_then(QueryExecutionControls::statement_read)

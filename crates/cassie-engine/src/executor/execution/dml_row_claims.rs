@@ -9,6 +9,7 @@
 //! existing owners but retains nothing once it finishes.
 
 use std::collections::BTreeSet;
+use std::mem::size_of;
 use std::sync::Arc;
 
 use uuid::Uuid;
@@ -19,10 +20,12 @@ use super::dml_joined::{
 use super::dml_joined_update::{joined_schema_and_qualifier, joined_source};
 use super::dml_update::matched_dml_rows;
 use super::{
-    row_id_from_batch_row, BatchRow, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls,
+    row_id_from_batch_row, row_id_ref_from_batch_row, BatchRow, Cassie, CassieSession,
+    FunctionMeta, HashMap, QueryError, QueryExecutionControls,
 };
 use crate::app::{RowKeyClaim, TransactionUniqueWaits};
+use crate::executor::retained_memory::{add, mul};
+use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{DeleteStatement, MergeMatch, MergeStatement};
 
 #[cfg(test)]
@@ -40,6 +43,7 @@ pub(in crate::executor::execution) struct AdmittedRows {
     pub(super) expression_read: Arc<crate::app::StatementDataRead>,
     pub(super) join: Option<AdmittedJoin>,
     _claim: Option<RowClaim>,
+    _target_memory: QueryMemoryReservation,
 }
 
 /// Source rows and their statement-start target pairs. A target can occur in
@@ -48,15 +52,27 @@ pub(super) struct AdmittedJoin {
     pub(super) source: SourceRows,
     pub(super) matches: Vec<Vec<usize>>,
     target_ids: Vec<String>,
+    _memory: QueryMemoryReservation,
 }
 
 impl AdmittedJoin {
-    fn new(
+    pub(super) fn new(
         source: SourceRows,
         targets: &[BatchRow],
         matches: Vec<Vec<usize>>,
-        _controls: &QueryExecutionControls,
+        controls: &QueryExecutionControls,
     ) -> Result<Self, QueryError> {
+        let bytes = source.retained_bytes(controls)?;
+        let bytes = add(bytes, mul(matches.capacity(), size_of::<Vec<usize>>())?)?;
+        let bytes = matches.iter().try_fold(bytes, |bytes, pairs| {
+            add(bytes, mul(pairs.capacity(), size_of::<usize>())?)
+        })?;
+        let bytes = add(bytes, mul(targets.len(), size_of::<String>())?)?;
+        let bytes = targets.iter().try_fold(bytes, |bytes, row| {
+            super::check_timeout(controls)?;
+            Ok::<_, QueryError>(add(bytes, row_id_ref_from_batch_row(row)?.len())?)
+        })?;
+        let memory = controls.reserve_query_memory(bytes)?;
         let target_ids = targets
             .iter()
             .map(row_id_from_batch_row)
@@ -65,10 +81,11 @@ impl AdmittedJoin {
             source,
             matches,
             target_ids,
+            _memory: memory,
         })
     }
 
-    fn admitted_ids(&self, include_unmatched: bool) -> BTreeSet<String> {
+    pub(super) fn admitted_ids(&self, include_unmatched: bool) -> BTreeSet<String> {
         if include_unmatched {
             self.target_ids.iter().cloned().collect()
         } else {
@@ -92,17 +109,29 @@ impl AdmittedJoin {
             .enumerate()
             .map(|(index, row)| {
                 super::check_timeout(controls)?;
-                Ok((row_id_from_batch_row(row)?, index))
+                Ok((row_id_ref_from_batch_row(row)?, index))
             })
             .collect::<Result<HashMap<_, _>, QueryError>>()?;
         self.target_ids
             .iter()
             .map(|id| {
                 super::check_timeout(controls)?;
-                Ok(current.get(id).copied())
+                Ok(current.get(id.as_str()).copied())
             })
             .collect()
     }
+}
+
+pub(super) fn reserve_target_ids(
+    ids: &BTreeSet<String>,
+    controls: &QueryExecutionControls,
+) -> Result<QueryMemoryReservation, QueryError> {
+    let slots = mul(ids.len(), size_of::<String>() + 2 * size_of::<usize>())?;
+    let bytes = ids.iter().try_fold(slots, |bytes, id| {
+        super::check_timeout(controls)?;
+        Ok::<_, QueryError>(add(bytes, id.capacity())?)
+    })?;
+    Ok(controls.reserve_query_memory(bytes)?)
 }
 
 impl Drop for RowClaim {
@@ -153,6 +182,7 @@ fn admit(
     };
     let controls = super::super::entrypoints::statement_read_controls(cassie, session, controls)?;
     let (ids, join) = select(&controls)?;
+    let target_memory = reserve_target_ids(&ids, &controls)?;
     let (waits, owner, temporary) = match participation {
         Participation::Transaction(waits, owner) => (waits, owner, false),
         Participation::Statement(waits) => (waits, Uuid::new_v4(), true),
@@ -167,6 +197,7 @@ fn admit(
         expression_read: Arc::clone(controls.statement_read().expect("DML read owner")),
         join,
         _claim: claim,
+        _target_memory: target_memory,
     }))
 }
 

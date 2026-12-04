@@ -464,8 +464,12 @@ fn build_dml_result(
 }
 
 fn row_id_from_batch_row(row: &BatchRow) -> Result<String, QueryError> {
+    row_id_ref_from_batch_row(row).map(str::to_owned)
+}
+
+fn row_id_ref_from_batch_row(row: &BatchRow) -> Result<&str, QueryError> {
     match row.get(ROW_IDENTITY_COLUMN) {
-        Some(Value::String(value)) if !value.is_empty() => Ok(value.clone()),
+        Some(Value::String(value)) if !value.is_empty() => Ok(value),
         _ => Err(QueryError::General(
             "scanned row is missing internal row id".to_string(),
         )),

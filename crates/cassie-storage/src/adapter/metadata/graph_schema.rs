@@ -1,6 +1,7 @@
 //! Atomic publication of the reserved `cassie_graph` schema (#1268).
 use super::composite_types::validate_composite_type;
 use super::{key_encoding, CassieError, Midge};
+use crate::adapter::{AdapterTransaction, StagedDatabaseFamily};
 use crate::catalog::graph_schema::{build_graph_types, graph_schema_namespace};
 use crate::catalog::{CompositeTypeMeta, NamespaceMeta};
 use cassie_core::types::graph_identity::{GraphTypeKind, GRAPH_SCHEMA_OWNER};
@@ -36,7 +37,39 @@ impl Midge {
                 ),
             ));
         }
-        let [namespace_id, type_ids @ ..] = self.allocate_object_ids::<GRAPH_SCHEMA_ID_COUNT>()?;
+        let ids = self.allocate_object_ids::<GRAPH_SCHEMA_ID_COUNT>()?;
+        self.write_graph_schema(tx, database, canonical, ids)
+    }
+
+    pub(in crate::adapter) fn stage_restored_graph_schema(
+        &self,
+        staged: &StagedDatabaseFamily,
+        imported_frontier: u64,
+    ) -> Result<Option<(NamespaceMeta, Vec<CompositeTypeMeta>)>, CassieError> {
+        let database = &staged.metadata.name;
+        let canonical = self.canonical_namespace_name(&graph_schema_namespace(database));
+        let mut tx = self
+            .begin_raw_adapter_tx(staged.handle.id(), cntryl_midge::TransactionMode::ReadWrite)?;
+        tx.set_conflict_policy(cntryl_midge::ConflictPolicy::AbortOnWriteConflict);
+        if tx
+            .get(&Self::namespace_key(&canonical))
+            .map_err(CassieError::from)?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let ids = self.allocate_object_ids_above::<GRAPH_SCHEMA_ID_COUNT>(imported_frontier)?;
+        self.write_graph_schema(tx, database, canonical, ids)
+            .map(Some)
+    }
+
+    fn write_graph_schema(
+        &self,
+        mut tx: AdapterTransaction,
+        database: &str,
+        canonical: String,
+        [namespace_id, type_ids @ ..]: [u64; GRAPH_SCHEMA_ID_COUNT],
+    ) -> Result<(NamespaceMeta, Vec<CompositeTypeMeta>), CassieError> {
         let mut namespace = NamespaceMeta::new(&canonical, None);
         namespace.object_id = namespace_id;
         namespace.system_owner = Some(GRAPH_SCHEMA_OWNER.to_owned());
@@ -60,7 +93,7 @@ impl Midge {
         }
         let serialized = serde_json::to_vec(&namespace)
             .map_err(|error| CassieError::Parse(error.to_string()))?;
-        tx.put(namespace_key, serialized, None)
+        tx.put(Self::namespace_key(&canonical), serialized, None)
             .map_err(CassieError::from)?;
         let mut namespaces = Self::load_namespaces(&tx)?;
         namespaces.push(canonical);

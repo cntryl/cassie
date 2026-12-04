@@ -342,6 +342,18 @@ fn relation_id(cassie: &Cassie, collection: &str) -> u64 {
         .expect("physical relation id")
 }
 
+fn restored_catalog_owners(cassie: &Cassie) -> (crate::catalog::DatabaseMeta, u64, u64) {
+    let owner = cassie.midge.get_database(RESTORED).unwrap().unwrap();
+    assert_eq!(cassie.catalog.get_database(RESTORED).as_ref(), Some(&owner));
+    let [public, graph] = ["restored.public", "restored.cassie_graph"].map(|name| {
+        let durable = cassie.midge.namespace_metadata(name).unwrap().unwrap();
+        let live = cassie.catalog.get_namespace(name).unwrap();
+        assert_eq!(live.object_id, durable.object_id);
+        durable.object_id
+    });
+    (owner, public, graph)
+}
+
 fn seed_analytical_image(cassie: &Cassie) -> (u64, u64) {
     for _ in 0..48 {
         let _ = cassie
@@ -383,6 +395,7 @@ fn should_reopen_an_imported_relation_without_reusing_its_physical_id() {
     stage_restore(&target, &image(&source))
         .finish()
         .expect("import projection image");
+    let original_owners = restored_catalog_owners(&target);
     target.shutdown();
     drop(target);
 
@@ -427,6 +440,7 @@ fn should_reopen_an_imported_relation_without_reusing_its_physical_id() {
     );
 
     // Assert
+    assert_eq!(restored_catalog_owners(&reopened), original_owners);
     assert_eq!(restored_id, imported_id);
     assert_eq!(replacement_generation, restored_generation);
     assert_eq!(base.rows().len(), 1);

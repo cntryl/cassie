@@ -1,6 +1,34 @@
-use super::CassieError;
+use super::{CassieError, Midge, RawStorageEntry};
+use crate::catalog::{canonical_schema_name, parse_name, ParsedName};
 
 const DATABASE_NAME_COMPONENT_INDEX: usize = 3;
+
+pub(super) fn scoped_database_catalog_entries(
+    entries: Vec<RawStorageEntry>,
+    database: &str,
+) -> Result<Vec<RawStorageEntry>, CassieError> {
+    let mut scoped = Vec::new();
+    for (key, value) in entries {
+        if !catalog_entry_belongs_to_database(&key, &value, database) {
+            continue;
+        }
+        if matches!(key_family(&key), Some("collections" | "namespaces")) {
+            let values: Vec<String> = serde_json::from_slice(&value).map_err(|error| {
+                CassieError::Parse(format!("invalid database catalog list: {error}"))
+            })?;
+            let owned = values
+                .into_iter()
+                .filter(|value| catalog_name_belongs_to_database(value, database))
+                .collect::<Vec<_>>();
+            let value = serde_json::to_vec(&owned)
+                .map_err(|error| CassieError::Parse(error.to_string()))?;
+            scoped.push((key, value));
+        } else {
+            scoped.push((key, value));
+        }
+    }
+    Ok(scoped)
+}
 
 pub(super) fn key_components(key: &[u8]) -> impl Iterator<Item = &[u8]> {
     key.split(|byte| *byte == cntryl_lexkey::LexKey::SEPARATOR)
@@ -138,8 +166,7 @@ fn catalog_name_component_belongs_to_database(name: &[u8], database: &str) -> bo
 }
 
 /// Retargets a restored data-plane record that embeds its owning database name.
-/// Object comments carry their database in the payload; other records pass
-/// through unchanged.
+/// Object comments and extensions carry their database in the payload.
 ///
 /// # Errors
 /// Returns an error when a database key or persisted metadata cannot be rewritten.
@@ -169,12 +196,33 @@ pub fn rewrite_database_data_entry(
                 .into(),
         ));
     }
-    if key_family(key) != Some("object-comment") {
-        return Ok(value.to_vec());
+    match key_family(key) {
+        Some("object-comment") => {
+            let mut metadata: crate::catalog::ObjectCommentMeta = serde_json::from_slice(value)
+                .map_err(|error| {
+                    CassieError::Parse(format!("invalid object comment in image: {error}"))
+                })?;
+            metadata.address.database = target.to_ascii_lowercase();
+            serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))
+        }
+        Some("extension") => rewrite_extension(value, target),
+        _ => Ok(value.to_vec()),
     }
-    let mut metadata: crate::catalog::ObjectCommentMeta = serde_json::from_slice(value)
-        .map_err(|error| CassieError::Parse(format!("invalid object comment in image: {error}")))?;
-    metadata.address.database = target.to_ascii_lowercase();
+}
+
+fn rewrite_extension(raw: &[u8], target: &str) -> Result<Vec<u8>, CassieError> {
+    let mut metadata = Midge::decode_extension_metadata(raw)?;
+    let schema = match parse_name(&metadata.schema) {
+        Ok(ParsedName::SchemaQualified { name, .. } | ParsedName::Unqualified(name)) => name,
+        _ => {
+            return Err(CassieError::Parse(format!(
+                "invalid extension schema '{}': expected a database-local schema",
+                metadata.schema
+            )))
+        }
+    };
+    metadata.database = target.to_owned();
+    metadata.schema = canonical_schema_name(target, &schema);
     serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))
 }
 

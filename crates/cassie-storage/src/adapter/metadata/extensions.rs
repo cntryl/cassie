@@ -75,6 +75,15 @@ fn validate_extension_profile(metadata: &ExtensionMeta) -> Result<(), CassieErro
 }
 
 impl Midge {
+    pub(in crate::adapter) fn decode_extension_metadata(
+        raw: &[u8],
+    ) -> Result<ExtensionMeta, CassieError> {
+        let metadata: ExtensionMeta = serde_json::from_slice(raw)
+            .map_err(|error| CassieError::Parse(format!("invalid extension metadata: {error}")))?;
+        validate_extension_profile(&metadata)?;
+        Ok(metadata)
+    }
+
     /// Persist one selected extension profile in the active database family.
     ///
     /// # Errors
@@ -112,17 +121,7 @@ impl Midge {
         let entries = self.scan_database_families(&key_encoding::extension_prefix())?;
         let mut extensions = Vec::with_capacity(entries.len());
         for (_key, raw) in entries {
-            let metadata: ExtensionMeta = serde_json::from_slice(&raw).map_err(|error| {
-                CassieError::Parse(format!("invalid extension metadata: {error}"))
-            })?;
-            if metadata.format_version != 2 {
-                return Err(CassieError::Unsupported(format!(
-                    "extension metadata format {} is unsupported",
-                    metadata.format_version
-                )));
-            }
-            validate_extension_profile(&metadata)?;
-            extensions.push(metadata);
+            extensions.push(Self::decode_extension_metadata(&raw)?);
         }
         extensions.sort_by_key(|metadata| {
             (

@@ -113,11 +113,11 @@ recreated; no migration utility or legacy row reader is selected. See the
 `Cassie::begin_database_backup` emits a bounded sequence of length-delimited
 frames containing a versioned header, database-scoped catalog and recovery
 entries, raw database-local entries from exactly one database family, and a
-checksummed footer. Global
-roles, routines, server metadata, temporary state, caches, and transient
-reports are excluded. `Cassie::begin_database_restore` stages an opaque family
-and keeps it invisible until all frames, catalog rewrites, counts, and checksums
-commit. The target database must not already exist.
+checksummed footer. The image excludes global roles, server metadata, temporary
+state, global caches, and transient reports. `Cassie::begin_database_restore`
+stages an opaque family. Restore validates the complete image and prepares its
+catalog from that private family before the target can accept connections or
+statements. The target database must be absent when restore publishes.
 
 Version 1 image checksums cover catalog and data entries, not the header.
 Version 2 images also checksum the encoded header. Neither checksum establishes
@@ -149,11 +149,25 @@ Logical database image streams fence captured schema/data epochs and physical
 family ownership before chunks and footer publication. Concurrent changes reject
 the stream; consumers must discard partial bytes. Restore validates complete
 framing before publication and rejects a target that became occupied during
-upload. Abort uses Midge's discard-unflushed drop for the unpublished staging
-family and is idempotent after cleanup. See [storage qualification](storage-recovery-qualification.md)
+upload or catalog preparation. Peer databases stay available while restore
+prepares the catalog. Final publication validates the exact staged physical
+family, records the durable owner and its imported allocator boundary together,
+and installs that database's live records under the catalog publication guard.
+Abort uses Midge's discard-unflushed drop for the unpublished staging family
+and is idempotent after cleanup. See [storage qualification](storage-recovery-qualification.md)
 for finite witnesses and explicit deployment boundaries.
 
-Database images carry the 0.1.0 layout marker. Catalog and database-qualified
-recovery records are rewritten to the target database; database-local row and
-sidecar keys remain unchanged. Images carrying an earlier pre-release layout
-are rejected and must be recreated from a 0.1.0 store.
+Database images carry the 0.1.0 layout marker. Restore rewrites catalog and
+database-qualified recovery records, including extension owners and schemas,
+to the target database. Database-local row and sidecar keys retain their
+physical identifiers. The target advances the durable allocator past imported
+physical identities so later allocations cannot reuse them after restart.
+Images carrying an earlier pre-release layout require recreation from a 0.1.0
+store.
+
+`CREATE DATABASE IF NOT EXISTS` can resume publication of a database whose
+durable registry entry survived an interrupted create. It completes live
+registration and missing built-in namespaces on that physical owner and keeps
+existing namespace identities. `DROP DATABASE IF EXISTS` also resolves the
+durable registry. It checks and retires the selected empty physical family even
+when the live catalog has yet to register it.

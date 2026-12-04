@@ -423,6 +423,8 @@ pub use databases::DatabaseCreateOutcome;
 pub(super) use databases::DatabaseFamily;
 pub use databases::StagedDatabaseFamily;
 #[doc(hidden)]
+pub use databases::{RestoredCollection, RestoredDatabaseCatalog};
+#[doc(hidden)]
 pub use storage_conversion::ConversionReport;
 pub mod documents;
 #[cfg(feature = "storage-test-hooks")]

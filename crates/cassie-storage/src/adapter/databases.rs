@@ -9,11 +9,7 @@ use crate::catalog::RoleObjectGrantMeta;
 
 use super::{
     collect_scan,
-    database_catalog_rewrite::{
-        catalog_entry_belongs_to_database, catalog_name_belongs_to_database, key_components,
-        key_family, rewrite_catalog_value, rewrite_key_component, rewrite_string_list,
-        validate_database_catalog_entry,
-    },
+    database_catalog_rewrite::{key_components, key_family, scoped_database_catalog_entries},
     key_encoding,
     publication::DatabaseRetirement,
     CassieError, ColumnFamilyHandle, DatabaseMeta, Midge, Query, RawStorageEntry, TransactionMode,
@@ -22,6 +18,8 @@ use super::{
 #[cfg(test)]
 mod cloud_lifecycle_tests;
 mod lifecycle_recovery;
+mod restore;
+pub use restore::{RestoredCollection, RestoredDatabaseCatalog};
 #[cfg(test)]
 mod native_writer_create_tests;
 #[cfg(any(test, feature = "storage-test-hooks"))]
@@ -239,9 +237,12 @@ impl Midge {
         super::schema_write_control::pause_before_schema_write_commit(
             super::schema_write_control::SchemaWritePausePoint::DatabaseCreateFinalize,
         );
-        let result = self.publish_staged_database_family(staged.clone(), |_| {
-            format!("database '{name}' was published while creation was staged")
-        });
+        let result = self.publish_staged_database_family(
+            &staged,
+            0,
+            |_| format!("database '{name}' was published while creation was staged"),
+            |_| {},
+        );
         if let Err(error) = result {
             let _ = self.abort_staged_database_family(&staged);
             return Err(error);
@@ -260,7 +261,15 @@ impl Midge {
             .database_metadata(name)?
             .ok_or_else(|| CassieError::NotFound(format!("database '{name}' does not exist")))?;
         let handle = self.resolve_database_family(&metadata)?.handle;
-        let data_tx = self.begin_raw_adapter_tx(handle.id(), TransactionMode::ReadOnly)?;
+        self.ensure_database_owner_droppable(&metadata, handle.id())
+    }
+
+    fn ensure_database_owner_droppable(
+        &self,
+        metadata: &DatabaseMeta,
+        family: cntryl_midge::ColumnFamilyId,
+    ) -> Result<(), CassieError> {
+        let data_tx = self.begin_raw_adapter_tx(family, TransactionMode::ReadOnly)?;
         let pending_cleanup = data_tx
             .scan(&Query::new().prefix(Self::schema_cleanup_prefix().into()))
             .map_err(CassieError::from)?
@@ -277,9 +286,10 @@ impl Midge {
                 ),
             });
         }
-        let has_data = collect_scan(data_tx.scan(&Query::new()).map_err(CassieError::from)?)?
-            .into_iter()
-            .any(|(key, _)| key_encoding::is_retained_database_data_key(&key));
+        let entries = collect_scan(data_tx.scan(&Query::new()).map_err(CassieError::from)?)?;
+        let has_data = entries
+            .iter()
+            .any(|(key, _)| key_encoding::is_retained_database_data_key(key));
         if has_data {
             return Err(CassieError::Unsupported(format!(
                 "database '{}' is not empty",
@@ -287,7 +297,7 @@ impl Midge {
             )));
         }
         let catalog_entries = super::graph_catalog_entries::without_reserved_objects(
-            self.database_catalog_entries(name)?,
+            scoped_database_catalog_entries(entries, &metadata.name)?,
         );
         if catalog_entries
             .iter()
@@ -320,26 +330,38 @@ impl Midge {
         name: &str,
         on_retirement: impl FnOnce(&DatabaseMeta),
     ) -> Result<(), CassieError> {
-        let schema = self.ensure_families_ready()?.schema.clone();
         let metadata = self
             .database_metadata(name)?
             .ok_or_else(|| CassieError::NotFound(format!("database '{name}' does not exist")))?;
-        let family = self.resolve_database_family(&metadata)?.handle.id();
+        self.drop_database_owner_with_retirement(&metadata, on_retirement)
+    }
+
+    /// Retires only the durable owner selected by the caller.
+    /// # Errors
+    /// Returns an error when that owner changed, is occupied, or cannot be retired.
+    #[doc(hidden)]
+    pub fn drop_database_owner_with_retirement(
+        &self,
+        expected: &DatabaseMeta,
+        on_retirement: impl FnOnce(&DatabaseMeta),
+    ) -> Result<(), CassieError> {
+        let schema = self.ensure_families_ready()?.schema.clone();
+        let family = self.database_owner_handle(expected)?.id();
         #[cfg(test)]
         publication_tests::pause_after_drop_resolution();
         let publication = self.publication.family(family);
         publication.with_current_operation(|| {
-            self.ensure_database_droppable(name)?;
+            self.ensure_database_owner_droppable(expected, family)?;
             #[cfg(test)]
             publication_tests::pause_after_drop_empty_check();
 
             let mut retirement =
                 self.publication
-                    .begin_database_retirement(family, &publication, name)?;
+                    .begin_database_retirement(family, &publication, &expected.name)?;
             self.with_schema_publication(|| {
                 self.finish_verified_database_drop(
                     &schema,
-                    &metadata,
+                    expected,
                     &mut retirement,
                     on_retirement,
                 )
@@ -446,31 +468,7 @@ impl Midge {
         &self,
         database: &str,
     ) -> Result<Vec<RawStorageEntry>, CassieError> {
-        let entries = self.raw_scan_prefix_database(database, b"")?;
-        let mut scoped_entries = Vec::new();
-        for (key, value) in entries {
-            if !catalog_entry_belongs_to_database(&key, &value, database) {
-                continue;
-            }
-            if matches!(key_family(&key), Some("collections" | "namespaces")) {
-                let values: Vec<String> = serde_json::from_slice(&value).map_err(|error| {
-                    CassieError::Parse(format!("invalid database catalog list: {error}"))
-                })?;
-                let values = values
-                    .into_iter()
-                    .filter(|value| catalog_name_belongs_to_database(value, database))
-                    .collect::<Vec<_>>();
-                if values.is_empty() {
-                    continue;
-                }
-                let value = serde_json::to_vec(&values)
-                    .map_err(|error| CassieError::Parse(error.to_string()))?;
-                scoped_entries.push((key, value));
-            } else {
-                scoped_entries.push((key, value));
-            }
-        }
-        Ok(scoped_entries)
+        scoped_database_catalog_entries(self.raw_scan_prefix_database(database, b"")?, database)
     }
 
     ///
@@ -524,96 +522,39 @@ impl Midge {
             .map_err(CassieError::from)
     }
 
-    ///
-    /// # Errors
-    /// Returns an error when the staged family cannot be published or the catalog checks fail.
-    pub fn commit_staged_database_family(
-        &self,
-        staged: StagedDatabaseFamily,
-        source_database: &str,
-        catalog_entries: Vec<(Vec<u8>, Vec<u8>)>,
-    ) -> Result<(), CassieError> {
-        let cleanup = staged.clone();
-        let result =
-            self.commit_staged_database_family_inner(staged, source_database, catalog_entries);
-        if result.is_err() {
-            let _ = self.abort_staged_database_family(&cleanup);
-        }
-        result
-    }
-
-    fn commit_staged_database_family_inner(
-        &self,
-        staged: StagedDatabaseFamily,
-        source_database: &str,
-        catalog_entries: Vec<(Vec<u8>, Vec<u8>)>,
-    ) -> Result<(), CassieError> {
-        let occupied = |name: &str| format!("restore target database '{name}' already exists");
-        if self.database_metadata(&staged.metadata.name)?.is_some() {
-            return Err(CassieError::InvalidQuery(occupied(&staged.metadata.name)));
-        }
-        let mut data_tx =
-            self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadWrite)?;
-        for (key, value) in catalog_entries {
-            validate_database_catalog_entry(&key, &value, source_database)?;
-            let Some(family) = key_family(&key) else {
-                return Err(CassieError::Parse(
-                    "database image contains an invalid catalog key".to_string(),
-                ));
-            };
-            match family {
-                "layout" | "database-lifecycle" | "schema-epoch" | "databases" | "database" => {
-                    continue
-                }
-                "collections" | "namespaces" => {
-                    let values =
-                        rewrite_string_list(&value, source_database, &staged.metadata.name)?;
-                    data_tx
-                        .put(
-                            key,
-                            serde_json::to_vec(&values)
-                                .map_err(|error| CassieError::Parse(error.to_string()))?,
-                            None,
-                        )
-                        .map_err(CassieError::from)?;
-                    continue;
-                }
-                _ => {}
-            }
-            let key = rewrite_key_component(&key, source_database, &staged.metadata.name);
-            let value =
-                rewrite_catalog_value(family, &value, source_database, &staged.metadata.name)?;
-            data_tx.put(key, value, None).map_err(CassieError::from)?;
-        }
-        data_tx
-            .commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-
-        self.publish_staged_database_family(staged, occupied)
-    }
-
     fn publish_staged_database_family(
         &self,
-        staged: StagedDatabaseFamily,
+        staged: &StagedDatabaseFamily,
+        imported_frontier: u64,
         occupied: impl FnOnce(&str) -> String,
+        on_publication: impl FnOnce(&DatabaseMeta),
     ) -> Result<(), CassieError> {
-        self.with_schema_publication(|| {
-            let mut tx = self.begin_schema_rw_tx()?;
-            if Self::load_database_from_tx(&tx, &staged.metadata.name)?.is_some() {
-                return Err(CassieError::InvalidQuery(occupied(&staged.metadata.name)));
-            }
-            Self::write_database_metadata(&mut tx, &staged.metadata)?;
-            Self::delete_lifecycle_record(&mut tx, &staged.operation_id)?;
-            tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
-            let family = DatabaseFamily {
-                metadata: staged.metadata,
-                handle: staged.handle,
-            };
-            let name = family.metadata.name.to_ascii_lowercase();
-            self.database_families.write().insert(name, family);
-            Ok(())
-        })
+        self.publication
+            .family(staged.handle.id())
+            .with_current_operation(|| {
+                self.with_schema_publication(|| {
+                    let mut tx = self.begin_schema_rw_tx()?;
+                    if Self::load_database_from_tx(&tx, &staged.metadata.name)?.is_some() {
+                        return Err(CassieError::InvalidQuery(occupied(&staged.metadata.name)));
+                    }
+                    if self.database_owner_handle(&staged.metadata)?.id() != staged.handle.id() {
+                        return Err(database_owner_changed(&staged.metadata));
+                    }
+                    Self::reserve_imported_object_ids(&mut tx, imported_frontier)?;
+                    Self::write_database_metadata(&mut tx, &staged.metadata)?;
+                    Self::delete_lifecycle_record(&mut tx, &staged.operation_id)?;
+                    tx.commit(self.write_options_buffered())
+                        .map_err(CassieError::from)?;
+                    let family = DatabaseFamily {
+                        metadata: staged.metadata.clone(),
+                        handle: staged.handle.clone(),
+                    };
+                    let name = family.metadata.name.to_ascii_lowercase();
+                    self.database_families.write().insert(name, family);
+                    on_publication(&staged.metadata);
+                    Ok(())
+                })
+            })
     }
 
     /// # Errors
@@ -934,7 +875,9 @@ fn is_database_catalog_data_key(key: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{catalog_entry_belongs_to_database, validate_database_catalog_entry};
+    use super::super::database_catalog_rewrite::{
+        catalog_entry_belongs_to_database, validate_database_catalog_entry,
+    };
 
     #[test]
     fn should_recognize_only_database_scoped_catalog_keys() {

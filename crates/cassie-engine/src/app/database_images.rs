@@ -6,6 +6,8 @@ use sha2::{Digest, Sha256};
 use super::{Cassie, CassieError};
 use crate::midge::adapter::StagedDatabaseFamily;
 
+mod restore_publication;
+
 /// Legacy image version emitted for a v1 storage layout.
 pub const DATABASE_IMAGE_VERSION: u16 = 1;
 /// Image version with a checksummed header, emitted for a v2 storage layout.
@@ -338,10 +340,9 @@ impl DatabaseRestoreSession {
     ///
     /// # Errors
     ///
-    /// Returns an error if the image is incomplete, the storage commit fails,
-    /// or the in-memory catalog cannot be refreshed after commit. If catalog
-    /// refresh fails, the database has already been committed and cannot be
-    /// aborted through this restore session.
+    /// Returns an error if the image is incomplete, target preparation fails,
+    /// or native publication fails. The target cannot be aborted through this
+    /// session after publication, including when the final cache update fails.
     pub fn finish(&mut self) -> Result<(), CassieError> {
         self.cassie.check_storage_recovery_required()?;
         if matches!(self.phase, RestorePhase::Closed) {
@@ -368,24 +369,17 @@ impl DatabaseRestoreSession {
         let staged = self.staged.take().ok_or_else(|| {
             CassieError::Execution("database restore staging is unavailable".to_string())
         })?;
-        let target = staged.metadata.name.clone();
-        let result = (|| {
-            self.cassie
-                .midge
-                .commit_staged_database_family(
-                    staged,
-                    &header.source_database,
-                    std::mem::take(&mut self.catalog_entries),
-                )
-                .map_err(CassieError::from)?;
-            self.cassie.hydrate_catalog()?;
-            // The image carries no reserved objects: the restored database
-            // gets its own identities, as a new database does.
-            self.cassie.ensure_graph_schema_if_free(&target)?;
-            self.cassie.bump_schema_epoch_and_invalidate_query_cache()
-        })();
+        let publication = self.cassie.publish_database_restore(
+            &staged,
+            &header.source_database,
+            std::mem::take(&mut self.catalog_entries),
+        );
         self.phase = RestorePhase::Closed;
-        result
+        if let Err(error) = publication {
+            let _ = self.cassie.midge.abort_staged_database_family(&staged);
+            return Err(error);
+        }
+        self.cassie.bump_schema_epoch_and_invalidate_query_cache()
     }
 
     /// Remove staged data and journal state without exposing the target.

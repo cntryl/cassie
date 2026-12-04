@@ -76,6 +76,133 @@ fn should_create_tables_in_both_databases_inside_transactions_after_create_datab
 }
 
 #[test]
+fn should_commit_overlapping_ddl_in_separate_databases() {
+    // Arrange
+    let cassie = super::super::support_sql::new_in_memory_cassie().expect("create Cassie");
+    cassie.startup().expect("startup");
+    let (postgres, tenant) = sessions(&cassie);
+    run(&cassie, &postgres, "CREATE DATABASE tenant_two");
+
+    // Act
+    run(&cassie, &postgres, "BEGIN");
+    run(
+        &cassie,
+        &postgres,
+        "CREATE TABLE overlapped (id INT PRIMARY KEY)",
+    );
+    run(&cassie, &postgres, "INSERT INTO overlapped VALUES (1)");
+    create_in_transaction(&cassie, &tenant, "overlapped", 2);
+    let commit = cassie.execute_sql(&postgres, "COMMIT", vec![]);
+
+    // Assert
+    commit.expect("commit after independent catalog publication");
+    assert_eq!(
+        run(&cassie, &postgres, "SELECT id FROM overlapped"),
+        vec![vec![Value::Int64(1)]]
+    );
+    assert_eq!(
+        run(&cassie, &tenant, "SELECT id FROM overlapped"),
+        vec![vec![Value::Int64(2)]]
+    );
+}
+
+#[test]
+fn should_keep_repeatable_read_ddl_valid_after_another_database_changes() {
+    // Arrange
+    let cassie = super::super::support_sql::new_in_memory_cassie().expect("create Cassie");
+    cassie.startup().expect("startup");
+    let (postgres, tenant) = sessions(&cassie);
+    run(&cassie, &postgres, "CREATE DATABASE tenant_two");
+    run(
+        &cassie,
+        &postgres,
+        "BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE",
+    );
+    run(&cassie, &postgres, "SELECT 1");
+    create_in_transaction(&cassie, &tenant, "published_elsewhere", 2);
+
+    // Act
+    let staged = cassie.execute_sql(&postgres, "CREATE TABLE local_ddl (id INT)", vec![]);
+
+    // Assert
+    staged.expect("DDL depends on its own database's repeatable catalog");
+    run(&cassie, &postgres, "COMMIT");
+    assert!(run(&cassie, &postgres, "SELECT id FROM local_ddl").is_empty());
+    assert_eq!(
+        run(&cassie, &tenant, "SELECT id FROM published_elsewhere"),
+        vec![vec![Value::Int64(2)]]
+    );
+}
+
+#[test]
+fn should_preserve_a_grant_published_in_another_database_during_ddl() {
+    // Arrange
+    let cassie = super::super::support_sql::new_in_memory_cassie().expect("create Cassie");
+    cassie.startup().expect("startup");
+    let postgres = cassie
+        .authenticate_role(
+            "root",
+            Some(crate::support_sql::test_root_password()),
+            Some("postgres".to_owned()),
+        )
+        .expect("authenticate database owner");
+    run(&cassie, &postgres, "CREATE DATABASE tenant_two");
+    run(&cassie, &postgres, "CREATE ROLE setup_reader NOLOGIN");
+    let tenant = cassie
+        .authenticate_role(
+            "root",
+            Some(crate::support_sql::test_root_password()),
+            Some("tenant_two".to_owned()),
+        )
+        .expect("authenticate tenant owner");
+    run(&cassie, &postgres, "BEGIN");
+    run(&cassie, &postgres, "CREATE TABLE pending_ddl (id INT)");
+    run(
+        &cassie,
+        &tenant,
+        "GRANT USAGE ON SCHEMA public TO setup_reader",
+    );
+
+    // Act
+    let result = cassie.execute_sql(&postgres, "COMMIT", vec![]);
+
+    // Assert
+    result.expect("commit independent DDL after a grant");
+    let grants = cassie
+        .midge
+        .list_role_object_grants()
+        .expect("durable grant");
+    assert_eq!(grants.len(), 1);
+    assert_eq!(cassie.catalog.list_role_object_grants(), grants);
+}
+
+#[test]
+fn should_not_commit_staged_ddl_into_a_recreated_database() {
+    // Arrange
+    let cassie = super::super::support_sql::new_in_memory_cassie().expect("create Cassie");
+    cassie.startup().expect("startup");
+    let (postgres, tenant) = sessions(&cassie);
+    run(&cassie, &postgres, "CREATE DATABASE tenant_two");
+    run(&cassie, &tenant, "BEGIN");
+    run(&cassie, &tenant, "CREATE TABLE pending_ddl (id INT)");
+    run(&cassie, &postgres, "DROP DATABASE tenant_two");
+    run(&cassie, &postgres, "CREATE DATABASE tenant_two");
+    let (_, replacement) = sessions(&cassie);
+
+    // Act
+    let stale_commit = cassie.execute_sql(&tenant, "COMMIT", vec![]);
+
+    // Assert
+    stale_commit.expect_err("the physical database owner was retired");
+    assert!(run(
+        &cassie,
+        &replacement,
+        "SELECT table_name FROM information_schema.tables WHERE table_name = 'pending_ddl'",
+    )
+    .is_empty());
+}
+
+#[test]
 fn should_change_a_table_definition_inside_a_transaction_after_create_database() {
     // Arrange
     let cassie = super::super::support_sql::new_in_memory_cassie().expect("create Cassie");

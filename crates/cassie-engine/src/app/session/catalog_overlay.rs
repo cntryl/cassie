@@ -2,12 +2,14 @@
 
 use super::{Arc, CassieError, CassieSession, Catalog, Mutex, StorageOverlay};
 use crate::app::PrivateOutputs;
-use crate::catalog::ControlledCatalogSnapshot;
+use crate::catalog::{ControlledCatalogSnapshot, DatabaseMeta};
 use crate::runtime::QueryExecutionControls;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct TransactionCatalogViews {
     base: Option<Arc<ControlledCatalogSnapshot>>,
+    guarded_table_base: Option<Catalog>,
+    owner: Option<DatabaseMeta>,
     sql: Option<(u64, Arc<ControlledCatalogSnapshot>)>,
     descriptors: Option<((u64, u64), Arc<ControlledCatalogSnapshot>)>,
 }
@@ -39,18 +41,19 @@ impl CassieSession {
             return;
         }
         transaction.catalog_views.descriptors = None;
-        if transaction.catalog_views.base.is_none() {
+        if transaction.repeatable_read.is_none() {
             if let Some(overlay) = transaction.catalog_overlay.as_ref() {
                 overlay.update_sequence_cursor(metadata);
             }
         }
     }
 
-    /// The caller holds the current catalog publication guard. Compare all
-    /// published metadata before binding, including no-op DDL dependencies.
+    /// The caller holds the current catalog publication guard. Compare owning
+    /// database metadata before binding, including no-op DDL dependencies.
     pub(crate) fn check_repeatable_catalog_write(
         &self,
         current: &Catalog,
+        database: &str,
         controls: &QueryExecutionControls,
     ) -> Result<(), CassieError> {
         let transaction = self.transaction.lock();
@@ -58,7 +61,12 @@ impl CassieSession {
             return Ok(());
         };
         if transaction.modes.read_only == Some(false)
-            && !current.matches_transaction_metadata(owner.catalog(), controls)?
+            && !current.matches_database_transaction_metadata(
+                owner.catalog(),
+                database,
+                false,
+                controls,
+            )?
         {
             return Err(CassieError::Transaction {
                 kind: crate::app::TransactionErrorKind::SerializationFailure,
@@ -71,21 +79,33 @@ impl CassieSession {
     pub(crate) fn begin_transaction_catalog_overlay(
         &self,
         catalog: &Catalog,
+        database: &str,
+        guarded_table: bool,
         controls: &QueryExecutionControls,
     ) -> Result<Catalog, CassieError> {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
         if transaction.catalog_overlay.is_none() {
-            // Preserve an immutable admitted base for the semantic own delta;
-            // the existing mutable DDL overlay must never mutate this owner.
-            let base = transaction
-                .repeatable_read
+            let owner = catalog.get_database(database);
+            let guarded_table_owner = owner
                 .as_ref()
-                .map(|_| catalog.snapshot_with_controls(controls))
-                .transpose()?;
-            transaction.catalog_base_version = Some(catalog.version());
-            transaction.catalog_overlay = Some(catalog.detached_transaction_snapshot());
-            transaction.catalog_views.base = base;
+                .filter(|_| guarded_table && transaction.repeatable_read.is_none());
+            let overlay = if let Some(owner) = guarded_table_owner {
+                let base = catalog.detached_guarded_table_snapshot(owner);
+                let overlay = base.fork_guarded_table_snapshot();
+                transaction.catalog_views.guarded_table_base = Some(base);
+                overlay
+            } else {
+                // Preserve the admitted base for rebasing a transaction over
+                // unrelated publication and composing repeatable read views.
+                let base = catalog.snapshot_with_controls(controls)?;
+                let overlay = base.catalog().detached_transaction_snapshot();
+                transaction.catalog_views.base = Some(base);
+                overlay
+            };
+            transaction.catalog_base_version = Some(overlay.version());
+            transaction.catalog_overlay = Some(overlay);
+            transaction.catalog_views.owner = owner;
         }
         Ok(transaction
             .catalog_overlay
@@ -160,6 +180,9 @@ impl CassieSession {
         current: &Catalog,
         controls: &QueryExecutionControls,
     ) -> Result<Option<Arc<ControlledCatalogSnapshot>>, CassieError> {
+        if transaction.repeatable_read.is_none() {
+            return Ok(None);
+        }
         let (Some(base), Some(overlay)) = (
             &transaction.catalog_views.base,
             &transaction.catalog_overlay,
@@ -179,6 +202,24 @@ impl CassieSession {
 
     pub(crate) fn transaction_catalog_base_version(&self) -> Option<u64> {
         self.transaction.lock().catalog_base_version
+    }
+
+    pub(crate) fn with_catalog_publication_base<T>(
+        &self,
+        publish: impl FnOnce(Option<&Catalog>, Option<&DatabaseMeta>, bool) -> T,
+    ) -> T {
+        let transaction = self.transaction.lock();
+        let views = &transaction.catalog_views;
+        let base = views
+            .base
+            .as_ref()
+            .map(|owner| owner.catalog())
+            .or(views.guarded_table_base.as_ref());
+        publish(
+            base,
+            views.owner.as_ref(),
+            views.guarded_table_base.is_some(),
+        )
     }
 
     pub(crate) fn prune_transaction_sequence_cursors(

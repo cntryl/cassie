@@ -89,6 +89,29 @@ impl Catalog {
 
     /// Compare logical record content, including removals and unchanged
     /// dependencies, rather than capacities or the global version counter.
+    pub(crate) fn matches_database_transaction_metadata(
+        &self,
+        other: &Self,
+        database: &str,
+        check_shared_dependencies: bool,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, CassieError> {
+        self.compare_transaction_metadata(
+            other,
+            controls,
+            |_| {},
+            |initial, current| {
+                initial.matches_database_transaction_maps(
+                    current,
+                    database,
+                    check_shared_dependencies,
+                    controls,
+                )
+            },
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn matches_transaction_metadata(
         &self,
         other: &Self,
@@ -97,11 +120,27 @@ impl Catalog {
         self.matches_transaction_metadata_observer(other, controls, |_| {})
     }
 
+    #[cfg(test)]
     pub(super) fn matches_transaction_metadata_observer(
         &self,
         other: &Self,
         controls: &QueryExecutionControls,
+        observer: impl FnMut(CaptureBoundary),
+    ) -> Result<bool, CassieError> {
+        self.compare_transaction_metadata(other, controls, observer, |initial, current| {
+            initial.matches_transaction_maps(current, controls)
+        })
+    }
+
+    fn compare_transaction_metadata(
+        &self,
+        other: &Self,
+        controls: &QueryExecutionControls,
         mut observer: impl FnMut(CaptureBoundary),
+        compare: impl FnOnce(
+            &CatalogReadGuards<'_>,
+            &CatalogReadGuards<'_>,
+        ) -> Result<bool, CassieError>,
     ) -> Result<bool, CassieError> {
         let (initial, current) = loop {
             controls.check_interruption()?;
@@ -115,7 +154,7 @@ impl Catalog {
             controls.check_interruption()?;
             std::thread::yield_now();
         };
-        initial.matches_transaction_maps(&current, controls)
+        compare(&initial, &current)
     }
 }
 

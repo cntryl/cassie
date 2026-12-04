@@ -54,13 +54,15 @@ impl Cassie {
         // either protocol can expose CommandComplete or release this guard.
         let _intent = self.publication_intent.announce();
         let publication = lock_publication(self, controls, || {})?;
+        let guarded_table = matches!(&parsed.statement, QueryStatement::CreateTable(table)
+            if table.as_query.is_none() && table.like.is_none());
         let result = self.execute_bound_catalog_scoped_for_operation(
             session,
             parsed,
             fingerprint,
             parameters,
             mode,
-            (controls, authority),
+            (controls, authority, guarded_table),
         )?;
         // The scoped execution has retired its thread-local staging scope.
         // Committing within that scope would stage the publication itself.

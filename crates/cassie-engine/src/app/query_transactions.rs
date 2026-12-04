@@ -3,6 +3,8 @@ use super::{
     TransactionErrorKind, TransactionStatement,
 };
 
+#[path = "query_transactions/catalog_publication.rs"]
+mod catalog_publication;
 #[path = "query_transactions/repeatable_write.rs"]
 mod repeatable_write;
 
@@ -223,18 +225,6 @@ impl Cassie {
         Ok(())
     }
 
-    /// Fails the transaction when another commit published catalog changes first.
-    fn ensure_commit_catalog_current(&self, session: &CassieSession) -> Result<(), CassieError> {
-        if session.transaction_catalog_base_version() != Some(self.publication_catalog.version()) {
-            session.mark_transaction_failed();
-            return Err(CassieError::Transaction {
-                kind: TransactionErrorKind::SerializationFailure,
-                message: "catalog changed while a transactional DDL block was active".to_owned(),
-            });
-        }
-        Ok(())
-    }
-
     fn commit_transaction_inner<'a>(
         &'a self,
         session: &CassieSession,
@@ -259,21 +249,6 @@ impl Cassie {
             session.transaction_catalog_base_version() != Some(catalog.version())
                 || storage_overlay.has_changes()
         });
-        let removed_role_grant_targets = catalog_overlay
-            .as_ref()
-            .map_or_default(|catalog| self.role_grant_targets_removed_by_transaction(catalog));
-        if let Some(catalog) = &catalog_overlay {
-            {
-                let (sequences, _directory) = storage_overlay
-                    .prepare_sequence_cursor_metadata(&controls.storage_request())?
-                    .into_parts();
-                for (sequence, _scratch) in sequences {
-                    catalog.register_sequence(sequence);
-                }
-            }
-            let staged = storage_overlay.staged_sequence_object_ids(&controls.storage_request())?;
-            catalog.refresh_published_sequence_cursors(&self.publication_catalog, &staged);
-        }
         let database = session
             .current_database()
             .unwrap_or(&self.default_database)
@@ -285,9 +260,6 @@ impl Cassie {
             held_publication,
             controls,
         )?;
-        if catalog_overlay.is_some() {
-            self.ensure_commit_catalog_current(session)?;
-        }
         let transactional_ddl = catalog_overlay
             .as_ref()
             .map(|_| (database.as_str(), &storage_overlay));
@@ -313,14 +285,28 @@ impl Cassie {
             .map_or(row_collections.as_slice(), |names| names.values.as_slice());
         let publish = || {
             index_guard.validate(&self.midge, &controls.storage_request())?;
-            self.publish_transaction_rows(
-                session,
-                &database,
-                catalog_overlay.as_ref(),
-                collections,
-                controls,
-                transactional_ddl,
-            )
+            let commit = |catalog| {
+                self.publish_transaction_rows(
+                    session,
+                    &database,
+                    catalog,
+                    collections,
+                    controls,
+                    transactional_ddl,
+                )
+            };
+            if let Some(staged) = catalog_overlay.as_ref() {
+                self.publish_ddl_catalog(
+                    session,
+                    &database,
+                    staged,
+                    &storage_overlay,
+                    controls,
+                    |catalog| commit(Some(catalog)),
+                )
+            } else {
+                commit(None)
+            }
         };
         let committed = self
             .publish_under_commit_write_gates(
@@ -333,11 +319,6 @@ impl Cassie {
             )
             .inspect_err(|_| session.mark_transaction_failed())?;
 
-        if let Some(snapshot) = catalog_overlay.as_ref() {
-            self.publication_catalog
-                .publish_transaction_snapshot(snapshot);
-        }
-        self.cleanup_committed_role_grants(removed_role_grant_targets);
         commit_seal.retire_committed();
         if let Some(publication) = catalog_publication {
             publication.retire();

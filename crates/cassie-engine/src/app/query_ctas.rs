@@ -250,7 +250,7 @@ impl Cassie {
             fingerprint,
             parameters,
             mode,
-            (controls, authority),
+            (controls, authority, false),
         )
     }
 

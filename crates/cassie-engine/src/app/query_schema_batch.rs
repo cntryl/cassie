@@ -74,7 +74,7 @@ impl Cassie {
                         fingerprint,
                         (Vec::new(), &[], true),
                         ExecutionMode::SimpleQuery,
-                        (controls, authority),
+                        (controls, authority, false),
                     )
                 };
                 let [table, index] = parsed;

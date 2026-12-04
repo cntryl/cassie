@@ -219,7 +219,7 @@ impl Cassie {
             sql_fingerprint,
             parameters,
             mode,
-            (controls, authority),
+            (controls, authority, false),
         )
     }
 
@@ -231,9 +231,14 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32], bool),
         mode: ExecutionMode,
-        scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
+        scope: (
+            &QueryExecutionControls,
+            Option<&super::FailureAuthority>,
+            bool,
+        ),
     ) -> Result<QueryResult, CassieError> {
-        let (controls, authority) = scope;
+        let (controls, authority, guarded_table) = scope;
+        let database = session.current_database().unwrap_or(&self.default_database);
         let transaction_active = session.is_transaction_active();
         let catalog_statement =
             parsed.statement.family() != crate::sql::ast::StatementFamily::Runtime;
@@ -243,7 +248,11 @@ impl Cassie {
         // publication; readers drop it once their statement view is captured.
         let mut fence = session.enter_publication_fence(controls, catalog_statement)?;
         if catalog_statement {
-            session.check_repeatable_catalog_write(&self.publication_catalog, controls)?;
+            session.check_repeatable_catalog_write(
+                &self.publication_catalog,
+                database,
+                controls,
+            )?;
         }
         // A staged identity restart publishes with the transaction's catalog
         // state, so COMMIT applies its storage overlay with the truncated rows.
@@ -251,7 +260,12 @@ impl Cassie {
             && matches!(&parsed.statement, QueryStatement::Truncate(truncate) if truncate.restart_identity)
             && session.transaction_catalog_overlay().is_none()
         {
-            session.begin_transaction_catalog_overlay(&self.publication_catalog, controls)?;
+            session.begin_transaction_catalog_overlay(
+                &self.publication_catalog,
+                database,
+                false,
+                controls,
+            )?;
         }
         let descriptor_owner = if catalog_statement {
             None
@@ -262,7 +276,12 @@ impl Cassie {
             owner.catalog().clone()
         } else if transaction_active {
             if catalog_statement && session.transaction_catalog_overlay().is_none() {
-                session.begin_transaction_catalog_overlay(&self.publication_catalog, controls)?
+                session.begin_transaction_catalog_overlay(
+                    &self.publication_catalog,
+                    database,
+                    guarded_table,
+                    controls,
+                )?
             } else {
                 session
                     .transaction_catalog_overlay()
@@ -279,7 +298,7 @@ impl Cassie {
         scoped_cassie.catalog = catalog;
         let _storage_scope = if transaction_active {
             Some(self.midge.enter_transactional_ddl_scope(
-                session.current_database().unwrap_or(&self.default_database),
+                database,
                 session.transaction_storage_overlay()?,
                 catalog_statement,
             )?)

@@ -475,6 +475,7 @@ impl Cassie {
     pub(crate) fn role_grant_targets_removed_by_transaction(
         &self,
         committed_catalog: &crate::catalog::Catalog,
+        database_family: Option<&str>,
     ) -> Vec<(String, Vec<RoleGrantTarget>)> {
         let retained = committed_catalog
             .list_role_object_grants()
@@ -483,7 +484,9 @@ impl Cassie {
             .collect::<HashSet<_>>();
         let mut removed: Vec<(String, Vec<RoleGrantTarget>)> = Vec::new();
         for grant in self.publication_catalog.list_role_object_grants() {
-            if retained.contains(&grant.catalog_key()) {
+            if database_family.is_some_and(|owner| grant.database_family != owner)
+                || retained.contains(&grant.catalog_key())
+            {
                 continue;
             }
             if let Some((_, targets)) = removed

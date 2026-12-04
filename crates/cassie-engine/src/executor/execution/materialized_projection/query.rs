@@ -2,6 +2,33 @@ use super::{
     catalog, virtual_views, Cassie, Expr, FunctionCall, FunctionMeta, HashMap, ProjectionBuildPlan,
     QueryError, QuerySource, QueryStatement, SelectItem,
 };
+use crate::app::CassieSession;
+use cassie_core::catalog::projection::ProjectionSourceGeneration;
+use std::collections::BTreeMap;
+
+pub(super) fn capture_source_generations(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    sources: &[String],
+) -> Option<BTreeMap<String, ProjectionSourceGeneration>> {
+    if sources.is_empty() {
+        return None;
+    }
+    sources
+        .iter()
+        .map(|source| {
+            if session.is_some_and(|session| session.has_collection_changes(source)) {
+                return None;
+            }
+            cassie
+                .midge
+                .statement_projection_source_generation(source)
+                .ok()
+                .flatten()
+                .map(|generation| (source.clone(), generation))
+        })
+        .collect()
+}
 
 pub(super) fn plan_projection_query(
     cassie: &Cassie,

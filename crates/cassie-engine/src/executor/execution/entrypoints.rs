@@ -303,6 +303,15 @@ pub(super) fn statement_read_controls(
     let database = session
         .and_then(|session| session.database.as_deref())
         .unwrap_or(&cassie.default_database);
+    statement_read_controls_for_database(cassie, session, database, controls)
+}
+
+pub(super) fn statement_read_controls_for_database(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    database: &str,
+    controls: &QueryExecutionControls,
+) -> Result<QueryExecutionControls, QueryError> {
     let matching = controls.statement_read().filter(|owner| {
         owner.matches(&cassie.midge, database)
             && session.is_none_or(|session| {

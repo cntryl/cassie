@@ -57,43 +57,29 @@ fn analytical_projection_fallback(
     plan: &LogicalPlan,
 ) -> Option<(String, String)> {
     let needed = plan_needed_columns(plan)?;
-    cassie
-        .catalog
-        .list_projection_metadata()
-        .into_iter()
-        .find_map(|projection| {
-            let materialized = projection.materialized.as_ref()?;
-            if !materialized
-                .options
-                .get("analytical")
-                .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-                || !materialized
-                    .source_collections
-                    .iter()
-                    .any(|candidate| candidate == source)
-            {
-                return None;
-            }
-            if materialized_projection_maintenance_pending(cassie, source) {
-                return Some((projection.collection, "maintenance_pending".to_string()));
-            }
-            if projection.freshness != catalog::ProjectionFreshness::Fresh
-                || !source_generations_match(cassie, &projection, &materialized.source_collections)
-            {
-                return Some((projection.collection, "stale-or-unverified".to_string()));
-            }
-            let output_fields = materialized
-                .output_schema
-                .fields
-                .iter()
-                .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
-                .collect::<BTreeSet<_>>();
-            if needed.iter().all(|field| output_fields.contains(field)) {
-                None
-            } else {
-                Some((projection.collection, "coverage-mismatch".to_string()))
-            }
-        })
+    analytical_projection_candidates(cassie, source).find_map(|candidate| {
+        if materialized_projection_maintenance_pending(cassie, source) {
+            return Some((candidate.collection, "maintenance_pending".to_string()));
+        }
+        let Some(projection) = statement_projection(cassie, &candidate, source) else {
+            return Some((candidate.collection, "stale-or-unverified".to_string()));
+        };
+        let materialized = projection.materialized.as_ref()?;
+        if fresh_output(cassie, &projection, &materialized.source_collections).is_none() {
+            return Some((projection.collection, "stale-or-unverified".to_string()));
+        }
+        let output_fields = materialized
+            .output_schema
+            .fields
+            .iter()
+            .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
+            .collect::<BTreeSet<_>>();
+        if needed.iter().all(|field| output_fields.contains(field)) {
+            None
+        } else {
+            Some((projection.collection, "coverage-mismatch".to_string()))
+        }
+    })
 }
 
 fn covered_analytical_projection(
@@ -112,62 +98,105 @@ fn covered_analytical_projection(
     }
 
     let needed = plan_needed_columns(plan)?;
+    analytical_projection_candidates(cassie, source).find_map(|candidate| {
+        if materialized_projection_maintenance_pending(cassie, source) {
+            return None;
+        }
+        let projection = statement_projection(cassie, &candidate, source)?;
+        let materialized = projection.materialized.as_ref()?;
+        let output = fresh_output(cassie, &projection, &materialized.source_collections)?;
+        if !super::materialized_projection::preserves_base_columns(
+            cassie,
+            &projection.collection,
+            &materialized.query,
+            source,
+            &needed,
+        ) {
+            return None;
+        }
+        let output_fields = materialized
+            .output_schema
+            .fields
+            .iter()
+            .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
+            .collect::<BTreeSet<_>>();
+        if needed.iter().all(|field| output_fields.contains(field)) {
+            Some((projection.collection.clone(), output.to_string()))
+        } else {
+            None
+        }
+    })
+}
+
+fn analytical_projection_candidates<'a>(
+    cassie: &Cassie,
+    source: &'a str,
+) -> impl Iterator<Item = catalog::ProjectionMeta> + 'a {
     cassie
         .catalog
         .list_projection_metadata()
         .into_iter()
-        .find_map(|projection| {
-            let materialized = projection.materialized.as_ref()?;
-            if projection.freshness != catalog::ProjectionFreshness::Fresh
-                || !source_generations_match(cassie, &projection, &materialized.source_collections)
-                || !materialized
-                    .options
-                    .get("analytical")
-                    .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-                || !materialized
+        .filter(move |projection| is_analytical_source(projection, source))
+}
+
+fn is_analytical_source(projection: &catalog::ProjectionMeta, source: &str) -> bool {
+    projection
+        .materialized
+        .as_ref()
+        .is_some_and(|materialized| {
+            materialized
+                .options
+                .get("analytical")
+                .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+                && materialized
                     .source_collections
                     .iter()
                     .any(|candidate| candidate == source)
-                || materialized_projection_maintenance_pending(cassie, source)
-            {
-                return None;
-            }
-            if !super::materialized_projection::preserves_base_columns(
-                cassie,
-                &projection.collection,
-                &materialized.query,
-                source,
-                &needed,
-            ) {
-                return None;
-            }
-            let output_fields = materialized
-                .output_schema
-                .fields
-                .iter()
-                .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
-                .collect::<BTreeSet<_>>();
-            if needed.iter().all(|field| output_fields.contains(field)) {
-                projection
-                    .active_output_collection()
-                    .map(|output| (projection.collection.clone(), output.to_string()))
-            } else {
-                None
-            }
         })
 }
 
-fn source_generations_match(
+fn statement_projection(
     cassie: &Cassie,
-    projection: &catalog::ProjectionMeta,
+    candidate: &catalog::ProjectionMeta,
+    source: &str,
+) -> Option<catalog::ProjectionMeta> {
+    let projection = cassie
+        .midge
+        .statement_projection_metadata(&candidate.collection)
+        .ok()??;
+    // Execution binds the output through the current catalog. Use the base
+    // scan when its active output differs from the statement's selection.
+    (is_analytical_source(&projection, source)
+        && projection.active_output_collection() == candidate.active_output_collection())
+    .then_some(projection)
+}
+
+fn fresh_output<'a>(
+    cassie: &Cassie,
+    projection: &'a catalog::ProjectionMeta,
     sources: &[String],
-) -> bool {
-    sources.iter().all(|source| {
-        cassie
-            .midge
-            .collection_generation(source)
-            .is_ok_and(|generation| projection.source_generations.get(source) == Some(&generation))
-    })
+) -> Option<&'a str> {
+    if projection.freshness != catalog::ProjectionFreshness::Fresh || sources.is_empty() {
+        return None;
+    }
+    let active = projection.active_version.as_ref()?;
+    let version = projection.versions.iter().find(|version| {
+        &version.version_id == active && version.state == catalog::ProjectionVersionState::Active
+    })?;
+    let evidence = version.source_generations.as_ref()?;
+    if evidence.len() != sources.len()
+        || !sources.iter().all(|source| {
+            cassie
+                .midge
+                .statement_projection_source_generation(source)
+                .is_ok_and(|generation| {
+                    generation.is_some_and(|generation| evidence.get(source) == Some(&generation))
+                })
+        })
+    {
+        return None;
+    }
+    Some(&version.output_collection)
 }
 
 fn materialized_projection_maintenance_pending(cassie: &Cassie, source: &str) -> bool {

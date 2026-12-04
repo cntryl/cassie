@@ -554,6 +554,13 @@ unit_enum_heap!(crate::catalog::collections::ProjectionVerificationState {
     Skipped
 });
 
+metadata_heap!(
+    cassie_core::catalog::projection::ProjectionSourceGeneration {
+        relation_id,
+        generation,
+    }
+);
+
 metadata_heap!(crate::catalog::collections::ProjectionVersionMeta {
     version_id,
     output_collection,
@@ -565,6 +572,7 @@ metadata_heap!(crate::catalog::collections::ProjectionVersionMeta {
     retired_ms,
     last_error,
     verification,
+    source_generations,
 });
 
 unit_enum_heap!(crate::catalog::collections::ProjectionVersionState {

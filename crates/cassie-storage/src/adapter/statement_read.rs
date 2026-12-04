@@ -1,6 +1,8 @@
 //! Opaque native snapshots and their per-thread read scope.
 
 use super::{CassieError, Midge, TransactionMode};
+use crate::catalog::relation_database_name;
+use cassie_core::catalog::projection::ProjectionSourceGeneration;
 use cassie_core::request::{
     Interruption, InterruptionError, RequestCancellation, RequestMemory, RequestMemoryReservation,
 };
@@ -388,6 +390,55 @@ impl std::ops::Deref for DataReadTransaction {
 }
 
 impl Midge {
+    /// Reads the projection descriptor from the statement snapshot. Retained
+    /// reads that resolve current row descriptors cannot use this output.
+    /// # Errors
+    /// Returns an error if the pinned projection metadata cannot be read or decoded.
+    pub fn statement_projection_metadata(
+        &self,
+        projection: &str,
+    ) -> Result<Option<super::ProjectionMeta>, CassieError> {
+        let projection = self.canonical_collection_name(projection);
+        let Some(tx) = self
+            .statement_data_read_for_collection(&projection)
+            .filter(|tx| !tx.uses_current_descriptors())
+        else {
+            return Ok(None);
+        };
+        Self::load_projection_metadata_from_tx(&tx, &projection)
+    }
+
+    /// Reads physical identity and generation from the installed statement
+    /// snapshot, if it covers this collection and identifies its owner.
+    /// # Errors
+    /// Returns an error if a pinned source descriptor or generation cannot be read or decoded.
+    pub fn statement_projection_source_generation(
+        &self,
+        collection: &str,
+    ) -> Result<Option<ProjectionSourceGeneration>, CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let Some(tx) = self.statement_data_read_for_collection(&collection) else {
+            return Ok(None);
+        };
+        let Some(schema) = Self::load_row_schema_from_tx(&tx, &collection)? else {
+            return Ok(None);
+        };
+        if schema.relation_id == 0 {
+            return Ok(None);
+        }
+        let generation = Self::load_collection_generation_from_tx(&tx, &collection)?;
+        Ok(Some(ProjectionSourceGeneration {
+            relation_id: schema.relation_id,
+            generation,
+        }))
+    }
+
+    fn statement_data_read_for_collection(&self, collection: &str) -> Option<DataReadTransaction> {
+        let database =
+            relation_database_name(collection).unwrap_or_else(|| self.default_database.clone());
+        self.statement_data_read(&database)
+    }
+
     pub(super) fn statement_data_read_for_family(
         &self,
         family_id: cntryl_midge::ColumnFamilyId,

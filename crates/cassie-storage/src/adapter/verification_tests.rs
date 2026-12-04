@@ -400,6 +400,7 @@ fn should_check_debt_on_the_active_projection_output() {
             retired_ms: None,
             last_error: None,
             verification: cassie_core::catalog::ProjectionRebuildVerificationMeta::default(),
+            source_generations: None,
         });
     midge.put_projection_metadata(&metadata).unwrap();
     let mut source_tx = midge.begin_data_rw_tx_for(&source).unwrap();

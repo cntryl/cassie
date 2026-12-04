@@ -417,6 +417,7 @@ pub struct ProjectionMeta {
     pub rebuild_state: ProjectionRebuildState,
     #[serde(default)]
     pub source_identity: Option<String>,
+    /// Legacy projection-wide evidence retained for serialized metadata compatibility.
     #[serde(default)]
     pub source_generations: BTreeMap<String, u64>,
     #[serde(default)]
@@ -535,6 +536,7 @@ impl ProjectionMeta {
                 retired_ms: None,
                 last_error: None,
                 verification: ProjectionRebuildVerificationMeta::default(),
+                source_generations: None,
             }],
             active_version: None,
             swap: ProjectionSwapMeta::default(),

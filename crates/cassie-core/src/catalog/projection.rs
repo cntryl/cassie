@@ -1,6 +1,7 @@
 //! Portable projection freshness, hash, verification, version, and report records.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -233,6 +234,13 @@ impl ProjectionVersionState {
     }
 }
 
+/// Physical source identity and generation observed by a projection build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectionSourceGeneration {
+    pub relation_id: u64,
+    pub generation: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectionVersionMeta {
     pub version_id: String,
@@ -246,6 +254,8 @@ pub struct ProjectionVersionMeta {
     pub last_error: Option<String>,
     #[serde(default)]
     pub verification: ProjectionRebuildVerificationMeta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_generations: Option<BTreeMap<String, ProjectionSourceGeneration>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

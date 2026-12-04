@@ -56,6 +56,13 @@ unless the external scheduler provides overlap control. Cassie's collection
 gates serialize overlapping calls on one node, so a duplicate call observes
 the committed cursor and does not double-delete rows.
 
+Policy creation, changes, and enforcement take the collection write gates.
+A control command waits for the active batch, then loads the committed policy
+before applying its change. A canceled or timed-out caller can leave the gate
+queue while the active batch continues. If a policy changes collection owners
+or the captured table is dropped and recreated, the queued command returns
+an error. Retry that operation after looking up the current policy.
+
 Inspect schedule and window state with:
 
 ```sql
@@ -78,11 +85,13 @@ and `next_due_at` moves one day forward.
 
 ## Suspend, replay, and resume
 
-Suspending the schedule makes future `DUE AT` ticks no-ops and preserves pending
-progress. If a batch stopped after a committed cursor advance, use explicit
-`AT` to finish the pending window, even while suspended. The pending window's
-stored enforcement instant takes precedence over the timestamp supplied for
-replay.
+Suspending the schedule lets the current batch finish, then makes future
+`DUE AT` ticks no-ops and preserves pending progress. Dropping the policy
+after a batch removes its schedule and progress. If a batch stopped after a
+committed cursor advance, use explicit `AT` to finish the pending window, even
+while suspended. After acquiring the gates, `AT` uses the pending window's
+stored enforcement instant if one exists. Otherwise it performs a one-off
+enforcement at the requested cutoff and preserves the current schedule.
 
 ```sql
 ALTER RETENTION POLICY events_retention SUSPEND;
@@ -97,7 +106,9 @@ The replay retains the original cutoff and resumes after the saved row ID. It
 does not advance `last_successful_cutoff` until the entire window completes. A
 later row correction behind the saved cursor is picked up by the next daily
 window. `last_failure` retains the most recent scheduled failure after a
-successful retry; `last_error` keeps its existing clear-on-success behavior.
+successful retry. `last_error` clears on success. If a later batch fails,
+Cassie preserves the last committed cursor and counts so the same window can
+resume after reopening.
 
 Keep the progress row and maintenance diagnostics with operational incident
 records. Do not advance `next_due_at` manually; retry or resume the persisted

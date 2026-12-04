@@ -1,6 +1,9 @@
 use super::command_output::empty as empty_result;
+use ownership::{missing_policy, RetentionOwner};
 use time::OffsetDateTime;
 
+#[path = "retention/ownership.rs"]
+mod ownership;
 #[path = "retention/scheduled.rs"]
 mod scheduled;
 
@@ -12,10 +15,16 @@ use super::{
     batch, check_timeout, scan, BatchRow, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
     QueryExecutionControls, QueryResult, Value,
 };
+use crate::app::CassieError;
+use crate::catalog::RetentionPolicyMeta;
+use crate::sql::ast::{
+    AlterRetentionPolicyAction, CreateRetentionPolicyStatement, RetentionEnforcementMode,
+};
 
 pub(super) fn create_retention_policy(
     cassie: &Cassie,
-    statement: &crate::sql::ast::CreateRetentionPolicyStatement,
+    session: Option<&CassieSession>,
+    statement: &CreateRetentionPolicyStatement,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     if statement.if_not_exists
@@ -27,19 +36,61 @@ pub(super) fn create_retention_policy(
         return empty_result("CREATE RETENTION POLICY", controls);
     }
 
-    let metadata = crate::catalog::RetentionPolicyMeta::new(
-        statement.name.clone(),
-        statement.collection.clone(),
-        statement.timestamp_field.clone(),
-        statement.retention_duration.clone(),
-    );
-    let output = empty_result("CREATE RETENTION POLICY", controls)?;
-    cassie
-        .midge
-        .put_retention_policy(&metadata)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.register_retention_policy(metadata);
-    Ok(output)
+    let name = cassie.midge.canonical_collection_name(&statement.name);
+    let collection = create_target_collection(cassie, session, &statement.collection)?;
+    let owner = RetentionOwner::for_collection(cassie, name.clone(), collection.clone(), controls)?;
+    owner.with_gates(cassie, controls, || {
+        if owner.read_policy(cassie, controls)?.is_some() {
+            if statement.if_not_exists {
+                return empty_result("CREATE RETENTION POLICY", controls);
+            }
+            return Err(
+                CassieError::Planner(format!("retention policy '{name}' already exists")).into(),
+            );
+        }
+        owner.verify_collection(cassie)?;
+        let field = statement.timestamp_field.trim();
+        crate::sql::binder::validate_retention_definition(
+            &cassie.catalog,
+            &collection,
+            field,
+            &statement.retention_duration,
+        )?;
+        let metadata = RetentionPolicyMeta::new(
+            name,
+            collection,
+            field.to_owned(),
+            statement.retention_duration.clone(),
+        );
+        let output = empty_result("CREATE RETENTION POLICY", controls)?;
+        publish_policy(cassie, metadata)?;
+        Ok(output)
+    })
+}
+
+fn create_target_collection(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    collection: &str,
+) -> Result<String, QueryError> {
+    if let Some(database) = crate::catalog::relation_database_name(collection) {
+        let current = session
+            .and_then(CassieSession::current_database)
+            .unwrap_or(&cassie.default_database);
+        if database != current {
+            return Err(CassieError::Unsupported(
+                "cross-database relation references are not supported".to_string(),
+            )
+            .into());
+        }
+        return Ok(collection.to_owned());
+    }
+    let context = cassie.binding_context_for_session(session);
+    Ok(crate::sql::binder::resolve_relation_name(
+        collection,
+        &cassie.catalog,
+        &context,
+    )?)
 }
 
 pub(super) fn alter_retention_policy(
@@ -50,26 +101,32 @@ pub(super) fn alter_retention_policy(
 ) -> Result<QueryResult, QueryError> {
     if !matches!(
         &statement.action,
-        crate::sql::ast::AlterRetentionPolicyAction::SetDuration(_)
+        AlterRetentionPolicyAction::SetDuration(_)
     ) {
         require_scheduled_policy_admin(session)?;
     }
-    let mut metadata = cassie
-        .catalog
-        .get_retention_policy(&statement.name)
-        .ok_or_else(|| {
-            QueryError::General(format!(
-                "retention policy '{}' does not exist",
-                statement.name
-            ))
-        })?;
-    match &statement.action {
-        crate::sql::ast::AlterRetentionPolicyAction::SetDuration(duration) => {
+    let owner = RetentionOwner::capture_required(cassie, &statement.name, controls)?;
+    owner.with_policy(cassie, controls, |policy| {
+        let mut policy = policy.ok_or_else(|| missing_policy(&statement.name))?;
+        apply_policy_change(cassie, &mut policy, &statement.action)?;
+        let output = empty_result("ALTER RETENTION POLICY", controls)?;
+        publish_policy(cassie, policy)?;
+        Ok(output)
+    })
+}
+
+fn apply_policy_change(
+    cassie: &Cassie,
+    metadata: &mut RetentionPolicyMeta,
+    action: &AlterRetentionPolicyAction,
+) -> Result<(), QueryError> {
+    match action {
+        AlterRetentionPolicyAction::SetDuration(duration) => {
             metadata.retention_duration.clone_from(duration);
             metadata.state = crate::catalog::RetentionPolicyState::Ready;
             metadata.last_error = None;
         }
-        crate::sql::ast::AlterRetentionPolicyAction::ScheduleDaily { start_at } => {
+        AlterRetentionPolicyAction::ScheduleDaily { start_at } => {
             if metadata.pending_cutoff_us.is_some() {
                 return Err(QueryError::General(
                     "retention schedule cannot be changed while a cutoff is pending".to_owned(),
@@ -90,7 +147,7 @@ pub(super) fn alter_retention_policy(
             metadata.state = crate::catalog::RetentionPolicyState::Ready;
             metadata.last_error = None;
         }
-        crate::sql::ast::AlterRetentionPolicyAction::Suspend => {
+        AlterRetentionPolicyAction::Suspend => {
             if metadata.schedule_state == crate::catalog::RetentionScheduleState::Unscheduled {
                 return Err(QueryError::General(
                     "retention policy has no schedule to suspend".to_owned(),
@@ -98,7 +155,7 @@ pub(super) fn alter_retention_policy(
             }
             metadata.schedule_state = crate::catalog::RetentionScheduleState::Suspended;
         }
-        crate::sql::ast::AlterRetentionPolicyAction::Resume => {
+        AlterRetentionPolicyAction::Resume => {
             if metadata.schedule_state == crate::catalog::RetentionScheduleState::Unscheduled {
                 return Err(QueryError::General(
                     "retention policy has no schedule to resume".to_owned(),
@@ -107,13 +164,7 @@ pub(super) fn alter_retention_policy(
             metadata.schedule_state = crate::catalog::RetentionScheduleState::Active;
         }
     }
-    let output = empty_result("ALTER RETENTION POLICY", controls)?;
-    cassie
-        .midge
-        .put_retention_policy(&metadata)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.register_retention_policy(metadata);
-    Ok(output)
+    Ok(())
 }
 
 pub(super) fn drop_retention_policy(
@@ -122,21 +173,28 @@ pub(super) fn drop_retention_policy(
     if_exists: bool,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    if cassie.catalog.get_retention_policy(name).is_none() {
+    let missing = || {
         if if_exists {
-            return empty_result("DROP RETENTION POLICY", controls);
+            empty_result("DROP RETENTION POLICY", controls)
+        } else {
+            Err(missing_policy(name))
         }
-        return Err(QueryError::General(format!(
-            "retention policy '{name}' does not exist"
-        )));
-    }
-    let output = empty_result("DROP RETENTION POLICY", controls)?;
-    cassie
-        .midge
-        .delete_retention_policy(name)
-        .map_err(|error| QueryError::General(error.to_string()))?;
-    cassie.catalog.unregister_retention_policy(name);
-    Ok(output)
+    };
+    let Some(owner) = RetentionOwner::capture(cassie, name, controls)? else {
+        return missing();
+    };
+    owner.with_policy(cassie, controls, |policy| {
+        let Some(policy) = policy else {
+            return missing();
+        };
+        let output = empty_result("DROP RETENTION POLICY", controls)?;
+        cassie
+            .midge
+            .delete_retention_policy_for_collection(&policy.name, &policy.collection)
+            .map_err(|error| QueryError::General(error.to_string()))?;
+        cassie.catalog.unregister_retention_policy(&policy.name);
+        Ok(output)
+    })
 }
 
 pub(super) fn enforce_retention_policy(
@@ -146,36 +204,35 @@ pub(super) fn enforce_retention_policy(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    check_timeout(controls)?;
-    if statement.mode == crate::sql::ast::RetentionEnforcementMode::DueAt {
+    if statement.mode == RetentionEnforcementMode::DueAt {
         require_scheduled_policy_admin(session)?;
     }
-    let mut metadata = cassie
-        .catalog
-        .get_retention_policy(&statement.name)
-        .ok_or_else(|| {
-            QueryError::General(format!(
-                "retention policy '{}' does not exist",
-                statement.name
-            ))
-        })?;
+    let owner = RetentionOwner::capture_required(cassie, &statement.name, controls)?;
+    owner.with_policy(cassie, controls, |policy| {
+        let policy = policy.ok_or_else(|| missing_policy(&statement.name))?;
+        if statement.mode == RetentionEnforcementMode::DueAt {
+            return scheduled::enforce_due(cassie, &owner, policy, &statement.at, controls);
+        }
+        if policy.schedule_state != crate::catalog::RetentionScheduleState::Unscheduled
+            && policy.pending_cutoff_us.is_some()
+        {
+            require_scheduled_policy_admin(session)?;
+            return scheduled::replay_pending(cassie, &owner, policy, &statement.at, controls);
+        }
+        enforce_explicit(cassie, policy, &statement.at, user_functions, controls)
+    })
+}
 
-    #[cfg(test)]
-    ownership_tests::reach(ownership_tests::Boundary::CapturedOwner);
-
-    if statement.mode == crate::sql::ast::RetentionEnforcementMode::DueAt {
-        return scheduled::enforce_due(cassie, &metadata, &statement.at, controls);
-    }
-    if metadata.schedule_state != crate::catalog::RetentionScheduleState::Unscheduled
-        && metadata.pending_cutoff_us.is_some()
-    {
-        require_scheduled_policy_admin(session)?;
-        return scheduled::replay_pending(cassie, &metadata, &statement.at, controls);
-    }
-
+fn enforce_explicit(
+    cassie: &Cassie,
+    mut metadata: RetentionPolicyMeta,
+    at: &str,
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<QueryResult, QueryError> {
     let mut output = QueryResult::try_builder(controls)?;
     super::command_output::set_counted(&mut output, "ENFORCE RETENTION", u64::MAX)?;
-    let result = enforce(cassie, &metadata, &statement.at, user_functions, controls);
+    let result = enforce(cassie, &metadata, at, user_functions, controls);
     match result {
         Ok((deleted, skipped, enforced_ms)) => {
             metadata.state = crate::catalog::RetentionPolicyState::Ready;
@@ -186,11 +243,7 @@ pub(super) fn enforce_retention_policy(
             cassie
                 .runtime
                 .record_retention_enforcement(metadata.name.clone(), deleted, skipped);
-            cassie
-                .midge
-                .put_retention_policy(&metadata)
-                .map_err(|error| QueryError::General(error.to_string()))?;
-            cassie.catalog.register_retention_policy(metadata);
+            publish_policy(cassie, metadata)?;
             super::command_output::set_counted(&mut output, "ENFORCE RETENTION", deleted)?;
             Ok(output.finish()?)
         }
@@ -201,11 +254,19 @@ pub(super) fn enforce_retention_policy(
             cassie
                 .runtime
                 .record_retention_error(metadata.name.clone(), message);
-            let _ = cassie.midge.put_retention_policy(&metadata);
-            cassie.catalog.register_retention_policy(metadata);
+            let _ = publish_policy(cassie, metadata);
             Err(error)
         }
     }
+}
+
+fn publish_policy(cassie: &Cassie, policy: RetentionPolicyMeta) -> Result<(), QueryError> {
+    cassie
+        .midge
+        .put_retention_policy(&policy)
+        .map_err(|error| QueryError::General(error.to_string()))?;
+    cassie.catalog.register_retention_policy(policy);
+    Ok(())
 }
 
 fn enforce(
@@ -218,17 +279,14 @@ fn enforce(
     let enforce_at = parse_timestamp(at)?;
     let duration = parse_duration(&metadata.retention_duration)?;
     let cutoff = enforce_at - duration;
-    let collections = cassie.referential_write_collections(&metadata.collection);
-    cassie.midge.with_collection_write_gates(&collections, || {
-        enforce_with_held_referential_gates(
-            cassie,
-            metadata,
-            cutoff,
-            enforce_at,
-            user_functions,
-            controls,
-        )
-    })
+    enforce_with_held_referential_gates(
+        cassie,
+        metadata,
+        cutoff,
+        enforce_at,
+        user_functions,
+        controls,
+    )
 }
 
 fn enforce_with_held_referential_gates(

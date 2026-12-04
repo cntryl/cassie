@@ -189,6 +189,7 @@ mod validation;
 #[path = "binder/wildcard.rs"]
 mod wildcard;
 
+pub(crate) use commands::validate_retention_definition;
 use commands::{
     bind_alter_retention_policy, bind_create_retention_policy, bind_create_rollup, bind_delete,
     bind_enforce_retention_policy, bind_insert, bind_update,

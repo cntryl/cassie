@@ -494,8 +494,7 @@ pub(super) fn bind_create_retention_policy(
 
     let collection = resolve_relation_name(statement.collection.trim(), catalog, context)?;
     let field = statement.timestamp_field.trim().to_string();
-    validate_retention_target(catalog, &collection, &field)?;
-    validate_retention_duration(&statement.retention_duration)?;
+    validate_retention_definition(catalog, &collection, &field, &statement.retention_duration)?;
 
     statement.name = name;
     statement.collection = collection;
@@ -602,6 +601,16 @@ fn update_subscript_type(
     } else {
         (**element_type).clone()
     })
+}
+
+pub(crate) fn validate_retention_definition(
+    catalog: &Catalog,
+    collection: &str,
+    field: &str,
+    duration: &str,
+) -> Result<(), CassieError> {
+    validate_retention_target(catalog, collection, field)?;
+    validate_retention_duration(duration)
 }
 
 fn validate_retention_target(

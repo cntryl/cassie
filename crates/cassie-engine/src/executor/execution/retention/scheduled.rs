@@ -1,4 +1,5 @@
 use super::super::{Cassie, QueryError, QueryExecutionControls, QueryResult};
+use super::ownership::RetentionOwner;
 use crate::catalog::{RetentionPolicyMeta, RetentionScheduleState};
 use crate::midge::adapter::{OrderedRowBound, OrderedRowScanRequest, RowDecode};
 
@@ -7,98 +8,84 @@ const MICROS_PER_DAY: i64 = 86_400_000_000;
 
 pub(super) fn enforce_due(
     cassie: &Cassie,
-    metadata: &RetentionPolicyMeta,
+    owner: &RetentionOwner,
+    mut metadata: RetentionPolicyMeta,
     due_at: &str,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     let tick = super::parse_timestamp(due_at)?;
-    let tick_us = super::timestamp_micros(tick)?;
-    let collections = cassie.referential_write_collections(&metadata.collection);
-    let mut attempted = metadata.clone();
-    #[cfg(test)]
-    super::ownership_tests::reach(super::ownership_tests::Boundary::WaitingForGate);
-    let result = cassie.midge.with_collection_write_gates(&collections, || {
-        let outcome = (|| {
-            let mut current = current_policy(cassie, metadata);
-            attempted.clone_from(&current);
-            if current.schedule_state == RetentionScheduleState::Unscheduled {
-                return Err(QueryError::General(format!(
-                    "retention policy '{}' has no schedule",
-                    current.name
-                )));
-            }
-            if current.schedule_state == RetentionScheduleState::Suspended {
-                return Ok(0);
-            }
-            if current.pending_cutoff_us.is_none() {
-                let Some(next_due_at_us) = current.next_due_at_us else {
-                    return Err(QueryError::General(format!(
-                        "retention policy '{}' is missing its next due time",
-                        current.name
-                    )));
-                };
-                if tick < super::timestamp_from_micros(next_due_at_us)? {
-                    return Ok(0);
-                }
-                current.pending_cutoff_us = Some(tick_us);
-                current.pending_last_row_id = None;
-                current.pending_scanned_rows = 0;
-                current.pending_deleted_rows = 0;
-                current.pending_skipped_rows = 0;
-                attempted.clone_from(&current);
-            }
-            stage_and_publish_batch(cassie, current, controls)
-        })();
-        record_failed_attempt(cassie, &attempted, &outcome);
-        outcome
+    let due = prepare_due_window(&mut metadata, tick);
+    let attempted = metadata.clone();
+    let result = due.and_then(|is_due| {
+        if is_due {
+            stage_and_publish_batch(cassie, metadata, controls)
+        } else {
+            Ok(0)
+        }
     });
-    result.and_then(|deleted| command_count(deleted, controls))
+    finish_attempt(cassie, owner, &attempted, result, controls)
+}
+
+fn prepare_due_window(
+    metadata: &mut RetentionPolicyMeta,
+    tick: time::OffsetDateTime,
+) -> Result<bool, QueryError> {
+    match metadata.schedule_state {
+        RetentionScheduleState::Unscheduled => {
+            return Err(QueryError::General(format!(
+                "retention policy '{}' has no schedule",
+                metadata.name
+            )));
+        }
+        RetentionScheduleState::Suspended => return Ok(false),
+        RetentionScheduleState::Active => {}
+    }
+    if metadata.pending_cutoff_us.is_some() {
+        return Ok(true);
+    }
+    let Some(next_due_at_us) = metadata.next_due_at_us else {
+        return Err(QueryError::General(format!(
+            "retention policy '{}' is missing its next due time",
+            metadata.name
+        )));
+    };
+    if tick < super::timestamp_from_micros(next_due_at_us)? {
+        return Ok(false);
+    }
+    metadata.pending_cutoff_us = Some(super::timestamp_micros(tick)?);
+    metadata.pending_last_row_id = None;
+    metadata.pending_scanned_rows = 0;
+    metadata.pending_deleted_rows = 0;
+    metadata.pending_skipped_rows = 0;
+    Ok(true)
 }
 
 pub(super) fn replay_pending(
     cassie: &Cassie,
-    metadata: &RetentionPolicyMeta,
+    owner: &RetentionOwner,
+    metadata: RetentionPolicyMeta,
     at: &str,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     // Parse the requested AT value for SQL validation, but keep the durable
     // original DUE AT instant while a scheduled window is unfinished.
     let _requested_at = super::parse_timestamp(at)?;
-    let collections = cassie.referential_write_collections(&metadata.collection);
-    let mut attempted = metadata.clone();
-    let result = cassie.midge.with_collection_write_gates(&collections, || {
-        let outcome = (|| {
-            let current = current_policy(cassie, metadata);
-            attempted.clone_from(&current);
-            if current.pending_cutoff_us.is_none() {
-                return Ok(0);
-            }
-            stage_and_publish_batch(cassie, current, controls)
-        })();
-        record_failed_attempt(cassie, &attempted, &outcome);
-        outcome
-    });
-    result.and_then(|deleted| command_count(deleted, controls))
+    let attempted = metadata.clone();
+    let result = stage_and_publish_batch(cassie, metadata, controls);
+    finish_attempt(cassie, owner, &attempted, result, controls)
 }
 
-fn current_policy(cassie: &Cassie, fallback: &RetentionPolicyMeta) -> RetentionPolicyMeta {
-    cassie
-        .catalog
-        .get_retention_policy(&fallback.name)
-        .unwrap_or_else(|| fallback.clone())
-}
-
-/// Records a failed attempt while the caller still holds the collection write
-/// gates, so an overlapping tick cannot commit progress between the durable
-/// reread in [`persist_failure`] and its metadata write.
-fn record_failed_attempt(
+fn finish_attempt(
     cassie: &Cassie,
+    owner: &RetentionOwner,
     attempted: &RetentionPolicyMeta,
-    outcome: &Result<u64, QueryError>,
-) {
-    if let Err(error) = outcome {
-        persist_failure(cassie, attempted.clone(), error);
+    outcome: Result<u64, QueryError>,
+    controls: &QueryExecutionControls,
+) -> Result<QueryResult, QueryError> {
+    if let Err(error) = &outcome {
+        persist_failure(cassie, owner, attempted, error, controls);
     }
+    outcome.and_then(|deleted| command_count(deleted, controls))
 }
 
 struct StagedRetentionRows {
@@ -323,31 +310,32 @@ fn command_count(
     Ok(output.finish()?)
 }
 
-fn persist_failure(cassie: &Cassie, mut metadata: RetentionPolicyMeta, error: &QueryError) {
-    let persisted = cassie
-        .midge
-        .list_retention_policies()
-        .ok()
-        .and_then(|policies| {
-            policies
-                .into_iter()
-                .find(|policy| policy.name == metadata.name)
-        });
-    if let Some(current) = persisted.filter(|current| {
-        current.last_successful_cutoff_us != metadata.last_successful_cutoff_us
-            || current.pending_scanned_rows > metadata.pending_scanned_rows
-            || current.pending_deleted_rows > metadata.pending_deleted_rows
-            || current.pending_skipped_rows > metadata.pending_skipped_rows
-    }) {
-        metadata = current;
-    }
+/// Publish only failure diagnostics against the verified current owner.
+/// A failed first batch can also establish its intended cutoff.
+fn persist_failure(
+    cassie: &Cassie,
+    owner: &RetentionOwner,
+    attempted: &RetentionPolicyMeta,
+    error: &QueryError,
+    controls: &QueryExecutionControls,
+) {
     let message = error.to_string();
-    metadata.state = crate::catalog::RetentionPolicyState::Error;
-    metadata.last_error = Some(message.clone());
-    metadata.last_failure = Some(message);
-    let _ = cassie.midge.put_retention_policy(&metadata);
-    cassie.catalog.register_retention_policy(metadata.clone());
     cassie
         .runtime
-        .record_retention_error(metadata.name, error.to_string());
+        .record_retention_error(attempted.name.clone(), message.clone());
+    let Ok(Some(mut current)) = owner.reload(cassie, controls) else {
+        return;
+    };
+    if current.pending_cutoff_us.is_none()
+        && attempted.pending_last_row_id.is_none()
+        && current.last_successful_cutoff_us == attempted.last_successful_cutoff_us
+        && current.next_due_at_us == attempted.next_due_at_us
+        && current.schedule_state == attempted.schedule_state
+    {
+        current.pending_cutoff_us = attempted.pending_cutoff_us;
+    }
+    current.state = crate::catalog::RetentionPolicyState::Error;
+    current.last_error = Some(message.clone());
+    current.last_failure = Some(message);
+    let _ = super::publish_policy(cassie, current);
 }

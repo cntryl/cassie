@@ -311,6 +311,7 @@ fn should_reject_a_prebound_retention_create_for_an_existing_policy() {
     // Act
     let stale = create_retention_policy(
         &cassie,
+        None,
         &request,
         &cassie.runtime.query_controls(Instant::now()),
     );
@@ -339,6 +340,7 @@ fn should_allow_prebound_retention_create_if_not_exists_without_a_target() {
     // Act
     let duplicate = create_retention_policy(
         &cassie,
+        None,
         &request,
         &cassie.runtime.query_controls(Instant::now()),
     )

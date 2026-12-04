@@ -2,11 +2,12 @@
 
 use super::{Cassie, CassieError};
 use crate::app::query_implicit_ddl::lock_publication;
-use crate::catalog::{Catalog, DatabaseMeta, MaintenanceDebtMeta};
+use crate::catalog::{Catalog, DatabaseMeta, IndexMeta, MaintenanceDebtMeta};
 use crate::midge::adapter::{
     PublicationControlScope, RestoredDatabaseCatalog, StagedDatabaseFamily,
 };
 use crate::runtime::QueryExecutionControls;
+use cassie_core::catalog::object_identity::available_legacy_index_oid;
 use std::time::Instant;
 
 impl Cassie {
@@ -44,7 +45,7 @@ impl Cassie {
     ) -> Result<parking_lot::MutexGuard<'_, ()>, CassieError> {
         #[cfg(test)]
         super::publication_tests::pause_at(super::publication_tests::HydrationPoint::BeforeLoading);
-        let catalog = self
+        let mut catalog = self
             .midge
             .prepare_staged_database_restore(staged, source, entries)?;
         #[cfg(test)]
@@ -64,20 +65,58 @@ impl Cassie {
                 staged.metadata.name
             )));
         }
+        let reassigned_indexes =
+            assign_restored_index_oids(&self.publication_catalog, &mut catalog.indexes)?;
         // Retain feedback serialization after the app writer leaves so stale
         // records can be retired before a reader persists new-epoch feedback.
         let feedback = self.feedback_persistence_lock.lock();
-        let schema_epoch =
-            self.midge
-                .publish_staged_database_restore(staged, catalog, |owner, catalog| {
-                    install_restored_database(&self.publication_catalog, owner, catalog);
-                })?;
+        let schema_epoch = self.midge.publish_staged_database_restore(
+            staged,
+            catalog,
+            &reassigned_indexes,
+            |owner, catalog| {
+                install_restored_database(&self.publication_catalog, owner, catalog);
+            },
+        )?;
         self.runtime.record_storage_access("schema", true, true);
         self.runtime.set_schema_epoch(schema_epoch);
         self.invalidate_plan_cache();
         self.runtime.invalidate_execution_result_cache();
         Ok(feedback)
     }
+}
+
+fn assign_restored_index_oids(
+    live: &Catalog,
+    indexes: &mut [IndexMeta],
+) -> Result<Vec<IndexMeta>, CassieError> {
+    if indexes.iter().all(|index| index.catalog_oid().is_some()) {
+        return Ok(Vec::new());
+    }
+    let mut occupied = live.registered_index_oids();
+    occupied.extend(indexes.iter().filter_map(IndexMeta::catalog_oid));
+    let mut reassigned = Vec::new();
+    for index in indexes
+        .iter_mut()
+        .filter(|index| index.catalog_oid().is_none())
+    {
+        let candidate = crate::catalog::object_identity::catalog_index_oid(index);
+        let oid = available_legacy_index_oid(candidate, |oid| occupied.contains(&oid));
+        occupied.insert(oid);
+        index.set_catalog_oid_if_missing(oid);
+        if index.catalog_oid() != Some(oid) {
+            return Err(CassieError::Parse(format!(
+                "restored index '{}' has an invalid catalog OID",
+                index.name
+            )));
+        }
+        // Hydration can reproduce the original candidate. A collision's
+        // replacement must stay reserved when startup visits databases anew.
+        if oid != candidate {
+            reassigned.push(index.clone());
+        }
+    }
+    Ok(reassigned)
 }
 
 fn install_restored_database(

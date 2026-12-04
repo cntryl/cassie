@@ -2,10 +2,10 @@
 
 use super::{DatabaseMeta, Midge, StagedDatabaseFamily};
 use crate::adapter::database_catalog_rewrite::{
-    key_family, rewrite_catalog_value, rewrite_key_component, rewrite_string_list,
-    validate_database_catalog_entry,
+    key_family, rewrite_catalog_value, rewrite_index_catalog_entry, rewrite_key_component,
+    rewrite_string_list, validate_database_catalog_entry,
 };
-use crate::adapter::{CassieError, RawStorageEntry, TransactionMode};
+use crate::adapter::{key_encoding, CassieError, IndexMeta, RawStorageEntry, TransactionMode};
 use crate::catalog::graph_schema::graph_schema_namespace;
 
 mod catalog;
@@ -62,6 +62,9 @@ impl Midge {
                         .map_err(|error| CassieError::Parse(error.to_string()))?;
                     (key, value)
                 }
+                "index" | "index-publication" => {
+                    rewrite_index_catalog_entry(family, &value, source, target)?
+                }
                 _ => (
                     rewrite_key_component(&key, source, target),
                     rewrite_catalog_value(family, &value, source, target)?,
@@ -83,6 +86,7 @@ impl Midge {
         &self,
         staged: &StagedDatabaseFamily,
         catalog: RestoredDatabaseCatalog,
+        reassigned_indexes: &[IndexMeta],
         install: impl FnOnce(&DatabaseMeta, RestoredDatabaseCatalog),
     ) -> Result<u64, CassieError> {
         if catalog.owner != staged.metadata {
@@ -93,6 +97,7 @@ impl Midge {
             |name| format!("restore target database '{name}' already exists"),
             |tx| {
                 let mut catalog = catalog;
+                self.write_restored_index_oids(staged, reassigned_indexes)?;
                 if let Some(graph_schema) = catalog.graph_namespace_to_stage.take() {
                     let (namespace, types) = self.stage_restored_graph_schema(
                         staged,
@@ -113,5 +118,30 @@ impl Midge {
                 schema_epoch
             },
         )
+    }
+
+    fn write_restored_index_oids(
+        &self,
+        staged: &StagedDatabaseFamily,
+        indexes: &[IndexMeta],
+    ) -> Result<(), CassieError> {
+        if indexes.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.begin_raw_adapter_tx(staged.handle.id(), TransactionMode::ReadWrite)?;
+        for index in indexes {
+            let key = key_encoding::index_key(&index.collection, &index.name);
+            if tx.get(&key).map_err(CassieError::from)?.is_none() {
+                return Err(CassieError::Execution(format!(
+                    "restored index '{}' is missing from the staged family",
+                    index.name
+                )));
+            }
+            let value =
+                serde_json::to_vec(index).map_err(|error| CassieError::Parse(error.to_string()))?;
+            tx.put(key, value, None).map_err(CassieError::from)?;
+        }
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)
     }
 }

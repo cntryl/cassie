@@ -1,6 +1,8 @@
-use super::{CassieError, Midge, RawStorageEntry};
+use super::{
+    index_publication::PendingIndexPublication, key_encoding, CassieError, Midge, RawStorageEntry,
+};
 use crate::catalog::{
-    canonical_relation_name, canonical_schema_name, parse_name, ParsedName, ViewMeta,
+    canonical_relation_name, canonical_schema_name, parse_name, IndexMeta, ParsedName, ViewMeta,
 };
 
 const DATABASE_NAME_COMPONENT_INDEX: usize = 3;
@@ -319,6 +321,27 @@ pub(super) fn rewrite_catalog_value(
     serde_json::to_vec(&value).map_err(|error| CassieError::Parse(error.to_string()))
 }
 
+pub(super) fn rewrite_index_catalog_entry(
+    family: &str,
+    raw: &[u8],
+    source: &str,
+    target: &str,
+) -> Result<RawStorageEntry, CassieError> {
+    let value = rewrite_catalog_value(family, raw, source, target)?;
+    // The index name is itself a scoped identifier stored in a single
+    // LexKey component. Rebuild the key from the retargeted definition.
+    let key = if family == "index" {
+        serde_json::from_slice::<IndexMeta>(&value)
+            .map(|index| key_encoding::index_key(&index.collection, &index.name))
+    } else {
+        serde_json::from_slice::<PendingIndexPublication>(&value).map(|pending| {
+            key_encoding::index_publication_key(&pending.index.collection, &pending.index.name)
+        })
+    }
+    .map_err(|error| CassieError::Parse(format!("invalid restored {family} record: {error}")))?;
+    Ok((key, value))
+}
+
 fn rewrite_view(raw: &[u8], source: &str, target: &str) -> Result<Vec<u8>, CassieError> {
     let mut view: ViewMeta = serde_json::from_slice(raw)
         .map_err(|error| CassieError::Parse(format!("invalid view in database image: {error}")))?;
@@ -468,8 +491,9 @@ pub(super) fn rewrite_string_list(
 #[cfg(test)]
 mod tests {
     use super::{
-        is_database_catalog_entry, rewrite_catalog_value, rewrite_database_data_entry,
-        rewrite_key_component,
+        is_database_catalog_entry, key_encoding, rewrite_catalog_value,
+        rewrite_database_data_entry, rewrite_index_catalog_entry, rewrite_key_component,
+        PendingIndexPublication,
     };
 
     #[test]
@@ -668,6 +692,44 @@ mod tests {
             rewritten["vector_backfill"]["vector_index"]["collection"],
             "restored.public.items"
         );
+    }
+
+    #[test]
+    fn should_retarget_a_pending_index_publication_key() {
+        // Arrange
+        let value = serde_json::json!({
+            "state": "Prepared",
+            "index": {
+                "collection": "analytics.public.items",
+                "name": "analytics.public.items_by_value",
+                "field": "value",
+                "kind": "scalar",
+                "unique": false,
+                "options": {}
+            },
+            "target_generation": 7
+        });
+
+        // Act
+        let (key, payload) = rewrite_index_catalog_entry(
+            "index-publication",
+            &serde_json::to_vec(&value).unwrap(),
+            "analytics",
+            "restored",
+        )
+        .expect("retarget the prepared record");
+        let pending: PendingIndexPublication = serde_json::from_slice(&payload).unwrap();
+
+        // Assert
+        assert_eq!(
+            key,
+            key_encoding::index_publication_key(
+                "restored.public.items",
+                "restored.public.items_by_value"
+            )
+        );
+        assert_eq!(pending.index.name, "restored.public.items_by_value");
+        assert_eq!(pending.target_generation, 7);
     }
 
     #[test]

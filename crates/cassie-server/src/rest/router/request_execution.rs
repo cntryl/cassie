@@ -290,12 +290,13 @@ where
     } = context;
     let write_timeout = Duration::from_millis(cassie.runtime().limits().rest_write_timeout_ms);
     let dispatch_shutdown = Arc::clone(&shutdown);
+    let (connection_work, mut workers_finished) = tokio::sync::mpsc::channel(1);
     let service = service_fn(move |request: Request<hyper::body::Incoming>| {
         let cassie = Arc::clone(&cassie);
         let admin_ui = Arc::clone(&admin_ui);
         let oidc = oidc.clone();
         let shutdown = Arc::clone(&dispatch_shutdown);
-        async move {
+        connections::CONNECTION_WORK.scope(connection_work.clone(), async move {
             if shutdown.is_requested() {
                 let mut response = super::json_response(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -316,33 +317,38 @@ where
                 oidc.as_deref(),
             )
             .await
-        }
+        })
     });
-    let connection = http1::Builder::new()
-        .timer(TokioTimer::new())
-        .header_read_timeout(REST_HEADER_READ_TIMEOUT)
-        .max_buf_size(MAX_REST_HEADER_BYTES)
-        .serve_connection(
-            TokioIo::new(crate::transport::TimedWriteTransport::new(
-                stream,
-                write_timeout,
-            )),
-            service,
-        );
-    tokio::pin!(connection);
-    let result = tokio::select! {
-        biased;
-        () = shutdown.wait() => {
-            connection.as_mut().graceful_shutdown();
-            connection.await
+    let result = {
+        let connection = http1::Builder::new()
+            .timer(TokioTimer::new())
+            .header_read_timeout(REST_HEADER_READ_TIMEOUT)
+            .max_buf_size(MAX_REST_HEADER_BYTES)
+            .serve_connection(
+                TokioIo::new(crate::transport::TimedWriteTransport::new(
+                    stream,
+                    write_timeout,
+                )),
+                service,
+            );
+        tokio::pin!(connection);
+        tokio::select! {
+            biased;
+            () = shutdown.wait() => {
+                connection.as_mut().graceful_shutdown();
+                connection.await
+            }
+            result = &mut connection => result,
         }
-        result = &mut connection => result,
     };
     #[cfg(test)]
     lifecycle_test_hooks::connection_closed();
     if let Err(error) = result {
         tracing::warn!(%error, "rest connection error");
     }
+    // Hyper has released the service and its sender. Admitted work keeps the
+    // accepted connection task owned until its last completion sender drops.
+    let _ = workers_finished.recv().await;
 }
 
 #[derive(Clone)]
@@ -443,7 +449,9 @@ impl RestRequestExecution {
         } = lifecycle_test_hooks::take(operation_name);
         #[cfg(test)]
         let absolute_deadline = test_deadline.unwrap_or(absolute_deadline);
+        let connection_work = connections::current_work();
         let mut worker = task::spawn_blocking(move || {
+            let _connection_work = connection_work;
             let _worker_permit = worker_permit;
             let _auth_permit = auth_permit;
             let _publication_controls =
@@ -614,14 +622,23 @@ pub(super) async fn run_rest_blocking_route_with_cancellation(
                     .await
             };
             match registration {
-                Some(registration) => registration
-                    .finish_after_worker(worker)
-                    .await
-                    .unwrap_or_else(|error| {
-                        Err(RestBlockingError::Engine(CassieError::StorageRetryable(
-                            format!("rest query operation completion failed: {error}").into(),
-                        )))
-                    }),
+                Some(registration) => {
+                    // The detached task retains this sender in its outcome
+                    // until it finishes the operation registration.
+                    let connection_work = connections::current_work();
+                    registration
+                        .finish_after_worker(async move { (worker.await, connection_work) })
+                        .await
+                        .map_or_else(
+                            |error| {
+                                Err(RestBlockingError::Engine(CassieError::StorageRetryable(
+                                    format!("rest query operation completion failed: {error}")
+                                        .into(),
+                                )))
+                            },
+                            |(outcome, _connection_work)| outcome,
+                        )
+                }
                 None => worker.await,
             }
         }

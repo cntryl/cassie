@@ -1,11 +1,22 @@
 //! Admission and task ownership for accepted REST sockets.
 
+use std::convert::Infallible;
+
 use super::{
     serve_admission_rejection_until, serve_application, serve_tls_application, AcceptedConnection,
     Arc, Cassie, Duration, Instant, Semaphore,
 };
 use tokio::net::TcpStream;
+use tokio::sync::mpsc;
 use tokio::task::JoinSet;
+
+tokio::task_local! {
+    pub(super) static CONNECTION_WORK: mpsc::Sender<Infallible>;
+}
+
+pub(super) fn current_work() -> Option<mpsc::Sender<Infallible>> {
+    CONNECTION_WORK.try_with(Clone::clone).ok()
+}
 
 pub(super) struct AcceptedConnections {
     pub(super) tasks: JoinSet<()>,

@@ -1,16 +1,15 @@
 use super::expr::split_csv;
 use super::lexical::strip_keyword_suffix;
 use super::{
-    find_matching_paren, find_top_level_keyword, parse_optional_role_password, split_keyword,
-    strip_parentheses, AlterIndexOperation, AlterIndexStatement, AlterRoleStatement,
-    AlterSchemaOperation, AlterSchemaStatement, AlterSequenceStatement, AlterTableOperation,
-    AlterTableStatement, ConstraintCheck, ConstraintOperator, CreateDatabaseStatement,
-    CreateIndexStatement, CreateRoleStatement, CreateSchemaStatement, CreateSequenceStatement,
-    CreateTableStatement, DataType, DatabaseConnectPrivilegeStatement, DropDatabaseStatement,
-    DropIndexStatement, DropRoleStatement, DropSchemaStatement, DropSequenceStatement,
-    DropTableStatement, Expr, FieldConstraint, FieldDefinition, HashSet, IndexKind,
-    ObjectPrivilegeStatement, ObjectPrivilegeTarget, ParsedStatement, QueryStatement, SqlError,
-    Value,
+    find_matching_paren, find_top_level_keyword, parse_optional_role_password, strip_parentheses,
+    AlterIndexOperation, AlterIndexStatement, AlterRoleStatement, AlterSchemaOperation,
+    AlterSchemaStatement, AlterSequenceStatement, AlterTableOperation, AlterTableStatement,
+    ConstraintCheck, ConstraintOperator, CreateDatabaseStatement, CreateIndexStatement,
+    CreateRoleStatement, CreateSchemaStatement, CreateSequenceStatement, CreateTableStatement,
+    DataType, DatabaseConnectPrivilegeStatement, DropDatabaseStatement, DropIndexStatement,
+    DropRoleStatement, DropSchemaStatement, DropSequenceStatement, DropTableStatement, Expr,
+    FieldConstraint, FieldDefinition, HashSet, IndexKind, ObjectPrivilegeStatement,
+    ObjectPrivilegeTarget, ParsedStatement, QueryStatement, SqlError, Value,
 };
 use cassie_core::catalog::declarations::RoleObjectPrivilege;
 
@@ -468,23 +467,50 @@ fn parse_alter_drop_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
 
 fn parse_alter_rename_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
     let rest = raw["rename column".len()..].trim();
-    let (from, to) = split_keyword(rest, "to")
-        .ok_or_else(|| SqlError::new("RENAME COLUMN requires TO clause".into()))?;
-    if from.split_whitespace().count() != 1 {
-        return Err(SqlError::new(
-            "RENAME COLUMN supports only one source column".into(),
+    let (from, after_from) = take_rename_column_operand(rest);
+    if !valid_rename_column_operand(from) {
+        return Err(SqlError::syntax(
+            "RENAME COLUMN requires a source column".into(),
         ));
     }
-    if to.split_whitespace().count() != 1 {
-        return Err(SqlError::new(
+    let rest = after_from.trim_start();
+    let keyword_end = super::lexical::pattern_end(rest, 0, "to")
+        .ok_or_else(|| SqlError::syntax("RENAME COLUMN requires TO clause".into()))?;
+    let (to, trailing) = take_rename_column_operand(rest[keyword_end..].trim());
+    if !valid_rename_column_operand(to) || !trailing.is_empty() {
+        return Err(SqlError::syntax(
             "RENAME COLUMN supports only one target column".into(),
         ));
     }
     Ok(AlterTableOperation::RenameColumn {
-        from: parse_column_reference(from)?,
-        to: parse_column_identifier(to)?,
+        from: parse_column_reference(from).map_err(|error| SqlError::syntax(error.to_string()))?,
+        to: parse_column_identifier(to).map_err(|error| SqlError::syntax(error.to_string()))?,
     })
 }
+
+fn take_rename_column_operand(raw: &str) -> (&str, &str) {
+    let end = if raw.starts_with('"') {
+        super::lexical::quoted_end(raw, 0)
+    } else {
+        raw.find(char::is_whitespace)
+    }
+    .unwrap_or(raw.len());
+    raw.split_at(end)
+}
+
+fn valid_rename_column_operand(operand: &str) -> bool {
+    // The binder validates against trimmed field names. Keep outer whitespace
+    // outside the supported spelling while preserving spaces inside a name.
+    !operand.is_empty()
+        && operand
+            .strip_prefix('"')
+            .and_then(|body| body.strip_suffix('"'))
+            .is_none_or(|body| body.trim() == body)
+}
+
+#[cfg(test)]
+#[path = "schema_rename_column_tests.rs"]
+mod rename_column_tests;
 
 pub(super) fn parse_create_sequence_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     schema_sequences::parse_create_sequence_statement(sql)

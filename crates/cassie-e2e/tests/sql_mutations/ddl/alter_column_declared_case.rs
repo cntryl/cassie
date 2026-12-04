@@ -112,3 +112,38 @@ fn should_attach_alter_column_changes_to_the_declared_column() {
     );
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_preserve_column_identity_through_quoted_renames() {
+    // Arrange
+    let fixture = crate::support_sql_fixture::sql_fixture(
+        "rename-delimited-column",
+        &[
+            "CREATE TABLE quoted_rename (label TEXT)",
+            "INSERT INTO quoted_rename VALUES ('stored value')",
+        ],
+    );
+    let catalog_query =
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'quoted_rename'";
+
+    // Act
+    fixture
+        .execute(r#"ALTER TABLE quoted_rename RENAME COLUMN label TO "Event TO ""Label""""#)
+        .expect("rename to exact delimited name");
+    let delimited_value = fixture.rows(r#"SELECT "Event TO ""Label""" FROM quoted_rename"#);
+    let delimited_catalog = fixture.rows(catalog_query);
+    fixture
+        .execute(
+            r#"ALTER TABLE quoted_rename RENAME COLUMN "Event TO ""Label""" TO published_label"#,
+        )
+        .expect("rename from exact delimited name");
+    let final_value = fixture.rows("SELECT published_label FROM quoted_rename");
+    let final_catalog = fixture.rows(catalog_query);
+
+    // Assert
+    let text_row = |value: &str| vec![vec![Value::String(value.to_owned())]];
+    assert_eq!(delimited_value, text_row("stored value"));
+    assert_eq!(delimited_catalog, text_row("Event TO \"Label\""));
+    assert_eq!(final_value, delimited_value);
+    assert_eq!(final_catalog, text_row("published_label"));
+}

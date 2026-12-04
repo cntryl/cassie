@@ -771,6 +771,20 @@ impl Midge {
         Ok(())
     }
 
+    /// Serializes a role metadata change and its live catalog publication.
+    ///
+    /// # Errors
+    /// Returns an error when Schema is unavailable, admission is interrupted, or
+    /// the operation fails.
+    #[doc(hidden)]
+    pub fn with_role_publication<T>(
+        &self,
+        operation: impl FnOnce() -> Result<T, CassieError>,
+    ) -> Result<T, CassieError> {
+        self.ensure_families_ready()?;
+        self.with_schema_publication(operation)
+    }
+
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.

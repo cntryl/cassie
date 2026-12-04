@@ -213,6 +213,7 @@ impl Cassie {
         self.store_new_role(
             RoleMeta::new(normalized, login, false, password_hash),
             database,
+            if_not_exists,
         )
     }
 
@@ -245,15 +246,52 @@ impl Cassie {
         &self,
         mut role: RoleMeta,
         database: &str,
+        if_not_exists: bool,
     ) -> Result<(), CassieError> {
-        role.grant_database(database);
-        role.object_id = self.midge.allocate_object_id()?;
-        self.midge.put_role(&role).map_err(|error| {
-            CassieError::Storage(format!("persist role '{}': {error}", role.name))
+        let created = self.midge.with_role_publication(|| {
+            if self.midge.get_role(&role.name)?.is_some() {
+                if if_not_exists {
+                    return Ok(false);
+                }
+                return Err(CassieError::Planner(format!(
+                    "role '{}' already exists",
+                    role.name
+                )));
+            }
+            role.grant_database(database);
+            role.object_id = self.midge.allocate_object_id()?;
+            self.midge.put_role(&role).map_err(|error| {
+                CassieError::Storage(format!("persist role '{}': {error}", role.name))
+            })?;
+            self.catalog.register_role(role);
+            Ok(true)
         })?;
-        self.catalog.register_role(role);
-        self.bump_schema_epoch_and_invalidate_query_cache()?;
+        if created {
+            self.bump_schema_epoch_and_invalidate_query_cache()?;
+        }
         Ok(())
+    }
+
+    fn with_current_role(
+        &self,
+        observed: &RoleMeta,
+        operation: impl FnOnce(RoleMeta) -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        self.midge.with_role_publication(|| {
+            // Other commands may have updated the same role while we waited.
+            // A same-name replacement does not inherit an outstanding change.
+            let name = &observed.name;
+            let current = self
+                .midge
+                .get_role(name)
+                .map_err(|error| CassieError::Storage(format!("load role '{name}': {error}")))?
+                .filter(|current| current.object_id == observed.object_id)
+                .ok_or_else(|| CassieError::CatalogObjectNotFound {
+                    kind: CatalogObjectKind::Role,
+                    name: name.clone(),
+                })?;
+            operation(current)
+        })
     }
 
     /// # Errors
@@ -266,7 +304,7 @@ impl Cassie {
         password: Option<String>,
     ) -> Result<(), CassieError> {
         let normalized = normalize_role_name(name);
-        let Some(mut role) = self.lookup_role(&normalized)? else {
+        let Some(observed) = self.lookup_role(&normalized)? else {
             return Err(CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Role,
                 name: normalized,
@@ -276,7 +314,7 @@ impl Cassie {
         #[cfg(test)]
         connect_concurrency_tests::pause_after_role_lookup();
 
-        if role.is_admin {
+        if observed.is_admin {
             if let Some(false) = login {
                 return Err(CassieError::Unsupported(
                     "cannot disable the bootstrap admin role".into(),
@@ -284,7 +322,7 @@ impl Cassie {
             }
         }
 
-        if role.aws_iam_login && password.is_some() {
+        if observed.aws_iam_login && password.is_some() {
             return Err(CassieError::Unsupported(
                 "AWS IAM external roles cannot have a password".into(),
             ));
@@ -296,24 +334,25 @@ impl Cassie {
             ));
         }
 
-        if let Some(login) = login {
-            role.can_login = login;
-        }
-
-        if let Some(password) = password {
-            role.password_hash = Some(hash_password(&password)?);
-        }
-
-        if role.can_login && !role.aws_iam_login && role.password_hash.is_none() {
-            return Err(CassieError::Planner(
-                "login roles require a password".into(),
-            ));
-        }
-
-        self.midge
-            .put_role(&role)
-            .map_err(|error| CassieError::Storage(format!("persist role '{name}': {error}")))?;
-        self.catalog.register_role(role);
+        let password_hash = password.as_deref().map(hash_password).transpose()?;
+        self.with_current_role(&observed, |mut role| {
+            if let Some(login) = login {
+                role.can_login = login;
+            }
+            if let Some(password_hash) = password_hash {
+                role.password_hash = Some(password_hash);
+            }
+            if role.can_login && !role.aws_iam_login && role.password_hash.is_none() {
+                return Err(CassieError::Planner(
+                    "login roles require a password".into(),
+                ));
+            }
+            self.midge
+                .put_role(&role)
+                .map_err(|error| CassieError::Storage(format!("persist role '{name}': {error}")))?;
+            self.catalog.register_role(role);
+            Ok(())
+        })?;
         self.bump_schema_epoch_and_invalidate_query_cache()?;
         Ok(())
     }
@@ -525,7 +564,7 @@ impl Cassie {
         }
         self.ensure_database_exists(database)?;
         let normalized = normalize_role_name(role_name);
-        let Some(mut role) = self.lookup_role(&normalized)? else {
+        let Some(observed) = self.lookup_role(&normalized)? else {
             return Err(CassieError::CatalogObjectNotFound {
                 kind: CatalogObjectKind::Role,
                 name: normalized,
@@ -533,20 +572,24 @@ impl Cassie {
         };
         #[cfg(test)]
         connect_concurrency_tests::pause_after_role_lookup();
-        if role.is_admin {
-            return Err(CassieError::Unsupported(
-                "bootstrap administrators always have access to every database".to_string(),
-            ));
-        }
-        if grant {
-            role.grant_database(database);
-        } else {
-            role.revoke_database(database);
-        }
-        self.midge.put_role(&role).map_err(|error| {
-            CassieError::Storage(format!("persist role database access: {error}"))
+        self.with_current_role(&observed, |mut role| {
+            self.ensure_database_exists(database)?;
+            if role.is_admin {
+                return Err(CassieError::Unsupported(
+                    "bootstrap administrators always have access to every database".to_string(),
+                ));
+            }
+            if grant {
+                role.grant_database(database);
+            } else {
+                role.revoke_database(database);
+            }
+            self.midge.put_role(&role).map_err(|error| {
+                CassieError::Storage(format!("persist role database access: {error}"))
+            })?;
+            self.catalog.register_role(role);
+            Ok(())
         })?;
-        self.catalog.register_role(role);
         self.bump_schema_epoch_and_invalidate_query_cache()
     }
 
@@ -555,7 +598,7 @@ impl Cassie {
     /// Returns an error when validation, storage, or execution fails.
     pub fn drop_role(&self, name: &str, if_exists: bool) -> Result<(), CassieError> {
         let normalized = normalize_role_name(name);
-        let Some(role) = self.lookup_role(&normalized)? else {
+        let Some(observed) = self.lookup_role(&normalized)? else {
             if if_exists {
                 return Ok(());
             }
@@ -565,18 +608,32 @@ impl Cassie {
             });
         };
 
-        if role.is_admin {
-            return Err(CassieError::Unsupported(
-                "cannot drop the bootstrap admin role".into(),
-            ));
+        let removed = self.with_current_role(&observed, |role| {
+            if role.is_admin {
+                return Err(CassieError::Unsupported(
+                    "cannot drop the bootstrap admin role".into(),
+                ));
+            }
+            self.midge
+                .delete_role(&normalized)
+                .map_err(|error| CassieError::Storage(format!("delete role '{name}': {error}")))?;
+            self.catalog
+                .unregister_role_object_grants_for_role(role.object_id);
+            self.catalog.unregister_role(&normalized);
+            Ok(())
+        });
+        if if_exists
+            && matches!(
+                &removed,
+                Err(CassieError::CatalogObjectNotFound {
+                    kind: CatalogObjectKind::Role,
+                    ..
+                })
+            )
+        {
+            return Ok(());
         }
-
-        self.midge
-            .delete_role(&normalized)
-            .map_err(|error| CassieError::Storage(format!("delete role '{name}': {error}")))?;
-        self.catalog
-            .unregister_role_object_grants_for_role(role.object_id);
-        self.catalog.unregister_role(&normalized);
+        removed?;
         self.bump_schema_epoch_and_invalidate_query_cache()?;
         Ok(())
     }

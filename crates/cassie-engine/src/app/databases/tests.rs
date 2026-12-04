@@ -266,6 +266,49 @@ fn should_reject_conditional_drop_of_a_nonempty_durable_only_owner() {
     );
 }
 
+#[test]
+fn should_remove_retired_extension_metadata_before_reusing_the_database_name() {
+    // Arrange
+    let cassie = fixture();
+    let root = cassie.create_session("root", None);
+    cassie.execute_sql(&root, CREATE, vec![]).unwrap();
+    let retired = cassie.midge.get_database(DATABASE).unwrap().unwrap();
+    let retired_session = cassie.create_session("root", Some(DATABASE.to_owned()));
+    for session in [&root, &retired_session] {
+        cassie
+            .execute_sql(session, "CREATE EXTENSION pgcrypto", vec![])
+            .unwrap();
+    }
+    let peer = cassie
+        .catalog
+        .get_extension("postgres", "pgcrypto")
+        .unwrap();
+    let removed = cassie.catalog.get_extension(DATABASE, "pgcrypto").unwrap();
+    assert_ne!(peer.object_id, removed.object_id);
+
+    // Act
+    cassie.execute_sql(&root, DROP_IF_PRESENT, vec![]).unwrap();
+    cassie.execute_sql(&root, CREATE, vec![]).unwrap();
+
+    // Assert
+    let replacement = cassie.midge.get_database(DATABASE).unwrap().unwrap();
+    assert_ne!(retired.physical_family, replacement.physical_family);
+    assert_eq!(cassie.midge.list_extensions().unwrap(), [peer.clone()]);
+    assert_eq!(cassie.catalog.get_extension(DATABASE, "pgcrypto"), None);
+    assert_eq!(
+        cassie.catalog.get_extension("postgres", "pgcrypto"),
+        Some(peer)
+    );
+    let replacement_session = cassie.create_session("root", Some(DATABASE.to_owned()));
+    assert!(cassie
+        .execute_sql(
+            &replacement_session,
+            "SELECT digest('hello', 'sha256')",
+            vec![]
+        )
+        .is_err());
+}
+
 struct RetryDirectory(PathBuf);
 
 impl RetryDirectory {

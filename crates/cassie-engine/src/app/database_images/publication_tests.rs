@@ -298,6 +298,7 @@ fn should_restore_extension_metadata_only_in_the_target_database() {
         .get_extension("postgres", "pgcrypto")
         .unwrap();
     imported.database = RESTORED.to_owned();
+    imported.schema = crate::catalog::canonical_schema_name(RESTORED, "public");
     let target = memory();
     let peer_session = target.create_session("root", None);
     sql(&target, &peer_session, "CREATE EXTENSION pgcrypto");

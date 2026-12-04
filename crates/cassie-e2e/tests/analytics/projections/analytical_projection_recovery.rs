@@ -249,9 +249,13 @@ fn should_reject_analytical_projection_with_mismatched_source_generation() {
             .catalog
             .get_materialized_projection("analytical_debt")
             .expect("projection metadata");
-        projection
+        projection.versions[0]
             .source_generations
-            .insert("postgres.public.analytical_debt_source".to_string(), 0);
+            .as_mut()
+            .expect("built version evidence")
+            .get_mut("postgres.public.analytical_debt_source")
+            .expect("source evidence")
+            .generation = 0;
         cassie.midge.put_projection_metadata(&projection).unwrap();
         cassie.catalog.register_projection_metadata(projection);
 
@@ -267,5 +271,84 @@ fn should_reject_analytical_projection_with_mismatched_source_generation() {
         // Assert
         assert_eq!(result.rows().len(), 1);
         assert_eq!(result.rows()[0][1], Value::Int64(10));
+        assert_eq!(
+            cassie.metrics()["projections"]["last_fallback_reason"].as_str(),
+            Some("stale-or-unverified")
+        );
+    });
+}
+
+#[test]
+fn should_use_base_rows_for_a_legacy_projection_until_refresh() {
+    // Arrange
+    let path = data_dir("legacy_analytical_projection_evidence");
+    let open = || {
+        Cassie::new_local_with_data_dir_and_config(
+            &path,
+            cassie::config::CassieRuntimeConfig::default(),
+        )
+        .expect("open local Cassie")
+    };
+    runtime().block_on(async {
+        let (cassie, _) = setup_source_and_projection(open());
+        let mut projection = cassie
+            .catalog
+            .get_materialized_projection("analytical_debt")
+            .expect("projection metadata");
+        projection.source_generations = projection.versions[0]
+            .source_generations
+            .take()
+            .expect("built version evidence")
+            .into_iter()
+            .map(|(source, evidence)| (source, evidence.generation))
+            .collect();
+        cassie.midge.put_projection_metadata(&projection).unwrap();
+        cassie.shutdown();
+        drop(cassie);
+
+        // Act
+        let reopened = open();
+        reopened.startup().unwrap();
+        let session = reopened.create_session("reader", None);
+        let legacy_rows = reopened
+            .execute_sql(
+                &session,
+                "SELECT amount FROM analytical_debt_source ORDER BY amount",
+                vec![],
+            )
+            .unwrap();
+        let legacy_metrics = reopened.metrics();
+        reopened
+            .execute_sql(
+                &session,
+                "REFRESH MATERIALIZED PROJECTION analytical_debt",
+                vec![],
+            )
+            .unwrap();
+        let refreshed_rows = reopened
+            .execute_sql(
+                &session,
+                "SELECT amount FROM analytical_debt_source WHERE amount >= 10 ORDER BY amount",
+                vec![],
+            )
+            .unwrap();
+        let refreshed_metrics = reopened.metrics();
+        reopened.shutdown();
+        drop(reopened);
+        std::fs::remove_dir_all(&path).expect("remove local fixture");
+
+        // Assert
+        assert_eq!(legacy_rows.rows(), vec![vec![Value::Int64(10)]]);
+        assert_eq!(refreshed_rows.rows(), legacy_rows.rows());
+        assert_eq!(
+            legacy_metrics["projections"]["last_fallback_reason"].as_str(),
+            Some("stale-or-unverified")
+        );
+        assert_eq!(
+            refreshed_metrics["projections"]["mixed_execution_optimized"].as_u64(),
+            legacy_metrics["projections"]["mixed_execution_optimized"]
+                .as_u64()
+                .map(|count| count + 1)
+        );
     });
 }

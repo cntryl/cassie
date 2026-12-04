@@ -11,11 +11,12 @@ directory; replication, remote coordination, and traffic movement remain externa
    activates it only after output rows and their row, range, and root hashes are durable.
 2. Source writes mark dependent projection metadata stale. Reads that cannot prove current source
    generations use authoritative source rows rather than an old projection output.
-3. `REFRESH MATERIALIZED PROJECTION <name>` rebuilds the active version under source and output
-   write gates, publishes hashes, and then publishes fresh metadata.
+3. `REFRESH MATERIALIZED PROJECTION <name>` rebuilds the active version from a pinned data
+   snapshot, publishes output and hashes, and then publishes fresh metadata.
 4. `ALTER MATERIALIZED PROJECTION <name> BUILD VERSION` creates the next inactive version. Version
    ids come from a persisted high-water ordinal and are never reused, even after `DROP ... VERSION`.
-   A failed or interrupted build is recorded as failed and never becomes query-visible.
+   A failed or interrupted build is recorded as failed and never becomes query-visible. The
+   active version keeps its own source evidence during an inactive build.
 5. `VERIFY PROJECTION <name> [VERSION <id>] MODE <mode>` persists an integrity report. Supported
    modes are `metadata_only`, `hashes_only`, `indexes_only`, and `full`.
 6. `ALTER MATERIALIZED PROJECTION <name> ACTIVATE VERSION <id>` atomically retires the previous
@@ -38,7 +39,14 @@ A cancellable replay can abandon its wait before publishing any progress.
 ## Base-table read equivalence
 
 Automatic analytical substitution requires a fresh, generation-verified, unrestricted
-single-table definition. Every column needed by the base query must be copied from the same
+single-table definition. Each version records its source relation identities and generations from
+the snapshot that supplied its output rows. A base-table read checks the selected active
+version's evidence against its own statement snapshot. Legacy versions and versions with
+incomplete evidence use base rows until refreshed. Retained `REPEATABLE READ` statements use
+base rows because their current row descriptors can change while the transaction retains
+its earlier data snapshot.
+
+Every column needed by the base query must be copied from the same
 base column under the same name. Filtered, limited, offset-restricted, distinct, grouped,
 joined, or computed projection definitions remain directly queryable but cannot substitute for base rows without
 an equivalence proof. Reserved row identities use authoritative base rows because projection

@@ -1,8 +1,8 @@
 #[path = "materialized_projection/query.rs"]
 mod query;
 use query::{
-    plan_projection_query, projection_binding_context, reject_nondeterministic_select,
-    reject_unsupported_sources,
+    capture_source_generations, plan_projection_query, projection_binding_context,
+    reject_nondeterministic_select, reject_unsupported_sources,
 };
 
 #[path = "materialized_projection_payload.rs"]
@@ -27,6 +27,9 @@ use super::{
 };
 use crate::midge::adapter::RootHashRecord;
 
+#[cfg(test)]
+#[path = "materialized_projection/freshness_tests.rs"]
+mod freshness_tests;
 #[cfg(test)]
 #[path = "materialized_projection_test_support.rs"]
 pub(super) mod test_support;
@@ -722,13 +725,17 @@ pub(super) fn build_specific_version(
         .ok_or_else(|| {
             QueryError::General(format!("projection version '{version_id}' does not exist"))
         })?;
-    // Only the defining SELECT borrows the refreshing transaction's snapshot
-    // and row overlay. The subsequent output and index writes use their DDL scope.
-    let rows = {
-        let read_controls = session
-            .filter(|_| super::plan_needs_statement_data(&build.logical))
-            .map(|session| {
-                super::entrypoints::statement_read_controls(cassie, Some(session), controls)
+    // The defining SELECT and evidence use the same data snapshot. Output
+    // and index writes then resume under the caller's DDL scope.
+    let (rows, source_generations) = {
+        let read_controls = super::plan_needs_statement_data(&build.logical)
+            .then(|| {
+                super::entrypoints::statement_read_controls_for_database(
+                    cassie,
+                    session,
+                    &context.database,
+                    controls,
+                )
             })
             .transpose()?;
         let _read = read_controls
@@ -743,18 +750,12 @@ pub(super) fn build_specific_version(
             &[],
             read_controls.as_ref().unwrap_or(controls),
         )?;
-        metadata.source_generations = materialized
-            .source_collections
-            .iter()
-            .filter_map(|source| {
-                cassie
-                    .midge
-                    .collection_generation(source)
-                    .ok()
-                    .map(|generation| (source.clone(), generation))
-            })
-            .collect();
-        rows
+        #[cfg(test)]
+        freshness_tests::after_defining_scan();
+        let source_generations = read_controls
+            .as_ref()
+            .and_then(|_| capture_source_generations(cassie, session, &build.source_collections));
+        (rows, source_generations)
     };
     let root = replace_output_rows(cassie, &output_collection, &build.schema, rows, controls)?;
     cassie
@@ -775,6 +776,7 @@ pub(super) fn build_specific_version(
         version.state = catalog::ProjectionVersionState::Built;
         version.last_error = None;
         version.verification = verification.clone();
+        version.source_generations = source_generations;
     }
     if let Some(materialized) = metadata.materialized.as_mut() {
         materialized.output_schema = build.schema;
@@ -782,7 +784,13 @@ pub(super) fn build_specific_version(
         materialized.last_built_ms = Some(now_ms());
     }
     metadata.rebuild_state = catalog::ProjectionRebuildState::Idle;
-    metadata.freshness = catalog::ProjectionFreshness::Fresh;
+    if metadata
+        .active_version
+        .as_deref()
+        .is_none_or(|active| active == version_id)
+    {
+        metadata.freshness = catalog::ProjectionFreshness::Fresh;
+    }
     metadata.hashes = cassie
         .midge
         .projection_hash_summary(&output_collection)

@@ -284,18 +284,10 @@ fn rewrite_schema_cleanup(value: &mut serde_json::Value, source: &str, target: &
 
 fn rewrite_projection(value: &mut serde_json::Value, source: &str, target: &str) {
     rewrite_fields(value, &["projection_id", "collection"], source, target);
+    rewrite_projection_generation_keys(value, source, target);
     let Some(object) = value.as_object_mut() else {
         return;
     };
-    if let Some(generations) = object
-        .get_mut("source_generations")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        let previous = std::mem::take(generations);
-        for (name, generation) in previous {
-            generations.insert(rewrite_scoped_name(&name, source, target), generation);
-        }
-    }
     if let Some(materialized) = object.get_mut("materialized") {
         rewrite_fields(materialized, &["name", "output_collection"], source, target);
         if let Some(collections) = materialized
@@ -311,10 +303,23 @@ fn rewrite_projection(value: &mut serde_json::Value, source: &str, target: &str)
     {
         for version in versions {
             rewrite_fields(version, &["output_collection"], source, target);
+            rewrite_projection_generation_keys(version, source, target);
         }
     }
     if let Some(integrity) = object.get_mut("integrity") {
         rewrite_fields(integrity, &["target"], source, target);
+    }
+}
+
+fn rewrite_projection_generation_keys(value: &mut serde_json::Value, source: &str, target: &str) {
+    if let Some(generations) = value
+        .get_mut("source_generations")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        let previous = std::mem::take(generations);
+        for (name, generation) in previous {
+            generations.insert(rewrite_scoped_name(&name, source, target), generation);
+        }
     }
 }
 
@@ -526,6 +531,9 @@ mod tests {
             "versions": [{
                 "version_id": "v1",
                 "output_collection": "analytics.public.__cassie_projection_summary_v1",
+                "source_generations": {
+                    "analytics.public.analytics": {"relation_id": 17, "generation": 4}
+                },
                 "last_error": "analytics"
             }],
             "integrity": {
@@ -555,6 +563,10 @@ mod tests {
         );
         assert_eq!(rewritten["materialized"]["options"]["note"], "analytics");
         assert_eq!(rewritten["versions"][0]["last_error"], "analytics");
+        assert_eq!(
+            rewritten["versions"][0]["source_generations"],
+            serde_json::json!({"restored.public.analytics": {"relation_id": 17, "generation": 4}})
+        );
         assert_eq!(
             rewritten["integrity"]["target"],
             "restored.public.__cassie_projection_summary_v1"

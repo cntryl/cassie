@@ -186,9 +186,9 @@
     ],
     "files": 1924,
     "rust_files": 1885,
-    "rust_test_declarations": 12029,
+    "rust_test_declarations": 12030,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12056,
+    "registered_rust_instances": 12057,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -2792,7 +2792,7 @@
       "name": "should_reject_analytical_projection_with_mismatched_source_generation",
       "current_file": "tests/analytics/projections/analytical_projection_recovery.rs",
       "line": 242,
-      "end_line": 271,
+      "end_line": 279,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -2801,6 +2801,37 @@
         {
           "suite": "analytics",
           "name": "analytical_projection_recovery::should_reject_analytical_projection_with_mismatched_source_generation"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "analytics",
+        "category": "projections",
+        "directory": "tests/analytics/projections",
+        "file": "tests/analytics/projections/analytical_projection_recovery.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/analytics/projections/analytical_projection_recovery.rs::should_use_base_rows_for_a_legacy_projection_until_refresh",
+      "name": "should_use_base_rows_for_a_legacy_projection_until_refresh",
+      "current_file": "tests/analytics/projections/analytical_projection_recovery.rs",
+      "line": 282,
+      "end_line": 354,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "analytics",
+          "name": "analytical_projection_recovery::should_use_base_rows_for_a_legacy_projection_until_refresh"
         }
       ],
       "attributes": [
@@ -374135,9 +374166,9 @@
       "current_file": "tests/analytics/projections/analytical_projection_recovery.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 271,
-      "sha256": "f49b01ce8df5b27dbcc9c27cac67ade932e0f60b9322014ebb2e0ac80ddb4c3d",
-      "test_declarations": 3,
+      "lines": 354,
+      "sha256": "a1c3b6ca6158d26c5d9f938aee78f300f7dbdafcfd1a54cf92bc785927b1082e",
+      "test_declarations": 4,
       "registered_suites": [
         "analytics"
       ],

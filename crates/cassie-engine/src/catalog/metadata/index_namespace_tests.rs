@@ -172,6 +172,7 @@ fn should_fail_closed_for_two_materialized_owners_of_one_output() {
                 retired_ms: None,
                 last_error: None,
                 verification: crate::catalog::ProjectionRebuildVerificationMeta::default(),
+                source_generations: None,
             });
         catalog.register_projection_metadata(projection);
     }

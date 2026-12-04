@@ -62,8 +62,15 @@ impl Midge {
     pub fn collection_generation(&self, collection: &str) -> Result<u64, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
+        Self::load_collection_generation_from_tx(&tx, &collection)
+    }
+
+    pub(in crate::adapter) fn load_collection_generation_from_tx(
+        tx: &crate::adapter::AdapterTransaction,
+        collection: &str,
+    ) -> Result<u64, CassieError> {
         let Some(raw) = tx
-            .get(&Self::collection_generation_key(&collection))
+            .get(&Self::collection_generation_key(collection))
             .map_err(CassieError::from)?
         else {
             return Ok(0);

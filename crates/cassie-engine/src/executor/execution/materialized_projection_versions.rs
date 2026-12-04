@@ -127,6 +127,7 @@ pub(super) fn build_projection_version(
         retired_ms: None,
         last_error: None,
         verification: catalog::ProjectionRebuildVerificationMeta::default(),
+        source_generations: None,
     });
     let output = empty_command("ALTER MATERIALIZED PROJECTION", controls)?;
     persist_projection_metadata(cassie, metadata.clone())?;

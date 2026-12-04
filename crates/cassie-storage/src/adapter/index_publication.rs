@@ -175,10 +175,10 @@ impl Midge {
         let _fresh_reads = super::NativeStatementReadScope::enter(None, None);
         let entries = {
             let tx = self.publication_guard_read(&collection, true)?;
-            collect_scan(
-                tx.scan(&Query::new().prefix(Self::index_publication_prefix().into()))
-                    .map_err(CassieError::from)?,
-            )?
+            let scan = tx
+                .scan(&Query::new().prefix(Self::index_publication_prefix().into()))
+                .map_err(CassieError::from)?;
+            collect_scan(scan)?
         };
         for (_, raw) in entries {
             let pending =

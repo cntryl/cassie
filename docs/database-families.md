@@ -56,7 +56,11 @@ owner or modify a replacement. Feedback, schema epoch updates and deferred
 cleanup run outside these storage guards.
 
 Before journaling an empty-only drop, Cassie holds the destination family's
-publication gate from the emptiness check through retirement. A raw native
+publication gate from the emptiness check through retirement. Persisted deferred
+cleanup for the destination blocks the drop with retryable SQLSTATE `55P03`
+before the journal or registry changes. This allows existing readers to finish
+and ordinary statement completion to reclaim the retired objects. A later drop
+still requires the physical emptiness check. A raw native
 write cannot enter that family after retirement is admitted. If Cassie has
 already returned a writable native transaction for the family, DROP fails
 before changing the catalog or physical data, even if the caller reports

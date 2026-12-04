@@ -261,6 +261,22 @@ impl Midge {
             .ok_or_else(|| CassieError::NotFound(format!("database '{name}' does not exist")))?;
         let handle = self.resolve_database_family(&metadata)?.handle;
         let data_tx = self.begin_raw_adapter_tx(handle.id(), TransactionMode::ReadOnly)?;
+        let pending_cleanup = data_tx
+            .scan(&Query::new().prefix(Self::schema_cleanup_prefix().into()))
+            .map_err(CassieError::from)?
+            .next()
+            .transpose()
+            .map_err(CassieError::from)?
+            .is_some();
+        if pending_cleanup {
+            return Err(CassieError::Transaction {
+                kind: super::TransactionErrorKind::LockNotAvailable,
+                message: format!(
+                    "database '{}' has deferred schema cleanup; retry DROP DATABASE",
+                    metadata.name
+                ),
+            });
+        }
         let has_data = collect_scan(data_tx.scan(&Query::new()).map_err(CassieError::from)?)?
             .into_iter()
             .any(|(key, _)| key_encoding::is_retained_database_data_key(&key));

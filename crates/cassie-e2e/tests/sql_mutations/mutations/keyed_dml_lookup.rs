@@ -362,7 +362,7 @@ fn should_scan_for_a_table_changed_by_the_open_transaction() {
     // Act
     let updated = run(
         &fixture,
-        "UPDATE keyed_events SET status = 'x' WHERE id = 2001",
+        "UPDATE keyed_events SET status = 'x' WHERE id = 2001 RETURNING id, status, body",
         vec![],
     );
     let after = counters(&fixture);
@@ -370,8 +370,19 @@ fn should_scan_for_a_table_changed_by_the_open_transaction() {
 
     // Assert
     assert_eq!(updated.0, "UPDATE 1");
-    // The transaction overlay needs a pre-gate row-claim scan and a post-gate reread.
-    assert_eq!(after, (before.0, before.1 + 2));
+    assert_eq!(
+        updated.1,
+        vec![vec![
+            Value::Int64(2001),
+            Value::String("x".into()),
+            Value::String("new".into()),
+        ]]
+    );
+    // Admission scans the table with staged changes. The gated recheck fetches the admitted ID.
+    assert_eq!(after, (before.0, before.1 + 1));
+    assert!(fixture
+        .rows("SELECT id FROM keyed_events WHERE id = 2001")
+        .is_empty());
 }
 
 #[test]

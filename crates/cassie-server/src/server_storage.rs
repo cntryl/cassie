@@ -1,0 +1,191 @@
+use cassie::CassieError;
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
+enum OpenFailure {
+    LeaseHeld(CassieError),
+    Terminal(CassieError),
+}
+
+async fn open_with_retry<T: Send + 'static>(
+    open: impl Fn() -> Result<T, OpenFailure> + Send + Sync + 'static,
+    mut stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
+    _retry_window: Duration,
+) -> Result<Option<T>, CassieError> {
+    let mut worker = tokio::task::spawn_blocking(open);
+    tokio::select! {
+        signal = &mut stop => signal.map(|()| None),
+        result = &mut worker => {
+            result
+                .map_err(|error| CassieError::Execution(error.to_string()))?
+                .map(Some)
+                .map_err(|failure| match failure {
+                    OpenFailure::LeaseHeld(error) | OpenFailure::Terminal(error) => error,
+                })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{open_with_retry, CassieError, Duration, OpenFailure};
+    use std::future::pending;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
+    use tokio::sync::Notify;
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .expect("test runtime")
+    }
+
+    fn lease_error() -> CassieError {
+        CassieError::Storage("Writer lease held: prior instance is still fenced".into())
+    }
+
+    #[test]
+    fn should_retry_a_writer_lease_until_native_open_succeeds() {
+        // Arrange
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&attempts);
+
+        // Act
+        let opened = runtime().block_on(async {
+            open_with_retry(
+                move || {
+                    if observed.fetch_add(1, Ordering::SeqCst) < 2 {
+                        Err(OpenFailure::LeaseHeld(lease_error()))
+                    } else {
+                        Ok(10)
+                    }
+                },
+                std::pin::pin!(pending()),
+                Duration::from_secs(5),
+            )
+            .await
+        });
+
+        // Assert
+        assert_eq!(opened.expect("native lease became available"), Some(10));
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn should_return_the_last_lease_error_when_the_retry_window_expires() {
+        // Arrange
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&attempts);
+
+        // Act
+        let opened = runtime().block_on(async {
+            open_with_retry(
+                move || {
+                    let number = observed.fetch_add(1, Ordering::SeqCst) + 1;
+                    Err::<(), _>(OpenFailure::LeaseHeld(CassieError::Storage(format!(
+                        "writer lease still held after attempt {number}"
+                    ))))
+                },
+                std::pin::pin!(pending()),
+                Duration::from_secs(2),
+            )
+            .await
+        });
+
+        // Assert
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert!(opened
+            .expect_err("native owner stays active")
+            .to_string()
+            .contains("attempt 2"));
+    }
+
+    #[test]
+    fn should_return_a_terminal_open_error_without_retry() {
+        // Arrange
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&attempts);
+
+        // Act
+        let opened = runtime().block_on(async {
+            open_with_retry(
+                move || {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                    Err::<(), _>(OpenFailure::Terminal(lease_error()))
+                },
+                std::pin::pin!(pending()),
+                Duration::from_secs(5),
+            )
+            .await
+        });
+
+        // Assert
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            opened.expect_err("terminal failure").to_string(),
+            lease_error().to_string()
+        );
+    }
+
+    struct OpenedEngine(Arc<AtomicBool>);
+
+    impl Drop for OpenedEngine {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn should_finish_owned_storage_open_before_stopping() {
+        // Arrange
+        let opened = Arc::new(Notify::new());
+        let stop = Arc::new(Notify::new());
+        let stop_observed = Arc::new(Notify::new());
+        let closed = Arc::new(AtomicBool::new(false));
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Mutex::new(release_rx);
+        let worker_entered = Arc::clone(&opened);
+        let observed_stop = Arc::clone(&stop_observed);
+        let shutdown = Arc::clone(&stop);
+        let engine_closed = Arc::clone(&closed);
+
+        // Act
+        let (finished_early, result) = runtime().block_on(async {
+            let worker = tokio::spawn(async move {
+                open_with_retry(
+                    move || {
+                        worker_entered.notify_one();
+                        release_rx
+                            .lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(5))
+                            .expect("release native open");
+                        Ok(OpenedEngine(Arc::clone(&engine_closed)))
+                    },
+                    std::pin::pin!(async move {
+                        shutdown.notified().await;
+                        observed_stop.notify_one();
+                        Ok(())
+                    }),
+                    Duration::from_secs(5),
+                )
+                .await
+            });
+            opened.notified().await;
+            stop.notify_one();
+            stop_observed.notified().await;
+            let finished_early = worker.is_finished();
+            release_tx.send(()).expect("allow native open to finish");
+            let result = worker.await.expect("startup worker").expect("server stops");
+            (finished_early, result)
+        });
+
+        // Assert
+        assert!(!finished_early, "startup must retain its native open");
+        assert!(result.is_none());
+        assert!(closed.load(Ordering::SeqCst));
+    }
+}

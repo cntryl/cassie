@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 mod observability;
 mod server_resources;
+#[cfg(test)]
+mod server_storage;
 
 fn main() -> Result<(), CassieError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()

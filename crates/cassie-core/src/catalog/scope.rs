@@ -266,6 +266,22 @@ pub fn name_matches(stored: &str, requested: &str) -> bool {
         return true;
     }
 
+    // Ordinary catalog keys can compare borrowed components. Quoted paths
+    // still use the parser to preserve dots, escaping, and case inside quotes.
+    if !stored.contains('"') && !requested.contains('"') {
+        let mut stored = stored.rsplit('.').map(str::trim);
+        for requested in requested.rsplit('.').map(str::trim) {
+            if requested.is_empty()
+                || !stored
+                    .next()
+                    .is_some_and(|part| part.eq_ignore_ascii_case(requested))
+            {
+                return false;
+            }
+        }
+        return stored.all(|part| !part.is_empty());
+    }
+
     let Ok(stored_parts) = split_identifier_path(stored) else {
         return false;
     };
@@ -405,9 +421,36 @@ pub fn parse_name(raw: &str) -> Result<ParsedName, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        canonical_relation_name, derive_scoped_name, parent_schema, parse_name, qualifier_variants,
-        split_identifier_path, ParsedName, RelationId, SchemaId,
+        canonical_relation_name, derive_scoped_name, name_matches, parent_schema, parse_name,
+        qualifier_variants, split_identifier_path, ParsedName, RelationId, SchemaId,
     };
+
+    #[test]
+    fn should_match_name_suffixes_with_unquoted_folding_and_component_validation() {
+        // Arrange
+        let cases = [
+            ("  tenant . REPORTING . Orders ", "reporting. orders", true),
+            ("tenant.reporting.orders", "other.reporting.orders", false),
+            ("reporting.orders", "tenant.reporting.orders", false),
+            ("tenant..orders", "orders", false),
+            ("tenant.orders", "orders.", false),
+            ("Tenant. CAFé", "café", true),
+            ("tenant.café", "CAFÉ", false),
+            ("tenant..orders", "tenant..orders", true),
+            (
+                r#""tenant.db".reporting."Orders.Archive""#,
+                r#""Orders.Archive""#,
+                true,
+            ),
+            (r#"tenant.reporting."Orders""#, "orderS", false),
+        ];
+
+        // Act
+        let outcomes = cases.map(|(stored, requested, _)| name_matches(stored, requested));
+
+        // Assert
+        assert_eq!(outcomes, cases.map(|(_, _, expected)| expected));
+    }
 
     #[test]
     fn should_keep_schema_qualifier_when_deriving_from_two_part_name() {

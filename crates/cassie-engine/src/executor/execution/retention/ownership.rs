@@ -4,7 +4,9 @@ use crate::catalog::RetentionPolicyMeta;
 /// The exact published owner whose write gates an operation will acquire.
 pub(super) struct RetentionOwner {
     name: String,
+    /// Live catalog spelling for SQL reads, writes, and publication.
     collection: String,
+    storage_collection: String,
     relation_id: u64,
 }
 
@@ -32,9 +34,10 @@ impl RetentionOwner {
         controls: &QueryExecutionControls,
     ) -> Result<Self, QueryError> {
         controls.check_interruption()?;
+        let storage_collection = cassie.midge.canonical_collection_name(&collection);
         let Some(relation_id) = cassie
             .midge
-            .current_row_schema_identity(&collection)?
+            .current_row_schema_identity(&storage_collection)?
             .filter(|id| *id != 0)
         else {
             return Err(owner_changed(&name));
@@ -42,6 +45,7 @@ impl RetentionOwner {
         Ok(Self {
             name,
             collection,
+            storage_collection,
             relation_id,
         })
     }
@@ -70,28 +74,49 @@ impl RetentionOwner {
         apply: impl FnOnce() -> Result<T, QueryError>,
     ) -> Result<T, QueryError> {
         let collections = cassie.referential_write_collections(&self.collection);
+        let storage_collections = collections
+            .iter()
+            .map(|collection| cassie.midge.canonical_collection_name(collection))
+            .chain(std::iter::once(self.storage_collection.clone()))
+            .filter(|storage| {
+                !collections
+                    .iter()
+                    .any(|live| live.eq_ignore_ascii_case(storage))
+            })
+            .collect::<Vec<_>>();
         #[cfg(test)]
         let gate_checks = std::cell::Cell::new(0u8);
         #[cfg(test)]
         super::ownership_tests::reach(super::ownership_tests::Boundary::CapturedOwner);
-        cassie.midge.with_collection_write_gates_interruptible(
-            &collections,
-            || {
-                #[cfg(test)]
-                {
-                    use super::ownership_tests::{reach, Boundary};
-                    let check = gate_checks.get().saturating_add(1);
-                    gate_checks.set(check);
-                    match check {
-                        2 => reach(Boundary::WaitingForGate),
-                        3 => reach(Boundary::FirstCollectionGateAttempted),
-                        _ => {}
-                    }
+        let check = || {
+            #[cfg(test)]
+            {
+                use super::ownership_tests::{reach, Boundary};
+                let check = gate_checks.get().saturating_add(1);
+                gate_checks.set(check);
+                match check {
+                    2 => reach(Boundary::WaitingForGate),
+                    3 => reach(Boundary::FirstCollectionGateAttempted),
+                    _ => {}
                 }
-                controls.check_interruption().map_err(QueryError::from)
-            },
-            apply,
-        )
+            }
+            controls.check_interruption().map_err(QueryError::from)
+        };
+        cassie
+            .midge
+            .with_collection_write_gates_interruptible(&collections, check, || {
+                // Application writers acquire the live collection gates first,
+                // then the canonical storage gates during native publication.
+                if storage_collections.is_empty() {
+                    apply()
+                } else {
+                    cassie.midge.with_collection_write_gates_interruptible(
+                        &storage_collections,
+                        check,
+                        apply,
+                    )
+                }
+            })
     }
 
     pub(super) fn read_policy(
@@ -101,7 +126,7 @@ impl RetentionOwner {
     ) -> Result<Option<RetentionPolicyMeta>, QueryError> {
         Ok(cassie.midge.current_retention_policy(
             &self.name,
-            &self.collection,
+            &self.storage_collection,
             &controls.storage_request(),
         )?)
     }
@@ -111,7 +136,10 @@ impl RetentionOwner {
             .catalog
             .get_collection(&self.collection)
             .is_none_or(|collection| collection.name != self.collection)
-            || cassie.midge.current_row_schema_identity(&self.collection)? != Some(self.relation_id)
+            || cassie
+                .midge
+                .current_row_schema_identity(&self.storage_collection)?
+                != Some(self.relation_id)
         {
             return Err(owner_changed(&self.name));
         }
@@ -124,14 +152,15 @@ impl RetentionOwner {
         cassie: &Cassie,
         controls: &QueryExecutionControls,
     ) -> Result<Option<RetentionPolicyMeta>, QueryError> {
-        let current = self.read_policy(cassie, controls)?;
-        if let Some(policy) = &current {
-            if policy.name != self.name || policy.collection != self.collection {
-                return Err(owner_changed(&self.name));
-            }
-            self.verify_collection(cassie)?;
+        let Some(mut policy) = self.read_policy(cassie, controls)? else {
+            return Ok(None);
+        };
+        if policy.name != self.name || policy.collection != self.storage_collection {
+            return Err(owner_changed(&self.name));
         }
-        Ok(current)
+        self.verify_collection(cassie)?;
+        policy.collection.clone_from(&self.collection);
+        Ok(Some(policy))
     }
 }
 

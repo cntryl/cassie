@@ -8,6 +8,37 @@ use std::collections::BTreeMap;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+#[test]
+fn should_search_only_the_owning_database_journal_for_targeted_index_recovery() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("open memory fixture");
+    midge
+        .create_database("peer", None)
+        .expect("create peer database");
+    let target = "postgres.public.target_journal";
+    let peer = "peer.public.peer_journal";
+    let mut tx = midge.begin_data_rw_tx_for(peer).expect("open peer storage");
+    tx.put(
+        Midge::index_publication_key(peer, "idx"),
+        b"malformed".to_vec(),
+        None,
+    )
+    .expect("seed a malformed peer index publication");
+    tx.commit(midge.write_options_buffered())
+        .expect("commit peer publication");
+
+    // Act
+    let target_recovery = midge.recover_prepared_index_with_held_collection_gate(target, "idx");
+    let peer_recovery = midge.recover_prepared_index_with_held_collection_gate(peer, "idx");
+
+    // Assert
+    assert!(!target_recovery.expect("unrelated journal is not read"));
+    assert!(
+        peer_recovery.is_err(),
+        "the selected journal still validates"
+    );
+}
+
 const GUARD: Duration = Duration::from_secs(10);
 
 struct SnapshotPause {

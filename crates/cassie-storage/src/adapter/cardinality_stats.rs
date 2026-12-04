@@ -101,6 +101,80 @@ mod tests {
     use crate::adapter::Midge;
 
     #[test]
+    fn should_rebuild_cardinality_using_only_the_selected_collection_index_definitions() {
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").expect("open memory fixture");
+        midge
+            .create_database("peer", None)
+            .expect("create peer database");
+        let target = "postgres.public.target_stats";
+        let peer = "peer.public.peer_stats";
+        let schema = Schema {
+            fields: vec![FieldSchema {
+                name: "value".to_owned(),
+                data_type: DataType::Int,
+                nullable: false,
+            }],
+        };
+        for collection in [target, peer] {
+            midge
+                .create_collection(collection, schema.clone())
+                .expect("create collection");
+        }
+        midge
+            .put_document(
+                target,
+                Some("1".to_owned()),
+                serde_json::json!({"value": 1}),
+            )
+            .expect("write member row");
+        let make_index = |collection: &str, name: &str, version| crate::catalog::IndexMeta {
+            definition_semantics_version: version,
+            collection: collection.to_owned(),
+            name: name.to_owned(),
+            field: "value".to_owned(),
+            fields: vec!["value".to_owned()],
+            expressions: Vec::new(),
+            include_fields: Vec::new(),
+            predicate: None,
+            kind: crate::catalog::IndexKind::Scalar,
+            unique: false,
+            options: std::collections::BTreeMap::new(),
+        };
+        midge
+            .put_index(&make_index(target, "target_idx", 0))
+            .expect("publish target index");
+        let unsupported = make_index(peer, "peer_idx", u32::MAX);
+        let mut peer_tx = midge.begin_data_rw_tx_for(peer).expect("open peer storage");
+        peer_tx
+            .put(
+                Midge::index_key(peer, "peer_idx"),
+                serde_json::to_vec(&unsupported).expect("encode unsupported definition"),
+                None,
+            )
+            .expect("seed unsupported index definition");
+        peer_tx
+            .commit(midge.write_options_buffered())
+            .expect("commit peer definition");
+
+        // Act
+        let target_stats = midge.rebuild_cardinality_stats_for_collection(target);
+        let peer_stats = midge.rebuild_cardinality_stats_for_collection(peer);
+
+        // Assert
+        let target_stats = target_stats.expect("unrelated index is not read");
+        let index = crate::catalog::CollectionCardinalityStats::index_key(
+            &crate::catalog::IndexKind::Scalar,
+            "target_idx",
+        );
+        assert_eq!(target_stats.index_cardinality(&index), Some(1));
+        assert!(
+            peer_stats.is_err(),
+            "the selected index definition still validates"
+        );
+    }
+
+    #[test]
     fn should_order_rebuilt_integer_histograms_by_exact_value() {
         type Fixture<'a> = (&'a str, DataType, &'a [i64], &'a [(&'a str, u64)]);
 

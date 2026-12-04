@@ -42,8 +42,11 @@ live catalog entries under the schema and family publication guards. A later
 wait or cleanup error is still returned to the caller. A failure before
 confirmed catalog retirement leaves the live entries in place.
 
-Create and restore finalization publish the persistent database registry and
-the adapter's family entry under the schema publication guard. SQL CREATE
+Create and restore finalization open the registry write transaction under the
+schema publication guard, after the private family is ready. The transaction
+checks the target again and updates the current database list. Independent
+creates can then publish both owners and the corresponding adapter entries
+without a stale list update. SQL CREATE
 uses the physical identity returned by that commit to prepare the public
 namespace and register the live database, namespace and reserved graph
 metadata. Each phase checks the persistent and adapter owners while holding

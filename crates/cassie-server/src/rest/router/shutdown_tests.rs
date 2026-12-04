@@ -348,6 +348,47 @@ fn should_report_the_earlier_query_deadline_from_query_controls() {
 }
 
 #[test]
+fn should_report_the_earlier_query_deadline_after_the_rest_timer_fires() {
+    // Arrange
+    runtime().block_on(async {
+        let fixture = BoundRest::start().await;
+        let (allow_timer, timer) = oneshot::channel();
+        let (pause, observed, release) = worker_pause();
+        let mut limits = fixture.cassie.runtime().limits();
+        limits.query_timeout_ms = 1;
+        let observed_at = Instant::now();
+        arm(Probe {
+            deadline: Some(observed_at - Duration::from_secs(1)),
+            timer: Some(timer),
+            before: Some(Box::new(move |cancellation| {
+                let controls = QueryExecutionControls::with_cancellation(
+                    &limits,
+                    observed_at - Duration::from_secs(2),
+                    cancellation.clone(),
+                );
+                pause(cancellation);
+                controls.check_interruption()
+            })),
+            ..Probe::default()
+        });
+        let request = fixture.start_insert().await;
+        let cancellation = within(observed).await.unwrap();
+
+        // Act
+        allow_timer.send(()).unwrap();
+        within(cancellation.wait_canceled()).await;
+        release.send(()).unwrap();
+        let status = within(request).await.unwrap();
+        let rows = fixture.rows();
+        fixture.stop().await;
+
+        // Assert
+        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(rows, 0);
+    });
+}
+
+#[test]
 fn should_return_408_when_the_rest_timer_cancels_admitted_work_first() {
     // Arrange
     runtime().block_on(async {

@@ -1,5 +1,7 @@
 use super::{CassieError, Midge, RawStorageEntry};
-use crate::catalog::{canonical_schema_name, parse_name, ParsedName, ViewMeta};
+use crate::catalog::{
+    canonical_relation_name, canonical_schema_name, parse_name, ParsedName, ViewMeta,
+};
 
 const DATABASE_NAME_COMPONENT_INDEX: usize = 3;
 
@@ -154,7 +156,15 @@ pub fn is_database_catalog_entry(key: &[u8]) -> bool {
 }
 
 pub(super) fn catalog_name_belongs_to_database(name: &str, database: &str) -> bool {
-    catalog_name_component_belongs_to_database(name.as_bytes(), database)
+    match parse_name(name) {
+        Ok(
+            ParsedName::SchemaQualified { schema: owner, .. }
+            | ParsedName::DatabaseQualified {
+                database: owner, ..
+            },
+        ) => owner.eq_ignore_ascii_case(database),
+        _ => false,
+    }
 }
 
 fn catalog_name_component_belongs_to_database(name: &[u8], database: &str) -> bool {
@@ -421,14 +431,18 @@ fn rewrite_string_values(values: &mut [serde_json::Value], source: &str, target:
 }
 
 fn rewrite_scoped_name(value: &str, source: &str, target: &str) -> String {
-    let has_source_prefix = value
-        .get(..source.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(source))
-        && value.as_bytes().get(source.len()) == Some(&b'.');
-    if has_source_prefix {
-        format!("{target}{}", &value[source.len()..])
-    } else {
-        value.to_string()
+    match parse_name(value) {
+        Ok(ParsedName::DatabaseQualified {
+            database,
+            schema,
+            name,
+        }) if database.eq_ignore_ascii_case(source) => {
+            canonical_relation_name(target, &schema, &name)
+        }
+        Ok(ParsedName::SchemaQualified { schema, name }) if schema.eq_ignore_ascii_case(source) => {
+            canonical_schema_name(target, &name)
+        }
+        _ => value.to_owned(),
     }
 }
 
@@ -447,15 +461,9 @@ pub(super) fn rewrite_string_list(
                     "database image catalog name '{value}' is outside source database '{source}'"
                 )));
             }
-            Ok(rewrite_catalog_name(&value, source, target))
+            Ok(rewrite_scoped_name(&value, source, target))
         })
         .collect()
-}
-
-fn rewrite_catalog_name(value: &str, source: &str, target: &str) -> String {
-    value
-        .get(source.len()..)
-        .map_or_else(|| target.to_string(), |suffix| format!("{target}{suffix}"))
 }
 
 #[cfg(test)]

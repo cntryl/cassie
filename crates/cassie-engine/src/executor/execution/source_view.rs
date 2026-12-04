@@ -33,7 +33,7 @@ pub(super) fn execute_view_source(
         }
         for call in calls {
             let selected = all_functions.iter().find(|candidate| {
-                view.function_dependency_ids.contains(&candidate.object_id)
+                retained_view_function(view, candidate, &context.database)
                     && crate::catalog::local_name(&candidate.name)
                         .eq_ignore_ascii_case(&crate::catalog::local_name(&call.name))
             });
@@ -76,6 +76,16 @@ pub(super) fn execute_view_source(
         qualify,
         name,
     )
+}
+
+fn retained_view_function(
+    view: &crate::catalog::ViewMeta,
+    function: &crate::catalog::FunctionMeta,
+    database: &str,
+) -> bool {
+    view.function_dependency_ids.contains(&function.object_id)
+        && crate::catalog::relation_database_name(&function.name)
+            .is_none_or(|owner| owner.eq_ignore_ascii_case(database))
 }
 
 fn stored_view_context(
@@ -130,7 +140,7 @@ fn stored_view_context(
         .catalog
         .list_functions()
         .iter()
-        .any(|function| view.function_dependency_ids.contains(&function.object_id));
+        .any(|function| retained_view_function(view, function, &database));
     let unscoped = env.cassie.catalog.list_namespaces().is_empty()
         || raw_catalog_names
         || legacy_function_names

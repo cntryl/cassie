@@ -160,10 +160,11 @@ for finite witnesses and explicit deployment boundaries.
 
 Database images carry the 0.1.0 layout marker. Restore rewrites catalog and
 database-qualified recovery records, including extension owners and schemas
-and stored view binding databases, to the target database. Database-local row
-and sidecar keys retain their
-physical identifiers. The target advances the durable allocator past imported
-physical identities so later allocations cannot reuse them after restart.
+and stored view binding databases, to the target database. Quoted local
+identifiers retain their case. Restored views select their stored routine
+identities within the target database. Database-local row and sidecar keys
+retain their physical identifiers. Advancing the durable allocator past those
+imported identities prevents their reuse after restart.
 Images carrying an earlier pre-release layout require recreation from a 0.1.0
 store.
 

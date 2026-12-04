@@ -5,8 +5,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::{
-    alter_retention_policy, drop_retention_policy, enforce_retention_policy, Cassie, HashMap,
-    QueryError, QueryExecutionControls, QueryResult,
+    alter_retention_policy, create_retention_policy, drop_retention_policy,
+    enforce_retention_policy, Cassie, HashMap, QueryError, QueryExecutionControls, QueryResult,
 };
 use crate::app::CassieError;
 use crate::catalog::{RetentionPolicyMeta, RetentionScheduleState};
@@ -14,8 +14,8 @@ use crate::config::CassieRuntimeConfig;
 use crate::runtime::test_sync::join_test_thread;
 use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::{
-    AlterRetentionPolicyAction, AlterRetentionPolicyStatement, EnforceRetentionPolicyStatement,
-    RetentionEnforcementMode,
+    AlterRetentionPolicyAction, AlterRetentionPolicyStatement, CreateRetentionPolicyStatement,
+    EnforceRetentionPolicyStatement, RetentionEnforcementMode,
 };
 use crate::types::Value;
 
@@ -293,6 +293,60 @@ fn should_keep_a_policy_dropped_after_an_in_flight_tick() {
     assert_eq!(tick.command(), "ENFORCE RETENTION 1");
     assert_eq!(stored_policy(&cassie), None);
     assert_eq!(cassie.catalog.get_retention_policy(POLICY), None);
+}
+
+#[test]
+fn should_reject_a_prebound_retention_create_for_an_existing_policy() {
+    // Arrange
+    let request = CreateRetentionPolicyStatement {
+        name: POLICY.into(),
+        collection: TABLE.into(),
+        timestamp_field: "event_at".into(),
+        retention_duration: "2 days".into(),
+        if_not_exists: false,
+    };
+    let cassie = fixture();
+    let before = stored_policy(&cassie).expect("active policy");
+
+    // Act
+    let stale = create_retention_policy(
+        &cassie,
+        &request,
+        &cassie.runtime.query_controls(Instant::now()),
+    );
+
+    // Assert
+    assert!(
+        stale.is_err(),
+        "stale CREATE overwrote the policy: {stale:?}"
+    );
+    assert_eq!(stored_policy(&cassie), Some(before));
+}
+
+#[test]
+fn should_allow_prebound_retention_create_if_not_exists_without_a_target() {
+    // Arrange
+    let cassie = fixture();
+    let before = stored_policy(&cassie).expect("active policy");
+    let request = CreateRetentionPolicyStatement {
+        name: POLICY.into(),
+        collection: "unbound_missing_target".into(),
+        timestamp_field: "event_at".into(),
+        retention_duration: "2 days".into(),
+        if_not_exists: true,
+    };
+
+    // Act
+    let duplicate = create_retention_policy(
+        &cassie,
+        &request,
+        &cassie.runtime.query_controls(Instant::now()),
+    )
+    .expect("IF NOT EXISTS ignores the unused target");
+
+    // Assert
+    assert_eq!(duplicate.command(), "CREATE RETENTION POLICY");
+    assert_eq!(stored_policy(&cassie), Some(before));
 }
 
 #[test]

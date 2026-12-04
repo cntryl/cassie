@@ -88,6 +88,11 @@ impl QueryCancellationHandle {
         self.0.cancel();
     }
 
+    #[doc(hidden)]
+    pub fn cancel_if_active(&self) -> bool {
+        self.0.cancel_if_active()
+    }
+
     #[must_use]
     pub fn is_canceled(&self) -> bool {
         self.0.is_canceled()

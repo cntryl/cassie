@@ -133,7 +133,7 @@ pub fn error_class(error: &CassieError) -> &'static str {
         | CassieError::Diagnostic(_)
         | CassieError::SessionObject(_) => "execution",
         CassieError::Transaction { .. } => "transaction",
-        CassieError::DeadlineExceeded => "deadline_exceeded",
+        CassieError::DeadlineExceeded | CassieError::RestDeadlineExceeded => "deadline_exceeded",
         CassieError::QueryCanceled => "query_canceled",
         CassieError::ResourceLimit(_) => "resource_limit",
         CassieError::Configuration(_) => "configuration",

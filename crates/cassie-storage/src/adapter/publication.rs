@@ -200,14 +200,27 @@ struct RestWaitControls {
 impl PublicationWaitControls {
     fn check_interruption(&self) -> Result<(), CassieError> {
         if let Some(controls) = &self.query {
-            controls.context().check_interruption()?;
+            let query = controls.context();
+            let outcome = query.check_interruption();
+            // A reported query deadline proves that an earlier REST deadline
+            // has also elapsed, even if the HTTP future has not fired yet.
+            if matches!(outcome, Err(CassieError::DeadlineExceeded))
+                && self.rest.as_ref().is_some_and(|rest| {
+                    query
+                        .deadline()
+                        .is_some_and(|deadline| rest.deadline <= deadline)
+                })
+            {
+                return Err(CassieError::RestDeadlineExceeded);
+            }
+            outcome?;
         }
         if let Some(controls) = &self.rest {
             if controls.cancellation.is_canceled() {
                 return Err(CassieError::QueryCanceled);
             }
             if Instant::now() >= controls.deadline {
-                return Err(CassieError::DeadlineExceeded);
+                return Err(CassieError::RestDeadlineExceeded);
             }
         }
         if self.replay.iter().any(RequestCancellation::is_canceled) {

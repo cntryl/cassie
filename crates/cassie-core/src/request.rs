@@ -35,8 +35,14 @@ impl RequestCancellation {
     }
 
     pub fn cancel(&self) {
-        self.canceled.store(true, Ordering::Release);
+        self.cancel_if_active();
+    }
+
+    /// Cancels the request and reports whether this caller first canceled it.
+    pub fn cancel_if_active(&self) -> bool {
+        let was_active = !self.canceled.swap(true, Ordering::AcqRel);
         self.signal.send_replace(true);
+        was_active
     }
 
     #[must_use]

@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 use super::request_execution::lifecycle_test_hooks::{arm, Probe};
 use crate::app::{Cassie, CassieError};
 use crate::config::CassieRuntimeConfig;
-use crate::midge::adapter::NativePublicationControlScope;
+use crate::midge::adapter::{NativePublicationControlScope, PublicationControlScope};
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::shutdown::Shutdown;
 
@@ -259,10 +259,20 @@ fn should_return_408_when_the_rest_worker_observes_its_deadline_first() {
     runtime().block_on(async {
         let fixture = BoundRest::start().await;
         let (allow_timer, timer) = oneshot::channel();
+        let mut limits = fixture.cassie.runtime().limits();
+        limits.query_timeout_ms = 1;
+        let observed_at = Instant::now();
         arm(Probe {
-            deadline: Some(Instant::now()),
+            deadline: Some(observed_at - Duration::from_secs(2)),
             timer: Some(timer),
-            before: Some(Box::new(|_| {
+            before: Some(Box::new(move |_| {
+                // The native check encounters both expired clocks. The outer
+                // REST deadline was reached before the nested query deadline.
+                let query = QueryExecutionControls::from_limits(
+                    &limits,
+                    observed_at - Duration::from_secs(1),
+                );
+                let _query = PublicationControlScope::enter(Some(&query));
                 NativePublicationControlScope::check_current().map_err(Into::into)
             })),
             ..Probe::default()

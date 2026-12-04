@@ -448,6 +448,38 @@ fn should_stop_dispatch_on_an_established_pgwire_connection_after_shutdown() {
 }
 
 #[test]
+fn should_drain_admitted_pgwire_dispatch_before_listener_shutdown_completes() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        let mut pause = Pause::install(
+            &harness.cassie,
+            "pgwire_simple_query",
+            WorkerBoundary::After,
+        );
+        client.simple(b"SELECT 9\0").await;
+        pause.wait().await;
+
+        // Act
+        harness.shutdown.request();
+        while TcpStream::connect(harness.address).await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+        let draining = !harness.server.is_finished();
+        pause.release();
+        let completed = client.through_ready().await;
+        harness.stop().await;
+
+        // Assert
+        assert!(
+            draining,
+            "listener returned while admitted cleanup was paused"
+        );
+        assert_row(&completed, b'9');
+    });
+}
+
+#[test]
 fn should_cancel_disconnected_pgwire_query_without_releasing_its_worker_lease() {
     run_test(async {
         // Arrange

@@ -1,30 +1,79 @@
+use cassie::app::ServerOpenFailure as OpenFailure;
 use cassie::CassieError;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::time::Instant;
 
-enum OpenFailure {
-    LeaseHeld(CassieError),
-    Terminal(CassieError),
-}
+pub(super) const CLOUD_WRITER_LEASE_GRACE: Duration = Duration::from_secs(60);
+const LEASE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
-async fn open_with_retry<T: Send + 'static>(
+pub(super) async fn open_with_retry<T: Send + 'static>(
     open: impl Fn() -> Result<T, OpenFailure> + Send + Sync + 'static,
     mut stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
-    _retry_window: Duration,
+    retry_window: Duration,
 ) -> Result<Option<T>, CassieError> {
-    let mut worker = tokio::task::spawn_blocking(open);
-    tokio::select! {
-        signal = &mut stop => signal.map(|()| None),
-        result = &mut worker => {
-            result
-                .map_err(|error| CassieError::Execution(error.to_string()))?
-                .map(Some)
-                .map_err(|failure| match failure {
-                    OpenFailure::LeaseHeld(error) | OpenFailure::Terminal(error) => error,
-                })
+    let deadline = Instant::now() + retry_window;
+    let open = Arc::new(open);
+    loop {
+        let attempt = Arc::clone(&open);
+        let mut worker = tokio::select! {
+            biased;
+            signal = &mut stop => return signal.map(|()| None),
+            worker = async { tokio::task::spawn_blocking(move || attempt()) } => worker,
+        };
+        let result = tokio::select! {
+            biased;
+            signal = &mut stop => {
+                retire_storage_open(worker).await?;
+                return signal.map(|()| None);
+            }
+            result = &mut worker => result.map_err(storage_task_error)?,
+        };
+        let last_error = match result {
+            Ok(opened) => return Ok(Some(opened)),
+            Err(OpenFailure::Terminal(error)) => return Err(error),
+            Err(OpenFailure::LeaseHeld(error)) => error,
+        };
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(last_error);
+        }
+        tracing::info!(
+            remaining_ms = deadline.duration_since(now).as_millis(),
+            error = %last_error,
+            "Waiting for the cloud writer lease"
+        );
+        tokio::select! {
+            biased;
+            signal = &mut stop => return signal.map(|()| None),
+            () = tokio::time::sleep_until((now + LEASE_RETRY_INTERVAL).min(deadline)) => {}
+        }
+        if Instant::now() >= deadline {
+            return Err(last_error);
         }
     }
+}
+
+async fn retire_storage_open<T: Send + 'static>(
+    worker: tokio::task::JoinHandle<Result<T, OpenFailure>>,
+) -> Result<(), CassieError> {
+    match worker.await.map_err(storage_task_error)? {
+        Ok(opened) => {
+            tokio::task::spawn_blocking(move || drop(opened))
+                .await
+                .map_err(storage_task_error)?;
+        }
+        Err(OpenFailure::LeaseHeld(error) | OpenFailure::Terminal(error)) => {
+            tracing::debug!(%error, "Storage open ended after server shutdown");
+        }
+    }
+    Ok(())
+}
+
+fn storage_task_error(error: tokio::task::JoinError) -> CassieError {
+    CassieError::Execution(format!("storage startup task failed: {error}"))
 }
 
 #[cfg(test)]

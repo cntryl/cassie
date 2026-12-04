@@ -173,6 +173,18 @@ before starting Cassie with a generation. Later replacements use Midge's
 prepare/promote flow against the same shared local or cloud storage. Always
 increase the generation for a rollback as well as a forward deployment.
 
+When an ordinary cloud writer fails to open because Midge reports an existing
+writer lease, the server retries once per second for up to 60 seconds before
+returning the last open error. The listeners start after Midge grants the
+lease and startup hydration succeeds. Midge remains responsible for lease
+expiry and fencing. Explicit writer-generation handoff, embedded storage
+construction, and other startup errors retain their existing behavior.
+
+A shutdown request stops new open attempts. A native open already in progress
+retains ownership until it returns, and the server closes any engine that
+opened during shutdown before exiting. The retry window limits when another
+attempt may start. It does not cancel an in-progress native open.
+
 These two native-memory options apply to environment-selected storage and
 explicit local or in-memory Cassie constructors supplied with runtime
 configuration. Midge validates that its budget has room for two memtable

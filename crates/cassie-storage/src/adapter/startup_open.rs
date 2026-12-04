@@ -1,0 +1,74 @@
+use std::path::Path;
+
+use super::{storage_config, Midge, StorageError};
+use cntryl_midge::{MidgeError, Storage};
+
+/// Typed error from one attempt to open environment-selected storage.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum EnvironmentOpenFailure {
+    CloudLeaseHeld(StorageError),
+    Terminal(StorageError),
+}
+
+impl EnvironmentOpenFailure {
+    #[must_use]
+    pub fn into_error(self) -> StorageError {
+        match self {
+            Self::CloudLeaseHeld(error) | Self::Terminal(error) => error,
+        }
+    }
+}
+
+impl Midge {
+    /// Opens storage once, preserving an ordinary cloud lease conflict for server startup.
+    /// # Errors
+    /// Returns the configuration error or exact native open error.
+    #[doc(hidden)]
+    pub fn open_environment_storage(
+        data_dir: &Path,
+        database: &str,
+        budget: Option<usize>,
+        memtable: Option<usize>,
+    ) -> Result<Self, EnvironmentOpenFailure> {
+        let config = storage_config::open_config_with_memory_limits(data_dir, budget, memtable)
+            .map_err(EnvironmentOpenFailure::Terminal)?;
+        let handoff = config.writer_handoff.is_some();
+        let ordinary_cloud =
+            !handoff && matches!(config.open_options.storage(), Storage::Cloud { .. });
+        Self::open_with_write_policy(config.open_options, database, config.write_policy, handoff)
+            .map_err(|error| classify_open_failure(error, ordinary_cloud))
+    }
+}
+
+fn classify_open_failure(error: StorageError, ordinary_cloud: bool) -> EnvironmentOpenFailure {
+    if ordinary_cloud && matches!(error, StorageError::Native(MidgeError::LeaseHeld(_))) {
+        EnvironmentOpenFailure::CloudLeaseHeld(error)
+    } else {
+        EnvironmentOpenFailure::Terminal(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_open_failure, EnvironmentOpenFailure, MidgeError, StorageError};
+
+    #[test]
+    fn should_classify_an_ordinary_native_cloud_lease_conflict_as_retryable() {
+        // Arrange
+        let lease = || StorageError::Native(MidgeError::LeaseHeld("another writer".into()));
+
+        // Act
+        let ordinary_cloud = classify_open_failure(lease(), true);
+        let other_mode = classify_open_failure(lease(), false);
+        let lookalike = classify_open_failure(StorageError::Storage(lease().to_string()), true);
+
+        // Assert
+        assert!(matches!(
+            ordinary_cloud,
+            EnvironmentOpenFailure::CloudLeaseHeld(_)
+        ));
+        assert!(matches!(other_mode, EnvironmentOpenFailure::Terminal(_)));
+        assert!(matches!(lookalike, EnvironmentOpenFailure::Terminal(_)));
+    }
+}

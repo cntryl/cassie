@@ -156,6 +156,8 @@ mod foreign_key_checks;
 mod graph_schema;
 mod hydration;
 mod lifecycle;
+#[doc(hidden)]
+pub use lifecycle::ServerOpenFailure;
 mod operational;
 mod portal_reads;
 pub(crate) use portal_reads::PortalReadSpec;

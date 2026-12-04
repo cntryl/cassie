@@ -266,14 +266,8 @@ impl Midge {
         budget: Option<usize>,
         memtable: Option<usize>,
     ) -> Result<Self, CassieError> {
-        let config =
-            super::storage_config::open_config_with_memory_limits(data_dir, budget, memtable)?;
-        Self::open_with_write_policy(
-            config.open_options,
-            database,
-            config.write_policy,
-            config.writer_handoff.is_some(),
-        )
+        Self::open_environment_storage(data_dir, database, budget, memtable)
+            .map_err(super::EnvironmentOpenFailure::into_error)
     }
 
     /// Opens an in-memory Midge instance.
@@ -317,7 +311,7 @@ impl Midge {
         )
     }
 
-    fn open_with_write_policy(
+    pub(super) fn open_with_write_policy(
         options: cntryl_midge::OpenOptions,
         default_database: impl Into<String>,
         write_policy: super::storage_config::WritePolicy,

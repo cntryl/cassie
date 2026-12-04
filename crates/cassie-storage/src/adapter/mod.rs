@@ -34,6 +34,9 @@ pub use crate::column_batch_format_v1::NumericValues;
 mod collection_gates;
 mod commit_source;
 mod core;
+mod startup_open;
+#[doc(hidden)]
+pub use startup_open::EnvironmentOpenFailure;
 pub mod fulltext_retrieval;
 mod iam_role_bindings;
 #[cfg(feature = "replay-benchmark-observation")]

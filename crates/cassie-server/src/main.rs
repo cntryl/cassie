@@ -1,10 +1,11 @@
 use cassie::shutdown::Shutdown;
 use cassie::{Cassie, CassieError, CassieRuntimeConfig};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 mod observability;
 mod server_resources;
-#[cfg(test)]
 mod server_storage;
 
 fn main() -> Result<(), CassieError> {
@@ -18,15 +19,22 @@ fn main() -> Result<(), CassieError> {
     };
     let mut metrics = None;
 
-    let result = (|| {
+    let result = runtime.block_on(async {
         let mut config = CassieRuntimeConfig::from_server_env()?;
         server_resources::configure(&mut config)?;
         let data_dir =
             std::env::var("CASSIE_STORAGE_PATH").unwrap_or_else(|_| "./.cassie".to_string());
-        let cassie = Arc::new(Cassie::new_with_data_dir_and_config(
-            data_dir,
-            config.clone(),
-        )?);
+        let storage_config = config.clone();
+        let mut stop = std::pin::pin!(shutdown_signal()?);
+        let opened = server_storage::open_with_retry(
+            move || Cassie::try_open_for_server(&data_dir, storage_config.clone()),
+            stop.as_mut(),
+            server_storage::CLOUD_WRITER_LEASE_GRACE,
+        )
+        .await?;
+        let Some(cassie) = opened.map(Arc::new) else {
+            return Ok(());
+        };
         let native_memory = cassie.midge.native_memory_configuration();
         tracing::info!(
             storage_mode = native_memory.mode,
@@ -34,21 +42,31 @@ fn main() -> Result<(), CassieError> {
             storage_memtable_size_bytes = native_memory.memtable_limit,
             "Opened storage with effective native memory limits"
         );
-        metrics = {
-            let _runtime = runtime.enter();
-            observability::metrics::init(cassie.runtime())
-        };
-        runtime.block_on(run(cassie, config))
-    })();
+        metrics = observability::metrics::init(cassie.runtime());
+        run(cassie, config, stop).await
+    });
     observability::metrics::shutdown(metrics);
     observability::shutdown(traces);
     result
 }
 
-async fn run(cassie: Arc<Cassie>, config: CassieRuntimeConfig) -> Result<(), CassieError> {
+async fn run(
+    cassie: Arc<Cassie>,
+    config: CassieRuntimeConfig,
+    mut stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
+) -> Result<(), CassieError> {
     if let Err(error) = cassie.startup() {
         drop_cassie(cassie).await?;
         return Err(error);
+    }
+
+    tokio::select! {
+        biased;
+        signal = &mut stop => {
+            drop_cassie(cassie).await?;
+            return signal;
+        }
+        () = std::future::ready(()) => {}
     }
 
     let shutdown = Arc::new(Shutdown::new());
@@ -83,7 +101,7 @@ async fn run(cassie: Arc<Cassie>, config: CassieRuntimeConfig) -> Result<(), Cas
                 pgwire_result?;
                 Ok(())
             }
-            signal = shutdown_signal() => {
+            signal = &mut stop => {
                 signal?;
                 shutdown.request();
                 join_server(pgwire).await?;
@@ -113,28 +131,29 @@ async fn join_server(
         .map_err(|error| CassieError::Execution(error.to_string()))?
 }
 
-async fn shutdown_signal() -> Result<(), CassieError> {
+fn shutdown_signal() -> Result<impl Future<Output = Result<(), CassieError>>, CassieError> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
 
         let mut terminate = signal(SignalKind::terminate())
             .map_err(|error| CassieError::Execution(error.to_string()))?;
-        tokio::select! {
-            result = tokio::signal::ctrl_c() => {
-                result.map_err(|error| CassieError::Execution(error.to_string()))?;
+        let mut interrupt = signal(SignalKind::interrupt())
+            .map_err(|error| CassieError::Execution(error.to_string()))?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => Ok(()),
+                _ = terminate.recv() => Ok(()),
             }
-            _ = terminate.recv() => {}
-        }
-
-        Ok(())
+        })
     }
 
     #[cfg(not(unix))]
     {
-        tokio::signal::ctrl_c()
-            .await
-            .map_err(|error| CassieError::Execution(error.to_string()))?;
-        Ok(())
+        Ok(async {
+            tokio::signal::ctrl_c()
+                .await
+                .map_err(|error| CassieError::Execution(error.to_string()))
+        })
     }
 }

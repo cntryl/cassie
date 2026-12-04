@@ -46,6 +46,9 @@ fn should_parse_each_rename_column_operand_with_its_identifier_spelling() {
 #[test]
 fn should_reject_invalid_rename_column_operands() {
     // Arrange
+    let trimmed_prefix = "a".repeat(crate::identifier_text::IDENTIFIER_BYTES - 1);
+    let truncated_source = format!(r#""{trimmed_prefix} suffix" TO updated"#);
+    let truncated_target = format!(r#"old TO "{trimmed_prefix} suffix""#);
     let operands = [
         r#"TO "new name""#,
         "old TO",
@@ -62,6 +65,11 @@ fn should_reject_invalid_rename_column_operands() {
         r#"probe.old TO "new name""#,
         r#""old name" TO probe.new"#,
         r#""old TO name" new"#,
+        "old TO!updated",
+        "old TO=updated",
+        "old TO'updated'",
+        &truncated_source,
+        &truncated_target,
     ];
 
     // Act

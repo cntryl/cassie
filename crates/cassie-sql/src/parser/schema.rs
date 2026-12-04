@@ -11,6 +11,7 @@ use super::{
     FieldConstraint, FieldDefinition, HashSet, IndexKind, ObjectPrivilegeStatement,
     ObjectPrivilegeTarget, ParsedStatement, QueryStatement, SqlError, Value,
 };
+use crate::column_identifier::ColumnIdentifierPath;
 use cassie_core::catalog::declarations::RoleObjectPrivilege;
 
 #[path = "schema_checks.rs"]
@@ -468,23 +469,22 @@ fn parse_alter_drop_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
 fn parse_alter_rename_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
     let rest = raw["rename column".len()..].trim();
     let (from, after_from) = take_rename_column_operand(rest);
-    if !valid_rename_column_operand(from) {
-        return Err(SqlError::syntax(
-            "RENAME COLUMN requires a source column".into(),
-        ));
-    }
+    let from = parse_rename_column_operand(from)?;
     let rest = after_from.trim_start();
-    let keyword_end = super::lexical::pattern_end(rest, 0, "to")
+    let target = super::lexical::pattern_end(rest, 0, "to")
+        .map(|end| &rest[end..])
+        .filter(|target| target.starts_with(char::is_whitespace) || target.starts_with('"'))
         .ok_or_else(|| SqlError::syntax("RENAME COLUMN requires TO clause".into()))?;
-    let (to, trailing) = take_rename_column_operand(rest[keyword_end..].trim());
-    if !valid_rename_column_operand(to) || !trailing.is_empty() {
+    let (to, trailing) = take_rename_column_operand(target.trim());
+    if !trailing.is_empty() {
         return Err(SqlError::syntax(
             "RENAME COLUMN supports only one target column".into(),
         ));
     }
+    let to = parse_rename_column_operand(to)?;
     Ok(AlterTableOperation::RenameColumn {
-        from: parse_column_reference(from).map_err(|error| SqlError::syntax(error.to_string()))?,
-        to: parse_column_identifier(to).map_err(|error| SqlError::syntax(error.to_string()))?,
+        from: from.field_lookup_key(),
+        to: to.declared_name(),
     })
 }
 
@@ -498,14 +498,21 @@ fn take_rename_column_operand(raw: &str) -> (&str, &str) {
     raw.split_at(end)
 }
 
-fn valid_rename_column_operand(operand: &str) -> bool {
+fn parse_rename_column_operand(operand: &str) -> Result<ColumnIdentifierPath, SqlError> {
+    let path = ColumnIdentifierPath::parse_sql(operand).map_err(SqlError::syntax)?;
     // The binder validates against trimmed field names. Keep outer whitespace
-    // outside the supported spelling while preserving spaces inside a name.
-    !operand.is_empty()
-        && operand
-            .strip_prefix('"')
-            .and_then(|body| body.strip_suffix('"'))
-            .is_none_or(|body| body.trim() == body)
+    // outside the supported spelling, including after identifier truncation.
+    let has_outer_whitespace = operand
+        .strip_prefix('"')
+        .and_then(|body| body.strip_suffix('"'))
+        .is_some_and(|body| body.trim() != body);
+    let name = path.final_name();
+    if path.is_qualified() || has_outer_whitespace || name.trim() != name {
+        return Err(SqlError::syntax(format!(
+            "invalid column identifier '{operand}'"
+        )));
+    }
+    Ok(path)
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ pub(super) async fn open_with_retry<T: Send + 'static>(
         let mut worker = tokio::select! {
             biased;
             signal = &mut stop => return signal.map(|()| None),
-            worker = async { tokio::task::spawn_blocking(move || attempt()) } => worker,
+            attempt = std::future::ready(attempt) => tokio::task::spawn_blocking(move || attempt()),
         };
         let result = tokio::select! {
             biased;
@@ -29,16 +29,16 @@ pub(super) async fn open_with_retry<T: Send + 'static>(
                 retire_storage_open(worker).await?;
                 return signal.map(|()| None);
             }
-            result = &mut worker => result.map_err(storage_task_error)?,
+            result = &mut worker => result.map_err(|error| storage_task_error(&error))?,
         };
         let last_error = match result {
             Ok(opened) => return Ok(Some(opened)),
-            Err(OpenFailure::Terminal(error)) => return Err(error),
+            Err(OpenFailure::Terminal(error)) => return Err(*error),
             Err(OpenFailure::LeaseHeld(error)) => error,
         };
         let now = Instant::now();
         if now >= deadline {
-            return Err(last_error);
+            return Err(*last_error);
         }
         tracing::info!(
             remaining_ms = deadline.duration_since(now).as_millis(),
@@ -51,7 +51,7 @@ pub(super) async fn open_with_retry<T: Send + 'static>(
             () = tokio::time::sleep_until((now + LEASE_RETRY_INTERVAL).min(deadline)) => {}
         }
         if Instant::now() >= deadline {
-            return Err(last_error);
+            return Err(*last_error);
         }
     }
 }
@@ -64,13 +64,13 @@ async fn retire_storage_open<T: Send + 'static>(
     let result = match worker.await {
         Ok(result) => result,
         Err(error) if error.is_cancelled() => return Ok(()),
-        Err(error) => return Err(storage_task_error(error)),
+        Err(error) => return Err(storage_task_error(&error)),
     };
     match result {
         Ok(opened) => {
             tokio::task::spawn_blocking(move || drop(opened))
                 .await
-                .map_err(storage_task_error)?;
+                .map_err(|error| storage_task_error(&error))?;
         }
         Err(OpenFailure::LeaseHeld(error) | OpenFailure::Terminal(error)) => {
             tracing::debug!(%error, "Storage open ended after server shutdown");
@@ -79,7 +79,7 @@ async fn retire_storage_open<T: Send + 'static>(
     Ok(())
 }
 
-fn storage_task_error(error: tokio::task::JoinError) -> CassieError {
+fn storage_task_error(error: &tokio::task::JoinError) -> CassieError {
     CassieError::Execution(format!("storage startup task failed: {error}"))
 }
 
@@ -114,7 +114,7 @@ mod tests {
             open_with_retry(
                 move || {
                     if observed.fetch_add(1, Ordering::SeqCst) < 2 {
-                        Err(OpenFailure::LeaseHeld(lease_error()))
+                        Err(OpenFailure::LeaseHeld(Box::new(lease_error())))
                     } else {
                         Ok(10)
                     }
@@ -141,8 +141,8 @@ mod tests {
             open_with_retry(
                 move || {
                     let number = observed.fetch_add(1, Ordering::SeqCst) + 1;
-                    Err::<(), _>(OpenFailure::LeaseHeld(CassieError::Storage(format!(
-                        "writer lease still held after attempt {number}"
+                    Err::<(), _>(OpenFailure::LeaseHeld(Box::new(CassieError::Storage(
+                        format!("writer lease still held after attempt {number}"),
                     ))))
                 },
                 std::pin::pin!(pending()),
@@ -170,7 +170,7 @@ mod tests {
             open_with_retry(
                 move || {
                     observed.fetch_add(1, Ordering::SeqCst);
-                    Err::<(), _>(OpenFailure::Terminal(lease_error()))
+                    Err::<(), _>(OpenFailure::Terminal(Box::new(lease_error())))
                 },
                 std::pin::pin!(pending()),
                 Duration::from_secs(5),
@@ -289,7 +289,7 @@ mod tests {
                                         .recv_timeout(Duration::from_secs(5))
                                         .expect("release the occupied blocking slot");
                                 }));
-                                Err(OpenFailure::LeaseHeld(lease_error()))
+                                Err(OpenFailure::LeaseHeld(Box::new(lease_error())))
                             } else {
                                 Ok(())
                             }

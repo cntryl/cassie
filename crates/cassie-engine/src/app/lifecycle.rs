@@ -11,14 +11,14 @@ use crate::midge::adapter::EnvironmentOpenFailure;
 #[doc(hidden)]
 #[derive(Debug)]
 pub enum ServerOpenFailure {
-    LeaseHeld(CassieError),
-    Terminal(CassieError),
+    LeaseHeld(Box<CassieError>),
+    Terminal(Box<CassieError>),
 }
 
 impl ServerOpenFailure {
     fn into_error(self) -> CassieError {
         match self {
-            Self::LeaseHeld(error) | Self::Terminal(error) => error,
+            Self::LeaseHeld(error) | Self::Terminal(error) => *error,
         }
     }
 }
@@ -103,7 +103,7 @@ impl Cassie {
         runtime_config
             .limits
             .validate_admission_limits()
-            .map_err(|error| ServerOpenFailure::Terminal(error.into()))?;
+            .map_err(|error| ServerOpenFailure::Terminal(Box::new(error.into())))?;
         let midge = Midge::open_environment_storage(
             data_dir.as_ref(),
             &runtime_config.database,
@@ -112,12 +112,14 @@ impl Cassie {
         )
         .map_err(|failure| match failure {
             EnvironmentOpenFailure::CloudLeaseHeld(error) => {
-                ServerOpenFailure::LeaseHeld(error.into())
+                ServerOpenFailure::LeaseHeld(Box::new(error.into()))
             }
-            EnvironmentOpenFailure::Terminal(error) => ServerOpenFailure::Terminal(error.into()),
+            EnvironmentOpenFailure::Terminal(error) => {
+                ServerOpenFailure::Terminal(Box::new(error.into()))
+            }
         })?;
         Self::new_with_midge_and_config(Arc::new(midge), runtime_config)
-            .map_err(ServerOpenFailure::Terminal)
+            .map_err(|error| ServerOpenFailure::Terminal(Box::new(error)))
     }
 
     #[cfg(test)]

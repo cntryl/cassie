@@ -1,17 +1,17 @@
 use super::expr::split_csv;
 use super::lexical::strip_keyword_suffix;
 use super::{
-    find_matching_paren, find_top_level_keyword, parse_optional_role_password, split_keyword,
-    strip_parentheses, AlterIndexOperation, AlterIndexStatement, AlterRoleStatement,
-    AlterSchemaOperation, AlterSchemaStatement, AlterSequenceStatement, AlterTableOperation,
-    AlterTableStatement, ConstraintCheck, ConstraintOperator, CreateDatabaseStatement,
-    CreateIndexStatement, CreateRoleStatement, CreateSchemaStatement, CreateSequenceStatement,
-    CreateTableStatement, DataType, DatabaseConnectPrivilegeStatement, DropDatabaseStatement,
-    DropIndexStatement, DropRoleStatement, DropSchemaStatement, DropSequenceStatement,
-    DropTableStatement, Expr, FieldConstraint, FieldDefinition, HashSet, IndexKind,
-    ObjectPrivilegeStatement, ObjectPrivilegeTarget, ParsedStatement, QueryStatement, SqlError,
-    Value,
+    find_matching_paren, find_top_level_keyword, parse_optional_role_password, strip_parentheses,
+    AlterIndexOperation, AlterIndexStatement, AlterRoleStatement, AlterSchemaOperation,
+    AlterSchemaStatement, AlterSequenceStatement, AlterTableOperation, AlterTableStatement,
+    ConstraintCheck, ConstraintOperator, CreateDatabaseStatement, CreateIndexStatement,
+    CreateRoleStatement, CreateSchemaStatement, CreateSequenceStatement, CreateTableStatement,
+    DataType, DatabaseConnectPrivilegeStatement, DropDatabaseStatement, DropIndexStatement,
+    DropRoleStatement, DropSchemaStatement, DropSequenceStatement, DropTableStatement, Expr,
+    FieldConstraint, FieldDefinition, HashSet, IndexKind, ObjectPrivilegeStatement,
+    ObjectPrivilegeTarget, ParsedStatement, QueryStatement, SqlError, Value,
 };
+use crate::column_identifier::ColumnIdentifierPath;
 use cassie_core::catalog::declarations::RoleObjectPrivilege;
 
 #[path = "schema_checks.rs"]
@@ -468,23 +468,56 @@ fn parse_alter_drop_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
 
 fn parse_alter_rename_column(raw: &str) -> Result<AlterTableOperation, SqlError> {
     let rest = raw["rename column".len()..].trim();
-    let (from, to) = split_keyword(rest, "to")
-        .ok_or_else(|| SqlError::new("RENAME COLUMN requires TO clause".into()))?;
-    if from.split_whitespace().count() != 1 {
-        return Err(SqlError::new(
-            "RENAME COLUMN supports only one source column".into(),
-        ));
-    }
-    if to.split_whitespace().count() != 1 {
-        return Err(SqlError::new(
+    let (from, after_from) = take_rename_column_operand(rest);
+    let from = parse_rename_column_operand(from)?;
+    let rest = after_from.trim_start();
+    let target = super::lexical::pattern_end(rest, 0, "to")
+        .map(|end| &rest[end..])
+        .filter(|target| target.starts_with(char::is_whitespace) || target.starts_with('"'))
+        .ok_or_else(|| SqlError::syntax("RENAME COLUMN requires TO clause".into()))?;
+    let (to, trailing) = take_rename_column_operand(target.trim());
+    if !trailing.is_empty() {
+        return Err(SqlError::syntax(
             "RENAME COLUMN supports only one target column".into(),
         ));
     }
+    let to = parse_rename_column_operand(to)?;
     Ok(AlterTableOperation::RenameColumn {
-        from: parse_column_reference(from)?,
-        to: parse_column_identifier(to)?,
+        from: from.field_lookup_key(),
+        to: to.declared_name(),
     })
 }
+
+fn take_rename_column_operand(raw: &str) -> (&str, &str) {
+    let end = if raw.starts_with('"') {
+        super::lexical::quoted_end(raw, 0)
+    } else {
+        raw.find(char::is_whitespace)
+    }
+    .unwrap_or(raw.len());
+    raw.split_at(end)
+}
+
+fn parse_rename_column_operand(operand: &str) -> Result<ColumnIdentifierPath, SqlError> {
+    let path = ColumnIdentifierPath::parse_sql(operand).map_err(SqlError::syntax)?;
+    // The binder validates against trimmed field names. Keep outer whitespace
+    // outside the supported spelling, including after identifier truncation.
+    let has_outer_whitespace = operand
+        .strip_prefix('"')
+        .and_then(|body| body.strip_suffix('"'))
+        .is_some_and(|body| body.trim() != body);
+    let name = path.final_name();
+    if path.is_qualified() || has_outer_whitespace || name.trim() != name {
+        return Err(SqlError::syntax(format!(
+            "invalid column identifier '{operand}'"
+        )));
+    }
+    Ok(path)
+}
+
+#[cfg(test)]
+#[path = "schema_rename_column_tests.rs"]
+mod rename_column_tests;
 
 pub(super) fn parse_create_sequence_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
     schema_sequences::parse_create_sequence_statement(sql)

@@ -186,9 +186,9 @@
     ],
     "files": 1924,
     "rust_files": 1885,
-    "rust_test_declarations": 12028,
+    "rust_test_declarations": 12029,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12055,
+    "registered_rust_instances": 12056,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -270211,6 +270211,37 @@
       }
     },
     {
+      "id": "tests/sql_mutations/ddl/alter_column_declared_case.rs::should_preserve_column_identity_through_quoted_renames",
+      "name": "should_preserve_column_identity_through_quoted_renames",
+      "current_file": "tests/sql_mutations/ddl/alter_column_declared_case.rs",
+      "line": 117,
+      "end_line": 149,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "alter_column_declared_case::should_preserve_column_identity_through_quoted_renames"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "ddl",
+        "directory": "tests/sql_mutations/ddl",
+        "file": "tests/sql_mutations/ddl/alter_column_declared_case.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/ddl/boolean_ddl_predicates.rs::should_validate_partial_index_boolean_roots_before_metadata_publication",
       "name": "should_validate_partial_index_boolean_roots_before_metadata_publication",
       "current_file": "tests/sql_mutations/ddl/boolean_ddl_predicates.rs",
@@ -394805,9 +394836,9 @@
       "current_file": "tests/sql_mutations/ddl/alter_column_declared_case.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 114,
-      "sha256": "46cfe8e76e4c2025cc4dc37d199a8f2a5a0957eb1d5e5386e81ace45c5344edc",
-      "test_declarations": 1,
+      "lines": 149,
+      "sha256": "b4f46bce1d6cce3d404223d458c73654ee30851bcdd1c4e28e5c77aa6227059a",
+      "test_declarations": 2,
       "registered_suites": [
         "sql_mutations"
       ],

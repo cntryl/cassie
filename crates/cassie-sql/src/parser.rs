@@ -336,7 +336,7 @@ use statements::{
     parse_create_view_statement, parse_drop_function_statement, parse_drop_procedure_statement,
     parse_drop_view_statement, parse_explain_statement, parse_optional_role_password,
     parse_reset_statement, parse_set_statement, parse_show_statement, parse_transaction_statement,
-    split_keyword, unsupported_privilege_statement,
+    unsupported_privilege_statement,
 };
 
 /// # Errors

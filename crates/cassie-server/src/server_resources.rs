@@ -1,16 +1,158 @@
 use cassie::{CassieError, CassieRuntimeConfig};
-use std::path::Path;
 
-fn apply_container_limits(
-    _config: &mut CassieRuntimeConfig,
-    _memory_limit: Option<usize>,
-    _parallelism: usize,
-) -> Result<(), CassieError> {
+#[cfg(any(target_os = "linux", test))]
+use std::path::{Component, Path};
+
+const NOMINAL_CONNECTION_BYTES: usize = 512 * 1024;
+const AUTH_WORKER_MEMORY_SHARE: usize = 128 * 1024 * 1024;
+
+pub(super) fn configure(config: &mut CassieRuntimeConfig) -> Result<(), CassieError> {
+    let memory_limit = detected_cgroup_memory_limit();
+    let parallelism = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    apply_container_limits(config, memory_limit, parallelism)?;
+    if let Some(memory_limit) = memory_limit {
+        let limits = &config.limits;
+        tracing::info!(
+            cgroup_memory_limit_bytes = memory_limit,
+            effective_cpus = parallelism,
+            storage_memory_budget_bytes = config.storage_memory_budget_bytes,
+            storage_memtable_size_bytes = config.storage_memtable_size_bytes,
+            query_memory_budget_bytes = limits.query_memory_budget_bytes,
+            execution_result_cache_max_bytes = limits.execution_result_cache_max_bytes,
+            repeatable_read_history_memory_budget_bytes =
+                limits.repeatable_read_history_memory_budget_bytes,
+            query_workers = limits.max_query_workers,
+            password_workers = limits.max_password_auth_workers,
+            pgwire_connections = limits.pgwire_max_connections,
+            pgwire_pending_handshakes = limits.pgwire_max_pending_handshakes,
+            pgwire_overflow_connections = limits.pgwire_max_overflow_connections,
+            rest_connections = limits.rest_max_connections,
+            rest_blocking_workers = limits.rest_max_blocking_workers,
+            "Applied cgroup resource limits"
+        );
+    }
     Ok(())
 }
 
-fn cgroup_memory_limit_from(_read: impl Fn(&Path) -> Option<String>) -> Option<usize> {
+fn apply_container_limits(
+    config: &mut CassieRuntimeConfig,
+    memory_limit: Option<usize>,
+    parallelism: usize,
+) -> Result<(), CassieError> {
+    let Some(memory_limit) = memory_limit else {
+        return Ok(());
+    };
+    let query_allowance = memory_limit / 8;
+    if query_allowance == 0 {
+        return Err(CassieError::ResourceLimit(format!(
+            "cgroup memory limit of {memory_limit} bytes cannot fit native storage and query budgets"
+        )));
+    }
+    let storage_cap = query_allowance * 3;
+    config.storage_memory_budget_bytes = Some(
+        config
+            .storage_memory_budget_bytes
+            .map_or(storage_cap, |requested| requested.min(storage_cap)),
+    );
+    let limits = &mut config.limits;
+    let auxiliary_cap = memory_limit / 32;
+    limits.execution_result_cache_max_bytes =
+        limits.execution_result_cache_max_bytes.min(auxiliary_cap);
+    limits.repeatable_read_history_memory_budget_bytes = limits
+        .repeatable_read_history_memory_budget_bytes
+        .min(auxiliary_cap);
+    limits.query_memory_budget_bytes = limits.query_memory_budget_bytes.min(query_allowance);
+    let worker_cap = query_allowance / limits.query_memory_budget_bytes.max(1);
+    let cpu_cap = parallelism.max(1);
+    limits.max_query_workers = limits.max_query_workers.min(cpu_cap).min(worker_cap);
+    limits.parallel_scan_workers = limits.parallel_scan_workers.min(cpu_cap);
+    limits.parallel_scoring_workers = limits.parallel_scoring_workers.min(cpu_cap);
+    limits.parallel_aggregation_workers = limits.parallel_aggregation_workers.min(cpu_cap);
+    limits.rest_max_blocking_workers = limits
+        .rest_max_blocking_workers
+        .min(limits.max_query_workers);
+
+    limits.max_password_auth_workers = limits
+        .max_password_auth_workers
+        .min(cpu_cap)
+        .min((memory_limit / AUTH_WORKER_MEMORY_SHARE).max(1));
+    let handshake_cap = limits.max_password_auth_workers.saturating_mul(4);
+    let pgwire_cap = (memory_limit / 16 / NOMINAL_CONNECTION_BYTES).max(1);
+    let rest_cap = (memory_limit / 32 / NOMINAL_CONNECTION_BYTES).max(1);
+    limits.pgwire_max_connections = limits.pgwire_max_connections.min(pgwire_cap);
+    limits.rest_max_connections = limits.rest_max_connections.min(rest_cap);
+    let pgwire_handshake_cap = handshake_cap.min(limits.pgwire_max_connections);
+    let rest_handshake_cap = handshake_cap.min(limits.rest_max_connections);
+    limits.pgwire_max_pending_handshakes = limits
+        .pgwire_max_pending_handshakes
+        .min(pgwire_handshake_cap);
+    limits.pgwire_max_overflow_connections = limits
+        .pgwire_max_overflow_connections
+        .min(pgwire_handshake_cap);
+    limits.rest_max_pending_tls_handshakes = limits
+        .rest_max_pending_tls_handshakes
+        .min(rest_handshake_cap);
+    limits.rest_max_overflow_connections =
+        limits.rest_max_overflow_connections.min(rest_handshake_cap);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn detected_cgroup_memory_limit() -> Option<usize> {
+    cgroup_memory_limit_from(|path| std::fs::read_to_string(path).ok())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn detected_cgroup_memory_limit() -> Option<usize> {
     None
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn cgroup_memory_limit_from(read: impl Fn(&Path) -> Option<String>) -> Option<usize> {
+    let membership = read(Path::new("/proc/self/cgroup"))?;
+    let membership = membership
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .and_then(absolute_cgroup_path)?;
+    let mountinfo = read(Path::new("/proc/self/mountinfo"))?;
+    let mountpoint = Path::new("/sys/fs/cgroup");
+    let root = mountinfo.lines().find_map(|line| {
+        let (info, device) = line.split_once(" - ")?;
+        if device.split_whitespace().next()? != "cgroup2" {
+            return None;
+        }
+        let mut fields = info.split_whitespace().skip(3);
+        let root = fields.next().and_then(absolute_cgroup_path)?;
+        (Path::new(fields.next()?) == mountpoint).then_some(root)
+    })?;
+    let path = mountpoint.join(membership.strip_prefix(root).ok()?);
+    let mut finite = None;
+    for ancestor in path
+        .ancestors()
+        .take_while(|path| path.starts_with(mountpoint))
+    {
+        let limit = read(&ancestor.join("memory.max"));
+        let limit = match limit.as_deref().map(str::trim) {
+            Some("max") => continue,
+            // The root of a unified hierarchy does not have a memory.max.
+            None if ancestor == mountpoint && root == Path::new("/") => continue,
+            Some(value) => value.parse::<usize>().ok().filter(|value| *value > 0)?,
+            None => return None,
+        };
+        finite = Some(finite.map_or(limit, |previous: usize| previous.min(limit)));
+    }
+    finite
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn absolute_cgroup_path(value: &str) -> Option<&Path> {
+    let path = Path::new(value);
+    (path.is_absolute()
+        && !value.contains('\\')
+        && !path
+            .components()
+            .any(|component| component == Component::ParentDir))
+    .then_some(path)
 }
 
 #[cfg(test)]
@@ -41,6 +183,26 @@ mod tests {
 
         // Act
         let detected = cgroup_limit("0::/service/team/worker\n", &limits);
+
+        // Assert
+        assert_eq!(detected, Some(512 * MIB));
+    }
+
+    #[test]
+    fn should_detect_a_finite_private_cgroup_namespace_root() {
+        // Arrange
+        let files = BTreeMap::from([
+            ("/proc/self/cgroup", "0::/\n"),
+            (
+                "/proc/self/mountinfo",
+                "12 3 0:100 / /sys/fs/cgroup ro,nosuid - cgroup2 cgroup rw\n",
+            ),
+            ("/sys/fs/cgroup/memory.max", "536870912\n"),
+        ]);
+
+        // Act
+        let detected =
+            cgroup_memory_limit_from(|path| files.get(path.to_str()?).map(ToString::to_string));
 
         // Assert
         assert_eq!(detected, Some(512 * MIB));

@@ -181,10 +181,10 @@ need SST read capacity. The SQL request budget and cloud WAL upload memory are
 separate limits. Effective native options and observed runtime memtable and
 snapshot metrics describe configuration and usage, respectively.
 
-When these settings are unset, Midge uses its automatic native memory budget
-in all three modes. Midge derives it from roughly half of the effective
-system memory limit, accounting for cgroups where available. It uses 512 MiB
-when it cannot determine that limit.
+When the native budget is unset and no finite server cgroup policy applies,
+Midge uses its automatic memory budget in all three modes. Midge derives it
+from roughly half of the effective system memory limit, accounting for
+cgroups where available. It uses 512 MiB when it cannot determine that limit.
 
 During projector catch-up, writes across many tables can fill the aggregate
 memtable allowance even when no individual table has reached its flush
@@ -283,6 +283,34 @@ worker admission counters. `pgwire.active_overflow_connections`,
 `rest.active_overflow_connections`, `pgwire.active_password_auth_workers`, and
 `rest.active_blocking_workers` report current usage across the shared runtime.
 The password-worker gauge includes REST and pgwire password authentication.
+
+### Finite Linux container memory
+
+When the server can resolve a finite cgroup v2 memory limit for its own
+process, it uses the smallest finite limit of its visible cgroup ancestors.
+Startup logs the effective storage and query budgets and admission counts.
+The detected cap is an upper bound on configured settings. Lower explicit
+settings are retained. The server uses these effective settings for storage,
+query execution, and both listeners. Embedded constructors use the supplied
+runtime configuration directly.
+
+The native memory limit is capped at three eighths of the detected limit.
+One eighth is the accounted query allowance used to size the per-query budget
+and active worker count. The result cache and the per-database-family RR
+history limit are each capped at one thirty-second. At 512 MiB and one
+effective CPU, the resulting maxima are 192 MiB for native memory, 64 MiB
+per active query with one worker, 16 MiB for the result cache, one password
+worker, 64 admitted pgwire connections, and 32 REST connections. A default
+query's 10 MiB budget remains 10 MiB.
+
+The listener counts use a nominal 512 KiB per connection for sizing ordinary
+session overhead. The native cloud WAL upload pool, wire-body allocations,
+retained portals, allocator overhead, and kernel memory have independent
+lifetimes or limits. The startup policy reserves headroom for these consumers
+but does not account their aggregate bytes or impose a process RSS ceiling.
+At saturation, clients can see SQLSTATE `53300` or connection loss when the
+overflow path itself is full. Reconnect with backoff rather than immediately
+restoring every pool at once.
 
 ## Caches, Feedback, and Adaptive Execution
 

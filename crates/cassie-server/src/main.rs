@@ -3,7 +3,6 @@ use cassie::{Cassie, CassieError, CassieRuntimeConfig};
 use std::sync::Arc;
 
 mod observability;
-#[cfg(test)]
 mod server_resources;
 
 fn main() -> Result<(), CassieError> {
@@ -18,8 +17,21 @@ fn main() -> Result<(), CassieError> {
     let mut metrics = None;
 
     let result = (|| {
-        let config = CassieRuntimeConfig::from_server_env()?;
-        let cassie = Arc::new(Cassie::new()?);
+        let mut config = CassieRuntimeConfig::from_server_env()?;
+        server_resources::configure(&mut config)?;
+        let data_dir =
+            std::env::var("CASSIE_STORAGE_PATH").unwrap_or_else(|_| "./.cassie".to_string());
+        let cassie = Arc::new(Cassie::new_with_data_dir_and_config(
+            data_dir,
+            config.clone(),
+        )?);
+        let native_memory = cassie.midge.native_memory_configuration();
+        tracing::info!(
+            storage_mode = native_memory.mode,
+            storage_memory_budget_bytes = native_memory.total,
+            storage_memtable_size_bytes = native_memory.memtable_limit,
+            "Opened storage with effective native memory limits"
+        );
         metrics = {
             let _runtime = runtime.enter();
             observability::metrics::init(cassie.runtime())

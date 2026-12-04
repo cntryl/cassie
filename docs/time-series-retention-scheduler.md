@@ -2,9 +2,9 @@
 
 Scheduled retention is driven by an external UTC scheduler over Cassie's
 administrative PostgreSQL wire connection. Cassie stores schedule progress and
-executes one bounded batch per due call; it does not create a background
-worker. A due call scans at most 256 row IDs in stable order and commits row
-deletes, referential effects, and progress together.
+executes one bounded batch per due call. A due call processes at most 256 row
+IDs in stable order, checks for a following row, and commits row deletes,
+referential effects, and progress together.
 
 ## Configure a daily policy
 
@@ -56,6 +56,15 @@ unless the external scheduler provides overlap control. Cassie's collection
 gates serialize overlapping calls on one node, so a duplicate call observes
 the committed cursor and does not double-delete rows.
 
+Policy creation, changes, and enforcement take the collection write gates.
+A control command waits for the active batch, then loads the committed policy
+before applying its change. A canceled or timed-out caller can leave the gate
+queue while the active batch continues. If a policy changes collection owners
+or the captured table is dropped and recreated, the queued command returns
+an error. Retry that operation after looking up the current policy.
+If binding finds the policy for `CREATE RETENTION POLICY IF NOT EXISTS`, that
+invocation leaves the policy unchanged.
+
 Inspect schedule and window state with:
 
 ```sql
@@ -69,20 +78,21 @@ WHERE policy_name = 'events_retention';
 
 `pending_cutoff` is the original `DUE AT` instant, not the row deletion
 boundary. Rows are eligible when `event_at < pending_cutoff - retention_duration`.
-Progress remains pending until the cursor reaches the end of the relation. A
-full 256-row page stays pending without reading a 257th row, so a relation with
-exactly 256 rows remaining takes a following tick to confirm the end; that call
-commits only the completed policy metadata. The completed counters then move to
-`last_deleted_rows` and `last_skipped_rows`, `last_successful_cutoff` advances,
-and `next_due_at` moves one day forward.
+Progress remains pending while another row follows the current page. The
+tick that reaches the end completes the window, including when exactly 256
+rows remain. It moves the completed counters to `last_deleted_rows` and
+`last_skipped_rows`, advances `last_successful_cutoff`, and moves
+`next_due_at` one day forward.
 
 ## Suspend, replay, and resume
 
-Suspending the schedule makes future `DUE AT` ticks no-ops and preserves pending
-progress. If a batch stopped after a committed cursor advance, use explicit
-`AT` to finish the pending window, even while suspended. The pending window's
-stored enforcement instant takes precedence over the timestamp supplied for
-replay.
+Suspending the schedule lets the current batch finish, then makes future
+`DUE AT` ticks no-ops and preserves pending progress. Dropping the policy
+after a batch removes its schedule and progress. If a batch stopped after a
+committed cursor advance, use explicit `AT` to finish the pending window, even
+while suspended. After acquiring the gates, `AT` uses the pending window's
+stored enforcement instant if one exists. Otherwise it performs a one-off
+enforcement at the requested cutoff and preserves the current schedule.
 
 ```sql
 ALTER RETENTION POLICY events_retention SUSPEND;
@@ -97,7 +107,9 @@ The replay retains the original cutoff and resumes after the saved row ID. It
 does not advance `last_successful_cutoff` until the entire window completes. A
 later row correction behind the saved cursor is picked up by the next daily
 window. `last_failure` retains the most recent scheduled failure after a
-successful retry; `last_error` keeps its existing clear-on-success behavior.
+successful retry. `last_error` clears on success. If a later batch fails,
+Cassie preserves the last committed cursor and counts so the same window can
+resume after reopening.
 
 Keep the progress row and maintenance diagnostics with operational incident
 records. Do not advance `next_due_at` manually; retry or resume the persisted

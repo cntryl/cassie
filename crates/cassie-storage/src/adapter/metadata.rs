@@ -1,8 +1,8 @@
 use super::{
     check_index_drop_failure_point, collect_scan, key_encoding, payload_contains_index_membership,
     payload_contains_vector_membership, CassieError, CollectionCardinalityStats, FieldConstraint,
-    IndexKind, IndexMeta, Midge, ProjectionMeta, Query, RetentionPolicyMeta, RoleMeta, RollupMeta,
-    Schema, StorageFamily,
+    IndexKind, IndexMeta, Midge, ProjectionMeta, Query, RoleMeta, RollupMeta, Schema,
+    StorageFamily,
 };
 use crate::catalog::name_matches;
 
@@ -20,6 +20,8 @@ mod graph_schema;
 mod index_lifecycle;
 #[path = "metadata/object_ids.rs"]
 mod object_ids;
+#[path = "metadata/retention.rs"]
+mod retention;
 
 impl Midge {
     pub(super) fn collection_generation_key(collection: &str) -> Vec<u8> {
@@ -236,76 +238,6 @@ impl Midge {
         );
         let mut tx = self.begin_data_rw_tx_for(&source)?;
         tx.delete(Self::rollup_key(&stored_name))
-            .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        Ok(())
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
-    pub fn put_retention_policy(&self, metadata: &RetentionPolicyMeta) -> Result<(), CassieError> {
-        let mut metadata = metadata.clone();
-        metadata.name = self.canonical_collection_name(&metadata.name);
-        metadata.collection = self.canonical_collection_name(&metadata.collection);
-        let mut tx = self.begin_data_rw_tx_for(&metadata.collection)?;
-        let value =
-            serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
-        tx.put(Self::retention_key(&metadata.name), value, None)
-            .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        Ok(())
-    }
-
-    ///
-    /// # Errors
-    /// Returns an error when retention metadata serialization fails.
-    pub fn retention_policy_data_write(
-        &self,
-        metadata: &RetentionPolicyMeta,
-    ) -> Result<(String, Vec<u8>, Vec<u8>), CassieError> {
-        let mut metadata = metadata.clone();
-        metadata.name = self.canonical_collection_name(&metadata.name);
-        metadata.collection = self.canonical_collection_name(&metadata.collection);
-        let database = crate::catalog::relation_database_name(&metadata.collection)
-            .unwrap_or_else(|| self.default_database.clone());
-        let value =
-            serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
-        Ok((database, Self::retention_key(&metadata.name), value))
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
-    pub fn list_retention_policies(&self) -> Result<Vec<RetentionPolicyMeta>, CassieError> {
-        let entries = self.scan_database_families(&Self::retention_prefix())?;
-        let mut out = Vec::with_capacity(entries.len());
-        for (_key, raw_value) in entries {
-            let Ok(record) = serde_json::from_slice(&raw_value) else {
-                continue;
-            };
-            out.push(record);
-        }
-        Ok(out)
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
-    pub fn delete_retention_policy(&self, name: &str) -> Result<(), CassieError> {
-        let canonical = self.canonical_collection_name(name);
-        let existing = self
-            .list_retention_policies()?
-            .into_iter()
-            .find(|policy| self.canonical_collection_name(&policy.name) == canonical);
-        let (stored_name, collection) = existing.map_or_else(
-            || (canonical.clone(), canonical.clone()),
-            |policy| (policy.name, policy.collection),
-        );
-        let mut tx = self.begin_data_rw_tx_for(&collection)?;
-        tx.delete(Self::retention_key(&stored_name))
             .map_err(CassieError::from)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;

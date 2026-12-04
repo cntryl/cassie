@@ -291,7 +291,7 @@ fn execute_retention_sequence_group(
 ) -> Option<CommandExecution> {
     match command {
         LogicalCommand::CreateRetentionPolicy(statement) => Some(CommandExecution::invalidating(
-            super::retention::create_retention_policy(cassie, statement, controls),
+            super::retention::create_retention_policy(cassie, session, statement, controls),
         )),
         LogicalCommand::AlterRetentionPolicy(statement) => Some(CommandExecution::invalidating(
             super::retention::alter_retention_policy(cassie, session, statement, controls),

@@ -485,6 +485,9 @@ pub(super) fn bind_create_retention_policy(
     if catalog.get_retention_policy(&name).is_some() {
         if statement.if_not_exists {
             statement.name = name;
+            // SQL requires a target. An empty bound target records the
+            // no-op established by finding the existing policy.
+            statement.collection.clear();
             return Ok(statement);
         }
         return Err(CassieError::Planner(format!(
@@ -494,8 +497,7 @@ pub(super) fn bind_create_retention_policy(
 
     let collection = resolve_relation_name(statement.collection.trim(), catalog, context)?;
     let field = statement.timestamp_field.trim().to_string();
-    validate_retention_target(catalog, &collection, &field)?;
-    validate_retention_duration(&statement.retention_duration)?;
+    validate_retention_definition(catalog, &collection, &field, &statement.retention_duration)?;
 
     statement.name = name;
     statement.collection = collection;
@@ -602,6 +604,16 @@ fn update_subscript_type(
     } else {
         (**element_type).clone()
     })
+}
+
+pub(crate) fn validate_retention_definition(
+    catalog: &Catalog,
+    collection: &str,
+    field: &str,
+    duration: &str,
+) -> Result<(), CassieError> {
+    validate_retention_target(catalog, collection, field)?;
+    validate_retention_duration(duration)
 }
 
 fn validate_retention_target(

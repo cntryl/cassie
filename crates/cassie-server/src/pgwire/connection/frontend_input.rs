@@ -26,7 +26,8 @@ impl DispatchAdmission<'_> {
             () = self.shutdown.wait() => return None,
             result = read => result,
         };
-        (!self.shutdown.is_requested()).then_some(result)
+        (!self.shutdown.is_requested() && !self.disconnected.load(Ordering::Relaxed))
+            .then_some(result)
     }
 }
 

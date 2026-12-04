@@ -864,7 +864,7 @@ async fn handle_simple_query(
             state,
             &session,
             &statements[0],
-            reader,
+            (reader, admission.shutdown),
             write_half,
         )
         .await

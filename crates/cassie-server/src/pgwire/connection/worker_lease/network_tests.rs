@@ -113,12 +113,15 @@ fn should_retain_a_copy_where_connection_slot_until_worker_retirement() {
                     .await
                     .unwrap();
             shutdown.request();
-            tokio::time::timeout(Duration::from_secs(10), server)
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while tokio::net::TcpStream::connect(address).await.is_ok() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
             let retained_after_shutdown = admission.try_acquire().is_err();
+            let draining = !server.is_finished();
             control.resume.send(()).unwrap();
             let released = tokio::time::timeout(
                 Duration::from_secs(10),
@@ -128,6 +131,11 @@ fn should_retain_a_copy_where_connection_slot_until_worker_retirement() {
             .unwrap()
             .unwrap();
             control.completed.await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), server)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
             let rows = cassie
                 .execute_sql(&setup, "SELECT id FROM lease_copy_rows", vec![])
                 .unwrap();
@@ -135,6 +143,7 @@ fn should_retain_a_copy_where_connection_slot_until_worker_retirement() {
             // Assert
             assert!(retained_before_disconnect);
             assert!(retained_after_shutdown);
+            assert!(draining);
             assert_eq!(tag, b'E');
             assert!(rejection
                 .split(|byte| *byte == 0)

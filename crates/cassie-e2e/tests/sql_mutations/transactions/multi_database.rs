@@ -127,7 +127,10 @@ fn should_keep_repeatable_read_ddl_valid_after_another_database_changes() {
     // Assert
     staged.expect("DDL depends on its own database's repeatable catalog");
     run(&cassie, &postgres, "COMMIT");
-    assert!(run(&cassie, &postgres, "SELECT id FROM local_ddl").is_empty());
+    assert_eq!(
+        run(&cassie, &postgres, "SELECT id FROM local_ddl"),
+        Vec::<Vec<Value>>::new()
+    );
     assert_eq!(
         run(&cassie, &tenant, "SELECT id FROM published_elsewhere"),
         vec![vec![Value::Int64(2)]]
@@ -194,12 +197,14 @@ fn should_not_commit_staged_ddl_into_a_recreated_database() {
 
     // Assert
     stale_commit.expect_err("the physical database owner was retired");
-    assert!(run(
-        &cassie,
-        &replacement,
-        "SELECT table_name FROM information_schema.tables WHERE table_name = 'pending_ddl'",
-    )
-    .is_empty());
+    assert_eq!(
+        run(
+            &cassie,
+            &replacement,
+            "SELECT table_name FROM information_schema.tables WHERE table_name = 'pending_ddl'",
+        ),
+        Vec::<Vec<Value>>::new()
+    );
 }
 
 #[test]

@@ -182,8 +182,8 @@ fn replace_map<V: Clone>(
 }
 
 impl Catalog {
-    /// Captures the guarded CREATE TABLE's database and shared dependencies.
-    pub(crate) fn detached_guarded_table_snapshot(&self, owner: &DatabaseMeta) -> Self {
+    /// Captures only the metadata consulted by database publication validation.
+    pub(crate) fn detached_database_transaction_base(&self, owner: &DatabaseMeta) -> Self {
         let mut snapshot = self.clone();
         snapshot.version = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(self.version()));
         macro_rules! capture {

@@ -8,7 +8,8 @@ use crate::runtime::QueryExecutionControls;
 #[derive(Debug, Clone, Default)]
 pub(super) struct TransactionCatalogViews {
     base: Option<Arc<ControlledCatalogSnapshot>>,
-    guarded_table_base: Option<Catalog>,
+    database_base: Option<Catalog>,
+    guarded_table: bool,
     owner: Option<DatabaseMeta>,
     sql: Option<(u64, Arc<ControlledCatalogSnapshot>)>,
     descriptors: Option<((u64, u64), Arc<ControlledCatalogSnapshot>)>,
@@ -87,21 +88,27 @@ impl CassieSession {
         self.ensure_operation_current_locked(&transaction)?;
         if transaction.catalog_overlay.is_none() {
             let owner = catalog.get_database(database);
-            let guarded_table_owner = owner
-                .as_ref()
-                .filter(|_| guarded_table && transaction.repeatable_read.is_none());
-            let overlay = if let Some(owner) = guarded_table_owner {
-                let base = catalog.detached_guarded_table_snapshot(owner);
-                let overlay = base.fork_guarded_table_snapshot();
-                transaction.catalog_views.guarded_table_base = Some(base);
-                overlay
-            } else {
-                // Preserve the admitted base for rebasing a transaction over
-                // unrelated publication and composing repeatable read views.
+            let overlay = if transaction.repeatable_read.is_some() {
+                // The repeatable descriptor and SQL views compose a catalog
+                // delta, so they need the entire admitted base.
                 let base = catalog.snapshot_with_controls(controls)?;
                 let overlay = base.catalog().detached_transaction_snapshot();
                 transaction.catalog_views.base = Some(base);
                 overlay
+            } else if let Some(owner) = &owner {
+                // READ COMMITTED keeps only publication dependencies as its
+                // base. It does not need to retain a second full catalog.
+                let base = catalog.detached_database_transaction_base(owner);
+                let overlay = if guarded_table {
+                    base.fork_guarded_table_snapshot()
+                } else {
+                    catalog.detached_transaction_snapshot_at(base.version())
+                };
+                transaction.catalog_views.database_base = Some(base);
+                transaction.catalog_views.guarded_table = guarded_table;
+                overlay
+            } else {
+                catalog.detached_transaction_snapshot()
             };
             transaction.catalog_base_version = Some(overlay.version());
             transaction.catalog_overlay = Some(overlay);
@@ -214,12 +221,8 @@ impl CassieSession {
             .base
             .as_ref()
             .map(|owner| owner.catalog())
-            .or(views.guarded_table_base.as_ref());
-        publish(
-            base,
-            views.owner.as_ref(),
-            views.guarded_table_base.is_some(),
-        )
+            .or(views.database_base.as_ref());
+        publish(base, views.owner.as_ref(), views.guarded_table)
     }
 
     pub(crate) fn prune_transaction_sequence_cursors(

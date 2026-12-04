@@ -67,6 +67,20 @@ savepoint, session-setting and post-durable maintenance laws (TX-01 through
 TX-09) remain required. Read sharing cannot hide writes from the existing
 same-statement mutation or constraint machinery.
 
+READ COMMITTED row admission retains the initial target identities. After
+admission, recheck only those identities against current committed target rows
+under the write gates. UPDATE FROM, DELETE USING and MERGE use the source
+tuples that originally paired with each target. Their subqueries and other
+source reads use the captured command view. Request memory reservations cover
+the joined source rows, target identities and pair indexes retained by row
+admission.
+
+Each action in a data-modifying WITH statement uses the shared command view
+for its source, expression subqueries and prior staged writes. After acquiring
+an admitted target, the action rechecks that target against a fresh committed
+row view. The outer read and sibling source reads still use the shared command
+view. RETURNING rows carry the action's result to the outer statement.
+
 Subqueries in `INSERT`, `UPDATE` and `DELETE` `RETURNING` expressions use the
 same pre-command Data view and immutable snapshot of prior transaction writes
 as other DML source reads. That view excludes writes staged by the current

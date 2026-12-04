@@ -734,7 +734,7 @@ fn should_reject_a_late_document_writer_using_a_new_rows_physical_id() {
     }
 }
 
-fn run_blocked_update(
+pub(super) fn run_blocked_update(
     setup: &[&str],
     update: &'static str,
 ) -> (Cassie, CassieSession, QueryResult) {

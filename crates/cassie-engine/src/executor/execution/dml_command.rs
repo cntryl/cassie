@@ -5,7 +5,7 @@ use super::{
 
 #[path = "dml_unique_wait.rs"]
 mod unique_wait;
-use unique_wait::execute_atomic_dml;
+use unique_wait::{execute_atomic_dml, execute_atomic_row_dml};
 
 pub(super) fn execute_command(
     cassie: &Cassie,
@@ -730,22 +730,22 @@ fn execute_update_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
-        let admitted = super::dml::admit_read_committed_update_rows(
-            cassie,
-            session,
-            statement,
-            params,
-            user_functions,
-            controls,
-        )?;
-        let result = execute_atomic_dml(
+        execute_atomic_row_dml(
             cassie,
             session,
             &statement.table,
             controls,
-            false,
-            true,
-            |working_cassie, working, controls| {
+            |session| {
+                super::dml::admit_read_committed_update_rows(
+                    cassie,
+                    Some(session),
+                    statement,
+                    params,
+                    user_functions,
+                    controls,
+                )
+            },
+            |working_cassie, working, controls, admitted| {
                 super::dml::execute_update(
                     working_cassie,
                     Some(working),
@@ -753,11 +753,10 @@ fn execute_update_command(
                     params,
                     user_functions,
                     controls,
-                    admitted.as_ref(),
+                    admitted,
                 )
             },
-        )?;
-        Ok(result)
+        )
     })())
 }
 
@@ -771,22 +770,22 @@ fn execute_delete_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
-        let _row_claim = super::dml::admit_delete_rows(
-            cassie,
-            session,
-            statement,
-            params,
-            user_functions,
-            controls,
-        )?;
-        let result = execute_atomic_dml(
+        execute_atomic_row_dml(
             cassie,
             session,
             &statement.table,
             controls,
-            false,
-            true,
-            |working_cassie, working, controls| {
+            |session| {
+                super::dml::admit_delete_rows(
+                    cassie,
+                    Some(session),
+                    statement,
+                    params,
+                    user_functions,
+                    controls,
+                )
+            },
+            |working_cassie, working, controls, admitted| {
                 super::dml::execute_delete(
                     working_cassie,
                     Some(working),
@@ -794,10 +793,10 @@ fn execute_delete_command(
                     params,
                     user_functions,
                     controls,
+                    admitted,
                 )
             },
-        )?;
-        Ok(result)
+        )
     })())
 }
 
@@ -811,22 +810,22 @@ fn execute_merge_command(
 ) -> CommandExecution {
     CommandExecution::new((|| {
         super::materialized_projection::reject_write(cassie, &statement.table)?;
-        let _row_claim = super::dml::admit_merge_rows(
-            cassie,
-            session,
-            statement,
-            params,
-            user_functions,
-            controls,
-        )?;
-        let result = execute_atomic_dml(
+        execute_atomic_row_dml(
             cassie,
             session,
             &statement.table,
             controls,
-            false,
-            true,
-            |working_cassie, working, controls| {
+            |session| {
+                super::dml::admit_merge_rows(
+                    cassie,
+                    Some(session),
+                    statement,
+                    params,
+                    user_functions,
+                    controls,
+                )
+            },
+            |working_cassie, working, controls, admitted| {
                 super::dml::execute_merge(
                     working_cassie,
                     Some(working),
@@ -834,9 +833,9 @@ fn execute_merge_command(
                     params,
                     user_functions,
                     controls,
+                    admitted,
                 )
             },
-        )?;
-        Ok(result)
+        )
     })())
 }

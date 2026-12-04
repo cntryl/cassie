@@ -112,9 +112,9 @@ fn execute(
             &mut relation_memory,
         )?);
     }
-    let (_read, _overlay) = super::entrypoints::enter_statement_read(&snapshot);
     match &plan.logical.command {
         None => {
+            let (_read, _overlay) = super::entrypoints::enter_statement_read(&snapshot);
             let mut logical = plan.logical.clone();
             replace(
                 &mut logical.ctes,

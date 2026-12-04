@@ -1,7 +1,7 @@
 use super::{
     build_dml_result, check_timeout, dml_referential_actions, inserted_row_to_batch_row,
-    row_id_from_batch_row, BatchRow, Cassie, CassieSession, DmlResultContext, FunctionMeta,
-    HashMap, QueryError, QueryExecutionControls, QueryResult, Value,
+    row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
+    FunctionMeta, HashMap, QueryError, QueryExecutionControls, QueryResult, Value,
 };
 
 pub(in crate::executor::execution) fn execute_delete(
@@ -11,27 +11,7 @@ pub(in crate::executor::execution) fn execute_delete(
     params: &[Value],
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
-) -> Result<QueryResult, QueryError> {
-    let collections = cassie.referential_write_collections(&statement.table);
-    cassie.midge.with_collection_write_gates(&collections, || {
-        execute_delete_with_held_referential_gates(
-            cassie,
-            session,
-            statement,
-            params,
-            user_functions,
-            controls,
-        )
-    })
-}
-
-fn execute_delete_with_held_referential_gates(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    statement: &crate::sql::ast::DeleteStatement,
-    params: &[Value],
-    user_functions: &HashMap<String, FunctionMeta>,
-    controls: &QueryExecutionControls,
+    admitted: Option<&super::dml_row_claims::AdmittedRows>,
 ) -> Result<QueryResult, QueryError> {
     check_timeout(controls)?;
     if super::dml_joined_update::delete_is_joined(statement) {
@@ -42,15 +22,17 @@ fn execute_delete_with_held_referential_gates(
             params,
             user_functions,
             controls,
+            admitted,
         );
     }
     let returning_read_controls = if super::super::exists_projection::contains(&statement.returning)
     {
-        Some(
-            crate::executor::execution::entrypoints::statement_read_controls(
-                cassie, session, controls,
-            )?,
-        )
+        Some(super::dml_update::expression_read_controls(
+            cassie,
+            session,
+            controls,
+            admitted.map(|rows| rows.expression_read.as_ref()),
+        )?)
     } else {
         None
     };
@@ -59,18 +41,59 @@ fn execute_delete_with_held_referential_gates(
         QueryError::General(format!("collection '{}' not found", statement.table))
     })?;
 
-    let matched_rows = matched_delete_rows(
+    let subqueries = super::dml_subqueries::RowSubqueries {
         cassie,
         session,
-        statement,
         params,
         user_functions,
-        statement_read_controls,
+        controls: statement_read_controls,
+        table: &statement.table,
+        alias: statement.alias.as_deref(),
+    };
+    let matched_rows = super::dml_update::matched_dml_rows(
+        cassie,
+        session,
+        &statement.table,
+        statement.filter.as_ref(),
+        &subqueries,
+        if admitted.is_some() {
+            controls
+        } else {
+            statement_read_controls
+        },
+        admitted.map(|rows| &rows.ids),
     )?;
+    let (deleted_count, returning_rows) =
+        apply_delete_rows(cassie, session, statement, &schema, &matched_rows, controls)?;
+    build_dml_result(
+        &DmlResultContext {
+            cassie,
+            session,
+            table: &statement.table,
+            returning: &statement.returning,
+            params,
+            user_functions,
+            command_prefix: "DELETE",
+            controls,
+            statement_read_controls,
+            returning_schema: None,
+        },
+        deleted_count,
+        returning_rows,
+    )
+}
 
+fn apply_delete_rows(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    statement: &crate::sql::ast::DeleteStatement,
+    schema: &CollectionSchema,
+    matched_rows: &[BatchRow],
+    controls: &QueryExecutionControls,
+) -> Result<(usize, Vec<BatchRow>), QueryError> {
     let mut deleted_count = 0usize;
     let mut returning_rows = Vec::new();
-    for row in &matched_rows {
+    for row in matched_rows {
         check_timeout(controls)?;
         let row_id = row_id_from_batch_row(row)?;
         let current = cassie
@@ -106,71 +129,10 @@ fn execute_delete_with_held_referential_gates(
             continue;
         }
         if !statement.returning.is_empty() {
-            returning_rows.push(inserted_row_to_batch_row(
-                &row_id,
-                &schema,
-                &current.payload,
-            ));
+            returning_rows.push(inserted_row_to_batch_row(&row_id, schema, &current.payload));
         }
         deleted_count += 1;
     }
 
-    build_dml_result(
-        &DmlResultContext {
-            cassie,
-            session,
-            table: &statement.table,
-            returning: &statement.returning,
-            params,
-            user_functions,
-            command_prefix: "DELETE",
-            controls,
-            statement_read_controls,
-            returning_schema: None,
-        },
-        deleted_count,
-        returning_rows,
-    )
-}
-
-fn matched_delete_rows(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    statement: &crate::sql::ast::DeleteStatement,
-    params: &[Value],
-    user_functions: &HashMap<String, FunctionMeta>,
-    controls: &QueryExecutionControls,
-) -> Result<Vec<BatchRow>, QueryError> {
-    let statement_controls = crate::executor::execution::entrypoints::statement_read_controls(
-        cassie, session, controls,
-    )?;
-    let controls = &statement_controls;
-    let (_read_scope, _overlay_scope) =
-        crate::executor::execution::entrypoints::enter_statement_read(controls);
-    let rows = super::dml_keyed_rows::candidate_rows(
-        &super::dml_keyed_rows::DmlRowRequest {
-            cassie,
-            session,
-            table: &statement.table,
-            filter: statement.filter.as_ref(),
-            params,
-        },
-        controls,
-    )?;
-    let matched_rows = if let Some(filter_expr) = &statement.filter {
-        super::dml_subqueries::RowSubqueries {
-            cassie,
-            session,
-            user_functions,
-            params,
-            controls,
-            table: &statement.table,
-            alias: statement.alias.as_deref(),
-        }
-        .filter(rows, filter_expr)?
-    } else {
-        rows
-    };
-
-    Ok(matched_rows)
+    Ok((deleted_count, returning_rows))
 }

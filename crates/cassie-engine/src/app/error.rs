@@ -330,8 +330,8 @@ impl CassieError {
                 column: None,
                 constraint: None,
             },
-            Self::DeadlineExceeded => timeout_descriptor(504, self.to_string()),
-            Self::RestDeadlineExceeded => timeout_descriptor(408, self.to_string()),
+            Self::DeadlineExceeded => timeout_descriptor(),
+            Self::RestDeadlineExceeded => deadline_descriptor(408, self.to_string()),
             Self::QueryCanceled => cancellation_descriptor(),
             Self::ResourceLimit(message) => resource_limit_descriptor(message.clone()),
             Self::Execution(message) => execution_descriptor(message),
@@ -526,7 +526,11 @@ fn service_unavailable_descriptor(
     }
 }
 
-fn timeout_descriptor(http_status: u16, message: String) -> CassieErrorDescriptor {
+fn timeout_descriptor() -> CassieErrorDescriptor {
+    deadline_descriptor(504, CassieError::DeadlineExceeded.to_string())
+}
+
+fn deadline_descriptor(http_status: u16, message: String) -> CassieErrorDescriptor {
     CassieErrorDescriptor {
         http_status,
         sql_state: "57014",

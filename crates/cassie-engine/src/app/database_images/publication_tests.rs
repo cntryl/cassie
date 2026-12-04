@@ -665,6 +665,7 @@ fn should_preserve_colliding_legacy_restore_index_oids_after_reopen() {
         .push_chunk(&legacy_index_image(PEER_INDEX))
         .unwrap();
     peer_restore.finish().expect("restore first legacy index");
+    drop(peer_restore);
     let peer_before = restored_index_oid(&target, "z_peer", PEER_INDEX);
 
     // Act
@@ -673,6 +674,7 @@ fn should_preserve_colliding_legacy_restore_index_oids_after_reopen() {
         .push_chunk(&legacy_index_image(RESTORED_INDEX))
         .unwrap();
     imported.finish().expect("restore colliding legacy index");
+    drop(imported);
     let imported_before = restored_index_oid(&target, "a_restore", RESTORED_INDEX);
     let peer_after = restored_index_oid(&target, "z_peer", PEER_INDEX);
     target.shutdown();

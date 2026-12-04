@@ -1,7 +1,7 @@
 use super::{
     build_dml_result, check_timeout, dml_referential_actions, inserted_row_to_batch_row,
-    row_id_from_batch_row, Cassie, CassieSession, DmlResultContext, FunctionMeta, HashMap,
-    QueryError, QueryExecutionControls, QueryResult, Value,
+    row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
+    FunctionMeta, HashMap, QueryError, QueryExecutionControls, QueryResult, Value,
 };
 
 pub(in crate::executor::execution) fn execute_delete(
@@ -63,10 +63,37 @@ pub(in crate::executor::execution) fn execute_delete(
         },
         admitted.map(|rows| &rows.ids),
     )?;
+    let (deleted_count, returning_rows) =
+        apply_delete_rows(cassie, session, statement, &schema, &matched_rows, controls)?;
+    build_dml_result(
+        &DmlResultContext {
+            cassie,
+            session,
+            table: &statement.table,
+            returning: &statement.returning,
+            params,
+            user_functions,
+            command_prefix: "DELETE",
+            controls,
+            statement_read_controls,
+            returning_schema: None,
+        },
+        deleted_count,
+        returning_rows,
+    )
+}
 
+fn apply_delete_rows(
+    cassie: &Cassie,
+    session: Option<&CassieSession>,
+    statement: &crate::sql::ast::DeleteStatement,
+    schema: &CollectionSchema,
+    matched_rows: &[BatchRow],
+    controls: &QueryExecutionControls,
+) -> Result<(usize, Vec<BatchRow>), QueryError> {
     let mut deleted_count = 0usize;
     let mut returning_rows = Vec::new();
-    for row in &matched_rows {
+    for row in matched_rows {
         check_timeout(controls)?;
         let row_id = row_id_from_batch_row(row)?;
         let current = cassie
@@ -102,29 +129,10 @@ pub(in crate::executor::execution) fn execute_delete(
             continue;
         }
         if !statement.returning.is_empty() {
-            returning_rows.push(inserted_row_to_batch_row(
-                &row_id,
-                &schema,
-                &current.payload,
-            ));
+            returning_rows.push(inserted_row_to_batch_row(&row_id, schema, &current.payload));
         }
         deleted_count += 1;
     }
 
-    build_dml_result(
-        &DmlResultContext {
-            cassie,
-            session,
-            table: &statement.table,
-            returning: &statement.returning,
-            params,
-            user_functions,
-            command_prefix: "DELETE",
-            controls,
-            statement_read_controls,
-            returning_schema: None,
-        },
-        deleted_count,
-        returning_rows,
-    )
+    Ok((deleted_count, returning_rows))
 }

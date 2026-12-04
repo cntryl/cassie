@@ -76,6 +76,7 @@ pub(super) fn execute_atomic_row_dml<A>(
     }
 }
 
+#[derive(Clone, Copy)]
 struct AtomicDmlOptions {
     wait_for_unique_owner: bool,
     include_preimages: bool,

@@ -240,7 +240,7 @@ fn should_keep_delete_using_sources_on_the_statement_start_view() {
 
     // Assert
     assert_eq!(deleted.command(), "DELETE 1");
-    assert!(rows.rows().is_empty());
+    assert_eq!(rows.rows(), &[] as &[Vec<Value>]);
 }
 
 #[test]

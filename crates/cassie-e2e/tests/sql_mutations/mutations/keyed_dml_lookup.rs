@@ -380,9 +380,10 @@ fn should_scan_for_a_table_changed_by_the_open_transaction() {
     );
     // Admission scans the table with staged changes. The gated recheck fetches the admitted ID.
     assert_eq!(after, (before.0, before.1 + 1));
-    assert!(fixture
-        .rows("SELECT id FROM keyed_events WHERE id = 2001")
-        .is_empty());
+    assert_eq!(
+        fixture.rows("SELECT id FROM keyed_events WHERE id = 2001"),
+        Vec::<Vec<Value>>::new()
+    );
 }
 
 #[test]

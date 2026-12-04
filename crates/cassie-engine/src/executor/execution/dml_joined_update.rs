@@ -479,36 +479,8 @@ pub(super) fn execute_joined_delete(
         )?;
         (targets, &captured_source, matches)
     };
-    let mut deleted = 0usize;
-    let mut returning_rows = Vec::new();
-    for (target_index, source_index) in first_matches(&matches, targets.len())
-        .into_iter()
-        .enumerate()
-    {
-        let Some(source_index) = source_index else {
-            continue;
-        };
-        let row_id = row_id_from_batch_row(&targets[target_index])?;
-        let Some(before) = delete_target_row(&scope, &target, &row_id)? else {
-            continue;
-        };
-        deleted += 1;
-        if !statement.returning.is_empty() {
-            let images = row_image_entries(
-                &schema,
-                statement.returning_aliases.as_ref(),
-                Some(&before),
-                None,
-            );
-            returning_rows.push(combined_row(
-                &target,
-                Some(&payload_row(&row_id, &schema, &before)),
-                source,
-                Some(source.rows[source_index].as_slice()),
-                images,
-            ));
-        }
-    }
+    let (deleted, returning_rows) =
+        apply_joined_delete(&scope, &target, statement, &targets, source, &matches)?;
     let returning_schema = joined_returning_schema(
         &schema,
         &qualifier,
@@ -532,6 +504,47 @@ pub(super) fn execute_joined_delete(
         deleted,
         returning_rows,
     )
+}
+
+fn apply_joined_delete(
+    scope: &ExecutionScope<'_>,
+    target: &JoinedTarget<'_>,
+    statement: &DeleteStatement,
+    targets: &[BatchRow],
+    source: &SourceRows,
+    matches: &[Vec<usize>],
+) -> Result<(usize, Vec<BatchRow>), QueryError> {
+    let mut deleted = 0usize;
+    let mut returning_rows = Vec::new();
+    for (target_index, source_index) in first_matches(matches, targets.len())
+        .into_iter()
+        .enumerate()
+    {
+        let Some(source_index) = source_index else {
+            continue;
+        };
+        let row_id = row_id_from_batch_row(&targets[target_index])?;
+        let Some(before) = delete_target_row(scope, target, &row_id)? else {
+            continue;
+        };
+        deleted += 1;
+        if !statement.returning.is_empty() {
+            let images = row_image_entries(
+                target.schema,
+                statement.returning_aliases.as_ref(),
+                Some(&before),
+                None,
+            );
+            returning_rows.push(combined_row(
+                target,
+                Some(&payload_row(&row_id, target.schema, &before)),
+                source,
+                Some(source.rows[source_index].as_slice()),
+                images,
+            ));
+        }
+    }
+    Ok((deleted, returning_rows))
 }
 
 fn recheck_join_pairs(

@@ -3,9 +3,12 @@ use super::{execute, CaptureHook, Cassie, CassieSession, Value};
 use crate::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
 };
+use crate::runtime::test_sync::{
+    join_test_thread, recv_test, wait_for_test_barrier, TestBarrierCleanup,
+};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Barrier};
 
 struct Directory(PathBuf);
 impl Drop for Directory {
@@ -411,6 +414,74 @@ fn should_keep_analytical_projection_rows_on_the_captured_committed_generation()
     assert_commit_artifact_view(&setup, sql);
     // Assert
     // The helper compares captured, warmed committed and next-statement oracles.
+}
+
+#[test]
+fn should_read_a_base_expression_while_its_analytical_output_is_being_replaced() {
+    // Arrange
+    let cassie =
+        Arc::new(Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap());
+    cassie.startup().unwrap();
+    let setup = cassie.create_session("setup", None);
+    execute(&cassie, &setup, "CREATE TABLE refresh_source (amount INT)");
+    execute(&cassie, &setup, "INSERT INTO refresh_source VALUES (10)");
+    execute(
+        &cassie,
+        &setup,
+        "CREATE MATERIALIZED PROJECTION refresh_projection WITH (analytical = true) \
+         AS SELECT amount FROM refresh_source",
+    );
+    let (captured_tx, captured_rx) = mpsc::channel();
+    let dropped = Arc::new(Barrier::new(2));
+    let resume = Arc::new(Barrier::new(2));
+    let mut cleanup = TestBarrierCleanup::arm([Arc::clone(&dropped), Arc::clone(&resume)]);
+
+    // Act
+    let reader = {
+        let cassie = Arc::clone(&cassie);
+        let dropped = Arc::clone(&dropped);
+        std::thread::spawn(move || {
+            let session = cassie.create_session("reader", None);
+            let _capture = CaptureHook::install(move || {
+                captured_tx.send(()).expect("reader captured the old view");
+                wait_for_test_barrier(&dropped, "analytical output removed");
+            });
+            cassie
+                .execute_sql(
+                    &session,
+                    "SELECT amount + 1 FROM refresh_source ORDER BY amount",
+                    vec![],
+                )
+                .map(|result| result.rows().to_vec())
+        })
+    };
+    recv_test(&captured_rx, "reader pinned the old projection");
+    let refresher = {
+        let cassie = Arc::clone(&cassie);
+        let resume = Arc::clone(&resume);
+        std::thread::spawn(move || {
+            crate::executor::set_materialized_projection_replace_barriers(
+                Some(dropped),
+                Some(resume),
+            );
+            let session = cassie.create_session("refresher", None);
+            execute(
+                &cassie,
+                &session,
+                "REFRESH MATERIALIZED PROJECTION refresh_projection",
+            );
+        })
+    };
+    let rows = join_test_thread(reader, "query during replacement");
+    wait_for_test_barrier(&resume, "allow analytical output replacement");
+    cleanup.disarm();
+    join_test_thread(refresher, "analytical projection replacement");
+
+    // Assert
+    assert_eq!(
+        rows.expect("base table remains queryable during projection replacement"),
+        vec![vec![Value::Int64(11)]]
+    );
 }
 
 #[test]

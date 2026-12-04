@@ -5,6 +5,7 @@ import concurrent.futures
 import contextlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import threading
@@ -37,6 +38,9 @@ WITNESS = [
     'SELECT count(*) FROM projection_157',
 ]
 OUTPUT = threading.Lock()
+DROP_TIMEOUT_SECONDS = 20
+DROP_RETRY_INTERVAL_SECONDS = 0.05
+DROP_BUSY_SQLSTATE = re.compile(r"^psql:<stdin>:\d+: ERROR:\s+55P03:", re.MULTILINE)
 
 
 def report(**fields):
@@ -78,15 +82,33 @@ def server(image, auth_workers):
         command(['docker', 'stop', '-t', '2', container], timeout=15)
 
 
-def psql(env, database, statements):
+def psql(env, database, statements, timeout=120):
     return command(['psql', '-X', '-w', '-qAt', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose',
-                    '-d', database, '-f', '-'], input=';\n'.join(statements) + ';\n', env=env, timeout=120)
+                    '-d', database, '-f', '-'], input=';\n'.join(statements) + ';\n', env=env, timeout=timeout)
 
 
 def timed(operation):
     started = time.perf_counter_ns()
     value = operation()
     return value, round((time.perf_counter_ns() - started) / 1e6, 3)
+
+
+def drop_database(env, name, outcome):
+    deadline = time.monotonic() + DROP_TIMEOUT_SECONDS
+    outcome['drop_retries'] = 0
+    while True:
+        try:
+            return psql(env, 'postgres', (f'DROP DATABASE {name}',),
+                        timeout=max(0.001, deadline - time.monotonic()))
+        except subprocess.CalledProcessError as error:
+            if not DROP_BUSY_SQLSTATE.search(error.stderr):
+                raise
+            outcome.setdefault('drop_initial_rejection', error.stderr.strip())
+            remaining = deadline - time.monotonic()
+            if remaining <= DROP_RETRY_INTERVAL_SECONDS:
+                raise
+            time.sleep(DROP_RETRY_INTERVAL_SECONDS)
+            outcome['drop_retries'] += 1
 
 
 def database_run(env, case, number, *, empty=False, keep=False, barrier=None, precreated=False):
@@ -111,7 +133,7 @@ def database_run(env, case, number, *, empty=False, keep=False, barrier=None, pr
                 _, outcome['cleanup_schema_ms'] = timed(lambda: psql(env, name, TEARDOWN))
         if not keep:
             phase = 'drop'
-            _, outcome['drop_ms'] = timed(lambda: psql(env, 'postgres', (f'DROP DATABASE {name}',)))
+            _, outcome['drop_ms'] = timed(lambda: drop_database(env, name, outcome))
         outcome['status'] = 'kept_live' if keep else 'dropped'
     except subprocess.CalledProcessError as error:
         outcome.update(status='failed', phase=phase, detail=error.stderr.strip())

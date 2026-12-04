@@ -43,8 +43,10 @@ The schema contains 160 tables, four indexes, and three property graphs. Each
 case gets a disposable memory-mode server. Empty churn and populated churn
 verify every DROP, while the retained case leaves populated peers live for
 comparison. The parallel cases run four and nine independent clients with
-authentication admission sized for the workload. The script reports per-database timings and errors as JSON lines and returns a
-failure status if any case fails.
+authentication admission sized for the workload. The diagnostic retries DROP
+for up to 20 seconds when Cassie reports `55P03` during deferred schema cleanup.
+The JSON lines include per-database timings, initial DROP refusals, retry
+counts, and final errors. A failed case returns a nonzero exit status.
 
 ```sh
 python3 crates/cassie-e2e/benches/database_schema_setup.py --image "$CASSIE_IMAGE"

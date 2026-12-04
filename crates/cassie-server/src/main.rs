@@ -3,6 +3,8 @@ use cassie::{Cassie, CassieError, CassieRuntimeConfig};
 use std::sync::Arc;
 
 mod observability;
+#[cfg(test)]
+mod server_resources;
 
 fn main() -> Result<(), CassieError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()

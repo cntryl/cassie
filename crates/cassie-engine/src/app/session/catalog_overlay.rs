@@ -7,12 +7,33 @@ use crate::runtime::QueryExecutionControls;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct TransactionCatalogViews {
-    base: Option<Arc<ControlledCatalogSnapshot>>,
-    database_base: Option<Catalog>,
-    guarded_table: bool,
-    owner: Option<DatabaseMeta>,
+    // Statement reads retain and account for the transaction's Arc allocation.
+    // Keep DDL-only payloads outside that allocation.
+    base: Option<Arc<TransactionCatalogBase>>,
     sql: Option<(u64, Arc<ControlledCatalogSnapshot>)>,
     descriptors: Option<((u64, u64), Arc<ControlledCatalogSnapshot>)>,
+}
+
+#[derive(Debug)]
+enum TransactionCatalogBase {
+    RepeatableRead {
+        snapshot: Arc<ControlledCatalogSnapshot>,
+        owner: Option<DatabaseMeta>,
+    },
+    ReadCommitted {
+        snapshot: Box<Catalog>,
+        owner: DatabaseMeta,
+        guarded_table: bool,
+    },
+}
+
+impl TransactionCatalogViews {
+    fn repeatable_snapshot(&self) -> Option<&ControlledCatalogSnapshot> {
+        match self.base.as_deref()? {
+            TransactionCatalogBase::RepeatableRead { snapshot, .. } => Some(snapshot),
+            TransactionCatalogBase::ReadCommitted { .. } => None,
+        }
+    }
 }
 
 impl CassieSession {
@@ -91,28 +112,35 @@ impl CassieSession {
             let overlay = if transaction.repeatable_read.is_some() {
                 // The repeatable descriptor and SQL views compose a catalog
                 // delta, so they need the entire admitted base.
-                let base = catalog.snapshot_with_controls(controls)?;
-                let overlay = base.catalog().detached_transaction_snapshot();
-                transaction.catalog_views.base = Some(base);
+                let snapshot = catalog.snapshot_with_controls(controls)?;
+                let overlay = snapshot.catalog().detached_transaction_snapshot();
+                transaction.catalog_views.base =
+                    Some(Arc::new(TransactionCatalogBase::RepeatableRead {
+                        snapshot,
+                        owner,
+                    }));
                 overlay
-            } else if let Some(owner) = &owner {
+            } else if let Some(owner) = owner {
                 // READ COMMITTED keeps only publication dependencies as its
                 // base. It does not need to retain a second full catalog.
-                let base = catalog.detached_database_transaction_base(owner);
+                let snapshot = catalog.detached_database_transaction_base(&owner);
                 let overlay = if guarded_table {
-                    base.fork_guarded_table_snapshot()
+                    snapshot.fork_guarded_table_snapshot()
                 } else {
-                    catalog.detached_transaction_snapshot_at(base.version())
+                    catalog.detached_transaction_snapshot_at(snapshot.version())
                 };
-                transaction.catalog_views.database_base = Some(base);
-                transaction.catalog_views.guarded_table = guarded_table;
+                transaction.catalog_views.base =
+                    Some(Arc::new(TransactionCatalogBase::ReadCommitted {
+                        snapshot: Box::new(snapshot),
+                        owner,
+                        guarded_table,
+                    }));
                 overlay
             } else {
                 catalog.detached_transaction_snapshot()
             };
             transaction.catalog_base_version = Some(overlay.version());
             transaction.catalog_overlay = Some(overlay);
-            transaction.catalog_views.owner = owner;
         }
         Ok(transaction
             .catalog_overlay
@@ -136,7 +164,7 @@ impl CassieSession {
             return Ok(None);
         };
         let (Some(base), Some(overlay)) = (
-            &transaction.catalog_views.base,
+            transaction.catalog_views.repeatable_snapshot(),
             &transaction.catalog_overlay,
         ) else {
             return Ok(Some(initial));
@@ -191,7 +219,7 @@ impl CassieSession {
             return Ok(None);
         }
         let (Some(base), Some(overlay)) = (
-            &transaction.catalog_views.base,
+            transaction.catalog_views.repeatable_snapshot(),
             &transaction.catalog_overlay,
         ) else {
             return Ok(None);
@@ -216,13 +244,17 @@ impl CassieSession {
         publish: impl FnOnce(Option<&Catalog>, Option<&DatabaseMeta>, bool) -> T,
     ) -> T {
         let transaction = self.transaction.lock();
-        let views = &transaction.catalog_views;
-        let base = views
-            .base
-            .as_ref()
-            .map(|owner| owner.catalog())
-            .or(views.database_base.as_ref());
-        publish(base, views.owner.as_ref(), views.guarded_table)
+        match transaction.catalog_views.base.as_deref() {
+            Some(TransactionCatalogBase::RepeatableRead { snapshot, owner }) => {
+                publish(Some(snapshot.catalog()), owner.as_ref(), false)
+            }
+            Some(TransactionCatalogBase::ReadCommitted {
+                snapshot,
+                owner,
+                guarded_table,
+            }) => publish(Some(snapshot), Some(owner), *guarded_table),
+            None => publish(None, None, false),
+        }
     }
 
     pub(crate) fn prune_transaction_sequence_cursors(

@@ -26,6 +26,9 @@ use super::{
     REST_HEADER_READ_TIMEOUT, REST_REQUEST_TIMEOUT,
 };
 
+#[cfg(test)]
+pub(super) mod lifecycle_test_hooks;
+
 const REST_TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) async fn run_server(
@@ -451,6 +454,15 @@ impl RestRequestExecution {
         let cancellation = self.cancellation.clone();
         let worker_cancellation = cancellation.clone();
         let absolute_deadline = self.deadline;
+        #[cfg(test)]
+        let lifecycle_test_hooks::Probe {
+            deadline: test_deadline,
+            timer: test_timer,
+            before: test_before,
+            after: test_after,
+        } = lifecycle_test_hooks::take(operation_name);
+        #[cfg(test)]
+        let absolute_deadline = test_deadline.unwrap_or(absolute_deadline);
         let mut worker = task::spawn_blocking(move || {
             let _worker_permit = worker_permit;
             let _auth_permit = auth_permit;
@@ -459,7 +471,17 @@ impl RestRequestExecution {
                     &worker_cancellation,
                     absolute_deadline,
                 );
+            #[cfg(test)]
+            if let Some(before) = test_before {
+                before(&worker_cancellation)?;
+            }
             cassie.check_storage_recovery_required()?;
+            #[cfg(test)]
+            if let Some(after) = test_after {
+                let result = operation(cassie, &worker_cancellation);
+                after(&worker_cancellation);
+                return result;
+            }
             operation(cassie, &worker_cancellation)
         });
         queued();
@@ -478,7 +500,14 @@ impl RestRequestExecution {
                     false,
                 )
             }
-            () = tokio::time::sleep_until(deadline) => {
+            () = async {
+                #[cfg(test)]
+                if let Some(test_timer) = test_timer {
+                    test_timer.await.expect("release the HTTP timer");
+                    return;
+                }
+                tokio::time::sleep_until(deadline).await;
+            } => {
                 disconnect.0 = None;
                 runtime.record_rest_admission("worker_timeout");
                 cancellation.cancel();

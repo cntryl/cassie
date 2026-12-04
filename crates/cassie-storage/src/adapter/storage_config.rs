@@ -534,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn should_preserve_nonmemory_options_despite_incompatible_memory_limits() {
+    fn should_apply_supplied_limits_to_environment_selected_persistent_storage() {
         // Arrange
         let modes = [
             HashMap::from([("CASSIE_STORAGE_MODE", "local")]),
@@ -547,33 +547,47 @@ mod tests {
         ];
 
         // Act
-        let pairs = modes
+        let options = modes
             .into_iter()
             .map(|values| {
                 let read = reader(values);
-                let original = open_config_from(Path::new("./unused"), &read).expect("original");
-                let supplied = super::open_config_from_with_memory_limits(
+                super::open_config_from_with_memory_limits(
                     Path::new("./unused"),
                     &read,
-                    Some(1024 * 1024 * 1024),
-                    Some(512 * 1024 * 1024),
+                    Some(192 * 1024 * 1024),
+                    Some(32 * 1024 * 1024),
                 )
-                .expect("memory-only settings ignored");
-                (original.open_options, supplied.open_options)
+                .expect("persistent storage with explicit memory limits")
+                .open_options
             })
             .collect::<Vec<_>>();
 
         // Assert
-        for (original, supplied) in pairs {
-            assert_eq!(
-                original.memory_budget_bytes(),
-                supplied.memory_budget_bytes()
-            );
-            assert_eq!(
-                original.memtable_size_limit(),
-                supplied.memtable_size_limit()
-            );
+        for option in options {
+            assert_eq!(option.memory_budget_bytes(), 192 * 1024 * 1024);
+            assert_eq!(option.memtable_size_limit(), 32 * 1024 * 1024);
         }
+    }
+
+    #[test]
+    fn should_reject_incompatible_native_memory_limits_in_cloud_mode() {
+        // Arrange
+        let read = reader(HashMap::from([
+            ("CASSIE_STORAGE_MODE", "cloud"),
+            ("CASSIE_STORAGE_PROVIDER", "sqrzl-s3"),
+        ]));
+
+        // Act
+        let error = super::open_config_from_with_memory_limits(
+            Path::new("./unused"),
+            &read,
+            Some(192 * 1024 * 1024),
+            Some(128 * 1024 * 1024),
+        )
+        .expect_err("native builder must validate both memtable generations");
+
+        // Assert
+        assert!(error.to_string().contains("memtables"), "{error}");
     }
 
     #[test]

@@ -97,26 +97,18 @@ async fn supervise_listeners(
     tokio::select! {
         pgwire_result = &mut pgwire => {
             shutdown.request();
-            let pgwire_result = pgwire_result.map_err(|error| CassieError::Execution(error.to_string()))?;
             let rest_result = join_server(rest).await;
-            pgwire_result?;
-            rest_result?;
-            Ok(())
+            listener_result(pgwire_result).and(rest_result)
         }
         rest_result = &mut rest => {
             shutdown.request();
-            let rest_result = rest_result.map_err(|error| CassieError::Execution(error.to_string()))?;
             let pgwire_result = join_server(pgwire).await;
-            rest_result?;
-            pgwire_result?;
-            Ok(())
+            listener_result(rest_result).and(pgwire_result)
         }
         signal = &mut stop => {
-            signal?;
             shutdown.request();
-            join_server(pgwire).await?;
-            join_server(rest).await?;
-            Ok(())
+            let (pgwire_result, rest_result) = tokio::join!(join_server(pgwire), join_server(rest));
+            signal.and(pgwire_result).and(rest_result)
         }
     }
 }
@@ -141,9 +133,13 @@ async fn drop_cassie(cassie: Arc<Cassie>) -> Result<(), CassieError> {
 async fn join_server(
     handle: tokio::task::JoinHandle<Result<(), CassieError>>,
 ) -> Result<(), CassieError> {
-    handle
-        .await
-        .map_err(|error| CassieError::Execution(error.to_string()))?
+    listener_result(handle.await)
+}
+
+fn listener_result(
+    result: Result<Result<(), CassieError>, tokio::task::JoinError>,
+) -> Result<(), CassieError> {
+    result.map_err(|error| CassieError::Execution(error.to_string()))?
 }
 
 fn shutdown_signal() -> Result<impl Future<Output = Result<(), CassieError>>, CassieError> {
@@ -290,19 +286,34 @@ mod server_shutdown_tests {
         // Arrange
         runtime().block_on(async {
             let shutdown = Shutdown::new();
-            let (pgwire, release_pgwire) = held_listener(Ok(()));
+            let (release_pgwire, pgwire_held) = oneshot::channel();
+            let (finished, pgwire_finished) = oneshot::channel();
+            let pgwire = tokio::spawn(async move {
+                pgwire_held.await.expect("release pgwire cleanup");
+                finished.send(()).expect("observe pgwire completion");
+                Err(CassieError::Execution("pgwire failed".into()))
+            });
             let (rest, release_rest) = held_listener(Ok(()));
             let mut stop = std::pin::pin!(ready(Err(CassieError::Execution("signal failed".into()))));
             let mut supervision =
                 std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut()));
 
             // Act
-            let before_release = poll_once(supervision.as_mut()).await;
+            let both_held = poll_once(supervision.as_mut()).await;
             let latched = shutdown.is_requested();
-            let draining = before_release.is_pending();
             release_pgwire.send(()).unwrap();
+            tokio::time::timeout(HANG_GUARD, pgwire_finished)
+                .await
+                .expect("pgwire cleanup released")
+                .unwrap();
+            let rest_held = if both_held.is_pending() {
+                poll_once(supervision.as_mut()).await
+            } else {
+                both_held
+            };
+            let draining = rest_held.is_pending();
             release_rest.send(()).unwrap();
-            let outcome = finish_supervision(before_release, supervision).await;
+            let outcome = finish_supervision(rest_held, supervision).await;
 
             // Assert
             assert!(latched && draining, "shutdown must latch while cleanup is held");

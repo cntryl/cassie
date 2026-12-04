@@ -265,7 +265,7 @@ impl Cassie {
             })?;
             self.catalog.register_role(role);
             Ok(true)
-        })?;
+        })??;
         if created {
             self.bump_schema_epoch_and_invalidate_query_cache()?;
         }
@@ -291,7 +291,7 @@ impl Cassie {
                     name: name.clone(),
                 })?;
             operation(current)
-        })
+        })?
     }
 
     /// # Errors

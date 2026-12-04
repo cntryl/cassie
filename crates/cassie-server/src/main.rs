@@ -55,18 +55,18 @@ async fn run(
     config: CassieRuntimeConfig,
     mut stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
 ) -> Result<(), CassieError> {
+    if let Some(signal) = observed_shutdown(stop.as_mut()).await {
+        drop_cassie(cassie).await?;
+        return signal;
+    }
     if let Err(error) = cassie.startup() {
         drop_cassie(cassie).await?;
         return Err(error);
     }
 
-    tokio::select! {
-        biased;
-        signal = &mut stop => {
-            drop_cassie(cassie).await?;
-            return signal;
-        }
-        () = std::future::ready(()) => {}
+    if let Some(signal) = observed_shutdown(stop.as_mut()).await {
+        drop_cassie(cassie).await?;
+        return signal;
     }
 
     let shutdown = Arc::new(Shutdown::new());
@@ -114,6 +114,16 @@ async fn run(
 
     drop_cassie(cassie).await?;
     result
+}
+
+async fn observed_shutdown(
+    stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
+) -> Option<Result<(), CassieError>> {
+    tokio::select! {
+        biased;
+        signal = stop => Some(signal),
+        () = std::future::ready(()) => None,
+    }
 }
 
 async fn drop_cassie(cassie: Arc<Cassie>) -> Result<(), CassieError> {

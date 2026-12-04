@@ -180,10 +180,10 @@ lease and startup hydration succeeds. Midge remains responsible for lease
 expiry and fencing. Explicit writer-generation handoff, embedded storage
 construction, and other startup errors retain their existing behavior.
 
-A shutdown request stops new open attempts. A native open already in progress
-retains ownership until it returns, and the server closes any engine that
-opened during shutdown before exiting. The retry window limits when another
-attempt may start. It does not cancel an in-progress native open.
+A shutdown request cancels queued open attempts. A native open already in
+progress retains ownership until it returns, and the server closes any engine
+that opened during shutdown before exiting. The retry window limits when
+another attempt may be scheduled.
 
 These two native-memory options apply to memory and local storage, including
 explicit local or in-memory Cassie constructors supplied with runtime
@@ -323,10 +323,10 @@ history limit are each capped at one thirty-second. At 512 MiB and one
 effective CPU, the resulting maxima are 192 MiB for local or in-memory
 native storage, 64 MiB
 per active query with one worker, 16 MiB for the result cache, one password
-worker, 64 admitted pgwire connections, and 32 REST connections. A default
+worker, 16 admitted pgwire connections, and 8 REST connections. A default
 query's 10 MiB budget remains 10 MiB.
 
-The listener counts use a nominal 512 KiB per connection for sizing ordinary
+The listener counts use a nominal 2 MiB per connection for sizing ordinary
 session overhead. The native cloud WAL upload pool, wire-body allocations,
 retained portals, allocator overhead, and kernel memory have independent
 lifetimes or limits. The startup policy leaves sizing headroom for these consumers

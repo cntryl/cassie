@@ -5,7 +5,7 @@ use std::io;
 #[cfg(any(target_os = "linux", test))]
 use std::path::{Component, Path};
 
-const NOMINAL_CONNECTION_BYTES: usize = 512 * 1024;
+const NOMINAL_CONNECTION_BYTES: usize = 2 * 1024 * 1024;
 const AUTH_WORKER_MEMORY_SHARE: usize = 128 * 1024 * 1024;
 
 pub(super) fn configure(config: &mut CassieRuntimeConfig) -> Result<(), CassieError> {
@@ -412,8 +412,8 @@ mod tests {
         assert_eq!(config.limits.parallel_aggregation_workers, 1);
         assert_eq!(config.limits.max_password_auth_workers, 1);
         assert_eq!(config.limits.rest_max_blocking_workers, 1);
-        assert_eq!(config.limits.pgwire_max_connections, 64);
-        assert_eq!(config.limits.rest_max_connections, 32);
+        assert_eq!(config.limits.pgwire_max_connections, 16);
+        assert_eq!(config.limits.rest_max_connections, 8);
         assert_eq!(config.limits.pgwire_max_pending_handshakes, 4);
         assert_eq!(config.limits.pgwire_max_overflow_connections, 4);
     }

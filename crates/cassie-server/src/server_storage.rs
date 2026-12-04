@@ -59,7 +59,14 @@ pub(super) async fn open_with_retry<T: Send + 'static>(
 async fn retire_storage_open<T: Send + 'static>(
     worker: tokio::task::JoinHandle<Result<T, OpenFailure>>,
 ) -> Result<(), CassieError> {
-    match worker.await.map_err(storage_task_error)? {
+    // Tokio cancels a queued blocking task, but an already-running open must finish.
+    worker.abort();
+    let result = match worker.await {
+        Ok(result) => result,
+        Err(error) if error.is_cancelled() => return Ok(()),
+        Err(error) => return Err(storage_task_error(error)),
+    };
+    match result {
         Ok(opened) => {
             tokio::task::spawn_blocking(move || drop(opened))
                 .await

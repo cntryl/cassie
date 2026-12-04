@@ -66,7 +66,7 @@ fn should_keep_new_base_rows_visible_after_building_an_inactive_projection_versi
 }
 
 #[test]
-fn should_keep_base_rows_committed_between_projection_scan_and_generation_capture() {
+fn should_keep_base_rows_committed_after_the_projection_scan() {
     // Arrange
     let (cassie, writer) = fixture();
     let (scanned_tx, scanned_rx) = mpsc::channel();

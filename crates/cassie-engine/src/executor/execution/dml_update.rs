@@ -7,6 +7,10 @@ use super::{
     QueryExecutionControls, QueryResult, Value,
 };
 
+#[cfg(test)]
+#[path = "dml_update_admission_tests.rs"]
+mod admission_tests;
+
 /// Initial target identities owned by this explicit READ COMMITTED statement.
 pub(in crate::executor::execution) struct AdmittedUpdateRows {
     pub(super) ids: BTreeSet<String>,
@@ -217,6 +221,8 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
         // Autocommit waits only when some transaction already owns rows.
         let waits = std::sync::Arc::clone(&cassie.transaction_unique_waits);
         if !waits.has_row_owners() {
+            #[cfg(test)]
+            admission_tests::after_skipping_initial_admission();
             return Ok(None);
         }
         waits

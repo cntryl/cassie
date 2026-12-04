@@ -189,6 +189,33 @@ mod tests {
     }
 
     #[test]
+    fn should_read_a_finite_cgroup_limit_inherited_by_an_uncontrolled_leaf() {
+        // Arrange
+        let limits = [
+            ("/sys/fs/cgroup/memory.max", "max\n"),
+            ("/sys/fs/cgroup/team/memory.max", "536870912\n"),
+        ];
+
+        // Act
+        let detected = cgroup_limit("0::/service/team/worker\n", &limits);
+
+        // Assert
+        assert_eq!(detected, Some(512 * MIB));
+    }
+
+    #[test]
+    fn should_keep_a_zero_cgroup_memory_limit_finite() {
+        // Arrange
+        let limits = [("/sys/fs/cgroup/memory.max", "0\n")];
+
+        // Act
+        let detected = cgroup_limit("0::/service\n", &limits);
+
+        // Assert
+        assert_eq!(detected, Some(0));
+    }
+
+    #[test]
     fn should_detect_a_finite_private_cgroup_namespace_root() {
         // Arrange
         let files = BTreeMap::from([

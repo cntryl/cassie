@@ -143,6 +143,19 @@ impl Cassie {
         )
     }
 
+    #[cfg(test)]
+    fn execute_pgwire_query(
+        &self,
+        session: &CassieSession,
+        cancellation: &QueryCancellationHandle,
+        execute: impl FnOnce(
+            &QueryExecutionControls,
+            Option<&super::FailureAuthority>,
+        ) -> Result<QueryResult, CassieError>,
+    ) -> Result<QueryResult, CassieError> {
+        self.execute_pgwire_operation(session, cancellation, QueryResult::row_count, execute)
+    }
+
     pub(super) fn execute_pgwire_operation<T>(
         &self,
         session: &CassieSession,

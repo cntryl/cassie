@@ -92,8 +92,12 @@ fn sql(cassie: &Cassie, session: &CassieSession, statement: &str) -> QueryResult
 }
 
 fn image(cassie: &Cassie) -> Vec<u8> {
+    image_of(cassie, "postgres")
+}
+
+fn image_of(cassie: &Cassie, database: &str) -> Vec<u8> {
     let mut backup = cassie
-        .begin_database_backup("postgres")
+        .begin_database_backup(database)
         .expect("begin source image");
     let mut bytes = Vec::new();
     while let Some(chunk) = backup.next_chunk().expect("next image chunk") {
@@ -397,6 +401,100 @@ fn should_bind_a_restored_view_to_its_target_database() {
         .unwrap()
         .expect("durable view definition");
     assert_eq!(stored.function_dependency_database, RESTORED);
+}
+
+#[test]
+fn should_bind_a_restored_view_to_its_own_function_identity() {
+    // Arrange
+    let source = memory();
+    let source_root = source.create_session("root", None);
+    sql(&source, &source_root, "CREATE DATABASE restored");
+    let source_database = source.create_session("root", Some(RESTORED.to_owned()));
+    sql(
+        &source,
+        &source_database,
+        r#"CREATE FUNCTION owner_number() RETURNS INT IMMUTABLE AS "10""#,
+    );
+    sql(
+        &source,
+        &source_database,
+        "CREATE VIEW routine_view AS SELECT owner_number() AS amount",
+    );
+    let imported = source
+        .catalog
+        .get_function("restored.public.owner_number")
+        .unwrap();
+
+    let target = memory();
+    let peer = target.create_session("root", None);
+    sql(&target, &peer, "CREATE DATABASE equal_counter");
+    sql(
+        &target,
+        &peer,
+        r#"CREATE FUNCTION owner_number() RETURNS INT IMMUTABLE AS "70""#,
+    );
+    let peer_function = target
+        .catalog
+        .get_function("postgres.public.owner_number")
+        .unwrap();
+    assert_eq!(peer_function.object_id, imported.object_id);
+
+    // Act
+    stage_restore(&target, &image_of(&source, RESTORED))
+        .finish()
+        .unwrap();
+    let restored = target.create_session("root", Some(RESTORED.to_owned()));
+    let view = sql(&target, &restored, "SELECT amount FROM routine_view");
+
+    // Assert
+    let definition = target
+        .catalog
+        .get_view("restored.public.routine_view")
+        .unwrap();
+    assert_eq!(definition.function_dependency_database, RESTORED);
+    assert_eq!(definition.function_dependency_ids, [imported.object_id]);
+    assert_eq!(
+        target.catalog.get_function("restored.public.owner_number"),
+        Some(imported)
+    );
+    assert_eq!(
+        sql(&target, &peer, "SELECT owner_number()").rows(),
+        [vec![Value::Int64(70)]]
+    );
+    assert_eq!(
+        sql(&target, &restored, "SELECT owner_number()").rows(),
+        [vec![Value::Int64(10)]]
+    );
+    assert_eq!(view.rows(), [vec![Value::Int64(10)]]);
+}
+
+#[test]
+fn should_restore_an_image_from_a_quoted_database_name() {
+    // Arrange
+    let source = memory();
+    let root = source.create_session("root", None);
+    sql(&source, &root, r#"CREATE DATABASE "TenantCase""#);
+    let scoped = source.create_session("root", Some("TenantCase".to_owned()));
+    sql(
+        &source,
+        &scoped,
+        r#"CREATE TABLE "TenantCase" (amount INT)"#,
+    );
+    sql(&source, &scoped, r#"INSERT INTO "TenantCase" VALUES (10)"#);
+    let target = memory();
+    let mut restore = stage_restore(&target, &image_of(&source, "TenantCase"));
+
+    // Act
+    let outcome = restore.finish();
+
+    // Assert
+    outcome.expect("restore an image from the exact quoted database");
+    let restored = target.create_session("root", Some(RESTORED.to_owned()));
+    assert_eq!(
+        sql(&target, &restored, r#"SELECT amount FROM "TenantCase""#).rows(),
+        &[vec![Value::Int64(10)]]
+    );
+    let _ = restored_catalog_owners(&target);
 }
 
 fn relation_id(cassie: &Cassie, collection: &str) -> u64 {

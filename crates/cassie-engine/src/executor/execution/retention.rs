@@ -4,6 +4,10 @@ use time::OffsetDateTime;
 #[path = "retention/scheduled.rs"]
 mod scheduled;
 
+#[cfg(test)]
+#[path = "retention/ownership_tests.rs"]
+mod ownership_tests;
+
 use super::{
     batch, check_timeout, scan, BatchRow, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
     QueryExecutionControls, QueryResult, Value,
@@ -155,6 +159,9 @@ pub(super) fn enforce_retention_policy(
                 statement.name
             ))
         })?;
+
+    #[cfg(test)]
+    ownership_tests::reach(ownership_tests::Boundary::CapturedOwner);
 
     if statement.mode == crate::sql::ast::RetentionEnforcementMode::DueAt {
         return scheduled::enforce_due(cassie, &metadata, &statement.at, controls);

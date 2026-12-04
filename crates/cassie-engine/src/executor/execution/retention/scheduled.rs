@@ -148,6 +148,8 @@ fn stage_and_publish_batch(
     if !has_more {
         complete_cutoff(&mut metadata, cutoff_us, enforce_at)?;
     }
+    #[cfg(test)]
+    super::ownership_tests::reach(super::ownership_tests::Boundary::BeforeBatchPublication);
     controls.check_interruption().map_err(QueryError::from)?;
     let policy_name = metadata.name.clone();
     let (database, key, value) = cassie

@@ -650,3 +650,7 @@ fn hex_digest(hasher: &Sha256) -> String {
 #[cfg(test)]
 #[path = "database_images/compatibility_tests.rs"]
 mod compatibility_tests;
+
+#[cfg(test)]
+#[path = "database_images/publication_tests.rs"]
+pub(super) mod publication_tests;

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -10,6 +11,8 @@ const DATABASE: &str = "create_publication_race";
 const PUBLIC_SCHEMA: &str = "create_publication_race.public";
 const CREATE: &str = "CREATE DATABASE create_publication_race";
 const DROP: &str = "DROP DATABASE create_publication_race";
+const CREATE_IF_MISSING: &str = "CREATE DATABASE IF NOT EXISTS create_publication_race";
+const DROP_IF_PRESENT: &str = "DROP DATABASE IF EXISTS create_publication_race";
 const HANG_GUARD: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -141,6 +144,167 @@ fn should_keep_a_canceled_create_from_registering_its_live_catalog() {
     assert!(cassie.midge.get_database(DATABASE).unwrap().is_some());
     assert!(!cassie.catalog.database_exists(DATABASE));
     assert!(!cassie.catalog.namespace_exists(PUBLIC_SCHEMA));
+}
+
+#[test]
+fn should_finish_registration_of_the_durable_owner_on_conditional_create() {
+    // Arrange
+    let directory = RetryDirectory::new();
+    let cassie = local_fixture(&directory.0);
+    let owner = cancel_create_after_public_namespace(&cassie);
+    let public_id = cassie
+        .midge
+        .namespace_metadata(PUBLIC_SCHEMA)
+        .unwrap()
+        .expect("original durable public namespace")
+        .object_id;
+    let root = cassie.create_session("root", None);
+
+    // Act
+    cassie
+        .execute_sql(&root, CREATE_IF_MISSING, vec![])
+        .expect("complete prior create");
+    let live_owner = cassie.catalog.get_database(DATABASE);
+    let live_public = cassie.catalog.get_namespace(PUBLIC_SCHEMA);
+    let graph_name = crate::catalog::graph_schema::graph_schema_namespace(DATABASE);
+    let live_graph = cassie.catalog.get_namespace(&graph_name);
+    let durable_graph = cassie.midge.namespace_metadata(&graph_name).unwrap();
+    cassie.shutdown();
+    drop(cassie);
+    let reopened = local_fixture(&directory.0);
+
+    // Assert
+    assert_eq!(live_owner.as_ref(), Some(&owner));
+    assert_eq!(
+        live_public.expect("live public namespace").object_id,
+        public_id
+    );
+    let graph_id = live_graph.expect("live graph namespace").object_id;
+    assert_eq!(
+        durable_graph.expect("durable graph namespace").object_id,
+        graph_id
+    );
+    assert_current_database(&reopened, &owner);
+    assert_eq!(
+        reopened
+            .catalog
+            .get_namespace(PUBLIC_SCHEMA)
+            .unwrap()
+            .object_id,
+        public_id
+    );
+    assert_eq!(
+        reopened
+            .catalog
+            .get_namespace(&graph_name)
+            .unwrap()
+            .object_id,
+        graph_id
+    );
+}
+
+#[test]
+fn should_retire_a_durable_only_owner_on_conditional_drop() {
+    // Arrange
+    let directory = RetryDirectory::new();
+    let cassie = local_fixture(&directory.0);
+    let owner = cancel_create_after_public_namespace(&cassie);
+    let root = cassie.create_session("root", None);
+
+    // Act
+    cassie
+        .execute_sql(&root, DROP_IF_PRESENT, vec![])
+        .expect("retire the durable owner");
+    let durable_owner = cassie.midge.get_database(DATABASE).unwrap();
+    let live_owner = cassie.catalog.get_database(DATABASE);
+    let live_public = cassie.catalog.get_namespace(PUBLIC_SCHEMA);
+    cassie.shutdown();
+    drop(cassie);
+    let reopened = local_fixture(&directory.0);
+
+    // Assert
+    assert_eq!(durable_owner, None);
+    assert_eq!(live_owner, None);
+    assert!(live_public.is_none());
+    assert_eq!(reopened.midge.get_database(DATABASE).unwrap(), None);
+    assert_eq!(reopened.catalog.get_database(DATABASE), None);
+    assert!(!reopened.catalog.namespace_exists(PUBLIC_SCHEMA));
+    assert!(!reopened
+        .midge
+        .physical_family_names_for_test()
+        .unwrap()
+        .contains(&owner.physical_family));
+}
+
+#[test]
+fn should_reject_conditional_drop_of_a_nonempty_durable_only_owner() {
+    // Arrange
+    let cassie = fixture();
+    let owner = cancel_create_after_public_namespace(&cassie);
+    const OCCUPIED: &str = "create_publication_race.retained_schema";
+    let namespace = cassie
+        .midge
+        .create_namespace(OCCUPIED)
+        .expect("durable-only user namespace");
+    let root = cassie.create_session("root", None);
+
+    // Act
+    let drop = cassie.execute_sql(&root, DROP_IF_PRESENT, vec![]);
+
+    // Assert
+    assert!(drop.is_err_and(|error| error.to_string().contains("is not empty")));
+    assert_eq!(cassie.midge.get_database(DATABASE).unwrap(), Some(owner));
+    assert!(!cassie.catalog.database_exists(DATABASE));
+    assert_eq!(
+        cassie
+            .midge
+            .namespace_metadata(OCCUPIED)
+            .unwrap()
+            .unwrap()
+            .object_id,
+        namespace.object_id
+    );
+}
+
+struct RetryDirectory(PathBuf);
+
+impl RetryDirectory {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!("cassie-canceled-create-{}", uuid::Uuid::new_v4())))
+    }
+}
+
+impl Drop for RetryDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn local_fixture(path: &Path) -> Cassie {
+    let cassie = Cassie::new_local_with_data_dir_and_config(path, CassieRuntimeConfig::default())
+        .expect("local database fixture");
+    cassie.startup().expect("initialize database fixture");
+    cassie
+}
+
+fn cancel_create_after_public_namespace(cassie: &Cassie) -> crate::catalog::DatabaseMeta {
+    let cancellation = QueryCancellationHandle::new();
+    let (created, ()) = with_paused_create(
+        cassie,
+        CreatePhase::PublicNamespacePrepared,
+        &cancellation,
+        || {
+            cancellation.cancel();
+        },
+    );
+    assert!(matches!(created, Err(CassieError::QueryCanceled)));
+    assert!(!cassie.catalog.database_exists(DATABASE));
+    assert!(!cassie.catalog.namespace_exists(PUBLIC_SCHEMA));
+    cassie
+        .midge
+        .get_database(DATABASE)
+        .unwrap()
+        .expect("canceled create's durable owner")
 }
 
 fn fixture() -> Cassie {

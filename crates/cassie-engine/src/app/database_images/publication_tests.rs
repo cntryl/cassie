@@ -1,0 +1,360 @@
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use super::{Cassie, CassieError, DatabaseRestoreSession};
+use crate::app::CassieSession;
+use crate::config::CassieRuntimeConfig;
+use crate::executor::QueryResult;
+use crate::types::Value;
+
+const RESTORED: &str = "restored";
+const HANG_GUARD: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum HydrationPoint {
+    BeforeLoading,
+    AfterLoading,
+}
+
+type HydrationPause = (HydrationPoint, Box<dyn FnOnce()>);
+
+thread_local! {
+    static PAUSE: RefCell<Option<HydrationPause>> = const { RefCell::new(None) };
+}
+
+pub(in crate::app) fn pause_at(point: HydrationPoint) {
+    let pause = PAUSE.with(|slot| slot.borrow_mut().take_if(|(armed, _)| *armed == point));
+    if let Some((_, pause)) = pause {
+        pause();
+    }
+}
+
+fn with_paused_hydration<T>(
+    mut restore: DatabaseRestoreSession,
+    point: HydrationPoint,
+    during: impl FnOnce() -> T,
+) -> (Result<(), CassieError>, T) {
+    let (reached_tx, reached_rx) = mpsc::sync_channel(1);
+    let (resume_tx, resume_rx) = mpsc::sync_channel(1);
+    thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            PAUSE.with(|slot| {
+                slot.replace(Some((
+                    point,
+                    Box::new(move || {
+                        reached_tx
+                            .send(())
+                            .expect("signal restore hydration boundary");
+                        resume_rx.recv_timeout(HANG_GUARD).expect("resume restore");
+                    }),
+                )));
+            });
+            restore.finish()
+        });
+        reached_rx
+            .recv_timeout(HANG_GUARD)
+            .expect("reach restore hydration boundary");
+        let observation = during();
+        resume_tx.send(()).expect("release restore hydration");
+        (worker.join().expect("restore worker"), observation)
+    })
+}
+
+fn memory() -> Cassie {
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    cassie.startup().expect("start fixture");
+    cassie
+}
+
+fn local(path: &Path) -> Cassie {
+    let cassie = Cassie::new_local_with_data_dir_and_config(path, CassieRuntimeConfig::default())
+        .expect("local fixture");
+    cassie.startup().expect("start local fixture");
+    cassie
+}
+
+struct LocalDirectory(PathBuf);
+
+impl Drop for LocalDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sql(cassie: &Cassie, session: &CassieSession, statement: &str) -> QueryResult {
+    cassie
+        .execute_sql(session, statement, vec![])
+        .unwrap_or_else(|error| panic!("{statement}: {error}"))
+}
+
+fn image(cassie: &Cassie) -> Vec<u8> {
+    let mut backup = cassie
+        .begin_database_backup("postgres")
+        .expect("begin source image");
+    let mut bytes = Vec::new();
+    while let Some(chunk) = backup.next_chunk().expect("next image chunk") {
+        bytes.extend(chunk);
+    }
+    bytes
+}
+
+fn stage_restore(cassie: &Cassie, bytes: &[u8]) -> DatabaseRestoreSession {
+    let mut restore = cassie
+        .begin_database_restore(RESTORED)
+        .expect("stage restore");
+    restore.push_chunk(bytes).expect("load restore image");
+    restore
+}
+
+fn peer(cassie: &Cassie) -> CassieSession {
+    sql(
+        cassie,
+        &cassie.create_session("root", None),
+        "CREATE DATABASE peer_db",
+    );
+    cassie.create_session("root", Some("peer_db".to_owned()))
+}
+
+#[test]
+fn should_keep_peer_reads_available_during_database_restore_hydration() {
+    // Arrange
+    let source = memory();
+    let source_session = source.create_session("root", None);
+    sql(
+        &source,
+        &source_session,
+        "CREATE TABLE restored_rows (amount INT)",
+    );
+    sql(
+        &source,
+        &source_session,
+        "INSERT INTO restored_rows VALUES (10)",
+    );
+    let target = memory();
+    let peer = peer(&target);
+    sql(&target, &peer, "CREATE TABLE peer_rows (amount INT)");
+    sql(&target, &peer, "INSERT INTO peer_rows VALUES (70)");
+    let restore = stage_restore(&target, &image(&source));
+
+    // Act
+    let (finished, peer_read) =
+        with_paused_hydration(restore, HydrationPoint::BeforeLoading, || {
+            target.execute_sql(&peer, "SELECT amount FROM peer_rows", vec![])
+        });
+
+    // Assert
+    finished.expect("publish restore");
+    assert_eq!(
+        peer_read.expect("peer read during hydration").rows(),
+        &[vec![Value::Int64(70)]]
+    );
+    let restored = target.create_session("root", Some(RESTORED.to_owned()));
+    assert_eq!(
+        sql(&target, &restored, "SELECT amount FROM restored_rows").rows(),
+        &[vec![Value::Int64(10)]]
+    );
+    assert_eq!(
+        target.catalog.get_database(RESTORED),
+        target.midge.get_database(RESTORED).unwrap()
+    );
+}
+
+#[test]
+fn should_preserve_peer_records_published_during_restore_preparation() {
+    // Arrange
+    let source = memory();
+    let target = memory();
+    let peer = peer(&target);
+    let restore = stage_restore(&target, &image(&source));
+
+    // Act
+    let (finished, ()) = with_paused_hydration(restore, HydrationPoint::AfterLoading, || {
+        sql(&target, &peer, "CREATE TABLE peer_new (amount INT)");
+        sql(&target, &peer, "INSERT INTO peer_new VALUES (73)");
+    });
+
+    // Assert
+    finished.expect("publish restore without replacing peer records");
+    let peer_table = "peer_db.public.peer_new";
+    let live = target
+        .catalog
+        .get_collection(peer_table)
+        .expect("live peer table");
+    let durable = target
+        .midge
+        .collection_metadata(peer_table)
+        .unwrap()
+        .expect("stored peer table");
+    assert_eq!(live.storage_id, durable.storage_id);
+    assert_eq!(
+        sql(&target, &peer, "SELECT amount FROM peer_new").rows(),
+        &[vec![Value::Int64(73)]]
+    );
+}
+
+#[test]
+fn should_reject_restore_publication_after_database_owner_replacement() {
+    // Arrange
+    let source = memory();
+    let target = memory();
+    let root = target.create_session("root", None);
+    let restore = stage_restore(&target, &image(&source));
+
+    // Act
+    let (finished, (retired, replacement)) =
+        with_paused_hydration(restore, HydrationPoint::AfterLoading, || {
+            let retired = target
+                .midge
+                .get_database(RESTORED)
+                .unwrap()
+                .expect("staged owner was committed");
+            sql(&target, &root, "DROP DATABASE IF EXISTS restored");
+            sql(&target, &root, "CREATE DATABASE restored");
+            let replacement = target
+                .midge
+                .get_database(RESTORED)
+                .unwrap()
+                .expect("replacement owner");
+            let replacement_session = target.create_session("root", Some(RESTORED.to_owned()));
+            sql(
+                &target,
+                &replacement_session,
+                "CREATE TABLE replacement_rows (amount INT)",
+            );
+            sql(
+                &target,
+                &replacement_session,
+                "INSERT INTO replacement_rows VALUES (71)",
+            );
+            (retired, replacement)
+        });
+
+    // Assert
+    assert_ne!(retired.physical_family, replacement.physical_family);
+    assert!(
+        matches!(finished, Err(CassieError::NotFound(_))),
+        "{finished:?}"
+    );
+    assert_eq!(
+        target.catalog.get_database(RESTORED),
+        Some(replacement.clone())
+    );
+    assert_eq!(
+        target.midge.get_database(RESTORED).unwrap(),
+        Some(replacement)
+    );
+    let session = target.create_session("root", Some(RESTORED.to_owned()));
+    assert_eq!(
+        sql(&target, &session, "SELECT amount FROM replacement_rows").rows(),
+        &[vec![Value::Int64(71)]]
+    );
+}
+
+fn relation_id(cassie: &Cassie, collection: &str) -> u64 {
+    cassie
+        .midge
+        .current_row_schema_identity(collection)
+        .unwrap()
+        .expect("physical relation id")
+}
+
+fn seed_analytical_image(cassie: &Cassie) -> (u64, u64) {
+    for _ in 0..48 {
+        let _ = cassie
+            .midge
+            .allocate_object_id()
+            .expect("advance source object counter");
+    }
+    let session = cassie.create_session("root", None);
+    for statement in [
+        "CREATE TABLE aba_source (amount INT)",
+        "INSERT INTO aba_source VALUES (10)",
+        "CREATE MATERIALIZED PROJECTION aba_projection WITH (analytical = true)
+         AS SELECT amount FROM aba_source",
+        "ALTER MATERIALIZED PROJECTION aba_projection BUILD VERSION",
+    ] {
+        sql(cassie, &session, statement);
+    }
+    let source_id = relation_id(cassie, "postgres.public.aba_source");
+    let projection = cassie
+        .midge
+        .projection_metadata("postgres.public.aba_projection")
+        .unwrap()
+        .expect("versioned analytical projection");
+    let high_water = projection.versions.iter().fold(source_id, |high, version| {
+        high.max(relation_id(cassie, &version.output_collection))
+    });
+    (source_id, high_water)
+}
+
+#[test]
+fn should_reopen_an_imported_relation_without_reusing_its_physical_id() {
+    // Arrange
+    let source = memory();
+    let (imported_id, imported_high_water) = seed_analytical_image(&source);
+    let directory = LocalDirectory(
+        std::env::temp_dir().join(format!("cassie-image-owner-{}", uuid::Uuid::new_v4(),)),
+    );
+    let target = local(&directory.0);
+    stage_restore(&target, &image(&source))
+        .finish()
+        .expect("import projection image");
+    target.shutdown();
+    drop(target);
+
+    // Act
+    let reopened = local(&directory.0);
+    let imported_table = "restored.public.aba_source";
+    let restored_id = relation_id(&reopened, imported_table);
+    let restored_generation = reopened
+        .midge
+        .collection_generation(imported_table)
+        .unwrap();
+    let first_allocation = reopened
+        .midge
+        .allocate_object_id()
+        .expect("reopened counter");
+    // Drive an uncorrected allocator to the slot just before the imported ID.
+    for _ in first_allocation..(imported_id - 1) {
+        let _ = reopened
+            .midge
+            .allocate_object_id()
+            .expect("advance old target counter");
+    }
+    let session = reopened.create_session("root", Some(RESTORED.to_owned()));
+    for statement in [
+        "DROP TABLE aba_source",
+        "CREATE TABLE aba_source (amount INT)",
+        "INSERT INTO aba_source VALUES (20)",
+        "ALTER MATERIALIZED PROJECTION aba_projection ACTIVATE VERSION v2",
+    ] {
+        sql(&reopened, &session, statement);
+    }
+    let replacement_id = relation_id(&reopened, imported_table);
+    let replacement_generation = reopened
+        .midge
+        .collection_generation(imported_table)
+        .unwrap();
+    let base = sql(&reopened, &session, "SELECT amount, _id FROM aba_source");
+    let covered = sql(
+        &reopened,
+        &session,
+        "SELECT amount FROM aba_source ORDER BY amount",
+    );
+
+    // Assert
+    assert_eq!(restored_id, imported_id);
+    assert_eq!(replacement_generation, restored_generation);
+    assert_eq!(base.rows().len(), 1);
+    assert_eq!(base.rows()[0][0], Value::Int64(20));
+    assert_eq!(
+        covered.rows(), &[vec![Value::Int64(20)]],
+        "imported ID {imported_id}, replacement ID {replacement_id}, reopened allocation {first_allocation}"
+    );
+    assert_ne!(replacement_id, imported_id);
+    assert!(first_allocation > imported_high_water);
+}

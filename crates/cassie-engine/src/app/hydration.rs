@@ -10,6 +10,10 @@ impl Cassie {
     pub fn hydrate_catalog(&self) -> Result<(), CassieError> {
         let started_at = Instant::now();
         self.reset_catalog_hydration();
+        #[cfg(test)]
+        super::database_images::publication_tests::pause_at(
+            super::database_images::publication_tests::HydrationPoint::BeforeLoading,
+        );
         self.hydrate_databases()?;
         self.hydrate_namespaces();
         self.hydrate_collections()?;
@@ -24,6 +28,10 @@ impl Cassie {
         self.hydrate_roles()?;
         self.hydrate_role_object_grants()?;
         self.hydrate_object_comments()?;
+        #[cfg(test)]
+        super::database_images::publication_tests::pause_at(
+            super::database_images::publication_tests::HydrationPoint::AfterLoading,
+        );
         self.runtime.record_catalog_hydration(started_at.elapsed());
         Ok(())
     }

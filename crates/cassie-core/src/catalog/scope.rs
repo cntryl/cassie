@@ -426,7 +426,7 @@ mod tests {
     };
 
     #[test]
-    fn should_match_name_suffixes_with_unquoted_folding_and_component_validation() {
+    fn should_match_catalog_path_suffixes() {
         // Arrange
         let cases = [
             ("  tenant . REPORTING . Orders ", "reporting. orders", true),

@@ -169,7 +169,7 @@ fn should_retry_one_conflicting_nextval_before_returning_unique_values() {
 }
 
 #[test]
-fn should_publish_both_concurrent_database_creates_and_recover_their_physical_owners() {
+fn should_recover_both_concurrent_database_owners_after_restart() {
     // Arrange
     let _test_guard = schema_write_conflict_test_guard();
     let path = support::data_dir("database-write-conflicts");

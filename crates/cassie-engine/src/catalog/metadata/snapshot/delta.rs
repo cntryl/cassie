@@ -111,7 +111,6 @@ impl Catalog {
         )
     }
 
-    #[cfg(test)]
     pub(crate) fn matches_transaction_metadata(
         &self,
         other: &Self,
@@ -120,7 +119,6 @@ impl Catalog {
         self.matches_transaction_metadata_observer(other, controls, |_| {})
     }
 
-    #[cfg(test)]
     pub(super) fn matches_transaction_metadata_observer(
         &self,
         other: &Self,

@@ -285,7 +285,7 @@ impl Cassie {
             .map_or(row_collections.as_slice(), |names| names.values.as_slice());
         let publish = || {
             index_guard.validate(&self.midge, &controls.storage_request())?;
-            let commit = |catalog| {
+            let commit = |catalog: Option<&crate::catalog::Catalog>| {
                 self.publish_transaction_rows(
                     session,
                     &database,

@@ -10,6 +10,9 @@ mod disjoint_setup_tests;
 mod wire_failure_boundary_tests;
 #[cfg(test)]
 mod wire_failure_test_hooks;
+#[cfg(test)]
+#[path = "connection/wire_lifecycle_tests.rs"]
+mod wire_lifecycle_tests;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;

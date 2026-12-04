@@ -832,7 +832,13 @@ restriction applies to the destination physical family. An issued raw writer
 cannot be observed through its final outcome, so a drop of that family is
 refused until a new storage instance recovers after the old handles close.
 Once retirement is admitted, a new raw writer for that family is rejected.
-See [database lifetime](database-families.md).
+
+For a logically empty database with deferred schema cleanup in the target
+physical family, `DROP DATABASE` returns `55P03` (`lock_not_available`). The
+database stays registered while cleanup is pending. Statement completion can
+reclaim the artifacts after older readers release their schema epochs, and a
+subsequent `DROP DATABASE` can retire the database after checking physical
+emptiness. See [database lifetime](database-families.md).
 
 The exact public native factories are `schema_tx`, `data_tx`, `database_tx`,
 `temp_tx`, `default_tx` and `begin_families_tx`. `Midge.engine` is private to the

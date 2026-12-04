@@ -37,6 +37,19 @@ admission during binding, while the historical `perf.sql.parameter_binding.128`
 measured wire value decoding, now covered by `bind_parameter_decode` in the
 server's `tier2_subsystem_protocol_handlers` benchmark.
 
+The `database_schema_setup` cases in `tier5_scaling_lifecycle` time database
+creation, pgwire connection, and 160 table definitions, four indexes, and three
+property graphs. The cases vary how many populated databases remain live,
+how many databases have been through a complete create/drop cycle, and whether
+one, four, or nine clients provision independent databases. The benchmark
+verifies graph and column-table reads and confirms DROP after removing schema
+objects outside the timed interval.
+
+```sh
+CASSIE_STORAGE_MODE=memory STRESS_FILTER=database_schema_setup \
+  python3 tools/benchmark_workflows.py run tier5_scaling_lifecycle --profile smoke
+```
+
 GitHub Actions uses `ubuntu-24.04-arm` and the Rust 1.100.0 toolchain pinned in
 `rust-toolchain.toml`. Bench Smoke (`bench-smoke.yml`) compiles workspace bench targets on relevant pull requests;
 manual dispatch also runs registered timed and product smoke owners.

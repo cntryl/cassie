@@ -3,6 +3,8 @@ use std::time::Instant;
 
 use cassie::app::Cassie;
 
+#[path = "support/database_ddl_setup.rs"]
+mod database_ddl_setup;
 #[path = "support/fixture_dir.rs"]
 mod fixture_dir;
 #[path = "support/performance_benchmarks.rs"]
@@ -16,6 +18,7 @@ const OWNER: &str = "tier5_scaling_lifecycle";
 
 fn main() {
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier5, OWNER);
+    database_ddl_setup::measure(&mut runner);
     let selected = ["10k", "100k", "250k"].into_iter().any(|scale| {
         ["projection_replay", "projection_rebuild", "startup_reopen"]
             .into_iter()

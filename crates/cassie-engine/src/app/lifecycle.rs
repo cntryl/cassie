@@ -40,9 +40,11 @@ impl Cassie {
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
         runtime_config.limits.validate_admission_limits()?;
-        let midge = Arc::new(Midge::new_strict_with_data_dir_and_default_database(
+        let midge = Arc::new(Midge::new_local_with_limits(
             data_dir,
             &runtime_config.database,
+            runtime_config.storage_memory_budget_bytes,
+            runtime_config.storage_memtable_size_bytes,
         )?);
         Self::new_with_midge_and_config(midge, runtime_config)
     }

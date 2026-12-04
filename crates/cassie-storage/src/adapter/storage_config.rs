@@ -103,11 +103,7 @@ fn open_config_from_with_memory_limits(
                     "Midge writer handoff requires local or cloud storage; memory storage does not support it".to_string(),
                 ));
             }
-            return Ok(StorageConfig {
-                open_options: super::native_memory::in_memory_options(budget, memtable)?,
-                write_policy: WritePolicy::Local,
-                writer_handoff: None,
-            });
+            (OpenOptions::in_memory(), WritePolicy::Local)
         }
         "local" => (OpenOptions::local(data_dir), WritePolicy::Local),
         "cloud" => {
@@ -134,7 +130,7 @@ fn open_config_from_with_memory_limits(
         None => builder,
     };
     Ok(StorageConfig {
-        open_options: builder.build().map_err(CassieError::from)?,
+        open_options: super::native_memory::build_options_with_limits(builder, budget, memtable)?,
         write_policy,
         writer_handoff,
     })

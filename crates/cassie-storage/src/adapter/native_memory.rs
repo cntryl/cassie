@@ -2,7 +2,7 @@
 //! observes the published Midge API; it does not own another storage layer.
 
 use super::{CassieError, Midge};
-use cntryl_midge::{MemoryBudget, OpenOptions, Storage};
+use cntryl_midge::{MemoryBudget, OpenOptions, OpenOptionsBuilder, Storage};
 use std::time::Duration;
 
 /// Actual built engine allocations. Numeric fields are byte counts; these are
@@ -54,11 +54,11 @@ pub struct NativeMemoryDiagnostics {
     pub runtime: NativeMemoryRuntime,
 }
 
-pub(super) fn in_memory_options(
+pub(super) fn build_options_with_limits(
+    mut builder: OpenOptionsBuilder,
     budget: Option<usize>,
     memtable: Option<usize>,
 ) -> Result<OpenOptions, CassieError> {
-    let mut builder = OpenOptions::in_memory();
     if let Some(bytes) = budget {
         builder = builder.memory_budget(MemoryBudget::Bytes(bytes));
     }

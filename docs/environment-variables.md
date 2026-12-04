@@ -150,8 +150,8 @@ names belong in `CASSIE_STORAGE_PROVIDER`, never in `CASSIE_STORAGE_MODE`.
 | --- | --- | --- | --- |
 | `CASSIE_STORAGE_MODE` | `memory`, `local`, or `cloud` | `local` | Selects ephemeral memory, persistent local disk, or cloud-backed storage. |
 | `CASSIE_STORAGE_PATH` | Directory path | `./.cassie` | Persistent data directory when `CASSIE_STORAGE_MODE=local`. |
-| `CASSIE_STORAGE_MEMORY_BUDGET_BYTES` | Positive integer bytes | Unset | Optional native Midge memory budget for memory storage, including explicit and environment-selected Cassie memory constructors; separate from the SQL query budget. |
-| `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` | Positive integer bytes | Unset | Optional native Midge memtable size for memory storage, including explicit and environment-selected Cassie memory constructors; validated against the native memory pools. |
+| `CASSIE_STORAGE_MEMORY_BUDGET_BYTES` | Positive integer bytes | Unset | Optional native Midge memory budget for memory, local, or cloud storage. |
+| `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` | Positive integer bytes | Unset | Optional native Midge memtable size. Midge validates it against its memory pools. |
 | `CASSIE_STORAGE_PROVIDER` | Provider identifier listed below | Unset | Required when `CASSIE_STORAGE_MODE=cloud`. |
 | `CASSIE_STORAGE_CLOUD_DURABILITY` | `background` | `background` | Cloud writes acknowledge local visibility and upload asynchronously. `strict` is rejected; Cassie does not offer synchronous cloud acknowledgment. Used only when `CASSIE_STORAGE_MODE=cloud`. |
 | `CASSIE_STORAGE_PREFIX` | Object-key prefix | Empty | Optional namespace prefix for cloud objects. |
@@ -173,22 +173,18 @@ before starting Cassie with a generation. Later replacements use Midge's
 prepare/promote flow against the same shared local or cloud storage. Always
 increase the generation for a rollback as well as a forward deployment.
 
-These two native-memory options apply at the Cassie constructor boundary to
-both explicit in-memory construction
-and storage selected with `CASSIE_STORAGE_MODE=memory`. Unset options preserve
-Midge's published defaults. They do not
-change storage-mode selection, SQL query-memory admission, persistent layouts,
-or local/cloud constructor behavior. Positive values still need to satisfy
-Midge's combined memory-pool validation: room is required for two memtable
-generations and the transaction/compaction pools. A total budget cannot be
-assumed to equal the permitted size of one memtable. Effective native options
-and observed runtime memtable/snapshot metrics are distinct diagnostics.
+These two native-memory options apply to environment-selected storage and
+explicit local or in-memory Cassie constructors supplied with runtime
+configuration. Midge validates that its budget has room for two memtable
+generations and the transaction and compaction pools. Persistent modes also
+need SST read capacity. The SQL request budget and cloud WAL upload memory are
+separate limits. Effective native options and observed runtime memtable and
+snapshot metrics describe configuration and usage, respectively.
 
 When these settings are unset, Midge uses its automatic native memory budget
 in all three modes. Midge derives it from roughly half of the effective
 system memory limit, accounting for cgroups where available. It uses 512 MiB
-when it cannot determine that limit. Local and cloud storage currently use
-this automatic budget without a Cassie environment override.
+when it cannot determine that limit.
 
 During projector catch-up, writes across many tables can fill the aggregate
 memtable allowance even when no individual table has reached its flush

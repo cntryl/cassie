@@ -183,15 +183,14 @@ impl Midge {
         tx: &AdapterTransaction,
         name: &str,
     ) -> Result<Option<RestoredCollection>, CassieError> {
-        let schema = match Self::load_row_schema_from_tx(tx, name)? {
-            Some(row_schema) => row_schema.active_schema(),
-            None => {
-                let key = Self::collection_schema_key(name);
-                let Some(raw) = tx.get(&key).map_err(CassieError::from)? else {
-                    return Ok(None);
-                };
-                decode_record(&key, &raw)?
-            }
+        let schema = if let Some(row_schema) = Self::load_row_schema_from_tx(tx, name)? {
+            row_schema.active_schema()
+        } else {
+            let key = Self::collection_schema_key(name);
+            let Some(raw) = tx.get(&key).map_err(CassieError::from)? else {
+                return Ok(None);
+            };
+            decode_record(&key, &raw)?
         };
         let mut metadata = Self::load_collection_metadata_from_tx(tx, name)?
             .unwrap_or_else(|| CollectionMeta::new(name, None));

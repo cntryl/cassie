@@ -222,16 +222,15 @@ pub fn rewrite_database_data_entry(
 
 fn rewrite_extension(raw: &[u8], target: &str) -> Result<Vec<u8>, CassieError> {
     let mut metadata = Midge::decode_extension_metadata(raw)?;
-    let schema = match parse_name(&metadata.schema) {
-        Ok(ParsedName::SchemaQualified { name, .. } | ParsedName::Unqualified(name)) => name,
-        _ => {
-            return Err(CassieError::Parse(format!(
-                "invalid extension schema '{}': expected a database-local schema",
-                metadata.schema
-            )))
-        }
+    let Ok(ParsedName::SchemaQualified { name: schema, .. } | ParsedName::Unqualified(schema)) =
+        parse_name(&metadata.schema)
+    else {
+        return Err(CassieError::Parse(format!(
+            "invalid extension schema '{}': expected a database-local schema",
+            metadata.schema
+        )));
     };
-    metadata.database = target.to_owned();
+    target.clone_into(&mut metadata.database);
     metadata.schema = canonical_schema_name(target, &schema);
     serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))
 }
@@ -327,7 +326,7 @@ fn rewrite_view(raw: &[u8], source: &str, target: &str) -> Result<Vec<u8>, Cassi
     if !view.function_dependency_database.is_empty()
         || !view.function_dependency_search_path.is_empty()
     {
-        view.function_dependency_database = target.to_owned();
+        target.clone_into(&mut view.function_dependency_database);
     }
     serde_json::to_vec(&view).map_err(|error| CassieError::Parse(error.to_string()))
 }

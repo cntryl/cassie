@@ -100,10 +100,10 @@ impl RetentionOwner {
     }
 
     pub(super) fn verify_collection(&self, cassie: &Cassie) -> Result<(), QueryError> {
-        if !cassie
+        if cassie
             .catalog
             .get_collection(&self.collection)
-            .is_some_and(|collection| collection.name == self.collection)
+            .is_none_or(|collection| collection.name != self.collection)
             || cassie.midge.current_row_schema_identity(&self.collection)? != Some(self.relation_id)
         {
             return Err(owner_changed(&self.name));

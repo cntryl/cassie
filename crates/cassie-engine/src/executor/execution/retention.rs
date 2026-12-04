@@ -28,10 +28,11 @@ pub(super) fn create_retention_policy(
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     if statement.if_not_exists
-        && cassie
-            .catalog
-            .get_retention_policy(&statement.name)
-            .is_some()
+        && (statement.collection.is_empty()
+            || cassie
+                .catalog
+                .get_retention_policy(&statement.name)
+                .is_some())
     {
         return empty_result("CREATE RETENTION POLICY", controls);
     }

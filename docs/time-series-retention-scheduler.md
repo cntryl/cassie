@@ -2,9 +2,9 @@
 
 Scheduled retention is driven by an external UTC scheduler over Cassie's
 administrative PostgreSQL wire connection. Cassie stores schedule progress and
-executes one bounded batch per due call; it does not create a background
-worker. A due call scans at most 256 row IDs in stable order and commits row
-deletes, referential effects, and progress together.
+executes one bounded batch per due call. A due call processes at most 256 row
+IDs in stable order, checks for a following row, and commits row deletes,
+referential effects, and progress together.
 
 ## Configure a daily policy
 
@@ -62,6 +62,8 @@ before applying its change. A canceled or timed-out caller can leave the gate
 queue while the active batch continues. If a policy changes collection owners
 or the captured table is dropped and recreated, the queued command returns
 an error. Retry that operation after looking up the current policy.
+If binding finds the policy for `CREATE RETENTION POLICY IF NOT EXISTS`, that
+invocation leaves the policy unchanged.
 
 Inspect schedule and window state with:
 
@@ -76,12 +78,11 @@ WHERE policy_name = 'events_retention';
 
 `pending_cutoff` is the original `DUE AT` instant, not the row deletion
 boundary. Rows are eligible when `event_at < pending_cutoff - retention_duration`.
-Progress remains pending until the cursor reaches the end of the relation. A
-full 256-row page stays pending without reading a 257th row, so a relation with
-exactly 256 rows remaining takes a following tick to confirm the end; that call
-commits only the completed policy metadata. The completed counters then move to
-`last_deleted_rows` and `last_skipped_rows`, `last_successful_cutoff` advances,
-and `next_due_at` moves one day forward.
+Progress remains pending while another row follows the current page. The
+tick that reaches the end completes the window, including when exactly 256
+rows remain. It moves the completed counters to `last_deleted_rows` and
+`last_skipped_rows`, advances `last_successful_cutoff`, and moves
+`next_due_at` one day forward.
 
 ## Suspend, replay, and resume
 

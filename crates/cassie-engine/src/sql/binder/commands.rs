@@ -485,6 +485,9 @@ pub(super) fn bind_create_retention_policy(
     if catalog.get_retention_policy(&name).is_some() {
         if statement.if_not_exists {
             statement.name = name;
+            // SQL requires a target. An empty bound target records the
+            // no-op established by finding the existing policy.
+            statement.collection.clear();
             return Ok(statement);
         }
         return Err(CassieError::Planner(format!(

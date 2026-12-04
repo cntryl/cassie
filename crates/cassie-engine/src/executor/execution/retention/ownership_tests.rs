@@ -1,9 +1,10 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use super::ownership::RetentionOwner;
 use super::{
     alter_retention_policy, create_retention_policy, drop_retention_policy,
     enforce_retention_policy, Cassie, HashMap, QueryError, QueryExecutionControls, QueryResult,
@@ -33,6 +34,7 @@ const OWNER_PAUSE_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) enum Boundary {
     CapturedOwner,
     WaitingForGate,
+    FirstCollectionGateAttempted,
     BeforeBatchPublication,
 }
 
@@ -385,6 +387,65 @@ fn should_keep_a_bound_retention_create_no_op_after_drop() {
     assert_eq!(result.command(), "CREATE RETENTION POLICY");
     assert_eq!(stored_policy(&cassie), None);
     assert_eq!(cassie.catalog.get_retention_policy(POLICY), None);
+}
+
+#[test]
+fn should_hold_the_canonical_gate_for_an_unscoped_retention_owner() {
+    // Arrange
+    const LOGICAL: &str = "z_events";
+    const PHYSICAL: &str = "postgres.public.z_events";
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    sql(&cassie, "CREATE TABLE z_events (event_at TIMESTAMP)");
+    let schema = cassie.catalog.get_schema(LOGICAL).expect("unscoped table");
+    let controls = cassie.runtime.query_controls(Instant::now());
+    let owner = RetentionOwner::for_collection(&cassie, POLICY.into(), LOGICAL.into(), &controls)
+        .expect("physical retention owner");
+    let logical = cassie.midge.collection_write_gate(LOGICAL);
+    let physical = cassie.midge.collection_write_gate(PHYSICAL);
+    let (attempted_tx, attempted_rx) = mpsc::channel();
+
+    // Act
+    let (physical_available_while_logical_held, inside) = thread::scope(|scope| {
+        let logical_guard = logical.lock();
+        let worker = {
+            let cassie = &cassie;
+            let (logical, physical) = (Arc::clone(&logical), Arc::clone(&physical));
+            scope.spawn(move || {
+                install_hook(Boundary::FirstCollectionGateAttempted, move || {
+                    attempted_tx
+                        .send(())
+                        .expect("signal first collection gate attempt");
+                });
+                owner
+                    .with_gates(cassie, &controls, || {
+                        Ok(thread::scope(|scope| {
+                            scope
+                                .spawn(|| {
+                                    (logical.try_lock().is_none(), physical.try_lock().is_none())
+                                })
+                                .join()
+                                .expect("inspect collection guards from another thread")
+                        }))
+                    })
+                    .expect("open retention gates")
+            })
+        };
+        attempted_rx
+            .recv_timeout(HANDOFF_TIMEOUT)
+            .expect("reach first collection gate attempt");
+        let physical_available = physical.try_lock().is_some();
+        drop(logical_guard);
+        (
+            physical_available,
+            worker.join().expect("retention owner completes"),
+        )
+    });
+
+    // Assert
+    assert_eq!(schema.collection, LOGICAL);
+    assert!(physical_available_while_logical_held);
+    assert_eq!(inside, (true, true));
 }
 
 #[test]

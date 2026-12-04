@@ -71,15 +71,22 @@ impl RetentionOwner {
     ) -> Result<T, QueryError> {
         let collections = cassie.referential_write_collections(&self.collection);
         #[cfg(test)]
-        let checked_gate = std::cell::Cell::new(false);
+        let gate_checks = std::cell::Cell::new(0u8);
         #[cfg(test)]
         super::ownership_tests::reach(super::ownership_tests::Boundary::CapturedOwner);
         cassie.midge.with_collection_write_gates_interruptible(
             &collections,
             || {
                 #[cfg(test)]
-                if checked_gate.replace(true) {
-                    super::ownership_tests::reach(super::ownership_tests::Boundary::WaitingForGate);
+                {
+                    use super::ownership_tests::{reach, Boundary};
+                    let check = gate_checks.get().saturating_add(1);
+                    gate_checks.set(check);
+                    match check {
+                        2 => reach(Boundary::WaitingForGate),
+                        3 => reach(Boundary::FirstCollectionGateAttempted),
+                        _ => {}
+                    }
                 }
                 controls.check_interruption().map_err(QueryError::from)
             },

@@ -455,7 +455,7 @@ fn should_read_a_base_expression_while_its_analytical_output_is_being_replaced()
                 .map(|result| result.rows().to_vec())
         })
     };
-    recv_test(&captured_rx, "reader pinned the old projection");
+    let () = recv_test(&captured_rx, "reader pinned the old projection");
     let refresher = {
         let cassie = Arc::clone(&cassie);
         let resume = Arc::clone(&resume);
@@ -465,17 +465,17 @@ fn should_read_a_base_expression_while_its_analytical_output_is_being_replaced()
                 Some(resume),
             );
             let session = cassie.create_session("refresher", None);
-            execute(
-                &cassie,
+            cassie.execute_sql(
                 &session,
                 "REFRESH MATERIALIZED PROJECTION refresh_projection",
-            );
+                vec![],
+            )
         })
     };
     let rows = join_test_thread(reader, "query during replacement");
     wait_for_test_barrier(&resume, "allow analytical output replacement");
     cleanup.disarm();
-    join_test_thread(refresher, "analytical projection replacement");
+    join_test_thread(refresher, "analytical projection replacement").expect("refresh succeeds");
 
     // Assert
     assert_eq!(

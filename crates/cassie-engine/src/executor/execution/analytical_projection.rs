@@ -160,14 +160,19 @@ fn statement_projection(
     candidate: &catalog::ProjectionMeta,
     source: &str,
 ) -> Option<catalog::ProjectionMeta> {
+    if candidate.freshness != catalog::ProjectionFreshness::Fresh {
+        return None;
+    }
+    let output = candidate.active_output_collection()?;
     let projection = cassie
         .midge
         .statement_projection_metadata(&candidate.collection)
         .ok()??;
     // Execution binds the output through the current catalog. Use the base
-    // scan when its active output differs from the statement's selection.
+    // scan when its active output changed or is temporarily unpublished.
     (is_analytical_source(&projection, source)
-        && projection.active_output_collection() == candidate.active_output_collection())
+        && projection.active_output_collection() == Some(output)
+        && cassie.catalog.exists(output))
     .then_some(projection)
 }
 

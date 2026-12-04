@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard};
 
 use super::{CassieError, Midge, NativeRequestControls, StorageRequestContext};
-use cassie_core::request::{Interruption, RequestCancellation};
+use cassie_core::request::{Interruption, InterruptionError, RequestCancellation};
 
 #[cfg(any(test, feature = "storage-test-hooks"))]
 mod confirmation_test_hook;
@@ -216,12 +216,12 @@ impl PublicationWaitControls {
             outcome?;
         }
         if let Some(controls) = &self.rest {
-            if controls.cancellation.is_canceled() {
-                return Err(CassieError::QueryCanceled);
-            }
-            if Instant::now() >= controls.deadline {
-                return Err(CassieError::RestDeadlineExceeded);
-            }
+            Interruption::new(Some(controls.deadline), &controls.cancellation)
+                .check()
+                .map_err(|error| match error {
+                    InterruptionError::Canceled => CassieError::QueryCanceled,
+                    InterruptionError::DeadlineExceeded => CassieError::RestDeadlineExceeded,
+                })?;
         }
         if self.replay.iter().any(RequestCancellation::is_canceled) {
             return Err(CassieError::QueryCanceled);

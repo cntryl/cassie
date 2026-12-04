@@ -89,8 +89,9 @@ impl QueryCancellationHandle {
     }
 
     #[doc(hidden)]
-    pub fn cancel_if_active(&self) -> bool {
-        self.0.cancel_if_active()
+    #[must_use]
+    pub fn cancel_for_rest_deadline(&self) -> bool {
+        self.0.cancel_for_rest_deadline()
     }
 
     #[must_use]
@@ -428,12 +429,18 @@ impl QueryExecutionControls {
     }
 
     pub(crate) fn with_deadline_provenance(&self, error: CassieError) -> CassieError {
-        if matches!(error, CassieError::DeadlineExceeded)
-            && self.interruption().deadline_origin() == DeadlineOrigin::Rest
-        {
-            return CassieError::RestDeadlineExceeded;
+        match error {
+            CassieError::DeadlineExceeded
+                if self.interruption().deadline_origin() == DeadlineOrigin::Rest =>
+            {
+                CassieError::RestDeadlineExceeded
+            }
+            CassieError::QueryCanceled if self.cancellation.0.canceled_by_rest_deadline() => self
+                .check_interruption()
+                .err()
+                .unwrap_or(CassieError::QueryCanceled),
+            error => error,
         }
-        error
     }
 
     pub(crate) fn retire_rest_deadline_for_conversion(&mut self) {

@@ -4,17 +4,24 @@ pub mod text;
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 /// Default request budget shared by execution and standalone native owners.
 pub const DEFAULT_QUERY_MEMORY_BUDGET_BYTES: usize = 10 * 1024 * 1024;
 
+#[repr(u8)]
+enum CancellationState {
+    Active,
+    Explicit,
+    RestDeadline,
+}
+
 /// Shared cancellation state for one request.
 #[derive(Debug, Clone)]
 pub struct RequestCancellation {
-    canceled: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
     signal: tokio::sync::watch::Sender<bool>,
 }
 
@@ -22,7 +29,7 @@ impl Default for RequestCancellation {
     fn default() -> Self {
         let (signal, _) = tokio::sync::watch::channel(false);
         Self {
-            canceled: Arc::new(AtomicBool::new(false)),
+            state: Arc::new(AtomicU8::new(CancellationState::Active as u8)),
             signal,
         }
     }
@@ -35,19 +42,39 @@ impl RequestCancellation {
     }
 
     pub fn cancel(&self) {
-        self.cancel_if_active();
+        self.cancel_if_active(CancellationState::Explicit);
     }
 
-    /// Cancels the request and reports whether this caller first canceled it.
-    pub fn cancel_if_active(&self) -> bool {
-        let was_active = !self.canceled.swap(true, Ordering::AcqRel);
+    /// Signals the REST timer and reports whether it first canceled the request.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cancel_for_rest_deadline(&self) -> bool {
+        self.cancel_if_active(CancellationState::RestDeadline)
+    }
+
+    fn cancel_if_active(&self, state: CancellationState) -> bool {
+        let was_active = self
+            .state
+            .compare_exchange(
+                CancellationState::Active as u8,
+                state as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok();
         self.signal.send_replace(true);
         was_active
     }
 
     #[must_use]
     pub fn is_canceled(&self) -> bool {
-        self.canceled.load(Ordering::Acquire)
+        self.state.load(Ordering::Acquire) != CancellationState::Active as u8
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn canceled_by_rest_deadline(&self) -> bool {
+        self.state.load(Ordering::Acquire) == CancellationState::RestDeadline as u8
     }
 
     /// Subscribes to the live request signal, including cancellation that happened earlier.
@@ -67,18 +94,18 @@ impl RequestCancellation {
 
     #[must_use]
     pub fn is_same_request(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.canceled, &other.canceled)
+        Arc::ptr_eq(&self.state, &other.state)
     }
 
     #[must_use]
     pub fn downgrade(&self) -> WeakRequestCancellation {
-        WeakRequestCancellation(Arc::downgrade(&self.canceled))
+        WeakRequestCancellation(Arc::downgrade(&self.state))
     }
 }
 
 /// Non-retaining request identity probe for lifecycle observations.
 #[derive(Debug, Clone)]
-pub struct WeakRequestCancellation(std::sync::Weak<AtomicBool>);
+pub struct WeakRequestCancellation(std::sync::Weak<AtomicU8>);
 
 impl WeakRequestCancellation {
     #[must_use]
@@ -149,14 +176,19 @@ impl<'a> Interruption<'a> {
     /// Returns [`InterruptionError::Canceled`] for cancellation or
     /// [`InterruptionError::DeadlineExceeded`] when the deadline has passed.
     pub fn check(&self) -> Result<(), InterruptionError> {
-        if self.cancellation.is_canceled() {
+        let state = self.cancellation.state.load(Ordering::Acquire);
+        if state == CancellationState::Explicit as u8 {
             return Err(InterruptionError::Canceled);
         }
+        // A REST timer wakes the worker, whose effective deadline may be earlier.
         if self
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             return Err(InterruptionError::DeadlineExceeded);
+        }
+        if state == CancellationState::RestDeadline as u8 {
+            return Err(InterruptionError::Canceled);
         }
         Ok(())
     }

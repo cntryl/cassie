@@ -488,7 +488,7 @@ impl RestRequestExecution {
             } => {
                 disconnect.0 = None;
                 runtime.record_rest_admission("worker_timeout");
-                let canceled_by_timer = cancellation.cancel_if_active();
+                let canceled_by_timer = cancellation.cancel_for_rest_deadline();
                 finish_worker(
                     &runtime,
                     operation_name,

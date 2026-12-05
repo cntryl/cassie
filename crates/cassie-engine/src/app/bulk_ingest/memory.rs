@@ -1,7 +1,7 @@
 //! Memory retained from decoded COPY input through atomic batch publication.
 
 use crate::app::{CassieError, StagedWriteSnapshot, TransactionRowChange};
-use crate::midge::adapter::DocumentWriteOp;
+use crate::midge::adapter::DocumentWriteRef;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
 pub(super) fn reserve_duplicate_id(
@@ -14,10 +14,10 @@ pub(super) fn reserve_duplicate_id(
     memory.try_grow(bytes)
 }
 
-pub(super) fn publication_operations(
-    staged: &StagedWriteSnapshot,
+pub(super) fn publication_operations<'a>(
+    staged: &'a StagedWriteSnapshot,
     controls: &QueryExecutionControls,
-) -> Result<(Vec<DocumentWriteOp>, QueryMemoryReservation), CassieError> {
+) -> Result<(Vec<DocumentWriteRef<'a>>, QueryMemoryReservation), CassieError> {
     let changes = staged.ordered_changes();
     if changes
         .values()
@@ -29,7 +29,7 @@ pub(super) fn publication_operations(
     }
     let mut reservation = controls.reserve_query_memory(0)?;
     let operations =
-        crate::app::statement_mutation::clone_operations(changes, controls, &mut reservation)?;
+        crate::app::statement_mutation::borrow_operations(changes, controls, &mut reservation)?;
     Ok((operations, reservation))
 }
 

@@ -455,10 +455,11 @@ fn apply_autocommit_copy_rows(
     controls.check_interruption()?;
     let mut options = cassie.buffered_document_write_options(table);
     options.refresh_after_commit = false;
-    let report = cassie
+    let writes = std::collections::BTreeMap::from([(table.to_owned(), operations)]);
+    let mut reports = cassie
         .midge
-        .apply_document_write_batch_with_options(table, operations, &options)?;
-    Ok(Some(report))
+        .apply_borrowed_document_write_batches(&writes, &options, None)?;
+    Ok(Some(reports.remove(table).unwrap_or_default()))
 }
 
 fn reject_limit_error(limit: Option<usize>) -> CassieError {

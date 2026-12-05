@@ -21,7 +21,7 @@ impl Midge {
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
         context: &DocumentWriteBatchContext<A>,
-        prepared: &[PreparedWrite],
+        prepared: &[PreparedWrite<'_>],
     ) -> Result<(), CassieError> {
         if prepared.len() < 2
             || (context.unique_constraints.is_empty() && context.unique_scalar_indexes.is_empty())
@@ -31,13 +31,13 @@ impl Midge {
 
         for write in prepared {
             let existing = Self::existing_document_state_for_prepared_write(
-                tx, collection, context, &write.id,
+                tx, collection, context, write.id,
             )?;
             Self::sync_unique_reservations_for_document(
                 tx,
                 collection,
                 context,
-                &write.id,
+                write.id,
                 existing.payload.as_ref(),
                 None,
             )?;

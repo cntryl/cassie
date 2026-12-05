@@ -31,8 +31,49 @@ pub const JSON_DECODE_EXPANSION_FACTOR: usize = 192;
 pub fn retained_bytes(value: &serde_json::Value) -> Result<usize, AccountingError> {
     checked_add(
         size_of::<serde_json::Value>(),
-        owned_heap_bytes(value, true)?,
+        owned_heap_bytes(value, true, false)?,
     )
+}
+
+/// Estimates a steady, immutable write payload using BTree occupancy.
+/// Counts every physically possible node, including an empty retained root.
+/// # Errors
+/// Returns an accounting error when the estimate exceeds the supported size.
+#[doc(hidden)]
+pub fn retained_write_payload_bytes(value: &serde_json::Value) -> Result<usize, AccountingError> {
+    checked_add(
+        size_of::<serde_json::Value>(),
+        owned_heap_bytes(value, true, true)?,
+    )
+}
+
+/// BTreeMap stores at most eleven entries per node. Every non-root node
+/// retains at least five entries. An internal root has at least two children,
+/// so a map smaller than eleven entries consists of a single leaf.
+#[must_use]
+#[doc(hidden)]
+pub const fn retained_btree_nodes(entries: usize) -> usize {
+    if entries < 11 {
+        1
+    } else {
+        1 + (entries - 1) / 5
+    }
+}
+
+/// Upper bound for backing nodes, excluding the inline map handle.
+/// # Errors
+/// Returns an accounting error when the estimate exceeds the supported size.
+#[doc(hidden)]
+pub fn retained_btree_directory_bytes(
+    entries: usize,
+    slot_bytes: usize,
+) -> Result<usize, AccountingError> {
+    let header_words = if entries < 11 { 2 } else { 16 };
+    let node = checked_add(
+        checked_mul(11, slot_bytes)?,
+        header_words * size_of::<usize>(),
+    )?;
+    checked_mul(retained_btree_nodes(entries), node)
 }
 
 /// Estimates fresh parser/reconstruction output whose empty maps were never populated.
@@ -46,7 +87,7 @@ pub fn retained_bytes(value: &serde_json::Value) -> Result<usize, AccountingErro
 pub fn retained_decoded_bytes(value: &serde_json::Value) -> Result<usize, AccountingError> {
     checked_add(
         size_of::<serde_json::Value>(),
-        owned_heap_bytes(value, false)?,
+        owned_heap_bytes(value, false, false)?,
     )
 }
 
@@ -61,26 +102,40 @@ pub fn serialized_decode_bytes(raw_bytes: usize) -> Result<usize, AccountingErro
 fn owned_heap_bytes(
     value: &serde_json::Value,
     charge_empty_roots: bool,
+    use_occupancy: bool,
 ) -> Result<usize, AccountingError> {
     match value {
         serde_json::Value::String(text) => Ok(text.capacity()),
         serde_json::Value::Array(values) => values.iter().try_fold(
             checked_mul(values.capacity(), size_of::<serde_json::Value>())?,
-            |bytes, value| checked_add(bytes, owned_heap_bytes(value, charge_empty_roots)?),
+            |bytes, value| {
+                checked_add(
+                    bytes,
+                    owned_heap_bytes(value, charge_empty_roots, use_occupancy)?,
+                )
+            },
         ),
         serde_json::Value::Object(values) => values.iter().try_fold(
-            checked_mul(
-                if charge_empty_roots {
+            if use_occupancy {
+                retained_btree_directory_bytes(
+                    values.len(),
+                    size_of::<String>() + size_of::<serde_json::Value>(),
+                )?
+            } else {
+                let nodes = if charge_empty_roots {
                     values.len().max(1)
                 } else {
                     values.len()
-                },
-                JSON_MAP_ENTRY_BYTES,
-            )?,
+                };
+                checked_mul(nodes, JSON_MAP_ENTRY_BYTES)?
+            },
             |bytes, (key, value)| {
                 checked_add(
                     bytes,
-                    checked_add(key.capacity(), owned_heap_bytes(value, charge_empty_roots)?)?,
+                    checked_add(
+                        key.capacity(),
+                        owned_heap_bytes(value, charge_empty_roots, use_occupancy)?,
+                    )?,
                 )
             },
         ),

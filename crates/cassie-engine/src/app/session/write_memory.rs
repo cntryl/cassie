@@ -32,14 +32,17 @@ impl<V> Deref for WriteMap<V> {
     }
 }
 
-/// Charges one whole internal BTree node per key, including spare capacity.
-fn entry_bytes<V>(key_bytes: usize) -> Result<usize, CassieError> {
-    map_entry_bytes::<V>()
-        .checked_add(key_bytes)
-        .ok_or_else(overflow)
+/// Bounds the retained nodes, including spare capacity from splits and deletions.
+fn map_directory_bytes<V>(entries: usize) -> Result<usize, CassieError> {
+    Ok(
+        cassie_core::request::accounted::json::retained_btree_directory_bytes(
+            entries,
+            size_of::<String>() + size_of::<V>(),
+        )?,
+    )
 }
 
-const fn map_entry_bytes<V>() -> usize {
+const fn map_node_bytes<V>() -> usize {
     11 * (size_of::<String>() + size_of::<V>()) + 16 * size_of::<usize>()
 }
 
@@ -50,7 +53,7 @@ fn overflow() -> CassieError {
 pub(super) fn row_bytes(change: &TransactionRowChange) -> Result<usize, CassieError> {
     match change {
         TransactionRowChange::Upsert(payload) => {
-            crate::runtime::accounted::json::retained_bytes(payload)
+            Ok(cassie_core::request::accounted::json::retained_write_payload_bytes(payload)?)
         }
         TransactionRowChange::Delete => Ok(0),
     }
@@ -89,13 +92,16 @@ impl<V: Clone> WriteMap<V> {
             let (memory, entries) = if owner.is_empty() {
                 (None, BTreeMap::new())
             } else {
+                let inline = size_of::<Self>() + 2 * size_of::<usize>();
+                let directory = map_directory_bytes::<V>(owner.entries.len())?;
                 let bytes = owner.entries.iter().try_fold(
-                    size_of::<Self>() + 2 * size_of::<usize>(),
+                    inline.checked_add(directory).ok_or_else(overflow)?,
                     |total, (key, value)| {
-                        let entry = entry_bytes::<V>(key.len())?
-                            .checked_add(value_bytes(value)?)
-                            .ok_or_else(overflow)?;
-                        total.checked_add(entry).ok_or_else(overflow)
+                        let value = value_bytes(value)?;
+                        total
+                            .checked_add(key.len())
+                            .and_then(|total| total.checked_add(value))
+                            .ok_or_else(overflow)
                     },
                 )?;
                 let memory = match (controls, owner.memory.as_ref()) {
@@ -121,16 +127,24 @@ impl<V: Clone> WriteMap<V> {
         let previous = self.entries.get_key_value(key.as_str());
         let released = previous.map_or(Ok(0), |(_, value)| value_bytes(value))?;
         let directory = if previous.is_none() {
-            entry_bytes::<V>(key.capacity())?
+            self.new_key_bytes(key.capacity())?
+        } else {
+            0
+        };
+        let split = if previous.is_none() {
+            self.split_bytes()
         } else {
             0
         };
         self.reserve(
-            directory.checked_add(value_size).ok_or_else(overflow)?,
+            directory
+                .checked_add(value_size)
+                .and_then(|bytes| bytes.checked_add(split))
+                .ok_or_else(overflow)?,
             controls,
         )?;
         drop(self.entries.insert(key, value));
-        self.release(released);
+        self.release(released.saturating_add(split));
         Ok(())
     }
 
@@ -145,20 +159,24 @@ impl<V: Clone> WriteMap<V> {
         let previous = self.entries.get_key_value(key);
         let replacing = previous.is_some();
         let released = previous.map_or(Ok(0), |(_, value)| value_bytes(value))?;
-        let directory = if previous.is_none() {
-            entry_bytes::<V>(key.len())?
-        } else {
+        let directory = if replacing {
             key.len()
+        } else {
+            self.new_key_bytes(key.len())?
         };
+        let split = if replacing { 0 } else { self.split_bytes() };
         self.reserve(
-            directory.checked_add(value_size).ok_or_else(overflow)?,
+            directory
+                .checked_add(value_size)
+                .and_then(|bytes| bytes.checked_add(split))
+                .ok_or_else(overflow)?,
             controls,
         )?;
         drop(self.entries.insert(key.to_owned(), value.clone()));
         self.release(if replacing {
             released.saturating_add(directory)
         } else {
-            released
+            released.saturating_add(split)
         });
         Ok(())
     }
@@ -175,13 +193,9 @@ impl<V: Clone> WriteMap<V> {
             .capacity()
             .checked_add(value_bytes(value)?)
             .ok_or_else(overflow)?;
-        let released = if self.entries.len() > 1 {
-            removed
-                .checked_add(map_entry_bytes::<V>())
-                .ok_or_else(overflow)?
-        } else {
-            removed
-        };
+        let old = map_directory_bytes::<V>(self.entries.len())?;
+        let remaining = map_directory_bytes::<V>(self.entries.len() - 1)?;
+        let released = removed.checked_add(old - remaining).ok_or_else(overflow)?;
         drop(self.entries.remove_entry(key));
         self.release(released);
         Ok(())
@@ -198,16 +212,41 @@ impl<V: Clone> WriteMap<V> {
         };
         let previous_capacity = previous.capacity();
         let existing_target = current != next && self.entries.contains_key(next);
-        self.reserve(entry_bytes::<V>(next.len())?, controls)?;
+        let split = self.split_bytes();
+        self.reserve(
+            next.len().checked_add(split).ok_or_else(overflow)?,
+            controls,
+        )?;
         let (_, value) = self.entries.remove_entry(current).expect("known key");
         let replaced = self.entries.insert(next.to_owned(), value);
-        let released = if existing_target {
-            previous_capacity.saturating_add(entry_bytes::<V>(next.len())?)
-        } else {
+        let obsolete_key = if existing_target { next.len() } else { 0 };
+        self.release(
             previous_capacity
-        };
-        self.release(released);
+                .saturating_add(obsolete_key)
+                .saturating_add(split),
+        );
         Ok(replaced)
+    }
+
+    fn new_key_bytes(&self, key: usize) -> Result<usize, CassieError> {
+        let len = self.entries.len();
+        let current = if len == 0 && self.memory.is_none() {
+            0
+        } else {
+            map_directory_bytes::<V>(len)?
+        };
+        let next = map_directory_bytes::<V>(len.checked_add(1).ok_or_else(overflow)?)?;
+        key.checked_add(next - current).ok_or_else(overflow)
+    }
+
+    fn split_bytes(&self) -> usize {
+        // An in-progress root promotion can briefly own one unoccupied node
+        // in addition to the steady minimum-occupancy envelope.
+        if self.entries.len() >= 11 {
+            map_node_bytes::<V>()
+        } else {
+            0
+        }
     }
 
     pub(super) fn reserve(

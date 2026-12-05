@@ -24,7 +24,7 @@ mod maintenance;
 
 #[path = "statement_mutation/write_operations.rs"]
 mod write_operations;
-pub(super) use write_operations::clone_operations;
+pub(super) use write_operations::borrow_operations;
 use write_operations::WriteOperations;
 
 /// A database name and the extra Data writes committed with a batch.
@@ -166,7 +166,8 @@ impl Cassie {
         let request = controls
             .or(fallback.as_ref())
             .expect("query memory controls");
-        let writes = WriteOperations::from_session(staging, request, transactional_ddl)?;
+        let snapshot = staging.transaction_write_snapshot();
+        let writes = WriteOperations::from_snapshot(snapshot.iter(), request, transactional_ddl)?;
         if writes.rows.is_empty() && additional_data.is_none() {
             check_publication_controls(controls)?;
             self.commit_empty_staged_overlay(staging, transactional_ddl)?;
@@ -191,19 +192,14 @@ impl Cassie {
         }
         options.refresh_after_commit = false;
         check_publication_controls(controls)?;
-        let initial = if let Some((_, overlay)) = transactional_ddl {
-            self.midge
-                .apply_document_write_batches_with_transactional_ddl(
-                    &writes.rows,
-                    &options,
-                    overlay,
-                )
-                .map_err(CassieError::from)
-        } else {
-            self.midge
-                .apply_document_write_batches_with_options(&writes.rows, &options)
-                .map_err(CassieError::from)
-        };
+        let initial = self
+            .midge
+            .apply_borrowed_document_write_batches(
+                &writes.rows,
+                &options,
+                transactional_ddl.map(|(_, overlay)| overlay),
+            )
+            .map_err(CassieError::from);
         #[cfg(all(test, feature = "replay-benchmark-observation"))]
         retry_policy_tests::after_initial(self, options.commit, &initial);
         let (reports, replayable_local_buffered) = match initial {
@@ -222,11 +218,14 @@ impl Cassie {
                 #[cfg(all(test, feature = "replay-benchmark-observation"))]
                 retry_policy_tests::resolver_entered();
                 drop(writes);
+                drop(snapshot);
                 crate::executor::resolve_transaction_conflict_intents(self, staging, controls)
                     .map_err(CassieError::from)?;
                 #[cfg(all(test, feature = "replay-benchmark-observation"))]
                 retry_policy_tests::resolved(self);
-                let writes = WriteOperations::from_session(staging, request, transactional_ddl)?;
+                let snapshot = staging.transaction_write_snapshot();
+                let writes =
+                    WriteOperations::from_snapshot(snapshot.iter(), request, transactional_ddl)?;
                 if writes.rows.is_empty() && additional_data.is_none() {
                     (BTreeMap::new(), false)
                 } else {
@@ -246,19 +245,11 @@ impl Cassie {
                     check_publication_controls(controls)?;
                     #[cfg(all(test, feature = "replay-benchmark-observation"))]
                     retry_policy_tests::before_retry(retry_options.commit);
-                    let reports = if let Some((_, overlay)) = transactional_ddl {
-                        self.midge
-                            .apply_document_write_batches_with_transactional_ddl(
-                                &writes.rows,
-                                &retry_options,
-                                overlay,
-                            )?
-                    } else {
-                        self.midge.apply_document_write_batches_with_options(
-                            &writes.rows,
-                            &retry_options,
-                        )?
-                    };
+                    let reports = self.midge.apply_borrowed_document_write_batches(
+                        &writes.rows,
+                        &retry_options,
+                        transactional_ddl.map(|(_, overlay)| overlay),
+                    )?;
                     let buffered = Self::has_native_buffered_commit(&reports);
                     (reports, buffered)
                 }

@@ -1,7 +1,7 @@
 use super::{
-    check_document_write_failure_point, encode_row, key_encoding, CassieError, DataType,
-    DocumentRef, DocumentWriteFailurePoint, FieldConstraint, IndexKind, IndexMeta, Midge,
-    RowSchema, Schema, StorageRetryKind, Uuid,
+    check_document_write_failure_point, key_encoding, CassieError, DataType, DocumentRef,
+    DocumentWriteFailurePoint, FieldConstraint, IndexKind, IndexMeta, Midge, RowSchema, Schema,
+    StorageRetryKind, Uuid,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -28,24 +28,10 @@ pub use options::DocumentWriteBatchOptions;
 pub use ordered_scan::OrderedRowScanRequest;
 pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
 
-#[derive(Debug, Clone)]
-pub enum DocumentWriteOp {
-    Put {
-        id: String,
-        payload: serde_json::Value,
-    },
-    Delete {
-        id: String,
-    },
-}
-
-#[derive(Debug)]
-struct PreparedWrite {
-    id: String,
-    row_blob: Option<Vec<u8>>,
-    payload: Option<serde_json::Value>,
-    normalized_records: Vec<crate::embeddings::NormalizedVectorRecord>,
-}
+#[path = "documents/prepare.rs"]
+mod prepare;
+use prepare::{AsDocumentWrite, PreparedWrite};
+pub use prepare::{DocumentWriteOp, DocumentWriteRef};
 
 use super::vector_indexes::{VectorBatchWork, VectorFieldWrites};
 
@@ -349,7 +335,7 @@ impl Midge {
         writes: &BTreeMap<String, Vec<DocumentWriteOp>>,
         options: &DocumentWriteBatchOptions,
     ) -> Result<BTreeMap<String, DocumentWriteBatchReport>, CassieError> {
-        self.apply_document_write_batches_with_storage_overlay::<()>(writes, options, None, None)
+        self.apply_document_write_batches_with_storage_overlay::<(), _>(writes, options, None, None)
     }
 
     ///
@@ -361,7 +347,7 @@ impl Midge {
         options: &DocumentWriteBatchOptions,
         overlay: &super::StorageOverlay,
     ) -> Result<BTreeMap<String, DocumentWriteBatchReport>, CassieError> {
-        self.apply_document_write_batches_with_storage_overlay::<()>(
+        self.apply_document_write_batches_with_storage_overlay::<(), _>(
             writes,
             options,
             Some(overlay),
@@ -386,9 +372,25 @@ impl Midge {
         )
     }
 
-    fn apply_document_write_batches_with_storage_overlay<A: Clone>(
+    /// Publishes borrowed staged writes while their transaction owners remain live.
+    ///
+    /// # Errors
+    /// Returns an error when admission, validation, indexing, or publication fails.
+    #[doc(hidden)]
+    pub fn apply_borrowed_document_write_batches(
         &self,
-        writes: &BTreeMap<String, Vec<DocumentWriteOp>>,
+        writes: &BTreeMap<String, Vec<DocumentWriteRef<'_>>>,
+        options: &DocumentWriteBatchOptions,
+        overlay: Option<&super::StorageOverlay>,
+    ) -> Result<BTreeMap<String, DocumentWriteBatchReport>, CassieError> {
+        self.apply_document_write_batches_with_storage_overlay::<(), _>(
+            writes, options, overlay, None,
+        )
+    }
+
+    fn apply_document_write_batches_with_storage_overlay<A: Clone, W: AsDocumentWrite>(
+        &self,
+        writes: &BTreeMap<String, Vec<W>>,
         options: &DocumentWriteBatchOptions,
         overlay: Option<&super::StorageOverlay>,
         schema_override: Option<(&Schema, &RowSchema, &[FieldConstraint<A>])>,
@@ -400,22 +402,18 @@ impl Midge {
             }
             return Ok(BTreeMap::new());
         }
-        let canonical_writes = self.canonicalize_document_writes(writes);
+        let (canonical_writes, _canonical_memory) = self.canonicalize_document_writes(writes)?;
+        let mut collections = canonical_writes
+            .iter()
+            .filter(|(_, operations)| !operations.is_empty() || options.replay.is_some())
+            .collect::<Vec<_>>();
+        collections.sort_by_cached_key(|(collection, _)| collection.to_ascii_lowercase());
 
         let mut attempts = 0u32;
         loop {
             attempts = attempts.saturating_add(1);
 
             let mut prepared_writes = Vec::new();
-            let mut collections = canonical_writes
-                .iter()
-                .filter(|(_, operations)| !operations.is_empty() || options.replay.is_some())
-                .map(|(collection, operations)| (collection.clone(), operations.clone()))
-                .collect::<Vec<_>>();
-            collections.sort_by(|(left, _), (right, _)| {
-                left.to_ascii_lowercase().cmp(&right.to_ascii_lowercase())
-            });
-
             let write_gates = collections
                 .iter()
                 .map(|(collection, _)| self.collection_write_gate(collection))
@@ -445,13 +443,9 @@ impl Midge {
                     schema_override,
                 )?;
                 let value_hooks = self.value_hooks();
-                let prepared = Self::prepare_document_writes(
-                    collection,
-                    operations.clone(),
-                    &context,
-                    &value_hooks,
-                )?;
-                prepared_writes.push((collection.clone(), context, prepared));
+                let prepared =
+                    Self::prepare_document_writes(collection, operations, &context, &value_hooks)?;
+                prepared_writes.push((collection.as_str(), context, prepared));
             }
 
             let (family, publication) = self.data_epoch_publication(&database)?;
@@ -498,31 +492,21 @@ impl Midge {
         }
     }
 
-    fn canonicalize_document_writes(
-        &self,
-        writes: &BTreeMap<String, Vec<DocumentWriteOp>>,
-    ) -> BTreeMap<String, Vec<DocumentWriteOp>> {
-        let mut canonical_writes = BTreeMap::<String, Vec<DocumentWriteOp>>::new();
-        for (collection, operations) in writes {
-            canonical_writes
-                .entry(self.canonical_collection_name(collection))
-                .or_default()
-                .extend(operations.iter().cloned());
-        }
-        canonical_writes
-    }
-
     fn apply_prepared_document_write_batches<A>(
         &self,
         tx: &mut crate::adapter::AdapterTransaction,
-        prepared_writes: Vec<(String, DocumentWriteBatchContext<A>, Vec<PreparedWrite>)>,
+        prepared_writes: Vec<(
+            &str,
+            DocumentWriteBatchContext<A>,
+            prepare::PreparedWrites<'_>,
+        )>,
         options: &DocumentWriteBatchOptions,
     ) -> Result<PreparedDocumentWriteBatches, CassieError> {
         let mut applied = PreparedDocumentWriteBatches::default();
         for (collection, context, prepared_collection) in prepared_writes {
             let (report, vector_writes) = self.apply_prepared_collection_writes(
                 tx,
-                &collection,
+                collection,
                 &context,
                 prepared_collection,
                 options,
@@ -538,13 +522,13 @@ impl Midge {
                 applied
                     .vector
                     .writes_by_collection
-                    .insert(collection.clone(), vector_writes);
+                    .insert(collection.to_owned(), vector_writes);
                 applied
                     .fulltext_indexes_by_collection
-                    .insert(collection.clone(), context.fulltext_indexes.clone());
-                applied.changed_collections.push(collection.clone());
+                    .insert(collection.to_owned(), context.fulltext_indexes.clone());
+                applied.changed_collections.push(collection.to_owned());
             }
-            applied.reports.insert(collection, report);
+            applied.reports.insert(collection.to_owned(), report);
         }
         Ok(applied)
     }
@@ -577,7 +561,7 @@ impl Midge {
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
         context: &DocumentWriteBatchContext<A>,
-        prepared_collection: Vec<PreparedWrite>,
+        prepared_collection: prepare::PreparedWrites<'_>,
         options: &DocumentWriteBatchOptions,
     ) -> Result<(DocumentWriteBatchReport, Vec<VectorFieldWrites>), CassieError> {
         let mut report = DocumentWriteBatchReport {
@@ -590,16 +574,26 @@ impl Midge {
             .and_then(|candidate| {
                 (self.canonical_collection_name(candidate) == collection).then_some(candidate)
             });
-        let vector_writes = Self::vector_field_writes(
-            &context.vector_indexes,
-            &prepared_collection
-                .iter()
-                .map(|write| (write.id.clone(), write.normalized_records.clone()))
-                .collect::<Vec<_>>(),
-            normalized_vector_collection,
-        );
-        Self::release_unique_reservations_for_batch(tx, collection, context, &prepared_collection)?;
-        for prepared in prepared_collection {
+        let vector_writes = if context.vector_indexes.is_empty() {
+            Vec::new()
+        } else {
+            Self::vector_field_writes(
+                &context.vector_indexes,
+                &prepared_collection
+                    .rows
+                    .iter()
+                    .map(|write| (write.id.to_owned(), write.normalized_records.clone()))
+                    .collect::<Vec<_>>(),
+                normalized_vector_collection,
+            )
+        };
+        Self::release_unique_reservations_for_batch(
+            tx,
+            collection,
+            context,
+            &prepared_collection.rows,
+        )?;
+        for prepared in prepared_collection.rows {
             Self::apply_prepared_document_write(
                 tx,
                 collection,
@@ -708,80 +702,21 @@ impl Midge {
         })
     }
 
-    fn prepare_document_writes<A>(
-        collection: &str,
-        operations: Vec<DocumentWriteOp>,
-        context: &DocumentWriteBatchContext<A>,
-        value_hooks: &super::StorageValueHooks,
-    ) -> Result<Vec<PreparedWrite>, CassieError> {
-        let mut prepared = Vec::with_capacity(operations.len());
-        for operation in operations {
-            match operation {
-                DocumentWriteOp::Put { id, payload } => {
-                    super::row_id::reject_nul_row_id(&id)?;
-                    Self::validate_document(&context.schema, &payload, value_hooks)?;
-                    let row_blob = encode_prepared_row_blob(
-                        &context.row_schema,
-                        &payload,
-                        context.uses_column_store,
-                    )?;
-                    let normalized_records = context
-                        .vector_indexes
-                        .iter()
-                        .map(|index| {
-                            Self::normalized_vector_record_from_value(
-                                collection,
-                                &index.field,
-                                &id,
-                                index.metadata.dimensions,
-                                index.metadata.metric,
-                                payload.get(&index.field),
-                            )
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>();
-
-                    prepared.push(PreparedWrite {
-                        id,
-                        row_blob,
-                        payload: Some(payload),
-                        normalized_records,
-                    });
-                }
-                DocumentWriteOp::Delete { id } => {
-                    prepared.push(PreparedWrite {
-                        id,
-                        row_blob: None,
-                        payload: None,
-                        normalized_records: Vec::new(),
-                    });
-                }
-            }
-        }
-        Ok(prepared)
-    }
-
     fn apply_prepared_document_write<A>(
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
         context: &DocumentWriteBatchContext<A>,
-        prepared: PreparedWrite,
+        prepared: PreparedWrite<'_>,
         normalized_vector_collection: Option<&str>,
         rollup_change_fields: &[String],
         report: &mut DocumentWriteBatchReport,
     ) -> Result<(), CassieError> {
-        let existing = Self::existing_document_state_for_prepared_write(
-            tx,
-            collection,
-            context,
-            &prepared.id,
-        )?;
+        let existing =
+            Self::existing_document_state_for_prepared_write(tx, collection, context, prepared.id)?;
         if !rollup_change_fields.is_empty() {
             report.rollup_changes.record(
                 existing.payload.as_ref(),
-                prepared.payload.as_ref(),
+                prepared.payload,
                 rollup_change_fields,
             );
         }
@@ -875,7 +810,7 @@ impl Midge {
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
         context: &DocumentWriteBatchContext<A>,
-        mut prepared: PreparedWrite,
+        mut prepared: PreparedWrite<'_>,
         normalized_vector_collection: Option<&str>,
         existing: &ExistingDocumentState,
         report: &mut DocumentWriteBatchReport,
@@ -898,39 +833,33 @@ impl Midge {
             && context.unique_constraints.is_empty()
             && context.time_series_indexes.is_empty()
         {
-            std::borrow::Cow::Borrowed(&payload)
+            std::borrow::Cow::Borrowed(payload)
         } else {
-            super::scalar_indexes::scalar_index_canonical_payload(&context.row_schema, &payload)
+            super::scalar_indexes::scalar_index_canonical_payload(&context.row_schema, payload)
         };
         Self::sync_unique_reservations_for_document(
             tx,
             collection,
             context,
-            &prepared.id,
+            prepared.id,
             existing.payload.as_ref(),
             Some(index_payload.as_ref()),
         )?;
-        let legacy_key = Self::doc_key(collection, &prepared.id);
+        let legacy_key = Self::doc_key(collection, prepared.id);
         let replacing = existing.row_exists || existing.legacy_exists;
         let normalized_deleted = Self::delete_normalized_vector_keys_for_document(
             tx,
             &context.row_schema,
-            &prepared.id,
+            prepared.id,
             &context.vector_fields,
         )?;
         report.stats.index_deletes = report
             .stats
             .index_deletes
             .saturating_add(u64::try_from(normalized_deleted).unwrap_or(0));
-        Self::write_prepared_authority(tx, collection, context, &prepared.id, &payload, row_blob)?;
+        Self::write_prepared_authority(tx, collection, context, prepared.id, payload, row_blob)?;
         check_document_write_failure_point(DocumentWriteFailurePoint::Row)?;
-        Self::write_document_hash_to_tx(
-            tx,
-            collection,
-            &prepared.id,
-            &context.row_schema,
-            &payload,
-        )?;
+        Self::write_document_hash_to_tx(tx, collection, prepared.id, &context.row_schema, payload)?;
         if existing.legacy_exists {
             tx.delete(legacy_key).map_err(CassieError::from)?;
         }
@@ -948,12 +877,12 @@ impl Midge {
         let index_changes = Self::sync_secondary_indexes_for_write(
             tx,
             context,
-            &prepared.id,
+            prepared.id,
             existing.payload.as_ref(),
             Some(index_payload.as_ref()),
         )?;
-        report.changed_ids.push(prepared.id.clone());
-        report.ids.push(prepared.id);
+        report.changed_ids.push(prepared.id.to_owned());
+        report.ids.push(prepared.id.to_owned());
         report.stats.row_puts = report.stats.row_puts.saturating_add(1);
         report.stats.index_puts = report.stats.index_puts.saturating_add(
             u64::try_from(
@@ -1005,7 +934,7 @@ impl Midge {
         tx: &mut crate::adapter::AdapterTransaction,
         collection: &str,
         context: &DocumentWriteBatchContext<A>,
-        prepared: &PreparedWrite,
+        prepared: &PreparedWrite<'_>,
         existing: &ExistingDocumentState,
         report: &mut DocumentWriteBatchReport,
     ) -> Result<(), CassieError> {
@@ -1013,17 +942,17 @@ impl Midge {
             tx,
             collection,
             context,
-            &prepared.id,
+            prepared.id,
             existing.payload.as_ref(),
             None,
         )?;
-        let row_key = Self::row_key(context.row_schema.relation_id, &prepared.id);
-        let legacy_key = Self::doc_key(collection, &prepared.id);
+        let row_key = Self::row_key(context.row_schema.relation_id, prepared.id);
+        let legacy_key = Self::doc_key(collection, prepared.id);
         if existing.row_exists && context.uses_column_store {
             Self::delete_column_store_document_to_tx(
                 tx,
                 collection,
-                &prepared.id,
+                prepared.id,
                 &context.row_schema,
             )?;
         } else if existing.row_exists {
@@ -1034,23 +963,23 @@ impl Midge {
         }
         check_document_write_failure_point(DocumentWriteFailurePoint::Row)?;
         if existing.row_exists || existing.legacy_exists {
-            Self::delete_document_hash_to_tx(tx, collection, &prepared.id)?;
+            Self::delete_document_hash_to_tx(tx, collection, prepared.id)?;
             report.stats.metadata_deletes = report.stats.metadata_deletes.saturating_add(1);
             report.stats.row_deletes = report.stats.row_deletes.saturating_add(1);
             report.row_delta = report.row_delta.saturating_sub(1);
-            report.changed_ids.push(prepared.id.clone());
+            report.changed_ids.push(prepared.id.to_owned());
         }
         let normalized_deleted = Self::delete_normalized_vector_keys_for_document(
             tx,
             &context.row_schema,
-            &prepared.id,
+            prepared.id,
             &context.vector_fields,
         )?;
         check_document_write_failure_point(DocumentWriteFailurePoint::NormalizedVector)?;
         let index_changes = Self::sync_secondary_indexes_for_write(
             tx,
             context,
-            &prepared.id,
+            prepared.id,
             existing.payload.as_ref(),
             None,
         )?;
@@ -1143,18 +1072,6 @@ impl Midge {
             (value_hooks.validate_graph_fields)(schema, map)?;
         }
         Ok(())
-    }
-}
-
-fn encode_prepared_row_blob(
-    row_schema: &RowSchema,
-    payload: &serde_json::Value,
-    uses_column_store: bool,
-) -> Result<Option<Vec<u8>>, CassieError> {
-    if uses_column_store {
-        Ok(None)
-    } else {
-        Ok(encode_row(row_schema, payload).map(Some)?)
     }
 }
 

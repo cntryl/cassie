@@ -9,13 +9,16 @@ use crate::executor::execution::projection_handoff::ProjectionOutputMemory;
 
 pub(super) fn finish_projected_batches(
     finalization: ProjectedReadFinalization<'_>,
-    mut batches: Vec<batch::Batch>,
+    batches: Vec<batch::Batch>,
     // Streamed rows own their bodies individually. Materialized legacy rows
     // instead keep the caller's temporary body reservation here.
     mut batch_memory: Option<QueryMemoryReservation>,
     mut input_slots: Option<QueryMemoryReservation>,
     mut breakdown: Option<&mut ExecutionBreakdownDurations>,
 ) -> Result<Vec<BatchRow>, QueryError> {
+    // Drop the owned backing before the argument reservations if preadmission
+    // fails while these batches are still live.
+    let mut batches = batches;
     let mut heap_top_k_collection_name = None;
     if finalization.apply_sort && !finalization.plan.order.is_empty() {
         let started = breakdown.as_ref().map(|_| Instant::now());

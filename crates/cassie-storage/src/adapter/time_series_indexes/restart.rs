@@ -250,15 +250,14 @@ impl TimeSeriesRestartRead<'_, '_> {
             return self.column_member_matches_row(id, key);
         }
         let row_key = Midge::row_key(self.schema.relation_id, id);
-        let raw = match self.tx.get(&row_key).map_err(CassieError::from)? {
-            Some(raw) => raw,
-            None => {
-                let legacy_key = Midge::doc_key(&self.index.collection, id);
-                let Some(raw) = self.tx.get(&legacy_key).map_err(CassieError::from)? else {
-                    return Ok(false);
-                };
-                raw
-            }
+        let raw = if let Some(raw) = self.tx.get(&row_key).map_err(CassieError::from)? {
+            raw
+        } else {
+            let legacy_key = Midge::doc_key(&self.index.collection, id);
+            let Some(raw) = self.tx.get(&legacy_key).map_err(CassieError::from)? else {
+                return Ok(false);
+            };
+            raw
         };
         let bytes = super::super::streaming_scans::provisional_controlled_document_bytes(
             &self.schema,

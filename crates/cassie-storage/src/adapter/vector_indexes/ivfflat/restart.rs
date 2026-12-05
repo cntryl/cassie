@@ -1,4 +1,4 @@
-//! Bounded startup verification of the existing IVFFlat artifacts.
+//! Bounded startup verification of the existing `IVFFlat` artifacts.
 
 use std::mem::size_of;
 
@@ -109,7 +109,7 @@ impl IvfRestartRead<'_, '_> {
             .controls
             .reserve_query_memory(add(&[mult(cells, 24)?, mult(manifest.lists, 256)?])?)?;
         let mut visit = TrainingCheck::new(manifest, self.index.metadata.dimensions);
-        let matched = self.visit_normalized_records(|record| visit.push(self, record))?;
+        let matched = self.visit_normalized_records(|record| visit.push(self, &record))?;
         let (totals_match, means) = visit.finish();
         if !matched || !totals_match {
             return Ok(false);
@@ -235,7 +235,7 @@ impl<'a> TrainingCheck<'a> {
     fn push(
         &mut self,
         read: &IvfRestartRead<'_, '_>,
-        record: NormalizedVectorRecord,
+        record: &NormalizedVectorRecord,
     ) -> Result<bool, CassieError> {
         let Some(means) = self.means.as_mut() else {
             return Ok(false);
@@ -269,8 +269,8 @@ impl<'a> TrainingCheck<'a> {
         }
         self.list_sizes[list] += 1;
         self.rows_seen += 1;
-        self.fingerprint.push(&record);
-        Ok(means.push(&record, list).is_some())
+        self.fingerprint.push(record);
+        Ok(means.push(record, list).is_some())
     }
 
     fn finish(self) -> (bool, Option<IvfListMeans>) {

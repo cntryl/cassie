@@ -63,9 +63,7 @@ impl Midge {
         let (stats, stats_memory) =
             self.collect_cardinality_stats(&collection, generation, controls, &admission)?;
         let stats = Accounted::from_admitted(stats, stats_memory);
-        let (encoding, encoding_memory) = serialize(stats.get(), &admission)?;
-        let _encoding_memory = encoding_memory;
-        let encoding = encoding;
+        let (_encoding_memory, encoding) = serialize(stats.get(), &admission)?;
         let key_bytes = add(collection.len(), 32)?;
         // AdapterTransaction::put retains independent copies of the key and
         // encoding until native commit takes ownership of the metadata.
@@ -191,14 +189,17 @@ impl Midge {
         let tx = self.begin_data_readonly_tx_for(collection)?;
         let mut directory = admission.try_sibling(0)?;
         let mut entries = Vec::new();
-        for (prefix, decode) in [
+        for (prefix, decode, box_bytes) in [
             (
                 Self::index_collection_prefix(collection),
                 IndexSource::decode_index as DecodeIndexSource,
+                0,
             ),
-            (Self::vector_index_collection_prefix(collection), |raw| {
-                Ok(serde_json::from_slice(raw).ok().map(IndexSource::Vector))
-            }),
+            (
+                Self::vector_index_collection_prefix(collection),
+                |raw| Ok(serde_json::from_slice(raw).ok().map(IndexSource::Vector)),
+                size_of::<VectorIndexRecord>(),
+            ),
         ] {
             let scan = tx
                 .scan(&Query::new().prefix(prefix.into()))
@@ -206,8 +207,10 @@ impl Midge {
             for entry in scan {
                 controls.check_interruption()?;
                 let (_, raw) = entry.map_err(CassieError::from)?;
-                let lease = admission
-                    .try_sibling(add(raw.len(), json::serialized_decode_bytes(raw.len())?)?)?;
+                let lease = admission.try_sibling(add(
+                    add(raw.len(), json::serialized_decode_bytes(raw.len())?)?,
+                    box_bytes,
+                )?)?;
                 let Some(source) = decode(&raw)? else {
                     continue;
                 };
@@ -228,7 +231,7 @@ type DecodeIndexSource = fn(&[u8]) -> Result<Option<IndexSource>, CassieError>;
 
 enum IndexSource {
     Index(IndexMeta),
-    Vector(VectorIndexRecord),
+    Vector(Box<VectorIndexRecord>),
 }
 
 impl IndexSource {
@@ -290,13 +293,13 @@ impl IndexAccumulator {
 fn serialize<T: serde::Serialize + ?Sized>(
     value: &T,
     admission: &RequestMemoryReservation,
-) -> Result<(Vec<u8>, RequestMemoryReservation), CassieError> {
+) -> Result<(RequestMemoryReservation, Vec<u8>), CassieError> {
     let bytes = serialized_json_bytes(value)?;
     let (buffer, memory) = try_reserve_vec(bytes, admission)?;
     let mut buffer = buffer;
     buffer.resize(bytes, 0);
     serde_json::to_writer(buffer.as_mut_slice(), value)?;
-    Ok((buffer, memory))
+    Ok((memory, buffer))
 }
 
 // Reserve one complete BTree node per inserted entry, including internal-node

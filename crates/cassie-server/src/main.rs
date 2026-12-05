@@ -106,15 +106,15 @@ async fn run(
     mut stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
     lease_lost: &Shutdown,
 ) -> Result<(), ServerFailure> {
-    if let Some(signal) = observed_shutdown(stop.as_mut()).await {
-        return finish_server(cassie, signal.map_err(ServerFailure::from)).await;
+    if let Some(result) = observed_startup_shutdown(stop.as_mut(), lease_lost).await {
+        return finish_server(cassie, result).await;
     }
     if let Err(error) = start_with_lease_authority(&cassie, lease_lost) {
         return finish_server(cassie, Err(error)).await;
     }
 
-    if let Some(signal) = observed_shutdown(stop.as_mut()).await {
-        return finish_server(cassie, signal.map_err(ServerFailure::from)).await;
+    if let Some(result) = observed_startup_shutdown(stop.as_mut(), lease_lost).await {
+        return finish_server(cassie, result).await;
     }
 
     let shutdown = Arc::new(Shutdown::new());
@@ -153,29 +153,24 @@ async fn supervise_listeners(
     mut stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
     cloud_writer_lease_lost: Option<&Shutdown>,
 ) -> Result<(), ServerFailure> {
-    tokio::select! {
-        pgwire_result = &mut pgwire => {
-            shutdown.request();
-            let rest_result = join_server(rest).await;
-            listener_result(pgwire_result).and(rest_result).map_err(ServerFailure::from)
-        }
-        rest_result = &mut rest => {
-            shutdown.request();
-            let pgwire_result = join_server(pgwire).await;
-            listener_result(rest_result).and(pgwire_result).map_err(ServerFailure::from)
-        }
-        signal = &mut stop => {
-            shutdown.request();
-            signal.and(drain_listeners(pgwire, rest).await).map_err(ServerFailure::from)
-        }
-        () = wait_for_cloud_writer_lease_loss(cloud_writer_lease_lost) => {
-            shutdown.request();
-            if let Err(error) = drain_listeners(pgwire, rest).await {
-                tracing::warn!(%error, "Listener cleanup failed after cloud writer lease loss");
-            }
-            Err(ServerFailure::CloudWriterLeaseLost)
-        }
+    let (trigger, pgwire, rest) = tokio::select! {
+        result = &mut pgwire => (listener_result(result), None, Some(rest)),
+        result = &mut rest => (listener_result(result), Some(pgwire), None),
+        signal = &mut stop => (signal, Some(pgwire), Some(rest)),
+        () = wait_for_cloud_writer_lease_loss(cloud_writer_lease_lost) => (Ok(()), Some(pgwire), Some(rest)),
+    };
+    // The native latch takes precedence over a stop or listener exit already
+    // selected when this supervisor takes ownership of the drain.
+    let lease_lost = cloud_writer_lease_lost.is_some_and(Shutdown::is_requested);
+    shutdown.request();
+    let outcome = trigger.and(drain_listeners(pgwire, rest).await);
+    if !lease_lost {
+        return outcome.map_err(ServerFailure::from);
     }
+    if let Err(error) = outcome {
+        tracing::warn!(%error, "Another server error coincided with cloud writer lease loss");
+    }
+    Err(ServerFailure::CloudWriterLeaseLost)
 }
 
 async fn wait_for_cloud_writer_lease_loss(lease_lost: Option<&Shutdown>) {
@@ -187,20 +182,27 @@ async fn wait_for_cloud_writer_lease_loss(lease_lost: Option<&Shutdown>) {
 }
 
 async fn drain_listeners(
-    pgwire: tokio::task::JoinHandle<Result<(), CassieError>>,
-    rest: tokio::task::JoinHandle<Result<(), CassieError>>,
+    pgwire: Option<tokio::task::JoinHandle<Result<(), CassieError>>>,
+    rest: Option<tokio::task::JoinHandle<Result<(), CassieError>>>,
 ) -> Result<(), CassieError> {
     let (pgwire_result, rest_result) = tokio::join!(join_server(pgwire), join_server(rest));
     pgwire_result.and(rest_result)
 }
 
-async fn observed_shutdown(
+async fn observed_startup_shutdown(
     stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
-) -> Option<Result<(), CassieError>> {
-    tokio::select! {
+    lease_lost: &Shutdown,
+) -> Option<Result<(), ServerFailure>> {
+    let signal = tokio::select! {
         biased;
+        () = lease_lost.wait() => return Some(Err(ServerFailure::CloudWriterLeaseLost)),
         signal = stop => Some(signal),
         () = std::future::ready(()) => None,
+    };
+    if lease_lost.is_requested() {
+        Some(Err(ServerFailure::CloudWriterLeaseLost))
+    } else {
+        signal.map(|signal| signal.map_err(ServerFailure::from))
     }
 }
 
@@ -227,9 +229,12 @@ async fn finish_server(
 }
 
 async fn join_server(
-    handle: tokio::task::JoinHandle<Result<(), CassieError>>,
+    handle: Option<tokio::task::JoinHandle<Result<(), CassieError>>>,
 ) -> Result<(), CassieError> {
-    listener_result(handle.await)
+    match handle {
+        Some(handle) => listener_result(handle.await),
+        None => Ok(()),
+    }
 }
 
 fn listener_result(

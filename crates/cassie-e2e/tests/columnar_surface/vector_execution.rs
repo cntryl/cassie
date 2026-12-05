@@ -683,7 +683,22 @@ fn should_fall_back_with_the_unsupported_transport_budget_label() {
     with_pair_config(
         |config| config.limits.query_memory_budget_bytes = 12 * 1_024,
         |pair| {
-            pair.create("t", COLUMNS, ROWS);
+            pair.create("t", COLUMNS, "");
+            for mode in [ROW, COL] {
+                let setup = cassie::runtime::QueryExecutionControls::from_limits(
+                    &cassie::config::CassieRuntimeLimits::default(),
+                    std::time::Instant::now(),
+                );
+                pair.cassie
+                    .execute_sql_with_controls(
+                        &pair.session,
+                        &format!("INSERT INTO t_{mode} VALUES {ROWS}"),
+                        vec![],
+                        cassie::runtime::ExecutionMode::SimpleQuery,
+                        &setup,
+                    )
+                    .expect("seed the table under independent setup controls");
+            }
 
             // Act
             let explained = plan(pair, &table("SELECT v, f FROM {t} WHERE v > 1", COL));

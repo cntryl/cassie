@@ -6,7 +6,9 @@ use crate::graph_oracle::model::{
 };
 use crate::graph_oracle::weighted::{WeightedPath, WeightedQuery};
 use cassie::app::{Cassie, CassieError, CassieSession};
+use cassie::config::CassieRuntimeLimits;
 use cassie::executor::QueryResult;
+use cassie::runtime::{ExecutionMode, QueryExecutionControls};
 use cassie::types::Value;
 
 /// How a world reads its graph: through the lazy indexed store or forced onto the exact full
@@ -68,6 +70,14 @@ impl Fixture {
 }
 
 pub fn started(config: Option<cassie::config::CassieRuntimeConfig>, setup: &[&str]) -> Fixture {
+    started_with_setup_limits(config, setup, None)
+}
+
+fn started_with_setup_limits(
+    config: Option<cassie::config::CassieRuntimeConfig>,
+    setup: &[&str],
+    setup_limits: Option<&CassieRuntimeLimits>,
+) -> Fixture {
     let mut config = match config {
         Some(config) => config,
         None => cassie::config::CassieRuntimeConfig::from_env().expect("runtime config"),
@@ -79,7 +89,21 @@ pub fn started(config: Option<cassie::config::CassieRuntimeConfig>, setup: &[&st
     cassie.startup().expect("start Cassie");
     let session = cassie.create_session("tester", None);
     for sql in setup {
-        if let Err(error) = cassie.execute_sql(&session, sql, vec![]) {
+        let result = match setup_limits {
+            Some(limits) => {
+                let controls =
+                    QueryExecutionControls::from_limits(limits, std::time::Instant::now());
+                cassie.execute_sql_with_controls(
+                    &session,
+                    sql,
+                    vec![],
+                    ExecutionMode::SimpleQuery,
+                    &controls,
+                )
+            }
+            None => cassie.execute_sql(&session, sql, vec![]),
+        };
+        if let Err(error) = result {
             panic!(
                 "a setup statement failed with SQLSTATE {}",
                 error.sql_state()
@@ -203,7 +227,7 @@ impl Wg {
     ///
     /// Panics when a setup statement fails.
     pub fn new(vertices: i64, links: &[Link]) -> Self {
-        Self::build(vertices, links, None)
+        Self::build(vertices, links, None, None)
     }
 
     /// [`Wg::new`] under explicit runtime limits.
@@ -212,13 +236,24 @@ impl Wg {
         links: &[Link],
         config: cassie::config::CassieRuntimeConfig,
     ) -> Self {
-        Self::build(vertices, links, Some(config))
+        Self::build(vertices, links, Some(config), None)
+    }
+
+    /// Applies independent controls only while creating the fixture.
+    pub fn with_setup_limits(
+        vertices: i64,
+        links: &[Link],
+        config: cassie::config::CassieRuntimeConfig,
+        setup_limits: &CassieRuntimeLimits,
+    ) -> Self {
+        Self::build(vertices, links, Some(config), Some(setup_limits))
     }
 
     fn build(
         vertices: i64,
         links: &[Link],
         config: Option<cassie::config::CassieRuntimeConfig>,
+        setup_limits: Option<&CassieRuntimeLimits>,
     ) -> Self {
         let mut setup = vec![
             "CREATE TABLE v (id BIGINT PRIMARY KEY)".to_owned(),
@@ -265,7 +300,7 @@ impl Wg {
             ));
         }
         let statements = setup.iter().map(String::as_str).collect::<Vec<_>>();
-        let fixture = started(config, &statements);
+        let fixture = started_with_setup_limits(config, &statements, setup_limits);
         let defined = fixture
             .cassie
             .catalog

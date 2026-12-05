@@ -1,7 +1,7 @@
 //! Memory budget and cancellation of a weighted search.
 
 use crate::world::{fast, slow, vertex, Wg};
-use cassie::config::CassieRuntimeConfig;
+use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use cassie::runtime::{QueryCancellationHandle, QueryScoringTestBoundary};
 
 fn complete(count: i64) -> Wg {
@@ -22,12 +22,25 @@ fn links(count: i64) -> Vec<crate::world::Link> {
     links
 }
 
-fn limited(count: i64, budget: usize) -> Wg {
+fn config_with_budget(budget: usize) -> CassieRuntimeConfig {
     let mut config = crate::support_sql::with_test_root_password(
         CassieRuntimeConfig::from_env().expect("runtime config"),
     );
     config.limits.query_memory_budget_bytes = budget;
-    Wg::with_config(count, &links(count), config)
+    config
+}
+
+fn limited(count: i64, budget: usize) -> Wg {
+    Wg::with_config(count, &links(count), config_with_budget(budget))
+}
+
+fn tiny_budget_world() -> Wg {
+    Wg::with_setup_limits(
+        6,
+        &links(6),
+        config_with_budget(4 * 1024),
+        &CassieRuntimeLimits::default(),
+    )
 }
 
 fn peak(world: &Wg) -> usize {
@@ -72,7 +85,7 @@ fn should_enforce_the_measured_peak_as_the_budget_boundary() {
 #[test]
 fn should_fail_with_the_resource_limit_when_the_budget_is_tiny() {
     // Arrange
-    let world = limited(6, 4 * 1024);
+    let world = tiny_budget_world();
 
     // Act
     let outcome = world.fixture.execute(&call(6));
@@ -151,7 +164,7 @@ fn should_cancel_a_search_paused_inside_the_search_loop() {
 #[test]
 fn should_release_query_memory_after_a_budget_failure() {
     // Arrange
-    let world = limited(6, 4 * 1024);
+    let world = tiny_budget_world();
 
     // Act
     let outcome = world.fixture.execute(&call(6));

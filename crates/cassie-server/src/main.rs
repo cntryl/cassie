@@ -268,8 +268,8 @@ fn shutdown_signal() -> Result<impl Future<Output = Result<(), CassieError>>, Ca
 #[cfg(test)]
 mod server_shutdown_tests {
     use super::{
-        process_status, supervise_listeners, Arc, CassieError, ExitCode, Future, Pin,
-        ServerFailure, Shutdown,
+        process_status, run, supervise_listeners, Arc, Cassie, CassieError, CassieRuntimeConfig,
+        ExitCode, Future, Pin, ServerFailure, Shutdown,
     };
     use std::future::{pending, poll_fn, ready};
     use std::task::Poll;
@@ -312,6 +312,113 @@ mod server_shutdown_tests {
                 .expect("supervisor finishes released cleanup"),
             Poll::Ready(outcome) => outcome,
         }
+    }
+
+    async fn supervise_stop_with_held_listeners(
+        stop: impl Future<Output = Outcome>,
+        lease_lost: &Shutdown,
+    ) -> Supervision {
+        let shutdown = Shutdown::new();
+        let (pgwire_released, pgwire_held) = oneshot::channel();
+        let (pgwire_finished, pgwire_done) = oneshot::channel();
+        let pgwire = tokio::spawn(async move {
+            pgwire_held.await.expect("release pgwire cleanup");
+            pgwire_finished.send(()).expect("pgwire cleanup observed");
+            Ok(())
+        });
+        let (rest, release_rest) = held_listener(Ok(()));
+        let mut stop = std::pin::pin!(stop);
+        let mut supervision = std::pin::pin!(supervise_listeners(
+            &shutdown,
+            pgwire,
+            rest,
+            stop.as_mut(),
+            Some(lease_lost),
+        ));
+        assert!(poll_once(supervision.as_mut()).await.is_pending());
+        assert!(shutdown.is_requested());
+        pgwire_released.send(()).expect("release pgwire");
+        tokio::time::timeout(HANG_GUARD, pgwire_done)
+            .await
+            .expect("pgwire cleanup hang guard")
+            .expect("pgwire finishes cleanup");
+        let rest_held = poll_once(supervision.as_mut()).await;
+        assert!(rest_held.is_pending(), "REST cleanup is still held");
+        release_rest.send(()).expect("release REST");
+        finish_supervision(rest_held, supervision).await
+    }
+
+    #[test]
+    fn should_prefer_latched_writer_lease_loss_when_stop_becomes_ready() {
+        // Arrange
+        let lease_lost = Shutdown::new();
+        let stop = poll_fn(|_| {
+            lease_lost.request();
+            Poll::Ready(Ok(()))
+        });
+
+        // Act
+        let outcome = runtime().block_on(supervise_stop_with_held_listeners(stop, &lease_lost));
+
+        // Assert
+        assert!(matches!(&outcome, Err(ServerFailure::CloudWriterLeaseLost)));
+        assert_eq!(process_status(outcome), ExitCode::from(75));
+    }
+
+    #[test]
+    fn should_drain_listeners_and_exit_successfully_on_a_healthy_stop() {
+        // Arrange
+        let lease_lost = Shutdown::new();
+        let stop = ready(Ok(()));
+
+        // Act
+        let outcome = runtime().block_on(supervise_stop_with_held_listeners(stop, &lease_lost));
+
+        // Assert
+        assert!(outcome.is_ok());
+        assert_eq!(process_status(outcome), ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn should_prefer_latched_writer_lease_loss_to_ready_stop_before_startup() {
+        // Arrange
+        let config = CassieRuntimeConfig::default();
+        let cassie =
+            Arc::new(Cassie::new_in_memory_with_config(config.clone()).expect("memory Cassie"));
+        let lease_lost = Shutdown::new();
+        lease_lost.request();
+        let mut stop = std::pin::pin!(ready(Ok(())));
+
+        // Act
+        let outcome = runtime().block_on(run(cassie, config, stop.as_mut(), &lease_lost));
+
+        // Assert
+        assert!(matches!(&outcome, Err(ServerFailure::CloudWriterLeaseLost)));
+        assert_eq!(process_status(outcome), ExitCode::from(75));
+    }
+
+    #[test]
+    fn should_prefer_writer_lease_loss_at_the_post_startup_stop_boundary() {
+        // Arrange
+        let config = CassieRuntimeConfig::default();
+        let cassie =
+            Arc::new(Cassie::new_in_memory_with_config(config.clone()).expect("memory Cassie"));
+        let lease_lost = Shutdown::new();
+        let mut before_startup = true;
+        let mut stop = std::pin::pin!(poll_fn(|_| {
+            if std::mem::take(&mut before_startup) {
+                return Poll::Pending;
+            }
+            lease_lost.request();
+            Poll::Ready(Ok(()))
+        }));
+
+        // Act
+        let outcome = runtime().block_on(run(cassie, config, stop.as_mut(), &lease_lost));
+
+        // Assert
+        assert!(matches!(&outcome, Err(ServerFailure::CloudWriterLeaseLost)));
+        assert_eq!(process_status(outcome), ExitCode::from(75));
     }
 
     #[test]

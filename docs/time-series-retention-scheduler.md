@@ -84,8 +84,13 @@ opens.
 
 After an upgrade, a previously pending window without a saved duration adopts
 the current stored policy duration before its first replay or before that
-duration is changed. A duration changed before the upgrade cannot be recovered
-from the old window record.
+duration is changed, provided the duration can be applied to the saved cutoff.
+If it cannot, replay reports an error and preserves the cutoff, cursor, and
+rows. A corrective `ALTER RETENTION POLICY ... RETAIN FOR` saves the first usable
+duration for that cutoff. An already saved duration remains authoritative. If
+it cannot be applied, replay reports an error and preserves progress.
+A duration changed before the upgrade cannot be recovered from the old window
+record.
 
 Progress remains pending while another row follows the current page. The
 tick that reaches the end completes the window, including when exactly 256

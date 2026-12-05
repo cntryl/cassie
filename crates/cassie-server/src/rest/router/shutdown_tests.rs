@@ -57,6 +57,11 @@ const HANG_GUARD: Duration = Duration::from_secs(10);
 const PASSWORD: &str = "rest lifecycle fixture password";
 const INSERT: &str = "INSERT INTO rest_lifecycle_rows VALUES (1)";
 
+fn past_instant(now: Instant, age: Duration) -> Instant {
+    now.checked_sub(age)
+        .expect("fixture deadline is representable")
+}
+
 struct BoundRest {
     cassie: Cassie,
     shutdown: Arc<Shutdown>,
@@ -333,14 +338,14 @@ fn should_return_408_when_the_rest_worker_observes_its_deadline_first() {
         limits.query_timeout_ms = 1;
         let observed_at = Instant::now();
         arm(Probe {
-            deadline: Some(observed_at - Duration::from_secs(2)),
+            deadline: Some(past_instant(observed_at, Duration::from_secs(2))),
             timer: Some(timer),
             before: Some(Box::new(move |_| {
                 // The native check encounters both expired clocks. The outer
                 // REST deadline was reached before the nested query deadline.
                 let query = QueryExecutionControls::from_limits(
                     &limits,
-                    observed_at - Duration::from_secs(1),
+                    past_instant(observed_at, Duration::from_secs(1)),
                 );
                 let _query = PublicationControlScope::enter(Some(&query));
                 NativePublicationControlScope::check_current().map_err(Into::into)
@@ -370,12 +375,12 @@ async fn direct_query_deadline_response(
     limits.query_timeout_ms = 1;
     let observed_at = Instant::now();
     arm(Probe {
-        deadline: Some(observed_at - rest_age),
+        deadline: Some(past_instant(observed_at, rest_age)),
         timer: Some(timer),
         before: Some(Box::new(move |cancellation| {
             QueryExecutionControls::with_cancellation(
                 &limits,
-                observed_at - query_age,
+                past_instant(observed_at, query_age),
                 cancellation.clone(),
             )
             .check_interruption()
@@ -428,12 +433,12 @@ fn should_report_the_earlier_query_deadline_after_the_rest_timer_fires() {
         limits.query_timeout_ms = 1;
         let observed_at = Instant::now();
         arm(Probe {
-            deadline: Some(observed_at - Duration::from_secs(1)),
+            deadline: Some(past_instant(observed_at, Duration::from_secs(1))),
             timer: Some(timer),
             before: Some(Box::new(move |cancellation| {
                 let controls = QueryExecutionControls::with_cancellation(
                     &limits,
-                    observed_at - Duration::from_secs(2),
+                    past_instant(observed_at, Duration::from_secs(2)),
                     cancellation.clone(),
                 );
                 pause(cancellation);
@@ -504,7 +509,7 @@ fn should_preserve_504_when_the_http_timer_observes_an_independent_query_deadlin
             before: Some(Box::new(move |cancellation| {
                 let controls = QueryExecutionControls::from_limits(
                     &limits,
-                    Instant::now() - Duration::from_secs(1),
+                    past_instant(Instant::now(), Duration::from_secs(1)),
                 );
                 let outcome = controls.check_interruption();
                 pause(cancellation);

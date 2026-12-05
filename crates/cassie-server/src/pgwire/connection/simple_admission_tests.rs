@@ -32,7 +32,7 @@ fn should_wait_before_starting_sql_work_and_allow_transaction_completion() {
     completing_wire.backend_registration = Some(runtime.register_pgwire_backend());
     let mut waiting_wire = SessionState::new(&runtime.limits());
     waiting_wire.backend_registration = Some(runtime.register_pgwire_backend());
-    let read = "SELECT id FROM startup_rows";
+    let read = "SELECT 7";
     let commit = "COMMIT";
     let read_statement = cassie
         .parse_statement_for_session(Some(&waiting), read)
@@ -54,12 +54,12 @@ fn should_wait_before_starting_sql_work_and_allow_transaction_completion() {
     let mut commit_frames = Vec::new();
 
     // Act
-    let before_release = tokio::runtime::Builder::new_current_thread()
+    let (before_commit, before_release) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("runtime")
         .block_on(async {
-            let mut request = pin!(run_batch(
+            let mut read_request = pin!(run_batch(
                 Arc::clone(&cassie),
                 runtime,
                 &mut read_frames,
@@ -68,9 +68,10 @@ fn should_wait_before_starting_sql_work_and_allow_transaction_completion() {
                 (vec![read.to_owned()], read.to_owned()),
                 vec![read_statement],
             ));
-            let first = poll_fn(|context| Poll::Ready(request.as_mut().poll(context))).await;
-            let started_while_waiting = worker_starts() - initial;
-            let commit_result = run_batch(
+            let read_first =
+                poll_fn(|context| Poll::Ready(read_request.as_mut().poll(context))).await;
+            let before_commit = worker_starts() - initial;
+            let mut commit_request = pin!(run_batch(
                 Arc::clone(&cassie),
                 runtime,
                 &mut commit_frames,
@@ -78,22 +79,38 @@ fn should_wait_before_starting_sql_work_and_allow_transaction_completion() {
                 &completing,
                 (vec![commit.to_owned()], commit.to_owned()),
                 vec![commit_statement],
-            )
-            .await;
+            ));
+            let commit_first =
+                poll_fn(|context| Poll::Ready(commit_request.as_mut().poll(context))).await;
+            let before_release = worker_starts() - initial;
             drop(held);
-            let read_result = match first {
-                Poll::Pending => tokio::time::timeout(Duration::from_secs(5), request)
-                    .await
-                    .expect("read hang guard"),
-                Poll::Ready(result) => result,
-            };
+            let (read_result, commit_result) =
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::join!(
+                        async {
+                            match read_first {
+                                Poll::Pending => read_request.await,
+                                Poll::Ready(result) => result,
+                            }
+                        },
+                        async {
+                            match commit_first {
+                                Poll::Pending => commit_request.await,
+                                Poll::Ready(result) => result,
+                            }
+                        },
+                    )
+                })
+                .await
+                .expect("statement hang guard");
             assert!(commit_result.is_ok());
             assert!(read_result.is_ok());
-            started_while_waiting
+            (before_commit, before_release)
         });
 
     // Assert
-    assert_eq!(before_release, 0);
+    assert_eq!(before_commit, 0);
+    assert_eq!(before_release, 1);
     assert!(commit_frames.windows(7).any(|bytes| bytes == b"COMMIT\0"));
     assert!(read_frames
         .windows(12)

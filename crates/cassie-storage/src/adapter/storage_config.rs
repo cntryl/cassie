@@ -526,6 +526,10 @@ fn unsupported(message: String) -> CassieError {
 }
 
 #[cfg(test)]
+#[path = "storage_config/cloud_flush_tests.rs"]
+mod cloud_flush_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::HashMap;
     use std::path::Path;

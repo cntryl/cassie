@@ -202,12 +202,33 @@ fn absolute_cgroup_path(value: &str) -> Option<&Path> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_container_limits, cgroup_memory_limit_from, CassieRuntimeConfig, Path};
+    use super::{
+        apply_container_limits, cgroup_memory_limit_from, cloud_runtime_flush_cap,
+        CassieRuntimeConfig, NonZeroUsize, Path,
+    };
     use std::collections::BTreeMap;
     use std::io;
 
     const MIB: usize = 1024 * 1024;
     const MOUNT: &str = "12 3 0:100 /service /sys/fs/cgroup ro,nosuid - cgroup2 cgroup rw\n";
+
+    #[test]
+    fn should_derive_a_positive_runtime_flush_cap_for_finite_cloud_cgroups() {
+        // Arrange
+        let reported = Some(512 * MIB);
+
+        // Act
+        let cloud = cloud_runtime_flush_cap(reported, true);
+        let local = cloud_runtime_flush_cap(reported, false);
+        let unbounded = cloud_runtime_flush_cap(None, true);
+        let rounded_to_zero = cloud_runtime_flush_cap(Some(15), true);
+
+        // Assert
+        assert_eq!(cloud, NonZeroUsize::new(32 * MIB));
+        assert_eq!(local, None);
+        assert_eq!(unbounded, None);
+        assert_eq!(rounded_to_zero, None);
+    }
 
     fn cgroup_limit(membership: &str, limits: &[(&str, &str)]) -> Option<usize> {
         let mut files = BTreeMap::from([

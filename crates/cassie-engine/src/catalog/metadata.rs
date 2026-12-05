@@ -22,6 +22,7 @@ mod controlled_schema;
 #[path = "metadata/snapshot/mod.rs"]
 mod snapshot;
 use controlled_schema::view_schema_to_collection_schema;
+pub(crate) use controlled_schema::AnalyticalOutputSchema;
 pub(crate) use snapshot::ControlledCatalogSnapshot;
 #[path = "metadata/explain_metadata.rs"]
 mod explain_metadata;

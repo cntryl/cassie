@@ -1,5 +1,6 @@
 use std::{cell::RefCell, collections::HashMap, mem::size_of, sync::Arc};
 
+use cassie_storage::row_blob::RowSchema;
 use parking_lot::RwLock;
 
 use crate::catalog::FieldMeta;
@@ -9,9 +10,23 @@ use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
 use super::{name_matches, CassieError, Catalog, CollectionSchema, DataType};
 
-struct AnalyticalOutputSchema {
+pub(crate) struct AnalyticalOutputSchema {
     schemas: *const RwLock<HashMap<String, CollectionSchema>>,
     schema: CollectionSchema,
+    _memory: QueryMemoryReservation,
+}
+
+impl AnalyticalOutputSchema {
+    pub(crate) fn collection(&self) -> &str {
+        &self.schema.collection
+    }
+
+    /// Makes this admitted descriptor available to synchronous dispatch.
+    pub(crate) fn dispatch<T>(self, execute: impl FnOnce() -> T) -> T {
+        let previous = ANALYTICAL_OUTPUT_SCHEMA.with(|slot| slot.replace(Some(self)));
+        let _restore = RestoreAnalyticalOutputSchema(previous);
+        execute()
+    }
 }
 
 thread_local! {
@@ -23,49 +38,47 @@ struct RestoreAnalyticalOutputSchema(Option<AnalyticalOutputSchema>);
 impl Drop for RestoreAnalyticalOutputSchema {
     fn drop(&mut self) {
         let previous = self.0.take();
-        ANALYTICAL_OUTPUT_SCHEMA.with(|slot| slot.replace(previous));
+        drop(ANALYTICAL_OUTPUT_SCHEMA.with(|slot| slot.replace(previous)));
     }
 }
 
 impl Catalog {
-    /// Installs one verified physical descriptor for synchronous analytical dispatch.
-    /// Catalog aliases share the schema store identity. Lookup is restricted to
-    /// the exact internal collection key and never updates the shared catalog.
-    pub(crate) fn with_analytical_output_schema<T, E>(
+    /// Admits one verified physical descriptor before constructing its execution shape.
+    /// Catalog aliases share the schema store identity, and dispatch lookup is restricted
+    /// to the exact internal collection key without updating the shared catalog.
+    pub(crate) fn admit_analytical_output_schema(
         &self,
-        collection: String,
-        schema: Schema,
+        collection: &str,
+        row_schema: RowSchema,
         controls: &QueryExecutionControls,
-        execute: impl FnOnce() -> Result<T, E>,
-    ) -> Result<T, E>
-    where
-        E: From<CassieError>,
-    {
+    ) -> Result<AnalyticalOutputSchema, CassieError> {
+        controls.check_interruption()?;
+        let active = row_schema.fields.iter().filter(|field| !field.retired);
+        let field_count = active.clone().count();
         let bytes = schema_bytes(
-            &collection,
-            schema.fields.len(),
-            schema
-                .fields
-                .iter()
-                .map(|field| (field.name.as_str(), &field.data_type)),
-        )?;
-        let _memory = controls.reserve_query_memory(bytes)?;
-        let schema = CollectionSchema {
             collection,
-            fields: schema
+            field_count,
+            active.map(|field| (field.name.as_str(), field.data_type.flattened())),
+        )?;
+        let memory = controls.reserve_query_memory(bytes)?;
+        controls.check_interruption()?;
+        let mut fields = Vec::with_capacity(field_count);
+        fields.extend(
+            row_schema
                 .fields
                 .into_iter()
-                .map(|field| FieldMeta::declared(field.name, field.data_type, true, Some(1.0)))
-                .collect(),
-        };
-        let previous = ANALYTICAL_OUTPUT_SCHEMA.with(|slot| {
-            slot.replace(Some(AnalyticalOutputSchema {
-                schemas: Arc::as_ptr(&self.schemas),
-                schema,
-            }))
-        });
-        let _restore = RestoreAnalyticalOutputSchema(previous);
-        execute()
+                .filter(|field| !field.retired)
+                .map(|field| FieldMeta::declared(field.name, field.data_type, true, Some(1.0))),
+        );
+        controls.check_interruption()?;
+        Ok(AnalyticalOutputSchema {
+            schemas: Arc::as_ptr(&self.schemas),
+            schema: CollectionSchema {
+                collection: collection.to_owned(),
+                fields,
+            },
+            _memory: memory,
+        })
     }
 
     pub(in crate::catalog) fn inspect_analytical_output_schema<T>(

@@ -124,6 +124,7 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
     use crate::catalog::Catalog;
     use crate::runtime::QueryExecutionControls;
     use crate::types::{DataType, Schema};
+    use cassie_storage::row_blob::RowSchema;
 
     // Arrange
     let catalog = Catalog::new();
@@ -135,7 +136,10 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
     }
     let config = CassieRuntimeConfig::default();
     let controls = QueryExecutionControls::from_limits(&config.limits, std::time::Instant::now());
-    let scoped = |data_type| -> Schema { [("amount".to_owned(), data_type)].into_iter().collect() };
+    let scoped = |data_type| {
+        let schema: Schema = [("amount".to_owned(), data_type)].into_iter().collect();
+        RowSchema::from_schema(&schema)
+    };
     let column_type = |catalog: &Catalog| {
         catalog.get_schema(name).expect("schema").fields[0]
             .data_type
@@ -143,27 +147,23 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
     };
 
     // Act
-    let outer: Result<(), CassieError> = catalog.with_analytical_output_schema(
-        name.to_owned(),
-        scoped(DataType::Int),
-        &controls,
-        || {
-            assert_eq!(column_type(&alias), DataType::Int);
-            assert_eq!(column_type(&other), DataType::Text);
-            let inner: Result<(), CassieError> = alias.with_analytical_output_schema(
-                name.to_owned(),
-                scoped(DataType::Boolean),
-                &controls,
-                || {
-                    assert_eq!(column_type(&catalog), DataType::Boolean);
-                    Err(CassieError::Execution("nested query failed".to_owned()))
-                },
-            );
-            assert!(inner.is_err());
-            assert_eq!(column_type(&alias), DataType::Int);
-            Err(CassieError::Execution("outer query failed".to_owned()))
-        },
-    );
+    let outer = catalog
+        .admit_analytical_output_schema(name, scoped(DataType::Int), &controls)
+        .expect("outer descriptor");
+    let outer: Result<(), CassieError> = outer.dispatch(|| {
+        assert_eq!(column_type(&alias), DataType::Int);
+        assert_eq!(column_type(&other), DataType::Text);
+        let inner = alias
+            .admit_analytical_output_schema(name, scoped(DataType::Boolean), &controls)
+            .expect("inner descriptor");
+        let inner: Result<(), CassieError> = inner.dispatch(|| {
+            assert_eq!(column_type(&catalog), DataType::Boolean);
+            Err(CassieError::Execution("nested query failed".to_owned()))
+        });
+        assert!(inner.is_err());
+        assert_eq!(column_type(&alias), DataType::Int);
+        Err(CassieError::Execution("outer query failed".to_owned()))
+    });
 
     // Assert
     assert!(outer.is_err());

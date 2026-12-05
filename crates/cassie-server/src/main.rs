@@ -371,7 +371,7 @@ mod server_shutdown_tests {
     }
 
     #[test]
-    fn should_drain_listeners_and_exit_successfully_on_a_healthy_stop() {
+    fn should_exit_successfully_after_draining_listeners_on_a_healthy_stop() {
         // Arrange
         let lease_lost = Shutdown::new();
         let stop = ready(Ok(()));

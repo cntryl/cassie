@@ -322,8 +322,10 @@ impl Cassie {
             (Some(admission.worker), Some(admission.controls))
         });
         let running_guard = self.pgwire_running_query(session, worker, recovery_required)?;
-        let mut controls = controls
+        let controls = controls
             .unwrap_or_else(|| self.pgwire_query_controls(session, cancellation, query_started));
+        #[cfg(test)]
+        let mut controls = controls;
         #[cfg(test)]
         if running_guard.is_some() {
             authority_test_hooks::after_admission(self, session);

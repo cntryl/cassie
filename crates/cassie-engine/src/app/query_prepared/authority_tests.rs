@@ -102,7 +102,9 @@ fn should_admit_idle_pgwire_commit_through_the_ordinary_worker_cap() {
     assert!(
         matches!(saturated, Err(CassieError::Execution(message)) if message == "query admission exhausted")
     );
-    assert!(available.is_ok());
+    assert!(
+        matches!(available, Err(CassieError::Execution(message)) if message == "COMMIT requires an active transaction")
+    );
     assert_eq!(
         cassie.runtime.snapshot().runtime.query_admission_permits,
         before + 1

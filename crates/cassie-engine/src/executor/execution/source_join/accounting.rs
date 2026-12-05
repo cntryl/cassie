@@ -6,16 +6,18 @@ use crate::executor::retained_memory::{
     value_clone_bytes,
 };
 use crate::executor::semantic::{SemanticKey, SemanticValue};
+use crate::runtime::owned_memory::grow_vec;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::{DataType, Value};
 
 use super::{check_timeout, BatchRow, QueryError};
 
-/// Joined output owns one continuous reservation from candidate construction to finalization.
+/// Joined output owns its row directory and copied payload through finalization.
 #[derive(Debug)]
 pub(super) struct JoinRows {
     rows: Vec<BatchRow>,
+    slots: QueryMemoryReservation,
     memory: QueryMemoryReservation,
     controls: QueryExecutionControls,
 }
@@ -25,6 +27,7 @@ impl JoinRows {
         check_timeout(controls)?;
         Ok(Self {
             rows: Vec::new(),
+            slots: controls.reserve_query_memory(0)?,
             memory: controls.reserve_query_memory(0)?,
             controls: controls.clone(),
         })
@@ -46,38 +49,28 @@ impl JoinRows {
         build: impl FnOnce() -> Result<Option<BatchRow>, QueryError>,
     ) -> Result<bool, QueryError> {
         check_timeout(&self.controls)?;
-        let previous_bytes = self.memory.bytes();
-        self.memory.try_grow(combined_row_bytes(left, right)?)?;
-        let candidate = match build() {
-            Ok(candidate) => candidate,
-            Err(error) => {
-                self.memory.shrink_to(previous_bytes);
-                return Err(error);
-            }
-        };
-        if let Err(error) = check_timeout(&self.controls) {
-            drop(candidate);
-            self.memory.shrink_to(previous_bytes);
-            return Err(error);
-        }
+        let candidate_memory = self
+            .memory
+            .try_sibling(combined_payload_bytes(left, right)?)?;
+        let candidate = build()?;
+        check_timeout(&self.controls)?;
         let Some(candidate) = candidate else {
-            self.memory.shrink_to(previous_bytes);
             return Ok(false);
         };
-        if let Err(error) = self.rows.try_reserve_exact(1) {
-            drop(candidate);
-            self.memory.shrink_to(previous_bytes);
-            return Err(CassieError::ResourceLimit(format!(
-                "unable to retain joined output: {error}"
-            ))
-            .into());
-        }
+        grow_vec(&mut self.rows, 1, &mut self.slots)?;
         self.rows.push(candidate);
+        self.memory.absorb(candidate_memory);
         Ok(true)
     }
 
-    pub(super) fn into_parts(self) -> (Vec<BatchRow>, QueryMemoryReservation) {
-        (self.rows, self.memory)
+    pub(super) fn into_parts(
+        self,
+    ) -> (
+        QueryMemoryReservation,
+        QueryMemoryReservation,
+        Vec<BatchRow>,
+    ) {
+        (self.slots, self.memory, self.rows)
     }
 }
 
@@ -86,15 +79,16 @@ pub(in crate::executor::execution) fn combined_row_bytes(
     left: &BatchRow,
     right: &BatchRow,
 ) -> Result<usize, CassieError> {
+    add(size_of::<BatchRow>(), combined_payload_bytes(left, right)?)
+}
+
+fn combined_payload_bytes(left: &BatchRow, right: &BatchRow) -> Result<usize, CassieError> {
     let entries = add(left.entries().len(), right.entries().len())?;
     let aliases = add(left.aliases().len(), right.aliases().len())?;
     let mut names = 0;
     let mut bytes = add(
-        size_of::<BatchRow>(),
-        add(
-            mul(entries, size_of::<(String, Value)>())?,
-            mul(aliases, size_of::<(String, usize)>())?,
-        )?,
+        mul(entries, size_of::<(String, Value)>())?,
+        mul(aliases, size_of::<(String, usize)>())?,
     )?;
     for row in [left, right] {
         bytes = add(bytes, entries_heap(row)?)?;
@@ -323,4 +317,133 @@ pub(super) fn keyed_rows_bytes_with_nulls<T>(
         }
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::config::CassieRuntimeLimits;
+    use crate::executor::execution::source_rows::combine_rows;
+
+    const SLOT_BYTES: usize = size_of::<BatchRow>();
+
+    struct GrowthFixture {
+        controls: QueryExecutionControls,
+        output: JoinRows,
+        left: BatchRow,
+        candidate: BatchRow,
+        existing_payload: usize,
+        candidate_payload: usize,
+        overlap: usize,
+    }
+
+    impl GrowthFixture {
+        fn new(shortfall: usize) -> Self {
+            let left = BatchRow::new(vec![("id".to_owned(), Value::Int64(3))]);
+            let initial = BatchRow::new(vec![("label".to_owned(), Value::String("a".to_owned()))]);
+            let candidate = BatchRow::new(vec![(
+                "label".to_owned(),
+                Value::String("longer".to_owned()),
+            )]);
+            let existing_payload =
+                4 * (combined_row_bytes(&left, &initial).expect("row size") - SLOT_BYTES);
+            let candidate_payload =
+                combined_row_bytes(&left, &candidate).expect("row size") - SLOT_BYTES;
+            let overlap = (4 + 8) * SLOT_BYTES + existing_payload + candidate_payload;
+            let controls = QueryExecutionControls::from_limits(
+                &CassieRuntimeLimits {
+                    query_memory_budget_bytes: overlap - shortfall,
+                    ..CassieRuntimeLimits::default()
+                },
+                Instant::now(),
+            );
+            let mut output = JoinRows::try_new(&controls).expect("join output");
+            for _ in 0..4 {
+                assert!(output
+                    .try_push_combined(&left, &initial, || combine_rows(&left, &initial).map(Some))
+                    .expect("initial output fits"));
+            }
+            Self {
+                controls,
+                output,
+                left,
+                candidate,
+                existing_payload,
+                candidate_payload,
+                overlap,
+            }
+        }
+    }
+
+    #[test]
+    fn should_release_refused_and_filtered_join_candidates_without_changing_output() {
+        // Arrange
+        let GrowthFixture {
+            controls,
+            mut output,
+            left,
+            candidate,
+            existing_payload,
+            ..
+        } = GrowthFixture::new(1);
+
+        // Act
+        let refused = output.try_push_combined(&left, &candidate, || {
+            combine_rows(&left, &candidate).map(Some)
+        });
+        let filtered = output.try_push_combined(&left, &candidate, || Ok(None));
+
+        // Assert
+        assert!(matches!(
+            refused,
+            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+        ));
+        assert!(!filtered.expect("filtered row needs no replacement"));
+        assert_eq!(output.len(), 4);
+        assert_eq!(output.rows.capacity(), 4);
+        for row in &output.rows {
+            assert_eq!(row.get("id"), Some(&Value::Int64(3)));
+            assert_eq!(row.get("label"), Some(&Value::String("a".to_owned())));
+        }
+        assert_eq!(
+            controls.current_query_memory_bytes(),
+            existing_payload + 4 * SLOT_BYTES
+        );
+        drop(output);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    #[test]
+    fn should_admit_join_output_at_exact_old_and_replacement_capacity() {
+        // Arrange
+        let GrowthFixture {
+            controls,
+            mut output,
+            left,
+            candidate,
+            existing_payload,
+            candidate_payload,
+            overlap,
+        } = GrowthFixture::new(0);
+
+        // Act
+        let accepted = output.try_push_combined(&left, &candidate, || {
+            combine_rows(&left, &candidate).map(Some)
+        });
+
+        // Assert
+        assert!(accepted.expect("both output directories fit"));
+        assert_eq!(output.len(), 5);
+        assert_eq!(output.rows.capacity(), 8);
+        assert_eq!(output.rows[4].get("label"), candidate.get("label"));
+        assert_eq!(controls.peak_query_memory_bytes(), overlap);
+        assert_eq!(
+            controls.current_query_memory_bytes(),
+            existing_payload + candidate_payload + 8 * SLOT_BYTES,
+        );
+        drop(output);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
 }

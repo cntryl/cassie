@@ -122,3 +122,68 @@ fn should_skip_retired_batch_maintenance_after_a_same_generation_replacement() {
         .expect("replacement rows");
     assert_eq!(rows.rows(), &[vec![Value::String("new".into())]]);
 }
+
+#[test]
+fn should_release_intent_and_row_after_commit_admission_failure() {
+    // Arrange
+    let allowance = 128 * 1024;
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = allowance;
+    config.limits.shared_query_memory_budget_bytes = std::num::NonZeroUsize::new(allowance);
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let execute = |sql| {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("execute SQL")
+    };
+    execute("CREATE TABLE commit_admission (id INT PRIMARY KEY, note TEXT)");
+    execute("BEGIN");
+    execute("SAVEPOINT clean");
+    cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO commit_admission VALUES (1, $1) ON CONFLICT (id) DO NOTHING",
+            vec![Value::String("x".repeat(8 * 1024))],
+        )
+        .expect("stage a fitting write");
+    execute("SAVEPOINT retained");
+    let live = || {
+        usize::try_from(
+            cassie.metrics()["query"]["shared_current_accounted_memory_bytes"]
+                .as_u64()
+                .expect("live accounting"),
+        )
+        .expect("accounted bytes fit in usize")
+    };
+    let retained = live();
+    let competitor = cassie.runtime.query_controls(std::time::Instant::now());
+    let pressure = competitor
+        .reserve_query_memory(allowance - retained - 4096)
+        .expect("reserve all but 4 KiB of publication headroom");
+
+    // Act
+    let rejected = cassie.commit_transaction(&session);
+    drop(pressure);
+    let released = live();
+    let idle_after_error = session.transaction_status();
+    let before_reuse = execute("SELECT id FROM commit_admission");
+    execute("INSERT INTO commit_admission VALUES (2, 'reused')");
+    let after_reuse = execute("SELECT id FROM commit_admission");
+
+    // Assert
+    assert_eq!(
+        rejected
+            .expect_err("commit cannot fit row encoding")
+            .descriptor()
+            .sql_state,
+        "54000"
+    );
+    assert_eq!(released, 0);
+    assert_eq!(idle_after_error, "idle");
+    assert!(before_reuse.rows().is_empty());
+    assert_eq!(after_reuse.rows(), &[vec![Value::Int64(2)]]);
+}

@@ -193,6 +193,7 @@ pub(super) fn find_insert_conflict_row_id(
     statement: &crate::sql::ast::InsertStatement,
     payload: &serde_json::Value,
     schema: &CollectionSchema,
+    controls: &crate::runtime::QueryExecutionControls,
 ) -> Result<Option<String>, QueryError> {
     let Some(on_conflict) = statement.on_conflict.as_ref() else {
         return Ok(None);
@@ -201,6 +202,10 @@ pub(super) fn find_insert_conflict_row_id(
         .midge
         .row_schema(&statement.table)
         .map_err(QueryError::from)?;
+    let _canonical_memory = controls.reserve_query_memory(
+        crate::runtime::accounted::json::retained_bytes(payload)
+            .map_err(crate::app::CassieError::from)?,
+    )?;
     let mut canonical_payload = payload.clone();
     if let Some(object) = canonical_payload.as_object_mut() {
         for (field, value) in object {

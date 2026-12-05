@@ -158,7 +158,23 @@ impl<V: Clone> WriteMap<V> {
         controls: Option<&QueryExecutionControls>,
         value_bytes: impl Fn(&V) -> Result<usize, CassieError>,
     ) -> Result<(), CassieError> {
-        let value_size = value_bytes(value)?;
+        self.insert_copied(
+            key,
+            value_bytes(value)?,
+            || value.clone(),
+            controls,
+            value_bytes,
+        )
+    }
+
+    fn insert_copied(
+        &mut self,
+        key: &str,
+        value_size: usize,
+        copy: impl FnOnce() -> V,
+        controls: Option<&QueryExecutionControls>,
+        value_bytes: impl Fn(&V) -> Result<usize, CassieError>,
+    ) -> Result<(), CassieError> {
         let previous = self.entries.get_key_value(key);
         let replacing = previous.is_some();
         let released = previous.map_or(Ok(0), |(_, value)| value_bytes(value))?;
@@ -175,7 +191,7 @@ impl<V: Clone> WriteMap<V> {
                 .ok_or_else(overflow)?,
             controls,
         )?;
-        drop(self.entries.insert(key.to_owned(), value.clone()));
+        drop(self.entries.insert(key.to_owned(), copy()));
         self.release(if replacing {
             released.saturating_add(directory)
         } else {
@@ -308,6 +324,32 @@ impl CassieSession {
                 controls.as_ref(),
                 |_| Ok(0),
             )?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stage_retry_document_write(
+        &self,
+        collection: &str,
+        id: &str,
+        payload: &serde_json::Value,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        self.ensure_transaction_writable()?;
+        self.preflight_transaction_collections(&[collection.to_owned()])?;
+        let mut transaction = self.transaction.lock();
+        self.ensure_operation_current_locked(&transaction)?;
+        let controls = Some(controls);
+        let writes = WriteMap::make_mut(&mut transaction.writes, controls, |_| Ok(0))?;
+        let bytes = cassie_core::request::accounted::json::retained_write_payload_bytes(payload)?;
+        let copy = || TransactionRowChange::Upsert(payload.clone());
+        if let Some(rows) = writes.get_mut(collection) {
+            WriteMap::make_mut(rows, controls, row_bytes)?
+                .insert_copied(id, bytes, copy, controls, row_bytes)?;
+        } else {
+            let mut rows = WriteMap::default();
+            rows.insert_copied(id, bytes, copy, controls, row_bytes)?;
+            writes.insert(collection.to_owned(), Arc::new(rows), controls, |_| Ok(0))?;
         }
         Ok(())
     }

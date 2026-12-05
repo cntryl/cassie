@@ -12,7 +12,10 @@ pub(crate) use projection_write::is_projection_write_mode;
 use projection_write::ProjectionWriteMode;
 pub(crate) use publication_fence::PublicationFenceScope;
 mod command_catalog;
+mod conflict_intents;
 pub(crate) use command_catalog::CommandCatalogScope;
+pub(crate) use conflict_intents::ConflictIntentInput;
+use conflict_intents::ConflictIntents;
 mod failure_authority;
 mod sequence_effect;
 #[cfg(test)]
@@ -137,7 +140,7 @@ struct SessionTransactionState {
     repeatable_read: Option<Arc<TransactionReadSnapshot>>,
     unique_owner_id: Uuid,
     writes: SharedTransactionWrites,
-    conflict_intents: Vec<TransactionConflictIntent>,
+    conflict_intents: ConflictIntents,
     savepoints: Vec<SessionSavepoint>,
     catalog_overlay: Option<Catalog>,
     catalog_base_version: Option<u64>,
@@ -207,7 +210,7 @@ struct SessionSavepoint {
     modes: crate::sql::ast::TransactionModes,
     projection_write_mode: ProjectionWriteMode,
     writes: SharedTransactionWrites,
-    conflict_intents: Vec<TransactionConflictIntent>,
+    conflict_intents: ConflictIntents,
     catalog_overlay: Option<Catalog>,
     catalog_base_version: Option<u64>,
     catalog_views: catalog_overlay::TransactionCatalogViews,
@@ -253,7 +256,7 @@ pub(crate) struct StatementMutationBatch {
     base_rollback_epoch: u64,
     base_unique_owner_id: uuid::Uuid,
     base_writes: SharedTransactionWrites,
-    base_conflict_intent_count: usize,
+    base_conflict_intents: ConflictIntents,
     base_catalog_overlay: Option<Catalog>,
     base_catalog_base_version: Option<u64>,
     base_storage_overlay: StorageOverlay,
@@ -271,17 +274,7 @@ struct StatementMutationDelta {
     rows: Vec<StatementRowMutation>,
     working: SharedTransactionWrites,
     _row_memory: Option<crate::runtime::QueryMemoryReservation>,
-    conflict_intents: Vec<TransactionConflictIntent>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct TransactionConflictIntent {
-    pub(crate) provisional_id: String,
-    pub(crate) statement: crate::sql::ast::InsertStatement,
-    pub(crate) payload: serde_json::Value,
-    pub(crate) params: Vec<crate::types::Value>,
-    pub(crate) user_functions: std::collections::HashMap<String, crate::catalog::FunctionMeta>,
-    pub(crate) schema: crate::catalog::CollectionSchema,
+    conflict_intents: ConflictIntents,
 }
 
 impl StagedWriteSnapshot {
@@ -368,7 +361,7 @@ impl CassieSession {
                 repeatable_read: None,
                 unique_owner_id: Uuid::new_v4(),
                 writes: SharedTransactionWrites::default(),
-                conflict_intents: Vec::new(),
+                conflict_intents: ConflictIntents::default(),
                 savepoints: Vec::new(),
                 catalog_overlay: None,
                 catalog_base_version: None,
@@ -565,21 +558,14 @@ impl CassieSession {
         }
 
         let controls = write_memory::controls();
-        let mut updated = transaction.writes.clone();
+        let mut writes = transaction.writes.clone();
+        let mut intents = transaction.conflict_intents.clone();
         for (current, next) in renames {
-            write_memory::rename_collection(&mut updated, current, next, controls.as_ref())?;
+            write_memory::rename_collection(&mut writes, current, next, controls.as_ref())?;
+            intents.rename_collection(current, next, controls.as_ref())?;
         }
-        transaction.writes = updated;
-
-        for (current, next) in renames {
-            for intent in &mut transaction.conflict_intents {
-                if crate::catalog::name_matches(&intent.schema.collection, current) {
-                    intent.schema.collection.clone_from(next);
-                    intent.statement.table =
-                        crate::sql::ast::IdentifierPath::parse(next).map_err(CassieError::Parse)?;
-                }
-            }
-        }
+        transaction.writes = writes;
+        transaction.conflict_intents = intents;
         Ok(())
     }
 
@@ -597,53 +583,18 @@ impl CassieSession {
 
         let current_key = crate::sql::ColumnIdentifierPath::stored_field_key(current);
         let controls = write_memory::controls();
+        let mut writes = transaction.writes.clone();
+        let mut intents = transaction.conflict_intents.clone();
         write_memory::rename_column(
-            &mut transaction.writes,
+            &mut writes,
             collection,
             &current_key,
             next,
             controls.as_ref(),
         )?;
-
-        for intent in &mut transaction.conflict_intents {
-            if !crate::catalog::name_matches(&intent.schema.collection, collection) {
-                continue;
-            }
-
-            rename_payload_field(&mut intent.payload, &current_key, next);
-            for field in &mut intent.schema.fields {
-                if crate::sql::ColumnIdentifierPath::stored_field_key(&field.name) == current_key {
-                    next.clone_into(&mut field.name);
-                }
-            }
-            for column in &mut intent.statement.columns {
-                rename_column_reference(column, &current_key, next);
-            }
-            if let Some(conflict) = &mut intent.statement.on_conflict {
-                for field in &mut conflict.target_fields {
-                    rename_column_reference(field, &current_key, next);
-                }
-                for expression in &mut conflict.target_expressions {
-                    rename_expression_column(expression, &current_key, next);
-                }
-                if let Some(predicate) = &mut conflict.target_predicate {
-                    rename_expression_column(predicate, &current_key, next);
-                }
-                if let crate::sql::ast::InsertConflictAction::DoUpdate {
-                    assignments,
-                    filter,
-                } = &mut conflict.action
-                {
-                    for (field, expression) in assignments {
-                        rename_column_reference(field, &current_key, next);
-                        rename_expression_column(expression, &current_key, next);
-                    }
-                    if let Some(filter) = filter {
-                        rename_expression_column(filter, &current_key, next);
-                    }
-                }
-            }
-        }
+        intents.rename_column(collection, &current_key, next, controls.as_ref())?;
+        transaction.writes = writes;
+        transaction.conflict_intents = intents;
         Ok(())
     }
 
@@ -832,14 +783,17 @@ impl CassieSession {
         Ok(())
     }
 
-    pub(crate) fn stage_conflict_intent(&self, intent: TransactionConflictIntent) {
+    pub(crate) fn stage_conflict_intent(
+        &self,
+        intent: ConflictIntentInput<'_>,
+        controls: &crate::runtime::QueryExecutionControls,
+    ) -> Result<(), CassieError> {
         let mut transaction = self.transaction.lock();
-        if self.ensure_operation_current_locked(&transaction).is_ok() {
-            transaction.conflict_intents.push(intent);
-        }
+        self.ensure_operation_current_locked(&transaction)?;
+        transaction.conflict_intents.stage(intent, controls)
     }
 
-    pub(crate) fn transaction_conflict_intents(&self) -> Vec<TransactionConflictIntent> {
+    pub(crate) fn transaction_conflict_intents(&self) -> ConflictIntents {
         self.transaction.lock().conflict_intents.clone()
     }
 
@@ -889,7 +843,7 @@ fn rename_payload_field(payload: &mut serde_json::Value, current_key: &str, next
 
 fn rename_column_reference(column: &mut String, current_key: &str, next: &str) {
     if crate::sql::ColumnIdentifierPath::reference_field_key(column) == current_key {
-        next.clone_into(column);
+        *column = next.to_owned();
     }
 }
 

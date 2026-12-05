@@ -41,6 +41,7 @@ pub(super) fn resolve_autocommit_insert_conflict(
         context.statement,
         payload,
         context.schema,
+        context.controls,
     )?
     else {
         // Untargeted DO NOTHING skips a conflict on any unique key, including
@@ -221,13 +222,13 @@ pub(super) fn execute_insert_conflict_update(
         .controls
         .reserve_query_memory(crate::executor::batch::row_type_bytes([&existing_row]))?;
     let proposed = if context.apply_defaults {
-        context.cassie.payload_with_column_defaults(
+        std::borrow::Cow::Owned(context.cassie.payload_with_column_defaults(
             &context.statement.table,
             payload,
             context.session,
-        )?
+        )?)
     } else {
-        payload.clone()
+        std::borrow::Cow::Borrowed(payload)
     };
     let excluded = excluded_local_args(&proposed, context.schema, context.controls)?;
     let excluded_args = &excluded.values;

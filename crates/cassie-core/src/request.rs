@@ -251,14 +251,31 @@ impl<'a> Interruption<'a> {
 #[derive(Debug)]
 pub struct RequestMemoryTracker {
     budget: usize,
+    // Admission counts pending claims as well as live leases. Only admitted
+    // leases contribute to the observable current and peak byte counts.
     used: AtomicUsize,
+    admitted: AtomicUsize,
     peak: AtomicUsize,
+    shared: Option<Arc<RequestMemoryTracker>>,
+    pressure_reclaimer: std::sync::OnceLock<MemoryPressureReclaimer>,
+}
+
+struct MemoryPressureReclaimer(Box<dyn Fn() -> bool + Send + Sync>);
+
+impl std::fmt::Debug for MemoryPressureReclaimer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("MemoryPressureReclaimer")
+    }
 }
 
 impl RequestMemoryTracker {
     #[must_use]
     pub fn current_bytes(&self) -> usize {
-        self.used.load(Ordering::Acquire)
+        if self.shared.is_some() {
+            self.admitted.load(Ordering::Acquire)
+        } else {
+            self.used.load(Ordering::Acquire)
+        }
     }
 
     #[must_use]
@@ -274,11 +291,34 @@ pub struct RequestMemory(Arc<RequestMemoryTracker>);
 impl RequestMemory {
     #[must_use]
     pub fn new(budget: usize) -> Self {
+        Self::new_tracker(budget, None)
+    }
+
+    /// Retains a per-owner limit and charges every lease to a shared allowance.
+    #[must_use]
+    pub fn with_shared_budget(budget: usize, shared: &Self) -> Self {
+        Self::new_tracker(budget, Some(Arc::clone(&shared.0)))
+    }
+
+    fn new_tracker(budget: usize, shared: Option<Arc<RequestMemoryTracker>>) -> Self {
         Self(Arc::new(RequestMemoryTracker {
             budget,
             used: AtomicUsize::new(0),
+            admitted: AtomicUsize::new(0),
             peak: AtomicUsize::new(0),
+            shared,
+            pressure_reclaimer: std::sync::OnceLock::new(),
         }))
+    }
+
+    /// Installs a nonblocking reclaimer for optional owners in this pool.
+    /// The first installed reclaimer may release leases but must not reserve memory.
+    #[doc(hidden)]
+    pub fn install_pressure_reclaimer(&self, reclaim: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self
+            .0
+            .pressure_reclaimer
+            .set(MemoryPressureReclaimer(Box::new(reclaim)));
     }
 
     /// Creates a standalone lease, used when a bounded owner outlives its request controls.
@@ -293,9 +333,37 @@ impl RequestMemory {
         })
     }
 
+    /// Admits a local view of a payload already charged to the exact same shared pool.
+    /// The caller must retain the physical payload for the lifetime of this exposure.
+    /// A caller receiving `None` must use its ordinary allocation budget.
+    ///
+    /// # Errors
+    /// Returns a budget error if the local owner cannot retain the view.
+    #[doc(hidden)]
+    pub fn reserve_shared_exposure(
+        &self,
+        payload: &RequestMemoryReservation,
+    ) -> Result<Option<RequestMemoryExposure>, MemoryBudgetError> {
+        let same_pool = self
+            .0
+            .shared
+            .as_ref()
+            .zip(payload.tracker.shared.as_ref())
+            .is_some_and(|(left, right)| Arc::ptr_eq(left, right));
+        if !same_pool {
+            return Ok(None);
+        }
+        reserve_local_tracker_memory(&self.0, payload.bytes)?;
+        record_local_admission(&self.0, payload.bytes);
+        Ok(Some(RequestMemoryExposure {
+            tracker: Arc::clone(&self.0),
+            bytes: payload.bytes,
+        }))
+    }
+
     #[must_use]
     pub fn current_bytes(&self) -> usize {
-        self.0.used.load(Ordering::Acquire)
+        self.0.current_bytes()
     }
 
     #[must_use]
@@ -319,6 +387,20 @@ impl RequestMemory {
 pub struct MemoryBudgetError {
     pub budget: usize,
     pub requested: usize,
+}
+
+/// Local budget ownership for a view whose backing is charged by a retained physical owner.
+#[derive(Debug)]
+#[doc(hidden)]
+pub struct RequestMemoryExposure {
+    tracker: Arc<RequestMemoryTracker>,
+    bytes: usize,
+}
+
+impl Drop for RequestMemoryExposure {
+    fn drop(&mut self) {
+        release_local_tracker_memory(&self.tracker, self.bytes);
+    }
 }
 
 /// One RAII lease against a request's atomic memory tracker.
@@ -365,7 +447,7 @@ impl RequestMemoryReservation {
 
     #[must_use]
     pub fn tracker_used_bytes(&self) -> usize {
-        self.tracker.used.load(Ordering::Acquire)
+        self.tracker.current_bytes()
     }
 
     /// Reserves another lease against this reservation's shared tracker.
@@ -420,17 +502,52 @@ impl RequestMemoryReservation {
         );
         let released = self.bytes - retained_bytes;
         self.bytes = retained_bytes;
-        self.tracker.used.fetch_sub(released, Ordering::AcqRel);
+        release_tracker_memory(&self.tracker, released);
     }
 }
 
 impl Drop for RequestMemoryReservation {
     fn drop(&mut self) {
-        self.tracker.used.fetch_sub(self.bytes, Ordering::AcqRel);
+        release_tracker_memory(&self.tracker, self.bytes);
     }
 }
 
 fn reserve_tracker_memory(
+    tracker: &RequestMemoryTracker,
+    bytes: usize,
+) -> Result<(), MemoryBudgetError> {
+    try_reserve_tracker_memory(tracker, bytes)?;
+    record_tracker_admission(tracker, bytes);
+    Ok(())
+}
+
+fn try_reserve_tracker_memory(
+    tracker: &RequestMemoryTracker,
+    bytes: usize,
+) -> Result<(), MemoryBudgetError> {
+    if let Err(initial) = reserve_local_tracker_memory(tracker, bytes) {
+        let released = tracker
+            .pressure_reclaimer
+            .get()
+            .is_some_and(|reclaim| (reclaim.0)());
+        if !released {
+            return Err(initial);
+        }
+        // Retry the allocation once. No statement work is repeated.
+        reserve_local_tracker_memory(tracker, bytes)?;
+    }
+    if let Some(Err(error)) = tracker
+        .shared
+        .as_ref()
+        .map(|shared| try_reserve_tracker_memory(shared, bytes))
+    {
+        tracker.used.fetch_sub(bytes, Ordering::AcqRel);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn reserve_local_tracker_memory(
     tracker: &RequestMemoryTracker,
     bytes: usize,
 ) -> Result<(), MemoryBudgetError> {
@@ -453,10 +570,40 @@ fn reserve_tracker_memory(
             .compare_exchange_weak(used, next, Ordering::AcqRel, Ordering::Acquire)
         {
             Ok(_) => {
-                tracker.peak.fetch_max(next, Ordering::AcqRel);
+                // The root has no later admission check that can refuse this claim.
+                if tracker.shared.is_none() {
+                    tracker.peak.fetch_max(next, Ordering::AcqRel);
+                }
                 return Ok(());
             }
             Err(actual) => used = actual,
         }
+    }
+}
+
+fn record_tracker_admission(tracker: &RequestMemoryTracker, bytes: usize) {
+    if let Some(shared) = &tracker.shared {
+        record_tracker_admission(shared, bytes);
+        record_local_admission(tracker, bytes);
+    }
+}
+
+fn record_local_admission(tracker: &RequestMemoryTracker, bytes: usize) {
+    let previous = tracker.admitted.fetch_add(bytes, Ordering::AcqRel);
+    tracker.peak.fetch_max(previous + bytes, Ordering::AcqRel);
+}
+
+fn release_local_tracker_memory(tracker: &RequestMemoryTracker, bytes: usize) {
+    if tracker.shared.is_some() {
+        tracker.admitted.fetch_sub(bytes, Ordering::AcqRel);
+    }
+    tracker.used.fetch_sub(bytes, Ordering::AcqRel);
+}
+
+fn release_tracker_memory(tracker: &RequestMemoryTracker, bytes: usize) {
+    let mut tracker = Some(tracker);
+    while let Some(current) = tracker {
+        release_local_tracker_memory(current, bytes);
+        tracker = current.shared.as_deref();
     }
 }

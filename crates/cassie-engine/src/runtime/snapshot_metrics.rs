@@ -1,11 +1,13 @@
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use super::{QueryExecutionControls, RuntimeMetricsSnapshot, RuntimeState};
+use super::{
+    QueryCancellationHandle, QueryExecutionControls, RuntimeMetricsSnapshot, RuntimeState,
+};
 
 impl RuntimeState {
     pub fn query_controls(&self, started_at: Instant) -> QueryExecutionControls {
-        QueryExecutionControls::from_limits(&self.limits, started_at)
+        self.query_controls_with_cancellation(started_at, QueryCancellationHandle::new())
     }
 
     /// # Panics
@@ -56,6 +58,13 @@ impl RuntimeState {
             vector_filtered: metrics.vector_filtered.clone(),
         };
         snapshot.query.current_accounted_memory_bytes = current_query_bytes as u64;
+        if let Some(shared) = self.shared_query_memory.as_ref() {
+            let current = shared.current_bytes();
+            snapshot.query.shared_memory_budget_bytes = Some(shared.budget() as u64);
+            snapshot.query.shared_current_accounted_memory_bytes = current as u64;
+            snapshot.query.shared_peak_accounted_memory_bytes =
+                shared.peak_bytes().max(current) as u64;
+        }
         snapshot.runtime.uptime_seconds = uptime_seconds;
         snapshot.runtime.running_queries = metrics.runtime.running_queries;
         snapshot.runtime.active_operator_workers =

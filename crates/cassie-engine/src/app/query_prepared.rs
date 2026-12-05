@@ -87,11 +87,9 @@ impl Cassie {
         cancellation: &QueryCancellationHandle,
         started: Instant,
     ) -> QueryExecutionControls {
-        let mut controls = QueryExecutionControls::with_cancellation(
-            &self.runtime.limits(),
-            started,
-            cancellation.clone(),
-        );
+        let mut controls = self
+            .runtime
+            .query_controls_with_cancellation(started, cancellation.clone());
         session.apply_statement_timeout(&mut controls, started);
         controls
     }

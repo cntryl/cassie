@@ -99,6 +99,182 @@ fn should_account_sibling_reservations_against_shared_budget() {
 }
 
 #[test]
+fn should_keep_shared_memory_charged_until_its_retained_lease_drops() {
+    // Arrange
+    let shared = RequestMemory::new(12);
+    let query = RequestMemory::with_shared_budget(10, &shared);
+    let portal = RequestMemory::with_shared_budget(10, &shared);
+    let mut retained = query.reserve(7).expect("query fits shared budget");
+    let portal_lease = portal.reserve(5).expect("portal fills shared budget");
+    drop(query);
+
+    // Act
+    let overflow = portal.reserve(1).expect_err("shared allowance is full");
+    retained.shrink_to(6);
+    let released = portal.reserve(1).expect("one byte was released");
+
+    // Assert
+    assert_eq!(
+        overflow,
+        MemoryBudgetError {
+            budget: 12,
+            requested: 13
+        }
+    );
+    assert_eq!(shared.current_bytes(), 12);
+    assert_eq!(portal.current_bytes(), 6);
+    drop((retained, portal_lease, released));
+    assert_eq!(shared.current_bytes(), 0);
+    assert_eq!(shared.peak_bytes(), 12);
+}
+
+#[test]
+fn should_preserve_local_and_shared_reservations_when_growth_is_refused() {
+    // Arrange
+    let shared = RequestMemory::new(9);
+    let first = RequestMemory::with_shared_budget(5, &shared);
+    let second = RequestMemory::with_shared_budget(8, &shared);
+    let first_lease = first.reserve(4).expect("first owner");
+    let mut second_lease = second.reserve(5).expect("second owner");
+
+    // Act
+    let local = first.reserve(2).expect_err("local budget exceeded");
+    let shared_error = second_lease
+        .try_grow(1)
+        .expect_err("shared budget exceeded");
+    let second_bytes = second_lease.bytes();
+    let available = (
+        first.current_bytes(),
+        second.current_bytes(),
+        shared.current_bytes(),
+    );
+    drop(first_lease);
+    second_lease.try_grow(1).expect("shared space released");
+
+    // Assert
+    assert_eq!(
+        local,
+        MemoryBudgetError {
+            budget: 5,
+            requested: 6
+        }
+    );
+    assert_eq!(
+        shared_error,
+        MemoryBudgetError {
+            budget: 9,
+            requested: 10
+        }
+    );
+    assert_eq!(second_bytes, 5);
+    assert_eq!(available, (4, 5, 9));
+    assert_eq!(shared.current_bytes(), 6);
+}
+
+#[test]
+fn should_admit_shared_payload_exposure_locally_without_charging_its_storage_twice() {
+    // Arrange
+    let shared = RequestMemory::new(10);
+    let producer = RequestMemory::with_shared_budget(10, &shared);
+    let consumer = RequestMemory::with_shared_budget(8, &shared);
+    let payload = producer.reserve(7).expect("payload storage");
+    let other_shared = RequestMemory::with_shared_budget(8, &RequestMemory::new(10));
+
+    // Act
+    let exposure = consumer
+        .reserve_shared_exposure(&payload)
+        .expect("local allowance")
+        .expect("the payload has the same shared owner");
+    let header = consumer.reserve(1).expect("exposure header");
+    let unrelated = other_shared.reserve_shared_exposure(&payload).unwrap();
+
+    // Assert
+    assert_eq!(consumer.current_bytes(), 8);
+    assert_eq!(shared.current_bytes(), 8);
+    assert!(unrelated.is_none());
+    drop((exposure, header));
+    assert_eq!(consumer.current_bytes(), 0);
+    assert_eq!(shared.current_bytes(), 7);
+}
+
+#[test]
+fn should_reclaim_optional_owners_only_on_shared_budget_pressure() {
+    // Arrange
+    use std::sync::{Arc, Mutex};
+
+    let shared = RequestMemory::new(10);
+    let producer = RequestMemory::with_shared_budget(10, &shared);
+    let cached = Arc::new(Mutex::new(Some(producer.reserve(8).expect("cache lease"))));
+    let cache = Arc::downgrade(&cached);
+    shared.install_pressure_reclaimer(move || {
+        cache.upgrade().is_some_and(|cache| {
+            let retired = cache.lock().expect("cache lock").take();
+            retired.is_some()
+        })
+    });
+    let small = RequestMemory::with_shared_budget(1, &shared);
+    let query = RequestMemory::with_shared_budget(10, &shared);
+
+    // Act
+    let denied = small.reserve(2).expect_err("local ceiling stays in force");
+    let cached_after_local_refusal = cached.lock().expect("cache lock").is_some();
+    let admitted = query.reserve(5).expect("optional storage was reclaimed");
+
+    // Assert
+    assert_eq!(
+        denied,
+        MemoryBudgetError {
+            budget: 1,
+            requested: 2
+        }
+    );
+    assert!(cached_after_local_refusal);
+    assert!(cached.lock().expect("cache lock").is_none());
+    assert_eq!(shared.current_bytes(), 5);
+    assert_eq!(query.current_bytes(), admitted.bytes());
+}
+
+#[test]
+fn should_exclude_a_provisional_refusal_from_another_lease_peak() {
+    // Arrange
+    use std::sync::mpsc;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    let shared = RequestMemory::new(10);
+    let held = shared.reserve(5).expect("shared space already held");
+    let query = RequestMemory::with_shared_budget(20, &shared);
+    let (entered, pressure) = mpsc::channel();
+    let (resume, paused) = mpsc::channel();
+    let paused = Mutex::new(paused);
+    shared.install_pressure_reclaimer(move || {
+        entered.send(()).expect("notify the pressure test");
+        let _ = paused.lock().expect("pressure lock").recv();
+        false
+    });
+
+    // Act
+    let pending_query = query.clone();
+    let pending = std::thread::spawn(move || pending_query.reserve(6));
+    pressure
+        .recv_timeout(Duration::from_secs(10))
+        .expect("pending parent refusal");
+    let accepted = query.reserve(5).expect("remaining shared bytes");
+    let current = query.current_bytes();
+    let peak = query.peak_bytes();
+    resume.send(()).expect("finish the pending refusal");
+    let refused = pending.join().expect("pending worker exits");
+    drop((accepted, held));
+
+    // Assert
+    assert_eq!(current, 5);
+    assert_eq!(peak, 5);
+    assert_eq!(refused.expect_err("parent remained full").budget, 10);
+    assert_eq!(query.current_bytes(), 0);
+    assert_eq!(shared.current_bytes(), 0);
+}
+
+#[test]
 fn should_prioritize_cancellation_over_an_expired_deadline() {
     // Arrange
     let cancellation = RequestCancellation::new();

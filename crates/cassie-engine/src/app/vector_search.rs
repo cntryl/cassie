@@ -89,7 +89,7 @@ impl Cassie {
         input: VectorSearchInput<'_>,
         convert: impl FnOnce(QueryResult, &QueryExecutionControls) -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
-        let controls = QueryExecutionControls::from_limits(&self.runtime.limits(), Instant::now());
+        let controls = self.runtime.query_controls(Instant::now());
         let result = self
             .execute_vector_search_controlled(input, &controls)
             .and_then(|accounted| self.finalize_vector_search(accounted, &controls, convert));

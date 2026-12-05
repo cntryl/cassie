@@ -25,6 +25,10 @@ pub struct QuerySnapshot {
     pub errors_by_class: BTreeMap<String, u64>,
     pub current_accounted_memory_bytes: u64,
     pub peak_accounted_memory_bytes: u64,
+    /// Effective limit for live accounted requests and retained pgwire memory.
+    pub shared_memory_budget_bytes: Option<u64>,
+    pub shared_current_accounted_memory_bytes: u64,
+    pub shared_peak_accounted_memory_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]

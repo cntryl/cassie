@@ -1,5 +1,5 @@
 use crate::app::{Cassie, CassieError};
-use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
+use crate::runtime::QueryCancellationHandle;
 use serde_json::Value;
 
 fn resolve_collection(cassie: &Cassie, collection: &str) -> Result<String, CassieError> {
@@ -24,12 +24,9 @@ pub fn create_with_cancellation(
     body: &[u8],
     cancellation: &QueryCancellationHandle,
 ) -> Result<Value, CassieError> {
-    let limits = cassie.runtime().limits();
-    let controls = QueryExecutionControls::with_cancellation(
-        &limits,
-        std::time::Instant::now(),
-        cancellation.clone(),
-    );
+    let controls = cassie
+        .runtime()
+        .query_controls_with_cancellation(std::time::Instant::now(), cancellation.clone());
     let parsed =
         crate::runtime::accounted::json_arena::parse_value(body, &controls).map_err(|error| {
             match error {

@@ -1,9 +1,12 @@
 //! Owner-filtered portal retirement and explicit preparation adoption.
 
 use super::*;
-use crate::app::{Cassie, FailureAuthority};
+use crate::app::{Cassie, CassieError, FailureAuthority};
 use crate::config::CassieRuntimeConfig;
+use crate::runtime::QueryCancellationHandle;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Instant;
 
 fn fixture() -> (Arc<Cassie>, CassieSession, SessionState) {
     let cassie = Arc::new(
@@ -27,6 +30,101 @@ fn portal(name: &str) -> Portal {
         suspended: None,
         completed_command: None,
     }
+}
+
+#[test]
+fn should_charge_live_requests_and_retained_portals_to_one_runtime_budget() {
+    // Arrange
+    const BUDGET: usize = 64 * 1024;
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = BUDGET;
+    config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(BUDGET);
+    let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("memory fixture");
+    let other = Cassie::new_in_memory_with_config(config).expect("independent runtime");
+    let session = cassie.create_session("tester", None);
+    let mut state = SessionState::for_runtime(cassie.runtime());
+    let identity = FailureAuthority::capture(&session)
+        .identity()
+        .expect("bind owner");
+    state
+        .publish_bound_portal(portal("retained"), identity, None, cassie.runtime(), 1)
+        .expect("retain portal");
+    let portal_bytes = state.portal_memory_controls.current_query_memory_bytes();
+    assert!(portal_bytes > 0 && portal_bytes < BUDGET);
+    let cancellation = QueryCancellationHandle::new();
+    let owner = cassie
+        .runtime()
+        .query_controls_with_cancellation(Instant::now(), cancellation.clone());
+
+    // Act
+    let room = BUDGET - portal_bytes;
+    let lease = owner
+        .reserve_query_memory(room)
+        .expect("exact shared limit");
+    let overflow = owner.reserve_query_memory(1);
+    cancellation.cancel();
+    let interruption = owner.check_interruption();
+    drop(owner);
+    let blocked_query = cassie.execute_sql(&session, "SELECT 1", vec![]);
+    let saturated = cassie.runtime().snapshot().query;
+    let other_owner = other.runtime().query_controls(Instant::now());
+    let independent = other_owner.reserve_query_memory(BUDGET);
+    let removed = state.remove_portal("retained");
+    let without_portal = cassie.runtime().snapshot().query;
+    drop(lease);
+    let released = cassie.runtime().snapshot().query;
+
+    // Assert
+    assert!(matches!(overflow, Err(CassieError::ResourceLimit(_))));
+    assert!(matches!(interruption, Err(CassieError::QueryCanceled)));
+    assert!(matches!(blocked_query, Err(CassieError::ResourceLimit(_))));
+    assert!(independent.is_ok());
+    assert!(removed.is_some());
+    assert_eq!(saturated.shared_memory_budget_bytes, Some(BUDGET as u64));
+    assert_eq!(
+        saturated.shared_current_accounted_memory_bytes,
+        BUDGET as u64
+    );
+    assert_eq!(
+        without_portal.shared_current_accounted_memory_bytes,
+        room as u64
+    );
+    assert_eq!(released.shared_current_accounted_memory_bytes, 0);
+    assert_eq!(released.shared_peak_accounted_memory_bytes, BUDGET as u64);
+}
+
+#[test]
+fn should_keep_local_request_and_portal_limits_when_shared_accounting_is_unset() {
+    // Arrange
+    const BUDGET: usize = 64 * 1024;
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = BUDGET;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    let session = cassie.create_session("tester", None);
+    let mut state = SessionState::for_runtime(cassie.runtime());
+    let identity = FailureAuthority::capture(&session)
+        .identity()
+        .expect("bind owner");
+    state
+        .publish_bound_portal(portal("retained"), identity, None, cassie.runtime(), 1)
+        .expect("retain portal");
+    let owner = cassie.runtime().query_controls(Instant::now());
+
+    // Act
+    let at_local_limit = owner.reserve_query_memory(BUDGET);
+    let over_local_limit = owner.reserve_query_memory(1);
+    let metrics = cassie.runtime().snapshot().query;
+
+    // Assert
+    assert!(state.portal_memory_controls.current_query_memory_bytes() > 0);
+    assert!(at_local_limit.is_ok());
+    assert!(matches!(
+        over_local_limit,
+        Err(CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(metrics.shared_memory_budget_bytes, None);
+    assert_eq!(metrics.shared_current_accounted_memory_bytes, 0);
+    assert_eq!(metrics.shared_peak_accounted_memory_bytes, 0);
 }
 
 #[test]

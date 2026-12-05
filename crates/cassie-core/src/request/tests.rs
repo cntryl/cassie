@@ -129,7 +129,7 @@ fn should_keep_shared_memory_charged_until_its_retained_lease_drops() {
 }
 
 #[test]
-fn should_preserve_local_and_shared_reservations_when_growth_is_refused() {
+fn should_leave_reservation_totals_unchanged_on_refused_growth() {
     // Arrange
     let shared = RequestMemory::new(9);
     let first = RequestMemory::with_shared_budget(5, &shared);

@@ -33,7 +33,7 @@ fn portal(name: &str) -> Portal {
 }
 
 #[test]
-fn should_charge_live_requests_and_retained_portals_to_one_runtime_budget() {
+fn should_share_one_runtime_budget_across_requests_with_retained_portals() {
     // Arrange
     const BUDGET: usize = 64 * 1024;
     let mut config = CassieRuntimeConfig::default();
@@ -94,7 +94,7 @@ fn should_charge_live_requests_and_retained_portals_to_one_runtime_budget() {
 }
 
 #[test]
-fn should_keep_local_request_and_portal_limits_when_shared_accounting_is_unset() {
+fn should_keep_per_owner_limits_when_shared_accounting_is_unset() {
     // Arrange
     const BUDGET: usize = 64 * 1024;
     let mut config = CassieRuntimeConfig::default();

@@ -114,8 +114,19 @@ pub(crate) fn convert_group_key<R: RowAccess>(
 ) -> Result<(SemanticValue, QueryMemoryReservation), QueryError> {
     let scratch = accounting::type_scratch(row, expression, functions)?;
     let mut memory = controls.reserve_query_memory(scratch)?;
-    let data_type = crate::executor::array_order::expression_type(row, expression, functions);
-    let backing = accounting::grouping_conversion_bytes(value, data_type.as_ref(), controls)?;
+    let backing = match expression {
+        Expr::Column(name) => {
+            accounting::grouping_conversion_bytes(value, row.column_type(name), controls)?
+        }
+        Expr::Cast { data_type, .. } => {
+            accounting::grouping_conversion_bytes(value, Some(data_type), controls)?
+        }
+        _ => {
+            let data_type =
+                crate::executor::array_order::expression_type(row, expression, functions);
+            accounting::grouping_conversion_bytes(value, data_type.as_ref(), controls)?
+        }
+    };
     memory.try_grow(backing)?;
     let semantic =
         crate::executor::array_order::key(row, expression, value, functions, Some(controls))?;
@@ -126,7 +137,6 @@ pub(crate) fn convert_group_key<R: RowAccess>(
         )
         .into());
     }
-    drop(data_type);
     memory.shrink_to(retained);
     Ok((semantic, memory))
 }

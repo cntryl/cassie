@@ -123,6 +123,7 @@ fn apply_policy_change(
 ) -> Result<(), QueryError> {
     match action {
         AlterRetentionPolicyAction::SetDuration(duration) => {
+            scheduled::preserve_pending_duration_before_alter(metadata, duration);
             metadata.retention_duration.clone_from(duration);
             metadata.state = crate::catalog::RetentionPolicyState::Ready;
             metadata.last_error = None;
@@ -278,8 +279,7 @@ fn enforce(
     controls: &QueryExecutionControls,
 ) -> Result<(u64, u64, u64), QueryError> {
     let enforce_at = parse_timestamp(at)?;
-    let duration = parse_duration(&metadata.retention_duration)?;
-    let cutoff = enforce_at - duration;
+    let cutoff = retention_delete_before(enforce_at, &metadata.retention_duration)?;
     enforce_with_held_referential_gates(
         cassie,
         metadata,
@@ -366,14 +366,31 @@ pub(super) fn parse_duration(raw: &str) -> Result<time::Duration, QueryError> {
             "retention duration must be '<positive number> <unit>'".into(),
         ));
     }
-    match unit.to_ascii_lowercase().as_str() {
-        "minute" | "minutes" => Ok(time::Duration::minutes(amount)),
-        "hour" | "hours" => Ok(time::Duration::hours(amount)),
-        "day" | "days" => Ok(time::Duration::days(amount)),
-        _ => Err(QueryError::General(
-            "retention duration supports minutes, hours, or days".into(),
-        )),
-    }
+    let seconds_per_unit = match unit.to_ascii_lowercase().as_str() {
+        "minute" | "minutes" => 60,
+        "hour" | "hours" => 3_600,
+        "day" | "days" => 86_400,
+        _ => {
+            return Err(QueryError::General(
+                "retention duration supports minutes, hours, or days".into(),
+            ));
+        }
+    };
+    let seconds = amount.checked_mul(seconds_per_unit).ok_or_else(|| {
+        QueryError::General("retention duration exceeds the supported range".into())
+    })?;
+    Ok(time::Duration::seconds(seconds))
+}
+
+fn retention_delete_before(
+    enforce_at: OffsetDateTime,
+    raw: &str,
+) -> Result<OffsetDateTime, QueryError> {
+    enforce_at.checked_sub(parse_duration(raw)?).ok_or_else(|| {
+        QueryError::General(
+            "retention deletion boundary exceeds the supported timestamp range".into(),
+        )
+    })
 }
 
 pub(super) fn parse_timestamp(raw: &str) -> Result<OffsetDateTime, QueryError> {

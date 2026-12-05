@@ -11,7 +11,8 @@ use super::{
 };
 use crate::app::CassieError;
 use crate::catalog::{RetentionPolicyMeta, RetentionScheduleState};
-use crate::config::CassieRuntimeConfig;
+use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
+use crate::midge::adapter::StorageFamily;
 use crate::runtime::test_sync::join_test_thread;
 use crate::runtime::QueryCancellationHandle;
 use crate::sql::ast::{
@@ -675,4 +676,286 @@ fn should_reopen_a_policy_at_its_cursor_after_a_failed_batch() {
         before.pending_cutoff_us
     );
     assert_eq!(completed.pending_cutoff_us, None);
+}
+
+const DURATION_WINDOW: &str =
+    "ENFORCE RETENTION POLICY retention_policy DUE AT '2026-02-01T00:00:00Z'";
+const CHANGE_DURATION: &str = "ALTER RETENTION POLICY retention_policy RETAIN FOR '7 days'";
+
+fn open_duration_fixture() -> (LocalDirectory, Cassie) {
+    let directory = LocalDirectory(std::env::temp_dir().join(format!(
+        "cassie-retention-duration-{}",
+        uuid::Uuid::new_v4()
+    )));
+    let cassie = open_local(&directory.0);
+    for statement in [
+        "CREATE TABLE retention_events (id INT PRIMARY KEY, event_at TIMESTAMP NOT NULL)",
+        "CREATE RETENTION POLICY retention_policy ON retention_events USING event_at RETAIN FOR '30 days'",
+        "ALTER RETENTION POLICY retention_policy SCHEDULE DAILY START AT '2026-02-01T00:00:00Z'",
+    ] {
+        sql(&cassie, statement);
+    }
+    (directory, cassie)
+}
+
+fn seed_duration_fixture(cassie: &Cassie, count: u64) {
+    let documents = (1..=count)
+        .map(|id| {
+            (
+                Some(format!("{id:04}")),
+                serde_json::json!({"id": id, "event_at": "2026-01-24T00:00:00Z"}),
+            )
+        })
+        .collect();
+    cassie
+        .midge
+        .put_documents(TABLE, documents)
+        .expect("seed ordered retention rows");
+}
+
+fn reopen_duration_fixture(cassie: Cassie, directory: &LocalDirectory) -> Cassie {
+    cassie.shutdown();
+    drop(cassie);
+    open_local(&directory.0)
+}
+
+fn write_legacy_pending_policy(cassie: &Cassie, policy: &RetentionPolicyMeta) {
+    let (_, key, value) = cassie
+        .midge
+        .retention_policy_data_write(policy)
+        .expect("durable retention record");
+    let mut record: serde_json::Value = serde_json::from_slice(&value).expect("retention JSON");
+    record
+        .as_object_mut()
+        .expect("retention record object")
+        .remove("pending_retention_duration");
+    let legacy = serde_json::to_vec(&record).expect("pre-upgrade retention JSON");
+    cassie
+        .midge
+        .raw_put(StorageFamily::Data, &key, &legacy)
+        .expect("persist legacy pending policy");
+}
+
+#[test]
+fn should_keep_the_open_duration_for_due_batches_after_reopen() {
+    // Arrange
+    let (directory, cassie) = open_duration_fixture();
+    seed_duration_fixture(&cassie, 257);
+    let first = sql(&cassie, DURATION_WINDOW);
+    let pending = stored_policy(&cassie).expect("first batch progress");
+
+    // Act
+    sql(&cassie, CHANGE_DURATION);
+    let reopened = reopen_duration_fixture(cassie, &directory);
+    let recovered = reopened
+        .catalog
+        .get_retention_policy(POLICY)
+        .expect("hydrated pending window");
+    let resumed = sql(&reopened, DURATION_WINDOW);
+    let completed = stored_policy(&reopened).expect("original window completion");
+    let before_next_window = rows(&reopened);
+    let next = sql(
+        &reopened,
+        "ENFORCE RETENTION POLICY retention_policy DUE AT '2026-02-02T00:00:00Z'",
+    );
+
+    // Assert
+    assert_eq!(first.command(), "ENFORCE RETENTION 0");
+    assert!(pending.pending_cutoff_us.is_some());
+    assert_eq!(
+        cursor(&pending),
+        (pending.pending_cutoff_us, Some("0256"), 256, 0, 0)
+    );
+    assert_eq!(cursor(&recovered), cursor(&pending));
+    assert_eq!(recovered.retention_duration, "7 days");
+    assert_eq!(resumed.command(), "ENFORCE RETENTION 0");
+    assert_eq!(completed.last_deleted_rows, 0);
+    assert_eq!(
+        completed.last_successful_cutoff_us,
+        pending.pending_cutoff_us
+    );
+    assert_eq!(completed.pending_cutoff_us, None);
+    assert_eq!(before_next_window.len(), 257);
+    assert_eq!(next.command(), "ENFORCE RETENTION 256");
+    assert_eq!(rows(&reopened), vec![vec![Value::Int64(257)]]);
+}
+
+#[test]
+fn should_capture_a_legacy_pending_duration_before_alter() {
+    // Arrange
+    let (directory, cassie) = open_duration_fixture();
+    seed_duration_fixture(&cassie, 257);
+    let first = sql(&cassie, DURATION_WINDOW);
+    let pending = stored_policy(&cassie).expect("first batch progress");
+    write_legacy_pending_policy(&cassie, &pending);
+    let legacy = reopen_duration_fixture(cassie, &directory);
+
+    // Act
+    sql(&legacy, CHANGE_DURATION);
+    let reopened = reopen_duration_fixture(legacy, &directory);
+    let recovered = stored_policy(&reopened).expect("altered pending policy");
+    let replay = sql(
+        &reopened,
+        "ENFORCE RETENTION POLICY retention_policy AT '2026-02-02T00:00:00Z'",
+    );
+    let completed = stored_policy(&reopened).expect("original window completion");
+
+    // Assert
+    assert_eq!(first.command(), "ENFORCE RETENTION 0");
+    assert!(pending.pending_cutoff_us.is_some());
+    assert_eq!(cursor(&recovered), cursor(&pending));
+    assert_eq!(recovered.retention_duration, "7 days");
+    assert_eq!(replay.command(), "ENFORCE RETENTION 0");
+    assert_eq!(completed.last_deleted_rows, 0);
+    assert_eq!(
+        completed.last_successful_cutoff_us,
+        pending.pending_cutoff_us
+    );
+    assert_eq!(completed.pending_cutoff_us, None);
+    assert_eq!(rows(&reopened).len(), 257);
+}
+
+#[test]
+fn should_resume_a_legacy_window_after_correcting_its_unusable_duration() {
+    // Arrange
+    let (directory, cassie) = open_duration_fixture();
+    seed_duration_fixture(&cassie, 257);
+    sql(&cassie, DURATION_WINDOW);
+    let mut pending = stored_policy(&cassie).expect("first batch progress");
+    pending.retention_duration = format!("{} days", u64::MAX);
+    write_legacy_pending_policy(&cassie, &pending);
+    let legacy = reopen_duration_fixture(cassie, &directory);
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+
+    // Act
+    let failed = enforce(&legacy, RetentionEnforcementMode::At, DUE, &controls);
+    let after_failure = stored_policy(&legacy).expect("failed replay progress");
+    let rows_after_failure = rows(&legacy);
+    sql(
+        &legacy,
+        "ALTER RETENTION POLICY retention_policy RETAIN FOR '30 days'",
+    );
+    sql(&legacy, CHANGE_DURATION);
+    let reopened = reopen_duration_fixture(legacy, &directory);
+    let recovered = stored_policy(&reopened).expect("corrected pending policy");
+    let replay = enforce(
+        &reopened,
+        RetentionEnforcementMode::At,
+        "2026-03-02T00:00:00Z",
+        &controls,
+    );
+    let completed = stored_policy(&reopened).expect("original window completion");
+
+    // Assert
+    assert!(matches!(failed, Err(QueryError::General(_))));
+    assert_eq!(cursor(&after_failure), cursor(&pending));
+    assert_eq!(after_failure.pending_retention_duration, None);
+    assert!(after_failure.last_failure.is_some());
+    assert_eq!(rows_after_failure.len(), 257);
+    assert_eq!(cursor(&recovered), cursor(&pending));
+    assert_eq!(
+        recovered.pending_retention_duration.as_deref(),
+        Some("30 days")
+    );
+    assert_eq!(recovered.retention_duration, "7 days");
+    assert_eq!(recovered.last_failure, after_failure.last_failure);
+    assert_eq!(
+        replay.expect("corrected replay succeeds").command(),
+        "ENFORCE RETENTION 0"
+    );
+    assert_eq!(
+        completed.last_successful_cutoff_us,
+        pending.pending_cutoff_us
+    );
+    assert_eq!(completed.pending_cutoff_us, None);
+    assert_eq!(rows(&reopened), rows_after_failure);
+}
+
+#[test]
+fn should_reject_retention_duration_unit_overflow() {
+    // Arrange
+    let duration = format!("{} hours", i64::MAX);
+
+    // Act
+    let parsed = super::parse_duration(&duration);
+
+    // Assert
+    assert!(matches!(parsed, Err(QueryError::General(_))));
+}
+
+#[test]
+fn should_preserve_the_pending_cursor_when_its_saved_duration_cannot_be_subtracted() {
+    // Arrange
+    let cassie = fixture();
+    seed(&cassie, 1, EXPIRED);
+    let mut pending = stored_policy(&cassie).expect("scheduled policy");
+    let cutoff = time::Date::MIN.midnight().assume_utc();
+    pending.pending_cutoff_us = Some(super::timestamp_micros(cutoff).expect("stored cutoff"));
+    pending.pending_retention_duration = Some("1 day".into());
+    pending.pending_last_row_id = Some("0000".into());
+    pending.pending_scanned_rows = 1;
+    cassie
+        .midge
+        .put_retention_policy(&pending)
+        .expect("persist pending policy");
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+
+    // Act
+    let rejected = enforce(&cassie, RetentionEnforcementMode::At, DUE, &controls);
+    let after = stored_policy(&cassie).expect("pending policy after failed replay");
+
+    // Assert
+    assert!(matches!(rejected, Err(QueryError::General(_))));
+    assert_eq!(cursor(&after), cursor(&pending));
+    assert_eq!(
+        after.pending_retention_duration,
+        pending.pending_retention_duration
+    );
+    assert!(after.last_failure.is_some());
+    assert_eq!(rows(&cassie), vec![vec![Value::Int64(1)]]);
+}
+
+#[test]
+fn should_keep_the_duration_of_a_window_opened_by_a_failed_first_batch() {
+    // Arrange
+    let (directory, cassie) = open_duration_fixture();
+    seed_duration_fixture(&cassie, 1);
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: 0,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+
+    // Act
+    let failed = enforce(
+        &cassie,
+        RetentionEnforcementMode::DueAt,
+        "2026-02-01T00:00:00Z",
+        &controls,
+    );
+    let pending = stored_policy(&cassie).expect("failed first batch progress");
+    sql(&cassie, CHANGE_DURATION);
+    let reopened = reopen_duration_fixture(cassie, &directory);
+    let resumed = sql(&reopened, DURATION_WINDOW);
+    let completed = stored_policy(&reopened).expect("resumed policy");
+
+    // Assert
+    assert!(matches!(
+        failed,
+        Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+    ));
+    assert!(pending.pending_cutoff_us.is_some());
+    assert_eq!(cursor(&pending), (pending.pending_cutoff_us, None, 0, 0, 0));
+    assert!(pending.last_failure.is_some());
+    assert_eq!(resumed.command(), "ENFORCE RETENTION 0");
+    assert_eq!(completed.last_failure, pending.last_failure);
+    assert_eq!(
+        completed.last_successful_cutoff_us,
+        pending.pending_cutoff_us
+    );
+    assert_eq!(rows(&reopened), vec![vec![Value::Int64(1)]]);
 }

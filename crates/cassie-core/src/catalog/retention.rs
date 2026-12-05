@@ -20,6 +20,8 @@ pub struct RetentionPolicyMeta {
     pub next_due_at_us: Option<i64>,
     #[serde(default)]
     pub pending_cutoff_us: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_retention_duration: Option<String>,
     #[serde(default)]
     pub pending_last_row_id: Option<String>,
     #[serde(default)]
@@ -105,6 +107,7 @@ impl RetentionPolicyMeta {
             schedule_state: RetentionScheduleState::Unscheduled,
             next_due_at_us: None,
             pending_cutoff_us: None,
+            pending_retention_duration: None,
             pending_last_row_id: None,
             pending_scanned_rows: 0,
             pending_deleted_rows: 0,

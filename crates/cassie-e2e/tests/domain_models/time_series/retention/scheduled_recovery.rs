@@ -892,7 +892,7 @@ fn record_failure_then_successful_replay(path: &std::path::Path) -> String {
         )
         .unwrap();
     assert_eq!(first_batch.command(), "ENFORCE RETENTION 256");
-    replace_retention_duration(&cassie, "scheduled_failure_policy", "1 fortnight");
+    let scanned = replace_pending_scanned_rows(&cassie, u64::MAX);
     let first_failure = cassie
         .execute_sql(
             &session,
@@ -907,13 +907,7 @@ fn record_failure_then_successful_replay(path: &std::path::Path) -> String {
     assert_eq!(failed_progress[0][7], Value::String(first_failure.clone()));
     assert_eq!(failed_progress[0][8], Value::String(first_failure.clone()));
     assert_eq!(failed_progress[0][13], Value::String("error".to_owned()));
-    cassie
-        .execute_sql(
-            &session,
-            "ALTER RETENTION POLICY scheduled_failure_policy RETAIN FOR '1 day'",
-            vec![],
-        )
-        .unwrap();
+    assert_eq!(replace_pending_scanned_rows(&cassie, scanned), u64::MAX);
     let replay = cassie
         .execute_sql(
             &session,
@@ -925,6 +919,17 @@ fn record_failure_then_successful_replay(path: &std::path::Path) -> String {
     drop(session);
     drop(cassie);
     first_failure
+}
+
+fn replace_pending_scanned_rows(cassie: &Cassie, scanned: u64) -> u64 {
+    let mut metadata = cassie
+        .catalog
+        .get_retention_policy(&canonical_name("scheduled_failure_policy"))
+        .expect("scheduled policy metadata");
+    let previous = std::mem::replace(&mut metadata.pending_scanned_rows, scanned);
+    cassie.midge.put_retention_policy(&metadata).unwrap();
+    cassie.catalog.register_retention_policy(metadata);
+    previous
 }
 
 fn reopen_after_successful_replay(

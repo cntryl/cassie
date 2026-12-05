@@ -599,6 +599,7 @@ metadata_heap!(crate::catalog::retention::RetentionPolicyMeta {
     schedule_state,
     next_due_at_us,
     pending_cutoff_us,
+    pending_retention_duration,
     pending_last_row_id,
     pending_scanned_rows,
     pending_deleted_rows,

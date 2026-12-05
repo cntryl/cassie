@@ -76,8 +76,22 @@ FROM pg_catalog.pg_retention_policies
 WHERE policy_name = 'events_retention';
 ```
 
-`pending_cutoff` is the original `DUE AT` instant, not the row deletion
-boundary. Rows are eligible when `event_at < pending_cutoff - retention_duration`.
+`pending_cutoff` records the original `DUE AT` instant. Cassie saves the configured
+retention duration when the window opens. Each batch uses that duration to test
+`event_at < pending_cutoff - saved_duration`, including after a restart or a
+change to the policy. The changed duration takes effect when the next window
+opens.
+
+After an upgrade, a previously pending window without a saved duration adopts
+the current stored policy duration before its first replay or before that
+duration is changed, provided the duration can be applied to the saved cutoff.
+If it cannot, replay reports an error and preserves the cutoff, cursor, and
+rows. A corrective `ALTER RETENTION POLICY ... RETAIN FOR` saves the first usable
+duration for that cutoff. An already saved duration remains authoritative. If
+it cannot be applied, replay reports an error and preserves progress.
+A duration changed before the upgrade cannot be recovered from the old window
+record.
+
 Progress remains pending while another row follows the current page. The
 tick that reaches the end completes the window, including when exactly 256
 rows remain. It moves the completed counters to `last_deleted_rows` and

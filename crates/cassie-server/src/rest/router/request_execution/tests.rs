@@ -194,6 +194,180 @@ fn should_retain_registered_operation_until_disconnected_worker_finishes() {
 }
 
 #[test]
+fn should_return_499_when_an_owner_cancels_a_committed_response_after_the_timer() {
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let cassie = Arc::new(
+        Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+            .expect("memory Cassie"),
+    );
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    cassie
+        .execute_sql(&session, "CREATE TABLE late_cancel_rows (id INT)", vec![])
+        .expect("table");
+    let id = Uuid::new_v4();
+    let cancellation = QueryCancellationHandle::new();
+    let registration =
+        crate::rest::query_operations::register(id, "owner".into(), cancellation.clone())
+            .expect("register query");
+    let (allow_timer, timer) = tokio::sync::oneshot::channel();
+    let (entered, converter) = tokio::sync::oneshot::channel();
+    let (resume, blocked) = std::sync::mpsc::sync_channel(1);
+    let guard = Duration::from_secs(10);
+
+    // Act
+    let (status, acknowledged) = runtime.block_on(async {
+        lifecycle_test_hooks::arm(lifecycle_test_hooks::Probe {
+            timer: Some(timer),
+            ..lifecycle_test_hooks::Probe::default()
+        });
+        let worker_cassie = Arc::clone(&cassie);
+        let worker_cancellation = cancellation.clone();
+        let request = tokio::spawn(async move {
+            run_rest_blocking_route_with_cancellation(
+                worker_cassie,
+                &Method::POST,
+                "/api/v1/admin/query/execute",
+                Instant::now(),
+                "rest_admin_query_execute",
+                (worker_cancellation, false, Some(registration)),
+                move |cassie, cancellation| {
+                    cassie.execute_sql_with_cancellation_converted(
+                        &session,
+                        "INSERT INTO late_cancel_rows VALUES (42) RETURNING id",
+                        vec![],
+                        cancellation,
+                        |_, controls| {
+                            entered.send(()).expect("converter observed");
+                            blocked.recv_timeout(guard).expect("release converter");
+                            controls.check_interruption()?;
+                            Ok(super::super::json_response(StatusCode::OK, &"completed"))
+                        },
+                    )
+                },
+            )
+            .await
+        });
+        tokio::time::timeout(guard, converter)
+            .await
+            .expect("converter hang guard")
+            .expect("response converter started");
+        allow_timer.send(()).expect("HTTP timer observed");
+        tokio::time::timeout(guard, cancellation.wait_canceled())
+            .await
+            .expect("timer cancellation recorded");
+        let mut cancel = std::pin::pin!(crate::rest::query_operations::cancel(id, "owner", guard));
+        poll_fn(|context| {
+            assert!(cancel.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        resume.send(()).expect("converter still owned");
+        let status = tokio::time::timeout(guard, request)
+            .await
+            .expect("response hang guard")
+            .expect("response task")
+            .err()
+            .map(|(status, _)| status.as_u16());
+        (status, cancel.await)
+    });
+    let peer = cassie.create_session("root", None);
+    let row = cassie
+        .execute_sql(&peer, "SELECT id FROM late_cancel_rows", vec![])
+        .expect("committed row");
+
+    // Assert
+    assert_eq!(acknowledged, Ok(()));
+    assert_eq!(status, Some(499));
+    assert_eq!(row.rows(), &[vec![crate::types::Value::Int64(42)]]);
+}
+
+#[test]
+fn should_cancel_unregistered_response_when_dropped_during_post_timer_join() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let cassie = Arc::new(
+        Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+            .expect("memory Cassie"),
+    );
+    cassie.startup().expect("startup");
+    let cancellation = QueryCancellationHandle::new();
+    let (allow_timer, timer) = tokio::sync::oneshot::channel();
+    let (entered, converter) = tokio::sync::oneshot::channel();
+    let (outcome, observed) = tokio::sync::oneshot::channel();
+    let (resume, blocked) = std::sync::mpsc::sync_channel(1);
+    let guard = Duration::from_secs(10);
+
+    // Act
+    let status = runtime.block_on(async {
+        lifecycle_test_hooks::arm(lifecycle_test_hooks::Probe {
+            timer: Some(timer),
+            ..lifecycle_test_hooks::Probe::default()
+        });
+        let execution = RestRequestExecution::with_cancellation(guard, cancellation.clone());
+        let request = tokio::spawn(async move {
+            execution
+                .run_blocking(
+                    cassie,
+                    "rest_admin_query_execute",
+                    move |cassie, cancellation| {
+                        let session = cassie.create_session("root", None);
+                        let result = cassie.execute_sql_with_cancellation_converted(
+                            &session,
+                            "SELECT 1",
+                            vec![],
+                            cancellation,
+                            |_, controls| {
+                                entered.send(()).expect("converter observed");
+                                blocked.recv_timeout(guard).expect("release converter");
+                                controls.check_interruption()
+                            },
+                        );
+                        outcome
+                            .send(
+                                result
+                                    .as_ref()
+                                    .err()
+                                    .map(|error| error.descriptor().http_status),
+                            )
+                            .expect("worker outcome observed");
+                        result
+                    },
+                )
+                .await
+        });
+        tokio::time::timeout(guard, converter)
+            .await
+            .expect("converter hang guard")
+            .expect("response converter started");
+        allow_timer.send(()).expect("HTTP timer observed");
+        tokio::time::timeout(guard, cancellation.wait_canceled())
+            .await
+            .expect("timer cancellation recorded");
+        request.abort();
+        assert!(request.await.expect_err("request dropped").is_cancelled());
+        resume.send(()).expect("worker still owned");
+        tokio::time::timeout(guard, observed)
+            .await
+            .expect("worker hang guard")
+            .expect("worker reported outcome")
+    });
+
+    // Assert
+    assert_eq!(status, Some(499));
+}
+
+#[test]
 fn should_reject_rest_login_at_capacity_before_debiting_credentials() {
     // Arrange
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {

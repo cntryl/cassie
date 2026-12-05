@@ -10,15 +10,18 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 thread_local! {
-    static EXPLAIN_REPORT_TIMER: Cell<Option<QueryCancellationHandle>> = const { Cell::new(None) };
+    static EXPLAIN_REPORT_TIMER: Cell<Option<(QueryCancellationHandle, bool)>> = const { Cell::new(None) };
     static EXPLAIN_REPORT_QUERY_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 pub(super) fn on_explain_report_started(
     controls: &QueryExecutionControls,
 ) -> QueryExecutionControls {
-    if let Some(cancellation) = EXPLAIN_REPORT_TIMER.take() {
+    if let Some((cancellation, cancel_explicitly)) = EXPLAIN_REPORT_TIMER.take() {
         assert!(cancellation.cancel_for_rest_deadline());
+        if cancel_explicitly {
+            cancellation.cancel();
+        }
     }
     let mut controls = controls.clone();
     if let Some(deadline) = EXPLAIN_REPORT_QUERY_DEADLINE.take() {
@@ -61,6 +64,7 @@ fn should_preserve_committed_rest_sql_when_timer_fires_during_conversion() {
             &cancellation,
             |result, controls| {
                 assert!(cancellation.cancel_for_rest_deadline());
+                assert!(!controls.is_canceled());
                 controls.check_interruption()?;
                 Ok(result)
             },
@@ -112,7 +116,7 @@ fn should_preserve_committed_rest_explain_when_timer_fires_before_report() {
             Instant::now() + Duration::from_secs(30),
         );
         assert!(EXPLAIN_REPORT_TIMER
-            .replace(Some(cancellation.clone()))
+            .replace(Some((cancellation.clone(), false)))
             .is_none());
         cassie.execute_sql_with_cancellation_converted(
             &session,
@@ -204,6 +208,40 @@ fn should_preserve_independent_query_deadline_during_rest_explain_report() {
         .err()
         .expect("the independent deadline ended the report");
     assert_eq!(error.descriptor().http_status, 504);
+    assert_eq!(error.descriptor().sql_state, "57014");
+}
+
+#[test]
+fn should_cancel_a_completed_rest_explain_report_after_the_timer_fires() {
+    // Arrange
+    let (cassie, session) = rest_explain_fixture();
+    let cancellation = QueryCancellationHandle::new();
+
+    // Act
+    let result = {
+        let _rest = PublicationControlScope::enter_for_rest(
+            &cancellation,
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert!(EXPLAIN_REPORT_TIMER
+            .replace(Some((cancellation.clone(), true)))
+            .is_none());
+        cassie.execute_sql_with_cancellation_converted(
+            &session,
+            "EXPLAIN ANALYZE INSERT INTO rest_explain_rows VALUES (42) RETURNING value",
+            vec![],
+            &cancellation,
+            |result, _| Ok(result),
+        )
+    };
+
+    // Assert
+    assert!(EXPLAIN_REPORT_TIMER.take().is_none());
+    assert_committed_explain_row(&cassie);
+    let error = result
+        .err()
+        .expect("late explicit cancellation interrupts rendering");
+    assert_eq!(error.descriptor().http_status, 499);
     assert_eq!(error.descriptor().sql_state, "57014");
 }
 

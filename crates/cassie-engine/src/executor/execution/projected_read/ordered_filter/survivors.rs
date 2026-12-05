@@ -1,22 +1,32 @@
 //! Keep the ordered filter's survivor rows and their slot reservation together.
 use crate::app::CassieError;
 use crate::executor::batch::BatchRow;
-use crate::runtime::accounted::AccountedVec;
+use crate::runtime::owned_memory::grow_vec;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
-pub(super) struct OrderedSurvivors(AccountedVec<BatchRow>);
+pub(super) struct OrderedSurvivors {
+    rows: Vec<BatchRow>,
+    slots: QueryMemoryReservation,
+}
 
 impl OrderedSurvivors {
     pub(super) fn new(controls: &QueryExecutionControls) -> Result<Self, CassieError> {
-        AccountedVec::try_new(controls).map(Self)
+        Ok(Self {
+            rows: Vec::new(),
+            slots: controls.reserve_query_memory(0)?,
+        })
     }
 
     pub(super) fn try_push(&mut self, row: BatchRow) -> Result<(), CassieError> {
-        self.0.try_push_with(0, || row)
+        // Rows already own their own payload leases. Grow only the directory,
+        // keeping its old allocation admitted while the replacement is built.
+        grow_vec(&mut self.rows, 1, &mut self.slots)?;
+        self.rows.push(row);
+        Ok(())
     }
 
     pub(super) fn into_parts(self) -> (Vec<BatchRow>, QueryMemoryReservation) {
-        self.0.into_parts()
+        (self.rows, self.slots)
     }
 }
 

@@ -4,6 +4,7 @@ use std::time::Instant;
 use super::*;
 use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
+use crate::types::Value;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(

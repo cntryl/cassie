@@ -323,9 +323,9 @@ pub(super) fn keyed_rows_bytes_with_nulls<T>(
 mod tests {
     use std::time::Instant;
 
+    use super::super::combine_rows;
     use super::*;
     use crate::config::CassieRuntimeLimits;
-    use crate::executor::execution::source_rows::combine_rows;
 
     const SLOT_BYTES: usize = size_of::<BatchRow>();
 

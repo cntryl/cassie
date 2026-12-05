@@ -193,10 +193,10 @@ fn canonical_conflict_probe_payload(
     payload: &serde_json::Value,
     controls: &crate::runtime::QueryExecutionControls,
 ) -> Result<crate::runtime::accounted::Accounted<serde_json::Value>, QueryError> {
-    use super::super::index_probe_canonicalization::{
+    use crate::app::CassieError;
+    use crate::executor::execution::index_probe_canonicalization::{
         canonicalize_typed_index_probe, probe_field_type,
     };
-    use crate::app::CassieError;
     use crate::runtime::accounted::json::retained_bytes;
 
     let mut memory =

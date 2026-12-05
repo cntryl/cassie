@@ -4,9 +4,12 @@ impl Cassie {
     #[must_use]
     pub fn health(&self) -> serde_json::Value {
         let recovery_required = self.check_storage_recovery_required().is_err();
-        let ready = self.is_started() && !recovery_required;
+        let cloud_unavailable = self.midge.cloud_writer_unavailable();
+        let ready = self.is_started() && !recovery_required && !cloud_unavailable;
         let status = if recovery_required {
             "recovery_required"
+        } else if cloud_unavailable {
+            "storage_unavailable"
         } else if ready {
             "ok"
         } else {

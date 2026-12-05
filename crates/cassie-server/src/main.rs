@@ -1,14 +1,45 @@
+use cassie::app::ServerOpenFailure;
 use cassie::shutdown::Shutdown;
 use cassie::{Cassie, CassieError, CassieRuntimeConfig};
 use std::future::Future;
 use std::pin::Pin;
+use std::process::{ExitCode, Termination};
 use std::sync::Arc;
 
 mod observability;
 mod server_resources;
 mod server_storage;
 
-fn main() -> Result<(), CassieError> {
+#[derive(Debug)]
+enum ServerFailure {
+    Error(Box<CassieError>),
+    CloudWriterLeaseLost,
+}
+
+impl From<CassieError> for ServerFailure {
+    fn from(error: CassieError) -> Self {
+        Self::Error(Box::new(error))
+    }
+}
+
+enum OpenedServer {
+    Ready(Arc<Cassie>, Arc<Shutdown>),
+    CloudWriterLeaseLost,
+}
+
+fn main() -> ExitCode {
+    process_status(run_process())
+}
+
+fn process_status(result: Result<(), ServerFailure>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(ServerFailure::CloudWriterLeaseLost) => ExitCode::from(75),
+        Err(ServerFailure::Error(error)) => Err::<(), _>(*error).report(),
+    }
+}
+
+fn run_process() -> Result<(), ServerFailure> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -20,20 +51,23 @@ fn main() -> Result<(), CassieError> {
     let mut metrics = None;
 
     let result = runtime.block_on(async {
-        let mut config = CassieRuntimeConfig::from_server_env()?;
+        let mut config = CassieRuntimeConfig::from_server_env().map_err(CassieError::from)?;
         server_resources::configure(&mut config)?;
         let data_dir =
             std::env::var("CASSIE_STORAGE_PATH").unwrap_or_else(|_| "./.cassie".to_string());
         let storage_config = config.clone();
         let mut stop = std::pin::pin!(shutdown_signal()?);
         let opened = server_storage::open_with_retry(
-            move || Cassie::try_open_for_server(&data_dir, storage_config.clone()),
+            move || open_server_attempt(&data_dir, storage_config.clone()),
             stop.as_mut(),
             server_storage::CLOUD_WRITER_LEASE_GRACE,
         )
         .await?;
-        let Some(cassie) = opened.map(Arc::new) else {
+        let Some(opened) = opened else {
             return Ok(());
+        };
+        let OpenedServer::Ready(cassie, lease_lost) = opened else {
+            return Err(ServerFailure::CloudWriterLeaseLost);
         };
         let native_memory = cassie.midge.native_memory_configuration();
         tracing::info!(
@@ -43,30 +77,44 @@ fn main() -> Result<(), CassieError> {
             "Opened storage with effective native memory limits"
         );
         metrics = observability::metrics::init(cassie.runtime());
-        run(cassie, config, stop).await
+        run(cassie, config, stop, &lease_lost).await
     });
+    if matches!(result, Err(ServerFailure::CloudWriterLeaseLost)) {
+        tracing::error!("Cloud writer lease lost; exiting so the supervisor restarts Cassie");
+    }
     observability::metrics::shutdown(metrics);
     observability::shutdown(traces);
     result
+}
+
+fn open_server_attempt(
+    data_dir: &str,
+    config: CassieRuntimeConfig,
+) -> Result<OpenedServer, ServerOpenFailure> {
+    let lease_lost = Arc::new(Shutdown::new());
+    let notify = Arc::clone(&lease_lost);
+    match Cassie::try_open_for_server_with_lease_loss(data_dir, config, move || notify.request()) {
+        Ok(cassie) => Ok(OpenedServer::Ready(Arc::new(cassie), lease_lost)),
+        Err(_) if lease_lost.is_requested() => Ok(OpenedServer::CloudWriterLeaseLost),
+        Err(error) => Err(error),
+    }
 }
 
 async fn run(
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
     mut stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
-) -> Result<(), CassieError> {
+    lease_lost: &Shutdown,
+) -> Result<(), ServerFailure> {
     if let Some(signal) = observed_shutdown(stop.as_mut()).await {
-        drop_cassie(cassie).await?;
-        return signal;
+        return finish_server(cassie, signal.map_err(ServerFailure::from)).await;
     }
-    if let Err(error) = cassie.startup() {
-        drop_cassie(cassie).await?;
-        return Err(error);
+    if let Err(error) = start_with_lease_authority(&cassie, lease_lost) {
+        return finish_server(cassie, Err(error)).await;
     }
 
     if let Some(signal) = observed_shutdown(stop.as_mut()).await {
-        drop_cassie(cassie).await?;
-        return signal;
+        return finish_server(cassie, signal.map_err(ServerFailure::from)).await;
     }
 
     let shutdown = Arc::new(Shutdown::new());
@@ -83,9 +131,19 @@ async fn run(
         config.admin_ui_dir.clone().into(),
     ));
 
-    let result = supervise_listeners(&shutdown, pgwire, rest, stop, None).await;
-    drop_cassie(cassie).await?;
-    result
+    let result = supervise_listeners(&shutdown, pgwire, rest, stop, Some(lease_lost)).await;
+    finish_server(cassie, result).await
+}
+
+fn start_with_lease_authority(cassie: &Cassie, lease_lost: &Shutdown) -> Result<(), ServerFailure> {
+    if lease_lost.is_requested() {
+        return Err(ServerFailure::CloudWriterLeaseLost);
+    }
+    let startup = cassie.startup();
+    if lease_lost.is_requested() {
+        return Err(ServerFailure::CloudWriterLeaseLost);
+    }
+    startup.map_err(ServerFailure::from)
 }
 
 async fn supervise_listeners(
@@ -93,25 +151,47 @@ async fn supervise_listeners(
     mut pgwire: tokio::task::JoinHandle<Result<(), CassieError>>,
     mut rest: tokio::task::JoinHandle<Result<(), CassieError>>,
     mut stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
-    _cloud_writer_lease_lost: Option<&Shutdown>,
-) -> Result<(), CassieError> {
+    cloud_writer_lease_lost: Option<&Shutdown>,
+) -> Result<(), ServerFailure> {
     tokio::select! {
         pgwire_result = &mut pgwire => {
             shutdown.request();
             let rest_result = join_server(rest).await;
-            listener_result(pgwire_result).and(rest_result)
+            listener_result(pgwire_result).and(rest_result).map_err(ServerFailure::from)
         }
         rest_result = &mut rest => {
             shutdown.request();
             let pgwire_result = join_server(pgwire).await;
-            listener_result(rest_result).and(pgwire_result)
+            listener_result(rest_result).and(pgwire_result).map_err(ServerFailure::from)
         }
         signal = &mut stop => {
             shutdown.request();
-            let (pgwire_result, rest_result) = tokio::join!(join_server(pgwire), join_server(rest));
-            signal.and(pgwire_result).and(rest_result)
+            signal.and(drain_listeners(pgwire, rest).await).map_err(ServerFailure::from)
+        }
+        () = wait_for_cloud_writer_lease_loss(cloud_writer_lease_lost) => {
+            shutdown.request();
+            if let Err(error) = drain_listeners(pgwire, rest).await {
+                tracing::warn!(%error, "Listener cleanup failed after cloud writer lease loss");
+            }
+            Err(ServerFailure::CloudWriterLeaseLost)
         }
     }
+}
+
+async fn wait_for_cloud_writer_lease_loss(lease_lost: Option<&Shutdown>) {
+    if let Some(lease_lost) = lease_lost {
+        lease_lost.wait().await;
+    } else {
+        std::future::pending().await;
+    }
+}
+
+async fn drain_listeners(
+    pgwire: tokio::task::JoinHandle<Result<(), CassieError>>,
+    rest: tokio::task::JoinHandle<Result<(), CassieError>>,
+) -> Result<(), CassieError> {
+    let (pgwire_result, rest_result) = tokio::join!(join_server(pgwire), join_server(rest));
+    pgwire_result.and(rest_result)
 }
 
 async fn observed_shutdown(
@@ -129,6 +209,21 @@ async fn drop_cassie(cassie: Arc<Cassie>) -> Result<(), CassieError> {
     tokio::task::spawn_blocking(move || drop(cassie))
         .await
         .map_err(|error| CassieError::Execution(format!("Cassie shutdown task failed: {error}")))
+}
+
+async fn finish_server(
+    cassie: Arc<Cassie>,
+    result: Result<(), ServerFailure>,
+) -> Result<(), ServerFailure> {
+    let dropped = drop_cassie(cassie).await;
+    if matches!(result, Err(ServerFailure::CloudWriterLeaseLost)) {
+        if let Err(error) = dropped {
+            tracing::warn!(%error, "Storage cleanup failed after cloud writer lease loss");
+        }
+    } else {
+        dropped?;
+    }
+    result
 }
 
 async fn join_server(
@@ -172,7 +267,10 @@ fn shutdown_signal() -> Result<impl Future<Output = Result<(), CassieError>>, Ca
 
 #[cfg(test)]
 mod server_shutdown_tests {
-    use super::{supervise_listeners, Arc, CassieError, Future, Pin, Shutdown};
+    use super::{
+        process_status, supervise_listeners, Arc, CassieError, ExitCode, Future, Pin,
+        ServerFailure, Shutdown,
+    };
     use std::future::{pending, poll_fn, ready};
     use std::task::Poll;
     use std::time::Duration;
@@ -182,6 +280,7 @@ mod server_shutdown_tests {
     const HANG_GUARD: Duration = Duration::from_secs(10);
 
     type Outcome = Result<(), CassieError>;
+    type Supervision = Result<(), ServerFailure>;
 
     fn runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread()
@@ -204,9 +303,9 @@ mod server_shutdown_tests {
     }
 
     async fn finish_supervision(
-        before_release: Poll<Outcome>,
-        supervision: Pin<&mut impl Future<Output = Outcome>>,
-    ) -> Outcome {
+        before_release: Poll<Supervision>,
+        supervision: Pin<&mut impl Future<Output = Supervision>>,
+    ) -> Supervision {
         match before_release {
             Poll::Pending => tokio::time::timeout(HANG_GUARD, supervision)
                 .await
@@ -230,8 +329,13 @@ mod server_shutdown_tests {
             let (rest, release_rest) =
                 held_listener(Err(CassieError::Execution("rest failed".into())));
             let mut stop = std::pin::pin!(ready(Ok(())));
-            let mut supervision =
-                std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut(), None));
+            let mut supervision = std::pin::pin!(supervise_listeners(
+                &shutdown,
+                pgwire,
+                rest,
+                stop.as_mut(),
+                None
+            ));
 
             // Act
             assert!(poll_once(supervision.as_mut()).await.is_pending());
@@ -246,7 +350,10 @@ mod server_shutdown_tests {
 
             // Assert
             assert!(draining, "REST cleanup was still held");
-            assert!(matches!(outcome, Err(CassieError::Execution(message)) if message == "pgwire failed"));
+            assert!(
+                matches!(outcome, Err(ServerFailure::Error(error)) if matches!(error.as_ref(),
+                CassieError::Execution(message) if message == "pgwire failed"))
+            );
         });
     }
 
@@ -259,8 +366,13 @@ mod server_shutdown_tests {
             let rest = tokio::spawn(pending());
             rest.abort();
             let mut stop = std::pin::pin!(pending());
-            let mut supervision =
-                std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut(), None));
+            let mut supervision = std::pin::pin!(supervise_listeners(
+                &shutdown,
+                pgwire,
+                rest,
+                stop.as_mut(),
+                None
+            ));
 
             // Act
             let before_release = tokio::time::timeout(HANG_GUARD, async {
@@ -278,7 +390,10 @@ mod server_shutdown_tests {
 
             // Assert
             assert!(draining, "pgwire cleanup was still held");
-            assert!(matches!(outcome, Err(CassieError::Execution(message)) if message.contains("cancelled")));
+            assert!(
+                matches!(outcome, Err(ServerFailure::Error(error)) if matches!(error.as_ref(),
+                CassieError::Execution(message) if message.contains("cancelled")))
+            );
         });
     }
 
@@ -295,9 +410,15 @@ mod server_shutdown_tests {
                 Err(CassieError::Execution("pgwire failed".into()))
             });
             let (rest, release_rest) = held_listener(Ok(()));
-            let mut stop = std::pin::pin!(ready(Err(CassieError::Execution("signal failed".into()))));
-            let mut supervision =
-                std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut(), None));
+            let mut stop =
+                std::pin::pin!(ready(Err(CassieError::Execution("signal failed".into()))));
+            let mut supervision = std::pin::pin!(supervise_listeners(
+                &shutdown,
+                pgwire,
+                rest,
+                stop.as_mut(),
+                None
+            ));
 
             // Act
             let both_held = poll_once(supervision.as_mut()).await;
@@ -317,8 +438,14 @@ mod server_shutdown_tests {
             let outcome = finish_supervision(rest_held, supervision).await;
 
             // Assert
-            assert!(latched && draining, "shutdown must latch while cleanup is held");
-            assert!(matches!(outcome, Err(CassieError::Execution(message)) if message == "signal failed"));
+            assert!(
+                latched && draining,
+                "shutdown must latch while cleanup is held"
+            );
+            assert!(
+                matches!(outcome, Err(ServerFailure::Error(error)) if matches!(error.as_ref(),
+                CassieError::Execution(message) if message == "signal failed"))
+            );
         });
     }
 
@@ -354,7 +481,8 @@ mod server_shutdown_tests {
                 draining,
                 "supervisor must retain admitted cleanup ownership"
             );
-            assert!(outcome.is_err(), "a fenced writer must fail after draining");
+            assert!(matches!(&outcome, Err(ServerFailure::CloudWriterLeaseLost)));
+            assert_eq!(process_status(outcome), ExitCode::from(75));
         });
     }
 }

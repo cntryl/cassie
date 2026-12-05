@@ -29,15 +29,20 @@ before switching the server certificate.
 
 ## Cloud writer lease loss
 
-When Midge fences the cloud writer after losing its lease, Cassie shuts down
-and exits with status `75`. While it can still answer probes, `/health`
-reports `ready: false` and `/readyz`, `/healthz`, and `/startupz` return
-HTTP `503`. Cassie stops admitting work, waits for admitted cleanup, and logs
-the lease loss before exiting.
+In cloud mode without `CASSIE_STORAGE_WRITER_GENERATION`, Midge's terminal
+lease-loss notification makes Cassie shut down and exit with status `75`.
+After cloud lease loss or writer retirement, `/health` reports `ready: false`
+and `/readyz`, `/healthz`, and `/startupz` return HTTP `503` while the
+server can still answer probes. On a lease-loss shutdown, Cassie stops
+admitting work, waits for admitted cleanup, and logs the lease loss before
+exiting.
 
 Use a restart-on-failure policy for cloud-backed Cassie. A replacement opens
 storage through ordinary startup and must obtain the writer lease before it
-serves traffic.
+serves traffic. When `CASSIE_STORAGE_WRITER_GENERATION` is configured, manage
+replacement with a strictly increasing generation. Native health also becomes
+unavailable on directed retirement, so its boolean does not trigger an
+automatic same-generation restart.
 
 ## Fargate and Azure Container Apps
 

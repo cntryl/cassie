@@ -64,7 +64,7 @@ impl<'a> RowMutation<'a> {
         let merge_fields = merge
             .into_iter()
             .flat_map(|statement| &statement.clauses)
-            .flat_map(|clause| match &clause.action {
+            .map(|clause| match &clause.action {
                 MergeAction::Update {
                     assignments,
                     row_subqueries,

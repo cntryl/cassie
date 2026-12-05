@@ -303,6 +303,13 @@ worker admission counters. `pgwire.active_overflow_connections`,
 `rest.active_blocking_workers` report current usage across the shared runtime.
 The password-worker gauge includes REST and pgwire password authentication.
 
+An admitted pgwire password handshake can wait up to 250 milliseconds for a
+shared password worker. The handshake deadline or server shutdown can end the
+wait sooner. The connection and pending-handshake limits bound how many
+clients can wait. If a worker is still unavailable when this wait expires,
+Cassie returns SQLSTATE `53300`. Waiting and capacity rejections do not use
+authentication rate-limit credit.
+
 ### Finite Linux container memory
 
 When the server can resolve a finite cgroup v2 memory limit for its own

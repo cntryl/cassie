@@ -6,6 +6,7 @@ use super::{
 };
 use crate::catalog::{canonical_schema_name, DEFAULT_SCHEMA};
 use crate::midge::adapter::EnvironmentOpenFailure;
+use std::num::NonZeroUsize;
 
 /// One server storage-open failure, before startup hydration.
 #[doc(hidden)]
@@ -100,7 +101,7 @@ impl Cassie {
         data_dir: impl AsRef<Path>,
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, ServerOpenFailure> {
-        Self::try_open_for_server_inner(data_dir.as_ref(), runtime_config, None)
+        Self::try_open_for_server_inner(data_dir.as_ref(), runtime_config, None, None)
     }
 
     /// Attempts a server open with a nonblocking native cloud lease-loss notification.
@@ -112,9 +113,28 @@ impl Cassie {
         runtime_config: CassieRuntimeConfig,
         on_lease_loss: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, ServerOpenFailure> {
+        Self::try_open_for_server_with_cloud_flush_cap(
+            data_dir,
+            runtime_config,
+            None,
+            on_lease_loss,
+        )
+    }
+
+    /// Attempts a server open with a container-derived runtime cloud flush cap and lease-loss notification.
+    /// # Errors
+    /// Separates an ordinary cloud writer-lease conflict from other startup failures.
+    #[doc(hidden)]
+    pub fn try_open_for_server_with_cloud_flush_cap(
+        data_dir: impl AsRef<Path>,
+        runtime_config: CassieRuntimeConfig,
+        cloud_flush_cap: Option<NonZeroUsize>,
+        on_lease_loss: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, ServerOpenFailure> {
         Self::try_open_for_server_inner(
             data_dir.as_ref(),
             runtime_config,
+            cloud_flush_cap,
             Some(Box::new(on_lease_loss)),
         )
     }
@@ -122,17 +142,19 @@ impl Cassie {
     fn try_open_for_server_inner(
         data_dir: &Path,
         runtime_config: CassieRuntimeConfig,
+        cloud_flush_cap: Option<NonZeroUsize>,
         on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
     ) -> Result<Self, ServerOpenFailure> {
         runtime_config
             .limits
             .validate_admission_limits()
             .map_err(|error| ServerOpenFailure::Terminal(Box::new(error.into())))?;
-        let midge = Midge::open_environment_storage_with_lease_loss(
+        let midge = Midge::open_environment_storage_with_cloud_flush_cap(
             data_dir,
             &runtime_config.database,
             runtime_config.storage_memory_budget_bytes,
             runtime_config.storage_memtable_size_bytes,
+            cloud_flush_cap,
             on_lease_loss,
         )
         .map_err(|failure| match failure {

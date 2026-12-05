@@ -193,13 +193,19 @@ need SST read capacity. The SQL request budget and cloud WAL upload memory are
 separate limits. Effective native options and observed runtime memtable and
 snapshot metrics describe configuration and usage, respectively.
 
-Cloud storage keeps Midge's automatic memory and memtable configuration.
+Cloud storage keeps Midge's automatic memory budget and memtable size limit.
 Reducing native memory can prevent Midge 0.7 from replaying existing cloud
 WAL. A crash and reopen probe acknowledged a 7 MiB raw value at 256 MiB,
 then failed replay at 192 MiB because the decoded transaction exceeded the
 smaller replay limit. Reopening at the original budget recovered the value.
 The cloud constructor therefore retains the prior profile while the server
 applies its separate workload admission limits.
+
+When the cloud server detects a finite cgroup memory limit, it caps Midge's
+runtime flush threshold at one sixteenth of that limit, bounded by Midge's
+ordinary threshold. A 512 MiB container therefore uses at most a 32 MiB flush
+threshold. Startup logs report the effective threshold. Cloud WAL replay uses
+the original native memory budget and memtable size.
 
 Midge's automatic native memory budget uses roughly half of the effective
 system memory limit, accounting for cgroups where available. It uses 512 MiB

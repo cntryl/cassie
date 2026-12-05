@@ -2,6 +2,7 @@ use cassie::app::ServerOpenFailure;
 use cassie::shutdown::Shutdown;
 use cassie::{Cassie, CassieError, CassieRuntimeConfig};
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::process::{ExitCode, Termination};
 use std::sync::Arc;
@@ -52,13 +53,13 @@ fn run_process() -> Result<(), ServerFailure> {
 
     let result = runtime.block_on(async {
         let mut config = CassieRuntimeConfig::from_server_env().map_err(CassieError::from)?;
-        server_resources::configure(&mut config)?;
+        let cloud_flush_cap = server_resources::configure(&mut config)?;
         let data_dir =
             std::env::var("CASSIE_STORAGE_PATH").unwrap_or_else(|_| "./.cassie".to_string());
         let storage_config = config.clone();
         let mut stop = std::pin::pin!(shutdown_signal()?);
         let opened = server_storage::open_with_retry(
-            move || open_server_attempt(&data_dir, storage_config.clone()),
+            move || open_server_attempt(&data_dir, storage_config.clone(), cloud_flush_cap),
             stop.as_mut(),
             server_storage::CLOUD_WRITER_LEASE_GRACE,
         )
@@ -74,6 +75,7 @@ fn run_process() -> Result<(), ServerFailure> {
             storage_mode = native_memory.mode,
             storage_memory_budget_bytes = native_memory.total,
             storage_memtable_size_bytes = native_memory.memtable_limit,
+            storage_memtable_flush_threshold_bytes = native_memory.flush_threshold,
             "Opened storage with effective native memory limits"
         );
         metrics = observability::metrics::init(cassie.runtime());
@@ -90,10 +92,16 @@ fn run_process() -> Result<(), ServerFailure> {
 fn open_server_attempt(
     data_dir: &str,
     config: CassieRuntimeConfig,
+    cloud_flush_cap: Option<NonZeroUsize>,
 ) -> Result<OpenedServer, ServerOpenFailure> {
     let lease_lost = Arc::new(Shutdown::new());
     let notify = Arc::clone(&lease_lost);
-    match Cassie::try_open_for_server_with_lease_loss(data_dir, config, move || notify.request()) {
+    match Cassie::try_open_for_server_with_cloud_flush_cap(
+        data_dir,
+        config,
+        cloud_flush_cap,
+        move || notify.request(),
+    ) {
         Ok(cassie) => Ok(OpenedServer::Ready(Arc::new(cassie), lease_lost)),
         Err(_) if lease_lost.is_requested() => Ok(OpenedServer::CloudWriterLeaseLost),
         Err(error) => Err(error),

@@ -1,5 +1,5 @@
 use std::env;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::time::Duration;
 
@@ -82,6 +82,7 @@ pub(super) fn open_config_with_memory_limits(
     data_dir: &Path,
     budget: Option<usize>,
     memtable: Option<usize>,
+    cloud_flush_cap: Option<NonZeroUsize>,
     on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
 ) -> Result<StorageConfig, CassieError> {
     open_config_from_with_lease_loss(
@@ -89,6 +90,7 @@ pub(super) fn open_config_with_memory_limits(
         &|key| env::var(key).ok(),
         budget,
         memtable,
+        cloud_flush_cap,
         on_lease_loss,
     )
 }
@@ -99,7 +101,7 @@ fn open_config_from_with_memory_limits(
     budget: Option<usize>,
     memtable: Option<usize>,
 ) -> Result<StorageConfig, CassieError> {
-    open_config_from_with_lease_loss(data_dir, read_env, budget, memtable, None)
+    open_config_from_with_lease_loss(data_dir, read_env, budget, memtable, None, None)
 }
 
 fn open_config_from_with_lease_loss(
@@ -107,6 +109,7 @@ fn open_config_from_with_lease_loss(
     read_env: &impl Fn(&str) -> Option<String>,
     budget: Option<usize>,
     memtable: Option<usize>,
+    cloud_flush_cap: Option<NonZeroUsize>,
     on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
 ) -> Result<StorageConfig, CassieError> {
     let writer_handoff = writer_handoff_from_env(read_env)?;
@@ -149,14 +152,14 @@ fn open_config_from_with_lease_loss(
         }
         _ => builder,
     };
-    let (budget, memtable) = if write_policy == WritePolicy::CloudBackground {
+    let open_options = if write_policy == WritePolicy::CloudBackground {
         // Lowering Midge 0.7 cloud memory can reject previously acknowledged WAL during replay.
-        (None, None)
+        super::native_memory::build_cloud_options_with_flush_cap(builder, cloud_flush_cap)?
     } else {
-        (budget, memtable)
+        super::native_memory::build_options_with_limits(builder, budget, memtable)?
     };
     Ok(StorageConfig {
-        open_options: super::native_memory::build_options_with_limits(builder, budget, memtable)?,
+        open_options,
         write_policy,
         writer_handoff,
     })

@@ -9,7 +9,9 @@ use std::path::{Component, Path};
 const NOMINAL_CONNECTION_BYTES: usize = 2 * 1024 * 1024;
 const AUTH_WORKER_MEMORY_SHARE: usize = 128 * 1024 * 1024;
 
-pub(super) fn configure(config: &mut CassieRuntimeConfig) -> Result<(), CassieError> {
+pub(super) fn configure(
+    config: &mut CassieRuntimeConfig,
+) -> Result<Option<NonZeroUsize>, CassieError> {
     let memory_limit = detected_cgroup_memory_limit();
     let parallelism = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let cloud_storage = cassie::midge::adapter::Midge::environment_uses_cloud_storage();
@@ -65,7 +67,17 @@ pub(super) fn configure(config: &mut CassieRuntimeConfig) -> Result<(), CassieEr
             "Configured Cassie limits from the detected cgroup"
         );
     }
-    Ok(())
+    Ok(cloud_runtime_flush_cap(memory_limit, cloud_storage))
+}
+
+fn cloud_runtime_flush_cap(
+    memory_limit: Option<usize>,
+    cloud_storage: bool,
+) -> Option<NonZeroUsize> {
+    if !cloud_storage {
+        return None;
+    }
+    memory_limit.and_then(|bytes| NonZeroUsize::new(bytes / 16))
 }
 
 fn apply_container_limits(

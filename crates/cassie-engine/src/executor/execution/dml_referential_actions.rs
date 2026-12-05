@@ -109,7 +109,7 @@ fn preflight_update_actions(
         return Ok(());
     };
 
-    for (child_table, constraint) in referencing_constraints(cassie, table) {
+    for (child_table, constraint) in referencing_constraints(cassie, table, controls)? {
         check_timeout(controls)?;
         let Some(reference_field) = constraint.references_field.as_deref() else {
             continue;
@@ -165,7 +165,7 @@ fn find_delete_restriction(
         return Ok(None);
     };
 
-    for (child_table, constraint) in referencing_constraints(cassie, table) {
+    for (child_table, constraint) in referencing_constraints(cassie, table, controls)? {
         check_timeout(controls)?;
         let Some(reference_field) = constraint.references_field.as_deref() else {
             continue;
@@ -238,7 +238,7 @@ fn collect_delete_action_collections(
         return Ok(());
     };
 
-    for (child_table, constraint) in referencing_constraints(cassie, table) {
+    for (child_table, constraint) in referencing_constraints(cassie, table, controls)? {
         check_timeout(controls)?;
         let Some(reference_field) = constraint.references_field.as_deref() else {
             continue;
@@ -324,7 +324,7 @@ fn apply_delete_actions(
         return Ok(());
     };
 
-    for (child_table, constraint) in referencing_constraints(cassie, table) {
+    for (child_table, constraint) in referencing_constraints(cassie, table, controls)? {
         check_timeout(controls)?;
         let Some(reference_field) = constraint.references_field.as_deref() else {
             continue;
@@ -413,7 +413,7 @@ fn assert_referenced_values_can_change(
         return Ok(());
     };
 
-    for (child_table, constraint) in referencing_constraints(cassie, table) {
+    for (child_table, constraint) in referencing_constraints(cassie, table, controls)? {
         check_timeout(controls)?;
         let Some(reference_field) = constraint.references_field.as_deref() else {
             continue;
@@ -472,7 +472,7 @@ fn apply_referenced_update_actions(
         return Ok(());
     };
 
-    for (child_table, constraint) in referencing_constraints(cassie, table) {
+    for (child_table, constraint) in referencing_constraints(cassie, table, controls)? {
         check_timeout(controls)?;
         let Some(reference_field) = constraint.references_field.as_deref() else {
             continue;
@@ -591,21 +591,22 @@ pub(super) fn update_existing_row(
 fn referencing_constraints(
     cassie: &Cassie,
     referenced_table: &str,
-) -> Vec<(String, crate::catalog::FieldConstraint)> {
+    controls: &QueryExecutionControls,
+) -> Result<Vec<(String, crate::catalog::FieldConstraint)>, crate::app::CassieError> {
     let mut out = Vec::new();
-    for collection in cassie.catalog.list_collections_canonical() {
-        for constraint in cassie.catalog.get_constraints(&collection.name) {
-            if constraint
-                .references_table
-                .as_deref()
-                .is_some_and(|table| table.eq_ignore_ascii_case(referenced_table))
-            {
-                out.push((collection.name.clone(), constraint));
-            }
-        }
-    }
-    out
+    cassie.catalog.visit_referencing_constraints(
+        referenced_table,
+        controls,
+        |collection, constraint| {
+            out.push((collection.name.clone(), constraint.clone()));
+            Ok(())
+        },
+    )?;
+    Ok(out)
 }
+
+#[path = "dml_referential_actions/row_wait.rs"]
+pub(super) mod row_wait;
 
 #[derive(Clone, Copy)]
 enum ForeignKeyAction {

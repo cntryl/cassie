@@ -17,11 +17,14 @@ use crate::catalog::{
 use crate::embeddings::VectorIndexRecord;
 use crate::types::DataType;
 
+#[path = "metadata/cardinality.rs"]
+mod cardinality;
 #[path = "metadata/controlled_schema.rs"]
 mod controlled_schema;
 #[path = "metadata/snapshot/mod.rs"]
 mod snapshot;
 use controlled_schema::view_schema_to_collection_schema;
+pub(crate) use controlled_schema::AnalyticalOutputSchema;
 pub(crate) use snapshot::ControlledCatalogSnapshot;
 #[path = "metadata/explain_metadata.rs"]
 mod explain_metadata;
@@ -63,7 +66,22 @@ pub struct Catalog {
     pub(super) maintenance_debts: Arc<RwLock<HashMap<String, MaintenanceDebtMeta>>>,
     pub(super) object_comments: Arc<RwLock<HashMap<String, ObjectCommentMeta>>>,
     pub(super) role_object_grants: Arc<RwLock<HashMap<String, RoleObjectGrantMeta>>>,
-    version: Arc<AtomicU64>,
+    revisions: Arc<CatalogRevisions>,
+}
+
+#[derive(Debug)]
+struct CatalogRevisions {
+    version: AtomicU64,
+    bindings: AtomicU64,
+}
+
+impl CatalogRevisions {
+    const fn new(version: u64, bindings: u64) -> Self {
+        Self {
+            version: AtomicU64::new(version),
+            bindings: AtomicU64::new(bindings),
+        }
+    }
 }
 
 #[path = "metadata/index_namespace.rs"]
@@ -113,13 +131,21 @@ impl Catalog {
             maintenance_debts: Arc::new(RwLock::new(HashMap::new())),
             object_comments: Arc::new(RwLock::new(HashMap::new())),
             role_object_grants: Arc::new(RwLock::new(HashMap::new())),
-            version: Arc::new(AtomicU64::new(0)),
+            revisions: Arc::new(CatalogRevisions::new(0, 0)),
         }
     }
 
     #[must_use]
     pub fn version(&self) -> u64 {
-        self.version.load(Ordering::SeqCst)
+        self.revisions.version.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn binding_revision(&self) -> u64 {
+        self.revisions.bindings.load(Ordering::SeqCst)
+    }
+
+    fn detached_revisions_at(&self, version: u64) -> Arc<CatalogRevisions> {
+        Arc::new(CatalogRevisions::new(version, self.binding_revision()))
     }
 
     /// Publishes a private transaction snapshot while the caller holds the
@@ -460,6 +486,9 @@ impl Catalog {
 
     #[must_use]
     pub fn get_schema(&self, collection: &str) -> Option<CollectionSchema> {
+        if let Some(schema) = self.inspect_analytical_output_schema(collection, Clone::clone) {
+            return Some(schema);
+        }
         let schemas = self.schemas.read();
         if let Some(schema) = schemas.get(collection).cloned() {
             return Some(schema);
@@ -790,102 +819,6 @@ impl Catalog {
         self.bump_version();
     }
 
-    #[must_use]
-    pub fn get_cardinality_stats(&self, collection: &str) -> Option<CollectionCardinalityStats> {
-        let cardinality = self.cardinality.read();
-        cardinality.get(collection).cloned().or_else(|| {
-            cardinality
-                .iter()
-                .find(|(stored, _)| name_matches(stored, collection))
-                .map(|(_, stats)| stats.clone())
-        })
-    }
-
-    #[must_use]
-    pub fn cardinality_snapshot(&self) -> HashMap<String, CollectionCardinalityStats> {
-        self.cardinality.read().clone()
-    }
-
-    pub fn set_cardinality_stats(&self, collection: &str, stats: CollectionCardinalityStats) {
-        self.cardinality
-            .write()
-            .insert(collection.to_string(), stats);
-        self.bump_version();
-    }
-
-    pub fn clear_cardinality_stats(&self, collection: &str) {
-        let mut cardinality = self.cardinality.write();
-        if cardinality.remove(collection).is_none() {
-            let matching_key = cardinality
-                .keys()
-                .find(|stored| name_matches(stored, collection))
-                .cloned();
-            if let Some(key) = matching_key {
-                cardinality.remove(&key);
-            }
-        }
-        self.bump_version();
-    }
-
-    pub fn adjust_row_cardinality(&self, collection: &str, delta: i64) {
-        let mut cardinality = self.cardinality.write();
-        let stats = cardinality
-            .entry(collection.to_string())
-            .or_insert_with(|| CollectionCardinalityStats {
-                hydrated: false,
-                ..CollectionCardinalityStats::default()
-            });
-        if delta.is_positive() {
-            stats.row_count = stats.row_count.saturating_add(delta.unsigned_abs());
-        } else if delta.is_negative() {
-            stats.row_count = stats.row_count.saturating_sub(delta.unsigned_abs());
-        }
-        self.bump_version();
-    }
-
-    pub fn set_index_cardinality(&self, collection: &str, key: String, cardinality: u64) {
-        let mut cardinality_map = self.cardinality.write();
-        let stats = cardinality_map
-            .entry(collection.to_string())
-            .or_insert_with(|| CollectionCardinalityStats {
-                hydrated: false,
-                ..CollectionCardinalityStats::default()
-            });
-        stats.set_index_cardinality(key, cardinality);
-        self.bump_version();
-    }
-
-    pub fn remove_index_cardinality(&self, collection: &str, key: &str) {
-        let mut cardinality = self.cardinality.write();
-        let stored_key = if cardinality.contains_key(collection) {
-            Some(collection.to_string())
-        } else {
-            cardinality
-                .keys()
-                .find(|stored| name_matches(stored, collection))
-                .cloned()
-        };
-        if let Some(stats) = stored_key
-            .as_deref()
-            .and_then(|name| cardinality.get_mut(name))
-        {
-            stats.indexes.remove(key);
-            self.bump_version();
-        }
-    }
-
-    pub fn hydrate_cardinality_stats(
-        &self,
-        collection: &str,
-        mut stats: CollectionCardinalityStats,
-    ) {
-        stats.hydrated = true;
-        let mut cardinality = self.cardinality.write();
-        cardinality.retain(|stored, _| !name_matches(collection, stored));
-        cardinality.insert(collection.to_string(), stats);
-        self.bump_version();
-    }
-
     pub fn unregister_vector_index(&self, collection: &str, field: &str) {
         let mut indexes = self.vector_indexes.write();
         let key = Self::vector_index_key(collection, field);
@@ -975,8 +908,15 @@ impl Catalog {
             || constraint.compression.is_some()
     }
 
+    // Catalog writers default to changing bindings. Only operators that
+    // update planner hints or data-maintenance state may use the other bump.
     pub(crate) fn bump_version(&self) {
-        self.version.fetch_add(1, Ordering::SeqCst);
+        self.revisions.bindings.fetch_add(1, Ordering::SeqCst);
+        self.bump_maintenance_version();
+    }
+
+    fn bump_maintenance_version(&self) {
+        self.revisions.version.fetch_add(1, Ordering::SeqCst);
     }
 }
 

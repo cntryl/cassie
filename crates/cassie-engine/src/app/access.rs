@@ -52,6 +52,36 @@ impl super::Cassie {
         self.authorize_non_admin_statement(session, &context, statement)
     }
 
+    /// A row waiter can cross permission publication while its read guard is
+    /// retired. Recheck against the live authority without touching its overlay.
+    pub(crate) fn authorize_resumed_row_mutation(
+        &self,
+        session: &CassieSession,
+        authorize: impl FnOnce(&Self, &crate::sql::binder::BindingContext) -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        let mut current = self.clone();
+        current.catalog = self.publication_catalog.clone();
+        current.ensure_session_database_exists(session)?;
+        if !session.is_network_authenticated() {
+            return Ok(());
+        }
+        let role = current
+            .current_network_role(session)?
+            .ok_or(CassieError::InsufficientPrivilege)?;
+        let database = session.current_database().unwrap_or(&self.default_database);
+        if !session
+            .external_database_access(database)
+            .unwrap_or_else(|| role.can_access_database(database))
+        {
+            return Err(CassieError::InsufficientPrivilege);
+        }
+        if role.is_admin {
+            return Ok(());
+        }
+        let context = current.binding_context_for_session(Some(session));
+        authorize(&current, &context)
+    }
+
     fn authorize_non_admin_statement(
         &self,
         session: &CassieSession,
@@ -195,7 +225,7 @@ impl super::Cassie {
         self.authorize_returning(session, context, &insert.returning)
     }
 
-    fn authorize_update(
+    pub(crate) fn authorize_update(
         &self,
         session: &CassieSession,
         context: &crate::sql::binder::BindingContext,
@@ -316,7 +346,7 @@ impl super::Cassie {
         Ok(())
     }
 
-    fn authorize_delete(
+    pub(crate) fn authorize_delete(
         &self,
         session: &CassieSession,
         context: &crate::sql::binder::BindingContext,
@@ -352,7 +382,7 @@ impl super::Cassie {
         self.authorize_returning(session, context, &delete.returning)
     }
 
-    fn authorize_merge(
+    pub(crate) fn authorize_merge(
         &self,
         session: &CassieSession,
         context: &crate::sql::binder::BindingContext,

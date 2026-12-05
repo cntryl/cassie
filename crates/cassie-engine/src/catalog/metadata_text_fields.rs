@@ -1,5 +1,5 @@
 //! Full-text field metadata: per-field boosts and indexed text fields.
-use super::Catalog;
+use super::{Catalog, CollectionSchema};
 use crate::types::DataType;
 
 impl Catalog {
@@ -30,14 +30,19 @@ impl Catalog {
 
     #[must_use]
     pub fn text_fields(&self, collection: &str) -> Vec<String> {
+        if let Some(fields) = self.inspect_analytical_output_schema(collection, text_fields) {
+            return fields;
+        }
         let schemas = self.schemas.read();
-        schemas.get(collection).map_or_default(|schema| {
-            schema
-                .fields
-                .iter()
-                .filter(|field| field.is_indexed && field.data_type == DataType::Text)
-                .map(|field| field.name.clone())
-                .collect()
-        })
+        schemas.get(collection).map_or_default(text_fields)
     }
+}
+
+fn text_fields(schema: &CollectionSchema) -> Vec<String> {
+    schema
+        .fields
+        .iter()
+        .filter(|field| field.is_indexed && field.data_type == DataType::Text)
+        .map(|field| field.name.clone())
+        .collect()
 }

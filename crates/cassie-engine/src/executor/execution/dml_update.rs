@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use super::dml_row_claims::{claim_with_wait, AdmittedJoin, RowMutation, RowWaitContext};
 use super::{
     apply_update_value, build_dml_result, check_timeout, dml_referential_actions, filter,
     inserted_row_to_batch_row, row_id_from_batch_row, BatchRow, Cassie, CassieSession,
@@ -195,10 +196,11 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     let Some(session) = session else {
         return Ok(None);
     };
-    let temporary = !session.is_transaction_active();
     if session.is_repeatable_read_write() {
         return Ok(None);
     }
+    let admission_owner = session.with_row_admission_owner(None, controls, Ok)?;
+    let temporary = admission_owner.transaction.is_none();
     let waits = if temporary {
         // Autocommit waits only when some transaction already owns rows.
         let waits = std::sync::Arc::clone(&cassie.transaction_unique_waits);
@@ -227,6 +229,53 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
         })
         .transpose()?;
     let controls = expression_controls.as_ref().unwrap_or(controls);
+    let (ids, join) =
+        initial_update_targets(cassie, session, statement, params, user_functions, controls)?;
+    let target_memory = join
+        .as_ref()
+        .map(|_| super::dml_row_claims::reserve_target_ids(&ids, controls))
+        .transpose()?;
+    let mut initial = AdmittedUpdateRows {
+        claim: None,
+        ids,
+        join,
+        _target_memory: target_memory,
+        expression_read: expression_controls
+            .as_ref()
+            .and_then(QueryExecutionControls::statement_read)
+            .cloned(),
+    };
+    if initial.ids.is_empty() {
+        return Ok(Some(initial));
+    }
+    let owner = admission_owner
+        .transaction
+        .unwrap_or_else(uuid::Uuid::new_v4);
+    initial.claim = claim_with_wait(
+        waits,
+        owner,
+        &initial.ids,
+        temporary,
+        controls,
+        &RowWaitContext {
+            cassie,
+            session,
+            mutation: RowMutation::Update(statement),
+            functions: user_functions,
+            admission_owner,
+        },
+    )?;
+    Ok(Some(initial))
+}
+
+fn initial_update_targets(
+    cassie: &Cassie,
+    session: &CassieSession,
+    statement: &crate::sql::ast::UpdateStatement,
+    params: &[Value],
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<(BTreeSet<String>, Option<AdmittedJoin>), QueryError> {
     let (ids, join) = if super::dml_joined_update::update_is_joined(statement) {
         let join = super::dml_joined_update::initial_update_join(
             cassie,
@@ -262,37 +311,7 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
             .collect::<Result<_, _>>()?;
         (ids, None)
     };
-    let target_memory = join
-        .as_ref()
-        .map(|_| super::dml_row_claims::reserve_target_ids(&ids, controls))
-        .transpose()?;
-    let mut initial = AdmittedUpdateRows {
-        claim: None,
-        ids,
-        join,
-        _target_memory: target_memory,
-        expression_read: expression_controls
-            .as_ref()
-            .and_then(QueryExecutionControls::statement_read)
-            .cloned(),
-    };
-    if initial.ids.is_empty() {
-        return Ok(Some(initial));
-    }
-    let owner = if temporary {
-        uuid::Uuid::new_v4()
-    } else {
-        session.transaction_unique_owner_id()
-    };
-    initial.claim = super::dml_row_claims::claim_with_wait(
-        waits,
-        owner,
-        &statement.table,
-        &initial.ids,
-        temporary,
-        controls,
-    )?;
-    Ok(Some(initial))
+    Ok((ids, join))
 }
 
 pub(super) fn matched_dml_rows(

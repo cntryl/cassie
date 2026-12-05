@@ -1,5 +1,11 @@
 use std::collections::BTreeSet;
 
+use cassie_storage::{row_blob::RowSchema, StorageError};
+
+use crate::app::CassieError;
+use crate::catalog::metadata::AnalyticalOutputSchema;
+use crate::runtime::QueryExecutionControls;
+
 use super::{
     catalog, BatchRow, Cassie, CteContext, Expr, LogicalPlan, PlanExecutionEnv, QueryError,
     QuerySource, SelectItem,
@@ -28,10 +34,13 @@ pub(super) fn try_execute_analytical_projection(
         return Ok(None);
     }
 
-    let Some((projection_name, output_collection)) =
-        covered_analytical_projection(cassie, source, plan)
+    env.controls.check_interruption()?;
+    let Some((projection_name, output)) =
+        covered_analytical_projection(cassie, source, plan, env.controls)?
     else {
-        if let Some((projection, reason)) = analytical_projection_fallback(cassie, source, plan) {
+        let fallback = analytical_projection_fallback(cassie, source, plan, env.controls)?;
+        env.controls.check_interruption()?;
+        if let Some((projection, reason)) = fallback {
             cassie
                 .runtime
                 .record_mixed_execution_fallback(projection, reason);
@@ -39,12 +48,17 @@ pub(super) fn try_execute_analytical_projection(
         return Ok(None);
     };
 
+    #[cfg(test)]
+    tests::after_output_selection();
+
+    env.controls.check_interruption()?;
     let mut rewritten = plan.clone();
     rewritten.source = QuerySource::Collection(
-        crate::sql::IdentifierPath::parse(&output_collection).map_err(QueryError::General)?,
+        crate::sql::IdentifierPath::parse(output.collection()).map_err(QueryError::General)?,
     );
-    rewritten.collection = output_collection;
-    let rows = super::execute_plan_with_outer_row(env, &rewritten, cte_context, None)?;
+    output.collection().clone_into(&mut rewritten.collection);
+    let rows = output
+        .dispatch(|| super::execute_plan_with_outer_row(env, &rewritten, cte_context, None))?;
     cassie
         .runtime
         .record_mixed_execution_optimized(projection_name);
@@ -55,38 +69,55 @@ fn analytical_projection_fallback(
     cassie: &Cassie,
     source: &str,
     plan: &LogicalPlan,
-) -> Option<(String, String)> {
-    let needed = plan_needed_columns(plan)?;
-    analytical_projection_candidates(cassie, source).find_map(|candidate| {
-        if materialized_projection_maintenance_pending(cassie, source) {
-            return Some((candidate.collection, "maintenance_pending".to_string()));
+    controls: &QueryExecutionControls,
+) -> Result<Option<(String, &'static str)>, QueryError> {
+    let Some(needed) = plan_needed_columns(plan) else {
+        return Ok(None);
+    };
+    for candidate in analytical_projection_candidates(cassie, source) {
+        controls.check_interruption()?;
+        if optional_projection_evidence(
+            cassie
+                .midge
+                .has_materialized_projection_maintenance_debt(source)
+                .map(Some),
+        )?
+        .unwrap_or(true)
+        {
+            return Ok(Some((candidate.collection, "maintenance_pending")));
         }
-        let Some(projection) = statement_projection(cassie, &candidate, source) else {
-            return Some((candidate.collection, "stale-or-unverified".to_string()));
+        let Some(projection) = statement_projection(cassie, &candidate, source)? else {
+            return Ok(Some((candidate.collection, "stale-or-unverified")));
         };
-        let materialized = projection.materialized.as_ref()?;
-        if fresh_output(cassie, &projection, &materialized.source_collections).is_none() {
-            return Some((projection.collection, "stale-or-unverified".to_string()));
+        let Some(materialized) = projection.materialized.as_ref() else {
+            continue;
+        };
+        let Some(output) = fresh_output(cassie, &projection, &materialized.source_collections)?
+        else {
+            return Ok(Some((projection.collection, "stale-or-unverified")));
+        };
+        let proof = verified_output_schema(cassie, output, &materialized.output_schema, controls)?;
+        if proof.is_none_or(|schema| {
+            !cassie
+                .catalog
+                .analytical_output_schema_matches(output, &schema)
+        }) {
+            return Ok(Some((projection.collection, "stale-or-unverified")));
         }
-        let output_fields = materialized
-            .output_schema
-            .fields
-            .iter()
-            .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
-            .collect::<BTreeSet<_>>();
-        if needed.iter().all(|field| output_fields.contains(field)) {
-            None
-        } else {
-            Some((projection.collection, "coverage-mismatch".to_string()))
+        if !covers_columns(&materialized.output_schema, &needed) {
+            return Ok(Some((projection.collection, "coverage-mismatch")));
         }
-    })
+    }
+    controls.check_interruption()?;
+    Ok(None)
 }
 
 fn covered_analytical_projection(
     cassie: &Cassie,
     source: &str,
     plan: &LogicalPlan,
-) -> Option<(String, String)> {
+    controls: &QueryExecutionControls,
+) -> Result<Option<(String, AnalyticalOutputSchema)>, QueryError> {
     if plan.command.is_some()
         || plan.distinct
         || !plan.distinct_on.is_empty()
@@ -94,38 +125,67 @@ fn covered_analytical_projection(
         || plan.having.is_some()
         || plan.set.is_some()
     {
-        return None;
+        return Ok(None);
     }
 
-    let needed = plan_needed_columns(plan)?;
-    analytical_projection_candidates(cassie, source).find_map(|candidate| {
-        if materialized_projection_maintenance_pending(cassie, source) {
-            return None;
+    let Some(needed) = plan_needed_columns(plan) else {
+        return Ok(None);
+    };
+    for candidate in analytical_projection_candidates(cassie, source) {
+        controls.check_interruption()?;
+        if optional_projection_evidence(
+            cassie
+                .midge
+                .has_materialized_projection_maintenance_debt(source)
+                .map(Some),
+        )?
+        .unwrap_or(true)
+        {
+            continue;
         }
-        let projection = statement_projection(cassie, &candidate, source)?;
-        let materialized = projection.materialized.as_ref()?;
-        let output = fresh_output(cassie, &projection, &materialized.source_collections)?;
+        let Some(projection) = statement_projection(cassie, &candidate, source)? else {
+            continue;
+        };
+        let Some(materialized) = projection.materialized.as_ref() else {
+            continue;
+        };
+        let Some(output) = fresh_output(cassie, &projection, &materialized.source_collections)?
+        else {
+            continue;
+        };
         if !super::materialized_projection::preserves_base_columns(
             cassie,
             &projection.collection,
             &materialized.query,
             source,
             &needed,
-        ) {
-            return None;
+        ) || !covers_columns(&materialized.output_schema, &needed)
+        {
+            continue;
         }
-        let output_fields = materialized
-            .output_schema
-            .fields
-            .iter()
-            .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
-            .collect::<BTreeSet<_>>();
-        if needed.iter().all(|field| output_fields.contains(field)) {
-            Some((projection.collection.clone(), output.to_string()))
-        } else {
-            None
+        let Some(schema) =
+            verified_output_schema(cassie, output, &materialized.output_schema, controls)?
+        else {
+            continue;
+        };
+        if let Some(schema) = cassie
+            .catalog
+            .admit_analytical_output_schema(output, &schema, controls)?
+        {
+            return Ok(Some((projection.collection, schema)));
         }
-    })
+    }
+    controls.check_interruption()?;
+    Ok(None)
+}
+
+fn covers_columns(schema: &crate::types::Schema, needed: &BTreeSet<String>) -> bool {
+    let fields = schema
+        .fields
+        .iter()
+        .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
+        .collect::<BTreeSet<_>>();
+    needed.is_subset(&fields)
 }
 
 fn analytical_projection_candidates<'a>(
@@ -159,56 +219,101 @@ fn statement_projection(
     cassie: &Cassie,
     candidate: &catalog::ProjectionMeta,
     source: &str,
-) -> Option<catalog::ProjectionMeta> {
+) -> Result<Option<catalog::ProjectionMeta>, QueryError> {
     if candidate.freshness != catalog::ProjectionFreshness::Fresh {
-        return None;
+        return Ok(None);
     }
-    let output = candidate.active_output_collection()?;
-    let projection = cassie
-        .midge
-        .statement_projection_metadata(&candidate.collection)
-        .ok()??;
-    // Execution binds the output through the current catalog. Use the base
-    // scan when its active output changed or is temporarily unpublished.
-    (is_analytical_source(&projection, source)
+    let Some(output) = candidate.active_output_collection() else {
+        return Ok(None);
+    };
+    let Some(projection) = optional_projection_evidence(
+        cassie
+            .midge
+            .statement_projection_metadata(&candidate.collection),
+    )?
+    else {
+        return Ok(None);
+    };
+    // Live activation and publication are selection gates. After selection
+    // execution binds the internal collection using the verified snapshot.
+    Ok((is_analytical_source(&projection, source)
         && projection.active_output_collection() == Some(output)
         && cassie.catalog.exists(output))
-    .then_some(projection)
+    .then_some(projection))
 }
 
 fn fresh_output<'a>(
     cassie: &Cassie,
     projection: &'a catalog::ProjectionMeta,
     sources: &[String],
-) -> Option<&'a str> {
+) -> Result<Option<&'a str>, QueryError> {
     if projection.freshness != catalog::ProjectionFreshness::Fresh || sources.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let active = projection.active_version.as_ref()?;
-    let version = projection.versions.iter().find(|version| {
+    let Some(active) = projection.active_version.as_ref() else {
+        return Ok(None);
+    };
+    let Some(version) = projection.versions.iter().find(|version| {
         &version.version_id == active && version.state == catalog::ProjectionVersionState::Active
-    })?;
-    let evidence = version.source_generations.as_ref()?;
-    if evidence.len() != sources.len()
-        || !sources.iter().all(|source| {
-            cassie
-                .midge
-                .statement_projection_source_generation(source)
-                .is_ok_and(|generation| {
-                    generation.is_some_and(|generation| evidence.get(source) == Some(&generation))
-                })
-        })
-    {
-        return None;
+    }) else {
+        return Ok(None);
+    };
+    let Some(evidence) = version.source_generations.as_ref() else {
+        return Ok(None);
+    };
+    if evidence.len() != sources.len() {
+        return Ok(None);
     }
-    Some(&version.output_collection)
+    for source in sources {
+        let Some(generation) = optional_projection_evidence(
+            cassie.midge.statement_projection_source_generation(source),
+        )?
+        else {
+            return Ok(None);
+        };
+        if evidence.get(source) != Some(&generation) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(&version.output_collection))
 }
 
-fn materialized_projection_maintenance_pending(cassie: &Cassie, source: &str) -> bool {
-    cassie
-        .midge
-        .has_materialized_projection_maintenance_debt(source)
-        .unwrap_or(true)
+fn verified_output_schema(
+    cassie: &Cassie,
+    output: &str,
+    definition: &crate::types::Schema,
+    controls: &QueryExecutionControls,
+) -> Result<Option<RowSchema>, QueryError> {
+    controls.check_interruption()?;
+    let proof = cassie.midge.statement_projection_output_row_schema(output);
+    controls.check_interruption()?;
+    let Some(schema) = optional_projection_evidence(proof)? else {
+        return Ok(None);
+    };
+    let mut active = schema.fields.iter().filter(|field| !field.retired);
+    let same_shape = definition.fields.iter().all(|expected| {
+        active.next().is_some_and(|stored| {
+            stored.name == expected.name && stored.data_type == expected.data_type
+        })
+    }) && active.next().is_none();
+    controls.check_interruption()?;
+    Ok(same_shape.then_some(schema))
+}
+
+// Projection evidence is optional. A failed check cannot authorize substitution, but
+// an interruption or resource refusal must still stop the query.
+fn optional_projection_evidence<T>(
+    read: Result<Option<T>, StorageError>,
+) -> Result<Option<T>, QueryError> {
+    match read.map_err(CassieError::from) {
+        Ok(evidence) => Ok(evidence),
+        Err(
+            error @ (CassieError::QueryCanceled
+            | CassieError::DeadlineExceeded
+            | CassieError::ResourceLimit(_)),
+        ) => Err(error.into()),
+        Err(_) => Ok(None),
+    }
 }
 
 fn plan_needed_columns(plan: &LogicalPlan) -> Option<BTreeSet<String>> {
@@ -242,3 +347,7 @@ fn collect_expr_columns(expr: &Expr, columns: &mut BTreeSet<String>) {
     }
     expr.for_each_child(|child| collect_expr_columns(child, columns));
 }
+
+#[cfg(test)]
+#[path = "analytical_projection_tests.rs"]
+mod tests;

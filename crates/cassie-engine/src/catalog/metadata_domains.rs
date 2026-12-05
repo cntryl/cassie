@@ -39,14 +39,26 @@ impl Catalog {
 
     pub fn register_maintenance_debt(&self, metadata: MaintenanceDebtMeta) {
         let key = format!("{}\0{}", metadata.collection, metadata.artifact);
-        self.maintenance_debts.write().insert(key, metadata);
-        self.bump_version();
+        let mut debts = self.maintenance_debts.write();
+        let debt = debts.entry(key).insert_entry(metadata);
+        self.bump_maintenance_debt_version(&debt.get().artifact);
     }
 
     pub fn unregister_maintenance_debt(&self, collection: &str, artifact: &str) {
         let key = format!("{collection}\0{artifact}");
-        self.maintenance_debts.write().remove(&key);
-        self.bump_version();
+        let mut debts = self.maintenance_debts.write();
+        debts.remove(&key);
+        self.bump_maintenance_debt_version(artifact);
+    }
+
+    fn bump_maintenance_debt_version(&self, artifact: &str) {
+        // Only these post-DML paths report status without publishing schema
+        // recovery state. Treat unknown journal and maintenance records as binding changes.
+        if matches!(artifact, "rollup" | "materialized_projection") {
+            self.bump_maintenance_version();
+        } else {
+            self.bump_version();
+        }
     }
 
     #[must_use]
@@ -77,6 +89,29 @@ impl Catalog {
             .write()
             .insert(metadata.collection.clone(), metadata);
         self.bump_version();
+    }
+
+    /// Refresh a collection's data-maintenance metadata after a write. A
+    /// different or previously unknown projection still changes bindings.
+    pub(crate) fn refresh_collection_projection_metadata(&self, metadata: ProjectionMeta) {
+        let mut projections = self.projections.write();
+        let same_collection_projection =
+            projections
+                .get(&metadata.collection)
+                .is_some_and(|previous| {
+                    previous.kind == ProjectionKind::Collection
+                        && metadata.kind == ProjectionKind::Collection
+                        && previous.materialized.is_none()
+                        && metadata.materialized.is_none()
+                        && previous.projection_id == metadata.projection_id
+                        && previous.schema_version == metadata.schema_version
+                });
+        projections.insert(metadata.collection.clone(), metadata);
+        if same_collection_projection {
+            self.bump_maintenance_version();
+        } else {
+            self.bump_version();
+        }
     }
 
     #[must_use]

@@ -1,3 +1,6 @@
+use cassie_core::catalog::MaterializedProjectionState;
+use cassie_sql::catalog_declarations::MaterializedProjectionMeta;
+
 use super::{
     check_projection_metadata_persistence_failure_point,
     check_projection_replay_metadata_commit_failure_point, CassieError, Midge, ProjectionMeta,
@@ -358,6 +361,68 @@ impl Midge {
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
+    }
+
+    /// Matches a persisted declaration to the exact storage source identity.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn materialized_projection_uses_source(
+        &self,
+        definition: &MaterializedProjectionMeta,
+        canonical_source: &str,
+    ) -> bool {
+        definition.source_collections.iter().any(|candidate| {
+            candidate == canonical_source
+                || self.canonical_collection_name(candidate) == canonical_source
+        })
+    }
+
+    /// Marks the current native projection stale without changing its routing.
+    /// Returns the committed predecessor and replacement for catalog publication.
+    ///
+    /// # Errors
+    /// Returns an error when reading, validating, or committing the projection fails.
+    #[doc(hidden)]
+    pub fn persist_materialized_projection_stale_mark(
+        &self,
+        projection: &str,
+        source: &str,
+    ) -> Result<Option<(ProjectionMeta, ProjectionMeta)>, CassieError> {
+        use crate::catalog::{ProjectionFreshness, ProjectionVerificationState};
+
+        let collection = self.canonical_collection_name(projection);
+        // The same-key write conflicts with an active-version publication
+        // committed after this transaction began.
+        let mut tx = self.begin_data_rw_tx_for(&collection)?;
+        let Some(previous) = Self::load_projection_metadata_from_tx(&tx, &collection)? else {
+            return Ok(None);
+        };
+        if previous.collection != collection {
+            return Err(CassieError::Storage(format!(
+                "projection metadata does not belong to '{collection}'"
+            )));
+        }
+        let mut updated = previous.clone();
+        let Some(materialized) = updated.materialized.as_mut() else {
+            return Ok(None);
+        };
+        let source = self.canonical_collection_name(source);
+        if !self.materialized_projection_uses_source(materialized, &source) {
+            return Ok(None);
+        }
+        materialized.state = MaterializedProjectionState::Stale;
+        self.require_projection_definition(&updated)?;
+        updated.freshness = ProjectionFreshness::Stale;
+        updated.hashes.rows.state = ProjectionVerificationState::Stale;
+        updated.hashes.ranges.state = ProjectionVerificationState::Stale;
+        updated.hashes.root.state = ProjectionVerificationState::Stale;
+        updated.verification.state = ProjectionVerificationState::Pending;
+        updated.lag = updated.lag.saturating_add(1);
+        Self::save_projection_metadata_to_tx(&mut tx, &updated)?;
+        check_projection_metadata_persistence_failure_point()?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)?;
+        Ok(Some((previous, updated)))
     }
 
     /// # Errors

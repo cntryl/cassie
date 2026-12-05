@@ -185,7 +185,7 @@ impl Catalog {
     /// Captures only the metadata consulted by database publication validation.
     pub(crate) fn detached_database_transaction_base(&self, owner: &DatabaseMeta) -> Self {
         let mut snapshot = self.clone();
-        snapshot.version = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(self.version()));
+        snapshot.revisions = self.detached_revisions_at(self.version());
         macro_rules! capture {
             ($field:ident, $include:expr $(, $equal:path)?) => {
                 snapshot.$field = std::sync::Arc::new(parking_lot::RwLock::new(filtered_map(
@@ -213,7 +213,7 @@ impl Catalog {
 
     pub(crate) fn fork_guarded_table_snapshot(&self) -> Self {
         let mut snapshot = self.clone();
-        snapshot.version = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(self.version()));
+        snapshot.revisions = self.detached_revisions_at(self.version());
         macro_rules! fork {
             ($field:ident) => {
                 snapshot.$field =

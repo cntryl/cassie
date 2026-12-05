@@ -2,6 +2,7 @@
 
 use super::{CassieError, Midge, TransactionMode};
 use crate::catalog::relation_database_name;
+use crate::row_blob::RowSchema;
 use cassie_core::catalog::projection::ProjectionSourceGeneration;
 use cassie_core::request::{
     DeadlineOrigin, Interruption, InterruptionError, RequestCancellation, RequestMemory,
@@ -416,6 +417,25 @@ impl Midge {
             return Ok(None);
         };
         Self::load_projection_metadata_from_tx(&tx, &projection)
+    }
+
+    /// Loads the planning row descriptor from the installed ordinary statement snapshot.
+    /// An execution owner must admit its own schema before retaining it.
+    /// There is no fresh read fallback or retained view with current descriptors.
+    /// # Errors
+    /// Returns an error if the pinned row descriptor cannot be read or decoded.
+    pub fn statement_projection_output_row_schema(
+        &self,
+        output: &str,
+    ) -> Result<Option<RowSchema>, CassieError> {
+        let output = self.canonical_collection_name(output);
+        let Some(tx) = self
+            .statement_data_read_for_collection(&output)
+            .filter(|tx| !tx.uses_current_descriptors())
+        else {
+            return Ok(None);
+        };
+        Ok(Self::load_row_schema_from_tx(&tx, &output)?.filter(|schema| schema.relation_id != 0))
     }
 
     /// Reads physical identity and generation from the installed statement

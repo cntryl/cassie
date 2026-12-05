@@ -151,9 +151,25 @@ the statement releases the gates before entering row admission.
 REPEATABLE READ does not wait-and-reapply: its retained row fence remains the
 first-committer-wins check and returns SQLSTATE `40001` with
 `could not serialize access due to concurrent update`.
-A mixed DDL and DML owner may need the exclusive catalog publication guard
-to commit while the row waiter holds the shared catalog guard
-([#1654](https://github.com/cntryl/cassie/issues/1654)).
+A row waiter releases its statement's shared catalog publication guard during
+the owner wait. This lets a mixed DDL and DML owner publish its catalog changes
+and release the row. The waiter reacquires the guard before checking its
+existing admission. It checks current authorization and verifies the physical
+target, encoding descriptor, and target constraints and defaults. It also
+verifies incoming foreign keys that can affect the requested delete or changed
+fields and any child actions they can invoke. If catalog bindings changed and
+the statement still needs a binding it cannot verify, the waiter returns
+SQLSTATE `40001`. Ordinary cardinality and data-maintenance metadata can change
+while another transaction commits, so the waiter tracks binding changes
+independently from the general catalog version. The rollup and materialized
+projection debt records track data maintenance. Schema recovery journals still
+advance the binding revision. Repeating a materialized projection's stale
+mark keeps the binding revision when the published predecessor matches and
+the update changes only maintenance fields. An initial stale transition
+advances it. The statement keeps its original target rows, retained expression
+view, and any already materialized source rows throughout the wait. Claiming
+those rows also requires the same session transaction owner and savepoint
+generation under the registry claim. [#1654](https://github.com/cntryl/cassie/issues/1654)
 The registry is Cassie-side and in-memory. The focused update regressions are
 `should_preserve_concurrent_read_committed_column_updates` and
 `should_apply_overlapping_read_committed_increments_twice`.

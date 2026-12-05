@@ -4,6 +4,9 @@ use super::*;
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
 
+#[path = "row_wait_publication_tests.rs"]
+mod row_wait_publication_tests;
+
 pub(super) struct RowWaitWorkerGuard<T> {
     cassie: Cassie,
     owner: CassieSession,
@@ -560,8 +563,20 @@ fn should_wait_for_a_row_owner_before_nested_modifying_cte_reapplies() {
             .expect("nested update commit");
     });
     let worker = wait_for_row_or_cleanup(&wait_reached_rx, &cassie, &first, worker, None);
+    let collection = cassie.midge.canonical_collection_name("nested_row_wait");
+    let catalog_version = cassie.catalog.version();
+    cassie
+        .refresh_projection_metadata(&collection)
+        .expect("refresh projection metadata while the row is still owned");
+    crate::executor::sync_derived_maintenance_debt_external(&cassie, &collection)
+        .expect("synchronize derived maintenance debt");
+    cassie.catalog.hydrate_cardinality_stats(
+        &collection,
+        crate::catalog::CollectionCardinalityStats::default(),
+    );
 
     // Assert
+    assert!(cassie.catalog.version() > catalog_version);
     assert!(
         !worker.is_finished(),
         "nested waiter completed before owner commit"
@@ -738,6 +753,22 @@ pub(super) fn run_blocked_update(
     setup: &[&str],
     update: &'static str,
 ) -> (Cassie, CassieSession, QueryResult) {
+    let (cassie, owner, updated) = run_blocked_update_result(setup, update);
+    (cassie, owner, updated.expect("waiter succeeds"))
+}
+
+fn run_blocked_update_result(
+    setup: &[&str],
+    update: &'static str,
+) -> (Cassie, CassieSession, Result<QueryResult, CassieError>) {
+    run_blocked_sql_result(setup, update, true)
+}
+
+fn run_blocked_sql_result(
+    setup: &[&str],
+    sql: &'static str,
+    explicit_waiter: bool,
+) -> (Cassie, CassieSession, Result<QueryResult, CassieError>) {
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
     let owner = cassie.create_session("owner", None);
@@ -747,20 +778,20 @@ pub(super) fn run_blocked_update(
             .execute_sql(&owner, sql, vec![])
             .expect("owner setup");
     }
-    cassie
-        .execute_sql(&waiter, "BEGIN", vec![])
-        .expect("begin waiter");
+    if explicit_waiter {
+        cassie
+            .execute_sql(&waiter, "BEGIN", vec![])
+            .expect("begin waiter");
+    }
     let (wait_reached, boundary) = std::sync::mpsc::channel();
     let _observer = crate::app::install_row_wait_observer(wait_reached);
     let worker_cassie = cassie.clone();
     let worker = std::thread::spawn(move || {
-        let updated = worker_cassie
-            .execute_sql(&waiter, update, vec![])
-            .expect("waiting update");
-        worker_cassie
-            .execute_sql(&waiter, "COMMIT", vec![])
-            .expect("commit waiter");
-        updated
+        let result = worker_cassie.execute_sql(&waiter, sql, vec![])?;
+        if explicit_waiter {
+            worker_cassie.execute_sql(&waiter, "COMMIT", vec![])?;
+        }
+        Ok(result)
     });
     let worker = wait_for_row_or_cleanup(&boundary, &cassie, &owner, worker, None);
     cassie
@@ -768,6 +799,71 @@ pub(super) fn run_blocked_update(
         .expect("release owner");
     let updated = worker.join().expect("waiter completes");
     (cassie, owner, updated)
+}
+
+#[test]
+fn should_publish_staged_ddl_while_a_read_committed_update_waits_for_the_owner() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE rc_catalog_wait (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO rc_catalog_wait VALUES (1, 0)",
+        "BEGIN",
+        "UPDATE rc_catalog_wait SET n = n + 1 WHERE id = 1",
+        "CREATE TABLE staged_during_row_ownership (id INT PRIMARY KEY)",
+        "SET LOCAL statement_timeout = '3000'",
+    ];
+
+    // Act
+    let (cassie, _, updated) = run_blocked_update(
+        &setup,
+        "UPDATE rc_catalog_wait SET n = n + 1 WHERE id = 1 RETURNING n",
+    );
+    let reader = cassie.create_session("reader", None);
+    let visible = cassie
+        .execute_sql(&reader, "SELECT n FROM rc_catalog_wait", vec![])
+        .expect("both committed updates are visible");
+    let published_ddl = cassie
+        .execute_sql(
+            &reader,
+            "SELECT id FROM staged_during_row_ownership",
+            vec![],
+        )
+        .expect("the owner's table was published");
+
+    // Assert
+    assert_eq!(updated.rows(), &[vec![Value::Int64(2)]]);
+    assert_eq!(visible.rows(), &[vec![Value::Int64(2)]]);
+    assert_eq!(published_ddl.rows(), &[] as &[Vec<Value>]);
+}
+
+#[test]
+fn should_reject_a_waiting_update_when_the_owner_changes_its_target_layout() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE rc_layout_wait (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO rc_layout_wait VALUES (1, 0)",
+        "BEGIN",
+        "ALTER TABLE rc_layout_wait ADD COLUMN added INT",
+        "UPDATE rc_layout_wait SET n = n + 1 WHERE id = 1",
+        "SET LOCAL statement_timeout = '3000'",
+    ];
+
+    // Act
+    let (cassie, owner, updated) =
+        run_blocked_update_result(&setup, "UPDATE rc_layout_wait SET n = n + 1 WHERE id = 1");
+    let visible = cassie
+        .execute_sql(&owner, "SELECT n, added FROM rc_layout_wait", vec![])
+        .expect("read the owner's published layout and row");
+
+    // Assert
+    assert_eq!(
+        updated
+            .expect_err("the waiting update cannot use its old target descriptor")
+            .descriptor()
+            .sql_state,
+        "40001"
+    );
+    assert_eq!(visible.rows(), &[vec![Value::Int64(1), Value::Null]]);
 }
 
 fn run_waiting_update(update: &'static str) -> (QueryResult, QueryResult) {

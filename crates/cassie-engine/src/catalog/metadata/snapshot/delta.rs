@@ -78,7 +78,7 @@ impl Catalog {
         let catalog = initial.clone_catalog_delta(
             &base,
             &staged,
-            overlay.version(),
+            overlay.detached_revisions_at(overlay.version()),
             controls,
             &mut observer,
         )?;

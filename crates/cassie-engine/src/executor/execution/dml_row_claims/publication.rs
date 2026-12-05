@@ -1,0 +1,330 @@
+//! Preserve row admission while temporarily yielding catalog publication.
+
+use super::super::dml_referential_actions::row_wait::ReferenceProof;
+use crate::app::{
+    Cassie, CassieError, CassieSession, FailureAuthorityIdentity, TransactionErrorKind,
+};
+use crate::catalog::collections::CollectionStorageMode;
+use crate::catalog::{Catalog, FieldConstraint, FunctionMeta};
+use crate::executor::filter::catalog_dependencies::{
+    call_uses_live_catalog, expression_uses_live_catalog,
+};
+use crate::midge::adapter::StatementReadScope;
+use crate::runtime::QueryExecutionControls;
+use crate::sql::ast::{
+    ArraySubscript, DeleteStatement, Expr, MergeAction, MergeStatement, SelectItem, UpdateStatement,
+};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy)]
+pub(in crate::executor::execution) enum RowMutation<'a> {
+    Update(&'a UpdateStatement),
+    Delete(&'a DeleteStatement),
+    Merge(&'a MergeStatement),
+}
+
+impl<'a> RowMutation<'a> {
+    pub(super) fn table(self) -> &'a str {
+        match self {
+            Self::Update(statement) => &statement.table,
+            Self::Delete(statement) => &statement.table,
+            Self::Merge(statement) => &statement.table,
+        }
+    }
+
+    fn deletes_rows(self) -> bool {
+        match self {
+            Self::Delete(_) => true,
+            Self::Update(_) => false,
+            Self::Merge(statement) => statement
+                .clauses
+                .iter()
+                .any(|clause| matches!(clause.action, MergeAction::Delete)),
+        }
+    }
+
+    fn updated_fields(self) -> impl Iterator<Item = &'a str> {
+        let (update, merge) = match self {
+            Self::Update(statement) => (Some(statement), None),
+            Self::Delete(_) => (None, None),
+            Self::Merge(statement) => (None, Some(statement)),
+        };
+        let direct_fields = update.into_iter().flat_map(|statement| {
+            statement
+                .assignments
+                .iter()
+                .map(|(field, _)| field.as_str())
+                .chain(
+                    statement
+                        .row_subqueries
+                        .iter()
+                        .flat_map(|assignment| assignment.columns.iter().map(String::as_str)),
+                )
+        });
+        let merge_fields = merge
+            .into_iter()
+            .flat_map(|statement| &statement.clauses)
+            .map(|clause| match &clause.action {
+                MergeAction::Update {
+                    assignments,
+                    row_subqueries,
+                } => (assignments.as_slice(), row_subqueries.as_slice()),
+                _ => (&[][..], &[][..]),
+            })
+            .flat_map(|(assignments, subqueries)| {
+                assignments.iter().map(|(field, _)| field.as_str()).chain(
+                    subqueries
+                        .iter()
+                        .flat_map(|assignment| assignment.columns.iter().map(String::as_str)),
+                )
+            });
+        direct_fields.chain(merge_fields)
+    }
+
+    /// After admission, joined inputs already own their rows and field types.
+    /// These other expressions can still consult a live binding during use.
+    fn has_deferred_bindings(self, functions: &HashMap<String, FunctionMeta>) -> bool {
+        let deferred = |expression: &Expr| expression_uses_live_catalog(expression, functions);
+        let returning = |projection: &[SelectItem]| {
+            projection.iter().any(|item| match item {
+                SelectItem::Expr { expr, .. } => deferred(expr),
+                SelectItem::Function { function, .. } => {
+                    call_uses_live_catalog(function, functions)
+                        || function.expressions().any(deferred)
+                }
+                SelectItem::WindowFunction { .. } => true,
+                SelectItem::Wildcard | SelectItem::Column { .. } => false,
+            })
+        };
+        match self {
+            Self::Update(statement) => {
+                !statement.row_subqueries.is_empty()
+                    || statement.filter.as_ref().is_some_and(deferred)
+                    || statement
+                        .assignments
+                        .iter()
+                        .any(|(_, value)| deferred(value))
+                    || statement
+                        .array_targets
+                        .iter()
+                        .flat_map(|target| &target.subscripts)
+                        .any(|subscript| match subscript {
+                            ArraySubscript::Index(value) => deferred(value),
+                            ArraySubscript::Slice { lower, upper } => {
+                                lower.iter().chain(upper).any(deferred)
+                            }
+                        })
+                    || returning(&statement.returning)
+            }
+            Self::Delete(statement) => {
+                statement.filter.as_ref().is_some_and(deferred) || returning(&statement.returning)
+            }
+            Self::Merge(statement) => {
+                deferred(&statement.on)
+                    || statement.clauses.iter().any(|clause| {
+                        clause.condition.as_ref().is_some_and(deferred)
+                            || match &clause.action {
+                                MergeAction::Update {
+                                    assignments,
+                                    row_subqueries,
+                                } => {
+                                    !row_subqueries.is_empty()
+                                        || assignments.iter().any(|(_, value)| deferred(value))
+                                }
+                                MergeAction::Insert { values, .. } => {
+                                    values.iter().flatten().any(deferred)
+                                }
+                                MergeAction::Delete | MergeAction::DoNothing => false,
+                            }
+                    })
+                    || returning(&statement.returning)
+            }
+        }
+    }
+
+    fn may_evaluate_target_defaults(self) -> bool {
+        let uses_default = |assignments: &[(String, Expr)]| {
+            assignments
+                .iter()
+                .any(|(_, value)| value.is_default_assignment())
+        };
+        match self {
+            Self::Update(statement) => uses_default(&statement.assignments),
+            Self::Delete(_) => false,
+            Self::Merge(statement) => statement.clauses.iter().any(|clause| match &clause.action {
+                MergeAction::Update { assignments, .. } => uses_default(assignments),
+                // INSERT can use a column's default even without a DEFAULT expression.
+                MergeAction::Insert { .. } => true,
+                MergeAction::Delete | MergeAction::DoNothing => false,
+            }),
+        }
+    }
+
+    fn reauthorize(self, cassie: &Cassie, session: &CassieSession) -> Result<(), CassieError> {
+        cassie.authorize_resumed_row_mutation(session, |current, binding| match self {
+            Self::Update(statement) => current.authorize_update(session, binding, statement),
+            Self::Delete(statement) => current.authorize_delete(session, binding, statement),
+            Self::Merge(statement) => current.authorize_merge(session, binding, statement),
+        })
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct PublishedTarget {
+    family: u32,
+    relation: Option<u64>,
+    row_type_revision: Option<u64>,
+    storage_mode: Option<CollectionStorageMode>,
+}
+
+pub(in crate::executor::execution) struct RowWaitContext<'a> {
+    pub(in crate::executor::execution) cassie: &'a Cassie,
+    pub(in crate::executor::execution) session: &'a CassieSession,
+    pub(in crate::executor::execution) mutation: RowMutation<'a>,
+    pub(in crate::executor::execution) functions: &'a HashMap<String, FunctionMeta>,
+    pub(in crate::executor::execution) admission_owner: FailureAuthorityIdentity,
+}
+
+impl RowWaitContext<'_> {
+    fn capture_reference_proof(
+        &self,
+        catalog: &Catalog,
+        controls: &QueryExecutionControls,
+    ) -> Result<ReferenceProof, CassieError> {
+        ReferenceProof::capture(
+            catalog,
+            self.mutation.table(),
+            self.mutation.deletes_rows(),
+            self.mutation.updated_fields(),
+            self.functions,
+            controls,
+        )
+    }
+
+    fn published_target(&self) -> Result<PublishedTarget, CassieError> {
+        let table = self.mutation.table();
+        let database = self
+            .session
+            .current_database()
+            .unwrap_or(&self.cassie.default_database);
+        let family = self.cassie.midge.database_family(database)?.id();
+        let metadata = self.cassie.publication_catalog.get_collection(table);
+        Ok(PublishedTarget {
+            family,
+            relation: self.cassie.midge.current_row_schema_identity(table)?,
+            row_type_revision: metadata.as_ref().map(|meta| meta.row_type_revision),
+            storage_mode: metadata.map(|meta| meta.storage_mode),
+        })
+    }
+
+    fn target_encoding(&self) -> Result<(u64, u32), CassieError> {
+        // Keep the waiter's transaction-local DDL, but never compare against
+        // the old statement read view that owns its original expression rows.
+        let _read = StatementReadScope::enter(None);
+        let schema = self.cassie.midge.row_schema(self.mutation.table())?;
+        Ok((schema.relation_id, schema.schema_version))
+    }
+
+    pub(super) fn wait(
+        &self,
+        controls: &QueryExecutionControls,
+        wait: impl FnOnce() -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        let table = self.mutation.table();
+        let published = &self.cassie.publication_catalog;
+        let effective = &self.cassie.catalog;
+        let catalog_version = published.version();
+        let binding_revision = published.binding_revision();
+        let expected_target = self.published_target()?;
+        let expected_encoding = self.target_encoding()?;
+        let (expected_constraints, _retained_memory) =
+            published.retain_row_constraints(table, controls)?;
+        let published_references = self.capture_reference_proof(published, controls)?;
+        let scoped_constraints = (!effective.shares_row_constraint_store(published))
+            .then(|| {
+                let revisions = (effective.version(), effective.binding_revision());
+                let (constraints, memory) = effective.retain_row_constraints(table, controls)?;
+                let references = self.capture_reference_proof(effective, controls)?;
+                Ok::<_, CassieError>((constraints, memory, references, revisions))
+            })
+            .transpose()?;
+        let enclosing_statement = self.cassie.wait_without_statement_catalog(controls, wait)?;
+
+        if expected_target != self.published_target()?
+            || expected_encoding != self.target_encoding()?
+        {
+            return Err(catalog_changed());
+        }
+        self.mutation.reauthorize(self.cassie, self.session)?;
+        let scoped_matches = scoped_constraints.as_ref().map_or(
+            Ok(true),
+            |(scoped, _, references, (version, bindings))| {
+                let binding_changed = *bindings != effective.binding_revision();
+                Ok::<_, CassieError>(
+                    effective.matches_row_constraints(table, scoped, controls)?
+                        && ((!binding_changed && *version == effective.version())
+                            || references.still_valid(
+                                &self.capture_reference_proof(effective, controls)?,
+                                binding_changed,
+                            )),
+                )
+            },
+        )?;
+        if !scoped_matches {
+            return Err(catalog_changed());
+        }
+        // Maintenance revises planner and status metadata during pure DML.
+        // Keep the exact proofs, and only treat unverified bindings as stale
+        // when a change could have affected them.
+        let binding_changed = binding_revision != published.binding_revision();
+        if binding_changed || catalog_version != published.version() {
+            let active_constraints = scoped_constraints
+                .as_ref()
+                .map_or(expected_constraints.as_slice(), |(scoped, ..)| {
+                    scoped.as_slice()
+                });
+            if (binding_changed
+                && (enclosing_statement
+                    || self.mutation.has_deferred_bindings(self.functions)
+                    || self.constraints_use_live_catalog(effective, active_constraints)))
+                || !published.matches_row_constraints(table, &expected_constraints, controls)?
+                || !published_references.still_valid(
+                    &self.capture_reference_proof(published, controls)?,
+                    binding_changed,
+                )
+            {
+                return Err(catalog_changed());
+            }
+        }
+        controls.check_interruption()
+    }
+
+    fn constraints_use_live_catalog(
+        &self,
+        catalog: &Catalog,
+        constraints: &[FieldConstraint],
+    ) -> bool {
+        let uses_sequences = self.mutation.may_evaluate_target_defaults()
+            && constraints
+                .iter()
+                .any(|item| item.default_sequence.is_some());
+        let uses_live_check = constraints.iter().any(|item| {
+            item.check
+                .as_ref()
+                .and_then(|check| check.bound_expression.as_deref())
+                .is_some_and(|expression| expression_uses_live_catalog(expression, self.functions))
+        });
+        let uses_domain = !matches!(self.mutation, RowMutation::Delete(_))
+            && catalog
+                .get_schema(self.mutation.table())
+                .is_some_and(|schema| schema.fields.iter().any(|field| field.domain.is_some()));
+        uses_sequences || uses_live_check || uses_domain
+    }
+}
+
+fn catalog_changed() -> CassieError {
+    CassieError::Transaction {
+        kind: TransactionErrorKind::SerializationFailure,
+        message: "catalog changed while DML waited for row ownership".to_owned(),
+    }
+}

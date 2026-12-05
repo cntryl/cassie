@@ -1,6 +1,8 @@
 use std::fmt::Display;
+use std::time::Instant;
 
-use super::{catalog, materialized_projection, Cassie, QueryError};
+use super::{catalog, Cassie, QueryError, QueryExecutionControls};
+use crate::config::CassieRuntimeLimits;
 
 const MATERIALIZED_PROJECTION_ARTIFACT: &str = "materialized_projection";
 
@@ -12,7 +14,8 @@ pub(super) fn mark_source_projections_stale(
         .catalog
         .get_schema(source)
         .map_or_else(|| source.to_string(), |schema| schema.collection);
-    let mut affected = cassie
+    let canonical_source = cassie.midge.canonical_collection_name(&source);
+    let affected = cassie
         .catalog
         .list_projection_metadata()
         .into_iter()
@@ -21,12 +24,12 @@ pub(super) fn mark_source_projections_stale(
                 .materialized
                 .as_ref()
                 .is_some_and(|materialized| {
-                    materialized
-                        .source_collections
-                        .iter()
-                        .any(|candidate| candidate.eq_ignore_ascii_case(&source))
+                    cassie
+                        .midge
+                        .materialized_projection_uses_source(materialized, &canonical_source)
                 })
         })
+        .map(|projection| projection.collection)
         .collect::<Vec<_>>();
     if affected.is_empty() {
         return Ok(());
@@ -41,25 +44,35 @@ pub(super) fn mark_source_projections_stale(
         return Ok(());
     }
 
-    for projection in &mut affected {
-        let Some(materialized) = projection.materialized.as_mut() else {
-            continue;
-        };
-        materialized.state = catalog::MaterializedProjectionState::Stale;
-        projection.freshness = catalog::ProjectionFreshness::Stale;
-        projection.hashes.rows.state = catalog::ProjectionVerificationState::Stale;
-        projection.hashes.ranges.state = catalog::ProjectionVerificationState::Stale;
-        projection.hashes.root.state = catalog::ProjectionVerificationState::Stale;
-        projection.verification.state = catalog::ProjectionVerificationState::Pending;
-        projection.lag = projection.lag.saturating_add(1);
+    // The live catalog check follows an acknowledged native publication.
+    let completion = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_timeout_ms: 0,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+    for projection in affected {
         cassie
             .runtime
-            .record_projection_stale_mark(projection.collection.clone());
-        if let Err(error) =
-            materialized_projection::persist_projection_metadata(cassie, projection.clone())
+            .record_projection_stale_mark(projection.clone());
+        match cassie
+            .midge
+            .persist_materialized_projection_stale_mark(&projection, &source)
         {
-            record_failure_and_sync(cassie, &source, generation, &error);
-            return Ok(());
+            Ok(Some((previous, updated))) => {
+                cassie.catalog.publish_materialized_projection_stale_mark(
+                    &projection,
+                    previous,
+                    updated,
+                    &completion,
+                );
+            }
+            Ok(None) => {}
+            Err(error) => {
+                record_failure_and_sync(cassie, &source, generation, &error);
+                return Ok(());
+            }
         }
     }
 

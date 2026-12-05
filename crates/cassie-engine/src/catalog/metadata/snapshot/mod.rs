@@ -4,7 +4,6 @@ use std::alloc::Layout;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::Hash;
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use parking_lot::{RwLock, RwLockReadGuard};
@@ -13,13 +12,15 @@ use crate::app::CassieError;
 use crate::executor::retained_memory::add;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
-use super::Catalog;
+use super::{Catalog, CatalogRevisions};
 
 mod heap;
 use heap::HeapBytes;
 mod database_scope;
 mod delta;
 mod exact_eq;
+mod projection_staleness;
+mod row_wait;
 use delta::{clone_delta_map, delta_map_bytes, is_transaction_map};
 use exact_eq::ExactMetadataEq;
 
@@ -208,7 +209,7 @@ impl Catalog {
             maintenance_debts: Arc::new(RwLock::new(self.maintenance_debts.read().clone())),
             object_comments: Arc::new(RwLock::new(self.object_comments.read().clone())),
             role_object_grants: Arc::new(RwLock::new(self.role_object_grants.read().clone())),
-            version: Arc::new(AtomicU64::new(version)),
+            revisions: self.detached_revisions_at(version),
         }
     }
 
@@ -242,7 +243,11 @@ impl Catalog {
         let memory = controls.reserve_query_memory(bytes)?;
         observer(CaptureBoundary::BeforeClone);
         controls.check_interruption()?;
-        let catalog = guards.clone_catalog(self.version(), controls, &mut observer)?;
+        let catalog = guards.clone_catalog(
+            self.detached_revisions_at(self.version()),
+            controls,
+            &mut observer,
+        )?;
         let owner = Arc::new(ControlledCatalogSnapshot { catalog, memory });
         controls.check_interruption()?;
         Ok(owner)
@@ -280,14 +285,14 @@ macro_rules! catalog_maps {
 
         impl<'a> CatalogReadGuards<'a> {
             fn try_from(catalog: &'a Catalog) -> Option<Self> {
-                let Catalog { $($field),*, version: _ } = catalog;
+                let Catalog { $($field),*, revisions: _ } = catalog;
                 Some(Self { $($field: $field.try_read()?),* })
             }
 
             fn retained_bytes(&self, controls: &QueryExecutionControls) -> Result<usize, CassieError> {
                 let mut bytes = add(
                     arc_bytes::<ControlledCatalogSnapshot>()?,
-                    arc_bytes::<AtomicU64>()?,
+                    arc_bytes::<CatalogRevisions>()?,
                 )?;
                 $(
                     bytes = add(bytes, arc_bytes::<RwLock<HashMap<String, $value>>>()?)?;
@@ -298,13 +303,13 @@ macro_rules! catalog_maps {
 
             fn clone_catalog(
                 &self,
-                version: u64,
+                revisions: Arc<CatalogRevisions>,
                 controls: &QueryExecutionControls,
                 observer: &mut impl FnMut(CaptureBoundary),
             ) -> Result<Catalog, CassieError> {
                 Ok(Catalog {
                     $($field: clone_map(&self.$field, controls, observer)?),*,
-                    version: Arc::new(AtomicU64::new(version)),
+                    revisions,
                 })
             }
 
@@ -316,7 +321,7 @@ macro_rules! catalog_maps {
             ) -> Result<usize, CassieError> {
                 let mut bytes = add(
                     arc_bytes::<ControlledCatalogSnapshot>()?,
-                    arc_bytes::<AtomicU64>()?,
+                    arc_bytes::<CatalogRevisions>()?,
                 )?;
                 $(
                     bytes = add(bytes, arc_bytes::<RwLock<HashMap<String, $value>>>()?)?;
@@ -333,7 +338,7 @@ macro_rules! catalog_maps {
                 &self,
                 base: &Self,
                 staged: &Self,
-                version: u64,
+                revisions: Arc<CatalogRevisions>,
                 controls: &QueryExecutionControls,
                 observer: &mut impl FnMut(CaptureBoundary),
             ) -> Result<Catalog, CassieError> {
@@ -343,7 +348,7 @@ macro_rules! catalog_maps {
                     } else {
                         clone_map(&self.$field, controls, observer)?
                     }),*,
-                    version: Arc::new(AtomicU64::new(version)),
+                    revisions,
                 })
             }
 

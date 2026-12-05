@@ -212,7 +212,21 @@ impl Cassie {
             );
         }
         let _statement = self.publication_intent.enter_statement(controls)?;
-        let _publication_read = self.catalog_publication.read();
+        let row_ctes = match &parsed.statement {
+            QueryStatement::Update(statement) => Some(&statement.ctes),
+            QueryStatement::Delete(statement) => Some(&statement.ctes),
+            QueryStatement::Merge(statement) => Some(&statement.ctes),
+            _ => None,
+        };
+        let direct_row_statement = row_ctes.is_some_and(|ctes| {
+            !ctes
+                .iter()
+                .any(crate::sql::binder::cte_bodies::cte_is_modifying)
+        });
+        let _publication_read = super::publication_intent::StatementCatalogReadScope::enter(
+            &self.catalog_publication,
+            direct_row_statement,
+        );
         self.execute_bound_catalog_scoped_for_operation(
             session,
             parsed,

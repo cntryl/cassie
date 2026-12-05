@@ -86,11 +86,13 @@ pub(super) async fn store_prepared_statement(
         return Err(super::ExtendedQueryError::cassie(&error));
     }
     let publication = session.try_with_current_operation_owner(|_| {
-        let replaced_prepared = state
-            .prepared_statements
-            .get(prepared.name.as_ref())
-            .map(|statement| statement.id);
-        state.prepared_statements.insert(connection_name, prepared);
+        let replaced_prepared =
+            if let Some(statement) = state.prepared_statements.get_mut(&connection_name) {
+                Some(std::mem::replace(statement, prepared).id)
+            } else {
+                state.prepared_statements.insert(connection_name, prepared);
+                None
+            };
         if let Some(prepared_id) = replaced_prepared {
             state.release_prepared_descriptor(prepared_id);
         }

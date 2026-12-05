@@ -350,7 +350,7 @@ fn should_keep_the_replacement_healthy_after_a_simple_worker_error() {
             &mut output,
             &mut state,
             &session,
-            (vec!["SELECT 1 / 0".into()], "SELECT 1 / 0".into()),
+            (vec!["SELECT 1 / 0".into()], "SELECT 1 / 0".into(), None),
             parsed,
         ))
         .unwrap();

@@ -1,10 +1,11 @@
 //! One extended-protocol message retains its operation through async output.
 use super::super::frontend_input::DispatchAdmission;
+use super::super::read_accounted_frontend_message;
 use super::super::trace_parent::{prepared_marker, PREPARED_MARKER_NAME};
 use super::{
-    dispatch_message, read_frontend_message, write_error_response, Arc, AsyncWrite, Cassie,
-    CassieSession, ConnectionStep, FrontendMessage, HandshakeError, HandshakeState, PgWireError,
-    PgWireSeverity, PgwireReader, RuntimeState, SessionState,
+    dispatch_message, write_error_response, Arc, AsyncWrite, Cassie, CassieSession, ConnectionStep,
+    FrontendMessage, HandshakeError, HandshakeState, PgWireError, PgWireSeverity, PgwireReader,
+    RuntimeState, SessionState,
 };
 
 pub(super) enum DispatchOutcome {
@@ -102,10 +103,16 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
     session: &CassieSession,
 ) -> ConnectionStep {
     let trace_parent = state.pending_trace_parent.take();
-    let Some(message) = admission.read(read_frontend_message(reader)).await else {
+    let Some(message) = admission
+        .read(read_accounted_frontend_message(
+            reader,
+            &state.portal_memory_controls,
+        ))
+        .await
+    else {
         return ConnectionStep::Break;
     };
-    let message = match message {
+    let (message, body_memory) = match message {
         Ok(message) => message,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
         Err(error) => {
@@ -153,7 +160,7 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
         write_half,
         state,
         session,
-        (message, trace_parent),
+        (message, trace_parent, body_memory),
     )
     .await;
     #[cfg(test)]

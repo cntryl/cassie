@@ -71,7 +71,7 @@ fn should_finish_open_transaction_while_other_pgwire_work_waits_for_capacity() {
                 &mut read_frames,
                 &mut waiting_wire,
                 &waiting,
-                (vec![read.to_owned()], read.to_owned()),
+                (vec![read.to_owned()], read.to_owned(), None),
                 vec![read_statement],
             ));
             let read_first =
@@ -83,7 +83,7 @@ fn should_finish_open_transaction_while_other_pgwire_work_waits_for_capacity() {
                 &mut commit_frames,
                 &mut completing_wire,
                 &completing,
-                (vec![commit.to_owned()], commit.to_owned()),
+                (vec![commit.to_owned()], commit.to_owned(), None),
                 vec![commit_statement],
             ));
             let commit_first =

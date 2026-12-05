@@ -5,8 +5,9 @@ use execute::handle_execute;
 #[path = "extended/prepared_state.rs"]
 mod prepared_state;
 use prepared_state::{
-    normalize_parameter_type_oids, store_prepared_statement, unknown_high_bit_parameter_oid,
-    unknown_high_bit_projection_oid, with_function_input_scope,
+    normalize_parameter_type_oids, reject_result_describe_in_failed_transaction,
+    store_prepared_statement, unknown_high_bit_parameter_oid, unknown_high_bit_projection_oid,
+    with_function_input_scope,
 };
 
 #[path = "extended/parse.rs"]
@@ -47,7 +48,6 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use super::blocking::run_pgwire_blocking;
 use super::codecs::validate_result_formats;
 use super::errors::{PgWireError, PgWireSeverity};
-use super::readers::read_frontend_message;
 use super::state::{DescribeTarget, FrontendMessage, HandshakeError, HandshakeState, SessionState};
 use super::writers::{
     append_row_description_frame, write_bind_complete, write_close_complete,
@@ -98,7 +98,11 @@ async fn dispatch_message(
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
-    (message, trace_parent): (FrontendMessage, Option<RemoteParent>),
+    (message, trace_parent, input_memory): (
+        FrontendMessage,
+        Option<RemoteParent>,
+        Option<crate::runtime::QueryMemoryReservation>,
+    ),
 ) -> Result<DispatchOutcome, ExtendedQueryError> {
     state.sync_sql_deallocations(session, runtime);
     match message {
@@ -118,6 +122,7 @@ async fn dispatch_message(
                     name,
                     query,
                     parameter_type_oids,
+                    input_memory: input_memory.map(Arc::new),
                 },
             )
             .await?;
@@ -328,18 +333,6 @@ async fn handle_describe(
 
 /// PostgreSQL refuses to describe a row-returning statement or portal while
 /// the transaction is aborted; statements without a result stay describable.
-fn reject_result_describe_in_failed_transaction(
-    session: &CassieSession,
-    columns: &[ColumnMeta],
-) -> Result<(), ExtendedQueryError> {
-    if !columns.is_empty() && session.is_transaction_failed() {
-        return Err(ExtendedQueryError::cassie(
-            &CassieError::failed_transaction(),
-        ));
-    }
-    Ok(())
-}
-
 struct PreparedPortalRequest<'a> {
     portal_name: &'a str,
     portal: &'a PortalExecution,

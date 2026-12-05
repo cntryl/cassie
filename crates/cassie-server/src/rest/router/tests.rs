@@ -1,5 +1,7 @@
+use super::request_body::{collect_request_body, RestBodyReadError};
 use super::*;
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Body;
 
 struct OversizedBody {
     declared_length: bool,
@@ -106,7 +108,15 @@ fn should_drain_streamed_oversized_body_before_rejecting() {
     };
 
     // Act
-    let result = runtime.block_on(collect_request_body(body, Duration::from_secs(1)));
+    let controls = crate::runtime::QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    let result = runtime.block_on(collect_request_body(
+        body,
+        Duration::from_secs(1),
+        &controls,
+    ));
 
     // Assert
     assert!(matches!(result, Err(RestBodyReadError::TooLarge)));
@@ -125,7 +135,11 @@ fn should_collect_rest_body_with_an_idle_deadline() {
         let body = Full::from(Bytes::from_static(b"{}"));
 
         // Act
-        let result = collect_request_body(body, Duration::from_secs(1)).await;
+        let controls = crate::runtime::QueryExecutionControls::from_limits(
+            &crate::config::CassieRuntimeLimits::default(),
+            Instant::now(),
+        );
+        let result = collect_request_body(body, Duration::from_secs(1), &controls).await;
 
         // Assert
         assert_eq!(result.expect("body collection"), Bytes::from_static(b"{}"));

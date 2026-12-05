@@ -12,6 +12,7 @@ pub(super) struct ParseRequest {
     pub(super) name: String,
     pub(super) query: String,
     pub(super) parameter_type_oids: Vec<i32>,
+    pub(super) input_memory: Option<Arc<crate::runtime::QueryMemoryReservation>>,
 }
 
 pub(super) async fn handle_parse(
@@ -26,10 +27,18 @@ pub(super) async fn handle_parse(
         name,
         query,
         parameter_type_oids,
+        input_memory,
     } = request;
     admit_recovery_parse(&cassie, &query)?;
     validate_prepared_name(state, session, &name)?;
+    let split_memory = input_memory
+        .as_ref()
+        .map(|memory| {
+            memory.try_sibling(super::super::simple_query::split_workspace_bytes(&query)?)
+        })
+        .transpose()?;
     let statement_count = statement_count(&query)?;
+    drop(split_memory);
     if statement_count == Some(0) {
         return store_empty_parse(
             &cassie,
@@ -41,6 +50,7 @@ pub(super) async fn handle_parse(
                 name,
                 query,
                 parameter_type_oids,
+                input_memory,
             },
         )
         .await;
@@ -71,10 +81,12 @@ pub(super) async fn handle_parse(
         let cancellation = registration.begin_query();
         let handle = cancellation.handle();
         let session = session.clone();
+        let worker_input_memory = input_memory.clone();
         run_pgwire_blocking(
             Arc::clone(&cassie),
             "pgwire_parse_snapshot",
             move |cassie| {
+                let _input_memory = worker_input_memory;
                 let started = std::time::Instant::now();
                 let mut controls = cassie
                     .runtime()
@@ -141,6 +153,7 @@ async fn store_empty_parse(
     request: ParseRequest,
 ) -> Result<(), ExtendedQueryError> {
     let parameter_types = normalize_parameter_type_oids(&request.parameter_type_oids);
+    let _input_memory = request.input_memory;
     let prepared = retain_prepared(
         state,
         (request.name, request.query),

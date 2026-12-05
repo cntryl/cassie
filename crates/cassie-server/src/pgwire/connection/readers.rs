@@ -4,54 +4,108 @@ use super::{
     MAX_STARTUP_MESSAGE_BYTES, MIN_STARTUP_MESSAGE_BYTES, PASSWORD_MESSAGE_TAG,
 };
 use crate::pgwire::connection::{CANCEL_REQUEST_CODE, PROTOCOL_MAJOR_3};
-use crate::runtime::PgwireSecretKey;
+use crate::runtime::{
+    owned_memory::try_reserve_vec, PgwireSecretKey, QueryExecutionControls, QueryMemoryReservation,
+};
 use std::collections::HashMap;
+use std::mem::size_of;
 
 pub(super) async fn read_simple_query_message(
-    reader: &mut PgwireReader,
-) -> Result<String, HandshakeError> {
-    let mut tag = [0u8; 1];
-    reader.read_exact(&mut tag).await.map_err(|error| {
-        if error.kind() == io::ErrorKind::UnexpectedEof {
-            HandshakeError::Closed
-        } else {
-            HandshakeError::Invalid("failed to read query tag".to_string())
-        }
-    })?;
-    if tag[0] != b'Q' {
+    reader: &mut (impl AsyncRead + Unpin),
+    controls: &QueryExecutionControls,
+) -> Result<(String, QueryMemoryReservation), HandshakeError> {
+    if read_frontend_tag(reader).await? != b'Q' {
         return Err(HandshakeError::Invalid(
             "not a simple query message".to_string(),
         ));
     }
-
-    let mut length = [0u8; 4];
-    reader.read_exact(&mut length).await.map_err(|error| {
-        if error.kind() == io::ErrorKind::UnexpectedEof {
-            HandshakeError::Closed
-        } else {
-            HandshakeError::Invalid("failed to read query length".to_string())
-        }
-    })?;
-
-    let payload_len = frame_payload_len(reader, i32::from_be_bytes(length)).await?;
-    let mut payload = vec![0u8; payload_len];
-    reader.read_exact(&mut payload).await.map_err(|error| {
-        if error.kind() == io::ErrorKind::UnexpectedEof {
-            HandshakeError::Closed
-        } else {
-            HandshakeError::Invalid("failed to read query payload".to_string())
-        }
-    })?;
-
-    let mut cursor = 0usize;
-    let sql = read_null_terminated(&payload, &mut cursor)?;
+    let (mut payload, memory) = read_admitted_payload(reader, b'Q', controls).await?;
+    let mut cursor = 0;
+    read_null_terminated_str(&payload, &mut cursor)?;
     if cursor != payload.len() {
         return Err(HandshakeError::Invalid(
             "invalid simple query payload".to_string(),
         ));
     }
 
-    Ok(sql)
+    payload.pop();
+    let sql = String::from_utf8(payload).expect("query text already validated");
+    Ok((sql, memory))
+}
+
+pub(super) async fn read_accounted_frontend_message(
+    reader: &mut (impl AsyncRead + Unpin),
+    controls: &QueryExecutionControls,
+) -> Result<(FrontendMessage, Option<QueryMemoryReservation>), HandshakeError> {
+    let tag = read_frontend_tag(reader).await?;
+    if matches!(tag, b'Q' | b'P' | b'B') {
+        let (payload, raw_memory) = read_admitted_payload(reader, tag, controls).await?;
+        let owner_bytes = if tag == b'P' {
+            size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>()
+        } else {
+            0
+        };
+        let mut decoded = DecodeMemory(Some(
+            raw_memory
+                .try_sibling(owner_bytes)
+                .map_err(resource_error)?,
+        ));
+        let message = decode_checked(tag, payload, &mut decoded)?;
+        // Both buffers were live throughout decode. Only the decoded message survives.
+        drop(raw_memory);
+        return Ok((message, decoded.0));
+    }
+    read_frontend_message_after_tag(reader, tag)
+        .await
+        .map(|message| (message, None))
+}
+
+async fn read_admitted_payload(
+    reader: &mut (impl AsyncRead + Unpin),
+    tag: u8,
+    controls: &QueryExecutionControls,
+) -> Result<(Vec<u8>, QueryMemoryReservation), HandshakeError> {
+    let payload_len = read_frontend_payload_len(reader).await?;
+    let allocation = controls
+        .reserve_query_memory(0)
+        .and_then(|admission| try_reserve_vec::<u8>(payload_len, &admission));
+    match allocation {
+        Ok((mut payload, memory)) => {
+            payload.resize(payload_len, 0);
+            read_payload_bytes(reader, tag, &mut payload).await?;
+            Ok((payload, memory))
+        }
+        Err(error) => {
+            discard_bytes(reader, payload_len).await?;
+            Err(resource_error(error))
+        }
+    }
+}
+
+struct DecodeMemory(Option<QueryMemoryReservation>);
+
+impl DecodeMemory {
+    fn reserve<T>(&mut self, count: usize) -> Result<(), HandshakeError> {
+        if let Some(memory) = self.0.as_mut() {
+            let bytes = crate::executor::retained_memory::mul(count, size_of::<T>())
+                .map_err(resource_error)?;
+            memory.try_grow(bytes).map_err(resource_error)?;
+        }
+        Ok(())
+    }
+
+    fn string(&mut self, payload: &[u8], cursor: &mut usize) -> Result<String, HandshakeError> {
+        let text = read_null_terminated_str(payload, cursor)?;
+        self.reserve::<u8>(text.len())?;
+        Ok(text.to_owned())
+    }
+}
+
+fn resource_error(error: crate::app::CassieError) -> HandshakeError {
+    HandshakeError::Oversize(match error {
+        crate::app::CassieError::ResourceLimit(message) => message,
+        other => other.to_string(),
+    })
 }
 
 /// PostgreSQL's largest acceptable frontend message length (`MaxAllocSize`).
@@ -134,22 +188,30 @@ pub(super) async fn read_frontend_message_after_tag(
     reader: &mut (impl AsyncRead + Unpin),
     tag: u8,
 ) -> Result<FrontendMessage, HandshakeError> {
-    let payload = read_frontend_payload(reader, tag).await?;
+    let payload_len = read_frontend_payload_len(reader).await?;
+    let mut payload = vec![0u8; payload_len];
+    read_payload_bytes(reader, tag, &mut payload).await?;
+    decode_checked(tag, payload, &mut DecodeMemory(None))
+}
+
+fn decode_checked(
+    tag: u8,
+    payload: Vec<u8>,
+    memory: &mut DecodeMemory,
+) -> Result<FrontendMessage, HandshakeError> {
     let payload_len = payload.len();
-    let (message, cursor) = decode_frontend_message(tag, payload)?;
+    let (message, cursor) = decode_with_memory(tag, payload, memory)?;
     if cursor != payload_len {
         return Err(HandshakeError::Invalid(
             "invalid frontend message payload".to_string(),
         ));
     }
-
     Ok(message)
 }
 
-async fn read_frontend_payload(
+async fn read_frontend_payload_len(
     reader: &mut (impl AsyncRead + Unpin),
-    tag: u8,
-) -> Result<Vec<u8>, HandshakeError> {
+) -> Result<usize, HandshakeError> {
     let mut length = [0u8; 4];
     reader.read_exact(&mut length).await.map_err(|error| {
         if error.kind() == io::ErrorKind::UnexpectedEof {
@@ -158,10 +220,15 @@ async fn read_frontend_payload(
             HandshakeError::Invalid("failed to read frontend message length".to_string())
         }
     })?;
+    frame_payload_len(reader, i32::from_be_bytes(length)).await
+}
 
-    let payload_len = frame_payload_len(reader, i32::from_be_bytes(length)).await?;
-    let mut payload = vec![0u8; payload_len];
-    read_frontend_payload_bytes(reader, tag, &mut payload)
+async fn read_payload_bytes(
+    reader: &mut (impl AsyncRead + Unpin),
+    tag: u8,
+    payload: &mut [u8],
+) -> Result<(), HandshakeError> {
+    read_frontend_payload_bytes(reader, tag, payload)
         .await
         .map_err(|error| {
             if error.kind() == io::ErrorKind::UnexpectedEof {
@@ -169,9 +236,7 @@ async fn read_frontend_payload(
             } else {
                 HandshakeError::Invalid("failed to read frontend payload".to_string())
             }
-        })?;
-
-    Ok(payload)
+        })
 }
 
 pub(super) async fn read_frontend_payload_bytes(
@@ -228,11 +293,19 @@ pub(super) fn decode_frontend_message(
     tag: u8,
     payload: Vec<u8>,
 ) -> Result<(FrontendMessage, usize), HandshakeError> {
+    decode_with_memory(tag, payload, &mut DecodeMemory(None))
+}
+
+fn decode_with_memory(
+    tag: u8,
+    payload: Vec<u8>,
+    memory: &mut DecodeMemory,
+) -> Result<(FrontendMessage, usize), HandshakeError> {
     let mut cursor = 0usize;
     let payload_len = payload.len();
     let message = match tag {
-        b'P' => decode_parse_message(&payload, &mut cursor)?,
-        b'B' => decode_bind_message(&payload, &mut cursor)?,
+        b'P' => decode_parse_message(&payload, &mut cursor, memory)?,
+        b'B' => decode_bind_message(&payload, &mut cursor, memory)?,
         b'D' => decode_describe_message(&payload, &mut cursor)?,
         b'E' => decode_execute_message(&payload, &mut cursor)?,
         b'S' => decode_empty_frontend_message(&payload, FrontendMessage::Sync, "sync")?,
@@ -273,9 +346,10 @@ pub(super) fn decode_frontend_message(
 fn decode_parse_message(
     payload: &[u8],
     cursor: &mut usize,
+    memory: &mut DecodeMemory,
 ) -> Result<FrontendMessage, HandshakeError> {
-    let name = read_null_terminated(payload, cursor)?;
-    let query = read_null_terminated(payload, cursor)?;
+    let name = memory.string(payload, cursor)?;
+    let query = memory.string(payload, cursor)?;
     let parameter_count = read_frontend_i16(payload, cursor)?;
     let parameter_count = usize::try_from(parameter_count)
         .map_err(|_| HandshakeError::Invalid("invalid parse parameter count".to_string()))?;
@@ -286,6 +360,7 @@ fn decode_parse_message(
         std::mem::size_of::<i32>(),
         "invalid parse parameter count",
     )?;
+    memory.reserve::<i32>(parameter_count)?;
     let mut parameter_type_oids = Vec::with_capacity(parameter_count);
     for _ in 0..parameter_count {
         parameter_type_oids.push(read_frontend_i32(payload, cursor)?);
@@ -300,12 +375,14 @@ fn decode_parse_message(
 fn decode_bind_message(
     payload: &[u8],
     cursor: &mut usize,
+    memory: &mut DecodeMemory,
 ) -> Result<FrontendMessage, HandshakeError> {
-    let portal = read_null_terminated(payload, cursor)?;
-    let statement = read_null_terminated(payload, cursor)?;
-    let parameter_formats = read_bind_formats(payload, cursor, "invalid bind format count")?;
-    let parameters = read_bind_parameters(payload, cursor)?;
-    let result_formats = read_bind_formats(payload, cursor, "invalid result format count")?;
+    let portal = memory.string(payload, cursor)?;
+    let statement = memory.string(payload, cursor)?;
+    let parameter_formats =
+        read_bind_formats(payload, cursor, "invalid bind format count", memory)?;
+    let parameters = read_bind_parameters(payload, cursor, memory)?;
+    let result_formats = read_bind_formats(payload, cursor, "invalid result format count", memory)?;
     Ok(FrontendMessage::Bind {
         portal,
         statement,
@@ -319,6 +396,7 @@ fn read_bind_formats(
     payload: &[u8],
     cursor: &mut usize,
     count_error: &str,
+    memory: &mut DecodeMemory,
 ) -> Result<Vec<i16>, HandshakeError> {
     let count = read_frontend_i16(payload, cursor)?;
     let count =
@@ -330,6 +408,7 @@ fn read_bind_formats(
         std::mem::size_of::<i16>(),
         count_error,
     )?;
+    memory.reserve::<i16>(count)?;
     let mut formats = Vec::with_capacity(count);
     for _ in 0..count {
         formats.push(read_frontend_i16(payload, cursor)?);
@@ -340,6 +419,7 @@ fn read_bind_formats(
 fn read_bind_parameters(
     payload: &[u8],
     cursor: &mut usize,
+    memory: &mut DecodeMemory,
 ) -> Result<Vec<Option<Vec<u8>>>, HandshakeError> {
     let parameter_count = read_frontend_i16(payload, cursor)?;
     let parameter_count = usize::try_from(parameter_count)
@@ -351,6 +431,7 @@ fn read_bind_parameters(
         std::mem::size_of::<i32>(),
         "invalid bind parameter count",
     )?;
+    memory.reserve::<Option<Vec<u8>>>(parameter_count)?;
     let mut parameters = Vec::with_capacity(parameter_count);
     for _ in 0..parameter_count {
         let value_len = read_frontend_i32(payload, cursor)?;
@@ -366,6 +447,7 @@ fn read_bind_parameters(
         let _ = payload
             .get(*cursor..end)
             .ok_or_else(|| HandshakeError::Invalid("invalid bind payload".to_string()))?;
+        memory.reserve::<u8>(value_len)?;
         parameters.push(Some(payload[*cursor..end].to_vec()));
         *cursor = end;
     }
@@ -654,6 +736,13 @@ pub(super) fn read_null_terminated(
     payload: &[u8],
     cursor: &mut usize,
 ) -> Result<String, HandshakeError> {
+    read_null_terminated_str(payload, cursor).map(str::to_owned)
+}
+
+fn read_null_terminated_str<'a>(
+    payload: &'a [u8],
+    cursor: &mut usize,
+) -> Result<&'a str, HandshakeError> {
     let remaining = payload
         .get(*cursor..)
         .ok_or_else(|| HandshakeError::Invalid("invalid payload cursor".to_string()))?;
@@ -667,7 +756,7 @@ pub(super) fn read_null_terminated(
         .map_err(|error| invalid_utf8_error(&remaining[..end], &error))?;
 
     *cursor += end + 1;
-    Ok(decoded.to_string())
+    Ok(decoded)
 }
 
 fn invalid_utf8_error(bytes: &[u8], error: &str::Utf8Error) -> HandshakeError {
@@ -719,3 +808,6 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod request_memory_tests;

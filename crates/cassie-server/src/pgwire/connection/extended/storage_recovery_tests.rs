@@ -175,6 +175,7 @@ fn should_reject_empty_parse_after_quarantine() {
             name: "empty".to_owned(),
             query: String::new(),
             parameter_type_oids: Vec::new(),
+            input_memory: None,
         },
     ));
 

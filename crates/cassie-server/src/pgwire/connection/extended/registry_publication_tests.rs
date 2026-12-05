@@ -105,6 +105,7 @@ fn should_not_publish_named_or_unnamed_parse_after_registry_owner_replacement() 
                 name: name.into(),
                 query: "SELECT 7".into(),
                 parameter_type_oids: vec![],
+                input_memory: None,
             },
         ));
 
@@ -174,6 +175,7 @@ fn should_apply_prepared_namespace_changes_for_the_current_frame_owner() {
                 name: "source".into(),
                 query: "SELECT 7".into(),
                 parameter_type_oids: vec![],
+                input_memory: None,
             },
         )
         .await
@@ -305,6 +307,7 @@ fn should_keep_wire_parse_memory_until_the_last_payload_owner_drops() {
         name: "prepared".into(),
         query: "SELECT 7".into(),
         parameter_type_oids: vec![],
+        input_memory: None,
     };
     runtime
         .block_on(super::super::parse::handle_parse(
@@ -362,6 +365,7 @@ fn should_publish_only_the_wire_prepared_statements_that_fit_together() {
                     name: name.into(),
                     query: "SELECT 7".into(),
                     parameter_type_oids: vec![],
+                    input_memory: None,
                 },
             ))
         };

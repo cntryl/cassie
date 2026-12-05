@@ -1,6 +1,9 @@
 //! Prepared-statement ownership and parameter admission helpers.
 
-use super::{Cassie, CassieSession, PreparedStatement, RuntimeState, SessionState, OID_UNKNOWN};
+use super::{
+    Cassie, CassieError, CassieSession, ColumnMeta, ExtendedQueryError, PreparedStatement,
+    RuntimeState, SessionState, OID_UNKNOWN,
+};
 
 pub(super) fn unknown_high_bit_projection_oid(
     parsed: &crate::sql::ast::ParsedStatement,
@@ -106,6 +109,18 @@ pub(super) async fn store_prepared_statement(
             .map_err(|error| super::ExtendedQueryError::cassie(&error))?;
         }
         return Err(super::ExtendedQueryError::cassie(&error));
+    }
+    Ok(())
+}
+
+pub(super) fn reject_result_describe_in_failed_transaction(
+    session: &CassieSession,
+    columns: &[ColumnMeta],
+) -> Result<(), ExtendedQueryError> {
+    if !columns.is_empty() && session.is_transaction_failed() {
+        return Err(ExtendedQueryError::cassie(
+            &CassieError::failed_transaction(),
+        ));
     }
     Ok(())
 }

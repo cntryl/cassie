@@ -1,4 +1,8 @@
+use std::mem::size_of;
 use std::str::Chars;
+
+use crate::executor::retained_memory::{add, mul};
+use crate::runtime::QueryMemoryReservation;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum SplitError {
@@ -18,6 +22,50 @@ enum LexState {
     DoubleQuoted,
     LineComment,
     BlockComment(usize),
+}
+
+pub(super) fn split_admitted_query(
+    sql: &str,
+    input: &mut QueryMemoryReservation,
+) -> Result<Vec<String>, SplitError> {
+    let original = input.bytes();
+    let header = size_of::<String>() + size_of::<QueryMemoryReservation>() + 4 * size_of::<usize>();
+    let workspace = split_workspace_bytes(sql).map_err(split_resource_error)?;
+    input
+        .try_grow(add(workspace, header).map_err(split_resource_error)?)
+        .map_err(split_resource_error)?;
+    let statements = split_simple_query(sql)?;
+    let slots = mul(statements.capacity(), size_of::<String>()).map_err(split_resource_error)?;
+    let retained = statements.iter().try_fold(
+        add(add(original, slots).map_err(split_resource_error)?, header)
+            .map_err(split_resource_error)?,
+        |total, statement| add(total, statement.capacity()).map_err(split_resource_error),
+    )?;
+    if retained > input.bytes() {
+        return Err(SplitError::ResourceLimit(
+            "simple query split exceeded admission".into(),
+        ));
+    }
+    input.shrink_to(retained);
+    Ok(statements)
+}
+
+pub(super) fn split_workspace_bytes(sql: &str) -> Result<usize, crate::app::CassieError> {
+    let max_statements = sql.as_bytes().iter().filter(|byte| **byte == b';').count() + 1;
+    // Growing a temporary String and the directory can briefly overlap their
+    // replacement. The normalized output also owns at most the source text size.
+    add(
+        mul(sql.len().max(8), 4)?,
+        mul(max_statements.max(4), 3 * size_of::<String>())?,
+    )
+}
+
+fn split_resource_error(error: crate::app::CassieError) -> SplitError {
+    let message = match error {
+        crate::app::CassieError::ResourceLimit(message) => message,
+        other => other.to_string(),
+    };
+    SplitError::ResourceLimit(message)
 }
 
 pub(super) fn split_simple_query(sql: &str) -> Result<Vec<String>, SplitError> {

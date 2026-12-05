@@ -839,7 +839,12 @@ fn should_resume_a_legacy_window_after_correcting_its_unusable_duration() {
     sql(&legacy, CHANGE_DURATION);
     let reopened = reopen_duration_fixture(legacy, &directory);
     let recovered = stored_policy(&reopened).expect("corrected pending policy");
-    let replay = enforce(&reopened, RetentionEnforcementMode::At, LATER, &controls);
+    let replay = enforce(
+        &reopened,
+        RetentionEnforcementMode::At,
+        "2026-03-02T00:00:00Z",
+        &controls,
+    );
     let completed = stored_policy(&reopened).expect("original window completion");
 
     // Assert

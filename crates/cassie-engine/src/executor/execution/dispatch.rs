@@ -1021,6 +1021,7 @@ pub(super) fn reserve_projection_output_before_building(
 
 #[path = "projection_memory.rs"]
 mod projection_memory;
+pub(super) use projection_memory::streamed_copy_state_bytes;
 
 fn select_item_expansion_weight(item: &SelectItem) -> usize {
     match item {

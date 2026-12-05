@@ -16,13 +16,49 @@ pub(super) fn state_bytes(
     projection: &[SelectItem],
     controls: &QueryExecutionControls,
 ) -> Result<usize, CassieError> {
-    if !batches
+    if has_operator_input(batches) {
+        owned_state_bytes(batches, projection, controls)
+    } else {
+        Ok(0)
+    }
+}
+
+pub(in crate::executor::execution) fn streamed_copy_state_bytes(
+    batches: &[Batch],
+    projection: &[SelectItem],
+    controls: &QueryExecutionControls,
+) -> Result<usize, CassieError> {
+    // The ordinary reservation accounts for this state only when it sees an
+    // operator root. Streamed rows can own their backing through a cursor lease.
+    let missing_state = if has_operator_input(batches) {
+        0
+    } else {
+        owned_state_bytes(batches, projection, controls)?
+    };
+    // The moving projector wraps one row's entries in Option<Value> while
+    // taking the selected values. The temporary directory can coexist with
+    // the input and new output directories.
+    let moved_entry_slots = batches.iter().flatten().try_fold(0, |largest, row| {
+        Ok::<_, CassieError>(largest.max(mul(
+            grown_capacity(row.entries().len(), 4)?,
+            size_of::<(String, Option<Value>)>(),
+        )?))
+    })?;
+    add(missing_state, moved_entry_slots)
+}
+
+fn has_operator_input(batches: &[Batch]) -> bool {
+    batches
         .iter()
         .flatten()
         .any(|row| row.operator_memory().is_some())
-    {
-        return Ok(0);
-    }
+}
+
+fn owned_state_bytes(
+    batches: &[Batch],
+    projection: &[SelectItem],
+    controls: &QueryExecutionControls,
+) -> Result<usize, CassieError> {
     let names = output_name_bytes(projection)?;
     let source_names = projection.iter().try_fold(0, |bytes, item| {
         add(

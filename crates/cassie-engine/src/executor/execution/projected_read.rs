@@ -9,6 +9,9 @@ use crate::runtime::QueryMemoryReservation;
 use std::mem::size_of;
 
 mod breakdown;
+mod materialized;
+mod ordered_filter;
+use materialized::finish_projected_batches;
 #[path = "projected_read/specialized.rs"]
 mod specialized;
 #[path = "projected_read/typed.rs"]
@@ -98,6 +101,21 @@ pub(super) fn execute_projected_filtered_read(
         return Ok(Some(rows));
     }
 
+    let finalization = ProjectedReadFinalization {
+        cassie,
+        session,
+        plan,
+        user_functions,
+        params,
+        controls,
+        apply_filter: true,
+        apply_sort: true,
+        index_usage: None,
+    };
+    if let Some(rows) = ordered_filter::try_execute(finalization, &spec, None)? {
+        return Ok(Some(rows));
+    }
+
     let pushdown_filter = plan
         .filter
         .as_ref()
@@ -124,17 +142,7 @@ pub(super) fn execute_projected_filtered_read(
             record_projected_source_scan(cassie, &spec, rows.len());
             let batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
             return Ok(Some(finalize_projected_filtered_read(
-                ProjectedReadFinalization {
-                    cassie,
-                    session,
-                    plan,
-                    user_functions,
-                    params,
-                    controls,
-                    apply_filter: true,
-                    apply_sort: true,
-                    index_usage: None,
-                },
+                finalization,
                 batches,
             )?));
         }
@@ -155,15 +163,8 @@ pub(super) fn execute_projected_filtered_read(
 
     Ok(Some(finalize_projected_filtered_read(
         ProjectedReadFinalization {
-            cassie,
-            session,
-            plan,
-            user_functions,
-            params,
-            controls,
             apply_filter: pushdown_filter.is_none(),
-            apply_sort: true,
-            index_usage: None,
+            ..finalization
         },
         batches,
     )?))
@@ -239,65 +240,13 @@ pub(super) fn finalize_projected_filtered_read_with_index_usage(
         batch_memory.shrink_to(super::dispatch::estimate_batch_bytes(&batches));
     }
 
-    let mut heap_top_k_collection_name = None;
-    if finalization.apply_sort && !finalization.plan.order.is_empty() {
-        (batches, heap_top_k_collection_name) = sort_projected_batches(
-            batches,
-            finalization.plan,
-            finalization.params,
-            finalization.user_functions,
-            finalization.session,
-            finalization.controls,
-        )?;
-        drop(filter_slots.take());
-        // Sorting moves the same rows, and top-k can discard some of them.
-        batch_memory.shrink_to(super::dispatch::estimate_batch_bytes(&batches));
-    }
-
-    let (projected_output_memory, projection_slice_memory) =
-        super::projection_handoff::ProjectionOutputMemory::admit(
-            finalization.controls,
-            &batches,
-            &finalization.plan.projection,
-            true,
-            false,
-        )?;
-    let mut projected_batches = projection::project_batches(
+    finish_projected_batches(
+        finalization,
         batches,
-        &finalization.plan.projection,
-        finalization.params,
+        Some(batch_memory),
+        filter_slots,
         None,
-        finalization.user_functions,
-        finalization.session,
-    )?;
-    drop(filter_slots);
-    drop(batch_memory);
-    let projected_output_memory =
-        projected_output_memory.retain(finalization.controls, &mut projected_batches)?;
-
-    let batches = slice_batches_for_plan(
-        projected_batches,
-        finalization.plan.offset_value(),
-        finalization.plan.limit_value(),
-    );
-
-    let rows = batch::try_flatten_batches(batches)?;
-    drop(projected_output_memory);
-    drop(projection_slice_memory);
-    if let Some(collection) = heap_top_k_collection_name {
-        finalization
-            .cassie
-            .runtime
-            .record_read_path_heap_top_k(&collection, rows.len());
-    }
-    record_covering_index_usage(
-        finalization.cassie,
-        finalization.plan,
-        rows.len(),
-        finalization.index_usage,
-    );
-
-    Ok(rows)
+    )
 }
 
 fn filter_projected_batches(
@@ -585,6 +534,9 @@ fn selected_scalar_index_for_plan(
 ) -> Option<catalog::IndexMeta> {
     let collection = crate::sql::physical_collection(&plan.source)?;
     let indexes = cassie.catalog.list_indexes(collection);
+    if indexes.is_empty() {
+        return None;
+    }
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
     let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(

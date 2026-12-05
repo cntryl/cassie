@@ -39,28 +39,72 @@ pub(super) fn filter_rows_in_context<R: RowAccess>(
 ) -> Result<Vec<R>, QueryError> {
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
-        if let Some(controls) = context.controls {
-            controls.check_interruption()?;
-        }
-        let row_controls = context.controls.or_else(|| {
-            context
-                .session
-                .and_then(CassieSession::statement_execution_controls)
-        });
-        let memory = if context.deletion_memory.is_none() {
-            row_controls.map(super::EvaluationMemory::new).transpose()?
-        } else {
-            None
-        };
-        let current = EvalContext {
-            deletion_memory: memory.as_ref().or(context.deletion_memory),
-            ..context
-        };
-        if eval_scalar_with_context(&row, expression, current)?.is_true()? {
+        if row_matches_in_context(&row, expression, context)? {
             out.push(row);
         }
     }
     Ok(out)
+}
+
+fn row_matches_in_context<R: RowAccess>(
+    row: &R,
+    expression: &Expr,
+    context: EvalContext<'_>,
+) -> Result<bool, QueryError> {
+    if let Some(controls) = context.controls {
+        controls.check_interruption()?;
+    }
+    let row_controls = context.controls.or_else(|| {
+        context
+            .session
+            .and_then(CassieSession::statement_execution_controls)
+    });
+    let memory = if context.deletion_memory.is_none() {
+        row_controls.map(super::EvaluationMemory::new).transpose()?
+    } else {
+        None
+    };
+    let current = EvalContext {
+        deletion_memory: memory.as_ref().or(context.deletion_memory),
+        ..context
+    };
+    eval_scalar_with_context(row, expression, current)?.is_true()
+}
+
+/// Evaluates one exact SQL WHERE predicate against each candidate.
+pub(crate) struct ControlledFilter<'a> {
+    expression: &'a Expr,
+    context: EvalContext<'a>,
+}
+
+impl<'a> ControlledFilter<'a> {
+    pub(crate) fn new(
+        expression: &'a Expr,
+        params: &'a [Value],
+        search_context: Option<&'a SearchContext>,
+        user_functions: &'a HashMap<String, FunctionMeta>,
+        session: Option<&'a CassieSession>,
+        controls: &'a crate::runtime::QueryExecutionControls,
+    ) -> Self {
+        Self {
+            expression,
+            context: EvalContext {
+                params,
+                search_context,
+                user_functions,
+                local_args: None,
+                session,
+                exists: None,
+                controls: Some(controls),
+                memory: None,
+                deletion_memory: None,
+            },
+        }
+    }
+
+    pub(crate) fn matches<R: RowAccess>(&self, row: &R) -> Result<bool, QueryError> {
+        row_matches_in_context(row, self.expression, self.context)
+    }
 }
 
 pub(crate) fn filter_batches(
@@ -95,19 +139,16 @@ pub(crate) fn filter_batches_with_controls(
     session: Option<&CassieSession>,
     controls: &crate::runtime::QueryExecutionControls,
 ) -> Result<Vec<Batch>, QueryError> {
-    let context = EvalContext {
+    let filter = ControlledFilter::new(
+        expression,
         params,
         search_context,
         user_functions,
-        local_args: None,
         session,
-        exists: None,
-        controls: Some(controls),
-        memory: None,
-        deletion_memory: None,
-    };
+        controls,
+    );
     batches
         .into_iter()
-        .map(|batch| filter_rows_in_context(batch, expression, context))
+        .map(|batch| filter_rows_in_context(batch, filter.expression, filter.context))
         .collect()
 }

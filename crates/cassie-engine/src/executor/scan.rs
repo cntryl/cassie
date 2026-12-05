@@ -109,21 +109,34 @@ impl ProjectedScanStream<'_> {
     }
 
     pub(crate) fn next_retained_row(&mut self) -> Result<Option<BatchRow>, QueryError> {
+        self.next_retained_row_with_backing(|_| Ok(0))
+    }
+
+    pub(crate) fn next_retained_row_with_lookup(&mut self) -> Result<Option<BatchRow>, QueryError> {
+        self.next_retained_row_with_backing(BatchRow::pending_lookup_bytes)
+    }
+
+    fn next_retained_row_with_backing(
+        &mut self,
+        extra_bytes: impl FnOnce(&BatchRow) -> Result<usize, CassieError>,
+    ) -> Result<Option<BatchRow>, QueryError> {
         let Some(mut batch) = self.next_bounded_batch(1)? else {
             return Ok(None);
         };
         debug_assert!(batch.len() <= 1);
-        let Some(_) = batch.last() else {
+        let Some(row) = batch.last() else {
             return Ok(None);
         };
+        let retained = crate::executor::retained_memory::add(
+            extra_bytes(row)?,
+            std::mem::size_of::<QueryMemoryReservation>() + 2 * std::mem::size_of::<usize>(),
+        )?;
         // Keep the conversion owner in the stream until the successor owner is
         // admitted, so a failed admission never drops the lease before its row.
         self.previous_page_memory
             .as_mut()
             .expect("converted source row has an owner")
-            .try_grow(
-                std::mem::size_of::<QueryMemoryReservation>() + 2 * std::mem::size_of::<usize>(),
-            )?;
+            .try_grow(retained)?;
         let row = batch.pop().expect("one converted source row");
         let memory = self
             .previous_page_memory

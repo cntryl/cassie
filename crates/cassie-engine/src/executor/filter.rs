@@ -323,7 +323,9 @@ pub(crate) fn cast_value(value: &Value, target: &DataType) -> Result<Value, Quer
 
 #[path = "filter/filtering.rs"]
 mod filtering;
-pub(crate) use filtering::{filter_batches, filter_batches_with_controls, filter_rows};
+pub(crate) use filtering::{
+    filter_batches, filter_batches_with_controls, filter_rows, ControlledFilter,
+};
 
 #[path = "filter/evaluation.rs"]
 pub(crate) mod evaluation;

@@ -86,3 +86,71 @@ fn should_recover_pgwire_after_oversized_sql_resource_limit() {
         let _ = std::fs::remove_dir_all(path);
     });
 }
+
+#[test]
+fn should_recover_pgwire_after_an_over_budget_ordered_projection() {
+    // Arrange
+    let mut config = CassieRuntimeConfig {
+        password: crate::support_sql::test_root_password().to_owned(),
+        ..CassieRuntimeConfig::default()
+    };
+    config.limits.query_memory_budget_bytes = 864 * 1024;
+    let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("memory instance");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE wire_order_budget (sort_key BIGINT, payload TEXT)",
+            vec![],
+        )
+        .expect("table");
+    let collection = canonical_relation_name("postgres", "public", "wire_order_budget");
+    for sort_key in 1..=4 {
+        cassie
+            .ingest_document(
+                &collection,
+                serde_json::json!({"sort_key": sort_key, "payload": "x".repeat(48 * 1024)}),
+            )
+            .expect("seed wide row");
+    }
+
+    runtime().block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind listener");
+        let address = listener.local_addr().expect("listener address");
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener(
+            listener,
+            std::sync::Arc::new(cassie),
+            config,
+        ));
+        let socket = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect pgwire");
+        let (mut reader, mut writer) = tokio::io::split(socket);
+        pgwire_support::complete_startup(&mut reader, &mut writer).await;
+        let deadline = Duration::from_secs(5);
+
+        // Act
+        let oversized = "SELECT payload AS first, payload AS second, payload AS third,                          payload AS fourth FROM wire_order_budget ORDER BY sort_key DESC NULLS LAST";
+        pgwire_support::write_frames(&mut writer, vec![simple_query_frame(oversized)]).await;
+        let rejected = pgwire_support::read_frames_until_ready_within(&mut reader, deadline).await;
+        pgwire_support::write_frames(&mut writer, vec![simple_query_frame("SELECT 42")]).await;
+        let recovered = pgwire_support::read_frames_until_ready_within(&mut reader, deadline).await;
+
+        // Assert
+        assert_eq!(pgwire_support::error_code(&rejected).as_deref(), Some("54000"));
+        assert!(pgwire_support::data_rows(&rejected).is_empty());
+        assert!(!rejected.iter().any(|frame| frame.0 == b'C'));
+        assert_eq!(rejected.last(), Some(&(b'Z', vec![b'I'])));
+        assert_eq!(pgwire_support::error_code(&recovered), None);
+        assert_eq!(
+            pgwire_support::data_rows(&recovered),
+            vec![vec![Some("42".to_owned())]]
+        );
+
+        server.abort();
+        let _ = server.await;
+    });
+}

@@ -21,6 +21,7 @@ fn should_retain_registered_worker_after_rest_client_disconnects() {
         .block_on(async {
             let mut config = crate::support_sql::with_test_root_password(CassieRuntimeConfig::default());
             config.limits.rest_max_blocking_workers = 1;
+            config.limits.shared_query_memory_budget_bytes = std::num::NonZeroUsize::new(64 * 1024);
             let cassie = Cassie::new_in_memory_with_config(config).unwrap();
             cassie.startup().unwrap();
             let (base_url, shutdown, server) = spawn_rest_server(cassie.clone()).await;
@@ -46,6 +47,7 @@ fn should_retain_registered_worker_after_rest_client_disconnects() {
             socket.write_all(body.as_bytes()).await.unwrap();
             tokio::task::spawn_blocking(move || entered.recv_timeout(GUARD))
                 .await.unwrap().expect("registered query reached its sleep entry");
+            let admitted = cassie.runtime().snapshot().query.shared_current_accounted_memory_bytes;
 
             // Act
             drop(socket);
@@ -55,17 +57,21 @@ fn should_retain_registered_worker_after_rest_client_disconnects() {
                 }
             }).await.expect("server observed the client disconnect while the query was paused");
             let active = cassie::rest::is_active_for_test(operation_id);
-            let workers = cassie.runtime().snapshot().rest.active_blocking_workers;
+            let disconnected = cassie.runtime().snapshot();
             resume.send(()).unwrap();
             tokio::time::timeout(GUARD, async {
-                while cassie::rest::is_active_for_test(operation_id) {
+                while cassie::rest::is_active_for_test(operation_id)
+                    || cassie.runtime().snapshot().query.shared_current_accounted_memory_bytes != 0
+                {
                     tokio::task::yield_now().await;
                 }
             }).await.expect("query removed after the worker exited");
 
             // Assert
             assert!(active);
-            assert_eq!(workers, 1);
+            assert_eq!(disconnected.rest.active_blocking_workers, 1);
+            assert!(admitted > 0);
+            assert_eq!(disconnected.query.shared_current_accounted_memory_bytes, admitted);
             assert_eq!(cassie.runtime().snapshot().rest.active_blocking_workers, 0);
             stop_rest_server(shutdown, server).await;
         });
@@ -85,8 +91,7 @@ fn should_return_gateway_timeout_for_admin_query_deadlines() {
             CassieRuntimeConfig::from_env().expect("runtime config"),
         );
         config.limits.query_timeout_ms = 1;
-        let cassie =
-            Cassie::new_in_memory_with_config(config).expect("cassie with config");
+        let cassie = Cassie::new_in_memory_with_config(config).expect("cassie with config");
         cassie.startup().expect("startup");
         let collection = canonical_relation_name("postgres", "public", "rest_admin_timeout_docs");
         cassie

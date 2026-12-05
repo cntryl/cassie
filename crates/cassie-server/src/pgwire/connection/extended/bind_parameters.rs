@@ -7,11 +7,13 @@
 use super::super::codecs::enum_value;
 use super::text_parameters::DecodedTextParameter;
 use super::{
-    decode_parameter_with_vector, format_for_index, Cassie, CassieSession, ExtendedQueryError,
+    Cassie, CassieSession, ExtendedQueryError, decode_parameter_with_vector, format_for_index,
 };
 use crate::app::enum_parameters::EnumParameter;
 use crate::executor::EnumColumn;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::runtime::{
+    QueryExecutionControls, QueryMemoryReservation, owned_memory::try_reserve_vec,
+};
 use crate::types::Value;
 
 /// The enum description of each parameter slot whose OID names an enum type.
@@ -79,6 +81,12 @@ pub(super) fn user_parameters(
         .collect()
 }
 
+/// The decoded values and their admission move together through Bind planning.
+pub(super) struct DecodedParameters {
+    pub(super) values: Vec<Value>,
+    pub(super) memory: QueryMemoryReservation,
+}
+
 /// Decodes every bound parameter. `wire` is the `(values, formats, declared
 /// OIDs)` triple of the `Bind` message; `special` is the session's vector OID
 /// and the enum description of each slot.
@@ -86,44 +94,35 @@ pub(super) fn decode(
     wire: WireParameters<'_>,
     controls: &QueryExecutionControls,
     special: SpecialParameterTypes<'_>,
-) -> Result<(Vec<Value>, Vec<QueryMemoryReservation>), ExtendedQueryError> {
+) -> Result<DecodedParameters, ExtendedQueryError> {
     let (parameters, parameter_formats, parameter_types) = wire;
     let (vector_oid, user_parameters) = special;
-    let decoded_parameters = parameters
-        .iter()
-        .enumerate()
-        .map(|(index, parameter)| {
-            let format = format_for_index(parameter_formats, index);
-            match user_parameters.get(index).and_then(Option::as_ref) {
-                Some(UserParameter::Enum(column)) => {
-                    return decode_enum(parameter.as_deref(), format, *column);
-                }
-                Some(UserParameter::Record(record)) => {
-                    return super::record_parameters::decode(
-                        parameter.as_deref(),
-                        format,
-                        record,
-                        index,
-                    );
-                }
-                None => {}
+    let admission = controls.reserve_query_memory(0)?;
+    let (values, memory) = try_reserve_vec(parameters.len(), &admission)?;
+    let mut decoded = DecodedParameters { values, memory };
+    for (index, parameter) in parameters.iter().enumerate() {
+        let format = format_for_index(parameter_formats, index);
+        let input = parameter.as_deref();
+        let part = match user_parameters.get(index).and_then(Option::as_ref) {
+            Some(UserParameter::Enum(column)) => decode_enum(input, format, *column, controls),
+            Some(UserParameter::Record(record)) => {
+                super::record_parameters::decode(input, format, record, index)
             }
-            decode_parameter_with_vector(
-                parameter.as_deref(),
+            None => decode_parameter_with_vector(
+                input,
                 format,
                 parameter_types[index],
                 index,
                 controls,
                 vector_oid.is_some_and(|vector_oid| parameter_types[index] == vector_oid),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let (values, parameter_memory): (Vec<_>, Vec<_>) = decoded_parameters
-        .into_iter()
-        .map(|parameter| (parameter.value, parameter.memory))
-        .unzip();
-    let parameter_memory = parameter_memory.into_iter().flatten().collect();
-    Ok((values, parameter_memory))
+            ),
+        }?;
+        if let Some(memory) = part.memory {
+            decoded.memory.absorb(memory);
+        }
+        decoded.values.push(part.value);
+    }
+    Ok(decoded)
 }
 
 /// Decodes one enum parameter to label text, or an array of label text.
@@ -131,17 +130,63 @@ fn decode_enum(
     parameter: Option<&[u8]>,
     format: i16,
     column: EnumColumn,
+    controls: &QueryExecutionControls,
 ) -> Result<DecodedTextParameter, ExtendedQueryError> {
     let Some(parameter) = parameter else {
         return Ok(DecodedTextParameter::unaccounted(Value::Null));
     };
-    let value = if format == 0 {
-        super::super::codecs::utf8_text::decode(parameter)
-            .map(|text| Value::String(text.to_string()))
-            .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?
-    } else {
-        enum_value::decode_labels(parameter, column)
-            .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?
-    };
+    if format == 0 {
+        let text = super::super::codecs::utf8_text::decode(parameter)
+            .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
+        return super::text_parameters::admit_owned_text(text, controls);
+    }
+    let value = enum_value::decode_labels(parameter, column)
+        .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
     Ok(DecodedTextParameter::unaccounted(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::CassieRuntimeLimits;
+    use std::mem::size_of;
+    use std::time::Instant;
+
+    #[test]
+    fn should_admit_text_bind_decode_with_the_raw_input_still_live() {
+        for (format, shortfall) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            // Arrange
+            let input = [Some(b"test".to_vec())];
+            let input_bytes = input[0].as_ref().expect("text").len();
+            let decoded_bytes = input_bytes + size_of::<Value>();
+            let budget = input_bytes + decoded_bytes - shortfall;
+            let controls = QueryExecutionControls::from_limits(
+                &CassieRuntimeLimits {
+                    query_memory_budget_bytes: budget,
+                    ..CassieRuntimeLimits::default()
+                },
+                Instant::now(),
+            );
+            let raw = controls
+                .reserve_query_memory(input_bytes)
+                .expect("raw input");
+
+            // Act
+            let decoded = decode((&input, &[format], &[25]), &controls, (None, &[]));
+
+            // Assert
+            if shortfall == 0 {
+                let decoded = decoded.expect("raw and decoded text fit together");
+                assert_eq!(decoded.values, [Value::String("test".into())]);
+                assert_eq!(controls.current_query_memory_bytes(), budget);
+                drop(decoded);
+            } else {
+                assert!(matches!(decoded, Err(error) if error.pg_error.code == "54000"));
+            }
+            assert_eq!(controls.current_query_memory_bytes(), input_bytes);
+            drop(input);
+            drop(raw);
+            assert_eq!(controls.current_query_memory_bytes(), 0);
+        }
+    }
 }

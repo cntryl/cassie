@@ -7,7 +7,7 @@
 
 use super::ExtendedQueryError;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
-use crate::types::builtin::{builtin_for_oid, BuiltinKind};
+use crate::types::builtin::{BuiltinKind, builtin_for_oid};
 use crate::types::extended::ExtendedType;
 use crate::types::{DataType, Value};
 
@@ -102,7 +102,7 @@ pub(super) fn decode_text_parameter(
         Some(BuiltinKind::Bytea) => crate::types::bytea_input::canonical(text)
             .map(Value::String)
             .map_err(|error| ExtendedQueryError::cassie(&error.into())),
-        _ => decode_array_or_text(text, oid),
+        _ => return decode_array_or_text(text, oid, controls),
     }?;
     Ok(DecodedTextParameter::unaccounted(value))
 }
@@ -142,7 +142,22 @@ fn decode_json_text_parameter(
     })
 }
 
-fn decode_array_or_text(text: &str, oid: i32) -> Result<Value, ExtendedQueryError> {
+pub(super) fn admit_owned_text(
+    text: &str,
+    controls: &QueryExecutionControls,
+) -> Result<DecodedTextParameter, ExtendedQueryError> {
+    let memory = controls.reserve_query_memory(text.len())?;
+    Ok(DecodedTextParameter {
+        value: Value::String(text.to_owned()),
+        memory: Some(memory),
+    })
+}
+
+fn decode_array_or_text(
+    text: &str,
+    oid: i32,
+    controls: &QueryExecutionControls,
+) -> Result<DecodedTextParameter, ExtendedQueryError> {
     match crate::sql::binder::parameter_data_type_for_oid(oid) {
         Some(DataType::Array(element_type)) => {
             crate::types::array::parse_text_array_with_dimensions(text, &element_type)
@@ -193,8 +208,9 @@ fn decode_array_or_text(text: &str, oid: i32) -> Result<Value, ExtendedQueryErro
                         .map(Value::Array)
                         .map_err(|_| ExtendedQueryError::protocol("invalid text array parameter"))
                 })
+                .map(DecodedTextParameter::unaccounted)
         }
-        _ => Ok(Value::String(text.to_string())),
+        _ => admit_owned_text(text, controls),
     }
 }
 

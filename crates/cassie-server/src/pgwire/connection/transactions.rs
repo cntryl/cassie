@@ -122,11 +122,9 @@ pub(super) async fn commit_implicit_sync(
     let transaction_session = session.clone();
     let result = super::run_pgwire_blocking(cassie, "pgwire_implicit_commit", move |cassie| {
         let started = Instant::now();
-        let mut controls = QueryExecutionControls::with_cancellation(
-            &cassie.runtime().limits(),
-            started,
-            cancellation,
-        );
+        let mut controls = cassie
+            .runtime()
+            .query_controls_with_cancellation(started, cancellation);
         transaction_session.apply_statement_timeout(&mut controls, started);
         cassie.commit_transaction_with_controls(&transaction_session, &controls)
     })

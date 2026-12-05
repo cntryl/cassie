@@ -398,3 +398,68 @@ fn should_publish_only_the_wire_prepared_statements_that_fit_together() {
     run(peak, true);
     run(peak - 1, false);
 }
+
+#[test]
+fn should_replace_the_unnamed_parse_without_growing_a_full_directory() {
+    // Arrange
+    let (cassie, _root, operation, mut state) = fixture();
+    let runtime = runtime();
+    let mut output = Vec::new();
+    let parse = |name: String, query: &str| super::super::parse::ParseRequest {
+        name,
+        query: query.to_owned(),
+        parameter_type_oids: Vec::new(),
+        input_memory: None,
+    };
+    runtime
+        .block_on(super::super::parse::handle_parse(
+            std::sync::Arc::clone(&cassie),
+            cassie.runtime(),
+            &mut output,
+            &mut state,
+            &operation,
+            parse(String::new(), "SELECT 7"),
+        ))
+        .expect("publish initial unnamed Parse");
+    let capacity = state.prepared_statements.capacity();
+    for index in 1..capacity {
+        runtime
+            .block_on(super::super::parse::handle_parse(
+                std::sync::Arc::clone(&cassie),
+                cassie.runtime(),
+                &mut output,
+                &mut state,
+                &operation,
+                parse(format!("neighbor-{index}"), "SELECT 7"),
+            ))
+            .expect("fill the prepared statement directory");
+    }
+    let original_id = state.prepared_statements[""].id;
+    output.clear();
+
+    // Act
+    let result = runtime.block_on(super::super::parse::handle_parse(
+        std::sync::Arc::clone(&cassie),
+        cassie.runtime(),
+        &mut output,
+        &mut state,
+        &operation,
+        parse(String::new(), "SELECT 8"),
+    ));
+
+    // Assert
+    result.expect("replace the unnamed Parse without a new directory");
+    assert_eq!(output.first(), Some(&b'1'));
+    assert_eq!(state.prepared_statements.capacity(), capacity);
+    assert_eq!(state.prepared_statements.len(), capacity);
+    assert_ne!(state.prepared_statements[""].id, original_id);
+    assert_eq!(state.prepared_statements[""].query.as_ref(), "SELECT 8");
+    for index in 1..capacity {
+        assert_eq!(
+            state.prepared_statements[&format!("neighbor-{index}")]
+                .query
+                .as_ref(),
+            "SELECT 7"
+        );
+    }
+}

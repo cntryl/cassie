@@ -161,9 +161,9 @@ fields and any child actions they can invoke. If catalog bindings changed and
 the statement still needs a binding it cannot verify, the waiter returns
 SQLSTATE `40001`. Ordinary cardinality and data-maintenance metadata can change
 while another transaction commits, so the waiter tracks binding changes
-independently from the general catalog version. The statement keeps its original target rows,
-retained expression view, and any already materialized source rows throughout
-the wait. Claiming those rows also requires the same session transaction owner
+independently from the general catalog version. The statement keeps its
+original target rows, retained expression view, and any already materialized
+source rows throughout the wait. Claiming those rows also requires the same session transaction owner
 and savepoint generation under the registry claim. [#1654](https://github.com/cntryl/cassie/issues/1654)
 The registry is Cassie-side and in-memory. The focused update regressions are
 `should_preserve_concurrent_read_committed_column_updates` and

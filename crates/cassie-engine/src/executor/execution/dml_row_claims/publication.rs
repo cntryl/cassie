@@ -5,7 +5,7 @@ use crate::app::{
     Cassie, CassieError, CassieSession, FailureAuthorityIdentity, TransactionErrorKind,
 };
 use crate::catalog::collections::CollectionStorageMode;
-use crate::catalog::FunctionMeta;
+use crate::catalog::{Catalog, FieldConstraint, FunctionMeta};
 use crate::executor::filter::catalog_dependencies::{
     call_uses_live_catalog, expression_uses_live_catalog,
 };
@@ -188,7 +188,7 @@ pub(in crate::executor::execution) struct RowWaitContext<'a> {
 impl RowWaitContext<'_> {
     fn capture_reference_proof(
         &self,
-        catalog: &crate::catalog::Catalog,
+        catalog: &Catalog,
         controls: &QueryExecutionControls,
     ) -> Result<ReferenceProof, CassieError> {
         ReferenceProof::capture(
@@ -234,6 +234,7 @@ impl RowWaitContext<'_> {
         let published = &self.cassie.publication_catalog;
         let effective = &self.cassie.catalog;
         let catalog_version = published.version();
+        let binding_revision = published.binding_revision();
         let expected_target = self.published_target()?;
         let expected_encoding = self.target_encoding()?;
         let (expected_constraints, _retained_memory) =
@@ -241,10 +242,10 @@ impl RowWaitContext<'_> {
         let published_references = self.capture_reference_proof(published, controls)?;
         let scoped_constraints = (!effective.shares_row_constraint_store(published))
             .then(|| {
-                let version = effective.version();
+                let revisions = (effective.version(), effective.binding_revision());
                 let (constraints, memory) = effective.retain_row_constraints(table, controls)?;
                 let references = self.capture_reference_proof(effective, controls)?;
-                Ok::<_, CassieError>((constraints, memory, references, version))
+                Ok::<_, CassieError>((constraints, memory, references, revisions))
             })
             .transpose()?;
         let enclosing_statement = self.cassie.wait_without_statement_catalog(controls, wait)?;
@@ -255,57 +256,69 @@ impl RowWaitContext<'_> {
             return Err(catalog_changed());
         }
         self.mutation.reauthorize(self.cassie, self.session)?;
-        let scoped_matches =
-            scoped_constraints
-                .as_ref()
-                .map_or(Ok(true), |(scoped, _, references, version)| {
-                    Ok::<_, CassieError>(
-                        effective.matches_row_constraints(table, scoped, controls)?
-                            && (*version == effective.version()
-                                || references.still_valid(
-                                    &self.capture_reference_proof(effective, controls)?,
-                                )),
-                    )
-                })?;
+        let scoped_matches = scoped_constraints.as_ref().map_or(
+            Ok(true),
+            |(scoped, _, references, (version, bindings))| {
+                let binding_changed = *bindings != effective.binding_revision();
+                Ok::<_, CassieError>(
+                    effective.matches_row_constraints(table, scoped, controls)?
+                        && ((!binding_changed && *version == effective.version())
+                            || references.still_valid(
+                                &self.capture_reference_proof(effective, controls)?,
+                                binding_changed,
+                            )),
+                )
+            },
+        )?;
         if !scoped_matches {
             return Err(catalog_changed());
         }
-        if catalog_version != published.version() {
-            let has_deferred_constraint = {
-                let active_constraints = scoped_constraints
-                    .as_ref()
-                    .map_or(expected_constraints.as_slice(), |(scoped, ..)| {
-                        scoped.as_slice()
-                    });
-                let uses_sequences = self.mutation.may_evaluate_target_defaults()
-                    && active_constraints
-                        .iter()
-                        .any(|item| item.default_sequence.is_some());
-                let uses_live_check = active_constraints.iter().any(|item| {
-                    item.check
-                        .as_ref()
-                        .and_then(|check| check.bound_expression.as_deref())
-                        .is_some_and(|expression| {
-                            expression_uses_live_catalog(expression, self.functions)
-                        })
+        // Maintenance revises planner and status metadata during pure DML.
+        // Keep the exact proofs, and only treat unverified bindings as stale
+        // when a change could have affected them.
+        let binding_changed = binding_revision != published.binding_revision();
+        if binding_changed || catalog_version != published.version() {
+            let active_constraints = scoped_constraints
+                .as_ref()
+                .map_or(expected_constraints.as_slice(), |(scoped, ..)| {
+                    scoped.as_slice()
                 });
-                let uses_domain = !matches!(self.mutation, RowMutation::Delete(_))
-                    && effective.get_schema(table).is_some_and(|schema| {
-                        schema.fields.iter().any(|field| field.domain.is_some())
-                    });
-                uses_sequences || uses_live_check || uses_domain
-            };
-            if enclosing_statement
-                || self.mutation.has_deferred_bindings(self.functions)
-                || has_deferred_constraint
+            if (binding_changed
+                && (enclosing_statement
+                    || self.mutation.has_deferred_bindings(self.functions)
+                    || self.constraints_use_live_catalog(effective, active_constraints)))
                 || !published.matches_row_constraints(table, &expected_constraints, controls)?
-                || !published_references
-                    .still_valid(&self.capture_reference_proof(published, controls)?)
+                || !published_references.still_valid(
+                    &self.capture_reference_proof(published, controls)?,
+                    binding_changed,
+                )
             {
                 return Err(catalog_changed());
             }
         }
         controls.check_interruption()
+    }
+
+    fn constraints_use_live_catalog(
+        &self,
+        catalog: &Catalog,
+        constraints: &[FieldConstraint],
+    ) -> bool {
+        let uses_sequences = self.mutation.may_evaluate_target_defaults()
+            && constraints
+                .iter()
+                .any(|item| item.default_sequence.is_some());
+        let uses_live_check = constraints.iter().any(|item| {
+            item.check
+                .as_ref()
+                .and_then(|check| check.bound_expression.as_deref())
+                .is_some_and(|expression| expression_uses_live_catalog(expression, self.functions))
+        });
+        let uses_domain = !matches!(self.mutation, RowMutation::Delete(_))
+            && catalog
+                .get_schema(self.mutation.table())
+                .is_some_and(|schema| schema.fields.iter().any(|field| field.domain.is_some()));
+        uses_sequences || uses_live_check || uses_domain
     }
 }
 

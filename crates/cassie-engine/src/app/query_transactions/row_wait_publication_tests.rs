@@ -104,7 +104,7 @@ fn should_reject_a_nested_modifying_cte_when_its_outer_relation_changes() {
         "SET LOCAL statement_timeout = '3000'",
     ];
     let update = "WITH changed AS (UPDATE rc_nested_target SET n = 2 WHERE id = 1 RETURNING id)
-        SELECT changed.id, source.* FROM changed CROSS JOIN rc_nested_source source";
+        SELECT changed.id, s.* FROM changed CROSS JOIN rc_nested_source AS s";
 
     // Act
     let (cassie, owner, result) = run_blocked_update_result(&setup, update);

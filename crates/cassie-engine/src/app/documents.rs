@@ -1008,7 +1008,8 @@ impl Cassie {
 
     pub(crate) fn refresh_projection_metadata(&self, collection: &str) -> Result<(), CassieError> {
         if let Some(metadata) = self.midge.projection_metadata(collection)? {
-            self.catalog.register_projection_metadata(metadata);
+            self.catalog
+                .refresh_collection_projection_metadata(metadata);
         }
         Ok(())
     }

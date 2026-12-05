@@ -202,9 +202,12 @@ impl ReferenceProof {
         Ok(proof)
     }
 
-    pub(in crate::executor::execution) fn still_valid(&self, current: &Self) -> bool {
-        !self.unverified_child_check
-            && !current.unverified_child_check
+    pub(in crate::executor::execution) fn still_valid(
+        &self,
+        current: &Self,
+        binding_changed: bool,
+    ) -> bool {
+        (!binding_changed || (!self.unverified_child_check && !current.unverified_child_check))
             && self.witnesses == current.witnesses
     }
 }

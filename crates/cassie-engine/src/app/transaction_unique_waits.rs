@@ -368,6 +368,11 @@ impl TransactionUniqueWaits {
         }
     }
 
+    /// Retire an exact edge when a waiter cannot reach the registry wait.
+    pub(crate) fn abandon_row_wait(&self, waiter: Uuid, owner: Uuid, wait_id: Uuid) {
+        clear_wait_edge(&mut self.state.lock(), waiter, owner, wait_id);
+    }
+
     pub(crate) fn snapshot_owner_keys(&self, owner: Uuid) -> BTreeSet<UniqueTransactionKey> {
         self.state
             .lock()

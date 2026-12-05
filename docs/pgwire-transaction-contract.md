@@ -151,9 +151,14 @@ the statement releases the gates before entering row admission.
 REPEATABLE READ does not wait-and-reapply: its retained row fence remains the
 first-committer-wins check and returns SQLSTATE `40001` with
 `could not serialize access due to concurrent update`.
-A mixed DDL and DML owner may need the exclusive catalog publication guard
-to commit while the row waiter holds the shared catalog guard
-([#1654](https://github.com/cntryl/cassie/issues/1654)).
+A row waiter releases its statement's shared catalog publication guard during
+the owner wait. This lets a mixed DDL and DML owner publish its catalog changes
+and release the row. The waiter reacquires the guard before checking its
+existing admission. It checks current authorization and verifies the physical
+target and encoding descriptor. If the catalog changed and the statement still
+needs a binding it cannot verify, the waiter returns SQLSTATE `40001`. The
+statement keeps its original target rows, retained expression view, and any
+already materialized source rows throughout the wait. [#1654](https://github.com/cntryl/cassie/issues/1654)
 The registry is Cassie-side and in-memory. The focused update regressions are
 `should_preserve_concurrent_read_committed_column_updates` and
 `should_apply_overlapping_read_committed_increments_twice`.

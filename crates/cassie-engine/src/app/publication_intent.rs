@@ -1,8 +1,9 @@
 //! Writer intent for the catalog publication lock.
 //!
 //! The publication lock permits recursive reads, so readers never queue behind
-//! a waiting writer. Statements hold a read guard for their whole execution;
-//! when they overlap continuously, an exclusive capture would never run. A
+//! a waiting writer. Statements retain a read guard during execution and yield
+//! it while waiting on a row owner. When readers overlap continuously, an
+//! exclusive capture would never run. A
 //! writer therefore announces its intent, and a new top-level statement yields
 //! at entry until no writer is waiting. A statement nested on a thread that
 //! already entered one never yields, because the writer is waiting for that
@@ -10,13 +11,14 @@
 //! nested (for example on another thread) delays a writer instead of
 //! deadlocking with it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{ArcRwLockReadGuard, Condvar, Mutex, RawRwLockRecursive, RecursiveRwLock};
 
-use super::CassieError;
+use super::{Cassie, CassieError};
 use crate::runtime::QueryExecutionControls;
 
 /// Longest a new statement defers to waiting writers before it proceeds.
@@ -26,6 +28,92 @@ const STATEMENT_YIELD_SLICE: Duration = Duration::from_millis(5);
 
 thread_local! {
     static STATEMENT_DEPTH: Cell<usize> = const { Cell::new(0) };
+    static CATALOG_READS: RefCell<Vec<StatementCatalogRead>> = const { RefCell::new(Vec::new()) };
+}
+
+type CatalogReadGuard = ArcRwLockReadGuard<RawRwLockRecursive, ()>;
+
+struct StatementCatalogRead {
+    guard: Option<CatalogReadGuard>,
+    direct_row_statement: bool,
+}
+
+/// Scopes one statement's read guard to the synchronous execution thread.
+pub(super) struct StatementCatalogReadScope {
+    _thread_bound: PhantomData<*const ()>,
+}
+
+impl StatementCatalogReadScope {
+    pub(super) fn enter(lock: &Arc<RecursiveRwLock<()>>, direct_row_statement: bool) -> Self {
+        let guard = lock.read_arc();
+        CATALOG_READS.with_borrow_mut(|reads| {
+            reads.push(StatementCatalogRead {
+                guard: Some(guard),
+                direct_row_statement,
+            });
+        });
+        Self {
+            _thread_bound: PhantomData,
+        }
+    }
+}
+
+impl Drop for StatementCatalogReadScope {
+    fn drop(&mut self) {
+        CATALOG_READS.with_borrow_mut(|reads| {
+            reads.pop();
+        });
+    }
+}
+
+impl Cassie {
+    /// Run only the row-registry wait without this engine's statement readers.
+    /// Returns whether a containing command may still depend on old bindings.
+    pub(crate) fn wait_without_statement_catalog(
+        &self,
+        controls: &QueryExecutionControls,
+        wait: impl FnOnce() -> Result<(), CassieError>,
+    ) -> Result<bool, CassieError> {
+        let lock = &self.catalog_publication;
+        let (positions, enclosing_statement) = CATALOG_READS.with_borrow_mut(|reads| {
+            let mut positions = Vec::new();
+            let mut enclosing_statement = false;
+            for (position, entry) in reads.iter_mut().enumerate() {
+                if entry
+                    .guard
+                    .as_ref()
+                    .is_some_and(|guard| Arc::ptr_eq(CatalogReadGuard::rwlock(guard), lock))
+                {
+                    entry.guard.take();
+                    positions.push(position);
+                    enclosing_statement |= !entry.direct_row_statement;
+                }
+            }
+            (positions, enclosing_statement)
+        });
+
+        // The registry releases its mutex before this call returns. A failed
+        // wait unwinds the command without competing for publication again.
+        wait()?;
+        let Some((&first, remaining)) = positions.split_first() else {
+            return Ok(enclosing_statement);
+        };
+        let guard = loop {
+            controls.check_interruption()?;
+            self.check_storage_recovery_required()?;
+            if let Some(guard) = lock.try_read_arc_for(Duration::from_millis(2)) {
+                break guard;
+            }
+        };
+        CATALOG_READS.with_borrow_mut(|reads| {
+            reads[first].guard = Some(guard);
+            for &position in remaining {
+                reads[position].guard = Some(lock.read_arc());
+            }
+        });
+        controls.check_interruption()?;
+        Ok(enclosing_statement)
+    }
 }
 
 #[derive(Default)]

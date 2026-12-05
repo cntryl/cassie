@@ -28,6 +28,10 @@ use crate::executor::retained_memory::{add, mul};
 use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{DeleteStatement, MergeMatch, MergeStatement};
 
+#[path = "dml_row_claims/publication.rs"]
+mod publication;
+pub(super) use publication::{RowMutation, RowWaitContext};
+
 #[cfg(test)]
 #[path = "dml_row_claim_memory_tests.rs"]
 mod memory_tests;
@@ -148,8 +152,7 @@ enum Participation {
     Statement(Arc<TransactionUniqueWaits>),
 }
 
-fn participation(cassie: &Cassie, session: Option<&CassieSession>) -> Option<Participation> {
-    let session = session?;
+fn participation(cassie: &Cassie, session: &CassieSession) -> Option<Participation> {
     if session.is_transaction_active() {
         if session.is_repeatable_read_write() {
             return None;
@@ -171,16 +174,21 @@ fn participation(cassie: &Cassie, session: Option<&CassieSession>) -> Option<Par
 fn admit(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-    table: &str,
+    mutation: RowMutation<'_>,
+    functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
     select: impl FnOnce(
         &QueryExecutionControls,
     ) -> Result<(BTreeSet<String>, Option<AdmittedJoin>), QueryError>,
 ) -> Result<Option<AdmittedRows>, QueryError> {
+    let Some(session) = session else {
+        return Ok(None);
+    };
     let Some(participation) = participation(cassie, session) else {
         return Ok(None);
     };
-    let controls = super::super::entrypoints::statement_read_controls(cassie, session, controls)?;
+    let controls =
+        super::super::entrypoints::statement_read_controls(cassie, Some(session), controls)?;
     let (ids, join) = select(&controls)?;
     let target_memory = reserve_target_ids(&ids, &controls)?;
     let (waits, owner, temporary) = match participation {
@@ -190,7 +198,19 @@ fn admit(
     let claim = if ids.is_empty() {
         None
     } else {
-        claim_with_wait(waits, owner, table, &ids, temporary, &controls)?
+        claim_with_wait(
+            waits,
+            owner,
+            &ids,
+            temporary,
+            &controls,
+            &RowWaitContext {
+                cassie,
+                session,
+                mutation,
+                functions,
+            },
+        )?
     };
     Ok(Some(AdmittedRows {
         ids,
@@ -206,15 +226,15 @@ fn admit(
 pub(super) fn claim_with_wait(
     waits: Arc<TransactionUniqueWaits>,
     owner: Uuid,
-    table: &str,
     ids: &BTreeSet<String>,
     temporary: bool,
     controls: &QueryExecutionControls,
+    context: &RowWaitContext<'_>,
 ) -> Result<Option<RowClaim>, QueryError> {
     loop {
         controls.check_interruption().map_err(QueryError::from)?;
         match waits
-            .claim_row_keys(owner, table, ids)
+            .claim_row_keys(owner, context.mutation.table(), ids)
             .map_err(QueryError::from)?
         {
             RowKeyClaim::Claimed => {
@@ -222,14 +242,15 @@ pub(super) fn claim_with_wait(
             }
             claim @ RowKeyClaim::Wait { .. } => {
                 let (collection, id, blocker, wait_id) = claim.into_wait().expect("row wait claim");
-                let waited = waits
-                    .wait_for_row(owner, blocker, &collection, &id, wait_id, controls)
-                    .map_err(QueryError::from);
+                let waited = context.wait(controls, || {
+                    waits.wait_for_row(owner, blocker, &collection, &id, wait_id, controls)
+                });
                 if let Err(error) = waited {
+                    waits.abandon_row_wait(owner, blocker, wait_id);
                     if temporary {
                         waits.release_owner(owner);
                     }
-                    return Err(error);
+                    return Err(error.into());
                 }
             }
         }
@@ -245,35 +266,48 @@ pub(in crate::executor::execution) fn admit_delete_rows(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<AdmittedRows>, QueryError> {
-    admit(cassie, session, &statement.table, controls, |controls| {
-        if super::dml_joined_update::delete_is_joined(statement) {
-            let join =
-                initial_delete_join(cassie, session, statement, params, user_functions, controls)?;
-            return Ok((join.admitted_ids(false), Some(join)));
-        }
-        let subqueries = super::dml_subqueries::RowSubqueries {
-            cassie,
-            session,
-            user_functions,
-            params,
-            controls,
-            table: &statement.table,
-            alias: statement.alias.as_deref(),
-        };
-        let ids = matched_dml_rows(
-            cassie,
-            session,
-            &statement.table,
-            statement.filter.as_ref(),
-            &subqueries,
-            controls,
-            None,
-        )?
-        .iter()
-        .map(row_id_from_batch_row)
-        .collect::<Result<_, _>>()?;
-        Ok((ids, None))
-    })
+    admit(
+        cassie,
+        session,
+        RowMutation::Delete(statement),
+        user_functions,
+        controls,
+        |controls| {
+            if super::dml_joined_update::delete_is_joined(statement) {
+                let join = initial_delete_join(
+                    cassie,
+                    session,
+                    statement,
+                    params,
+                    user_functions,
+                    controls,
+                )?;
+                return Ok((join.admitted_ids(false), Some(join)));
+            }
+            let subqueries = super::dml_subqueries::RowSubqueries {
+                cassie,
+                session,
+                user_functions,
+                params,
+                controls,
+                table: &statement.table,
+                alias: statement.alias.as_deref(),
+            };
+            let ids = matched_dml_rows(
+                cassie,
+                session,
+                &statement.table,
+                statement.filter.as_ref(),
+                &subqueries,
+                controls,
+                None,
+            )?
+            .iter()
+            .map(row_id_from_batch_row)
+            .collect::<Result<_, _>>()?;
+            Ok((ids, None))
+        },
+    )
 }
 
 fn initial_delete_join(
@@ -320,29 +354,36 @@ pub(in crate::executor::execution) fn admit_merge_rows(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<AdmittedRows>, QueryError> {
-    admit(cassie, session, &statement.table, controls, |controls| {
-        let scope = ExecutionScope {
-            cassie,
-            session,
-            params,
-            user_functions,
-            controls,
-        };
-        let (schema, qualifier) =
-            joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
-        let source = source_rows(&scope, &statement.source)?;
-        let target = JoinedTarget {
-            table: &statement.table,
-            qualifier: &qualifier,
-            schema: &schema,
-        };
-        let targets = target_rows(&scope, &statement.table)?;
-        let reaches_unmatched = statement
-            .clauses
-            .iter()
-            .any(|clause| clause.kind == MergeMatch::NotMatchedBySource);
-        let matches = match_rows(&scope, &target, &targets, &source, Some(&statement.on))?;
-        let join = AdmittedJoin::new(source, &targets, matches, controls)?;
-        Ok((join.admitted_ids(reaches_unmatched), Some(join)))
-    })
+    admit(
+        cassie,
+        session,
+        RowMutation::Merge(statement),
+        user_functions,
+        controls,
+        |controls| {
+            let scope = ExecutionScope {
+                cassie,
+                session,
+                params,
+                user_functions,
+                controls,
+            };
+            let (schema, qualifier) =
+                joined_schema_and_qualifier(cassie, &statement.table, statement.alias.as_deref())?;
+            let source = source_rows(&scope, &statement.source)?;
+            let target = JoinedTarget {
+                table: &statement.table,
+                qualifier: &qualifier,
+                schema: &schema,
+            };
+            let targets = target_rows(&scope, &statement.table)?;
+            let reaches_unmatched = statement
+                .clauses
+                .iter()
+                .any(|clause| clause.kind == MergeMatch::NotMatchedBySource);
+            let matches = match_rows(&scope, &target, &targets, &source, Some(&statement.on))?;
+            let join = AdmittedJoin::new(source, &targets, matches, controls)?;
+            Ok((join.admitted_ids(reaches_unmatched), Some(join)))
+        },
+    )
 }

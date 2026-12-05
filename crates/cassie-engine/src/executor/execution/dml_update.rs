@@ -284,13 +284,19 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     } else {
         session.transaction_unique_owner_id()
     };
-    initial.claim = super::dml_row_claims::claim_with_wait(
+    use super::dml_row_claims::{claim_with_wait, RowMutation, RowWaitContext};
+    initial.claim = claim_with_wait(
         waits,
         owner,
-        &statement.table,
         &initial.ids,
         temporary,
         controls,
+        &RowWaitContext {
+            cassie,
+            session,
+            mutation: RowMutation::Update(statement),
+            functions: user_functions,
+        },
     )?;
     Ok(Some(initial))
 }

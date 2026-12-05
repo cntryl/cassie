@@ -3,6 +3,9 @@
 use crate::support_parameter_occurrence_wire::{run_script, Step};
 use crate::support_pgwire as wire;
 
+#[path = "partition_resources.rs"]
+mod partition_resources;
+
 fn run_window_query(label: &str, sql: &str) -> Vec<(u8, Vec<u8>)> {
     let batches = run_script(
         label,

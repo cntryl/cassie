@@ -199,8 +199,7 @@ fn canonical_conflict_probe_payload(
     };
     use crate::runtime::accounted::json::retained_bytes;
 
-    let mut memory =
-        controls.reserve_query_memory(retained_bytes(payload).map_err(CassieError::from)?)?;
+    let mut memory = controls.reserve_query_memory(retained_bytes(payload)?)?;
     let mut canonical = payload.clone();
     if let Some(fields) = canonical.as_object_mut() {
         for (field, value) in fields {
@@ -213,10 +212,10 @@ fn canonical_conflict_probe_payload(
             if workspace == 0 {
                 continue;
             }
-            let before = retained_bytes(value).map_err(CassieError::from)?;
+            let before = retained_bytes(value)?;
             let mut scratch = controls.reserve_query_memory(workspace)?;
             canonicalize_typed_index_probe(&data_type, value);
-            let after = retained_bytes(value).map_err(CassieError::from)?;
+            let after = retained_bytes(value)?;
             if after > scratch.bytes() {
                 return Err(CassieError::ResourceLimit(
                     "canonical conflict probe exceeded admitted capacity".into(),

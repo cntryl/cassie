@@ -12,7 +12,10 @@ use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservatio
 use crate::sql::ast::{IdentifierPath, InsertSource, InsertStatement};
 use crate::types::Value;
 
-use super::{rename_column_reference, rename_expression_column, rename_payload_field, CassieError};
+use super::{
+    rename_column_reference, rename_expression_column, rename_payload_field, replace_owned_name,
+    CassieError,
+};
 
 type Functions = std::collections::HashMap<String, FunctionMeta>;
 
@@ -264,7 +267,7 @@ impl ConflictIntents {
         )?;
         self.remap(current, controls, |owned| {
             owned.remap(extra, controls, |intent| {
-                intent.schema.collection = next.to_owned();
+                replace_owned_name(&mut intent.schema.collection, next);
                 intent.statement.table = IdentifierPath::parse(next).map_err(CassieError::Parse)?;
                 Ok(())
             })
@@ -326,7 +329,7 @@ fn rename_column(intent: &mut TransactionConflictIntent, current_key: &str, next
     rename_payload_field(&mut intent.payload, current_key, next);
     for field in &mut intent.schema.fields {
         if crate::sql::ColumnIdentifierPath::stored_field_key(&field.name) == current_key {
-            field.name = next.to_owned();
+            replace_owned_name(&mut field.name, next);
         }
     }
     if let Some(conflict) = &mut intent.statement.on_conflict {

@@ -412,6 +412,7 @@ fn should_share_retained_write_admission_across_open_transactions() {
 fn should_track_conflict_intent_memory_through_savepoint_retirement() {
     // Arrange
     let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.shared_query_memory_budget_bytes = std::num::NonZeroUsize::new(128 * 1_024);
     config.limits.execution_result_cache_enabled =
         cassie::config::ExecutionResultCacheEnabled::disabled();
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory instance");
@@ -461,7 +462,11 @@ fn should_track_conflict_intent_memory_through_savepoint_retirement() {
     let result = execute("SELECT id FROM intent_owners");
 
     // Assert
-    assert!(row_and_intent >= row_only + 8 * 1_024);
+    assert!(row_only > 0, "the ordinary staged write must be tracked");
+    assert!(
+        row_and_intent >= row_only + 8 * 1_024,
+        "row-only accounting was {row_only} bytes, including the intent it was {row_and_intent} bytes"
+    );
     assert_eq!(with_savepoint, row_and_intent);
     assert_eq!(restored, row_and_intent);
     assert_eq!(retired, 0);
@@ -472,7 +477,11 @@ fn should_track_conflict_intent_memory_through_savepoint_retirement() {
 #[test]
 fn should_retire_conflict_intent_on_disconnect() {
     // Arrange
-    let cassie = crate::support_sql::new_in_memory_cassie().expect("memory instance");
+    let mut config = crate::support_sql::with_test_root_password(
+        cassie::config::CassieRuntimeConfig::from_env().expect("runtime config"),
+    );
+    config.limits.shared_query_memory_budget_bytes = std::num::NonZeroUsize::new(128 * 1_024);
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory instance");
     cassie.startup().expect("startup");
     let writer = cassie.create_session("tester", None);
     for sql in [
@@ -484,17 +493,30 @@ fn should_retire_conflict_intent_on_disconnect() {
         cassie.execute_sql(&writer, sql, vec![]).expect("setup");
     }
 
+    let live = || {
+        cassie
+            .runtime()
+            .snapshot()
+            .query
+            .shared_current_accounted_memory_bytes
+    };
+    let retained = live();
+
     // Act
     drop(writer);
-    let released = cassie.metrics()["query"]["shared_current_accounted_memory_bytes"].as_u64();
+    let released = live();
     let reader = cassie.create_session("tester", None);
     let result = cassie
         .execute_sql(&reader, "SELECT id FROM disconnected_intents", vec![])
         .expect("read committed rows");
 
     // Assert
-    assert!(result.rows().is_empty());
-    assert_eq!(released, Some(0));
+    assert_eq!(result.rows(), &[] as &[Vec<Value>]);
+    assert!(
+        retained > 0,
+        "the disconnected transaction must have owned memory"
+    );
+    assert_eq!(released, 0);
 }
 
 #[test]

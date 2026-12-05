@@ -841,9 +841,14 @@ fn rename_payload_field(payload: &mut serde_json::Value, current_key: &str, next
     }
 }
 
+fn replace_owned_name(name: &mut String, next: &str) {
+    // Rename admission covers an exact-length copy overlapping the old name.
+    drop(std::mem::replace(name, next.to_owned()));
+}
+
 fn rename_column_reference(column: &mut String, current_key: &str, next: &str) {
     if crate::sql::ColumnIdentifierPath::reference_field_key(column) == current_key {
-        *column = next.to_owned();
+        replace_owned_name(column, next);
     }
 }
 

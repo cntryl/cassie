@@ -184,6 +184,6 @@ fn should_release_conflict_write_memory_when_commit_admission_fails() {
     );
     assert_eq!(released, 0);
     assert_eq!(idle_after_error, "idle");
-    assert!(before_reuse.rows().is_empty());
+    assert_eq!(before_reuse.rows(), &[] as &[Vec<Value>]);
     assert_eq!(after_reuse.rows(), &[vec![Value::Int64(2)]]);
 }

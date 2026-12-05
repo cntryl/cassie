@@ -14,6 +14,10 @@ use super::{
 use crate::app::transport::portal::{PortalCursorDecision, PortalReadPage};
 use crate::runtime::QueryExecutionControls;
 
+#[cfg(test)]
+#[path = "portal_streaming/admission_tests.rs"]
+mod admission_tests;
+
 pub(super) struct SuspendedPortalRequest<'a> {
     pub(super) state: &'a mut SessionState,
     pub(super) session: &'a CassieSession,

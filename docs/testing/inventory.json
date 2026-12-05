@@ -379819,8 +379819,8 @@
       "current_file": "tests/domain_models/time_series/retention/scheduled_recovery.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 977,
-      "sha256": "b2737deabf66ea9b08a4e850ad5042810dc28cbb40213c5a55bbf2942e9e1981",
+      "lines": 982,
+      "sha256": "63e45f4ca2b236405663769f55c6c352f871b9a65e8a9069ab775d6aadf9e0ee",
       "test_declarations": 9,
       "registered_suites": [
         "domain_models"

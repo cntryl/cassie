@@ -9,12 +9,12 @@ fn should_reject_a_waiting_delete_when_a_descendant_gains_a_cascade() {
     // Arrange
     let setup = [
         "CREATE TABLE wait_fk_parent (id INT PRIMARY KEY, n INT)",
-        "CREATE TABLE wait_fk_child (id INT PRIMARY KEY, parent_id INT REFERENCES wait_fk_parent(id) ON DELETE CASCADE)",
+        "CREATE TABLE wait_fk_child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES wait_fk_parent(id) ON DELETE CASCADE)",
         "INSERT INTO wait_fk_parent VALUES (1, 0)",
         "INSERT INTO wait_fk_child VALUES (2, 1)",
         "BEGIN",
         "UPDATE wait_fk_parent SET n = 1 WHERE id = 1",
-        "CREATE TABLE wait_fk_grandchild (id INT PRIMARY KEY, child_id INT REFERENCES wait_fk_child(id) ON DELETE CASCADE)",
+        "CREATE TABLE wait_fk_grandchild (id INT PRIMARY KEY, child_id INT, FOREIGN KEY (child_id) REFERENCES wait_fk_child(id) ON DELETE CASCADE)",
         "INSERT INTO wait_fk_grandchild VALUES (3, 2)",
         "SET LOCAL statement_timeout = '3000'",
     ];
@@ -45,7 +45,7 @@ fn should_allow_a_waiting_update_outside_the_new_foreign_key_columns() {
         "INSERT INTO wait_fk_parent VALUES (1, 0)",
         "BEGIN",
         "UPDATE wait_fk_parent SET n = n + 1 WHERE id = 1",
-        "CREATE TABLE wait_fk_child (id INT PRIMARY KEY, parent_id INT REFERENCES wait_fk_parent(id) ON UPDATE CASCADE)",
+        "CREATE TABLE wait_fk_child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES wait_fk_parent(id) ON UPDATE CASCADE)",
         "INSERT INTO wait_fk_child VALUES (2, 1)",
         "SET LOCAL statement_timeout = '3000'",
     ];

@@ -372,8 +372,12 @@ Accepted sessions observe the shutdown latch before admitting a new frontend
 frame. The listener closes admission before waiting for accepted connections
 and their workers to finish cleanup. COPY input waits close on shutdown so an
 idle sender cannot hold the drain open. One socket reader keeps bounded
-look-ahead in frontend order. EOF or reset
-cancels the active operation on that backend and wakes any pending frontend read.
+look-ahead in frontend order. EOF or reset cancels the active operation on that
+backend and wakes any pending frontend read. Backpressure keeps a live peer's
+queued bytes in order. On Linux and macOS, TCP read-close or reset remains
+observable while the look-ahead buffer waits for capacity, without a second
+payload reader. The TLS reader observes TLS close notifications as it processes
+records in order.
 
 ### Schema setup publication
 

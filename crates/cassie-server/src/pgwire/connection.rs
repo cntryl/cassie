@@ -60,9 +60,10 @@ mod response_write;
 #[path = "connection/result_frames.rs"]
 mod result_frames;
 #[path = "connection/simple_execution.rs"]
+mod simple_execution;
+#[path = "connection/simple_frontend.rs"]
 mod simple_frontend;
 use simple_frontend::handle_simple_query;
-mod simple_execution;
 #[path = "connection/simple_query.rs"]
 mod simple_query;
 #[path = "connection/startup_params.rs"]

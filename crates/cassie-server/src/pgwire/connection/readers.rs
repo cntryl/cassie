@@ -810,4 +810,5 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "readers/request_memory_tests.rs"]
 mod request_memory_tests;

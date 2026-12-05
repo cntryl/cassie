@@ -12,7 +12,10 @@ use crate::types::primitive_copy::{
 };
 use crate::types::{DataType, Value};
 
-use super::{AggregateExecutionContext, AggregateSpec, QueryError};
+use super::{AggregateExecutionContext, QueryError};
+
+#[path = "group_output_row.rs"]
+mod group_output_row;
 
 #[cfg(test)]
 #[path = "output_row_control_tests.rs"]
@@ -228,19 +231,6 @@ pub(super) struct OutputRow {
 }
 
 impl OutputRow {
-    pub(super) fn new(
-        values: Vec<(String, Value)>,
-        specs: &[AggregateSpec],
-        controls: &QueryExecutionControls,
-    ) -> Result<Self, QueryError> {
-        let memory = row_memory(&values, specs, controls)?;
-        Ok(Self {
-            values,
-            memory,
-            controls: controls.clone(),
-        })
-    }
-
     pub(super) fn append(
         &mut self,
         output: AggregateOutput,
@@ -582,49 +572,6 @@ fn collection_document_parse_error(
         ),
         crate::runtime::accounted::json_arena::ValueParseError::Controlled(error) => error.into(),
     }
-}
-
-fn row_memory(
-    values: &Vec<(String, Value)>,
-    specs: &[AggregateSpec],
-    controls: &QueryExecutionControls,
-) -> Result<Option<QueryMemoryReservation>, QueryError> {
-    let json = specs.iter().any(|spec| {
-        crate::sql::functions::function(&spec.function.name).is_some_and(|metadata| {
-            matches!(
-                metadata.id,
-                crate::sql::functions::FunctionId::CollectionAggregate(
-                    CollectionAggregate::Json { .. } | CollectionAggregate::JsonObject { .. }
-                )
-            )
-        })
-    });
-    if !json {
-        return Ok(None);
-    }
-    let mut bytes = add(
-        mul(values.capacity(), std::mem::size_of::<(String, Value)>())?,
-        add(
-            std::mem::size_of::<BatchRow>(),
-            add(
-                std::mem::size_of::<QueryMemoryReservation>(),
-                2 * std::mem::size_of::<usize>(),
-            )?,
-        )?,
-    )?;
-    for (name, value) in values {
-        bytes = add(
-            bytes,
-            add(
-                name.capacity(),
-                crate::executor::retained_memory::value_clone_bytes(value)?,
-            )?,
-        )?;
-    }
-    controls
-        .reserve_query_memory(bytes)
-        .map(Some)
-        .map_err(Into::into)
 }
 
 #[derive(Clone, Copy)]

@@ -57,6 +57,7 @@ impl GroupMemory {
     }
 }
 
+#[cfg(test)]
 pub(super) fn serial_group_bytes(
     signature: &SemanticKey,
     values: &[(String, Value)],

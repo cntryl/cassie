@@ -18,8 +18,10 @@ use super::{aggregate_signature, check_timeout, group_expr_name, QueryError};
 mod bitwise;
 mod boolean;
 mod collection_json;
+mod group_keys;
 #[path = "aggregate_exec/group_memory.rs"]
 mod group_memory;
+mod group_rows;
 mod group_size;
 
 pub(super) fn window_row_entry_bytes(
@@ -66,7 +68,9 @@ mod window;
 
 use bitwise::BitwiseState;
 use collection_json::AggregateOutput;
+use group_keys::GroupValues;
 use group_memory::GroupMemory;
+use group_rows::{AggregateInput, GroupRows};
 pub(super) use rewrite::{
     contains_aggregate, rewrite_aggregate_expr, rewrite_aggregate_order,
     rewrite_aggregate_projection,
@@ -111,7 +115,8 @@ fn aggregate_query_batches_inner(
     batches: Vec<Batch>,
     context: &AggregateExecutionContext<'_>,
 ) -> Result<Vec<Batch>, QueryError> {
-    let rows = batch::flatten_batches(batches);
+    let input = AggregateInput::from_batches(batches, context.controls)?;
+    let rows = &input.rows;
     let specs = aggregate_specs(context.plan);
     let worker_limit = aggregation_worker_limit(cassie, rows.len());
     let eligibility =
@@ -122,16 +127,16 @@ fn aggregate_query_batches_inner(
                 worker_limit.min(partition_count(rows.len(), batch::DEFAULT_BATCH_SIZE));
             if let Some(worker_guard) = cassie.runtime.try_acquire_operator_workers(requested) {
                 let workers = worker_guard.workers().min(requested);
-                let partials = aggregate_partitions(&rows, &specs, context, workers)?;
+                let partials = aggregate_partitions(rows, &specs, context, workers)?;
                 if let Some(batches) =
-                    merge_partial_aggregations(cassie, partials, workers, &rows, &specs, context)?
+                    merge_partial_aggregations(cassie, partials, workers, rows, &specs, context)?
                 {
                     return Ok(batches);
                 }
                 cassie
                     .runtime
                     .record_parallel_aggregation_fallback(AGGREGATE_ROW_ORDER_FALLBACK.to_owned());
-                return aggregate_query_batches_serial(rows, &specs, context);
+                return aggregate_serial_input(input, &specs, context);
             }
         }
     }
@@ -146,7 +151,7 @@ fn aggregate_query_batches_inner(
     cassie
         .runtime
         .record_parallel_aggregation_fallback(fallback_reason.to_owned());
-    aggregate_query_batches_serial(rows, &specs, context)
+    aggregate_serial_input(input, &specs, context)
 }
 
 #[cfg(test)]
@@ -155,52 +160,60 @@ thread_local! {
     static PARTIAL_GROUP_MUTATION_CANCEL: std::cell::RefCell<Option<crate::runtime::QueryCancellationHandle>> = const { std::cell::RefCell::new(None) };
 }
 
-type SerialGroup = (Vec<(String, Value)>, Vec<BatchRow>);
-
-struct SerialGroups {
-    groups: KeyedMap<SemanticKey, SerialGroup>,
-    memory: GroupMemory,
+struct SerialGroup {
+    values: GroupValues,
+    rows: GroupRows,
+    _signature_memory: crate::runtime::QueryMemoryReservation,
 }
 
+#[cfg(test)]
 fn aggregate_query_batches_serial(
     rows: Vec<BatchRow>,
     specs: &[AggregateSpec],
     context: &AggregateExecutionContext<'_>,
 ) -> Result<Vec<Batch>, QueryError> {
-    let mut owned = SerialGroups {
-        groups: KeyedMap::new(Some(context.controls))?,
-        memory: GroupMemory::new(context.controls)?,
-    };
+    let input = AggregateInput::from_rows(rows, context.controls)?;
+    aggregate_serial_input(input, specs, context)
+}
 
+fn aggregate_serial_input(
+    input: AggregateInput,
+    specs: &[AggregateSpec],
+    context: &AggregateExecutionContext<'_>,
+) -> Result<Vec<Batch>, QueryError> {
+    let mut groups = KeyedMap::<SemanticKey, SerialGroup>::new(Some(context.controls))?;
     let grand_total = if context.plan.grouping_subtotal {
-        let keys = context
-            .plan
-            .group_by
-            .iter()
-            .map(|key| (group_expr_name(key), Value::Null))
-            .collect();
-        Some(finish_serial_group(keys, &rows, specs, true, context)?)
+        let keys = group_keys::group_values(None, context)?;
+        Some(finish_serial_group(
+            keys,
+            &input.rows,
+            specs,
+            true,
+            context,
+        )?)
     } else {
         None
     };
 
+    let AggregateInput { directory, rows } = input;
     for row in rows {
         check_timeout(context.controls)?;
-        let group_values = aggregate_group_values(&row, context)?;
-        let signature = aggregate_typed_group_signature(&group_values, &row, context)?;
-        let mut added_bytes = group_memory::serial_row_bytes(&row, context.controls)?;
-        let group = match owned.groups.entry(signature)? {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                added_bytes = added_bytes.saturating_add(group_memory::serial_group_bytes(
-                    entry.key(),
-                    &group_values,
-                    context.controls,
-                )?);
-                entry.insert((group_values, Vec::new()))
+        let group_values = group_keys::group_values(Some(&row), context)?;
+        let (signature_memory, signature) =
+            group_keys::group_signature(&group_values, &row, context)?;
+        let group = match groups.entry(signature)? {
+            Entry::Occupied(entry) => {
+                drop(signature_memory);
+                drop(group_values);
+                entry.into_mut()
             }
+            Entry::Vacant(entry) => entry.insert(SerialGroup {
+                values: group_values,
+                rows: GroupRows::new(context.controls)?,
+                _signature_memory: signature_memory,
+            }),
         };
-        group.1.push(row);
+        group.rows.push(row, context.controls)?;
         #[cfg(test)]
         SERIAL_GROUP_MUTATION_CANCEL.with(|slot| {
             if let Some(cancel) = slot.borrow_mut().take() {
@@ -208,43 +221,76 @@ fn aggregate_query_batches_serial(
             }
         });
         check_timeout(context.controls)?;
-        owned.memory.add(added_bytes)?;
+    }
+    drop(directory);
+
+    if groups.is_empty() && context.plan.group_by.is_empty() {
+        groups.insert(
+            SemanticKey::default(),
+            SerialGroup {
+                values: GroupValues::new(context)?,
+                rows: GroupRows::new(context.controls)?,
+                _signature_memory: context.controls.reserve_query_memory(0)?,
+            },
+        )?;
     }
 
-    if owned.groups.is_empty() && context.plan.group_by.is_empty() {
-        let signature = SemanticKey::default();
-        owned.memory.add(group_memory::serial_group_bytes(
-            &signature,
-            &[],
-            context.controls,
-        )?)?;
-        owned.groups.insert(signature, (Vec::new(), Vec::new()))?;
-    }
+    finish_serial_groups(groups, grand_total, specs, context)
+}
 
-    let mut out = Vec::with_capacity(owned.groups.len());
-    for (_signature, (group_values, group_rows)) in owned.groups.into_sorted_entries()? {
+fn finish_serial_groups(
+    groups: KeyedMap<SemanticKey, SerialGroup>,
+    grand_total: Option<BatchRow>,
+    specs: &[AggregateSpec],
+    context: &AggregateExecutionContext<'_>,
+) -> Result<Vec<Batch>, QueryError> {
+    use crate::executor::retained_memory::{add, mul};
+    use std::mem::size_of;
+
+    let count = add(groups.len(), usize::from(grand_total.is_some()))?;
+    let admission = context.controls.reserve_query_memory(0)?;
+    let (out, slots) = crate::runtime::owned_memory::try_reserve_vec(count, &admission)?;
+    let mut output = AggregateInput {
+        rows: out,
+        directory: slots,
+    };
+    for (signature, group) in groups.into_sorted_entries()? {
         check_timeout(context.controls)?;
-        out.push(finish_serial_group(
-            group_values,
-            &group_rows,
-            specs,
-            false,
-            context,
+        drop(signature);
+        let SerialGroup {
+            values,
+            rows,
+            _signature_memory: signature_memory,
+        } = group;
+        drop(signature_memory);
+        output.rows.push(finish_serial_group(
+            values, &rows.rows, specs, false, context,
         )?);
     }
-    out.extend(grand_total);
-    let out = output_owner::retain_outputs(out, owned.memory, Vec::new(), context.controls)?;
-    Ok(batch::chunk_rows(out, batch::DEFAULT_BATCH_SIZE))
+    output.rows.extend(grand_total);
+    let mut memory = GroupMemory::new(context.controls)?;
+    memory.add(add(
+        mul(count, size_of::<BatchRow>())?,
+        mul(
+            count.div_ceil(batch::DEFAULT_BATCH_SIZE),
+            size_of::<Batch>(),
+        )?,
+    )?)?;
+    let AggregateInput { directory, rows } = output;
+    let rows = output_owner::retain_outputs(rows, memory, Vec::new(), context.controls)?;
+    let batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
+    drop(directory);
+    Ok(batches)
 }
 
 fn finish_serial_group(
-    keys: Vec<(String, Value)>,
+    keys: GroupValues,
     rows: &[BatchRow],
     specs: &[AggregateSpec],
     grand_total: bool,
     context: &AggregateExecutionContext<'_>,
 ) -> Result<BatchRow, QueryError> {
-    let mut output = collection_json::OutputRow::new(keys, specs, context.controls)?;
+    let mut output = collection_json::OutputRow::new_owned(keys, context.controls)?;
     for spec in specs {
         check_timeout(context.controls)?;
         let value = if spec.function.name.eq_ignore_ascii_case("grouping") {
@@ -254,7 +300,7 @@ fn finish_serial_group(
         };
         output.append(value, &spec.output_names)?;
     }
-    Ok(output.finish())
+    output.finish_owned()
 }
 
 /// Fallback reason recorded when a merged aggregate state requires row order.
@@ -487,11 +533,6 @@ fn aggregate_typed_group_signature(
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(SemanticKey::from_semantic_values(keys))
-}
-
-#[cfg(test)]
-fn aggregate_group_signature(group_values: &[(String, Value)]) -> SemanticKey {
-    SemanticKey::from_values(group_values.iter().map(|(_, value)| value))
 }
 
 fn parallel_aggregation_eligibility(

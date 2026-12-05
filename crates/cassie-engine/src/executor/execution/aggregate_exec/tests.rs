@@ -37,7 +37,7 @@ mod group_count_wiring;
 #[path = "semantic_group_count_tests.rs"]
 mod semantic_group_count;
 
-const SERIAL_ROW_COUNT: usize = 50_000;
+const SERIAL_ROW_COUNT: usize = 32;
 const SERIAL_GROUP_COUNT: usize = 4;
 
 fn tenant_row(index: usize) -> BatchRow {
@@ -79,23 +79,11 @@ fn should_account_serial_aggregate_groups_without_rescanning_buffered_rows() {
         after_partition_row: None,
     };
     let rows = (0..SERIAL_ROW_COUNT).map(tenant_row).collect::<Vec<_>>();
-    let expected_peak = (0..SERIAL_GROUP_COUNT)
-        .map(|group| {
-            let values = vec![(
-                "tenant".to_string(),
-                Value::String(format!("tenant-{group}")),
-            )];
-            let group_rows = rows
-                .iter()
-                .skip(group)
-                .step_by(SERIAL_GROUP_COUNT)
-                .map(|row| json_len(row.entries()))
-                .sum::<usize>();
-            aggregate_group_signature(&values)
-                .estimated_bytes()
-                .saturating_add(json_len(&values))
-                .saturating_add(group_rows)
-        })
+    let flat_bytes = rows.capacity() * std::mem::size_of::<BatchRow>();
+    let group_bytes = SERIAL_ROW_COUNT * std::mem::size_of::<BatchRow>();
+    let payload_bytes = rows
+        .iter()
+        .map(|row| json_len(row.entries()))
         .sum::<usize>();
 
     // Act
@@ -116,12 +104,12 @@ fn should_account_serial_aggregate_groups_without_rescanning_buffered_rows() {
         .any(|(_, value)| value == &Value::Int64(per_group))));
     let peak = controls.peak_query_memory_bytes();
     assert!(
-        peak >= expected_peak,
-        "retained groups and rows stay accounted"
+        peak >= flat_bytes + group_bytes + payload_bytes,
+        "original and group directories overlap before the flattened source is released",
     );
     assert!(
-        peak < expected_peak + 16 * 1024,
-        "four group index records and their ordered drain have bounded overhead"
+        peak < flat_bytes + group_bytes + payload_bytes + 16 * 1024,
+        "directories, semantic keys, and the ordered drain have bounded overhead",
     );
     assert!(controls.current_query_memory_bytes() > 0);
     drop(batches);

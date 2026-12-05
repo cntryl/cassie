@@ -628,7 +628,7 @@ fn should_fall_back_for_text_order_without_admitting_a_full_schema_clone() {
 }
 
 #[test]
-fn should_admit_physical_result_backing_for_streamed_rank_and_payload() {
+fn should_admit_physical_backing_for_a_streamed_projection() {
     // Arrange
     let mut config = crate::config::CassieRuntimeConfig::default();
     config.limits.execution_result_cache_enabled =

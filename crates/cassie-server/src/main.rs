@@ -182,7 +182,7 @@ async fn wait_for_cloud_writer_lease_loss(lease_lost: Option<&Shutdown>) {
     if let Some(lease_lost) = lease_lost {
         lease_lost.wait().await;
     } else {
-        std::future::pending().await;
+        std::future::pending::<()>().await;
     }
 }
 

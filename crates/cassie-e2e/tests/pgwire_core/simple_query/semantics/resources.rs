@@ -141,7 +141,10 @@ fn should_recover_pgwire_after_an_over_budget_ordered_projection() {
 
         // Assert
         assert_eq!(pgwire_support::error_code(&rejected).as_deref(), Some("54000"));
-        assert!(pgwire_support::data_rows(&rejected).is_empty());
+        assert_eq!(
+            pgwire_support::data_rows(&rejected),
+            Vec::<Vec<Option<String>>>::new()
+        );
         assert!(!rejected.iter().any(|frame| frame.0 == b'C'));
         assert_eq!(rejected.last(), Some(&(b'Z', vec![b'I'])));
         assert_eq!(pgwire_support::error_code(&recovered), None);

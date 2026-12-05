@@ -54,7 +54,6 @@ fn should_exit_rest_listener_when_shutdown_was_requested_before_serving() {
 }
 
 const HANG_GUARD: Duration = Duration::from_secs(10);
-const PASSWORD: &str = "rest lifecycle fixture password";
 const INSERT: &str = "INSERT INTO rest_lifecycle_rows VALUES (1)";
 
 fn past_instant(now: Instant, age: Duration) -> Instant {
@@ -72,8 +71,9 @@ struct BoundRest {
 
 impl BoundRest {
     async fn start() -> Self {
+        let password = uuid::Uuid::new_v4().to_string();
         let mut config = CassieRuntimeConfig {
-            password: PASSWORD.to_owned(),
+            password: password.clone(),
             ..CassieRuntimeConfig::default()
         };
         config.limits.rest_max_blocking_workers = 1;
@@ -90,7 +90,7 @@ impl BoundRest {
         let (token, _) = crate::app::network_sessions::login(
             &cassie,
             "root",
-            Some(PASSWORD),
+            Some(&password),
             Ipv4Addr::LOCALHOST.into(),
         )
         .expect("fixture HTTP credentials");

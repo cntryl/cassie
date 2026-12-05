@@ -44,7 +44,7 @@ pub(crate) fn project(
         });
     }
     cassie.visit_rest_catalog(session, controls, |source| {
-        let (section, item) = output.item(source)?;
+        let (section, item) = output.item(&source)?;
         crate::app::copy_decode::grow_text_vec(
             &mut sections[section].items,
             &mut output.memory,
@@ -78,10 +78,10 @@ struct Projection<'a> {
 impl Projection<'_> {
     fn item(
         &mut self,
-        source: RestCatalogSource<'_>,
+        source: &RestCatalogSource<'_>,
     ) -> Result<(usize, QuerySchemaItem), CassieError> {
         self.controls.check_interruption()?;
-        match source {
+        match *source {
             RestCatalogSource::Table(name, fields, constraints) => {
                 let mut columns = self.vector(fields.len())?;
                 for field in fields {
@@ -226,7 +226,7 @@ impl Projection<'_> {
         data_type: &DataType,
         primary_key: bool,
     ) -> Result<QuerySchemaColumn, CassieError> {
-        let (data_type, memory) = type_label(data_type, &self.memory)?;
+        let (memory, data_type) = type_label(data_type, &self.memory)?;
         self.memory.absorb(memory);
         Ok(QuerySchemaColumn {
             id: self.format(format_args!("column:{canonical}:{name}"))?,
@@ -256,15 +256,11 @@ impl Projection<'_> {
         let mut labels = scratch.vector(args.len())?;
         for arg in args {
             self.controls.check_interruption()?;
-            let (data_type, type_memory) = type_label(&arg.data_type, &scratch.memory)?;
-            let _type_memory = type_memory;
-            let data_type = data_type;
+            let (_type_memory, data_type) = type_label(&arg.data_type, &scratch.memory)?;
             labels.push(scratch.format(format_args!("{} {data_type}", arg.name))?);
         }
         if let Some(return_type) = return_type {
-            let (return_type, type_memory) = type_label(return_type, &scratch.memory)?;
-            let _type_memory = type_memory;
-            let return_type = return_type;
+            let (_type_memory, return_type) = type_label(return_type, &scratch.memory)?;
             self.format(format_args!("({}) -> {return_type}", Joined(&labels)))
         } else {
             self.format(format_args!("({})", Joined(&labels)))
@@ -280,7 +276,9 @@ impl Projection<'_> {
     fn vector<T>(&mut self, len: usize) -> Result<Vec<T>, CassieError> {
         self.memory.try_grow(mul(len, size_of::<T>())?)?;
         let mut values = Vec::new();
-        values.try_reserve_exact(len).map_err(allocation_error)?;
+        values
+            .try_reserve_exact(len)
+            .map_err(|error| allocation_error(&error))?;
         if values.capacity() > len && size_of::<T>() != 0 {
             return Err(CassieError::ResourceLimit(
                 "catalog directory exceeded admitted capacity".into(),
@@ -296,7 +294,7 @@ impl Projection<'_> {
         self.memory.try_grow(counter.0)?;
         let mut text = String::new();
         text.try_reserve_exact(counter.0)
-            .map_err(allocation_error)?;
+            .map_err(|error| allocation_error(&error))?;
         if text.capacity() > counter.0 {
             return Err(CassieError::ResourceLimit(
                 "catalog text exceeded admitted capacity".into(),
@@ -322,7 +320,7 @@ fn parse_relation(name: &str) -> Result<RelationId, CassieError> {
 fn type_label(
     data_type: &DataType,
     owner: &QueryMemoryReservation,
-) -> Result<(String, QueryMemoryReservation), CassieError> {
+) -> Result<(QueryMemoryReservation, String), CassieError> {
     fn label_bound(data_type: &DataType) -> Result<usize, CassieError> {
         match data_type {
             DataType::Array(inner) => add(label_bound(inner)?, 2),
@@ -341,10 +339,10 @@ fn type_label(
         ));
     }
     memory.shrink_to(text.capacity());
-    Ok((text, memory))
+    Ok((memory, text))
 }
 
-fn allocation_error(error: std::collections::TryReserveError) -> CassieError {
+fn allocation_error(error: &std::collections::TryReserveError) -> CassieError {
     CassieError::ResourceLimit(format!("unable to allocate REST catalog: {error}"))
 }
 

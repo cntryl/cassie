@@ -557,26 +557,7 @@ async fn dispatch_admin_query_routes(
             cancel_admin_query_operation(context, operation_id).await
         }
         ("GET", ["api", "v1", "admin", "query", "schema"] | ["api", "v1", "admin", "catalog"]) => {
-            let database = query_database(context.query)?;
-            let session = database_scoped_session(&cassie, context.request_context, &database)?;
-            let started_at = context.started_at;
-            run_rest_blocking_route_controlled(
-                cassie,
-                context.method,
-                context.path,
-                started_at,
-                "rest_admin_query_schema",
-                move |cassie, cancellation| {
-                    let controls = cassie
-                        .runtime()
-                        .query_controls_with_cancellation(started_at, cancellation.clone());
-                    let value =
-                        crate::rest::query::schema_with_session(&cassie, &session, &controls)?;
-                    query_response::try_catalog_json_response(StatusCode::OK, &value, &controls)
-                },
-            )
-            .await
-            .map(Some)
+            run_admin_catalog_route(context, cassie).await.map(Some)
         }
         (
             "POST",
@@ -657,6 +638,30 @@ async fn dispatch_admin_query_routes(
         }
         _ => Ok(None),
     }
+}
+
+async fn run_admin_catalog_route(
+    context: RouteDispatchContext<'_>,
+    cassie: Arc<Cassie>,
+) -> Result<Response<RestBody>, (StatusCode, String)> {
+    let database = query_database(context.query)?;
+    let session = database_scoped_session(&cassie, context.request_context, &database)?;
+    let started_at = context.started_at;
+    run_rest_blocking_route_controlled(
+        cassie,
+        context.method,
+        context.path,
+        started_at,
+        "rest_admin_query_schema",
+        move |cassie, cancellation| {
+            let controls = cassie
+                .runtime()
+                .query_controls_with_cancellation(started_at, cancellation.clone());
+            let value = crate::rest::query::schema_with_session(&cassie, &session, &controls)?;
+            query_response::try_catalog_json_response(StatusCode::OK, &value, &controls)
+        },
+    )
+    .await
 }
 
 async fn run_admin_query_operation(

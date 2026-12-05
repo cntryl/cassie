@@ -51,7 +51,7 @@ pub(super) fn split_admitted_query(
 }
 
 pub(super) fn split_workspace_bytes(sql: &str) -> Result<usize, crate::app::CassieError> {
-    let max_statements = sql.as_bytes().iter().filter(|byte| **byte == b';').count() + 1;
+    let max_statements = sql.matches(';').count() + 1;
     // Growing a temporary String and the directory can briefly overlap their
     // replacement. The normalized output also owns at most the source text size.
     add(

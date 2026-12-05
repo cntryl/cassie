@@ -18,7 +18,7 @@ pub(in crate::executor::execution) fn apply_resolving(
     let evaluate = |row: &super::BatchRow, expr: &crate::sql::ast::Expr| {
         super::super::exists_phase::evaluate(env, ctes, source, row, expr, search)
     };
-    let evaluate_aggregate =
+    let evaluate_owned =
         |row: &super::BatchRow,
          expr: &crate::sql::ast::Expr,
          memory: &crate::executor::filter::EvaluationMemory| {
@@ -28,7 +28,7 @@ pub(in crate::executor::execution) fn apply_resolving(
         };
     let evaluators = super::PhaseEvaluators {
         ordinary: &evaluate,
-        aggregate: &evaluate_aggregate,
+        owned: &evaluate_owned,
     };
     typed::apply(
         batches,

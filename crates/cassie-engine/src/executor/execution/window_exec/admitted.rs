@@ -5,7 +5,7 @@ use super::QueryError;
 
 pub(super) struct AdmittedWindowBuffer<T> {
     pub(super) values: Vec<T>,
-    _memory: QueryMemoryReservation,
+    pub(super) memory: QueryMemoryReservation,
 }
 
 impl<T> AdmittedWindowBuffer<T> {
@@ -14,7 +14,7 @@ impl<T> AdmittedWindowBuffer<T> {
         let memory = controls.reserve_query_memory(bytes)?;
         let mut output = Self {
             values: Vec::new(),
-            _memory: memory,
+            memory,
         };
         output
             .values

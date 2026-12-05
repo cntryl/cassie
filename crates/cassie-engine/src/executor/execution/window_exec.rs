@@ -1,4 +1,3 @@
-use crate::types::semantic_index::KeyedMap;
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::HashMap;
 
@@ -22,11 +21,15 @@ mod exists;
 mod keys;
 #[cfg(test)]
 mod keys_owner_tests;
+mod partition;
+#[cfg(test)]
+mod partition_tests;
 mod stable_order;
 use admitted::AdmittedWindowBuffer;
 use keys::{
     compare_window_sort_keys, window_peer_key, window_sort_key, WindowSortKey, WindowSortPart,
 };
+use partition::{build as partition_window_rows, WindowPartitions};
 mod ranking;
 mod typed;
 mod value_functions;
@@ -87,12 +90,12 @@ fn apply_scalar_window_functions(
 
 type PhaseEvaluator<'a> =
     dyn Fn(&BatchRow, &crate::sql::ast::Expr) -> Result<Value, QueryError> + 'a;
-type AggregatePhaseEvaluator<'a> = dyn Fn(&BatchRow, &crate::sql::ast::Expr, &filter::EvaluationMemory) -> Result<Value, QueryError>
+type OwnedPhaseEvaluator<'a> = dyn Fn(&BatchRow, &crate::sql::ast::Expr, &filter::EvaluationMemory) -> Result<Value, QueryError>
     + 'a;
 
 struct PhaseEvaluators<'a> {
     ordinary: &'a PhaseEvaluator<'a>,
-    aggregate: &'a AggregatePhaseEvaluator<'a>,
+    owned: &'a OwnedPhaseEvaluator<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -132,11 +135,9 @@ fn apply_single_window(
 ) -> Result<(), QueryError> {
     let function_name = validated_window_function_name(function)?;
     let mut partitions = partition_window_rows(rows, function, context)?;
-    let _partition_memory = context
-        .controls
-        .reserve_query_memory(window_partition_bytes(&partitions))?;
     let (values, mut values_memory) =
         evaluate_window_values(rows, function, &function_name, &mut partitions, context)?;
+    drop(partitions);
     values_memory.try_grow(
         values.len().saturating_mul(
             std::mem::size_of::<(String, Value)>()
@@ -191,16 +192,6 @@ fn add_window_row_bytes(left: usize, right: usize) -> Result<usize, QueryError> 
     crate::executor::retained_memory::add(left, right).map_err(Into::into)
 }
 
-fn window_partition_bytes(partitions: &KeyedMap<SemanticKey, Vec<usize>>) -> usize {
-    partitions
-        .iter()
-        .map(|(key, indices)| {
-            key.estimated_bytes()
-                .saturating_add(indices.len().saturating_mul(std::mem::size_of::<usize>()))
-        })
-        .sum()
-}
-
 fn validated_window_function_name(function: &WindowFunctionCall) -> Result<String, QueryError> {
     let function_name = function.name.to_ascii_lowercase();
     let function_name = function_name
@@ -242,55 +233,11 @@ fn validated_window_function_name(function: &WindowFunctionCall) -> Result<Strin
     )))
 }
 
-fn partition_window_rows(
-    rows: &[BatchRow],
-    function: &WindowFunctionCall,
-    context: &WindowExecutionContext<'_>,
-) -> Result<KeyedMap<SemanticKey, Vec<usize>>, QueryError> {
-    let mut partitions = KeyedMap::<SemanticKey, Vec<usize>>::new(Some(context.controls))?;
-    for (index, row) in rows.iter().enumerate() {
-        check_timeout(context.controls)?;
-        let key = partition_key(row, function, context)?;
-        partitions.entry(key)?.or_default().push(index);
-    }
-    Ok(partitions)
-}
-
-fn partition_key(
-    row: &BatchRow,
-    function: &WindowFunctionCall,
-    context: &WindowExecutionContext<'_>,
-) -> Result<SemanticKey, QueryError> {
-    if function.partition_by.is_empty() {
-        return Ok(SemanticKey::default());
-    }
-    let values = function
-        .partition_by
-        .iter()
-        .map(|expr| evaluate_window_expr(row, expr, context))
-        .collect::<Result<Vec<_>, _>>()?;
-    let keys = function
-        .partition_by
-        .iter()
-        .zip(&values)
-        .map(|(expr, value)| {
-            crate::executor::array_order::key(
-                row,
-                expr,
-                value,
-                context.user_functions,
-                Some(context.controls),
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(SemanticKey::from_semantic_values(keys))
-}
-
 fn evaluate_window_values(
     rows: &[BatchRow],
     function: &WindowFunctionCall,
     function_name: &str,
-    partitions: &mut KeyedMap<SemanticKey, Vec<usize>>,
+    partitions: &mut WindowPartitions,
     context: &WindowExecutionContext<'_>,
 ) -> Result<(Vec<Value>, crate::runtime::QueryMemoryReservation), QueryError> {
     let memory = filter::EvaluationMemory::new(context.controls)?;
@@ -303,13 +250,13 @@ fn evaluate_window_values(
         ..*context
     };
     let mut values = vec![Value::Null; rows.len()];
-    for indices in partitions.values_mut() {
+    for partition in partitions.values_mut() {
         check_timeout(context.controls)?;
         ranking::evaluate_partition(
             rows,
             function,
             function_name,
-            indices,
+            &mut partition.indices,
             &mut values,
             &context,
         )?;
@@ -944,6 +891,32 @@ fn evaluate_window_expr(
         context.user_functions,
         context.session,
         None,
+    )
+}
+
+fn evaluate_owned_window_expr(
+    row: &BatchRow,
+    expression: &crate::sql::ast::Expr,
+    memory: &filter::EvaluationMemory,
+    context: &WindowExecutionContext<'_>,
+) -> Result<Value, QueryError> {
+    if let Some(evaluate) = context.evaluate {
+        return (evaluate.owned)(row, expression, memory);
+    }
+    let projection = filter::evaluation::ProjectionValueContext {
+        params: context.params,
+        search: context.search_context,
+        functions: context.user_functions,
+        session: context.session,
+        resolver: None,
+    };
+    filter::evaluation::evaluate_projection_value_with_owners(
+        row,
+        expression,
+        &projection,
+        context.controls,
+        Some(memory),
+        Some(memory),
     )
 }
 

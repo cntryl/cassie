@@ -763,12 +763,10 @@ fn decode_parameter_with_vector(
     if matches!(oid, 114 | 3802) {
         return decode_binary_json_parameter(parameter, oid, index, controls);
     }
-    // These binary codecs copy UTF-8 text directly, with exactly one retained buffer.
-    let memory = (!is_vector && matches!(oid, 25 | 705 | 1042 | 1043))
-        .then(|| controls.reserve_query_memory(parameter.len()))
-        .transpose()?;
+    let bytes = super::codecs::input_memory::binary(parameter, i64::from(oid), is_vector)?;
+    let memory = controls.reserve_query_memory(bytes)?;
     let value = decode_binary_parameter_with_vector(parameter, oid, index, is_vector)?;
-    Ok(DecodedTextParameter { value, memory })
+    DecodedTextParameter::admitted(value, memory)
 }
 
 fn decode_binary_json_parameter(

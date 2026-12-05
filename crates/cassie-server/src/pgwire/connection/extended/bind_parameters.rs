@@ -106,7 +106,7 @@ pub(super) fn decode(
         let part = match user_parameters.get(index).and_then(Option::as_ref) {
             Some(UserParameter::Enum(column)) => decode_enum(input, format, *column, controls),
             Some(UserParameter::Record(record)) => {
-                super::record_parameters::decode(input, format, record, index)
+                super::record_parameters::decode(input, format, record, index, controls)
             }
             None => decode_parameter_with_vector(
                 input,
@@ -140,9 +140,15 @@ fn decode_enum(
             .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
         return super::text_parameters::admit_owned_text(text, controls);
     }
+    let bytes = if column.is_array {
+        super::super::codecs::input_memory::binary_array(parameter, |label| Ok(label.len()))?
+    } else {
+        parameter.len()
+    };
+    let memory = controls.reserve_query_memory(bytes)?;
     let value = enum_value::decode_labels(parameter, column)
         .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
-    Ok(DecodedTextParameter::unaccounted(value))
+    DecodedTextParameter::admitted(value, memory)
 }
 
 #[cfg(test)]
@@ -151,6 +157,49 @@ mod tests {
     use crate::config::CassieRuntimeLimits;
     use std::mem::size_of;
     use std::time::Instant;
+
+    #[test]
+    fn should_retain_binary_array_elements_after_releasing_the_raw_bind() {
+        // Arrange
+        let mut payload = [1_i32, 0, 25, 1, 1, 4]
+            .into_iter()
+            .flat_map(i32::to_be_bytes)
+            .collect::<Vec<_>>();
+        payload.extend_from_slice(b"test");
+        let raw_bytes = payload.len();
+        let element_heap = size_of::<crate::types::ArrayDimension>() + size_of::<Value>() + 4;
+        let decoded_bytes = size_of::<Value>() + element_heap;
+        for budget in [raw_bytes + decoded_bytes - 1, raw_bytes + decoded_bytes] {
+            let input = [Some(payload.clone())];
+            let controls = QueryExecutionControls::from_limits(
+                &CassieRuntimeLimits {
+                    query_memory_budget_bytes: budget,
+                    ..CassieRuntimeLimits::default()
+                },
+                Instant::now(),
+            );
+            let raw = controls.reserve_query_memory(raw_bytes).expect("raw input");
+
+            // Act
+            let decoded = decode((&input, &[1], &[1009]), &controls, (None, &[]));
+            drop(input);
+            drop(raw);
+
+            // Assert
+            if budget == raw_bytes + decoded_bytes {
+                let decoded = decoded.expect("both array owners fit");
+                assert_eq!(controls.current_query_memory_bytes(), decoded_bytes);
+                let Value::Array(array) = &decoded.values[0] else {
+                    panic!("bound text array");
+                };
+                assert_eq!(array.elements(), [Value::String("test".into())]);
+                drop(decoded);
+            } else {
+                assert!(matches!(decoded, Err(error) if error.pg_error.code == "54000"));
+            }
+            assert_eq!(controls.current_query_memory_bytes(), 0);
+        }
+    }
 
     #[test]
     fn should_admit_text_bind_decode_with_the_raw_input_still_live() {

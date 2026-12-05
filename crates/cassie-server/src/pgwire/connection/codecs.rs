@@ -2,6 +2,8 @@
 mod array_decode;
 #[path = "codecs/enum_value.rs"]
 pub(super) mod enum_value;
+#[path = "codecs/input_memory.rs"]
+pub(super) mod input_memory;
 #[path = "codecs/jsonb.rs"]
 mod jsonb;
 #[path = "codecs/record.rs"]

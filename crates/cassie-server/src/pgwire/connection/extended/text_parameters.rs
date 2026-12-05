@@ -6,10 +6,13 @@
 //! accepts exactly the spellings the PostgreSQL input function accepts.
 
 use super::ExtendedQueryError;
+use crate::executor::retained_memory::{add, mul, numeric_input_bytes, value_clone_bytes};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::builtin::{builtin_for_oid, BuiltinKind};
 use crate::types::extended::ExtendedType;
+use crate::types::typed::TypedValue;
 use crate::types::{DataType, Value};
+use std::mem::size_of;
 
 // Text-only historical numeric adapters; their complete types/codecs remain staged.
 const OID_FLOAT4: i32 = 700;
@@ -33,6 +36,45 @@ impl DecodedTextParameter {
             memory: None,
         }
     }
+
+    pub(super) fn admitted(
+        value: Value,
+        mut memory: QueryMemoryReservation,
+    ) -> Result<Self, ExtendedQueryError> {
+        let retained = retained_parameter_bytes(&value)?;
+        if retained > memory.bytes() {
+            return Err(crate::app::CassieError::ResourceLimit(
+                "parameter decoder exceeded its admitted capacity".into(),
+            )
+            .into());
+        }
+        memory.shrink_to(retained);
+        Ok(Self {
+            value,
+            memory: Some(memory),
+        })
+    }
+}
+
+fn retained_parameter_bytes(value: &Value) -> Result<usize, crate::app::CassieError> {
+    let (slots, values) = match value {
+        Value::Array(array) => {
+            let (dimensions, elements) = array.backing_capacities();
+            let slots = add(
+                mul(dimensions, size_of::<crate::types::ArrayDimension>())?,
+                mul(elements, size_of::<Value>())?,
+            )?;
+            (slots, array.elements())
+        }
+        Value::Typed(TypedValue::Record(record)) => (
+            mul(record.field_capacity(), size_of::<Value>())?,
+            record.fields(),
+        ),
+        _ => return value_clone_bytes(value),
+    };
+    values.iter().try_fold(slots, |total, element| {
+        add(total, retained_parameter_bytes(element)?)
+    })
 }
 
 /// Temporal text parameters decode natively; zone-free `timestamptz`
@@ -65,6 +107,25 @@ pub(super) fn decode_text_parameter(
         .ok()
         .and_then(builtin_for_oid)
         .map(|metadata| metadata.kind);
+    let bytes = match kind {
+        Some(BuiltinKind::Name) => text.len().min(63),
+        Some(BuiltinKind::Uuid) => 36,
+        Some(BuiltinKind::Bytea) => bytea_memory(text)?,
+        Some(BuiltinKind::JsonPath) => {
+            crate::runtime::accounted::json::serialized_decode_bytes(text.len())?
+        }
+        Some(BuiltinKind::Extended(ExtendedType::Bit { .. } | ExtendedType::VarBit { .. })) => {
+            text.len()
+        }
+        Some(BuiltinKind::Extended(ExtendedType::Numeric(_))) => numeric_input_bytes(text)?,
+        // These codecs may preserve the original string for session-dependent
+        // interpretation. Their other carriers are inline.
+        Some(BuiltinKind::Extended(
+            ExtendedType::TimestampTz { .. } | ExtendedType::TimeTz { .. },
+        )) => text.len(),
+        _ => 0,
+    };
+    let memory = controls.reserve_query_memory(bytes)?;
     let value = match kind {
         Some(BuiltinKind::Bool) => parse_bool(text).map(Value::Bool),
         Some(BuiltinKind::Int2) => parse_integer(text, crate::types::IntegerWidth::I16),
@@ -104,7 +165,22 @@ pub(super) fn decode_text_parameter(
             .map_err(|error| ExtendedQueryError::cassie(&error.into())),
         _ => return decode_array_or_text(text, oid, controls),
     }?;
-    Ok(DecodedTextParameter::unaccounted(value))
+    DecodedTextParameter::admitted(value, memory)
+}
+
+fn bytea_memory(text: &str) -> Result<usize, ExtendedQueryError> {
+    use crate::types::bytea_input::{scan_escape, scan_hex, ByteaInputError};
+
+    let mut decoded = 0;
+    let mut emit = |_| decoded += 1;
+    let check = || Ok::<_, ByteaInputError>(());
+    let scanned = if let Some(digits) = text.strip_prefix("\\x") {
+        scan_hex(digits, check, &mut emit)
+    } else {
+        scan_escape(text, check, &mut emit)
+    };
+    scanned.map_err(|error| ExtendedQueryError::cassie(&error.into()))?;
+    Ok(add(2, mul(2, decoded)?)?)
 }
 
 fn decode_json_text_parameter(
@@ -160,6 +236,28 @@ fn decode_array_or_text(
 ) -> Result<DecodedTextParameter, ExtendedQueryError> {
     match crate::sql::binder::parameter_data_type_for_oid(oid) {
         Some(DataType::Array(element_type)) => {
+            let mut bytes = array_text_memory(text)?;
+            match element_type.as_ref() {
+                DataType::Json | DataType::Jsonb => {
+                    bytes = add(
+                        bytes,
+                        mul(
+                            3,
+                            crate::runtime::accounted::json::serialized_decode_bytes(text.len())?,
+                        )?,
+                    )?;
+                }
+                DataType::Extended(ExtendedType::Numeric(_)) => {
+                    for element in text
+                        .split([',', '{', '}', '[', ']', '"'])
+                        .filter(|part| !part.is_empty())
+                    {
+                        bytes = add(bytes, numeric_input_bytes(element)?)?;
+                    }
+                }
+                _ => {}
+            }
+            let memory = controls.reserve_query_memory(bytes)?;
             crate::types::array::parse_text_array_with_dimensions(text, &element_type)
                 .map_err(|error| match error {
                     crate::types::array::TextArrayError::Invalid(detail) => {
@@ -208,10 +306,36 @@ fn decode_array_or_text(
                         .map(Value::Array)
                         .map_err(|_| ExtendedQueryError::protocol("invalid text array parameter"))
                 })
-                .map(DecodedTextParameter::unaccounted)
+                .and_then(|value| DecodedTextParameter::admitted(value, memory))
         }
         _ => admit_owned_text(text, controls),
     }
+}
+
+pub(super) fn array_text_memory(text: &str) -> Result<usize, crate::app::CassieError> {
+    // The array parser keeps its flat elements, the nested JSON value and a
+    // flat JSON copy. SQL carrier conversion builds its own element directory.
+    let mut structural = 1;
+    let mut quoted = false;
+    let mut escaped = false;
+    for byte in text.bytes() {
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        } else if !quoted && matches!(byte, b',' | b'{' | b'[' | b':' | b'(') {
+            structural += 1;
+        }
+    }
+    add(
+        mul(
+            3,
+            crate::runtime::accounted::json::serialized_decode_bytes(structural)?,
+        )?,
+        mul(8, text.len())?,
+    )
 }
 
 /// Array text that does not parse is invalid input (`22P02`), never a

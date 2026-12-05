@@ -1,6 +1,6 @@
 //! Admission for reached casts that can expand a compact scalar input.
 use super::{DataType, EvalContext, QueryError, ScalarValue, Value};
-use crate::executor::retained_memory::{add, mul, value_clone_bytes};
+use crate::executor::retained_memory::{add, mul, numeric_input_bytes, value_clone_bytes};
 use crate::types::{extended::numeric, typed::TypedValue};
 
 pub(super) fn target(target: &DataType, context: EvalContext<'_>) -> Result<(), QueryError> {
@@ -52,40 +52,6 @@ pub(super) fn value(
     // Parser trees plus canonical output and evaluator/result copies remain
     // owned until the enclosing expression (including native matching) ends.
     memory.grow(mul(bytes, 8)?)
-}
-
-/// A conservative, allocation-free bound for numeric text expansion. Input
-/// grammar and range errors remain owned by `numeric::parse_text`. Decimal
-/// exponents (including separators) can add digits before or after the point;
-/// radix literals expand by at most four bits per source digit instead.
-pub(in crate::executor) fn numeric_input_bytes(text: &str) -> Result<usize, QueryError> {
-    let body = text.trim().trim_start_matches(['+', '-']);
-    let radix = body.get(..2).is_some_and(|prefix| {
-        ["0x", "0o", "0b"]
-            .iter()
-            .any(|radix| prefix.eq_ignore_ascii_case(radix))
-    });
-    let exponent = if radix {
-        0
-    } else {
-        body.rsplit_once(['e', 'E'])
-            .and_then(|(_, raw)| {
-                raw.trim_start_matches(['+', '-'])
-                    .bytes()
-                    .filter(|byte| *byte != b'_')
-                    .try_fold(0usize, |value, byte| {
-                        if !byte.is_ascii_digit() {
-                            return None;
-                        }
-                        value.checked_mul(10)?.checked_add(usize::from(byte - b'0'))
-                    })
-            })
-            .unwrap_or(0)
-    };
-    // Larger nonzero values fail the existing shape check before coefficient
-    // construction. Zero coefficients need only their bounded display scale.
-    let expansion = exponent.min(numeric::MAX_INTEGER_DIGITS + numeric::MAX_DSCALE as usize);
-    Ok(add(mul(text.len(), 4)?, add(expansion, 16)?)?)
 }
 
 pub(super) fn value_workspace_bytes(value: &Value) -> Result<usize, QueryError> {

@@ -249,7 +249,10 @@ fn conflict_probe_workspace(
             // The numeric cast bound includes exponent/radix expansion. Here
             // the carrier, parser limbs, normalized coefficient, and printable
             // negative or positive key can overlap during the rewrite.
-            mul(crate::executor::filter::numeric_input_bytes(text)?, 8)?
+            mul(
+                crate::executor::retained_memory::numeric_input_bytes(text)?,
+                8,
+            )?
         }
         (data_type, Some(text))
             if matches!(data_type, DataType::Extended(ExtendedType::Real))

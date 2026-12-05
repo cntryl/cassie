@@ -45,3 +45,43 @@ pub fn add(left: usize, right: usize) -> Result<usize, CassieError> {
 pub fn mul(left: usize, right: usize) -> Result<usize, CassieError> {
     retained::mul(left, right).map_err(Into::into)
 }
+
+/// A conservative, allocation-free bound for numeric text expansion. Input
+/// grammar and range errors remain owned by `numeric::parse_text`. Decimal
+/// exponents (including separators) can add digits before or after the point;
+/// radix literals expand by at most four bits per source digit instead.
+///
+/// # Errors
+/// Returns a resource-limit error if the size calculation overflows.
+#[doc(hidden)]
+pub fn numeric_input_bytes(text: &str) -> Result<usize, CassieError> {
+    use crate::types::extended::numeric;
+
+    let body = text.trim().trim_start_matches(['+', '-']);
+    let radix = body.get(..2).is_some_and(|prefix| {
+        ["0x", "0o", "0b"]
+            .iter()
+            .any(|radix| prefix.eq_ignore_ascii_case(radix))
+    });
+    let exponent = if radix {
+        0
+    } else {
+        body.rsplit_once(['e', 'E'])
+            .and_then(|(_, raw)| {
+                raw.trim_start_matches(['+', '-'])
+                    .bytes()
+                    .filter(|byte| *byte != b'_')
+                    .try_fold(0usize, |value, byte| {
+                        if !byte.is_ascii_digit() {
+                            return None;
+                        }
+                        value.checked_mul(10)?.checked_add(usize::from(byte - b'0'))
+                    })
+            })
+            .unwrap_or(0)
+    };
+    // Larger nonzero values fail the existing shape check before coefficient
+    // construction. Zero coefficients need only their bounded display scale.
+    let expansion = exponent.min(numeric::MAX_INTEGER_DIGITS + numeric::MAX_DSCALE as usize);
+    add(mul(text.len(), 4)?, add(expansion, 16)?)
+}

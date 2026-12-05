@@ -3,7 +3,6 @@ mod binary_expr;
 use binary_expr::eval_binary_expr;
 #[path = "filter/cast_admission.rs"]
 mod cast_admission;
-pub(in crate::executor) use cast_admission::numeric_input_bytes;
 #[path = "filter/cast_expr.rs"]
 mod cast_expr;
 use cast_expr::eval_cast_expr;

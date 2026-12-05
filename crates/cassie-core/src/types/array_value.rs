@@ -247,6 +247,13 @@ impl SqlArray {
         &self.elements
     }
 
+    /// Capacities of the live dimension and element backing buffers.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn backing_capacities(&self) -> (usize, usize) {
+        (self.dimensions.capacity(), self.elements.capacity())
+    }
+
     /// Mutable access to the row-major SQL elements.
     pub fn elements_mut(&mut self) -> &mut [Value] {
         &mut self.elements

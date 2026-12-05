@@ -383,7 +383,20 @@ fn should_share_retained_write_admission_across_open_transactions() {
     let live_after_rollback = cassie.metrics()["query"]["shared_current_accounted_memory_bytes"]
         .as_u64()
         .expect("live accounting");
-    insert(&contender, 11).expect("same session can write again");
+    cassie
+        .execute_sql(&contender, "BEGIN", vec![])
+        .expect("begin again after the refused transaction");
+    insert(&contender, 11).expect("same session can stage the original payload again");
+    cassie
+        .execute_sql(&contender, "ROLLBACK", vec![])
+        .expect("rollback the recovered staged write");
+    cassie
+        .execute_sql(
+            &contender,
+            "INSERT INTO reserved_writes VALUES (12, 'recovered')",
+            vec![],
+        )
+        .expect("same session can publish a fitting write again");
 
     // Assert
     assert!(first_live >= 8 * 1_024);
@@ -392,5 +405,5 @@ fn should_share_retained_write_admission_across_open_transactions() {
     let result = cassie
         .execute_sql(&contender, "SELECT id FROM reserved_writes", vec![])
         .expect("committed rows");
-    assert_eq!(result.rows(), &[vec![Value::Int64(11)]]);
+    assert_eq!(result.rows(), &[vec![Value::Int64(12)]]);
 }

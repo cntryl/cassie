@@ -26,6 +26,9 @@ mod adaptive_metrics;
 mod admission;
 mod parallel_metrics;
 pub use admission::OverflowGuard;
+#[doc(hidden)]
+pub use admission::PgwireQueryAdmission;
+pub(crate) use admission::{PgwireWorkerAdmission, QueryWorkerPermit};
 #[path = "runtime/aggregate_test_pause.rs"]
 pub(crate) mod aggregate_test_pause;
 #[path = "runtime/cache_state.rs"]
@@ -233,6 +236,7 @@ pub struct RuntimeState {
     data_epoch: AtomicU64,
     index_feedback_epoch: AtomicU64,
     active_query_permits: AtomicU64,
+    query_permit_released: tokio::sync::Notify,
     active_operator_workers: AtomicU64,
     password_auth_workers: Arc<tokio::sync::Semaphore>,
     rest_blocking_workers: Arc<tokio::sync::Semaphore>,
@@ -273,6 +277,7 @@ impl RuntimeState {
             data_epoch: AtomicU64::new(0),
             index_feedback_epoch: AtomicU64::new(0),
             active_query_permits: AtomicU64::new(0),
+            query_permit_released: tokio::sync::Notify::new(),
             active_operator_workers: AtomicU64::new(0),
             password_auth_workers,
             rest_blocking_workers,

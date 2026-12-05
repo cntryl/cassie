@@ -17,6 +17,23 @@ pub(in crate::pgwire::connection) mod cleanup_test_hooks;
 #[cfg(debug_assertions)]
 static NEXT_RETRYABLE_FAILURES_FOR_TEST: OnceLock<Mutex<HashMap<usize, String>>> = OnceLock::new();
 
+pub(super) async fn prepare_pgwire_worker(
+    cassie: &Cassie,
+    session: &crate::app::CassieSession,
+    statement: &crate::sql::ast::QueryStatement,
+    cancellation: &crate::runtime::QueryCancellationHandle,
+) -> Result<Option<crate::runtime::PgwireQueryAdmission>, CassieError> {
+    let admission = cassie.prepare_pgwire_query_admission(session, statement, cancellation);
+    if !Cassie::pgwire_statement_can_wait(statement) {
+        return Ok(admission.await);
+    }
+    tokio::select! {
+        biased;
+        () = crate::pgwire::server::wait_for_query_admission_shutdown() => Err(CassieError::QueryCanceled),
+        result = admission => Ok(result),
+    }
+}
+
 pub(super) async fn run_pgwire_blocking<T>(
     cassie: Arc<Cassie>,
     operation_name: &'static str,

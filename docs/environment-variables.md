@@ -303,6 +303,23 @@ worker admission counters. `pgwire.active_overflow_connections`,
 `rest.active_blocking_workers` report current usage across the shared runtime.
 The password-worker gauge includes REST and pgwire password authentication.
 
+An admitted pgwire password handshake can wait up to 250 milliseconds for a
+shared password worker. The handshake deadline or server shutdown can end the
+wait sooner. The connection and pending-handshake limits bound how many
+clients can wait. If a worker is still unavailable when this wait expires,
+Cassie returns SQLSTATE `53300`. Waiting and capacity rejections do not use
+authentication rate-limit credit.
+
+An accepted Simple Query or extended Execute for SELECT, INSERT, UPDATE,
+DELETE, or MERGE can wait up to 250 milliseconds for SQL worker capacity
+before Cassie starts blocking execution. The configured query timeout and
+session statement timeout include the wait. Cancellation and listener shutdown
+end a pending wait. If only the worker wait expires, Cassie returns SQLSTATE
+`53300` with the message `query admission exhausted`. A pgwire connection
+with an open transaction can complete or roll back that transaction when
+every SQL worker is busy. The admitted connection limit bounds these
+transaction completions.
+
 ### Finite Linux container memory
 
 When the server can resolve a finite cgroup v2 memory limit for its own
@@ -331,9 +348,15 @@ session overhead. The native cloud WAL upload pool, wire-body allocations,
 retained portals, allocator overhead, and kernel memory have independent
 lifetimes or limits. The startup policy leaves sizing headroom for these consumers
 but does not account their aggregate bytes or impose a process RSS ceiling.
-At saturation, clients can see SQLSTATE `53300` or connection loss when the
-overflow path itself is full. Reconnect with backoff rather than immediately
-restoring every pool at once.
+Size the sum of physical connection pool maxima across all application
+replicas within the effective pgwire connection count from the startup log.
+Leave room for administrative sessions and deployment overlap. For example,
+five replicas with a total of 15 pooled connections leave one slot on the
+16-connection profile above. Limit concurrent startup and use jittered
+backoff for retryable work or connections. SQLSTATE `53300` with
+`query admission exhausted` means SQL worker saturation, while `too many
+connections` means the listener could not admit another connection. When
+the overflow path is full, the client may see a connection loss.
 
 ## Caches, Feedback, and Adaptive Execution
 

@@ -367,7 +367,6 @@ async fn execute_prepared_portal(
     } = request;
     let notice = super::simple_execution::statement_notice(&cassie, session, &parsed, true);
     let execution_session = session.clone();
-    session.note_operation_worker_started();
     let sql = prepared.query.clone();
     let params = portal.params.clone();
     let parameter_type_oids = prepared.parameter_types.clone();
@@ -379,6 +378,15 @@ async fn execute_prepared_portal(
     let cancellation_guard = registration.begin_query();
     let cancellation_handle = cancellation_guard.handle();
     let mut cancellation = Some(cancellation_guard);
+    let admission = super::blocking::prepare_pgwire_worker(
+        &cassie,
+        session,
+        &parsed.statement,
+        &cancellation_handle,
+    )
+    .await
+    .map_err(|error| ExtendedQueryError::cassie(&error))?;
+    session.note_operation_worker_started();
     let result_cap = cassie.runtime().limits().max_result_rows;
     let explicit_commit = matches!(
         &parsed.statement,
@@ -395,13 +403,13 @@ async fn execute_prepared_portal(
         "pgwire_extended_query",
         move |cassie| {
             let _bound = crate::app::BoundReadScope::enter(bound_read);
-            cassie.execute_parsed_sql_retaining_controls(
+            cassie.execute_admitted_parsed_sql_retaining_controls(
                 &execution_session,
                 (parsed, &sql),
                 sql_fingerprint,
                 (params, &parameter_type_oids),
                 ExecutionMode::ExtendedQuery,
-                &cancellation_handle,
+                (&cancellation_handle, admission),
             )
         },
     )

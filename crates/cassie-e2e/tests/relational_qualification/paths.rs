@@ -8,7 +8,8 @@ fn should_witness_each_selected_operator_completion() {
     let fixture = fixture();
     let cases = [
         ("SELECT id FROM r ORDER BY n,id", "sort", "native_primitive_keys"),
-        ("SELECT id FROM r ORDER BY n,id LIMIT 2", "top_k", "native_primitive_keys"),
+        ("SELECT id AS witness_id FROM r ORDER BY n,id LIMIT 2", "top_k", "native_primitive_keys"),
+        ("SELECT id FROM r ORDER BY n,id LIMIT 2", "top_k", "bounded_semantic_keys"),
         ("SELECT DISTINCT n FROM r", "distinct", "native_primitive_keys"),
         ("SELECT n FROM sa UNION ALL SELECT n FROM sb", "set", "native_primitive_keys"),
         ("SELECT DISTINCT ON(n) n,id FROM r ORDER BY n,id", "distinct_on", "native_primitive_keys"),
@@ -29,7 +30,11 @@ fn should_witness_each_selected_operator_completion() {
 
     // Assert
     for ((sql, operator, path), (result, events)) in cases.iter().zip(observations) {
-        result.unwrap_or_else(|error| panic!("{sql}: {error}"));
+        let result = result.unwrap_or_else(|error| panic!("{sql}: {error}"));
+        if *operator == "top_k" {
+            let expected = [4, 5].map(|id| vec![cassie::types::Value::Int64(id)]);
+            assert_eq!(result.rows(), expected, "{sql}");
+        }
         let state = if path.starts_with("scalar_") {
             "documented_scalar_boundary"
         } else {

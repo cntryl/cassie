@@ -147,7 +147,7 @@ fn should_validate_jsonb_bind_at_plain_decode_peak_without_rendering_decimal_tex
 }
 
 #[test]
-fn should_charge_binary_numeric_scale_alignment_and_preserve_invalid_input_sqlstate() {
+fn should_admit_binary_numeric_scale_alignment_without_masking_invalid_input() {
     // Arrange
     let mut numeric = [0_u8, 1, 0xff, 0xb0, 0, 0, 0, 0, 0, 1];
     let alignment_digits = 4 * 80;
@@ -202,7 +202,7 @@ fn should_charge_binary_numeric_scale_alignment_and_preserve_invalid_input_sqlst
 }
 
 #[test]
-fn should_decode_one_bit_in_text_and_binary_with_one_owned_byte() {
+fn should_decode_single_bit_with_one_owned_byte_given_text_and_binary_input() {
     // Arrange
     let text = b"1";
     let binary = [0, 0, 0, 1, 0xff];

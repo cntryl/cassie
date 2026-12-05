@@ -142,3 +142,20 @@ fn should_map_scalar_integer_overflow_to_numeric_value_out_of_range() {
     // Assert
     assert_eq!(descriptor.sql_state, "22003");
 }
+
+#[test]
+fn should_report_native_capacity_refusal_as_a_resource_limit() {
+    // Arrange
+    let detail = "detached transaction validation requires more than the available capacity";
+    let native = cassie_storage::native::MidgeError::ResourceLimit(detail.to_owned());
+    let storage = cassie_storage::adapter::StorageError::from(native);
+
+    // Act
+    let error = CassieError::from(storage);
+    let descriptor = error.descriptor();
+
+    // Assert
+    assert_eq!(descriptor.sql_state, "54000");
+    assert!(descriptor.message.contains(detail));
+    assert!(error.storage_retry_kind().is_none());
+}

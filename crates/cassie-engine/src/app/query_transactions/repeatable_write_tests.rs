@@ -770,6 +770,41 @@ pub(super) fn run_blocked_update(
     (cassie, owner, updated)
 }
 
+#[test]
+fn should_publish_staged_ddl_while_a_read_committed_update_waits_for_the_owner() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE rc_catalog_wait (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO rc_catalog_wait VALUES (1, 0)",
+        "BEGIN",
+        "UPDATE rc_catalog_wait SET n = n + 1 WHERE id = 1",
+        "CREATE TABLE staged_during_row_ownership (id INT PRIMARY KEY)",
+        "SET LOCAL statement_timeout = '3000'",
+    ];
+
+    // Act
+    let (cassie, _, updated) = run_blocked_update(
+        &setup,
+        "UPDATE rc_catalog_wait SET n = n + 1 WHERE id = 1 RETURNING n",
+    );
+    let reader = cassie.create_session("reader", None);
+    let visible = cassie
+        .execute_sql(&reader, "SELECT n FROM rc_catalog_wait", vec![])
+        .expect("both committed updates are visible");
+    let published_ddl = cassie
+        .execute_sql(
+            &reader,
+            "SELECT id FROM staged_during_row_ownership",
+            vec![],
+        )
+        .expect("the owner's table was published");
+
+    // Assert
+    assert_eq!(updated.rows(), &[vec![Value::Int64(2)]]);
+    assert_eq!(visible.rows(), &[vec![Value::Int64(2)]]);
+    assert!(published_ddl.rows().is_empty());
+}
+
 fn run_waiting_update(update: &'static str) -> (QueryResult, QueryResult) {
     let (cassie, owner, updated) = run_blocked_update(
         &[

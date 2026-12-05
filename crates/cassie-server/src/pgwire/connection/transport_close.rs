@@ -58,10 +58,15 @@ impl TransportClose {
         if self.registration.is_none() {
             let descriptor = self.descriptor.take()?;
             // Keep the second readiness registration off the normal read path.
-            self.registration = AsyncFd::with_interest(descriptor, CLOSE_INTEREST)
-                .inspect_err(|error| tracing::debug!(%error, "pgwire close registration failed"))
-                .ok()
-                .map(Box::new);
+            // SAFETY: the registration owns the duplicated descriptor, and
+            // shared borrows cannot replace or close it before deregistration.
+            self.registration =
+                unsafe { AsyncFd::register_with_interest(descriptor, CLOSE_INTEREST) }
+                    .inspect_err(
+                        |error| tracing::debug!(%error, "pgwire close registration failed"),
+                    )
+                    .ok()
+                    .map(Box::new);
         }
         self.registration.as_deref()
     }

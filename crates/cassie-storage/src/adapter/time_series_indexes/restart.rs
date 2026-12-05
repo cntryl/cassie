@@ -1,6 +1,7 @@
 //! Startup integrity verification over one generation and bounded scratch.
 
 use std::collections::HashSet;
+use std::mem::size_of;
 
 use super::{key_encoding, metadata, BucketIdentity, CassieError, IndexMeta, Midge, Query};
 use crate::adapter::{AdapterTransaction, QueryMemoryReservation, StorageRequestContext};
@@ -324,10 +325,9 @@ impl TimeSeriesRestartRead<'_, '_> {
         key: &[u8],
         payload: &serde_json::Value,
     ) -> Result<bool, CassieError> {
-        let bytes = cassie_core::request::accounted::json::retained_bytes(payload)?;
         let _key_memory = self
             .controls
-            .reserve_query_memory(key_decode_bytes(bytes, key.len())?)?;
+            .reserve_query_memory(entry_scratch_bytes(self.index, id, payload)?)?;
         Ok(Midge::time_series_index_entry(self.index, id, payload)?
             .is_some_and(|expected| expected.key == key))
     }
@@ -335,22 +335,44 @@ impl TimeSeriesRestartRead<'_, '_> {
 
 pub(super) fn indexed_fields(index: &IndexMeta) -> HashSet<String> {
     use cassie_sql::column_identifier::ColumnIdentifierPath;
-    std::iter::once(index.primary_field())
-        .chain(
-            index
-                .options
-                .get("partition_by")
-                .into_iter()
-                .flat_map(|fields| {
-                    fields
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|field| !field.is_empty())
-                        .map(str::to_owned)
-                }),
-        )
-        .map(|field| ColumnIdentifierPath::from_field_name(&field).lookup_key())
+    std::iter::once(super::time_series_timestamp_field(index))
+        .chain(super::partition_fields(index))
+        .map(|field| ColumnIdentifierPath::from_field_name(field).lookup_key())
         .collect()
+}
+
+pub(super) fn entry_scratch_bytes(
+    index: &IndexMeta,
+    id: &str,
+    payload: &serde_json::Value,
+) -> Result<usize, CassieError> {
+    use cassie_core::request::accounted::retained::serialized_json_bytes;
+
+    let mut parts = 0usize;
+    let mut text_bytes = 0usize;
+    for field in super::partition_fields(index) {
+        let bytes = match super::payload_field(payload, field) {
+            Some(serde_json::Value::String(text)) => text.len(),
+            Some(value) => serialized_json_bytes(value)?,
+            None => "null".len(),
+        };
+        parts = checked_bytes(&[parts, 1])?;
+        text_bytes = checked_bytes(&[text_bytes, bytes.max(8), 1])?;
+    }
+    // The source row already has a decode reservation. Only partition text is
+    // rendered here, then joined, copied into the bucket string and escaped
+    // into keys. Repair can hold the membership key while building its count
+    // key. Cover that overlap, geometric growth and doubled escapes.
+    let joined = text_bytes.max("none".len());
+    let key_text = checked_bytes(&[joined, id.len()])?
+        .checked_mul(12)
+        .ok_or_else(accounting_overflow)?;
+    let component_slots = parts
+        .checked_mul(3 * size_of::<String>())
+        .ok_or_else(accounting_overflow)?;
+    let width = index.options.get("bucket_width").map_or(0, String::len);
+    // Fixed allowance includes initial String slots, timestamps and key prefixes.
+    checked_bytes(&[key_text, component_slots, width, 1024])
 }
 
 fn key_decode_bytes(key: usize, raw: usize) -> Result<usize, CassieError> {

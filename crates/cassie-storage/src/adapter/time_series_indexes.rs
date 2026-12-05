@@ -539,9 +539,9 @@ impl Midge {
         if !Self::time_series_index_supports_storage(index) {
             return Ok(None);
         }
-        let timestamp_field = index.primary_field();
+        let timestamp_field = time_series_timestamp_field(index);
         let Some(timestamp) =
-            payload_field(payload, &timestamp_field).and_then(|value| value.as_str())
+            payload_field(payload, timestamp_field).and_then(|value| value.as_str())
         else {
             return Ok(None);
         };
@@ -618,14 +618,22 @@ fn bucket_width_duration(index: &IndexMeta) -> Option<TimeDuration> {
     }
 }
 
-fn partition_key(index: &IndexMeta, payload: &serde_json::Value) -> String {
-    let Some(raw) = index.options.get("partition_by") else {
-        return "none".to_string();
-    };
-    let values = raw
+fn time_series_timestamp_field(index: &IndexMeta) -> &str {
+    index.fields.first().unwrap_or(&index.field)
+}
+
+fn partition_fields(index: &IndexMeta) -> impl Iterator<Item = &str> {
+    index
+        .options
+        .get("partition_by")
+        .map_or("", String::as_str)
         .split(',')
         .map(str::trim)
         .filter(|field| !field.is_empty())
+}
+
+fn partition_key(index: &IndexMeta, payload: &serde_json::Value) -> String {
+    let values = partition_fields(index)
         .map(|field| {
             payload_field(payload, field).map_or_else(|| "null".to_string(), partition_value)
         })

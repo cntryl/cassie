@@ -29,12 +29,11 @@ pub(super) fn repair_time_series_restart(
     let mut total = 0u64;
     let mut rewrite = |row: &AccountedDocument| -> Result<(), CassieError> {
         let document = row.document();
-        let bytes = cassie_core::request::accounted::json::retained_bytes(&document.payload)?;
-        let _scratch = controls.reserve_query_memory(
-            bytes
-                .checked_mul(8)
-                .ok_or_else(super::restart::accounting_overflow)?,
-        )?;
+        let _scratch = controls.reserve_query_memory(super::restart::entry_scratch_bytes(
+            index,
+            &document.id,
+            &document.payload,
+        )?)?;
         let Some(entry) = Midge::time_series_index_entry(index, &document.id, &document.payload)?
         else {
             return Ok(());

@@ -455,6 +455,11 @@ fn should_check_healthy_time_series_membership_with_bounded_restart_scratch() {
             .expect("seed small additional bucket batch");
     }
     let original_manifest = manifest(&cassie);
+    let original_sequence = cassie
+        .midge
+        .native_durability_metrics()
+        .expect("sequence before healthy restart verification")
+        .current_sequence;
     let cancellation = RequestCancellation::new();
     let interruption = Interruption::new(None, &cancellation);
     let tiny = RequestMemory::new(1);
@@ -483,6 +488,15 @@ fn should_check_healthy_time_series_membership_with_bounded_restart_scratch() {
     assert_eq!(bounded.current_bytes(), 0);
     assert_eq!(manifest(&cassie), original_manifest);
     assert_eq!(membership_entries(&cassie).len(), 67);
+    assert_eq!(
+        cassie
+            .midge
+            .native_durability_metrics()
+            .expect("sequence after healthy restart verification")
+            .current_sequence,
+        original_sequence,
+        "healthy verification must not repair the index"
+    );
     drop(cassie);
     let _ = std::fs::remove_dir_all(path);
 }

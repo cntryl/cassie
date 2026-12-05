@@ -457,8 +457,9 @@ fn should_check_healthy_time_series_membership_with_bounded_restart_scratch() {
     let original_manifest = manifest(&cassie);
     let original_sequence = cassie
         .midge
-        .native_durability_metrics()
+        .native_memory_diagnostics()
         .expect("sequence before healthy restart verification")
+        .runtime
         .current_sequence;
     let cancellation = RequestCancellation::new();
     let interruption = Interruption::new(None, &cancellation);
@@ -491,8 +492,9 @@ fn should_check_healthy_time_series_membership_with_bounded_restart_scratch() {
     assert_eq!(
         cassie
             .midge
-            .native_durability_metrics()
+            .native_memory_diagnostics()
             .expect("sequence after healthy restart verification")
+            .runtime
             .current_sequence,
         original_sequence,
         "healthy verification must not repair the index"

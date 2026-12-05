@@ -56,6 +56,23 @@ fn should_reject_the_new_target_default_when_an_update_already_waited_on_its_row
 }
 
 #[test]
+fn should_reject_omitted_column_defaults_after_a_waiting_merge_loses_its_target_constraints() {
+    // Arrange
+    let ddl = "ALTER TABLE rc_wait_semantics ALTER COLUMN n SET DEFAULT 8";
+    let merge = "MERGE INTO rc_wait_semantics t USING (VALUES (1), (2)) s(id)
+        ON t.id = s.id
+        WHEN MATCHED THEN UPDATE SET n = t.n + 1
+        WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id)";
+
+    // Act
+    let (rows, rejection) = owner_fixture(ddl, merge);
+
+    // Assert
+    assert_eq!(rejection.descriptor().sql_state, "40001");
+    assert_eq!(rows.rows(), &[vec![Value::Int64(1)]]);
+}
+
+#[test]
 fn should_preserve_catalog_serialization_failure_from_a_waiting_call_body() {
     // Arrange
     let setup = [

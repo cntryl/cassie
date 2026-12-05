@@ -41,7 +41,7 @@ pub(super) fn try_execute(
     {
         return Ok(None);
     }
-    let window = streaming_window(finalization, spec)?;
+    let window = streaming_window(finalization, spec);
     if plan.filter.is_none() && window.is_none() {
         return Ok(None);
     }
@@ -161,7 +161,7 @@ fn scan_selection(
 fn streaming_window(
     finalization: ProjectedReadFinalization<'_>,
     spec: &ProjectedFilteredReadSpec,
-) -> Result<Option<NonZeroUsize>, QueryError> {
+) -> Option<NonZeroUsize> {
     let plan = finalization.plan;
     if plan.limit_value().is_none_or(|limit| limit <= 0)
         || (plan.filter.is_none() && plan.order.len() == 1)
@@ -171,31 +171,27 @@ fn streaming_window(
             .iter()
             .any(|item| !matches!(item, SelectItem::Column { alias: None, .. }))
     {
-        return Ok(None);
+        return None;
     }
-    let Some(window) =
-        projected_scan_limit(plan.limit_value(), plan.offset_value()).and_then(NonZeroUsize::new)
-    else {
-        return Ok(None);
-    };
-    let (schema, _schema_memory) = finalization
-        .cassie
-        .catalog
-        .clone_schema_with_controls(&spec.collection, finalization.controls)?;
-    let Some(schema) = schema else {
-        return Ok(None);
-    };
-    let supported = plan.order.iter().all(|item| {
-        let Expr::Column(name) = &item.expr else {
-            return false;
-        };
-        ColumnIdentifierPath::parse(name).is_ok_and(|path| !path.is_qualified())
-            && matches!(
-                scan::field_data_type(Some(&schema), name),
-                Some(DataType::BigInt | DataType::Boolean)
-            )
-    });
-    Ok(supported.then_some(window))
+    let window = projected_scan_limit(plan.limit_value(), plan.offset_value())
+        .and_then(NonZeroUsize::new)?;
+    let supported =
+        finalization
+            .cassie
+            .catalog
+            .inspect_collection_schema(&spec.collection, |schema| {
+                plan.order.iter().all(|item| {
+                    let Expr::Column(name) = &item.expr else {
+                        return false;
+                    };
+                    ColumnIdentifierPath::parse(name).is_ok_and(|path| !path.is_qualified())
+                        && matches!(
+                            scan::field_data_type(Some(schema), name),
+                            Some(DataType::BigInt | DataType::Boolean)
+                        )
+                })
+            })?;
+    supported.then_some(window)
 }
 
 enum OrderedSelection<'a> {

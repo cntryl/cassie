@@ -16,38 +16,6 @@ const MAX_PASSWORD_AUTH_WORKERS: &str = "CASSIE_MAX_PASSWORD_AUTH_WORKERS";
 const REST_MAX_BLOCKING_WORKERS: &str = "CASSIE_REST_MAX_BLOCKING_WORKERS";
 const MAX_ADMISSION_PERMITS: usize = tokio::sync::Semaphore::MAX_PERMITS;
 
-#[cfg(test)]
-mod shared_memory_tests {
-    use super::*;
-
-    #[test]
-    fn should_require_positive_shared_query_memory_when_it_is_configured() {
-        // Arrange
-        let defaults = CassieRuntimeLimits::default();
-        let key = "CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES";
-
-        // Act
-        let unset = limits_from_env(&|_| None, &defaults).expect("unset limit");
-        let configured =
-            limits_from_env(&|name| (name == key).then(|| "4096".to_owned()), &defaults)
-                .expect("positive limit");
-        let zero = limits_from_env(&|name| (name == key).then(|| "0".to_owned()), &defaults);
-
-        // Assert
-        assert!(unset.shared_query_memory_budget_bytes.is_none());
-        assert_eq!(
-            configured
-                .shared_query_memory_budget_bytes
-                .map(std::num::NonZeroUsize::get),
-            Some(4096)
-        );
-        assert!(matches!(
-            zero,
-            Err(CassieRuntimeConfigError::InvalidSharedQueryMemoryBudget)
-        ));
-    }
-}
-
 impl CassieRuntimeLimits {
     /// # Errors
     /// Returns an error when a semaphore-backed admission limit exceeds the supported range.
@@ -368,4 +336,36 @@ fn transport_limits_from_env(
         .max(1),
         ..defaults.clone()
     })
+}
+
+#[cfg(test)]
+mod shared_memory_tests {
+    use super::*;
+
+    #[test]
+    fn should_require_positive_shared_query_memory_when_it_is_configured() {
+        // Arrange
+        let defaults = CassieRuntimeLimits::default();
+        let key = "CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES";
+
+        // Act
+        let unset = limits_from_env(&|_| None, &defaults).expect("unset limit");
+        let configured =
+            limits_from_env(&|name| (name == key).then(|| "4096".to_owned()), &defaults)
+                .expect("positive limit");
+        let zero = limits_from_env(&|name| (name == key).then(|| "0".to_owned()), &defaults);
+
+        // Assert
+        assert!(unset.shared_query_memory_budget_bytes.is_none());
+        assert_eq!(
+            configured
+                .shared_query_memory_budget_bytes
+                .map(std::num::NonZeroUsize::get),
+            Some(4096)
+        );
+        assert!(matches!(
+            zero,
+            Err(CassieRuntimeConfigError::InvalidSharedQueryMemoryBudget)
+        ));
+    }
 }

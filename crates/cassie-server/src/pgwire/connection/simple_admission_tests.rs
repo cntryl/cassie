@@ -4,11 +4,10 @@ use std::task::Poll;
 use std::time::Duration;
 
 use super::{run_batch, Arc, Cassie, SessionState};
+use crate::app::CassieSession;
 use crate::config::CassieRuntimeConfig;
 
-#[test]
-fn should_finish_open_transaction_while_other_pgwire_work_waits_for_capacity() {
-    // Arrange
+fn staged_transaction_fixture() -> (Arc<Cassie>, CassieSession, CassieSession) {
     let mut config = CassieRuntimeConfig::default();
     config.limits.max_query_workers = 1;
     let cassie = Arc::new(Cassie::new_in_memory_with_config(config).expect("memory Cassie"));
@@ -24,6 +23,13 @@ fn should_finish_open_transaction_while_other_pgwire_work_waits_for_capacity() {
     cassie
         .execute_sql(&completing, "INSERT INTO startup_rows VALUES (7)", vec![])
         .expect("stage owner's row");
+    (cassie, completing, waiting)
+}
+
+#[test]
+fn should_finish_open_transaction_while_other_pgwire_work_waits_for_capacity() {
+    // Arrange
+    let (cassie, completing, waiting) = staged_transaction_fixture();
     let runtime = cassie.runtime();
     let held = runtime
         .try_begin_running_query()

@@ -7,13 +7,12 @@ use super::{
     execute_streaming_portal_page, streamable_portal_query, Arc, Cassie, PortalExecution,
     PreparedStatement, SessionState, StreamingPortalPageRequest,
 };
+use crate::app::CassieSession;
 use crate::config::CassieRuntimeConfig;
 use crate::pgwire::protocol::Portal;
 use crate::types::Value;
 
-#[test]
-fn should_wait_for_worker_before_materializing_a_streaming_portal_fallback() {
-    // Arrange
+fn view_portal_fixture() -> (Arc<Cassie>, CassieSession, PreparedStatement) {
     let mut config = CassieRuntimeConfig::default();
     config.limits.max_query_workers = 1;
     let cassie = Arc::new(Cassie::new_in_memory_with_config(config).expect("memory Cassie"));
@@ -42,6 +41,13 @@ fn should_wait_for_worker_before_materializing_a_streaming_portal_fallback() {
         parameter_types: Vec::new(),
         described: true,
     };
+    (cassie, session, prepared)
+}
+
+#[test]
+fn should_wait_for_worker_before_materializing_a_streaming_portal_fallback() {
+    // Arrange
+    let (cassie, session, prepared) = view_portal_fixture();
     let name = "fallback";
     let runtime = cassie.runtime();
     let mut state = SessionState::new(&runtime.limits());

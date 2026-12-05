@@ -10,6 +10,9 @@ use crate::rest::body::{full_body, RestBody};
 use crate::rest::query::{RestQueryExplainResponse, RestQueryResult};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
+#[cfg(test)]
+mod catalog_tests;
+
 trait QueryJson: serde::Serialize {
     fn admission(&self) -> &QueryMemoryReservation;
 }

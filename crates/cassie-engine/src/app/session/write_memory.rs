@@ -1,4 +1,7 @@
 //! Retained transaction write directories and their copy-on-write ownership.
+//!
+//! A collection-directory entry owns the key and Arc slot. The shared row map
+//! owns its own reservation, so sharing its Arc adds no payload bytes.
 
 use std::collections::BTreeMap;
 use std::mem::size_of;
@@ -276,10 +279,6 @@ pub(super) fn controls() -> Option<QueryExecutionControls> {
     PublicationControlScope::current_query_controls()
 }
 
-pub(super) fn shared_collection_bytes<T>(_: &T) -> Result<usize, CassieError> {
-    Ok(0)
-}
-
 impl CassieSession {
     pub(super) fn stage_row_change(
         &self,
@@ -292,11 +291,7 @@ impl CassieSession {
         let mut transaction = self.transaction.lock();
         self.ensure_operation_current_locked(&transaction)?;
         let controls = controls();
-        let writes = WriteMap::make_mut(
-            &mut transaction.writes,
-            controls.as_ref(),
-            shared_collection_bytes,
-        )?;
+        let writes = WriteMap::make_mut(&mut transaction.writes, controls.as_ref(), |_| Ok(0))?;
         if let Some(rows) = writes.get_mut(collection) {
             WriteMap::make_mut(rows, controls.as_ref(), row_bytes)?.insert(
                 id,
@@ -311,7 +306,7 @@ impl CassieSession {
                 collection.to_owned(),
                 Arc::new(rows),
                 controls.as_ref(),
-                shared_collection_bytes,
+                |_| Ok(0),
             )?;
         }
         Ok(())
@@ -340,10 +335,10 @@ pub(super) fn remove_row(
     {
         return Ok(());
     }
-    let writes = WriteMap::make_mut(writes, controls, shared_collection_bytes)?;
+    let writes = WriteMap::make_mut(writes, controls, |_| Ok(0))?;
     let rows = writes.get_mut(collection).expect("checked collection");
     if rows.len() == 1 {
-        writes.remove(collection, shared_collection_bytes)?;
+        writes.remove(collection, |_| Ok(0))?;
     } else {
         WriteMap::make_mut(rows, controls, row_bytes)?.remove(id, row_bytes)?;
     }
@@ -361,9 +356,9 @@ pub(super) fn discard_collection(
         .collect();
     if !matching.is_empty() {
         let controls = controls();
-        let writes = WriteMap::make_mut(writes, controls.as_ref(), shared_collection_bytes)?;
+        let writes = WriteMap::make_mut(writes, controls.as_ref(), |_| Ok(0))?;
         for name in matching {
-            writes.remove(&name, shared_collection_bytes)?;
+            writes.remove(&name, |_| Ok(0))?;
         }
     }
     Ok(())
@@ -378,7 +373,7 @@ pub(super) fn rename_collection(
     if current == next || !writes.contains_key(current) {
         return Ok(());
     }
-    let writes = WriteMap::make_mut(writes, controls, shared_collection_bytes)?;
+    let writes = WriteMap::make_mut(writes, controls, |_| Ok(0))?;
     if let Some(existing) = writes.rename_key(current, next, controls)? {
         let merged = writes.get_mut(next).expect("renamed collection");
         let merged = WriteMap::make_mut(merged, controls, row_bytes)?;
@@ -407,7 +402,7 @@ pub(super) fn rename_column(
     if matching.is_empty() {
         return Ok(());
     }
-    let root = WriteMap::make_mut(&mut updated, controls, shared_collection_bytes)?;
+    let root = WriteMap::make_mut(&mut updated, controls, |_| Ok(0))?;
     for name in matching {
         let rows = WriteMap::make_mut(
             root.get_mut(&name).expect("matched collection"),

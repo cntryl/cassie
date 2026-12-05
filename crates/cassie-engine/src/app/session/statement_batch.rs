@@ -1,6 +1,6 @@
 //! Isolated statement mutation forks and atomic publication into the session.
 
-use super::write_memory::{self, row_bytes, shared_collection_bytes, WriteMap};
+use super::write_memory::{self, row_bytes, WriteMap};
 use super::{
     Arc, CassieError, CassieSession, Catalog, DeferredFailure, Mutex, SessionTransactionState,
     SessionTransactionStatus, SharedTransactionWrites, StatementMutationBatch,
@@ -433,7 +433,7 @@ fn merged_write_delta(
             .get(&mutation.collection)
             .and_then(|rows| rows.get(&mutation.id));
         if let Some(after) = after {
-            let root = WriteMap::make_mut(&mut merged, controls, shared_collection_bytes)?;
+            let root = WriteMap::make_mut(&mut merged, controls, |_| Ok(0))?;
             if let Some(rows) = root.get_mut(&mutation.collection) {
                 WriteMap::make_mut(rows, controls, row_bytes)?.insert_clone(
                     &mutation.id,
@@ -448,7 +448,7 @@ fn merged_write_delta(
                     mutation.collection.clone(),
                     Arc::new(rows),
                     controls,
-                    shared_collection_bytes,
+                    |_| Ok(0),
                 )?;
             }
         } else {

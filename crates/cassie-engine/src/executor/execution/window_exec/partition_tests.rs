@@ -54,7 +54,7 @@ fn should_admit_old_and_replacement_scalar_partition_slots_at_the_exact_boundary
         partition_window_rows(&rows[..4], &function, &context(&baseline)).expect("four rows fit");
     let original_bytes = baseline.current_query_memory_bytes();
     drop(original);
-    let boundary = original_bytes + 8 * size_of::<usize>();
+    let boundary = original_bytes + size_of::<[usize; 8]>();
 
     for (budget, accepted) in [(boundary - 1, false), (boundary, true)] {
         let controls = controls(budget, QueryCancellationHandle::new());

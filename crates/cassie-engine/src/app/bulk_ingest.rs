@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use super::{Cassie, CassieError, CassieSession, Uuid};
+use super::{Cassie, CassieError, CassieSession, StatementMutationBatch, Uuid};
 use crate::catalog::FieldMeta;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{CopyFormat, CopyStatement};
@@ -424,16 +424,31 @@ impl Cassie {
             skipped,
             _skipped_memory: skipped_memory,
         };
+        let report = self.publish_copy_batch(&batch, context, transactional)?;
+        Ok((result, report))
+    }
+
+    fn publish_copy_batch(
+        &self,
+        batch: &StatementMutationBatch,
+        context: &CopyRowsContext<'_, '_, '_>,
+        transactional: bool,
+    ) -> Result<Option<crate::midge::adapter::DocumentWriteBatchReport>, CassieError> {
         if transactional {
-            check_copy_cancellation(cancellation)?;
-            session.publish_statement_batch(&batch)?;
-            return Ok((result, None));
+            check_copy_cancellation(context.cancellation)?;
+            context.session.publish_statement_batch(batch)?;
+            return Ok(None);
         }
 
         let started = Instant::now();
-        let report = apply_autocommit_copy_rows(self, staging, &statement.table, controls);
-        memory::phase("publication", started, controls, report.is_ok());
-        Ok((result, report?))
+        let report = apply_autocommit_copy_rows(
+            self,
+            batch.session(),
+            &context.statement.table,
+            context.controls,
+        );
+        memory::phase("publication", started, context.controls, report.is_ok());
+        report
     }
 }
 
@@ -594,7 +609,23 @@ fn copy_value_to_json(
         }
         _ => None,
     };
-    let value = match &field.data_type {
+    let value = copy_non_json_value(value, field)?;
+    let memory = allocation
+        .map(|mut reservation| {
+            let retained = crate::runtime::accounted::json::retained_bytes(&value)?;
+            if retained > reservation.bytes() {
+                reservation.try_grow(retained - reservation.bytes())?;
+            } else {
+                reservation.shrink_to(retained);
+            }
+            Ok::<_, CassieError>(reservation)
+        })
+        .transpose()?;
+    Ok((value, memory))
+}
+
+fn copy_non_json_value(value: String, field: &FieldMeta) -> Result<serde_json::Value, CassieError> {
+    match &field.data_type {
         DataType::SmallInt | DataType::Int | DataType::BigInt => {
             copy_integer_value(&value, &field.data_type)
         }
@@ -669,19 +700,7 @@ fn copy_value_to_json(
             field.name
         ))),
         DataType::Json | DataType::Jsonb => unreachable!("JSON fields use the controlled parser"),
-    }?;
-    let memory = allocation
-        .map(|mut reservation| {
-            let retained = crate::runtime::accounted::json::retained_bytes(&value)?;
-            if retained > reservation.bytes() {
-                reservation.try_grow(retained - reservation.bytes())?;
-            } else {
-                reservation.shrink_to(retained);
-            }
-            Ok::<_, CassieError>(reservation)
-        })
-        .transpose()?;
-    Ok((value, memory))
+    }
 }
 
 fn copy_integer_value(value: &str, data_type: &DataType) -> Result<serde_json::Value, CassieError> {

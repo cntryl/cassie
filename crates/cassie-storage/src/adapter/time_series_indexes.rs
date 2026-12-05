@@ -4,13 +4,17 @@ use time::{format_description::well_known::Rfc3339, Duration as TimeDuration, Of
 use cassie_core::types::temporal::parse_timestamp_utc;
 
 use super::{
-    check_document_write_failure_point, collect_scan, encode_row, key_encoding, CassieError,
-    DocumentRef, DocumentWriteFailurePoint, Midge, RowDecode, Uuid,
+    check_document_write_failure_point, encode_row, key_encoding, CassieError,
+    DocumentWriteFailurePoint, Midge, RowDecode, Uuid,
 };
 use crate::catalog::{IndexKind, IndexMeta};
 
 #[path = "time_series_indexes/metadata.rs"]
 mod metadata;
+#[path = "time_series_indexes/repair.rs"]
+mod repair;
+#[path = "time_series_indexes/restart.rs"]
+mod restart;
 use metadata::{BucketIdentity, TimeSeriesManifest};
 #[path = "time_series_indexes/controlled.rs"]
 mod controlled;
@@ -21,8 +25,6 @@ pub use controlled::{
 
 pub(crate) const INCOMPLETE_BUCKET_MEMBERSHIP: &str = "incomplete-bucket-membership";
 pub(crate) const DANGLING_BUCKET_MEMBERSHIP: &str = "dangling-bucket-membership";
-/// Column tables hold no row blobs, so hit documents cannot be verified from one.
-pub(crate) const COLUMN_STORE_AUTHORITATIVE: &str = "column-store-authoritative";
 pub(crate) const MISSING_BUCKET_METADATA: &str = "missing-bucket-metadata";
 pub(crate) const STALE_BUCKET_METADATA: &str = "stale-bucket-metadata";
 pub(crate) const CORRUPT_BUCKET_METADATA: &str = "corrupt-bucket-metadata";
@@ -35,25 +37,6 @@ pub struct TimeSeriesIndexScanHit {
     entry_key: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct TimeSeriesIndexScanReport {
-    pub hits: Vec<TimeSeriesIndexScanHit>,
-    pub entries_scanned: usize,
-    pub generation: u64,
-}
-
-#[derive(Debug)]
-pub(crate) enum TimeSeriesIndexScanOutcome {
-    Native(TimeSeriesIndexScanReport),
-    Fallback(&'static str),
-}
-
-#[derive(Debug)]
-pub(crate) enum TimeSeriesDocumentScanOutcome {
-    Native(Vec<DocumentRef>),
-    Fallback(&'static str),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TimeSeriesIndexEntry {
     key: Vec<u8>,
@@ -63,18 +46,6 @@ struct TimeSeriesIndexEntry {
 struct DecodedTimeSeriesHits {
     hits: Vec<TimeSeriesIndexScanHit>,
     observed_counts: std::collections::BTreeMap<BucketIdentity, u64>,
-}
-
-struct TimeSeriesIntegrity {
-    generation: u64,
-    manifest_total: u64,
-    expected_total: u64,
-    expected_counts: std::collections::BTreeMap<BucketIdentity, u64>,
-}
-
-enum TimeSeriesIntegrityOutcome {
-    Valid(TimeSeriesIntegrity),
-    Fallback(&'static str),
 }
 
 fn decode_time_series_hits(
@@ -168,36 +139,6 @@ fn time_series_scan_query(
 }
 
 impl Midge {
-    ///
-    /// # Errors
-    /// Returns an error when index metadata cannot be read or an index cannot be reconciled.
-    pub fn reconcile_time_series_indexes(&self) -> Result<(), CassieError> {
-        let indexes = self
-            .list_indexes()?
-            .into_iter()
-            .filter(Self::time_series_index_supports_storage)
-            .collect::<Vec<_>>();
-        for index in indexes {
-            let valid = match self.scan_time_series_index(&index, None, None, None)? {
-                TimeSeriesIndexScanOutcome::Native(report) => {
-                    let current_generation = self.collection_generation(&index.collection)?;
-                    match self.scan_time_series_hit_documents(&index, &report.hits, &[])? {
-                        TimeSeriesDocumentScanOutcome::Native(documents) => {
-                            documents.len() == report.entries_scanned
-                                && report.generation == current_generation
-                        }
-                        TimeSeriesDocumentScanOutcome::Fallback(_reason) => false,
-                    }
-                }
-                TimeSeriesIndexScanOutcome::Fallback(_reason) => false,
-            };
-            if !valid {
-                self.rebuild_time_series_index_for_index(&index)?;
-            }
-        }
-        Ok(())
-    }
-
     /// Load documents for a newly-created time-series fixture collection.
     ///
     /// This skips replacement checks and non-time-series secondary-index maintenance; callers must
@@ -545,240 +486,6 @@ impl Midge {
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
-    }
-
-    pub(crate) fn scan_time_series_index(
-        &self,
-        index: &IndexMeta,
-        partition_key: Option<&str>,
-        lower_bucket_seconds: Option<i64>,
-        upper_bucket_seconds: Option<i64>,
-    ) -> Result<TimeSeriesIndexScanOutcome, CassieError> {
-        let index = self.resolved_time_series_index(index)?;
-        if !Self::time_series_index_supports_storage(&index) {
-            return Err(CassieError::Unsupported(format!(
-                "time-series index '{}' has unsupported bucket storage options",
-                index.name
-            )));
-        }
-
-        let tx = self.begin_data_readonly_tx_for(&index.collection)?;
-        let (relation_id, index_id) = Self::time_series_storage_ids(&index)?;
-        let integrity =
-            match self.load_time_series_integrity(&tx, &index.collection, relation_id, index_id)? {
-                TimeSeriesIntegrityOutcome::Valid(integrity) => integrity,
-                TimeSeriesIntegrityOutcome::Fallback(reason) => {
-                    return Ok(TimeSeriesIndexScanOutcome::Fallback(reason));
-                }
-            };
-        let TimeSeriesIntegrity {
-            generation,
-            manifest_total,
-            expected_total,
-            expected_counts,
-        } = integrity;
-        let data_prefix = Self::time_series_index_data_prefix(relation_id, index_id);
-        let query = time_series_scan_query(
-            relation_id,
-            index_id,
-            partition_key,
-            lower_bucket_seconds,
-            upper_bucket_seconds,
-        );
-        let scan = collect_scan(tx.scan(&query).map_err(CassieError::from)?)?;
-        let entries_scanned = scan.len();
-        let decoded = decode_time_series_hits(scan, &data_prefix, &index.name)?;
-
-        let requested_counts = expected_counts
-            .iter()
-            .filter(|(bucket, _)| {
-                partition_key.is_none_or(|partition| partition == bucket.partition)
-                    && lower_bucket_seconds.is_none_or(|lower| bucket.start_seconds >= lower)
-                    && upper_bucket_seconds.is_none_or(|upper| bucket.start_seconds < upper)
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
-        for (bucket, expected) in requested_counts {
-            let observed = decoded
-                .observed_counts
-                .get(bucket)
-                .copied()
-                .unwrap_or_default();
-            if observed != *expected {
-                return Ok(TimeSeriesIndexScanOutcome::Fallback(
-                    INCOMPLETE_BUCKET_MEMBERSHIP,
-                ));
-            }
-        }
-        if decoded
-            .observed_counts
-            .keys()
-            .any(|bucket| !expected_counts.contains_key(bucket))
-        {
-            return Ok(TimeSeriesIndexScanOutcome::Fallback(
-                MISSING_BUCKET_METADATA,
-            ));
-        }
-        if expected_total != manifest_total {
-            return Ok(TimeSeriesIndexScanOutcome::Fallback(
-                CORRUPT_BUCKET_METADATA,
-            ));
-        }
-
-        Ok(TimeSeriesIndexScanOutcome::Native(
-            TimeSeriesIndexScanReport {
-                hits: decoded.hits,
-                entries_scanned,
-                generation,
-            },
-        ))
-    }
-
-    fn load_time_series_integrity(
-        &self,
-        tx: &crate::adapter::AdapterTransaction,
-        collection: &str,
-        relation_id: u64,
-        index_id: u64,
-    ) -> Result<TimeSeriesIntegrityOutcome, CassieError> {
-        let manifest_key = key_encoding::time_series_index_manifest_key(relation_id, index_id);
-        let Some(manifest_raw) = tx.get(&manifest_key).map_err(CassieError::from)? else {
-            return Ok(TimeSeriesIntegrityOutcome::Fallback(
-                MISSING_BUCKET_METADATA,
-            ));
-        };
-        let Ok(manifest) = metadata::decode_manifest(&manifest_raw) else {
-            return Ok(TimeSeriesIntegrityOutcome::Fallback(
-                CORRUPT_BUCKET_METADATA,
-            ));
-        };
-        if manifest.version != metadata::FORMAT_VERSION {
-            return Ok(TimeSeriesIntegrityOutcome::Fallback(
-                CORRUPT_BUCKET_METADATA,
-            ));
-        }
-        let generation = self.collection_generation(collection)?;
-        if manifest.generation != generation {
-            return Ok(TimeSeriesIntegrityOutcome::Fallback(STALE_BUCKET_METADATA));
-        }
-
-        let count_prefix =
-            key_encoding::time_series_index_bucket_count_prefix(relation_id, index_id);
-        let count_entries = collect_scan(
-            tx.scan(&Query::new().prefix(count_prefix.clone().into()))
-                .map_err(CassieError::from)?,
-        )?;
-        let mut expected_counts = std::collections::BTreeMap::new();
-        let mut expected_total = 0u64;
-        for (key, raw) in count_entries {
-            let Some((partition, start_seconds)) =
-                key_encoding::decode_time_series_bucket_count_key(&key, &count_prefix)
-            else {
-                return Ok(TimeSeriesIntegrityOutcome::Fallback(
-                    CORRUPT_BUCKET_METADATA,
-                ));
-            };
-            let Ok(count) = metadata::decode_count(&raw) else {
-                return Ok(TimeSeriesIntegrityOutcome::Fallback(
-                    CORRUPT_BUCKET_METADATA,
-                ));
-            };
-            if count == 0
-                || expected_counts
-                    .insert(
-                        BucketIdentity {
-                            partition,
-                            start_seconds,
-                        },
-                        count,
-                    )
-                    .is_some()
-            {
-                return Ok(TimeSeriesIntegrityOutcome::Fallback(
-                    CORRUPT_BUCKET_METADATA,
-                ));
-            }
-            let Some(total) = expected_total.checked_add(count) else {
-                return Ok(TimeSeriesIntegrityOutcome::Fallback(
-                    CORRUPT_BUCKET_METADATA,
-                ));
-            };
-            expected_total = total;
-        }
-        Ok(TimeSeriesIntegrityOutcome::Valid(TimeSeriesIntegrity {
-            generation,
-            manifest_total: manifest.total_membership,
-            expected_total,
-            expected_counts,
-        }))
-    }
-
-    pub(crate) fn scan_time_series_hit_documents(
-        &self,
-        index: &IndexMeta,
-        hits: &[TimeSeriesIndexScanHit],
-        fields: &[String],
-    ) -> Result<TimeSeriesDocumentScanOutcome, CassieError> {
-        if hits.is_empty() {
-            return Ok(TimeSeriesDocumentScanOutcome::Native(Vec::new()));
-        }
-        let index = self.resolved_time_series_index(index)?;
-        let collection = &index.collection;
-        if self.collection_uses_column_store(collection)? {
-            return Ok(TimeSeriesDocumentScanOutcome::Fallback(
-                COLUMN_STORE_AUTHORITATIVE,
-            ));
-        }
-        let row_schema = self.row_schema(collection)?;
-        let projection = fields
-            .iter()
-            .map(|field| {
-                cassie_sql::column_identifier::ColumnIdentifierPath::reference_field_key(field)
-            })
-            .collect::<std::collections::HashSet<_>>();
-        let tx = self.begin_data_readonly_tx_for(collection)?;
-        let mut documents = Vec::with_capacity(hits.len());
-        for hit in hits {
-            let raw = match tx
-                .get(&Self::row_key(row_schema.relation_id, &hit.id))
-                .map_err(CassieError::from)?
-            {
-                Some(raw) => Some(raw),
-                None => tx
-                    .get(&Self::doc_key(collection, &hit.id))
-                    .map_err(CassieError::from)?,
-            };
-            let Some(raw) = raw else {
-                return Ok(TimeSeriesDocumentScanOutcome::Fallback(
-                    DANGLING_BUCKET_MEMBERSHIP,
-                ));
-            };
-            let full_payload =
-                super::decode_row_with_hooks(&row_schema, &raw, &self.value_hooks())?;
-            let Some(expected_entry) =
-                Self::time_series_index_entry(&index, &hit.id, &full_payload)?
-            else {
-                return Ok(TimeSeriesDocumentScanOutcome::Fallback(
-                    DANGLING_BUCKET_MEMBERSHIP,
-                ));
-            };
-            if expected_entry.key != hit.entry_key {
-                return Ok(TimeSeriesDocumentScanOutcome::Fallback(
-                    DANGLING_BUCKET_MEMBERSHIP,
-                ));
-            }
-            let payload = super::decode_projected_row_with_hooks(
-                &row_schema,
-                &raw,
-                &projection,
-                &self.value_hooks(),
-            )?;
-            documents.push(DocumentRef {
-                id: hit.id.clone(),
-                payload,
-            });
-        }
-
-        Ok(TimeSeriesDocumentScanOutcome::Native(documents))
     }
 
     fn time_series_index_supports_storage(index: &IndexMeta) -> bool {

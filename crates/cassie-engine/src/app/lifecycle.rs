@@ -324,8 +324,9 @@ impl Cassie {
             .reconcile_fulltext_indexes()
             .map_err(CassieError::from)
             .map_err(|error| CassieError::Storage(format!("full-text recovery: {error}")))?;
+        let restart_controls = self.runtime.query_controls(std::time::Instant::now());
         self.midge
-            .reconcile_time_series_indexes()
+            .reconcile_time_series_indexes(&restart_controls.storage_request())
             .map_err(|error| CassieError::Storage(format!("time-series recovery: {error}")))?;
         self.midge
             .reconcile_ivfflat_indexes()

@@ -4,12 +4,12 @@ use std::mem::size_of;
 use cntryl_midge::Query;
 
 use super::{
-    key_encoding, metadata, time_series_scan_query, BucketIdentity, CassieError, DocumentRef,
-    IndexMeta, Midge, TimeSeriesIndexScanHit, CORRUPT_BUCKET_METADATA, DANGLING_BUCKET_MEMBERSHIP,
+    key_encoding, metadata, time_series_scan_query, BucketIdentity, CassieError, IndexMeta, Midge,
+    TimeSeriesIndexScanHit, CORRUPT_BUCKET_METADATA, DANGLING_BUCKET_MEMBERSHIP,
     INCOMPLETE_BUCKET_MEMBERSHIP, MISSING_BUCKET_METADATA, STALE_BUCKET_METADATA,
 };
 use crate::adapter::column_store::validation as column_validation;
-use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
+use crate::adapter::{DocumentRef, QueryMemoryReservation, StorageRequestContext};
 
 const CONTROLLED_PAGE_ENTRIES: usize = 128;
 
@@ -427,7 +427,7 @@ impl Midge {
     }
 }
 
-fn column_candidate_field_bytes(
+pub(super) fn column_candidate_field_bytes(
     field: &crate::row_blob::RowFieldMeta,
     key_bytes: usize,
     raw_value_bytes: usize,

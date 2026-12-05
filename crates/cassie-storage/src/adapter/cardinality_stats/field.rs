@@ -47,7 +47,7 @@ impl FieldAccumulator {
     }
 
     fn count(&mut self, value: &serde_json::Value) -> Result<(), CassieError> {
-        let (canonical, canonical_memory) = serialize(value, &self.memory)?;
+        let (canonical_memory, canonical) = serialize(value, &self.memory)?;
         let canonical =
             String::from_utf8(canonical).map_err(|error| CassieError::Parse(error.to_string()))?;
         if let Some(count) = self.counts.get_mut(&canonical) {

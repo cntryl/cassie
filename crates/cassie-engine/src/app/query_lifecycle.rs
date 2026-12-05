@@ -302,6 +302,7 @@ impl Cassie {
             .map_err(|error| controls.with_deadline_provenance(error))
             .and_then(|output| {
                 rows = output.result().row_count();
+                controls.retire_rest_deadline_for_conversion();
                 convert(output, &controls)
             });
         self.finish_converted_query(session, started, &controls, &result, rows, Some(&authority));

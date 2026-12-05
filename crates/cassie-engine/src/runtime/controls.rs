@@ -445,6 +445,7 @@ impl QueryExecutionControls {
 
     pub(crate) fn with_deadline_provenance(&self, error: CassieError) -> CassieError {
         match error {
+            CassieError::ExplainReportDeadlineExceeded => CassieError::DeadlineExceeded,
             CassieError::DeadlineExceeded
                 if self.interruption().deadline_origin() == DeadlineOrigin::Rest =>
             {
@@ -456,6 +457,14 @@ impl QueryExecutionControls {
                 .unwrap_or(CassieError::QueryCanceled),
             error => error,
         }
+    }
+
+    pub(crate) fn rest_explain_report_controls(&self) -> Option<Self> {
+        (self.rest_deadline_state == RestDeadlineState::Active).then(|| {
+            let mut report = self.clone();
+            report.retire_rest_deadline_for_conversion();
+            report
+        })
     }
 
     pub(crate) fn retire_rest_deadline_for_conversion(&mut self) {

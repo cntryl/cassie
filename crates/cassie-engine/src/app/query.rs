@@ -856,36 +856,54 @@ impl Cassie {
         let mut structured =
             super::query_explain::structured_plan(self, &physical, &graph, controls)?;
 
-        if analyze {
-            let report = self.run_explain_analyze(
-                session,
-                &physical,
-                params,
-                parameter_type_oids,
-                (controls, authority),
-                &before.expect("analyze snapshot"),
-            )?;
-            #[cfg(test)]
-            let report_controls =
-                super::query_failure_converted_tests::on_explain_report_started(controls);
-            #[cfg(test)]
-            let controls = &report_controls;
-            append_explain_analyze(&mut plan, &physical, &report, controls)?;
-            if !graph.is_empty() {
-                plan.try_append(controls, |allocation| {
-                    allocation.format(format_args!(" graph_reads={}", report.deltas.graph.text()))
+        let report = before
+            .map(|before| {
+                self.run_explain_analyze(
+                    session,
+                    &physical,
+                    params,
+                    parameter_type_oids,
+                    (controls, authority),
+                    &before,
+                )
+            })
+            .transpose()?;
+        let retired = report
+            .as_ref()
+            .and_then(|_| controls.rest_explain_report_controls());
+        let controls = retired.as_ref().unwrap_or(controls);
+        #[cfg(test)]
+        let test_controls = report
+            .as_ref()
+            .map(|_| super::query_failure_converted_tests::on_explain_report_started(controls));
+        #[cfg(test)]
+        let controls = test_controls.as_ref().unwrap_or(controls);
+
+        let render = || {
+            if let Some(report) = report {
+                append_explain_analyze(&mut plan, &physical, &report, controls)?;
+                if !graph.is_empty() {
+                    plan.try_append(controls, |allocation| {
+                        allocation
+                            .format(format_args!(" graph_reads={}", report.deltas.graph.text()))
+                    })?;
+                }
+                structured = structured.try_with_analyze_with(controls, |allocation| {
+                    structured_analyze(&physical, &report, allocation)
                 })?;
             }
-            structured = structured.try_with_analyze_with(controls, |allocation| {
-                structured_analyze(&physical, &report, allocation)
-            })?;
-        }
-
-        let mut result = QueryResult::try_builder(controls)?;
-        result.try_push_column(&ColumnMeta::text("QUERY PLAN"))?;
-        result.try_push_row(std::slice::from_ref(plan.value()))?;
-        result.try_set_command("EXPLAIN")?;
-        Ok(QueryExplainOutput::new(result.finish()?, structured))
+            let mut result = QueryResult::try_builder(controls)?;
+            result.try_push_column(&ColumnMeta::text("QUERY PLAN"))?;
+            result.try_push_row(std::slice::from_ref(plan.value()))?;
+            result.try_set_command("EXPLAIN")?;
+            Ok(QueryExplainOutput::new(result.finish()?, structured))
+        };
+        render().map_err(|error| match error {
+            CassieError::DeadlineExceeded if retired.is_some() => {
+                CassieError::ExplainReportDeadlineExceeded
+            }
+            error => error,
+        })
     }
 
     fn run_explain_analyze(

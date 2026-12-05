@@ -272,7 +272,7 @@ fn should_sort_wide_projected_rows_within_the_query_budget() {
         )
         .expect("seed wide rows");
     let statement = crate::sql::parse_statement(
-        "SELECT payload FROM ordered_projection_budget WHERE keep OR sort_key < 0          ORDER BY sort_key DESC NULLS LAST",
+        "SELECT payload FROM ordered_projection_budget WHERE keep = TRUE          ORDER BY sort_key DESC NULLS LAST",
     )
     .expect("statement");
     let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
@@ -362,13 +362,20 @@ fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
                 .collect(),
         )
         .expect("seed wide rows with late matches");
-    let sql = "SELECT marker, payload FROM selective_sort_budget WHERE keep OR marker < 0                ORDER BY sort_key DESC NULLS LAST, marker";
+    let cases = [
+        ("keep OR marker < 0", "", &[19, 18, 17][..]),
+        ("keep OR marker < 0", " LIMIT 2 OFFSET 1", &[18, 17][..]),
+        (
+            "marker >= 17 AND marker < 20",
+            " LIMIT 2 OFFSET 1",
+            &[18, 17][..],
+        ),
+    ];
 
-    for (pagination, expected) in [
-        ("", &[19, 18, 17][..]),
-        (" LIMIT 2 OFFSET 1", &[18, 17][..]),
-    ] {
-        let sql = format!("{sql}{pagination}");
+    for (predicate, pagination, expected) in cases {
+        let sql = format!(
+            "SELECT marker, payload FROM selective_sort_budget WHERE {predicate}              ORDER BY sort_key DESC NULLS LAST, marker{pagination}"
+        );
         let ordinary_controls =
             QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
         let profiled_controls =

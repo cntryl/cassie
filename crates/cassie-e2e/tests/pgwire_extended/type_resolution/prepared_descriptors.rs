@@ -23,7 +23,6 @@ fn should_bound_retained_prepared_descriptors_by_connection_query_budget() {
     );
     config.limits.query_memory_budget_bytes = DESCRIPTOR_TEST_BUDGET;
     config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(DESCRIPTOR_TEST_BUDGET);
-    config.limits.plan_cache_entries = 8;
     let cassie = cassie::app::Cassie::new_in_memory_with_config(config).expect("memory fixture");
     cassie.startup().expect("startup");
 
@@ -41,7 +40,7 @@ fn should_bound_retained_prepared_descriptors_by_connection_query_budget() {
     );
     assert_eq!(wire::error_code(&evidence.described), None);
     assert!(evidence.described.iter().any(|(tag, _)| *tag == b'T'));
-    assert!(evidence.used_warm_plan);
+    assert_eq!(evidence.existing_under_pressure, evidence.described);
     assert_eq!(wire::error_code(&evidence.denied).as_deref(), Some("54000"));
     let denied_bytes = format!(
         "{} > {}",
@@ -72,13 +71,15 @@ async fn probe_descriptor_memory(cassie: cassie::app::Cassie) -> DescriptorEvide
         .expect("connect");
     let mut wire_io = tokio::io::split(socket);
     wire::complete_startup(&mut wire_io.0, &mut wire_io.1).await;
-    let sql = format!("SELECT 1 AS \"{}\"", "x".repeat(512));
+    // EXPLAIN has a RowDescription with a fixed shape and needs no plan compilation
+    // during Describe. Its second descriptor is the sole additional retained owner.
+    let sql = "EXPLAIN SELECT 1";
 
     let parsed = descriptor_cycle(
         &mut wire_io,
         vec![
-            wire::parse_frame("first", &sql),
-            wire::parse_frame("second", &sql),
+            wire::parse_frame("first", sql),
+            wire::parse_frame("second", sql),
         ],
     )
     .await;
@@ -100,9 +101,10 @@ async fn probe_descriptor_memory(cassie: cassie::app::Cassie) -> DescriptorEvide
         .reserve_query_memory(held_bytes)
         .expect("occupy all but the descriptor headroom");
 
+    let existing_under_pressure =
+        descriptor_cycle(&mut wire_io, vec![wire::describe_statement_frame("first")]).await;
     let denied =
         descriptor_cycle(&mut wire_io, vec![wire::describe_statement_frame("second")]).await;
-    let denied_snapshot = runtime.snapshot();
     drop(occupied);
     let re_described =
         descriptor_cycle(&mut wire_io, vec![wire::describe_statement_frame("second")]).await;
@@ -128,13 +130,13 @@ async fn probe_descriptor_memory(cassie: cassie::app::Cassie) -> DescriptorEvide
     DescriptorEvidence {
         parsed,
         described,
+        existing_under_pressure,
         denied,
         re_described,
         recovery,
         descriptor_bytes,
         recorded_retry_bytes: retried_snapshot.query.shared_current_accounted_memory_bytes
             - first.query.shared_current_accounted_memory_bytes,
-        used_warm_plan: denied_snapshot.plan_cache.hits > first.plan_cache.hits,
     }
 }
 
@@ -143,12 +145,12 @@ type DescriptorFrames = Vec<(u8, Vec<u8>)>;
 struct DescriptorEvidence {
     parsed: DescriptorFrames,
     described: DescriptorFrames,
+    existing_under_pressure: DescriptorFrames,
     denied: DescriptorFrames,
     re_described: DescriptorFrames,
     recovery: DescriptorFrames,
     descriptor_bytes: u64,
     recorded_retry_bytes: u64,
-    used_warm_plan: bool,
 }
 
 async fn descriptor_cycle(

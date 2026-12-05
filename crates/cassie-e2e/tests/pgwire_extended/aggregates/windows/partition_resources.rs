@@ -11,9 +11,10 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 type Frames = Vec<(u8, Vec<u8>)>;
 
-const BUDGET: usize = 64 * 1024;
+const BUDGET: usize = 88 * 1024;
 const LATE_KEY_BYTES: usize = 16 * 1024;
-const EARLIER_KEYS: usize = 4;
+const EARLIER_KEYS: usize = 8;
+const LATE_KEY_ROW: usize = EARLIER_KEYS + 1;
 
 fn query(width: usize) -> String {
     // The first four members have been buffered when the fifth partition key
@@ -32,12 +33,12 @@ fn query(width: usize) -> String {
 fn distinct_keys_query(earlier_key_bytes: usize) -> String {
     format!(
         "SELECT n::INT4 AS n, row_number() OVER (
-             PARTITION BY CASE WHEN n = 5 THEN
+             PARTITION BY CASE WHEN n = {LATE_KEY_ROW} THEN
                  CASE WHEN pg_sleep(0) IS NOT NULL THEN repeat('g', {LATE_KEY_BYTES}) ELSE 'unused' END
                  ELSE repeat(n::TEXT, {earlier_key_bytes:<5}) END
              ORDER BY n
          ) AS rn
-         FROM generate_series(1, 5) AS source(n) ORDER BY n"
+         FROM generate_series(1, {LATE_KEY_ROW}) AS source(n) ORDER BY n"
     )
 }
 
@@ -139,15 +140,28 @@ async fn refuse_with_retained_partitions(
     observer: &Cassie,
 ) -> Frames {
     let (fitting, narrow_retained) = run_distinct_keys(reader, writer, observer, 1).await;
-    let rows = (1..=5)
+    let rows = (1..=LATE_KEY_ROW)
         .map(|n| vec![Some(n.to_string()), Some("1".to_owned())])
         .collect::<Vec<_>>();
     assert_window_rows(&fitting, &[23, 20], &rows);
+    let narrow_peak = usize::try_from(
+        observer
+            .runtime()
+            .snapshot()
+            .query
+            .shared_peak_accounted_memory_bytes,
+    )
+    .expect("accounted bytes");
+    assert!(
+        narrow_peak <= BUDGET - 8 * 1024,
+        "fitting control peaked at {narrow_peak} bytes against a {BUDGET}-byte budget",
+    );
 
     // REPEAT can reserve one late text buffer after the pause. The grouping
     // conversion reserves the scalar clone and independent semantic key,
     // each as wide as the text. Leave room for the first but not the second
-    // reservation by widening the four already-owned semantic keys.
+    // reservation by spreading retained bytes across eight earlier keys.
+    // Each of those keys needs much less workspace during its own conversion.
     let target = BUDGET - LATE_KEY_BYTES - LATE_KEY_BYTES / 2;
     let earlier_key_bytes = 1 + target
         .checked_sub(narrow_retained)
@@ -165,7 +179,7 @@ async fn refuse_with_retained_partitions(
         .checked_sub(wide_retained)
         .expect("prior keys fit within the budget");
     assert!(
-        (LATE_KEY_BYTES + 4 * 1024..2 * LATE_KEY_BYTES).contains(&headroom),
+        (LATE_KEY_BYTES + 4 * 1024..=2 * LATE_KEY_BYTES - 4 * 1024).contains(&headroom),
         "{wide_retained} bytes retained at the late key, leaving {headroom} bytes",
     );
     refused
@@ -206,7 +220,7 @@ async fn wait_for_partition_key(selected: std::sync::mpsc::Receiver<()>) {
     tokio::task::spawn_blocking(move || selected.recv_timeout(Duration::from_secs(5)))
         .await
         .expect("partition key observer")
-        .expect("scalar window reached its fifth partition key");
+        .expect("scalar window reached its late partition key");
 }
 
 async fn cancel(address: SocketAddr, pid: i32, secret: i32) {

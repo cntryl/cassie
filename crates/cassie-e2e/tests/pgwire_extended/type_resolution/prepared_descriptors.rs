@@ -4,7 +4,7 @@ use crate::support_parameter_occurrence_wire::{run_script, Step};
 use crate::support_pgwire as wire;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn error_response_fields(frames: &[(u8, Vec<u8>)]) -> Vec<(char, String)> {
     frames
@@ -13,7 +13,13 @@ fn error_response_fields(frames: &[(u8, Vec<u8>)]) -> Vec<(char, String)> {
         .map_or_default(|(_, payload)| wire::parse_error_fields(payload))
 }
 
-const DESCRIPTOR_TEST_BUDGET: usize = 64 * 1024;
+const SIZING_BUDGET: usize = 64 * 1024;
+
+type DescriptorFrames = Vec<(u8, Vec<u8>)>;
+type DescriptorIo = (
+    tokio::net::tcp::OwnedReadHalf,
+    tokio::net::tcp::OwnedWriteHalf,
+);
 
 #[test]
 fn should_bound_retained_prepared_descriptors_by_connection_query_budget() {
@@ -21,17 +27,15 @@ fn should_bound_retained_prepared_descriptors_by_connection_query_budget() {
     let mut config = crate::support_sql::with_test_root_password(
         cassie::config::CassieRuntimeConfig::from_env().expect("runtime config"),
     );
-    config.limits.query_memory_budget_bytes = DESCRIPTOR_TEST_BUDGET;
-    config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(DESCRIPTOR_TEST_BUDGET);
-    let cassie = cassie::app::Cassie::new_in_memory_with_config(config).expect("memory fixture");
-    cassie.startup().expect("startup");
+    config.limits.query_memory_budget_bytes = SIZING_BUDGET;
+    config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(SIZING_BUDGET);
 
     // Act
     let evidence = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("runtime")
-        .block_on(probe_descriptor_memory(cassie));
+        .block_on(probe_descriptor_memory(config));
 
     // Assert
     assert_eq!(
@@ -44,8 +48,8 @@ fn should_bound_retained_prepared_descriptors_by_connection_query_budget() {
     assert_eq!(wire::error_code(&evidence.denied).as_deref(), Some("54000"));
     let denied_bytes = format!(
         "{} > {}",
-        DESCRIPTOR_TEST_BUDGET + 1,
-        DESCRIPTOR_TEST_BUDGET
+        evidence.connection_budget + 1,
+        evidence.connection_budget
     );
     assert!(error_response_fields(&evidence.denied)
         .iter()
@@ -63,61 +67,44 @@ fn should_bound_retained_prepared_descriptors_by_connection_query_budget() {
     );
 }
 
-async fn probe_descriptor_memory(cassie: cassie::app::Cassie) -> DescriptorEvidence {
-    let runtime = Arc::clone(cassie.runtime());
-    let server = wire::spawn_server(cassie).await;
-    let socket = tokio::net::TcpStream::connect(server.addr)
-        .await
-        .expect("connect");
-    let mut wire_io = tokio::io::split(socket);
-    wire::complete_startup(&mut wire_io.0, &mut wire_io.1).await;
-    // EXPLAIN has a RowDescription with a fixed shape and needs no plan compilation
-    // during Describe. Its second descriptor is the sole additional retained owner.
-    let sql = "EXPLAIN SELECT 1";
+async fn probe_descriptor_memory(
+    mut config: cassie::config::CassieRuntimeConfig,
+) -> DescriptorEvidence {
+    let sizing = describe_first(config.clone()).await;
+    let connection_budget = sizing.retained_total + sizing.descriptor_bytes - 1;
+    drop(sizing.wire_io);
+    sizing.server.stop().await;
 
-    let parsed = descriptor_cycle(
-        &mut wire_io,
-        vec![
-            wire::parse_frame("first", sql),
-            wire::parse_frame("second", sql),
-        ],
-    )
-    .await;
-    let before = runtime.snapshot();
-    let described =
-        descriptor_cycle(&mut wire_io, vec![wire::describe_statement_frame("first")]).await;
-    let first = runtime.snapshot();
-    let descriptor_bytes = first.query.shared_current_accounted_memory_bytes
-        - before.query.shared_current_accounted_memory_bytes;
-    assert!(
-        descriptor_bytes > 1,
-        "successful Describe retains its descriptor"
-    );
-    let held_bytes = DESCRIPTOR_TEST_BUDGET
-        - usize::try_from(first.query.shared_current_accounted_memory_bytes + descriptor_bytes - 1)
-            .expect("small fixture");
-    let occupied = runtime
-        .query_controls(Instant::now())
-        .reserve_query_memory(held_bytes)
-        .expect("occupy all but the descriptor headroom");
+    // The connection owns its retained descriptors under this exact limit.
+    // Prepare and Describe workers each get independent transient headroom.
+    config.limits.query_memory_budget_bytes =
+        usize::try_from(connection_budget).expect("small fixture");
+    let PreparedPair {
+        runtime,
+        server,
+        mut wire_io,
+        parsed,
+        described,
+        retained_total,
+        descriptor_bytes,
+    } = describe_first(config).await;
+    assert_eq!(retained_total + descriptor_bytes - 1, connection_budget);
 
     let existing_under_pressure =
         descriptor_cycle(&mut wire_io, vec![wire::describe_statement_frame("first")]).await;
     let denied =
         descriptor_cycle(&mut wire_io, vec![wire::describe_statement_frame("second")]).await;
-    drop(occupied);
+    let closed = descriptor_cycle(&mut wire_io, vec![wire::close_statement_frame("first")]).await;
+    assert_eq!(closed, vec![(b'3', vec![]), (b'Z', vec![b'I'])]);
+    let remaining_bytes = runtime
+        .snapshot()
+        .query
+        .shared_current_accounted_memory_bytes;
     let re_described =
         descriptor_cycle(&mut wire_io, vec![wire::describe_statement_frame("second")]).await;
     let retried_snapshot = runtime.snapshot();
-    let recovery = descriptor_cycle(
-        &mut wire_io,
-        vec![
-            wire::close_statement_frame("first"),
-            wire::close_statement_frame("second"),
-        ],
-    )
-    .await;
-    assert_eq!(wire::error_code(&recovery), None);
+    let closed = descriptor_cycle(&mut wire_io, vec![wire::close_statement_frame("second")]).await;
+    assert_eq!(closed, vec![(b'3', vec![]), (b'Z', vec![b'I'])]);
     wire::write_frames(
         &mut wire_io.1,
         vec![wire::simple_query_frame("SELECT 42 AS recovery")],
@@ -128,6 +115,7 @@ async fn probe_descriptor_memory(cassie: cassie::app::Cassie) -> DescriptorEvide
     drop(wire_io);
     server.stop().await;
     DescriptorEvidence {
+        connection_budget,
         parsed,
         described,
         existing_under_pressure,
@@ -136,13 +124,78 @@ async fn probe_descriptor_memory(cassie: cassie::app::Cassie) -> DescriptorEvide
         recovery,
         descriptor_bytes,
         recorded_retry_bytes: retried_snapshot.query.shared_current_accounted_memory_bytes
-            - first.query.shared_current_accounted_memory_bytes,
+            - remaining_bytes,
     }
 }
 
-type DescriptorFrames = Vec<(u8, Vec<u8>)>;
+struct PreparedPair {
+    runtime: Arc<cassie::runtime::RuntimeState>,
+    server: wire::PgwireServer,
+    wire_io: DescriptorIo,
+    parsed: DescriptorFrames,
+    described: DescriptorFrames,
+    retained_total: u64,
+    descriptor_bytes: u64,
+}
+
+async fn describe_first(config: cassie::config::CassieRuntimeConfig) -> PreparedPair {
+    let cassie = cassie::app::Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let runtime = Arc::clone(cassie.runtime());
+    let server = wire::spawn_server(cassie).await;
+    let socket = tokio::net::TcpStream::connect(server.addr)
+        .await
+        .expect("connect");
+    let mut wire_io = socket.into_split();
+    wire::complete_startup(&mut wire_io.0, &mut wire_io.1).await;
+    // EXPLAIN has fixed result metadata and Describe does not compile its plan.
+    let sql = "EXPLAIN SELECT 1";
+    let parsed = descriptor_cycle(
+        &mut wire_io,
+        vec![
+            wire::parse_frame("first", sql),
+            wire::parse_frame("second", sql),
+        ],
+    )
+    .await;
+    assert_eq!(
+        wire::error_code(&parsed),
+        None,
+        "both prepared statements must fit: {parsed:?}"
+    );
+    let parsed_bytes = runtime
+        .snapshot()
+        .query
+        .shared_current_accounted_memory_bytes;
+    let described =
+        descriptor_cycle(&mut wire_io, vec![wire::describe_statement_frame("first")]).await;
+    assert_eq!(
+        wire::error_code(&described),
+        None,
+        "first descriptor must fit: {described:?}"
+    );
+    let retained_total = runtime
+        .snapshot()
+        .query
+        .shared_current_accounted_memory_bytes;
+    let descriptor_bytes = retained_total - parsed_bytes;
+    assert!(
+        descriptor_bytes > 1,
+        "successful Describe retains its descriptor"
+    );
+    PreparedPair {
+        runtime,
+        server,
+        wire_io,
+        parsed,
+        described,
+        retained_total,
+        descriptor_bytes,
+    }
+}
 
 struct DescriptorEvidence {
+    connection_budget: u64,
     parsed: DescriptorFrames,
     described: DescriptorFrames,
     existing_under_pressure: DescriptorFrames,
@@ -154,10 +207,7 @@ struct DescriptorEvidence {
 }
 
 async fn descriptor_cycle(
-    (reader, writer): &mut (
-        impl tokio::io::AsyncRead + Unpin,
-        impl tokio::io::AsyncWrite + Unpin,
-    ),
+    (reader, writer): &mut DescriptorIo,
     mut frames: Vec<Vec<u8>>,
 ) -> DescriptorFrames {
     frames.push(wire::sync_frame());

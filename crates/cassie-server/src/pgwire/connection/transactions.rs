@@ -3,6 +3,9 @@
 #[cfg(test)]
 #[path = "transactions/portal_snapshot_test_hooks.rs"]
 pub(super) mod portal_snapshot_test_hooks;
+#[cfg(test)]
+#[path = "transactions/sync_memory_tests.rs"]
+mod sync_memory_tests;
 
 use super::state::SessionState;
 #[cfg(test)]

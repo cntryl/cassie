@@ -137,11 +137,21 @@ pub(super) struct SessionState {
 }
 
 impl SessionState {
+    #[cfg(test)]
     pub(super) fn new(limits: &crate::config::CassieRuntimeLimits) -> Self {
+        Self::with_portal_memory(QueryExecutionControls::from_limits(
+            limits,
+            std::time::Instant::now(),
+        ))
+    }
+
+    pub(super) fn for_runtime(runtime: &RuntimeState) -> Self {
+        Self::with_portal_memory(runtime.query_controls(std::time::Instant::now()))
+    }
+
+    fn with_portal_memory(mut portal_memory_controls: QueryExecutionControls) -> Self {
         // A connection may retain portals longer than one statement deadline.
         // Live executions keep their own cancellation and deadline controls.
-        let mut portal_memory_controls =
-            QueryExecutionControls::from_limits(limits, std::time::Instant::now());
         portal_memory_controls.deadline = None;
         Self {
             session: None,

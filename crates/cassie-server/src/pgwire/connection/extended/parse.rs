@@ -76,11 +76,9 @@ pub(super) async fn handle_parse(
             "pgwire_parse_snapshot",
             move |cassie| {
                 let started = std::time::Instant::now();
-                let mut controls = crate::runtime::QueryExecutionControls::with_cancellation(
-                    &cassie.runtime().limits(),
-                    started,
-                    handle,
-                );
+                let mut controls = cassie
+                    .runtime()
+                    .query_controls_with_cancellation(started, handle);
                 session.apply_statement_timeout(&mut controls, started);
                 let result = (|| {
                     cassie

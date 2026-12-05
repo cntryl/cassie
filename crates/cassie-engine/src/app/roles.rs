@@ -96,6 +96,14 @@ impl Cassie {
     ) -> Result<(), CassieError> {
         self.ensure_session_database_exists(session)?;
         session.attach_schema_context(self)?;
+        self.ensure_session_connect_privilege(session)
+    }
+
+    /// Checks live database authorization without attaching a session schema context.
+    pub(super) fn ensure_session_connect_privilege(
+        &self,
+        session: &CassieSession,
+    ) -> Result<(), CassieError> {
         if !session.is_network_authenticated() {
             return Ok(());
         }

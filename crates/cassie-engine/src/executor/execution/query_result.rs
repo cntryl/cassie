@@ -66,11 +66,17 @@ struct PendingRow {
     heap: QueryMemoryReservation,
 }
 
+#[derive(Debug)]
+struct QueryResultExposure {
+    admission: QueryMemoryReservation,
+    _local_payload: Option<cassie_core::request::RequestMemoryExposure>,
+}
+
 /// An immutable result. Clones share admitted storage and its lifetime.
 #[derive(Debug, Clone)]
 pub struct QueryResult {
     payload: Arc<QueryResultPayload>,
-    exposure: Option<Arc<QueryMemoryReservation>>,
+    exposure: Option<Arc<QueryResultExposure>>,
 }
 
 impl serde::Serialize for QueryResult {
@@ -190,12 +196,20 @@ impl QueryResult {
                 exposure: None,
             });
         }
-        let exposure = controls
-            .reserve_query_memory(add(self.retained_bytes(), Self::exposure_header_bytes())?)?;
+        let local_payload = controls.reserve_shared_result_exposure(&self.payload.memory)?;
+        let charged_bytes = if local_payload.is_some() {
+            Self::exposure_header_bytes()
+        } else {
+            add(self.retained_bytes(), Self::exposure_header_bytes())?
+        };
+        let admission = controls.reserve_query_memory(charged_bytes)?;
         controls.check_interruption()?;
         Ok(Self {
             payload: Arc::clone(&self.payload),
-            exposure: Some(Arc::new(exposure)),
+            exposure: Some(Arc::new(QueryResultExposure {
+                admission,
+                _local_payload: local_payload,
+            })),
         })
     }
 
@@ -265,7 +279,9 @@ impl QueryResult {
     #[doc(hidden)]
     #[must_use]
     pub fn admission(&self) -> &QueryMemoryReservation {
-        self.exposure.as_deref().unwrap_or(&self.payload.memory)
+        self.exposure
+            .as_ref()
+            .map_or(&self.payload.memory, |exposure| &exposure.admission)
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -292,7 +308,7 @@ impl QueryResult {
     }
 
     pub(crate) const fn exposure_header_bytes() -> usize {
-        size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>()
+        size_of::<QueryResultExposure>() + 2 * size_of::<usize>()
     }
 
     /// Rebuilds the result, retaining binary metadata when rows are unchanged.

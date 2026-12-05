@@ -3,6 +3,7 @@
 
 use super::{CassieError, Midge};
 use cntryl_midge::{MemoryBudget, OpenOptions, OpenOptionsBuilder, Storage};
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 /// Actual built engine allocations. Numeric fields are byte counts; these are
@@ -66,6 +67,23 @@ pub(super) fn build_options_with_limits(
         builder = builder.with_memtable_size_limit(bytes);
     }
     builder.build().map_err(CassieError::from)
+}
+
+pub(super) fn build_cloud_options_with_flush_cap(
+    builder: OpenOptionsBuilder,
+    flush_cap: Option<NonZeroUsize>,
+) -> Result<OpenOptions, CassieError> {
+    let Some(cap) = flush_cap else {
+        return builder.build().map_err(CassieError::from);
+    };
+    let original = builder.clone().build()?;
+    if original.memtable_flush_threshold() <= cap.get() {
+        return Ok(original);
+    }
+    builder
+        .with_memtable_flush_threshold(cap.get())
+        .build()
+        .map_err(CassieError::from)
 }
 
 impl Midge {

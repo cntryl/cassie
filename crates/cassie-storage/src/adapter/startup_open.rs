@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{num::NonZeroUsize, path::Path};
 
 use super::{storage_config, Midge, StorageError};
 use cntryl_midge::{MidgeError, Storage};
@@ -59,10 +59,33 @@ impl Midge {
         memtable: Option<usize>,
         on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
     ) -> Result<Self, EnvironmentOpenFailure> {
+        Self::open_environment_storage_with_cloud_flush_cap(
+            data_dir,
+            database,
+            budget,
+            memtable,
+            None,
+            on_lease_loss,
+        )
+    }
+
+    /// Opens environment-selected storage with a runtime flush cap for cloud storage.
+    /// # Errors
+    /// Returns the configuration error or exact native open error.
+    #[doc(hidden)]
+    pub fn open_environment_storage_with_cloud_flush_cap(
+        data_dir: &Path,
+        database: &str,
+        budget: Option<usize>,
+        memtable: Option<usize>,
+        cloud_flush_cap: Option<NonZeroUsize>,
+        on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> Result<Self, EnvironmentOpenFailure> {
         let config = storage_config::open_config_with_memory_limits(
             data_dir,
             budget,
             memtable,
+            cloud_flush_cap,
             on_lease_loss,
         )
         .map_err(EnvironmentOpenFailure::Terminal)?;

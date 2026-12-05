@@ -224,6 +224,7 @@ pub struct L1PlanHit {
 #[derive(Debug)]
 pub struct RuntimeState {
     limits: CassieRuntimeLimits,
+    shared_query_memory: Option<cassie_core::request::RequestMemory>,
     metrics: Mutex<RuntimeMetricsState>,
     query_memory_observation: Mutex<controls::QueryMemoryObservation>,
     plan_cache: Mutex<PlanCacheState>,
@@ -251,6 +252,9 @@ impl RuntimeState {
     /// Returns an error when a semaphore-backed admission limit exceeds the supported range.
     pub fn new(limits: CassieRuntimeLimits) -> Result<Self, CassieRuntimeConfigError> {
         limits.validate_admission_limits()?;
+        let shared_query_memory = limits
+            .shared_query_memory_budget_bytes
+            .map(|budget| cassie_core::request::RequestMemory::new(budget.get()));
         let mut metrics = RuntimeMetricsState::default();
         metrics.plan_cache.max_entries = limits.plan_cache_entries as u64;
         metrics.feedback.max_entries = limits.feedback_entries as u64;
@@ -265,6 +269,7 @@ impl RuntimeState {
         ));
         Ok(Self {
             limits,
+            shared_query_memory,
             metrics: Mutex::new(metrics),
             query_memory_observation: Mutex::new(controls::QueryMemoryObservation::default()),
             plan_cache: Mutex::new(PlanCacheState::default()),

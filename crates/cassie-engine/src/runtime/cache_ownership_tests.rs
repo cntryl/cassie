@@ -45,6 +45,44 @@ fn result(controls: &QueryExecutionControls) -> QueryResult {
 }
 
 #[test]
+fn should_reclaim_optional_cache_ownership_before_retrying_shared_admission() {
+    // Arrange
+    use std::num::NonZeroUsize;
+    use std::sync::Arc;
+
+    let budget = 64 * 1024;
+    let runtime = Arc::new(
+        RuntimeState::new(CassieRuntimeLimits {
+            query_memory_budget_bytes: budget,
+            shared_query_memory_budget_bytes: NonZeroUsize::new(budget),
+            ..CassieRuntimeLimits::default()
+        })
+        .expect("constrained runtime"),
+    );
+    runtime.install_shared_cache_reclaimer(|| false);
+    let producer = runtime.query_controls(Instant::now());
+    runtime.execution_result_cache_store(&key(), result(&producer));
+    let pinned = runtime
+        .execution_result_cache_lookup(&key())
+        .expect("cached result");
+    drop(producer);
+
+    // Act
+    let waiting = runtime.query_controls(Instant::now());
+    let denied = waiting.reserve_query_memory(budget);
+    let cache_size = runtime.execution_result_cache_size();
+    drop(pinned);
+    let admitted = waiting
+        .reserve_query_memory(budget)
+        .expect("last payload owner released");
+
+    // Assert
+    assert!(matches!(denied, Err(CassieError::ResourceLimit(_))));
+    assert_eq!(cache_size, (0, 0));
+    assert_eq!(admitted.bytes(), budget);
+}
+
+#[test]
 fn should_reject_a_cache_hit_before_exposing_rows_to_an_underbudget_query() {
     // Arrange
     let producer = controls(1_048_576);

@@ -201,7 +201,7 @@ pub(super) async fn run_connection_with_iam(
     let write_timeout = Duration::from_millis(config.limits.pgwire_write_timeout_ms);
     let (read_half, mut write_half) = split(TimedWriteTransport::new(transport, write_timeout));
     let mut reader = BufReader::new(read_half);
-    let mut state = SessionState::new(&runtime.limits());
+    let mut state = SessionState::for_runtime(&runtime);
     let mut handshake_state = HandshakeState::AwaitStartup;
 
     loop {

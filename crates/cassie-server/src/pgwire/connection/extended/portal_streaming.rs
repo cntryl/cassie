@@ -13,7 +13,6 @@ use super::{
     ExtendedQueryError, PortalSuspended, PreparedStatement, SessionState,
 };
 use crate::app::transport::portal::{PortalCursorDecision, PortalReadPage};
-use crate::runtime::QueryExecutionControls;
 
 #[cfg(test)]
 #[path = "portal_streaming/admission_tests.rs"]
@@ -199,11 +198,9 @@ async fn prepare_transaction_view(
         "pgwire_portal_snapshot",
         move |cassie| {
             let started = std::time::Instant::now();
-            let mut controls = QueryExecutionControls::with_cancellation(
-                &cassie.runtime().limits(),
-                started,
-                handle,
-            );
+            let mut controls = cassie
+                .runtime()
+                .query_controls_with_cancellation(started, handle);
             session.apply_statement_timeout(&mut controls, started);
             let result = cassie.prepare_transaction_read_view(&session, &parsed, &controls);
             cassie.runtime().record_query_memory(&controls);
@@ -345,11 +342,9 @@ async fn execute_cursor_portal_page(
         || registration.begin_query(),
         |handle| registration.resume_query(handle),
     );
-    let controls = QueryExecutionControls::with_cancellation(
-        &cassie.runtime().limits(),
-        std::time::Instant::now(),
-        cancellation.handle(),
-    );
+    let controls = cassie
+        .runtime()
+        .query_controls_with_cancellation(std::time::Instant::now(), cancellation.handle());
     let window = PortalFetchWindow::new(
         controls.max_result_rows,
         request.rows_emitted,

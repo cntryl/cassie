@@ -193,13 +193,19 @@ need SST read capacity. The SQL request budget and cloud WAL upload memory are
 separate limits. Effective native options and observed runtime memtable and
 snapshot metrics describe configuration and usage, respectively.
 
-Cloud storage keeps Midge's automatic memory and memtable configuration.
+Cloud storage keeps Midge's automatic memory budget and memtable size limit.
 Reducing native memory can prevent Midge 0.7 from replaying existing cloud
 WAL. A crash and reopen probe acknowledged a 7 MiB raw value at 256 MiB,
 then failed replay at 192 MiB because the decoded transaction exceeded the
 smaller replay limit. Reopening at the original budget recovered the value.
 The cloud constructor therefore retains the prior profile while the server
 applies its separate workload admission limits.
+
+When the cloud server detects a finite cgroup memory limit, it caps Midge's
+runtime flush threshold at one sixteenth of that limit, bounded by Midge's
+ordinary threshold. A 512 MiB container therefore uses at most a 32 MiB flush
+threshold. Startup logs report the effective threshold. Cloud WAL replay uses
+the original native memory budget and memtable size.
 
 Midge's automatic native memory budget uses roughly half of the effective
 system memory limit, accounting for cgroups where available. It uses 512 MiB
@@ -272,6 +278,7 @@ later durability frontier.
 | `CASSIE_MAX_RESULT_ROWS` | Unsigned integer | `100000` | Maximum rows returned by a query. |
 | `CASSIE_CTE_RECURSION_DEPTH` | Unsigned integer | `64` | Recursive CTE depth limit. |
 | `CASSIE_QUERY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted memory budget for one query. |
+| `CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES` | Positive bytes | A finite cgroup's query allowance, otherwise unset | Shared budget for accounted request and retained pgwire memory across one Cassie runtime. |
 | `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Independent accounted stage-key and retained mutation-history budget per physical database family; exhaustion rejects before publication. |
 | `CASSIE_MAX_QUERY_WORKERS` | Integer, minimum `1` | `64` | Global concurrent query-worker budget. |
 | `CASSIE_PARALLEL_SCAN_WORKERS` | Unsigned integer | `1` | Scan worker setting used by eligible plans. |
@@ -334,20 +341,30 @@ For local and memory storage, the native memory limit is capped at three
 eighths of the detected limit. When the native setting is absent, the lower
 of this ceiling and the native automatic budget applies. Cloud storage uses
 its native automatic profile.
-One eighth is the accounted query allowance used to size the per-query budget
-and active worker count. The result cache and the per-database-family RR
-history limit are each capped at one thirty-second. At 512 MiB and one
-effective CPU, the resulting maxima are 192 MiB for local or in-memory
-native storage, 64 MiB
-per active query with one worker, 16 MiB for the result cache, one password
-worker, 16 admitted pgwire connections, and 8 REST connections. A default
-query's 10 MiB budget remains 10 MiB.
+One eighth is the ceiling for the shared accounted query allowance. A smaller
+explicit value sets the shared limit, and the server uses that limit to size the
+per-query budget and active worker count. The result cache and the
+per-database-family RR history limit are each capped at one thirty-second.
+At 512 MiB and one effective CPU, the resulting maxima are 192 MiB for
+local or in-memory native storage, 64 MiB per active query with one worker,
+16 MiB for the result cache, one password worker, 16 admitted pgwire
+connections, and 8 REST connections. A default query's 10 MiB budget remains
+10 MiB.
+
+Runtime-issued requests and each pgwire portal owner keep their individual
+budget and charge the same reservations to the shared budget. Suspended
+portals, results, and response buffers that carry those reservations count until
+their final owner releases them. The query metrics report the effective
+`shared_memory_budget_bytes`, `shared_current_accounted_memory_bytes`, and
+`shared_peak_accounted_memory_bytes` separately from the last query's budget
+usage. Exhaustion returns SQLSTATE `54000`.
 
 The listener counts use a nominal 2 MiB per connection for sizing ordinary
-session overhead. The native cloud WAL upload pool, wire-body allocations,
-retained portals, allocator overhead, and kernel memory have independent
-lifetimes or limits. The startup policy leaves sizing headroom for these consumers
-but does not account their aggregate bytes or impose a process RSS ceiling.
+session overhead. That overhead, unreserved wire bodies, allocator and
+kernel memory, and native storage buffers have separate lifetimes or limits.
+Measure cgroup memory for process-wide sizing. The native automatic cloud
+profile preserves its WAL replay allowance.
+
 Size the sum of physical connection pool maxima across all application
 replicas within the effective pgwire connection count from the startup log.
 Leave room for administrative sessions and deployment overlap. For example,

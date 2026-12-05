@@ -318,7 +318,7 @@ fn should_cancel_simple_query_before_implicit_commit() {
                 .query("SELECT id FROM wire_commit_rows")
                 .unwrap()
                 .rows(),
-            []
+            &[] as &[Vec<crate::types::Value>]
         );
         assert_connection_reusable(&mut client).await;
         harness.stop().await;
@@ -380,7 +380,7 @@ fn should_cancel_sync_before_implicit_commit() {
                 .query("SELECT id FROM wire_commit_rows")
                 .unwrap()
                 .rows(),
-            []
+            &[] as &[Vec<crate::types::Value>]
         );
         assert_connection_reusable(&mut client).await;
         harness.stop().await;

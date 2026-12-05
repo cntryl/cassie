@@ -331,3 +331,67 @@ fn should_validate_healthy_ivfflat_without_retaining_all_normalized_rows() {
     assert!(bounded.peak_bytes() > 0);
     assert_eq!(cassie.midge.vector_index_maintenance_metrics(), before);
 }
+
+#[test]
+fn should_validate_ivfflat_after_writes_leave_unchanged_vectors_at_prior_generations() {
+    // Arrange
+    use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("memory instance");
+    crate::support_sql::install_vector_extension(&cassie);
+    let collection = "ivfflat_mixed_generations";
+    seed_ivfflat(&cassie, collection);
+    cassie
+        .midge
+        .put_document(
+            collection,
+            Some("new".to_owned()),
+            serde_json::json!({"content": "new", "embedding": [0.0, 0.0, 1.0]}),
+        )
+        .expect("add one vector with an incremental write");
+    let original_vectors = cassie
+        .midge
+        .list_normalized_vectors(collection, "embedding")
+        .expect("read current normalized vectors");
+    let original_sequence = cassie
+        .midge
+        .native_memory_diagnostics()
+        .expect("sequence before restart verification")
+        .runtime
+        .current_sequence;
+    let cancellation = RequestCancellation::new();
+    let interruption = Interruption::new(None, &cancellation);
+    let bounded = RequestMemory::new(32 * 1024);
+
+    // Act
+    let result = cassie.midge.reconcile_ivfflat_indexes(
+        &cassie::midge::adapter::StorageRequestContext::new(None, interruption, &bounded),
+    );
+    let observed_sequence = cassie
+        .midge
+        .native_memory_diagnostics()
+        .expect("sequence after restart verification")
+        .runtime
+        .current_sequence;
+
+    // Assert
+    assert_eq!(original_vectors.len(), 4);
+    let inserted_generation = original_vectors
+        .iter()
+        .find(|record| record.id == "new")
+        .expect("new vector")
+        .built_generation;
+    assert!(original_vectors
+        .iter()
+        .any(|record| record.built_generation < inserted_generation));
+    result.expect("validate incrementally maintained index");
+    assert_eq!(bounded.current_bytes(), 0);
+    assert!(bounded.peak_bytes() > 0);
+    assert_eq!(
+        observed_sequence, original_sequence,
+        "healthy verification must not repair the index"
+    );
+    assert_eq!(
+        execute_top_k(&cassie, collection).rows()[0][0],
+        Value::String("near".to_string())
+    );
+}

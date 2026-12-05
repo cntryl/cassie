@@ -4,6 +4,71 @@ use super::*;
 
 const READ_COUNTER: &str = "SELECT n FROM rc_wait_semantics";
 
+#[test]
+fn should_reject_a_waiting_delete_when_a_descendant_gains_a_cascade() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE wait_fk_parent (id INT PRIMARY KEY, n INT)",
+        "CREATE TABLE wait_fk_child (id INT PRIMARY KEY, parent_id INT REFERENCES wait_fk_parent(id) ON DELETE CASCADE)",
+        "INSERT INTO wait_fk_parent VALUES (1, 0)",
+        "INSERT INTO wait_fk_child VALUES (2, 1)",
+        "BEGIN",
+        "UPDATE wait_fk_parent SET n = 1 WHERE id = 1",
+        "CREATE TABLE wait_fk_grandchild (id INT PRIMARY KEY, child_id INT REFERENCES wait_fk_child(id) ON DELETE CASCADE)",
+        "INSERT INTO wait_fk_grandchild VALUES (3, 2)",
+        "SET LOCAL statement_timeout = '3000'",
+    ];
+
+    // Act
+    let (cassie, owner, deleted) =
+        run_blocked_update_result(&setup, "DELETE FROM wait_fk_parent WHERE id = 1");
+    let grandchild = cassie
+        .execute_sql(&owner, "SELECT id FROM wait_fk_grandchild", vec![])
+        .expect("read the published grandchild");
+
+    // Assert
+    assert_eq!(
+        deleted
+            .expect_err("new reachable cascade")
+            .descriptor()
+            .sql_state,
+        "40001"
+    );
+    assert_eq!(grandchild.rows(), &[vec![Value::Int64(3)]]);
+}
+
+#[test]
+fn should_allow_a_waiting_update_outside_the_new_foreign_key_columns() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE wait_fk_parent (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO wait_fk_parent VALUES (1, 0)",
+        "BEGIN",
+        "UPDATE wait_fk_parent SET n = n + 1 WHERE id = 1",
+        "CREATE TABLE wait_fk_child (id INT PRIMARY KEY, parent_id INT REFERENCES wait_fk_parent(id) ON UPDATE CASCADE)",
+        "INSERT INTO wait_fk_child VALUES (2, 1)",
+        "SET LOCAL statement_timeout = '3000'",
+    ];
+
+    // Act
+    let (cassie, owner, updated) = run_blocked_update_result(
+        &setup,
+        "UPDATE wait_fk_parent SET n = n + 1 WHERE id = 1 RETURNING n",
+    );
+    let child = cassie
+        .execute_sql(&owner, "SELECT parent_id FROM wait_fk_child", vec![])
+        .expect("read the published child");
+
+    // Assert
+    assert_eq!(
+        updated
+            .expect("only an untouched column is referenced")
+            .rows(),
+        &[vec![Value::Int64(2)]]
+    );
+    assert_eq!(child.rows(), &[vec![Value::Int64(1)]]);
+}
+
 fn owner_fixture(ddl: &str, update: &'static str) -> (QueryResult, CassieError) {
     let (cassie, owner, updated) = run_blocked_update_result(
         &[

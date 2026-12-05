@@ -1,8 +1,7 @@
 use super::{
-    check_index_drop_failure_point, collect_scan, key_encoding, payload_contains_index_membership,
-    payload_contains_vector_membership, CassieError, CollectionCardinalityStats, FieldConstraint,
-    IndexKind, IndexMeta, Midge, ProjectionMeta, Query, RoleMeta, RollupMeta, Schema,
-    StorageFamily,
+    check_index_drop_failure_point, collect_scan, key_encoding, CassieError,
+    CollectionCardinalityStats, FieldConstraint, IndexKind, IndexMeta, Midge, ProjectionMeta,
+    Query, RoleMeta, RollupMeta, Schema, StorageFamily,
 };
 use crate::catalog::name_matches;
 
@@ -89,19 +88,25 @@ impl Midge {
         let mut out = Vec::with_capacity(entries.len());
 
         for (_key, raw_value) in entries {
-            let Ok(record) = serde_json::from_slice::<IndexMeta>(&raw_value) else {
-                continue;
-            };
-            cassie_sql::definition_guard::version(record.definition_semantics_version)?;
-            cassie_sql::definition_guard::index(
-                record.definition_semantics_version,
-                &record.expressions,
-                record.predicate.as_deref(),
-            )?;
-            out.push(record);
+            if let Some(record) = Self::decode_index_definition(&raw_value)? {
+                out.push(record);
+            }
         }
 
         Ok(out)
+    }
+
+    pub(super) fn decode_index_definition(raw: &[u8]) -> Result<Option<IndexMeta>, CassieError> {
+        let Ok(record) = serde_json::from_slice::<IndexMeta>(raw) else {
+            return Ok(None);
+        };
+        cassie_sql::definition_guard::version(record.definition_semantics_version)?;
+        cassie_sql::definition_guard::index(
+            record.definition_semantics_version,
+            &record.expressions,
+            record.predicate.as_deref(),
+        )?;
+        Ok(Some(record))
     }
 
     /// # Errors
@@ -489,79 +494,6 @@ impl Midge {
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(())
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
-    pub fn rebuild_cardinality_stats_for_collection(
-        &self,
-        collection: &str,
-    ) -> Result<CollectionCardinalityStats, CassieError> {
-        let collection = self.canonical_collection_name(collection);
-        let documents = self.scan_documents(&collection)?;
-        let row_count = documents.len() as u64;
-        let mut stats = CollectionCardinalityStats {
-            row_count,
-            hydrated: true,
-            ..CollectionCardinalityStats::default()
-        };
-
-        if let Some(schema) = self.collection_schema(&collection) {
-            for field in schema.fields {
-                stats.set_field_stats(
-                    field.name.clone(),
-                    super::cardinality_stats::field_cardinality_stats(&documents, &field.name),
-                );
-            }
-        }
-
-        let tx = self.begin_data_readonly_tx_for(&collection)?;
-        let indexes = collect_scan(
-            tx.scan(&Query::new().prefix(Self::index_collection_prefix(&collection).into()))
-                .map_err(CassieError::from)?,
-        )?;
-        for index in Self::decode_index_definitions(indexes)? {
-            if index.collection != collection {
-                continue;
-            }
-            let cardinality = documents
-                .iter()
-                .filter(|document| payload_contains_index_membership(&document.payload, &index))
-                .count() as u64;
-            stats.set_index_cardinality(
-                CollectionCardinalityStats::index_key(&index.kind, &index.name),
-                cardinality,
-            );
-        }
-
-        // Membership uses the vector definition's source field; derived graph
-        // or training state has no effect on the count.
-        let vectors = tx
-            .scan(&Query::new().prefix(Self::vector_index_collection_prefix(&collection).into()))
-            .map_err(CassieError::from)?;
-        for entry in vectors {
-            let (_, value) = entry.map_err(CassieError::from)?;
-            let Ok(record) = serde_json::from_slice::<crate::embeddings::VectorIndexRecord>(&value)
-            else {
-                continue;
-            };
-            if record.collection != collection {
-                continue;
-            }
-            let cardinality = documents
-                .iter()
-                .filter(|document| payload_contains_vector_membership(&document.payload, &record))
-                .count() as u64;
-            stats.set_index_cardinality(
-                CollectionCardinalityStats::vector_index_key(&record.field),
-                cardinality,
-            );
-        }
-
-        drop(tx);
-        self.save_cardinality_stats(&collection, &stats)?;
-        Ok(stats)
     }
 
     /// # Errors

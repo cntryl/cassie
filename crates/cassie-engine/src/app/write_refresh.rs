@@ -44,10 +44,10 @@ impl Cassie {
         collection: &str,
         row_delta: i64,
     ) -> Result<(), CassieError> {
-        let mut stats = self
-            .catalog
-            .get_cardinality_stats(collection)
-            .unwrap_or_default();
+        let Some(mut stats) = self.catalog.get_cardinality_stats(collection) else {
+            // A declined full rebuild leaves no dependable starting count.
+            return self.refresh_cardinality_stats(collection);
+        };
         if row_delta.is_positive() {
             stats.row_count = stats.row_count.saturating_add(row_delta.unsigned_abs());
         } else {

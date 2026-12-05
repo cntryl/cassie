@@ -69,7 +69,10 @@ impl Cassie {
                 }
                 if copy_finish {
                     self.catalog.clear_cardinality_stats(collection);
-                    if self.refresh_cardinality_stats(collection).is_err() {
+                    if self
+                        .refresh_cardinality_stats_with_controls(collection, controls)
+                        .is_err()
+                    {
                         self.runtime.record_cardinality_unavailable();
                     }
                 }

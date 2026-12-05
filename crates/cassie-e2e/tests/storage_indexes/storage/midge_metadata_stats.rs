@@ -649,8 +649,14 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
     let mut limited = config.clone();
     limited.limits.query_memory_budget_bytes = 8 * 1024;
     let restarted = Cassie::new_with_data_dir_and_config(path.path(), limited).unwrap();
-    restarted.startup().expect("optional planner hints cannot prevent startup");
-    assert!(restarted.midge.get_cardinality_stats(collection).unwrap().is_none());
+    restarted
+        .startup()
+        .expect("optional planner hints cannot prevent startup");
+    assert!(restarted
+        .midge
+        .get_cardinality_stats(collection)
+        .unwrap()
+        .is_none());
     let unavailable_before_copy = restarted.metrics()["cardinality"]["unavailable"]
         .as_u64()
         .unwrap();
@@ -681,13 +687,21 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
     assert_eq!(affected, 1);
     assert!(missing_after_copy.is_none());
     assert!(unavailable_after_copy > unavailable_before_copy);
-    let stats = repaired.midge.get_cardinality_stats(collection).unwrap().unwrap();
+    let stats = repaired
+        .midge
+        .get_cardinality_stats(collection)
+        .unwrap()
+        .unwrap();
     assert_eq!(stats.row_count, 13);
     let body = stats.field_stats("body").unwrap();
     assert_eq!(body.distinct_count, 13);
     assert_eq!(body.confidence, 100);
     let result = repaired
-        .execute_sql(&repaired_session, "SELECT body FROM bounded_stats WHERE id=13", vec![])
+        .execute_sql(
+            &repaired_session,
+            "SELECT body FROM bounded_stats WHERE id=13",
+            vec![],
+        )
         .unwrap();
     assert_eq!(result.rows(), &[vec![Value::String("copied".to_owned())]]);
 }

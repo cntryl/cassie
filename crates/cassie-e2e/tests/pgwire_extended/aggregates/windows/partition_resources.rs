@@ -7,9 +7,13 @@ use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::OwnedReadHalf;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 type Frames = Vec<(u8, Vec<u8>)>;
+
+const BUDGET: usize = 64 * 1024;
+const LATE_KEY_BYTES: usize = 16 * 1024;
+const EARLIER_KEYS: usize = 4;
 
 fn query(width: usize) -> String {
     // The first four members have been buffered when the fifth partition key
@@ -25,14 +29,26 @@ fn query(width: usize) -> String {
     )
 }
 
+fn distinct_keys_query(earlier_key_bytes: usize) -> String {
+    format!(
+        "SELECT n::INT4 AS n, row_number() OVER (
+             PARTITION BY CASE WHEN n = 5 THEN
+                 CASE WHEN pg_sleep(0) IS NOT NULL THEN repeat('g', {LATE_KEY_BYTES}) ELSE 'unused' END
+                 ELSE repeat(n::TEXT, {earlier_key_bytes:<5}) END
+             ORDER BY n
+         ) AS rn
+         FROM generate_series(1, 5) AS source(n) ORDER BY n"
+    )
+}
+
 #[test]
 fn should_recover_the_same_wire_session_after_scalar_window_cancellation_and_refusal() {
     // Arrange
     let mut config = crate::support_sql::with_test_root_password(
         CassieRuntimeConfig::from_env().expect("runtime config"),
     );
-    config.limits.query_memory_budget_bytes = 64 * 1024;
-    config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(64 * 1024);
+    config.limits.query_memory_budget_bytes = BUDGET;
+    config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(BUDGET);
     config.limits.query_timeout_ms = 0;
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory Cassie");
@@ -100,17 +116,7 @@ async fn run_case(cassie: Cassie) -> (Frames, Frames, Frames, Frames) {
         0
     );
 
-    let refused = {
-        let (_pause, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
-        wire::write_frames(
-            &mut writer,
-            vec![wire::simple_query_frame(&query(64 * 1024))],
-        )
-        .await;
-        wait_for_partition_key(selected).await;
-        resume.send(()).expect("resume the wide partition key");
-        response(&mut reader).await
-    };
+    let refused = refuse_with_retained_partitions(&mut reader, &mut writer, &observer).await;
     assert_eq!(
         observer
             .runtime()
@@ -125,6 +131,71 @@ async fn run_case(cassie: Cassie) -> (Frames, Frames, Frames, Frames) {
     drop((reader, writer));
     server.stop().await;
     (baseline, canceled, refused, recovery)
+}
+
+async fn refuse_with_retained_partitions(
+    reader: &mut OwnedReadHalf,
+    writer: &mut OwnedWriteHalf,
+    observer: &Cassie,
+) -> Frames {
+    let (fitting, narrow_retained) = run_distinct_keys(reader, writer, observer, 1).await;
+    let rows = (1..=5)
+        .map(|n| vec![Some(n.to_string()), Some("1".to_owned())])
+        .collect::<Vec<_>>();
+    assert_window_rows(&fitting, &[23, 20], &rows);
+
+    // REPEAT can reserve one late text buffer after the pause. The grouping
+    // conversion reserves the scalar clone and independent semantic key,
+    // each as wide as the text. Leave room for the first but not the second
+    // reservation by widening the four already-owned semantic keys.
+    let target = BUDGET - LATE_KEY_BYTES - LATE_KEY_BYTES / 2;
+    let earlier_key_bytes = 1 + target
+        .checked_sub(narrow_retained)
+        .expect("narrow keys leave room to retain wider partitions")
+        .div_ceil(EARLIER_KEYS);
+    assert!(earlier_key_bytes > 1);
+    let (refused, wide_retained) =
+        run_distinct_keys(reader, writer, observer, earlier_key_bytes).await;
+    let added_key_bytes = EARLIER_KEYS * (earlier_key_bytes - 1);
+    assert!(
+        wide_retained >= narrow_retained + added_key_bytes,
+        "{narrow_retained} bytes for narrow keys, {wide_retained} for wide keys"
+    );
+    let headroom = BUDGET
+        .checked_sub(wide_retained)
+        .expect("prior keys fit within the budget");
+    assert!(
+        (LATE_KEY_BYTES + 4 * 1024..2 * LATE_KEY_BYTES).contains(&headroom),
+        "{wide_retained} bytes retained at the late key, leaving {headroom} bytes",
+    );
+    refused
+}
+
+async fn run_distinct_keys(
+    reader: &mut OwnedReadHalf,
+    writer: &mut OwnedWriteHalf,
+    observer: &Cassie,
+    earlier_key_bytes: usize,
+) -> (Frames, usize) {
+    let (_pause, selected, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
+    wire::write_frames(
+        writer,
+        vec![wire::simple_query_frame(&distinct_keys_query(
+            earlier_key_bytes,
+        ))],
+    )
+    .await;
+    wait_for_partition_key(selected).await;
+    let retained = observer
+        .runtime()
+        .snapshot()
+        .query
+        .shared_current_accounted_memory_bytes;
+    resume.send(()).expect("resume the late partition key");
+    (
+        response(reader).await,
+        usize::try_from(retained).expect("accounted bytes"),
+    )
 }
 
 async fn response(reader: &mut OwnedReadHalf) -> Frames {

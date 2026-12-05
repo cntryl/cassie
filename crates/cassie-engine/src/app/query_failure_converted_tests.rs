@@ -2,9 +2,11 @@
 
 use super::{Cassie, CassieError, CassieSession};
 use crate::config::CassieRuntimeConfig;
+use crate::midge::adapter::PublicationControlScope;
 use crate::runtime::QueryCancellationHandle;
+use crate::types::Value;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn fixture() -> (Cassie, CassieSession) {
     let cassie =
@@ -12,6 +14,50 @@ fn fixture() -> (Cassie, CassieSession) {
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
     (cassie, session)
+}
+
+#[test]
+fn should_preserve_committed_rest_sql_when_timer_fires_during_conversion() {
+    // Arrange
+    let (cassie, session) = fixture();
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE rest_result_rows (value INT)",
+            vec![],
+        )
+        .expect("create rows");
+    let cancellation = QueryCancellationHandle::new();
+
+    // Act
+    let result = {
+        let _rest = PublicationControlScope::enter_for_rest(
+            &cancellation,
+            Instant::now() + Duration::from_secs(30),
+        );
+        cassie.execute_sql_with_cancellation_converted(
+            &session,
+            "INSERT INTO rest_result_rows VALUES (42) RETURNING value",
+            vec![],
+            &cancellation,
+            |result, controls| {
+                assert!(cancellation.cancel_for_rest_deadline());
+                controls.check_interruption()?;
+                Ok(result)
+            },
+        )
+    };
+    let peer = cassie.create_session("tester", None);
+    let committed = cassie
+        .execute_sql(&peer, "SELECT value FROM rest_result_rows", vec![])
+        .expect("read committed row");
+
+    // Assert
+    assert_eq!(committed.rows(), &[vec![Value::Int64(42)]]);
+    assert_eq!(
+        result.expect("confirmed SQL remains successful").rows(),
+        committed.rows()
+    );
 }
 
 #[test]

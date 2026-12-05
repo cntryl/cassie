@@ -14,6 +14,7 @@ pub(super) fn mark_source_projections_stale(
         .catalog
         .get_schema(source)
         .map_or_else(|| source.to_string(), |schema| schema.collection);
+    let canonical_source = cassie.midge.canonical_collection_name(&source);
     let affected = cassie
         .catalog
         .list_projection_metadata()
@@ -23,10 +24,9 @@ pub(super) fn mark_source_projections_stale(
                 .materialized
                 .as_ref()
                 .is_some_and(|materialized| {
-                    materialized
-                        .source_collections
-                        .iter()
-                        .any(|candidate| candidate.eq_ignore_ascii_case(&source))
+                    cassie
+                        .midge
+                        .materialized_projection_uses_source(materialized, &canonical_source)
                 })
         })
         .map(|projection| projection.collection)
@@ -62,7 +62,8 @@ pub(super) fn mark_source_projections_stale(
         {
             Ok(Some((previous, updated))) => {
                 cassie.catalog.publish_materialized_projection_stale_mark(
-                    &previous,
+                    &projection,
+                    previous,
                     updated,
                     &completion,
                 );

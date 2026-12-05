@@ -9,14 +9,21 @@ use crate::runtime::QueryExecutionControls;
 impl Catalog {
     pub(crate) fn publish_materialized_projection_stale_mark(
         &self,
-        previous: &ProjectionMeta,
-        updated: ProjectionMeta,
+        collection: &str,
+        mut previous: ProjectionMeta,
+        mut updated: ProjectionMeta,
         controls: &QueryExecutionControls,
     ) {
+        // Native publication canonicalizes this field. Embedded catalogs can
+        // still use the exact unscoped key that selected this projection.
+        if previous.collection != collection {
+            collection.clone_into(&mut previous.collection);
+            collection.clone_into(&mut updated.collection);
+        }
         let mut projections = self.projections.write();
         let Some(current) = projections
-            .get_mut(&previous.collection)
-            .filter(|current| current.exact_eq(previous, controls).unwrap_or(false))
+            .get_mut(collection)
+            .filter(|current| current.exact_eq(&previous, controls).unwrap_or(false))
         else {
             // A generic publisher may have installed a new definition or
             // active version while the durable stale mark was finishing.

@@ -1,4 +1,5 @@
 use cassie_core::catalog::MaterializedProjectionState;
+use cassie_sql::catalog_declarations::MaterializedProjectionMeta;
 
 use super::{
     check_projection_metadata_persistence_failure_point,
@@ -362,6 +363,20 @@ impl Midge {
         Ok(())
     }
 
+    /// Matches a persisted declaration to the exact storage source identity.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn materialized_projection_uses_source(
+        &self,
+        definition: &MaterializedProjectionMeta,
+        canonical_source: &str,
+    ) -> bool {
+        definition.source_collections.iter().any(|candidate| {
+            candidate == canonical_source
+                || self.canonical_collection_name(candidate) == canonical_source
+        })
+    }
+
     /// Marks the current native projection stale without changing its routing.
     /// Returns the committed predecessor and replacement for catalog publication.
     ///
@@ -391,11 +406,8 @@ impl Midge {
         let Some(materialized) = updated.materialized.as_mut() else {
             return Ok(None);
         };
-        if !materialized
-            .source_collections
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(source))
-        {
+        let source = self.canonical_collection_name(source);
+        if !self.materialized_projection_uses_source(materialized, &source) {
             return Ok(None);
         }
         materialized.state = MaterializedProjectionState::Stale;

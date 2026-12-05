@@ -417,7 +417,9 @@ impl Cassie {
                 if session.user.is_empty() {
                     return Err(CassieError::Unauthorized);
                 }
-                self.ensure_session_database_access(session)?;
+                // Schema attachment requires an admitted owner. Refusal performs only live checks.
+                self.ensure_session_database_exists(session)?;
+                self.ensure_session_connect_privilege(session)?;
                 if session.is_transaction_failed() {
                     return Err(CassieError::failed_transaction());
                 }

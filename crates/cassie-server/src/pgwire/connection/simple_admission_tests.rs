@@ -7,7 +7,7 @@ use super::{run_batch, Arc, Cassie, SessionState};
 use crate::config::CassieRuntimeConfig;
 
 #[test]
-fn should_wait_before_starting_sql_work_and_allow_transaction_completion() {
+fn should_finish_open_transaction_while_other_pgwire_work_waits_for_capacity() {
     // Arrange
     let mut config = CassieRuntimeConfig::default();
     config.limits.max_query_workers = 1;

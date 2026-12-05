@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn should_release_refused_and_filtered_join_candidates_without_changing_output() {
+    fn should_release_unretained_join_candidates_without_changing_output() {
         // Arrange
         let GrowthFixture {
             controls,
@@ -416,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn should_admit_join_output_at_exact_old_and_replacement_capacity() {
+    fn should_admit_join_output_at_exact_overlapping_directory_capacity() {
         // Arrange
         let GrowthFixture {
             controls,

@@ -24,7 +24,7 @@ impl Body for SmallBody {
 }
 
 #[test]
-fn should_admit_fragmented_requests_across_live_readers_and_release_final_body_owner() {
+fn should_hold_fragmented_request_admission_until_its_final_body_owner_drops() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

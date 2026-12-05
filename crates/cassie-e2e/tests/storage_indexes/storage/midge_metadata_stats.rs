@@ -613,7 +613,7 @@ fn should_cleanup_projection_checkpoint_metadata_on_rename_drop() {
 }
 
 #[test]
-fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memory() {
+fn should_remain_available_given_cardinality_rebuild_memory_refusal_after_copy_or_restart() {
     use cassie::config::CassieRuntimeConfig;
     use cassie::sql::ast::{CopyFormat, CopyStatement};
     use cassie::types::Value;

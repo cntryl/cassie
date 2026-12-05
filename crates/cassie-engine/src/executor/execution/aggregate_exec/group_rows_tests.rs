@@ -57,7 +57,7 @@ fn should_reserve_flattened_group_input_with_all_source_directories_live() {
 }
 
 #[test]
-fn should_require_old_and_replacement_group_slots_before_growing_a_single_group() {
+fn should_require_overlapping_group_slots_before_growing_a_single_group() {
     for shortfall in [0, 1] {
         // Arrange
         let bytes = group_memory::serial_row_bytes(&row(1), &controls(64 * 1024)).expect("payload");

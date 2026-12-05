@@ -43,7 +43,7 @@ fn context(controls: &QueryExecutionControls) -> WindowExecutionContext<'_> {
 }
 
 #[test]
-fn should_admit_old_and_replacement_scalar_partition_slots_at_the_exact_boundary() {
+fn should_admit_overlapping_scalar_partition_slots_at_the_exact_boundary() {
     // Arrange
     let function = window("SELECT row_number() OVER ()");
     let rows: Vec<_> = (0..5)

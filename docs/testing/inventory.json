@@ -362997,8 +362997,8 @@
       }
     },
     {
-      "id": "tests/storage_indexes/storage/midge_metadata_stats.rs::should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memory",
-      "name": "should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memory",
+      "id": "tests/storage_indexes/storage/midge_metadata_stats.rs::should_remain_available_given_cardinality_rebuild_memory_refusal_after_copy_or_restart",
+      "name": "should_remain_available_given_cardinality_rebuild_memory_refusal_after_copy_or_restart",
       "current_file": "tests/storage_indexes/storage/midge_metadata_stats.rs",
       "line": 616,
       "end_line": 709,
@@ -363009,7 +363009,7 @@
       "instances": [
         {
           "suite": "storage_indexes",
-          "name": "midge_metadata_stats::should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memory"
+          "name": "midge_metadata_stats::should_remain_available_given_cardinality_rebuild_memory_refusal_after_copy_or_restart"
         }
       ],
       "attributes": [
@@ -400232,7 +400232,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 709,
-      "sha256": "f7141aa30cd504e63bbd810a3dd497523844175657aa13cbfea2f1c823ed3dca",
+      "sha256": "1af4f78c87fb21d8154185fa4f193da7f1f5d59e111fb2172ae233f4f129ecf3",
       "test_declarations": 10,
       "registered_suites": [
         "storage_indexes"

@@ -51,7 +51,7 @@ fn response(
 }
 
 #[test]
-fn should_bound_catalog_projection_and_encoding_separately() {
+fn should_bound_each_catalog_response_construction_phase() {
     // Arrange
     let (cassie, session) = fixture();
     let controls = cassie.runtime().query_controls(Instant::now());
@@ -87,7 +87,7 @@ fn should_bound_catalog_projection_and_encoding_separately() {
 }
 
 #[test]
-fn should_keep_catalog_response_admitted_through_queue_and_frame_ownership() {
+fn should_hold_catalog_response_admission_until_its_final_owner_drops() {
     // Arrange
     let (cassie, session) = fixture();
     let baseline = cassie.runtime().query_controls(Instant::now());

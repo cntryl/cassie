@@ -55,7 +55,7 @@ impl crate::app::Cassie {
         };
         counts.order_index_entries = entries;
         let (rows, _slots) = output.into_parts();
-        let mut batches = vec![rows];
+        let batches = vec![rows];
         let rows = projected_read::finalize_projected_filtered_read(
             projected_read::ProjectedReadFinalization {
                 cassie: self,
@@ -68,7 +68,7 @@ impl crate::app::Cassie {
                 apply_sort: false,
                 index_usage: None,
             },
-            &mut batches,
+            batches,
         )?;
         check_timeout(env.controls)?;
         counts.joined_rows = rows.len();

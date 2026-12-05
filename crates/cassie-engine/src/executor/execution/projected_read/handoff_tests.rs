@@ -40,7 +40,7 @@ fn should_retain_wide_rich_projection_backing_after_specialized_handoff() {
         .retain_operator_memory(&controls, Arc::clone(&parent))
         .expect("prior operator");
     let functions = HashMap::new();
-    let mut batches = vec![vec![row]];
+    let batches = vec![vec![row]];
 
     // Act
     let mut output = finalize_projected_filtered_read(
@@ -55,7 +55,7 @@ fn should_retain_wide_rich_projection_backing_after_specialized_handoff() {
             apply_sort: true,
             index_usage: None,
         },
-        &mut batches,
+        batches,
     )
     .expect("selected finalization");
     drop(parent);
@@ -79,7 +79,6 @@ fn should_retain_wide_rich_projection_backing_after_specialized_handoff() {
     );
     drop(row);
     drop(output);
-    drop(batches);
     assert_eq!(controls.current_query_memory_bytes(), 0);
     drop(cassie);
     std::fs::remove_dir_all(path).expect("strict cleanup");

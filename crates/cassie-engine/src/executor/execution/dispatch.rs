@@ -1144,11 +1144,14 @@ fn expression_expansion_weight(expr: &Expr) -> usize {
     }
 }
 
-fn estimate_batch_bytes(batches: &[batch::Batch]) -> usize {
+pub(super) fn estimate_batch_bytes(batches: &[batch::Batch]) -> usize {
     batches
         .iter()
         .flat_map(|batch| batch.iter())
-        .map(|row| serde_json::to_vec(row.entries()).map_or_default(|bytes| bytes.len()))
+        .map(|row| {
+            cassie_core::request::accounted::retained::serialized_json_bytes(row.entries())
+                .unwrap_or_default()
+        })
         .sum::<usize>()
         .saturating_add(batch::row_type_bytes(batches.iter().flatten()))
 }

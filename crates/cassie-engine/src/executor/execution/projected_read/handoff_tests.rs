@@ -626,3 +626,71 @@ fn should_fall_back_for_text_order_without_admitting_a_full_schema_clone() {
     drop(rows);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_admit_physical_result_backing_for_streamed_rank_and_payload() {
+    // Arrange
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory instance");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            concat!(
+                "CREATE TABLE top_k_projection_backing ",
+                "(id BIGINT PRIMARY KEY, worker BIGINT NOT NULL, rank BIGINT NOT NULL, payload TEXT NOT NULL)"
+            ),
+            vec![],
+        )
+        .expect("table");
+    let payload = Value::String("x".repeat(1024));
+    for id in 1..=12 {
+        cassie
+            .execute_sql(
+                &session,
+                "INSERT INTO top_k_projection_backing (id, worker, rank, payload) VALUES ($1, $2, $3, $4)",
+                vec![Value::Int64(id), Value::Int64(id % 3), Value::Int64(id), payload.clone()],
+            )
+            .expect("seed row");
+    }
+    let sql = concat!(
+        "SELECT rank, payload FROM top_k_projection_backing WHERE worker > 0 AND rank > 0 ",
+        "ORDER BY rank DESC, id ASC LIMIT 6 OFFSET 1",
+    );
+    let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
+    let statement = crate::sql::parse_statement(sql).expect("statement");
+    let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
+        .expect("plan");
+    let functions = HashMap::new();
+
+    // Act
+    let (rows, _) = execute_projected_filtered_read_with_breakdown(
+        &cassie,
+        Some(&session),
+        &plan,
+        &functions,
+        &[],
+        &controls,
+    )
+    .expect("prepared top-k projection fits")
+    .expect("projected read");
+
+    // Assert
+    let expected = [10, 8, 7, 5, 4, 2];
+    assert_eq!(rows.len(), expected.len());
+    for (row, rank) in rows.iter().zip(expected) {
+        assert_eq!(row.get("rank"), Some(&Value::Int64(rank)));
+        assert_eq!(row.get("payload"), Some(&payload));
+    }
+    let retained = rows
+        .iter()
+        .map(|row| row.owned_body_bytes().expect("owned output body"))
+        .sum::<usize>()
+        + rows.capacity() * std::mem::size_of::<BatchRow>();
+    assert!(controls.current_query_memory_bytes() >= retained);
+    drop(rows);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

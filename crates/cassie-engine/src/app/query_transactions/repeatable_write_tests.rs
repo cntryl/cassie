@@ -570,9 +570,10 @@ fn should_wait_for_a_row_owner_before_nested_modifying_cte_reapplies() {
         .expect("refresh projection metadata while the row is still owned");
     crate::executor::sync_derived_maintenance_debt_external(&cassie, &collection)
         .expect("synchronize derived maintenance debt");
-    cassie
-        .catalog
-        .hydrate_cardinality_stats(&collection, Default::default());
+    cassie.catalog.hydrate_cardinality_stats(
+        &collection,
+        crate::catalog::CollectionCardinalityStats::default(),
+    );
 
     // Assert
     assert!(cassie.catalog.version() > catalog_version);

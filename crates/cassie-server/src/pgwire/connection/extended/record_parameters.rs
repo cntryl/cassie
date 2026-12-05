@@ -6,7 +6,7 @@
 //! converted and validated by the one typed input path the SQL cast uses.
 use super::super::codecs::{self, input_memory};
 use super::text_parameters::{admit_owned_text, array_text_memory, DecodedTextParameter};
-use super::{Cassie, CassieSession, ExtendedQueryError};
+use super::{Cassie, ExtendedQueryError};
 use crate::app::CassieError;
 use crate::executor::retained_memory::{add, mul};
 use crate::runtime::QueryExecutionControls;
@@ -50,25 +50,6 @@ impl RecordParameter {
                 is_array,
             })
     }
-}
-
-/// The record description of each parameter slot. Empty when the catalog has
-/// no composite types.
-pub(super) fn for_slots(
-    cassie: &Cassie,
-    session: &CassieSession,
-    parameter_types: &[i32],
-) -> Vec<Option<RecordParameter>> {
-    if !cassie.catalog.has_composite_types() {
-        return Vec::new();
-    }
-    let database = session
-        .current_database()
-        .unwrap_or(cassie.default_database());
-    parameter_types
-        .iter()
-        .map(|oid| RecordParameter::for_oid(cassie, database, *oid))
-        .collect()
 }
 
 fn malformed(index: usize, detail: &str) -> ExtendedQueryError {

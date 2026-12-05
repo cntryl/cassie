@@ -115,7 +115,7 @@ pub(super) fn decode_text_parameter(
             crate::runtime::accounted::json::serialized_decode_bytes(text.len())?
         }
         Some(BuiltinKind::Extended(ExtendedType::Bit { .. } | ExtendedType::VarBit { .. })) => {
-            text.len()
+            crate::types::extended::bit_string::text_capacity(text)
         }
         Some(BuiltinKind::Extended(ExtendedType::Numeric(_))) => numeric_input_bytes(text)?,
         // These codecs may preserve the original string for session-dependent
@@ -207,7 +207,7 @@ fn decode_json_text_parameter(
         }
     };
     if oid == OID_JSONB {
-        crate::types::jsonb::format(parsed.get()).map_err(|error| {
+        crate::types::jsonb::validate(parsed.get()).map_err(|error| {
             ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
         })?;
     }

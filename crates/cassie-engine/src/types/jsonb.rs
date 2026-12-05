@@ -5,7 +5,7 @@ use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;
 
-pub use cassie_core::types::jsonb_format::{format, input_text_len, text_len};
+pub use cassie_core::types::jsonb_format::{format, input_text_len, text_len, validate};
 
 #[doc(hidden)]
 pub fn canonical(input: &str) -> Result<String, TypeInputError> {

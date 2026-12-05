@@ -2,6 +2,44 @@
 
 use super::extended::TypeInputError;
 use serde_json::Value;
+use std::cmp::Ordering;
+
+fn key_order(left: &str, right: &str) -> Ordering {
+    left.len()
+        .cmp(&right.len())
+        .then_with(|| left.as_bytes().cmp(right.as_bytes()))
+}
+
+/// Validates a parsed JSONB value without building its canonical text.
+///
+/// # Errors
+/// Returns the first string or number input error in JSONB output order.
+#[doc(hidden)]
+pub fn validate(value: &Value) -> Result<(), TypeInputError> {
+    match value {
+        Value::Number(value) => {
+            super::extended::numeric::decimal::json_parts(value.as_str()).map(drop)
+        }
+        Value::String(text) => validate_string(text),
+        Value::Array(values) => values.iter().try_for_each(validate),
+        Value::Object(fields) => {
+            let mut first = None::<(&str, TypeInputError)>;
+            for (key, value) in fields {
+                if first
+                    .as_ref()
+                    .is_some_and(|(earlier, _)| key_order(key, earlier).is_gt())
+                {
+                    continue;
+                }
+                if let Err(error) = validate_string(key).and_then(|()| validate(value)) {
+                    first = Some((key, error));
+                }
+            }
+            first.map_or(Ok(()), |(_, error)| Err(error))
+        }
+        Value::Null | Value::Bool(_) => Ok(()),
+    }
+}
 
 #[doc(hidden)]
 pub fn format(value: &Value) -> Result<String, TypeInputError> {
@@ -18,11 +56,7 @@ pub fn format(value: &Value) -> Result<String, TypeInputError> {
         }
         Value::Object(fields) => {
             let mut fields = fields.iter().collect::<Vec<_>>();
-            fields.sort_unstable_by(|(left, _), (right, _)| {
-                left.len()
-                    .cmp(&right.len())
-                    .then_with(|| left.as_bytes().cmp(right.as_bytes()))
-            });
+            fields.sort_unstable_by(|(left, _), (right, _)| key_order(left, right));
             let fields = fields
                 .into_iter()
                 .map(|(key, value)| Ok(format!("{}: {}", quoted(key)?, format(value)?)))
@@ -33,18 +67,23 @@ pub fn format(value: &Value) -> Result<String, TypeInputError> {
 }
 
 fn quoted(value: &str) -> Result<String, TypeInputError> {
-    if value.contains('\0') {
-        return Err(TypeInputError::new(
-            "22P05",
-            "unsupported Unicode escape sequence: \\u0000".into(),
-        ));
-    }
+    validate_string(value)?;
     serde_json::to_string(value).map_err(|error| {
         TypeInputError::new(
             "22P02",
             format!("invalid input syntax for type jsonb: {error}"),
         )
     })
+}
+
+fn validate_string(value: &str) -> Result<(), TypeInputError> {
+    if value.contains('\0') {
+        return Err(TypeInputError::new(
+            "22P05",
+            "unsupported Unicode escape sequence: \\u0000".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[doc(hidden)]

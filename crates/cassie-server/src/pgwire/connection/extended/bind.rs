@@ -62,11 +62,11 @@ pub(super) async fn handle_bind(
     validate_bind_result(&cassie, state, session, &prepared, &result_formats).await?;
 
     let vector_oid = session_vector_oid(&cassie, session);
-    let user_types = bind_parameters::user_parameters(&cassie, session, &prepared.parameter_types);
+    let user_types = bind_parameters::UserParameters::new(&cassie, session);
     let decoded = bind_parameters::decode(
         (&parameters, &parameter_formats, &prepared.parameter_types),
         &state.portal_memory_controls,
-        (vector_oid, &user_types),
+        (vector_oid, Some(user_types)),
     )?;
 
     drop(parameters);

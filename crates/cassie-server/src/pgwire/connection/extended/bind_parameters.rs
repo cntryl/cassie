@@ -16,70 +16,56 @@ use crate::runtime::{
 };
 use crate::types::Value;
 
-/// The enum description of each parameter slot whose OID names an enum type.
-/// Empty when the catalog has no enum types.
-fn enum_columns(
-    cassie: &Cassie,
-    session: &CassieSession,
-    parameter_types: &[i32],
-) -> Vec<Option<EnumColumn>> {
-    if !cassie.catalog.has_enum_types() {
-        return Vec::new();
-    }
-    let database = session
-        .current_database()
-        .unwrap_or(cassie.default_database());
-    parameter_types
-        .iter()
-        .map(|oid| {
-            EnumParameter::for_oid(&cassie.catalog, database, *oid)
-                .map(|parameter| parameter.column())
-        })
-        .collect()
-}
-
 /// The `(values, formats, declared OIDs)` triple of a `Bind` message.
 pub(super) type WireParameters<'a> = (&'a [Option<Vec<u8>>], &'a [i16], &'a [i32]);
 
-/// A parameter slot typed by a user-range OID, which has no builtin codec.
-#[derive(Debug, Clone)]
-pub(super) enum UserParameter {
+enum UserParameter {
     Enum(EnumColumn),
     Record(super::record_parameters::RecordParameter),
 }
 
-/// The session's vector OID and the user-type description of each parameter slot.
-pub(super) type SpecialParameterTypes<'a> = (Option<i32>, &'a [Option<UserParameter>]);
-
-/// The user-type description of each parameter slot: an enum, a composite or
-/// an array of either. Empty when no slot names such a type.
-pub(super) fn user_parameters(
-    cassie: &Cassie,
-    session: &CassieSession,
-    parameter_types: &[i32],
-) -> Vec<Option<UserParameter>> {
-    let enums = enum_columns(cassie, session, parameter_types);
-    let records = super::record_parameters::for_slots(cassie, session, parameter_types);
-    if enums.is_empty() && records.is_empty() {
-        return Vec::new();
-    }
-    (0..parameter_types.len())
-        .map(|index| {
-            enums
-                .get(index)
-                .copied()
-                .flatten()
-                .map(UserParameter::Enum)
-                .or_else(|| {
-                    records
-                        .get(index)
-                        .cloned()
-                        .flatten()
-                        .map(UserParameter::Record)
-                })
-        })
-        .collect()
+/// Resolves only the user-defined type for the slot currently being decoded.
+pub(super) struct UserParameters<'a> {
+    cassie: &'a Cassie,
+    database: &'a str,
+    enums: bool,
+    records: bool,
 }
+
+impl<'a> UserParameters<'a> {
+    pub(super) fn new(cassie: &'a Cassie, session: &'a CassieSession) -> Self {
+        Self {
+            cassie,
+            database: session
+                .current_database()
+                .unwrap_or(cassie.default_database()),
+            enums: cassie.catalog.has_enum_types(),
+            records: cassie.catalog.has_composite_types(),
+        }
+    }
+
+    fn get(&self, oid: i32) -> Option<UserParameter> {
+        if self.enums {
+            if let Some(parameter) =
+                EnumParameter::for_oid(&self.cassie.catalog, self.database, oid)
+            {
+                return Some(UserParameter::Enum(parameter.column()));
+            }
+        }
+        if self.records {
+            return super::record_parameters::RecordParameter::for_oid(
+                self.cassie,
+                self.database,
+                oid,
+            )
+            .map(UserParameter::Record);
+        }
+        None
+    }
+}
+
+/// The connection's vector OID and user-type lookup.
+pub(super) type SpecialParameterTypes<'a> = (Option<i32>, Option<UserParameters<'a>>);
 
 /// The decoded values and their admission move together through Bind planning.
 pub(super) struct DecodedParameters {
@@ -103,18 +89,20 @@ pub(super) fn decode(
     for (index, parameter) in parameters.iter().enumerate() {
         let format = format_for_index(parameter_formats, index);
         let input = parameter.as_deref();
-        let part = match user_parameters.get(index).and_then(Option::as_ref) {
-            Some(UserParameter::Enum(column)) => decode_enum(input, format, *column, controls),
+        let oid = parameter_types[index];
+        let parameter_type = user_parameters.as_ref().and_then(|types| types.get(oid));
+        let part = match parameter_type {
+            Some(UserParameter::Enum(column)) => decode_enum(input, format, column, controls),
             Some(UserParameter::Record(record)) => {
-                super::record_parameters::decode(input, format, record, index, controls)
+                super::record_parameters::decode(input, format, &record, index, controls)
             }
             None => decode_parameter_with_vector(
                 input,
                 format,
-                parameter_types[index],
+                oid,
                 index,
                 controls,
-                vector_oid.is_some_and(|vector_oid| parameter_types[index] == vector_oid),
+                vector_oid.is_some_and(|vector_oid| oid == vector_oid),
             ),
         }?;
         if let Some(memory) = part.memory {
@@ -181,7 +169,7 @@ mod tests {
             let raw = controls.reserve_query_memory(raw_bytes).expect("raw input");
 
             // Act
-            let decoded = decode((&input, &[1], &[1009]), &controls, (None, &[]));
+            let decoded = decode((&input, &[1], &[1009]), &controls, (None, None));
             drop(input);
             drop(raw);
 
@@ -221,7 +209,7 @@ mod tests {
                 .expect("raw input");
 
             // Act
-            let decoded = decode((&input, &[format], &[25]), &controls, (None, &[]));
+            let decoded = decode((&input, &[format], &[25]), &controls, (None, None));
 
             // Assert
             if shortfall == 0 {

@@ -276,12 +276,11 @@ impl BitString {
 /// # Errors
 /// Returns `22P02` for an invalid digit.
 pub fn parse_text(text: &str) -> Result<BitString, TypeInputError> {
-    let (hex, digits) = match text.as_bytes().first() {
-        Some(b'x' | b'X') => (true, &text[1..]),
-        Some(b'b' | b'B') => (false, &text[1..]),
-        _ => (false, text),
+    let (hex, digits) = text_digits(text);
+    let mut bits = BitString {
+        len: 0,
+        bytes: Vec::with_capacity(text_capacity(text)),
     };
-    let mut bits = Vec::new();
     for character in digits.chars() {
         if hex {
             let value = character.to_digit(16).ok_or_else(|| {
@@ -290,7 +289,9 @@ pub fn parse_text(text: &str) -> Result<BitString, TypeInputError> {
                     format!("\"{character}\" is not a valid hexadecimal digit"),
                 )
             })?;
-            bits.extend((0..4).rev().map(|shift| (value >> shift) & 1 == 1));
+            for shift in (0..4).rev() {
+                bits.push((value >> shift) & 1 == 1);
+            }
         } else {
             bits.push(match character {
                 '0' => false,
@@ -304,7 +305,23 @@ pub fn parse_text(text: &str) -> Result<BitString, TypeInputError> {
             });
         }
     }
-    Ok(BitString::from_bits(bits))
+    Ok(bits)
+}
+
+fn text_digits(text: &str) -> (bool, &str) {
+    match text.as_bytes().first() {
+        Some(b'x' | b'X') => (true, &text[1..]),
+        Some(b'b' | b'B') => (false, &text[1..]),
+        _ => (false, text),
+    }
+}
+
+/// Packed bytes the text parser allocates for PostgreSQL BIT input.
+#[doc(hidden)]
+#[must_use]
+pub fn text_capacity(text: &str) -> usize {
+    let (hex, digits) = text_digits(text);
+    digits.len().div_ceil(if hex { 2 } else { 8 })
 }
 
 /// Applies an assignment (implicit) length modifier: `bit(n)` requires
@@ -421,11 +438,12 @@ pub fn receive_binary(bytes: &[u8]) -> Result<BitString, String> {
     if payload.len() > needed {
         return Err("incorrect binary data format".to_string());
     }
-    Ok(BitString {
-        len: length,
-        bytes: payload.to_vec(),
+    let mut bytes = payload.to_vec();
+    let trailing_bits = length % 8;
+    if trailing_bits != 0 {
+        bytes[needed - 1] &= u8::MAX << (8 - trailing_bits);
     }
-    .resized(length))
+    Ok(BitString { len: length, bytes })
 }
 
 #[cfg(test)]

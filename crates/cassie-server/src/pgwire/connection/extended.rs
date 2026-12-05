@@ -813,7 +813,7 @@ fn decode_binary_json_parameter(
         }
     };
     if oid == 3802 {
-        crate::types::jsonb::format(parsed.get()).map_err(|error| {
+        crate::types::jsonb::validate(parsed.get()).map_err(|error| {
             ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
         })?;
     }

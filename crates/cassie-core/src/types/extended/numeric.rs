@@ -772,56 +772,97 @@ pub fn parse_text(text: &str) -> Result<Numeric, TypeInputError> {
     Numeric::finite(mantissa, u32::try_from(scale).map_err(|_| overflow())?).check_format()
 }
 
+struct BinaryFinite<'a> {
+    digits: &'a [[u8; 2]],
+    weight: i16,
+    scale: u16,
+    negative: bool,
+}
+
+impl BinaryFinite<'_> {
+    fn scale_shift(&self) -> i64 {
+        let count = i64::try_from(self.digits.len()).expect("wire digit count fits u16");
+        let represented = 4 * (count - 1 - i64::from(self.weight));
+        i64::from(self.scale) - represented
+    }
+}
+
+enum BinaryInput<'a> {
+    Finite(BinaryFinite<'a>),
+    Special(Numeric),
+}
+
+fn binary_input(bytes: &[u8]) -> Result<BinaryInput<'_>, &'static str> {
+    let (header, payload) = bytes
+        .split_first_chunk::<8>()
+        .ok_or("insufficient data left in message")?;
+    let count = usize::from(u16::from_be_bytes([header[0], header[1]]));
+    let weight = i16::from_be_bytes([header[2], header[3]]);
+    let sign = u16::from_be_bytes([header[4], header[5]]);
+    let scale = u16::from_be_bytes([header[6], header[7]]);
+    let (digits, remainder) = payload.as_chunks::<2>();
+    if digits.len() != count || !remainder.is_empty() {
+        return Err("invalid length in external \"numeric\" value");
+    }
+    match sign {
+        SIGN_NAN => return Ok(BinaryInput::Special(Numeric::NaN)),
+        SIGN_POSITIVE_INFINITY => return Ok(BinaryInput::Special(Numeric::Infinity)),
+        SIGN_NEGATIVE_INFINITY => return Ok(BinaryInput::Special(Numeric::NegInfinity)),
+        SIGN_POSITIVE | SIGN_NEGATIVE => {}
+        _ => return Err("invalid sign in external \"numeric\" value"),
+    }
+    if u32::from(scale) > MAX_DSCALE {
+        return Err("invalid scale in external \"numeric\" value");
+    }
+    if digits
+        .iter()
+        .any(|word| u16::from_be_bytes(*word) >= 10_000)
+    {
+        return Err("invalid digit in external \"numeric\" value");
+    }
+    Ok(BinaryInput::Finite(BinaryFinite {
+        digits,
+        weight,
+        scale,
+        negative: sign == SIGN_NEGATIVE,
+    }))
+}
+
+/// Bounds coefficient construction, scale alignment and format checking.
+/// Malformed frames and special values do not construct magnitudes.
+#[doc(hidden)]
+#[must_use]
+pub fn binary_receive_workspace(bytes: &[u8]) -> usize {
+    let Ok(BinaryInput::Finite(input)) = binary_input(bytes) else {
+        return 0;
+    };
+    let shift = usize::try_from(input.scale_shift().unsigned_abs()).unwrap_or(usize::MAX);
+    let digits = input.digits.len().saturating_mul(4).saturating_add(shift);
+    // Include overlapping BigInt operands, power workspace and format-check text.
+    digits.saturating_mul(4).saturating_add(32)
+}
+
 /// `numeric_recv`.
 ///
 /// # Errors
 /// Returns a message for malformed frames.
 pub fn receive_binary(bytes: &[u8]) -> Result<Numeric, String> {
-    let word = |index: usize| -> Result<u16, String> {
-        bytes
-            .get(index * 2..index * 2 + 2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-            .ok_or_else(|| "insufficient data left in message".to_string())
+    let input = match binary_input(bytes)? {
+        BinaryInput::Special(value) => return Ok(value),
+        BinaryInput::Finite(value) => value,
     };
-    let count = usize::from(word(0)?);
-    let weight = i64::from(i16::from_be_bytes(word(1)?.to_be_bytes()));
-    let sign = word(2)?;
-    let scale = word(3)?;
-    if bytes.len() != 8 + count * 2 {
-        return Err("invalid length in external \"numeric\" value".to_string());
-    }
-    match sign {
-        SIGN_NAN => return Ok(Numeric::NaN),
-        SIGN_POSITIVE_INFINITY => return Ok(Numeric::Infinity),
-        SIGN_NEGATIVE_INFINITY => return Ok(Numeric::NegInfinity),
-        SIGN_POSITIVE | SIGN_NEGATIVE => {}
-        _ => return Err("invalid sign in external \"numeric\" value".to_string()),
-    }
-    if u32::from(scale) > MAX_DSCALE {
-        return Err("invalid scale in external \"numeric\" value".to_string());
-    }
-    let mut value = BigInt::zero();
-    for index in 0..count {
-        let digit = word(4 + index)?;
-        if digit >= 10_000 {
-            return Err("invalid digit in external \"numeric\" value".to_string());
-        }
-        value = value * 10_000u32 + u32::from(digit);
-    }
-    // `value` carries 4 * (count - 1 - weight) fractional decimal digits.
-    let represented = 4 * (i64::try_from(count).unwrap_or_default() - 1 - weight);
-    let scale_i = i64::from(scale);
-    let mantissa = if represented <= scale_i {
-        value * pow10(u32::try_from(scale_i - represented).map_err(|_| "invalid weight")?)
+    let value = input.digits.iter().fold(BigInt::zero(), |value, digit| {
+        value * 10_000u32 + u32::from(u16::from_be_bytes(*digit))
+    });
+    let shift = input.scale_shift();
+    let scale_factor = pow10(u32::try_from(shift.unsigned_abs()).map_err(|_| "invalid weight")?);
+    let mantissa = if shift >= 0 {
+        value * scale_factor
     } else {
-        value / pow10(u32::try_from(represented - scale_i).map_err(|_| "invalid weight")?)
+        value / scale_factor
     };
-    let mantissa = if sign == SIGN_NEGATIVE {
-        -mantissa
-    } else {
-        mantissa
-    };
-    Numeric::finite(mantissa, u32::from(scale))
+    let mantissa = if input.negative { -mantissa } else { mantissa };
+    Numeric::finite(mantissa, u32::from(input.scale))
         .check_format()
         .map_err(|error| error.message)
 }

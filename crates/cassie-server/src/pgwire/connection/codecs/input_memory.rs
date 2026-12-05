@@ -54,23 +54,11 @@ pub(in crate::pgwire::connection) fn binary(
         BinaryCodecKind::Extended(ExtendedType::Bit { .. } | ExtendedType::VarBit { .. }) => {
             Ok(input.len().saturating_sub(4))
         }
-        BinaryCodecKind::Extended(ExtendedType::Numeric(_)) => numeric(input),
+        BinaryCodecKind::Extended(ExtendedType::Numeric(_)) => Ok(
+            crate::types::extended::numeric::binary_receive_workspace(input),
+        ),
         _ => Ok(0),
     }
-}
-
-fn numeric(input: &[u8]) -> Result<usize, CassieError> {
-    let Some((header, words)) = input.split_first_chunk::<8>() else {
-        return Ok(0);
-    };
-    let weight = i16::from_be_bytes([header[2], header[3]]);
-    let scale = usize::from(u16::from_be_bytes([header[6], header[7]]));
-    let integer_words = usize::try_from(i32::from(weight) + 1).unwrap_or(0);
-    // Decimal limb construction, scale alignment and the returned coefficient.
-    add(
-        32,
-        mul(4, add(scale, mul(4, integer_words.max(words.len() / 2))?)?)?,
-    )
 }
 
 pub(in crate::pgwire::connection) fn read_word(input: &mut &[u8]) -> Option<i32> {

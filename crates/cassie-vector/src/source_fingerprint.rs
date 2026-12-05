@@ -8,9 +8,28 @@ pub fn normalized_vector_source_fingerprint(records: &[NormalizedVectorRecord]) 
     let mut sorted = records.iter().collect::<Vec<_>>();
     sorted.sort_by(|left, right| left.id.cmp(&right.id));
 
-    let mut hasher = StableHasher::new();
-    hasher.write_usize(sorted.len());
+    let mut fingerprint = OrderedVectorFingerprint::new(sorted.len());
     for record in sorted {
+        fingerprint.push(record);
+    }
+    fingerprint.finish()
+}
+
+/// Builds the same source fingerprint as the slice API without sorting or
+/// retaining rows. Callers supply the count and records in ascending row-ID order.
+#[doc(hidden)]
+pub struct OrderedVectorFingerprint(StableHasher);
+
+impl OrderedVectorFingerprint {
+    #[must_use]
+    pub fn new(row_count: usize) -> Self {
+        let mut hasher = StableHasher::new();
+        hasher.write_usize(row_count);
+        Self(hasher)
+    }
+
+    pub fn push(&mut self, record: &NormalizedVectorRecord) {
+        let hasher = &mut self.0;
         hasher.write_str(&record.id);
         hasher.write_str(record.metric.as_str());
         hasher.write_usize(record.dimensions);
@@ -22,7 +41,11 @@ pub fn normalized_vector_source_fingerprint(records: &[NormalizedVectorRecord]) 
             hasher.write_u32(value.to_bits());
         }
     }
-    hasher.finish()
+
+    #[must_use]
+    pub fn finish(self) -> u64 {
+        self.0.finish()
+    }
 }
 
 /// Fingerprint of one eligible normalized record.

@@ -1,11 +1,15 @@
 use super::bounded_write::SummaryPolicy;
-use super::codec::{decode_normalized_vector, decode_vector_index_state, PersistedIvfManifest};
+use super::codec::PersistedIvfManifest;
 use super::math::{ivfflat_training_order, list_bounds, nearest_ivfflat_centroid};
 use super::{
     collect_scan, CassieError, Midge, NormalizedVectorRecord, Query, VectorIndexRecord,
     VectorIndexState,
 };
+use crate::adapter::StorageRequestContext;
 use std::collections::BTreeMap;
+
+#[path = "ivfflat/restart.rs"]
+mod restart;
 
 impl Midge {
     /// Audits every persisted `IVFFlat` sidecar and rebuilds latest-only state from source rows.
@@ -13,7 +17,10 @@ impl Midge {
     /// # Errors
     ///
     /// Returns an error when index definitions or source rows cannot be read or repaired.
-    pub fn reconcile_ivfflat_indexes(&self) -> Result<(), CassieError> {
+    pub fn reconcile_ivfflat_indexes(
+        &self,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(), CassieError> {
         for index in self
             .list_vector_index_definitions_canonical()?
             .into_iter()
@@ -21,124 +28,46 @@ impl Midge {
                 index.metadata.index_type == crate::embeddings::VectorIndexType::IvfFlat
             })
         {
+            controls.check_interruption()?;
             let write_gate = self.collection_write_gate(&index.collection);
             let _write_guard = write_gate.lock();
-            self.reconcile_ivfflat_index(&index)?;
+            self.reconcile_ivfflat_index(&index, controls)?;
         }
         Ok(())
     }
 
-    fn reconcile_ivfflat_index(&self, index: &VectorIndexRecord) -> Result<(), CassieError> {
-        let generation = self.collection_generation(&index.collection)?;
-        let records = self.normalized_vector_records_for_index(index)?;
-        let training = Self::build_ivfflat_training_from_records(index, &records);
-        if self.ivfflat_sidecars_match(index, generation, &records, &training)? {
-            return Ok(());
-        }
-        self.rebuild_ivfflat_sidecars(index, generation, &records, &training)
-    }
-
-    fn ivfflat_sidecars_match(
+    fn reconcile_ivfflat_index(
         &self,
         index: &VectorIndexRecord,
-        generation: u64,
-        expected_records: &[NormalizedVectorRecord],
-        expected_training: &crate::embeddings::IvfFlatTrainingState,
-    ) -> Result<bool, CassieError> {
-        let (relation_id, field_id) = self.vector_storage_ids(&index.collection, &index.field)?;
-        let tx = self.begin_data_readonly_tx_for(&index.collection)?;
-        let Some(raw_state) = tx
-            .get(&Self::vector_index_state_key(relation_id, field_id))
-            .map_err(CassieError::from)?
-        else {
-            return Ok(false);
-        };
-        let Ok(state) = decode_vector_index_state(&raw_state) else {
-            return Ok(false);
-        };
-        let Some(manifest) = state.ivfflat_training.as_ref() else {
-            return Ok(false);
-        };
-        if state.built_generation != generation
-            || state.hnsw_graph.is_some()
-            || !persisted_manifest_matches(manifest, expected_training)
-        {
-            return Ok(false);
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(), CassieError> {
+        let generation = self.collection_generation(&index.collection)?;
+        if self.ivfflat_restart_matches(index, generation, controls)? {
+            return Ok(());
         }
 
-        let membership_prefix =
-            super::super::key_encoding::ivfflat_membership_prefix(relation_id, field_id);
-        let membership_entries = collect_scan(
-            tx.scan(&Query::new().prefix(membership_prefix.clone().into()))
-                .map_err(CassieError::from)?,
-        )?;
-        if membership_entries.len() != manifest.membership_count {
-            return Ok(false);
-        }
-        let mut assignments = BTreeMap::new();
-        for (key, value) in membership_entries {
-            let Some((list, id)) = super::super::key_encoding::decode_ivfflat_membership_suffix(
-                &key,
-                &membership_prefix,
-            ) else {
-                return Ok(false);
-            };
-            if !value.is_empty()
-                || list >= expected_training.lists
-                || assignments.insert(id, list).is_some()
-            {
-                return Ok(false);
-            }
-        }
-        if assignments != expected_training.assignments {
-            return Ok(false);
-        }
-
-        let normalized_prefix = Self::normalized_vector_prefix(relation_id, field_id);
-        let normalized_entries = collect_scan(
-            tx.scan(&Query::new().prefix(normalized_prefix.clone().into()))
-                .map_err(CassieError::from)?,
-        )?;
-        let mut actual_records = Vec::with_capacity(normalized_entries.len());
-        for (key, raw) in normalized_entries {
-            let Some(id) =
-                super::super::key_encoding::utf8_suffix_after_prefix(&key, &normalized_prefix)
-            else {
-                return Ok(false);
-            };
-            let Ok(record) = decode_normalized_vector(&raw, &index.collection, &index.field, &id)
-            else {
-                return Ok(false);
-            };
-            actual_records.push(record);
-        }
-        actual_records.sort_by(|left, right| left.id.cmp(&right.id));
-        let mut expected_records = expected_records.to_vec();
-        for record in &mut expected_records {
-            record.built_generation = generation;
-        }
-        expected_records.sort_by(|left, right| left.id.cmp(&right.id));
-        if actual_records != expected_records {
-            return Ok(false);
-        }
-
-        let Some(raw_summary) = tx
-            .get(&super::super::key_encoding::ivfflat_source_summary_key(
-                relation_id,
-                field_id,
-            ))
-            .map_err(CassieError::from)?
-        else {
-            return Ok(false);
-        };
-        let Ok(summary) =
-            serde_json::from_slice::<super::vector_retrieval::HnswSourceSummary>(&raw_summary)
-        else {
-            return Ok(false);
-        };
-        Ok(summary.built_generation == generation
-            && summary.source_fingerprint == expected_training.source_fingerprint
-            && summary.row_count == expected_training.row_count)
+        // The existing repair publishes sidecar deltas in bounded transactions.
+        // Admit its caller-owned source, training and diff capacity before
+        // invoking publish-last repair, so refusal preserves the prior artifacts.
+        let mut memory = controls.reserve_query_memory(1024)?;
+        restart::reserve_existing_artifacts(self, index, controls, &mut memory)?;
+        let mut records = Vec::new();
+        restart::visit_source_vectors(self, index, controls, |record| {
+            let estimate = restart::row_bytes(index, record.id.len(), 0)?;
+            memory.try_grow(restart::add(&[restart::mult(estimate, 6)?, 1024])?)?;
+            records.try_reserve_exact(1).map_err(|error| {
+                CassieError::ResourceLimit(format!(
+                    "unable to retain IVFFlat repair source: {error}"
+                ))
+            })?;
+            records.push(record);
+            Ok(true)
+        })?;
+        records.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+        controls.check_interruption()?;
+        let training = Self::build_ivfflat_training_from_records(index, &records);
+        controls.check_interruption()?;
+        self.rebuild_ivfflat_sidecars(index, generation, &records, training)
     }
 
     fn rebuild_ivfflat_sidecars(
@@ -146,12 +75,12 @@ impl Midge {
         index: &VectorIndexRecord,
         generation: u64,
         records: &[NormalizedVectorRecord],
-        training: &crate::embeddings::IvfFlatTrainingState,
+        training: crate::embeddings::IvfFlatTrainingState,
     ) -> Result<(), CassieError> {
         let state = VectorIndexState {
             built_generation: generation,
             hnsw_graph: None,
-            ivfflat_training: Some(training.clone()),
+            ivfflat_training: Some(training),
         };
         self.publish_vector_sidecars(
             &index.collection,
@@ -200,7 +129,7 @@ impl Midge {
             };
         }
 
-        let mut sample = records.to_vec();
+        let mut sample = records.iter().collect::<Vec<_>>();
         sample.sort_by_key(|record| ivfflat_training_order(options.training_seed, &record.id));
         sample.truncate(options.training_sample_size.min(sample.len()).max(lists));
 
@@ -275,25 +204,6 @@ impl Midge {
         }
         Ok(refreshed)
     }
-}
-
-fn persisted_manifest_matches(
-    manifest: &PersistedIvfManifest,
-    expected: &crate::embeddings::IvfFlatTrainingState,
-) -> bool {
-    manifest.version == crate::vector::ivfflat::TRAINING_VERSION
-        && manifest.version == expected.version
-        && manifest.source_fingerprint == expected.source_fingerprint
-        && manifest.trained == expected.trained
-        && manifest.row_count == expected.row_count
-        && manifest.lists == expected.lists
-        && manifest.probes == expected.probes
-        && manifest.training_seed == expected.training_seed
-        && manifest.centroid_ids == expected.centroid_ids
-        && manifest.centroids == expected.centroids
-        && manifest.list_sizes == expected.list_sizes
-        && manifest.list_bounds == expected.list_bounds
-        && manifest.membership_count == expected.assignments.len()
 }
 
 pub(super) fn load_ivfflat_manifest(

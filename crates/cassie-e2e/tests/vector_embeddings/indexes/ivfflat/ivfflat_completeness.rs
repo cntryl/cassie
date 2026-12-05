@@ -294,3 +294,40 @@ fn should_reject_corrupt_membership_key_when_hydrating_ivfflat_state() {
     assert!(error.to_string().contains("invalid IVFFlat membership key"));
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_validate_healthy_ivfflat_without_retaining_all_normalized_rows() {
+    // Arrange
+    use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+    let cassie = crate::support_sql::new_in_memory_cassie().expect("memory instance");
+    let collection = "ivfflat_bounded_restart";
+    seed_ivfflat(&cassie, collection);
+    let cancellation = RequestCancellation::new();
+    let interruption = Interruption::new(None, &cancellation);
+    let tiny = RequestMemory::new(1);
+    let bounded = RequestMemory::new(32 * 1024);
+    let before = cassie.midge.vector_index_maintenance_metrics();
+
+    // Act
+    let refused = cassie.midge.reconcile_ivfflat_indexes(
+        &cassie::midge::adapter::StorageRequestContext::new(None, interruption, &tiny),
+    );
+    cassie
+        .midge
+        .reconcile_ivfflat_indexes(&cassie::midge::adapter::StorageRequestContext::new(
+            None,
+            interruption,
+            &bounded,
+        ))
+        .expect("healthy bounded validation");
+
+    // Assert
+    assert!(refused
+        .expect_err("tiny budget must refuse")
+        .to_string()
+        .contains("memory"));
+    assert_eq!(tiny.current_bytes(), 0);
+    assert_eq!(bounded.current_bytes(), 0);
+    assert!(bounded.peak_bytes() > 0);
+    assert_eq!(cassie.midge.vector_index_maintenance_metrics(), before);
+}

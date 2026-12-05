@@ -268,6 +268,9 @@ fn should_refuse_copy_when_staged_rows_and_publication_do_not_fit() {
     // Arrange
     let (cassie, session, _) = fixture();
     cassie
+        .execute_sql(&session, "CREATE EXTENSION vector", vec![])
+        .expect("install vector type");
+    cassie
         .execute_sql(
             &session,
             "CREATE TABLE copy_memory (id BIGINT, embedding VECTOR(32))",

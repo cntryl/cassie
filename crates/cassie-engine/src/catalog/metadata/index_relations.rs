@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Catalog;
 use crate::catalog::{
@@ -140,6 +140,14 @@ impl Catalog {
         let indexes = self.indexes.read();
         let key = Self::index_key(&metadata.collection, &metadata.name);
         Self::resolve_index_oid(&indexes, &key, metadata)
+    }
+
+    pub(crate) fn registered_index_oids(&self) -> HashSet<u32> {
+        self.indexes
+            .read()
+            .values()
+            .filter_map(IndexMeta::catalog_oid)
+            .collect()
     }
 
     pub fn register_index(&self, mut metadata: IndexMeta) {

@@ -329,6 +329,10 @@ pub(super) fn row_schema_key(collection: &str) -> Vec<u8> {
     scoped_key(FAMILY_ROW_SCHEMA, collection, &[])
 }
 
+pub(super) fn row_schema_prefix() -> Vec<u8> {
+    prefix(FAMILY_ROW_SCHEMA, &[])
+}
+
 pub(super) fn projection_key(collection: &str) -> Vec<u8> {
     scoped_key(FAMILY_PROJECTION, collection, &[])
 }
@@ -666,6 +670,10 @@ pub(super) fn runtime_feedback_prefix() -> Vec<u8> {
 
 pub(super) fn collection_metadata_key(name: &str) -> Vec<u8> {
     scoped_key(FAMILY_COLLECTION_METADATA, name, &[])
+}
+
+pub(super) fn collection_metadata_prefix() -> Vec<u8> {
+    prefix(FAMILY_COLLECTION_METADATA, &[])
 }
 
 pub(super) fn column_store_collection_prefix(relation_id: u64) -> Vec<u8> {

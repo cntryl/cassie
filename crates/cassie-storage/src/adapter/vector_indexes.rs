@@ -200,6 +200,45 @@ impl Midge {
         let collection = self.canonical_collection_name(collection);
         let (relation_id, field_id) = self.vector_storage_ids(&collection, field)?;
         let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let state = Self::load_vector_index_state_from_tx(&tx, relation_id, field_id)?;
+        let Some(state) = state else {
+            return Ok(None);
+        };
+        if state.built_generation != self.collection_generation(&collection)? {
+            return Ok(None);
+        }
+        Ok(Some(state))
+    }
+
+    pub(super) fn hydrate_restored_vector_index(
+        tx: &super::AdapterTransaction,
+        record: &mut VectorIndexRecord,
+    ) -> Result<(), CassieError> {
+        let schema = Self::load_row_schema_from_tx(tx, &record.collection)?.ok_or_else(|| {
+            CassieError::Parse(format!(
+                "missing row schema for vector index on '{}'",
+                record.collection
+            ))
+        })?;
+        let field_id = vector_field_id(&schema, &record.field)?;
+        let Some(state) = Self::load_vector_index_state_from_tx(tx, schema.relation_id, field_id)?
+        else {
+            return Ok(());
+        };
+        if state.built_generation
+            == Self::load_collection_generation_from_tx(tx, &record.collection)?
+        {
+            record.metadata.hnsw_graph = state.hnsw_graph;
+            record.metadata.ivfflat_training = state.ivfflat_training;
+        }
+        Ok(())
+    }
+
+    fn load_vector_index_state_from_tx(
+        tx: &super::AdapterTransaction,
+        relation_id: u64,
+        field_id: u32,
+    ) -> Result<Option<VectorIndexState>, CassieError> {
         let Some(raw) = tx
             .get(&Self::vector_index_state_key(relation_id, field_id))
             .map_err(CassieError::from)?
@@ -209,21 +248,16 @@ impl Midge {
         let persisted = decode_vector_index_state(&raw)?;
         let hnsw_graph = persisted
             .hnsw_graph
-            .map(|manifest| load_hnsw_manifest(&tx, relation_id, field_id, manifest))
+            .map(|manifest| load_hnsw_manifest(tx, relation_id, field_id, manifest))
             .transpose()?;
         let state = VectorIndexState {
             built_generation: persisted.built_generation,
             hnsw_graph,
             ivfflat_training: persisted
                 .ivfflat_training
-                .map(|manifest| {
-                    ivfflat::load_ivfflat_manifest(&tx, relation_id, field_id, manifest)
-                })
+                .map(|manifest| ivfflat::load_ivfflat_manifest(tx, relation_id, field_id, manifest))
                 .transpose()?,
         };
-        if state.built_generation != self.collection_generation(&collection)? {
-            return Ok(None);
-        }
         Ok(Some(state))
     }
 

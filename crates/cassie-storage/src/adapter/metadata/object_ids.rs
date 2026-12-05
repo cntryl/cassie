@@ -11,33 +11,31 @@ impl Midge {
     pub(in crate::adapter) fn allocate_object_id_to_tx(
         tx: &mut AdapterTransaction,
     ) -> Result<u64, CassieError> {
-        Self::allocate_object_ids_to_tx(tx).map(|[id]| id)
+        Self::allocate_object_ids_to_tx(tx, 0).map(|[id]| id)
     }
 
-    fn allocate_object_ids_to_tx<const COUNT: usize>(
+    pub(in crate::adapter) fn allocate_object_ids_to_tx<const COUNT: usize>(
         tx: &mut AdapterTransaction,
+        floor: u64,
     ) -> Result<[u64; COUNT], CassieError> {
-        let key = key_encoding::object_id_counter_key();
-        let mut current = tx
-            .get(&key)
-            .map_err(CassieError::from)?
-            .map_or(Ok(0_u64), |raw| {
-                serde_json::from_slice(&raw).map_err(|error| {
-                    CassieError::Parse(format!("invalid object id counter: {error}"))
-                })
-            })?;
+        let mut current = load_object_id_counter(tx)?.max(floor);
         let mut ids = [0; COUNT];
         for id in &mut ids {
             current = next_catalog_object_id(current)?;
             *id = current;
         }
-        tx.put(
-            key,
-            serde_json::to_vec(&current).map_err(|error| CassieError::Parse(error.to_string()))?,
-            None,
-        )
-        .map_err(CassieError::from)?;
+        save_object_id_counter(tx, current)?;
         Ok(ids)
+    }
+
+    pub(in crate::adapter) fn reserve_imported_object_ids(
+        tx: &mut AdapterTransaction,
+        floor: u64,
+    ) -> Result<(), CassieError> {
+        if floor != 0 && floor > load_object_id_counter(tx)? {
+            save_object_id_counter(tx, floor)?;
+        }
+        Ok(())
     }
 
     /// Allocates one stable catalog object identity from the persistent counter.
@@ -64,11 +62,29 @@ impl Midge {
 
     fn allocate_object_ids_once<const COUNT: usize>(&self) -> Result<[u64; COUNT], CassieError> {
         let mut tx = self.begin_schema_rw_tx()?;
-        let ids = Self::allocate_object_ids_to_tx(&mut tx)?;
+        let ids = Self::allocate_object_ids_to_tx(&mut tx, 0)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
         Ok(ids)
     }
+}
+
+fn load_object_id_counter(tx: &AdapterTransaction) -> Result<u64, CassieError> {
+    tx.get(&key_encoding::object_id_counter_key())
+        .map_err(CassieError::from)?
+        .map_or(Ok(0), |raw| {
+            serde_json::from_slice(&raw)
+                .map_err(|error| CassieError::Parse(format!("invalid object id counter: {error}")))
+        })
+}
+
+fn save_object_id_counter(tx: &mut AdapterTransaction, current: u64) -> Result<(), CassieError> {
+    tx.put(
+        key_encoding::object_id_counter_key(),
+        serde_json::to_vec(&current).map_err(|error| CassieError::Parse(error.to_string()))?,
+        None,
+    )
+    .map_err(CassieError::from)
 }
 
 fn next_catalog_object_id(current: u64) -> Result<u64, CassieError> {

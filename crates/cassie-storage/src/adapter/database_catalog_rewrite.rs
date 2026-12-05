@@ -1,6 +1,38 @@
-use super::CassieError;
+use super::{
+    index_publication::PendingIndexPublication, key_encoding, CassieError, Midge, RawStorageEntry,
+};
+use crate::catalog::{
+    canonical_relation_name, canonical_schema_name, parse_name, IndexMeta, ParsedName, ViewMeta,
+};
 
 const DATABASE_NAME_COMPONENT_INDEX: usize = 3;
+
+pub(super) fn scoped_database_catalog_entries(
+    entries: Vec<RawStorageEntry>,
+    database: &str,
+) -> Result<Vec<RawStorageEntry>, CassieError> {
+    let mut scoped = Vec::new();
+    for (key, value) in entries {
+        if !catalog_entry_belongs_to_database(&key, &value, database) {
+            continue;
+        }
+        if matches!(key_family(&key), Some("collections" | "namespaces")) {
+            let values: Vec<String> = serde_json::from_slice(&value).map_err(|error| {
+                CassieError::Parse(format!("invalid database catalog list: {error}"))
+            })?;
+            let owned = values
+                .into_iter()
+                .filter(|value| catalog_name_belongs_to_database(value, database))
+                .collect::<Vec<_>>();
+            let value = serde_json::to_vec(&owned)
+                .map_err(|error| CassieError::Parse(error.to_string()))?;
+            scoped.push((key, value));
+        } else {
+            scoped.push((key, value));
+        }
+    }
+    Ok(scoped)
+}
 
 pub(super) fn key_components(key: &[u8]) -> impl Iterator<Item = &[u8]> {
     key.split(|byte| *byte == cntryl_lexkey::LexKey::SEPARATOR)
@@ -126,7 +158,15 @@ pub fn is_database_catalog_entry(key: &[u8]) -> bool {
 }
 
 pub(super) fn catalog_name_belongs_to_database(name: &str, database: &str) -> bool {
-    catalog_name_component_belongs_to_database(name.as_bytes(), database)
+    match parse_name(name) {
+        Ok(
+            ParsedName::SchemaQualified { schema: owner, .. }
+            | ParsedName::DatabaseQualified {
+                database: owner, ..
+            },
+        ) => owner.eq_ignore_ascii_case(database),
+        _ => false,
+    }
 }
 
 fn catalog_name_component_belongs_to_database(name: &[u8], database: &str) -> bool {
@@ -138,8 +178,7 @@ fn catalog_name_component_belongs_to_database(name: &[u8], database: &str) -> bo
 }
 
 /// Retargets a restored data-plane record that embeds its owning database name.
-/// Object comments carry their database in the payload; other records pass
-/// through unchanged.
+/// Object comments and extensions carry their database in the payload.
 ///
 /// # Errors
 /// Returns an error when a database key or persisted metadata cannot be rewritten.
@@ -169,12 +208,32 @@ pub fn rewrite_database_data_entry(
                 .into(),
         ));
     }
-    if key_family(key) != Some("object-comment") {
-        return Ok(value.to_vec());
+    match key_family(key) {
+        Some("object-comment") => {
+            let mut metadata: crate::catalog::ObjectCommentMeta = serde_json::from_slice(value)
+                .map_err(|error| {
+                    CassieError::Parse(format!("invalid object comment in image: {error}"))
+                })?;
+            metadata.address.database = target.to_ascii_lowercase();
+            serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))
+        }
+        Some("extension") => rewrite_extension(value, target),
+        _ => Ok(value.to_vec()),
     }
-    let mut metadata: crate::catalog::ObjectCommentMeta = serde_json::from_slice(value)
-        .map_err(|error| CassieError::Parse(format!("invalid object comment in image: {error}")))?;
-    metadata.address.database = target.to_ascii_lowercase();
+}
+
+fn rewrite_extension(raw: &[u8], target: &str) -> Result<Vec<u8>, CassieError> {
+    let mut metadata = Midge::decode_extension_metadata(raw)?;
+    let Ok(ParsedName::SchemaQualified { name: schema, .. } | ParsedName::Unqualified(schema)) =
+        parse_name(&metadata.schema)
+    else {
+        return Err(CassieError::Parse(format!(
+            "invalid extension schema '{}': expected a database-local schema",
+            metadata.schema
+        )));
+    };
+    target.clone_into(&mut metadata.database);
+    metadata.schema = canonical_schema_name(target, &schema);
     serde_json::to_vec(&metadata).map_err(|error| CassieError::Parse(error.to_string()))
 }
 
@@ -210,6 +269,9 @@ pub(super) fn rewrite_catalog_value(
     if matches!(family, "projection-event") {
         return Ok(raw.to_vec());
     }
+    if family == "view" {
+        return rewrite_view(raw, source, target);
+    }
     let mut value: serde_json::Value = serde_json::from_slice(raw).map_err(|error| {
         CassieError::Parse(format!("invalid database catalog image value: {error}"))
     })?;
@@ -238,7 +300,7 @@ pub(super) fn rewrite_catalog_value(
         "schema-operation" => {
             rewrite_fields(&mut value, &["current_name", "next_name"], source, target);
         }
-        "view" | "sequence" | "function" | "procedure" | "namespace" | "collection-meta" => {
+        "sequence" | "function" | "procedure" | "namespace" | "collection-meta" => {
             rewrite_fields(&mut value, &["name"], source, target);
         }
         "constraints" => rewrite_constraints(&mut value, source, target),
@@ -257,6 +319,39 @@ pub(super) fn rewrite_catalog_value(
         }
     }
     serde_json::to_vec(&value).map_err(|error| CassieError::Parse(error.to_string()))
+}
+
+pub(super) fn rewrite_index_catalog_entry(
+    family: &str,
+    raw: &[u8],
+    source: &str,
+    target: &str,
+) -> Result<RawStorageEntry, CassieError> {
+    let value = rewrite_catalog_value(family, raw, source, target)?;
+    // The index name is itself a scoped identifier stored in a single
+    // LexKey component. Rebuild the key from the retargeted definition.
+    let key = if family == "index" {
+        serde_json::from_slice::<IndexMeta>(&value)
+            .map(|index| key_encoding::index_key(&index.collection, &index.name))
+    } else {
+        serde_json::from_slice::<PendingIndexPublication>(&value).map(|pending| {
+            key_encoding::index_publication_key(&pending.index.collection, &pending.index.name)
+        })
+    }
+    .map_err(|error| CassieError::Parse(format!("invalid restored {family} record: {error}")))?;
+    Ok((key, value))
+}
+
+fn rewrite_view(raw: &[u8], source: &str, target: &str) -> Result<Vec<u8>, CassieError> {
+    let mut view: ViewMeta = serde_json::from_slice(raw)
+        .map_err(|error| CassieError::Parse(format!("invalid view in database image: {error}")))?;
+    view.name = rewrite_scoped_name(&view.name, source, target);
+    if !view.function_dependency_database.is_empty()
+        || !view.function_dependency_search_path.is_empty()
+    {
+        target.clone_into(&mut view.function_dependency_database);
+    }
+    serde_json::to_vec(&view).map_err(|error| CassieError::Parse(error.to_string()))
 }
 
 fn rewrite_index_publication(value: &mut serde_json::Value, source: &str, target: &str) {
@@ -358,14 +453,18 @@ fn rewrite_string_values(values: &mut [serde_json::Value], source: &str, target:
 }
 
 fn rewrite_scoped_name(value: &str, source: &str, target: &str) -> String {
-    let has_source_prefix = value
-        .get(..source.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(source))
-        && value.as_bytes().get(source.len()) == Some(&b'.');
-    if has_source_prefix {
-        format!("{target}{}", &value[source.len()..])
-    } else {
-        value.to_string()
+    match parse_name(value) {
+        Ok(ParsedName::DatabaseQualified {
+            database,
+            schema,
+            name,
+        }) if database.eq_ignore_ascii_case(source) => {
+            canonical_relation_name(target, &schema, &name)
+        }
+        Ok(ParsedName::SchemaQualified { schema, name }) if schema.eq_ignore_ascii_case(source) => {
+            canonical_schema_name(target, &name)
+        }
+        _ => value.to_owned(),
     }
 }
 
@@ -384,22 +483,17 @@ pub(super) fn rewrite_string_list(
                     "database image catalog name '{value}' is outside source database '{source}'"
                 )));
             }
-            Ok(rewrite_catalog_name(&value, source, target))
+            Ok(rewrite_scoped_name(&value, source, target))
         })
         .collect()
-}
-
-fn rewrite_catalog_name(value: &str, source: &str, target: &str) -> String {
-    value
-        .get(source.len()..)
-        .map_or_else(|| target.to_string(), |suffix| format!("{target}{suffix}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        is_database_catalog_entry, rewrite_catalog_value, rewrite_database_data_entry,
-        rewrite_key_component,
+        is_database_catalog_entry, key_encoding, rewrite_catalog_value,
+        rewrite_database_data_entry, rewrite_index_catalog_entry, rewrite_key_component,
+        PendingIndexPublication,
     };
 
     #[test]
@@ -598,6 +692,44 @@ mod tests {
             rewritten["vector_backfill"]["vector_index"]["collection"],
             "restored.public.items"
         );
+    }
+
+    #[test]
+    fn should_retarget_a_pending_index_publication_key() {
+        // Arrange
+        let value = serde_json::json!({
+            "state": "Prepared",
+            "index": {
+                "collection": "analytics.public.items",
+                "name": "analytics.public.items_by_value",
+                "field": "value",
+                "kind": "scalar",
+                "unique": false,
+                "options": {}
+            },
+            "target_generation": 7
+        });
+
+        // Act
+        let (key, payload) = rewrite_index_catalog_entry(
+            "index-publication",
+            &serde_json::to_vec(&value).unwrap(),
+            "analytics",
+            "restored",
+        )
+        .expect("retarget the prepared record");
+        let pending: PendingIndexPublication = serde_json::from_slice(&payload).unwrap();
+
+        // Assert
+        assert_eq!(
+            key,
+            key_encoding::index_publication_key(
+                "restored.public.items",
+                "restored.public.items_by_value"
+            )
+        );
+        assert_eq!(pending.index.name, "restored.public.items_by_value");
+        assert_eq!(pending.target_generation, 7);
     }
 
     #[test]

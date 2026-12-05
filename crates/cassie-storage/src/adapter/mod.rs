@@ -423,6 +423,8 @@ pub use databases::DatabaseCreateOutcome;
 pub(super) use databases::DatabaseFamily;
 pub use databases::StagedDatabaseFamily;
 #[doc(hidden)]
+pub use databases::{RestoredCollection, RestoredDatabaseCatalog};
+#[doc(hidden)]
 pub use storage_conversion::ConversionReport;
 pub mod documents;
 #[cfg(feature = "storage-test-hooks")]
@@ -598,12 +600,19 @@ impl Midge {
             .family(layout.schema.id())
             .with_current_operation(|| {
                 let mut tx = self.begin_schema_rw_tx()?;
-                let next = Self::load_schema_epoch_from_tx(&tx)?.saturating_add(1);
-                Self::save_schema_epoch_to_tx(&mut tx, next)?;
+                let next = Self::advance_schema_epoch_in_tx(&mut tx)?;
                 tx.commit(self.write_options_buffered())
                     .map_err(CassieError::from)?;
                 Ok(next)
             })
+    }
+
+    fn advance_schema_epoch_in_tx(
+        tx: &mut crate::adapter::AdapterTransaction,
+    ) -> Result<u64, CassieError> {
+        let next = Self::load_schema_epoch_from_tx(tx)?.saturating_add(1);
+        Self::save_schema_epoch_to_tx(tx, next)?;
+        Ok(next)
     }
 
     fn load_collections(

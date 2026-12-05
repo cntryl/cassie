@@ -323,14 +323,14 @@ pub(crate) fn drop_database(
     statement: &DropDatabaseStatement,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
-    if statement.if_exists && !cassie.catalog.database_exists(&statement.name) {
-        return empty_command("DROP DATABASE", controls);
-    }
-    if cassie.midge.get_database(&statement.name)?.is_none() {
+    let Some(database) = cassie.midge.get_database(&statement.name)? else {
+        if statement.if_exists {
+            return empty_command("DROP DATABASE", controls);
+        }
         return Err(QueryError::General(
             "database metadata is unavailable".to_string(),
         ));
-    }
+    };
     let Some(session) = session else {
         return Err(QueryError::General(
             "DROP DATABASE requires a session".to_string(),
@@ -345,7 +345,9 @@ pub(crate) fn drop_database(
             statement.name
         )));
     }
-    if !database_is_empty(cassie, &statement.name) {
+    if cassie.catalog.get_database(&statement.name).as_ref() == Some(&database)
+        && !database_is_empty(cassie, &statement.name)
+    {
         return Err(QueryError::General(format!(
             "database '{}' is not empty",
             statement.name
@@ -355,7 +357,7 @@ pub(crate) fn drop_database(
     let output = empty_command("DROP DATABASE", controls)?;
     cassie
         .midge
-        .drop_database_with_retirement(&statement.name, |database| {
+        .drop_database_owner_with_retirement(&database, |database| {
             unregister_retired_database(cassie, database);
         })?;
     Ok(output)
@@ -377,6 +379,9 @@ fn unregister_retired_database(cassie: &Cassie, database: &crate::catalog::Datab
     cassie.catalog.unregister_composite_types_for_database(name);
     cassie.catalog.unregister_domain_types_for_database(name);
     cassie.catalog.unregister_enum_types_for_database(name);
+    for extension in cassie.catalog.list_extensions_for_database(name) {
+        cassie.catalog.unregister_extension(name, &extension.name);
+    }
     cassie.catalog.unregister_database(name);
 }
 

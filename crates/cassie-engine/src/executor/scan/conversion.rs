@@ -122,6 +122,7 @@ pub(super) fn check_controls(controls: &QueryExecutionControls) -> Result<(), Qu
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum FallbackReport {
     Record,
     // A cursor-driven scan may convert one row per call. Its opener already

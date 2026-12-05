@@ -89,6 +89,7 @@ pub(super) async fn run_batch(
             SimpleStatement {
                 sql: statement,
                 frontend_sql: Arc::clone(&frontend_sql),
+                parsed: &parsed,
                 notice,
                 trace: &trace,
                 finishes_query: index + 1 == statement_count,
@@ -113,6 +114,7 @@ pub(super) async fn run_batch(
 struct SimpleStatement<'a> {
     sql: String,
     frontend_sql: Arc<str>,
+    parsed: &'a ParsedStatement,
     notice: Option<WireNotice>,
     trace: &'a tracing::Span,
     finishes_query: bool,
@@ -134,6 +136,7 @@ async fn execute_simple_statement(
     let SimpleStatement {
         sql,
         frontend_sql,
+        parsed,
         notice,
         trace,
         finishes_query,
@@ -141,17 +144,28 @@ async fn execute_simple_statement(
     let registration = state.backend_registration.as_ref().ok_or(())?;
     let cancellation = registration.begin_query();
     let cancellation_handle = cancellation.handle();
-    let execution_session = session.clone();
-    session.note_operation_worker_started();
-    let query_result =
-        run_pgwire_blocking(Arc::clone(&cassie), "pgwire_simple_query", move |cassie| {
-            cassie.execute_pgwire_sql_retaining_controls(
-                &execution_session,
-                (&sql, &frontend_sql),
-                &cancellation_handle,
-            )
-        })
-        .await;
+    let admission = super::blocking::prepare_pgwire_worker(
+        &cassie,
+        session,
+        &parsed.statement,
+        &cancellation_handle,
+    )
+    .await;
+    let query_result = match admission {
+        Ok(admission) => {
+            let execution_session = session.clone();
+            session.note_operation_worker_started();
+            run_pgwire_blocking(Arc::clone(&cassie), "pgwire_simple_query", move |cassie| {
+                cassie.execute_admitted_pgwire_sql_retaining_controls(
+                    &execution_session,
+                    (&sql, &frontend_sql),
+                    (&cancellation_handle, admission),
+                )
+            })
+            .await
+        }
+        Err(error) => Err(error),
+    };
     #[cfg(test)]
     super::wire_failure_test_hooks::after_worker(&cassie, session);
     let registration =

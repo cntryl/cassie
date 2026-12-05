@@ -8,6 +8,18 @@ use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+tokio::task_local! {
+    static QUERY_ADMISSION_SHUTDOWN: Arc<Shutdown>;
+}
+
+pub(super) async fn wait_for_query_admission_shutdown() {
+    if let Ok(shutdown) = QUERY_ADMISSION_SHUTDOWN.try_with(Arc::clone) {
+        shutdown.wait().await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// # Errors
 ///
 /// Returns an error when validation, storage, or execution fails.
@@ -204,7 +216,7 @@ async fn serve(
                         let iam = startup.iam.clone();
                         let shutdown = Arc::clone(&shutdown);
                         connections.spawn(async move {
-                            let () = crate::pgwire::connection::worker_lease::with_drained_connection_lease(
+                            let connection = crate::pgwire::connection::worker_lease::with_drained_connection_lease(
                                 permit,
                                 crate::pgwire::connection::worker_lease::with_handshake_lease(handshake, Box::pin(crate::pgwire::connection::run_connection_with_iam(
                                     socket,
@@ -215,7 +227,8 @@ async fn serve(
                                     iam,
                                     &shutdown,
                                 ))),
-                            ).await;
+                            );
+                            QUERY_ADMISSION_SHUTDOWN.scope(Arc::clone(&shutdown), connection).await;
                         });
                     }
                     Err(e) => {

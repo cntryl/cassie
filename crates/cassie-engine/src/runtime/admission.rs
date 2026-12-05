@@ -1,7 +1,42 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use super::RuntimeState;
+use super::{QueryCancellationHandle, QueryExecutionControls, RuntimeState};
+use crate::app::CassieError;
+use std::time::Instant;
+
+/// The statement controls and its pre-worker admission outcome travel together.
+#[doc(hidden)]
+pub struct PgwireQueryAdmission {
+    pub(crate) started: Instant,
+    pub(crate) controls: QueryExecutionControls,
+    pub(crate) worker: PgwireWorkerAdmission,
+}
+
+pub(crate) enum PgwireWorkerAdmission {
+    Reserved(QueryWorkerPermit),
+    CompleteTransaction,
+    Refused(CassieError),
+}
+
+/// Holds shared execution capacity before the blocking worker takes ownership.
+/// It does not enter the schema epoch until SQL execution starts.
+pub(crate) struct QueryWorkerPermit(Arc<RuntimeState>);
+
+impl QueryWorkerPermit {
+    pub(crate) fn belongs_to(&self, runtime: &Arc<RuntimeState>) -> bool {
+        Arc::ptr_eq(&self.0, runtime)
+    }
+}
+
+impl Drop for QueryWorkerPermit {
+    fn drop(&mut self) {
+        self.0.active_query_permits.fetch_sub(1, Ordering::SeqCst);
+        // Only admitted sockets can wait. Wake all so a woken waiter that is
+        // canceled cannot strand unused capacity behind its peers.
+        self.0.query_permit_released.notify_waiters();
+    }
+}
 
 pub struct OverflowGuard {
     runtime: Arc<RuntimeState>,
@@ -113,12 +148,18 @@ impl RuntimeState {
     ///
     /// Panics if the runtime metrics mutex is poisoned.
     pub fn try_begin_running_query(self: &Arc<Self>) -> Option<super::RunningQueryGuard> {
+        let Some(permit) = self.try_reserve_query_worker() else {
+            self.record_query_admission_rejection();
+            return None;
+        };
+        Some(self.begin_reserved_query(permit))
+    }
+
+    fn try_reserve_query_worker(self: &Arc<Self>) -> Option<QueryWorkerPermit> {
         let limit = self.limits.max_query_workers.max(1) as u64;
         let mut active = self.active_query_permits.load(Ordering::SeqCst);
         loop {
             if active >= limit {
-                let mut metrics = self.metrics.lock().expect("runtime metrics");
-                metrics.runtime.query_admission_rejections += 1;
                 return None;
             }
             match self.active_query_permits.compare_exchange_weak(
@@ -127,22 +168,48 @@ impl RuntimeState {
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             ) {
-                Ok(_) => break,
+                Ok(_) => return Some(QueryWorkerPermit(Arc::clone(self))),
                 Err(observed) => active = observed,
             }
         }
+    }
 
-        let schema_epoch = self.schema_epoch();
-        self.schema_epochs.begin(schema_epoch);
+    pub(crate) async fn reserve_pgwire_query_worker(
+        self: &Arc<Self>,
+        controls: &QueryExecutionControls,
+        cancellation: &QueryCancellationHandle,
+        wait_until: Instant,
+    ) -> Result<Option<QueryWorkerPermit>, CassieError> {
+        controls.check_interruption()?;
+        let deadline = controls
+            .deadline
+            .map_or(wait_until, |deadline| deadline.min(wait_until));
+        let ready = async {
+            loop {
+                let released = self.query_permit_released.notified();
+                tokio::pin!(released);
+                // Register before rechecking the shared cap so a release in
+                // between the failed acquisition and await cannot be lost.
+                released.as_mut().enable();
+                if let Some(permit) = self.try_reserve_query_worker() {
+                    return Some(permit);
+                }
+                released.await;
+            }
+        };
+        let permit = tokio::select! {
+            biased;
+            () = cancellation.wait_canceled() => None,
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => None,
+            permit = ready => permit,
+        };
+        controls.check_interruption()?;
+        Ok(permit.filter(|_| Instant::now() < wait_until))
+    }
+
+    pub(crate) fn record_query_admission_rejection(&self) {
         let mut metrics = self.metrics.lock().expect("runtime metrics");
-        metrics.runtime.running_queries += 1;
-        metrics.runtime.query_admission_permits += 1;
-        drop(metrics);
-        Some(super::RunningQueryGuard {
-            runtime: Arc::clone(self),
-            schema_epoch,
-            admission_tracked: true,
-        })
+        metrics.runtime.query_admission_rejections += 1;
     }
 }
 
@@ -252,6 +319,114 @@ mod tests {
 
         // Assert
         assert!(replacement.is_some());
+    }
+
+    #[test]
+    fn should_wake_the_remaining_query_waiter_after_cancellation() {
+        use std::future::{poll_fn, Future};
+        use std::pin::pin;
+        use std::task::Poll;
+        use std::time::{Duration, Instant};
+
+        use super::{CassieError, QueryCancellationHandle, QueryExecutionControls};
+
+        // Arrange
+        let limits = CassieRuntimeLimits {
+            max_query_workers: 1,
+            ..CassieRuntimeLimits::default()
+        };
+        let runtime = Arc::new(RuntimeState::new(limits.clone()).expect("query runtime"));
+        let held = runtime.try_begin_running_query().expect("sole worker");
+        let canceled = QueryCancellationHandle::new();
+        let surviving = QueryCancellationHandle::new();
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(5);
+        let canceled_controls =
+            QueryExecutionControls::with_cancellation(&limits, started, canceled.clone());
+        let surviving_controls =
+            QueryExecutionControls::with_cancellation(&limits, started, surviving.clone());
+
+        // Act
+        let (canceled_result, reserved) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("async runtime")
+            .block_on(async {
+                let mut first = pin!(runtime.reserve_pgwire_query_worker(
+                    &canceled_controls,
+                    &canceled,
+                    deadline,
+                ));
+                let mut second = pin!(runtime.reserve_pgwire_query_worker(
+                    &surviving_controls,
+                    &surviving,
+                    deadline,
+                ));
+                assert!(poll_fn(|cx| Poll::Ready(first.as_mut().poll(cx)))
+                    .await
+                    .is_pending());
+                assert!(poll_fn(|cx| Poll::Ready(second.as_mut().poll(cx)))
+                    .await
+                    .is_pending());
+                canceled.cancel();
+                drop(held);
+                (first.await, second.await.expect("uncanceled waiter"))
+            });
+        let prepared = runtime.snapshot().runtime.running_queries;
+        let running = runtime.begin_reserved_query(reserved.expect("surviving reservation"));
+        let active = runtime.snapshot().runtime.running_queries;
+        drop(running);
+
+        // Assert
+        assert!(matches!(canceled_result, Err(CassieError::QueryCanceled)));
+        assert_eq!(
+            prepared, 0,
+            "reserve capacity before entering the schema epoch"
+        );
+        assert_eq!(active, 1);
+        assert!(runtime.try_begin_running_query().is_some());
+    }
+
+    #[test]
+    fn should_distinguish_a_worker_wait_limit_from_the_query_deadline() {
+        use std::time::Instant;
+
+        use super::{CassieError, QueryCancellationHandle, QueryExecutionControls};
+
+        // Arrange
+        let limits = CassieRuntimeLimits {
+            max_query_workers: 1,
+            ..CassieRuntimeLimits::default()
+        };
+        let runtime = Arc::new(RuntimeState::new(limits.clone()).expect("query runtime"));
+        let held = runtime.try_begin_running_query().expect("sole worker");
+        let cancellation = QueryCancellationHandle::new();
+        let now = Instant::now();
+        let mut controls =
+            QueryExecutionControls::with_cancellation(&limits, now, cancellation.clone());
+        controls.deadline = None;
+
+        // Act
+        let (capacity, query) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("async runtime")
+            .block_on(async {
+                let capacity = runtime
+                    .reserve_pgwire_query_worker(&controls, &cancellation, now)
+                    .await;
+                controls.deadline = Some(now);
+                let query = runtime
+                    .reserve_pgwire_query_worker(&controls, &cancellation, now)
+                    .await;
+                (capacity, query)
+            });
+        drop(held);
+
+        // Assert
+        assert!(matches!(capacity, Ok(None)));
+        assert!(matches!(query, Err(CassieError::DeadlineExceeded)));
+        assert!(runtime.try_begin_running_query().is_some());
     }
 
     #[test]

@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use super::RuntimeState;
+use super::{QueryWorkerPermit, RuntimeState};
 
 #[derive(Debug, Default)]
 pub(super) struct SchemaEpochTracker {
@@ -12,13 +11,12 @@ pub(super) struct SchemaEpochTracker {
 pub struct RunningQueryGuard {
     pub(super) runtime: Arc<RuntimeState>,
     pub(super) schema_epoch: u64,
-    pub(super) admission_tracked: bool,
+    _permit: Option<QueryWorkerPermit>,
 }
 
 impl Drop for RunningQueryGuard {
     fn drop(&mut self) {
-        self.runtime
-            .finish_running_query(self.schema_epoch, self.admission_tracked);
+        self.runtime.finish_running_query(self.schema_epoch);
     }
 }
 
@@ -53,25 +51,36 @@ impl RuntimeState {
     ///
     /// Panics if an internal invariant required by this operation is violated.
     pub fn begin_running_query(self: &Arc<Self>) -> RunningQueryGuard {
+        self.begin_query(None)
+    }
+
+    pub(crate) fn begin_reserved_query(
+        self: &Arc<Self>,
+        permit: QueryWorkerPermit,
+    ) -> RunningQueryGuard {
+        self.begin_query(Some(permit))
+    }
+
+    fn begin_query(self: &Arc<Self>, permit: Option<QueryWorkerPermit>) -> RunningQueryGuard {
         let schema_epoch = self.schema_epoch();
         self.schema_epochs.begin(schema_epoch);
         {
             let mut metrics = self.metrics.lock().expect("runtime metrics");
             metrics.runtime.running_queries += 1;
+            if permit.is_some() {
+                metrics.runtime.query_admission_permits += 1;
+            }
         }
 
         RunningQueryGuard {
             runtime: Arc::clone(self),
             schema_epoch,
-            admission_tracked: false,
+            _permit: permit,
         }
     }
 
-    fn finish_running_query(&self, schema_epoch: u64, admission_tracked: bool) {
+    fn finish_running_query(&self, schema_epoch: u64) {
         self.schema_epochs.finish(schema_epoch);
-        if admission_tracked {
-            self.active_query_permits.fetch_sub(1, Ordering::SeqCst);
-        }
         let mut metrics = self.metrics.lock().expect("runtime metrics");
         metrics.runtime.running_queries = metrics.runtime.running_queries.saturating_sub(1);
     }

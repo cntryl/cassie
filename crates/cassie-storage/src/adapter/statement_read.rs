@@ -408,6 +408,26 @@ impl Midge {
         Self::load_projection_metadata_from_tx(&tx, &projection)
     }
 
+    /// Reads a physical analytical output's schema from the installed statement snapshot.
+    /// There is no fresh read fallback or retained view with current descriptors.
+    /// # Errors
+    /// Returns an error if the pinned row descriptor cannot be read or decoded.
+    pub fn statement_projection_output_schema(
+        &self,
+        output: &str,
+    ) -> Result<Option<cassie_core::types::Schema>, CassieError> {
+        let output = self.canonical_collection_name(output);
+        let Some(tx) = self
+            .statement_data_read_for_collection(&output)
+            .filter(|tx| !tx.uses_current_descriptors())
+        else {
+            return Ok(None);
+        };
+        Ok(Self::load_row_schema_from_tx(&tx, &output)?
+            .filter(|schema| schema.relation_id != 0)
+            .map(|schema| schema.active_schema()))
+    }
+
     /// Reads physical identity and generation from the installed statement
     /// snapshot, if it covers this collection and identifies its owner.
     /// # Errors

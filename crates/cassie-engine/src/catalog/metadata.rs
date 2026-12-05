@@ -460,6 +460,9 @@ impl Catalog {
 
     #[must_use]
     pub fn get_schema(&self, collection: &str) -> Option<CollectionSchema> {
+        if let Some(schema) = self.inspect_analytical_output_schema(collection, Clone::clone) {
+            return Some(schema);
+        }
         let schemas = self.schemas.read();
         if let Some(schema) = schemas.get(collection).cloned() {
             return Some(schema);

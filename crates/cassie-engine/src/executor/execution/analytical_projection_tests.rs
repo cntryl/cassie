@@ -117,3 +117,55 @@ fn should_route_an_uncontended_covered_expression_to_its_analytical_output() {
     assert_eq!(projection.last_state, "optimized");
     assert!(projection.last_projection.ends_with("analytical_output"));
 }
+
+#[test]
+fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
+    use crate::app::CassieError;
+    use crate::catalog::Catalog;
+    use crate::runtime::QueryExecutionControls;
+    use crate::types::{DataType, Schema};
+
+    // Arrange
+    let catalog = Catalog::new();
+    let alias = catalog.clone();
+    let other = Catalog::new();
+    let name = "internal_projection_output";
+    for live in [&catalog, &other] {
+        live.register_collection(name, vec![("amount".to_owned(), DataType::Text)]);
+    }
+    let config = CassieRuntimeConfig::default();
+    let controls = QueryExecutionControls::from_limits(&config.limits, std::time::Instant::now());
+    let scoped = |data_type| -> Schema { [("amount".to_owned(), data_type)].into_iter().collect() };
+    let column_type = |catalog: &Catalog| {
+        catalog.get_schema(name).expect("schema").fields[0]
+            .data_type
+            .clone()
+    };
+
+    // Act
+    let outer: Result<(), CassieError> = catalog.with_analytical_output_schema(
+        name.to_owned(),
+        scoped(DataType::Int),
+        &controls,
+        || {
+            assert_eq!(column_type(&alias), DataType::Int);
+            assert_eq!(column_type(&other), DataType::Text);
+            let inner: Result<(), CassieError> = alias.with_analytical_output_schema(
+                name.to_owned(),
+                scoped(DataType::Boolean),
+                &controls,
+                || {
+                    assert_eq!(column_type(&catalog), DataType::Boolean);
+                    Err(CassieError::Execution("nested query failed".to_owned()))
+                },
+            );
+            assert!(inner.is_err());
+            assert_eq!(column_type(&alias), DataType::Int);
+            Err(CassieError::Execution("outer query failed".to_owned()))
+        },
+    );
+
+    // Assert
+    assert!(outer.is_err());
+    assert_eq!(column_type(&alias), DataType::Text);
+}

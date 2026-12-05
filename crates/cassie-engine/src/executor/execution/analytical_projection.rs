@@ -28,7 +28,7 @@ pub(super) fn try_execute_analytical_projection(
         return Ok(None);
     }
 
-    let Some((projection_name, output_collection)) =
+    let Some((projection_name, output_collection, schema)) =
         covered_analytical_projection(cassie, source, plan)
     else {
         if let Some((projection, reason)) = analytical_projection_fallback(cassie, source, plan) {
@@ -46,8 +46,13 @@ pub(super) fn try_execute_analytical_projection(
     rewritten.source = QuerySource::Collection(
         crate::sql::IdentifierPath::parse(&output_collection).map_err(QueryError::General)?,
     );
-    rewritten.collection = output_collection;
-    let rows = super::execute_plan_with_outer_row(env, &rewritten, cte_context, None)?;
+    rewritten.collection.clone_from(&output_collection);
+    let rows = cassie.catalog.with_analytical_output_schema(
+        output_collection,
+        schema,
+        env.controls,
+        || super::execute_plan_with_outer_row(env, &rewritten, cte_context, None),
+    )?;
     cassie
         .runtime
         .record_mixed_execution_optimized(projection_name);
@@ -68,7 +73,10 @@ fn analytical_projection_fallback(
             return Some((candidate.collection, "stale-or-unverified".to_string()));
         };
         let materialized = projection.materialized.as_ref()?;
-        if fresh_output(cassie, &projection, &materialized.source_collections).is_none() {
+        let output = fresh_output(cassie, &projection, &materialized.source_collections);
+        if output.is_none_or(|name| {
+            verified_output_schema(cassie, name, &materialized.output_schema).is_none()
+        }) {
             return Some((projection.collection, "stale-or-unverified".to_string()));
         }
         let output_fields = materialized
@@ -89,7 +97,7 @@ fn covered_analytical_projection(
     cassie: &Cassie,
     source: &str,
     plan: &LogicalPlan,
-) -> Option<(String, String)> {
+) -> Option<(String, String, crate::types::Schema)> {
     if plan.command.is_some()
         || plan.distinct
         || !plan.distinct_on.is_empty()
@@ -123,11 +131,11 @@ fn covered_analytical_projection(
             .iter()
             .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
             .collect::<BTreeSet<_>>();
-        if needed.iter().all(|field| output_fields.contains(field)) {
-            Some((projection.collection.clone(), output.to_string()))
-        } else {
-            None
+        if !needed.iter().all(|field| output_fields.contains(field)) {
+            return None;
         }
+        let schema = verified_output_schema(cassie, output, &materialized.output_schema)?;
+        Some((projection.collection.clone(), output.to_string(), schema))
     })
 }
 
@@ -171,8 +179,8 @@ fn statement_projection(
         .midge
         .statement_projection_metadata(&candidate.collection)
         .ok()??;
-    // Execution binds the output through the current catalog. Use the base
-    // scan when its active output changed or is temporarily unpublished.
+    // Live activation and publication are selection gates. After selection
+    // execution binds the internal collection using the verified snapshot.
     (is_analytical_source(&projection, source)
         && projection.active_output_collection() == Some(output)
         && cassie.catalog.exists(output))
@@ -205,6 +213,26 @@ fn fresh_output<'a>(
         return None;
     }
     Some(&version.output_collection)
+}
+
+fn verified_output_schema(
+    cassie: &Cassie,
+    output: &str,
+    definition: &crate::types::Schema,
+) -> Option<crate::types::Schema> {
+    let schema = cassie
+        .midge
+        .statement_projection_output_schema(output)
+        .ok()??;
+    let same_shape = schema.fields.len() == definition.fields.len()
+        && schema
+            .fields
+            .iter()
+            .zip(&definition.fields)
+            .all(|(stored, expected)| {
+                stored.name == expected.name && stored.data_type == expected.data_type
+            });
+    same_shape.then_some(schema)
 }
 
 fn materialized_projection_maintenance_pending(cassie: &Cassie, source: &str) -> bool {

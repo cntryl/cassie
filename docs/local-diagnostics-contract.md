@@ -72,6 +72,16 @@ unknown commit and cannot cancel an admitted one, so Cassie does not either.
 4. Writes are accepted again once the store reopens. A client pool may reuse its
    connections, because the failed transaction left each session idle.
 
+## REST SQL deadlines
+
+An expired REST request deadline returns HTTP `408`. An independent SQL
+deadline that expires first returns HTTP `504`.
+
+Once SQL succeeds, Cassie stops applying the REST request timer to result
+construction, including reports from `EXPLAIN ANALYZE` statements that
+commit writes. Independent SQL deadlines and explicit cancellation still apply
+while Cassie builds the response.
+
 ## Metrics
 
 `GET /metrics` requires the normal authenticated admin boundary. `Cassie::metrics()` returns the

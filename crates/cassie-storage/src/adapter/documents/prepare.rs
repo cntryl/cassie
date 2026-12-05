@@ -326,7 +326,7 @@ pub(super) fn prepare_vector_writes(
         .transpose()?;
     let fields = Midge::vector_field_writes(
         indexes,
-        prepared
+        &prepared
             .iter()
             .map(|write| (write.id, write.normalized_records.as_slice())),
         display_collection,

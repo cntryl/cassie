@@ -153,7 +153,7 @@ impl Midge {
     /// Final normalized-vector state of each written document, per indexed field.
     pub(in crate::adapter) fn vector_field_writes<'a>(
         indexes: &[VectorIndexRecord],
-        writes: impl Iterator<Item = (&'a str, &'a [NormalizedVectorRecord])> + Clone,
+        writes: &(impl Iterator<Item = (&'a str, &'a [NormalizedVectorRecord])> + Clone),
         display_collection: Option<&str>,
     ) -> Vec<VectorFieldWrites> {
         indexes

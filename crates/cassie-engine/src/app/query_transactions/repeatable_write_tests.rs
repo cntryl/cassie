@@ -821,7 +821,7 @@ fn should_publish_staged_ddl_while_a_read_committed_update_waits_for_the_owner()
     // Assert
     assert_eq!(updated.rows(), &[vec![Value::Int64(2)]]);
     assert_eq!(visible.rows(), &[vec![Value::Int64(2)]]);
-    assert!(published_ddl.rows().is_empty());
+    assert_eq!(published_ddl.rows(), &[] as &[Vec<Value>]);
 }
 
 #[test]

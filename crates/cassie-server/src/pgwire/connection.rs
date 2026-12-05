@@ -94,7 +94,7 @@ use frontend_input::{DispatchAdmission, PgwireReader};
 use readers::read_frontend_message_after_tag;
 use readers::{
     read_accounted_frontend_message, read_frontend_message, read_frontend_tag,
-    read_password_message, read_startup_frame,
+    read_password_message, read_startup_frame, FrontendReadError,
 };
 use startup_params::{
     apply_startup_parameters, replication_mode, validate_startup_parameters, ReplicationMode,
@@ -755,14 +755,17 @@ async fn handle_sync_wait(
     };
     let (message, _body_memory) = match message {
         Ok(message) => message,
-        Err(HandshakeError::Closed) => return ConnectionStep::Break,
-        Err(HandshakeError::Fatal(message)) => {
+        Err(FrontendReadError::Frame(HandshakeError::Closed)) => return ConnectionStep::Break,
+        Err(FrontendReadError::Frame(HandshakeError::Fatal(message))) => {
             return fatal_framing_step(runtime, write_half, &message).await;
         }
         Err(
-            HandshakeError::Invalid(_)
-            | HandshakeError::InvalidEncoding(_)
-            | HandshakeError::Oversize(_),
+            FrontendReadError::Frame(
+                HandshakeError::Invalid(_)
+                | HandshakeError::InvalidEncoding(_)
+                | HandshakeError::Oversize(_),
+            )
+            | FrontendReadError::Memory { .. },
         ) => {
             return ConnectionStep::Continue(HandshakeState::Ready);
         }

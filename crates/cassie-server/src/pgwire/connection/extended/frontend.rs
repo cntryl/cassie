@@ -1,7 +1,7 @@
 //! One extended-protocol message retains its operation through async output.
 use super::super::frontend_input::DispatchAdmission;
-use super::super::read_accounted_frontend_message;
 use super::super::trace_parent::{prepared_marker, PREPARED_MARKER_NAME};
+use super::super::{read_accounted_frontend_message, readers::FrontendReadError};
 use super::{
     dispatch_message, write_error_response, Arc, AsyncWrite, Cassie, CassieSession, ConnectionStep,
     FrontendMessage, HandshakeError, HandshakeState, PgWireError, PgWireSeverity, PgwireReader,
@@ -35,23 +35,29 @@ async fn reject_frontend_read(
     state: &mut SessionState,
     awaiting_sync: &mut bool,
     session: &CassieSession,
-    error: HandshakeError,
+    error: FrontendReadError,
 ) -> ConnectionStep {
     let pg_error = match error {
-        HandshakeError::Closed => return ConnectionStep::Break,
-        HandshakeError::Fatal(message) => {
-            return super::super::fatal_framing_step(runtime, write_half, &message).await;
+        FrontendReadError::Memory { tag, message } => {
+            let code = if tag == b'P' { "53200" } else { "54000" };
+            PgWireError::new(PgWireSeverity::Error, code, message)
         }
-        HandshakeError::Oversize(message) => {
-            PgWireError::new(PgWireSeverity::Error, "54000", message)
-        }
-        HandshakeError::InvalidEncoding(message) => {
-            PgWireError::new(PgWireSeverity::Error, "22021", message)
-        }
-        HandshakeError::Invalid(error) => {
-            runtime.record_pgwire_protocol_error();
-            PgWireError::protocol(format!("invalid frontend message: {error}"))
-        }
+        FrontendReadError::Frame(error) => match error {
+            HandshakeError::Closed => return ConnectionStep::Break,
+            HandshakeError::Fatal(message) => {
+                return super::super::fatal_framing_step(runtime, write_half, &message).await;
+            }
+            HandshakeError::Oversize(message) => {
+                PgWireError::new(PgWireSeverity::Error, "54000", message)
+            }
+            HandshakeError::InvalidEncoding(message) => {
+                PgWireError::new(PgWireSeverity::Error, "22021", message)
+            }
+            HandshakeError::Invalid(error) => {
+                runtime.record_pgwire_protocol_error();
+                PgWireError::protocol(format!("invalid frontend message: {error}"))
+            }
+        },
     };
     fail_frontend_message(
         write_half,
@@ -114,7 +120,7 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
     };
     let (message, body_memory) = match message {
         Ok(message) => message,
-        Err(HandshakeError::Closed) => return ConnectionStep::Break,
+        Err(FrontendReadError::Frame(HandshakeError::Closed)) => return ConnectionStep::Break,
         Err(error) => {
             return reject_frontend_read(runtime, write_half, state, awaiting_sync, session, error)
                 .await;

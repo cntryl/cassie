@@ -59,7 +59,9 @@ fn should_preserve_sync_when_existing_input_uses_remaining_parse_or_bind_capacit
         ));
 
         // Assert
-        assert!(matches!(refused, Err(HandshakeError::Oversize(_))));
+        assert!(
+            matches!(refused, Err(FrontendReadError::Memory { tag: denied, .. }) if denied == tag)
+        );
         assert!(matches!(next, Ok((FrontendMessage::Sync, _))));
         assert!(accepted.is_ok());
         assert_eq!(shared.peak_query_memory_bytes(), boundary);

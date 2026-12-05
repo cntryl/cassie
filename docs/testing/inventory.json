@@ -396413,7 +396413,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 554,
-      "sha256": "2efcc5ad09a28ee6c34059a11f8ba05f3804600ee14e5daaae04289608613025",
+      "sha256": "5f281f75e1f4644d27daa7f44816daeb03bb5fa0b52253a06de6803aa35c8b40",
       "test_declarations": 10,
       "registered_suites": [
         "sql_mutations"

@@ -545,10 +545,10 @@ fn should_restore_discarded_conflict_intents_from_a_savepoint() {
         let committed_b = execute("SELECT id FROM transaction_stage_b");
 
         // Assert
-        assert!(private_a.rows().is_empty());
+        assert_eq!(private_a.rows(), &[] as &[Vec<Value>]);
         assert_eq!(private_b.rows(), &[vec![Value::Int64(2)]]);
         assert_eq!(restored.rows(), &[vec![Value::Int64(1)]]);
-        assert!(committed_a.rows().is_empty());
+        assert_eq!(committed_a.rows(), &[] as &[Vec<Value>]);
         assert_eq!(committed_b.rows(), &[vec![Value::Int64(2)]]);
     });
 }

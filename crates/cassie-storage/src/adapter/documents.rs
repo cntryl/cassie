@@ -30,10 +30,10 @@ pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
 
 #[path = "documents/prepare.rs"]
 mod prepare;
-use prepare::{AsDocumentWrite, PreparedWrite};
+use prepare::{prepare_vector_writes, AsDocumentWrite, PreparedVectorWrites, PreparedWrite};
 pub use prepare::{DocumentWriteOp, DocumentWriteRef};
 
-use super::vector_indexes::{VectorBatchWork, VectorFieldWrites};
+use super::vector_indexes::VectorBatchWork;
 
 struct DocumentWriteBatchContext<A = ()> {
     schema: Schema,
@@ -504,7 +504,7 @@ impl Midge {
     ) -> Result<PreparedDocumentWriteBatches, CassieError> {
         let mut applied = PreparedDocumentWriteBatches::default();
         for (collection, context, prepared_collection) in prepared_writes {
-            let (report, vector_writes) = self.apply_prepared_collection_writes(
+            let (report, vector_work) = self.apply_prepared_collection_writes(
                 tx,
                 collection,
                 &context,
@@ -516,13 +516,16 @@ impl Midge {
                     tx,
                     &context.row_schema,
                     &context.vector_indexes,
-                    &vector_writes,
+                    &vector_work.fields,
                     (context.target_generation, &mut applied.vector.maintenance),
                 )?;
                 applied
                     .vector
                     .writes_by_collection
-                    .insert(collection.to_owned(), vector_writes);
+                    .insert(collection.to_owned(), vector_work.fields);
+                if let Some(memory) = vector_work.memory {
+                    applied.vector.write_memory.push(memory);
+                }
                 applied
                     .fulltext_indexes_by_collection
                     .insert(collection.to_owned(), context.fulltext_indexes.clone());
@@ -563,7 +566,7 @@ impl Midge {
         context: &DocumentWriteBatchContext<A>,
         prepared_collection: prepare::PreparedWrites<'_>,
         options: &DocumentWriteBatchOptions,
-    ) -> Result<(DocumentWriteBatchReport, Vec<VectorFieldWrites>), CassieError> {
+    ) -> Result<(DocumentWriteBatchReport, PreparedVectorWrites), CassieError> {
         let mut report = DocumentWriteBatchReport {
             relation_id: context.row_schema.relation_id,
             ..DocumentWriteBatchReport::default()
@@ -574,19 +577,11 @@ impl Midge {
             .and_then(|candidate| {
                 (self.canonical_collection_name(candidate) == collection).then_some(candidate)
             });
-        let vector_writes = if context.vector_indexes.is_empty() {
-            Vec::new()
-        } else {
-            Self::vector_field_writes(
-                &context.vector_indexes,
-                &prepared_collection
-                    .rows
-                    .iter()
-                    .map(|write| (write.id.to_owned(), write.normalized_records.clone()))
-                    .collect::<Vec<_>>(),
-                normalized_vector_collection,
-            )
-        };
+        let vector_work = prepare_vector_writes(
+            &context.vector_indexes,
+            &prepared_collection.rows,
+            normalized_vector_collection,
+        )?;
         Self::release_unique_reservations_for_batch(
             tx,
             collection,
@@ -604,7 +599,7 @@ impl Midge {
                 &mut report,
             )?;
         }
-        Ok((report, vector_writes))
+        Ok((report, vector_work))
     }
 
     fn document_write_batch_context_with_schema_override<A: Clone>(

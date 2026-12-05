@@ -319,3 +319,41 @@ fn should_refuse_copy_when_staged_rows_and_publication_do_not_fit() {
         vec![vec![Value::Int64(1)]]
     );
 }
+
+#[test]
+fn should_finish_copy_publication_for_a_noncanonical_qualified_target() {
+    // Arrange
+    let (cassie, session, canonical) = fixture();
+    let statement = CopyStatement {
+        table: format!(
+            "{}.PUBLIC.COPY_FINISH",
+            cassie.default_database.to_ascii_uppercase()
+        ),
+        columns: vec![],
+        format: CopyFormat::Csv,
+        header: false,
+    };
+    let previous_epoch = cassie.runtime.data_epoch();
+    assert_ne!(statement.table, canonical);
+    assert_eq!(
+        count(&cassie, &session, "SELECT COUNT(*) FROM copy_finish"),
+        vec![vec![Value::Int64(1)]]
+    );
+
+    // Act
+    let copied = cassie
+        .copy_from_csv_stdin(&session, &statement, b"2,1\n")
+        .expect("fully qualified COPY");
+
+    // Assert
+    assert_eq!(copied, 1);
+    assert!(cassie.runtime.data_epoch() > previous_epoch);
+    assert_eq!(
+        cassie.runtime.data_epoch(),
+        cassie.midge.data_epoch().expect("published epoch")
+    );
+    assert_eq!(
+        count(&cassie, &session, "SELECT COUNT(*) FROM copy_finish"),
+        vec![vec![Value::Int64(2)]]
+    );
+}

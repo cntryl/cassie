@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::mem::size_of;
 
+use super::super::vector_indexes::VectorFieldWrites;
 use super::{CassieError, DocumentWriteBatchContext, Midge, RowSchema};
 use crate::adapter::{NativePublicationControlScope, QueryMemoryReservation};
-use crate::embeddings::NormalizedVectorRecord;
+use crate::embeddings::{NormalizedVectorRecord, VectorIndexRecord};
 
 #[derive(Debug, Clone)]
 pub enum DocumentWriteOp {
@@ -195,19 +196,17 @@ fn prepare_normalized_records<A>(
             continue;
         }
         if let Some(memory) = memory.as_deref_mut() {
-            // The writer and vector maintenance both retain independent vector
-            // coordinates plus their row and collection identities.
+            // The numeric conversion and normalized row overlap during
+            // preparation. Commit's own output deltas are admitted separately.
             let vector = index
                 .metadata
                 .dimensions
-                .checked_mul(4 * size_of::<f32>())
+                .checked_mul(2 * size_of::<f32>())
                 .ok_or_else(overflow)?;
             memory.try_grow(
                 vector
                     .saturating_add(4 * size_of::<NormalizedVectorRecord>())
-                    .saturating_add(
-                        (id.len() + collection.len() + index.field.len()).saturating_mul(4),
-                    ),
+                    .saturating_add(id.len() + collection.len() + index.field.len()),
             )?;
         }
         if let Some(record) = Midge::normalized_vector_record_from_value(
@@ -299,4 +298,155 @@ fn write_scratch_bytes(
                 .and_then(|value| bytes.checked_add(value))
                 .ok_or_else(overflow)
         })
+}
+
+pub(super) struct PreparedVectorWrites {
+    pub(super) fields: Vec<VectorFieldWrites>,
+    pub(super) memory: Option<QueryMemoryReservation>,
+}
+
+pub(super) fn prepare_vector_writes(
+    indexes: &[VectorIndexRecord],
+    prepared: &[PreparedWrite<'_>],
+    display_collection: Option<&str>,
+) -> Result<PreparedVectorWrites, CassieError> {
+    if indexes.is_empty() {
+        return Ok(PreparedVectorWrites {
+            fields: Vec::new(),
+            memory: None,
+        });
+    }
+    let request = NativePublicationControlScope::current_request_controls();
+    let memory = request
+        .as_ref()
+        .map(|request| {
+            let bytes = vector_write_bytes(indexes, prepared, display_collection)?;
+            request.reserve_query_memory(bytes)
+        })
+        .transpose()?;
+    let fields = Midge::vector_field_writes(
+        indexes,
+        prepared
+            .iter()
+            .map(|write| (write.id, write.normalized_records.as_slice())),
+        display_collection,
+    );
+    Ok(PreparedVectorWrites { fields, memory })
+}
+
+fn vector_write_bytes(
+    indexes: &[VectorIndexRecord],
+    prepared: &[PreparedWrite<'_>],
+    display_collection: Option<&str>,
+) -> Result<usize, CassieError> {
+    use cassie_core::request::accounted::json::retained_btree_directory_bytes;
+
+    // The sorted BTree entries and the output Vec overlap during handoff.
+    // Missing vectors still retain their row ID and a full delta slot.
+    let slot = size_of::<(String, Option<NormalizedVectorRecord>)>();
+    let mut slot_bytes = if prepared.is_empty() {
+        0
+    } else {
+        retained_btree_directory_bytes(prepared.len(), slot)?
+    };
+    // Charge the root promotion slot when a split can occur.
+    if prepared.len() >= 11 {
+        slot_bytes = add_size(slot_bytes, 11 * slot + 16 * size_of::<usize>())?;
+    }
+    slot_bytes = add_size(
+        slot_bytes,
+        prepared.len().checked_mul(slot).ok_or_else(overflow)?,
+    )?;
+    let row_ids = prepared
+        .iter()
+        .try_fold(0, |total, write| add_size(total, write.id.len()))?;
+    let fields = indexes.iter().try_fold(0, |bytes, index| {
+        add_size(
+            bytes,
+            add_size(size_of::<VectorFieldWrites>(), index.field.len())?,
+        )
+    })?;
+    let base = add_size(slot_bytes, row_ids)?
+        .checked_mul(indexes.len())
+        .ok_or_else(overflow)?;
+    let mut total = add_size(base, fields)?;
+    for write in prepared {
+        for record in &write.normalized_records {
+            let coordinates = record
+                .values
+                .len()
+                .checked_mul(size_of::<f32>())
+                .ok_or_else(overflow)?;
+            let names = [
+                record.id.len(),
+                record.field.len(),
+                record.collection.len(),
+                display_collection.map_or(0, str::len),
+            ];
+            let retained = names.into_iter().try_fold(coordinates, add_size)?;
+            total = add_size(total, retained)?;
+        }
+    }
+    Ok(total)
+}
+
+fn add_size(left: usize, right: usize) -> Result<usize, CassieError> {
+    left.checked_add(right).ok_or_else(overflow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{prepare_vector_writes, NativePublicationControlScope, PreparedWrite};
+    use crate::adapter::StorageRequestContext;
+    use crate::embeddings::{
+        DistanceMetric, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
+    };
+    use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+
+    #[test]
+    fn should_keep_deleted_vector_delta_memory_until_the_vector_work_is_dropped() {
+        // Arrange
+        let index = VectorIndexRecord {
+            collection: "items".to_owned(),
+            field: "embedding".to_owned(),
+            source_field: "embedding".to_owned(),
+            metadata: VectorIndexMetadata {
+                provider: "manual".to_owned(),
+                model: "manual".to_owned(),
+                dimensions: 3,
+                metric: DistanceMetric::L2,
+                index_type: VectorIndexType::IvfFlat,
+                hnsw: None,
+                hnsw_graph: None,
+                ivfflat: None,
+                ivfflat_training: None,
+            },
+        };
+        let cancellation = RequestCancellation::new();
+        let memory = RequestMemory::new(16 * 1024);
+        let request =
+            StorageRequestContext::new(None, Interruption::new(None, &cancellation), &memory);
+        let scope = NativePublicationControlScope::enter(Some(&request));
+        let id = "deleted-row".repeat(24);
+        let prepared = vec![PreparedWrite {
+            id: &id,
+            payload: None,
+            row_blob: None,
+            normalized_records: Vec::new(),
+        }];
+
+        // Act
+        let work =
+            prepare_vector_writes(&[index], &prepared, None).expect("admitted vector deltas");
+        drop(prepared);
+        drop(scope);
+
+        // Assert
+        assert_eq!(work.fields[0].deltas.len(), 1);
+        assert_eq!(work.fields[0].deltas[0].0, id);
+        assert!(work.fields[0].deltas[0].1.is_none());
+        assert!(memory.current_bytes() >= id.len());
+        drop(work);
+        assert_eq!(memory.current_bytes(), 0);
+    }
 }

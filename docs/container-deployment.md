@@ -27,6 +27,18 @@ the CA path. Mount the server PEM files read-only. Replace the Cassie task or po
 to load renewed certificates. During CA rotation, roll out the new root to clients
 before switching the server certificate.
 
+## Cloud writer lease loss
+
+When Midge fences the cloud writer after losing its lease, Cassie shuts down
+and exits with status `75`. While it can still answer probes, `/health`
+reports `ready: false` and `/readyz`, `/healthz`, and `/startupz` return
+HTTP `503`. Cassie stops admitting work, waits for admitted cleanup, and logs
+the lease loss before exiting.
+
+Use a restart-on-failure policy for cloud-backed Cassie. A replacement opens
+storage through ordinary startup and must obtain the writer lease before it
+serves traffic.
+
 ## Fargate and Azure Container Apps
 
 - **ECS Fargate** uses an HTTPS ALB with HTTP IP targets on `8080`. Use a Cloud

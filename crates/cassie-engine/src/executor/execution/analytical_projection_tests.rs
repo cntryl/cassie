@@ -224,3 +224,42 @@ fn should_reject_descriptor_memory_before_handing_off_an_analytical_output() {
     assert_eq!(remaining, controls.query_memory_budget_bytes);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_use_the_base_table_when_the_analytical_output_proof_is_unreadable() {
+    use crate::midge::adapter::StorageFamily;
+
+    // Arrange
+    let (cassie, session) = analytical_fixture();
+    let projection = cassie
+        .catalog
+        .get_materialized_projection("analytical_output")
+        .expect("analytical projection");
+    let output = cassie.midge.canonical_collection_name(
+        projection
+            .active_output_collection()
+            .expect("active output"),
+    );
+    let parts = crate::catalog::scope::split_identifier_path(&output).expect("output name");
+    let parts = parts.iter().map(String::as_bytes).collect::<Vec<_>>();
+    let key = cassie_storage::key_codec::encode_key(b"row-schema", &parts);
+    cassie
+        .midge
+        .raw_put(StorageFamily::Data, &key, b"invalid row descriptor")
+        .expect("write unreadable output proof");
+    assert!(matches!(
+        cassie.midge.row_schema(&output),
+        Err(cassie_storage::StorageError::Parse(_))
+    ));
+
+    // Act
+    let rows = cassie.execute_sql(&session, BASE_QUERY, vec![]);
+    let metrics = cassie.runtime().snapshot().projections;
+
+    // Assert
+    assert_eq!(
+        rows.expect("authoritative base result").rows(),
+        &[vec![Value::Int64(11)]]
+    );
+    assert_eq!(metrics.last_fallback_reason, "stale-or-unverified");
+}

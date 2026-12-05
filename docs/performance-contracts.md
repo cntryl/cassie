@@ -88,6 +88,7 @@ candidates. The cursor still visits the full input to determine the winners,
 including NULL placement and deterministic ties. The same query budget admits the
 current row, keys, heap backing, and result handoff. A window too large for that
 budget returns `54000`.
+Unfiltered reads with one order key keep their existing access path.
 The executor preserves the selected index and covering paths. [#1674](https://github.com/cntryl/cassie/issues/1674)
 
 Execution-result caching is configured by `CASSIE_EXECUTION_RESULT_CACHE_ENABLED` (default `true`), `CASSIE_EXECUTION_RESULT_CACHE_MAX_ENTRIES` (default `64`), and `CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES` (default `67108864`). Eligibility is decided from the resolved physical plan. Active transactions, virtual catalogs, provider-backed work, session-mutating builtins (including qualified calls and calls through views), and non-immutable user functions bypass the cache. Safe keys include normalized user, database, search path, session-settings fingerprint, parameters, execution mode, schema epoch, and data epoch.

@@ -388,6 +388,45 @@ fn direct_key(
     eval: &EvalInput<'_>,
     controls: &QueryExecutionControls,
 ) -> Result<RowKey, crate::executor::QueryError> {
+    let mut key = direct_key_parts(row, order, batch, lane, eval, controls)?;
+    key.memory.try_grow(accounting::tie_bytes(row)?)?;
+    let tie_key = row_tie_key(row);
+    check_query_controls(controls)?;
+    Ok(RowKey {
+        parts: key.parts,
+        tie_key,
+        _memory: Some(key.memory),
+    })
+}
+
+pub(super) fn streaming_direct_key(
+    row: &BatchRow,
+    eval: &EvalInput<'_>,
+    controls: &QueryExecutionControls,
+) -> Result<RowKey, crate::executor::QueryError> {
+    let mut key = direct_key_parts(row, eval.order, None, 0, eval, controls)?;
+    let (tie_key, tie_memory) = super::tie::serialize(row, controls)?.into_parts();
+    key.memory.absorb(tie_memory);
+    Ok(RowKey {
+        parts: key.parts,
+        tie_key,
+        _memory: Some(key.memory),
+    })
+}
+
+struct DirectKeyParts {
+    parts: Vec<KeyPart>,
+    memory: QueryMemoryReservation,
+}
+
+fn direct_key_parts(
+    row: &BatchRow,
+    order: &[OrderExpr],
+    batch: Option<&TypedBatch>,
+    lane: usize,
+    eval: &EvalInput<'_>,
+    controls: &QueryExecutionControls,
+) -> Result<DirectKeyParts, crate::executor::QueryError> {
     let mut memory = controls.reserve_query_memory(add(
         size_of::<RowKey>(),
         add(mul(order.len(), size_of::<KeyPart>())?, 64)?,
@@ -412,7 +451,8 @@ fn direct_key(
             let Expr::Column(name) = &order.expr else {
                 unreachable!("direct order")
             };
-            let value = row.get(name).expect("borrowed direct key eligibility");
+            // A missing direct field has the same NULL value as scalar column lookup.
+            let value = row.get(name).unwrap_or(&Value::Null);
             memory.try_grow(accounting::type_scratch(
                 row,
                 &order.expr,
@@ -444,12 +484,5 @@ fn direct_key(
             nulls: order.nulls,
         });
     }
-    memory.try_grow(accounting::tie_bytes(row)?)?;
-    let tie_key = row_tie_key(row);
-    check_query_controls(controls)?;
-    Ok(RowKey {
-        parts,
-        tie_key,
-        _memory: Some(memory),
-    })
+    Ok(DirectKeyParts { parts, memory })
 }

@@ -27,6 +27,34 @@ impl ProjectionOutputMemory {
             .iter()
             .flatten()
             .any(|row| row.operator_memory().is_some());
+        Self::admit_with_retention(
+            controls,
+            batches,
+            projection,
+            will_flatten,
+            retain_scalar,
+            operator_input,
+        )
+    }
+
+    pub(super) fn admit_retained_copy(
+        controls: &QueryExecutionControls,
+        batches: &[batch::Batch],
+        projection: &[SelectItem],
+    ) -> Result<(Self, Option<QueryMemoryReservation>), QueryError> {
+        // Streamed winners carry their cursor origin. The freshly copied
+        // projection must gain its own retained reservation at handoff.
+        Self::admit_with_retention(controls, batches, projection, true, false, true)
+    }
+
+    fn admit_with_retention(
+        controls: &QueryExecutionControls,
+        batches: &[batch::Batch],
+        projection: &[SelectItem],
+        will_flatten: bool,
+        retain_scalar: bool,
+        retain_input: bool,
+    ) -> Result<(Self, Option<QueryMemoryReservation>), QueryError> {
         let copy = projection.iter().all(|item| match item {
             SelectItem::Wildcard
             | SelectItem::Column { .. }
@@ -36,9 +64,9 @@ impl ProjectionOutputMemory {
             }
             SelectItem::Expr { .. } => false,
         });
-        let tighten = operator_input && copy;
-        let retain = operator_input && (copy || retain_scalar);
-        let scalar_boundary = operator_input && !copy;
+        let tighten = retain_input && copy;
+        let retain = retain_input && (copy || retain_scalar);
+        let scalar_boundary = retain_input && !copy;
         if tighten {
             check_timeout(controls)?;
         }

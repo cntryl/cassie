@@ -109,7 +109,7 @@ pub(super) fn execute_decoded_operation(
         controls,
     )?;
     let notices = if request.log_verbosity == CopyLogVerbosity::Verbose {
-        skipped_row_notices(result.skipped.iter().map(|skipped| {
+        skipped_row_notices(result.skipped().iter().map(|skipped| {
             (
                 skipped.line,
                 skipped.column.as_str(),

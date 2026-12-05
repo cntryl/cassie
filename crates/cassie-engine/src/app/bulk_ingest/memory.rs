@@ -1,29 +1,15 @@
 //! Memory retained from decoded COPY input through atomic batch publication.
 
-use std::mem::size_of;
-
 use crate::app::{CassieError, StagedWriteSnapshot, TransactionRowChange};
 use crate::midge::adapter::DocumentWriteOp;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
-pub(super) fn reserve_staged_row(
+pub(super) fn reserve_duplicate_id(
     memory: &mut QueryMemoryReservation,
     row_id: &str,
-    row_id_capacity: usize,
-    payload: &serde_json::Value,
 ) -> Result<(), CassieError> {
-    use crate::runtime::accounted::json::{retained_bytes, JSON_MAP_ENTRY_BYTES};
-
-    // One complete BTree node per key bounds unused slots in both the write
-    // map and duplicate ID directory, including their first insertion.
-    let directory = 2 * JSON_MAP_ENTRY_BYTES;
-    let ids = row_id_capacity
+    let bytes = crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES
         .checked_add(row_id.len())
-        .ok_or_else(overflow)?;
-    let payload_bytes = retained_bytes(payload)?;
-    let bytes = directory
-        .checked_add(ids)
-        .and_then(|bytes| bytes.checked_add(payload_bytes))
         .ok_or_else(overflow)?;
     memory.try_grow(bytes)
 }
@@ -32,46 +18,18 @@ pub(super) fn publication_operations(
     staged: &StagedWriteSnapshot,
     controls: &QueryExecutionControls,
 ) -> Result<(Vec<DocumentWriteOp>, QueryMemoryReservation), CassieError> {
-    use crate::runtime::accounted::json::{retained_bytes, JSON_MAP_ENTRY_BYTES};
-
     let changes = staged.ordered_changes();
-    let batch_bytes = changes.iter().try_fold(0usize, |bytes, (id, change)| {
-        let TransactionRowChange::Upsert(payload) = change else {
-            return Err(CassieError::Execution(
-                "COPY staging produced a delete".to_owned(),
-            ));
-        };
-        let payload_bytes = retained_bytes(payload)?;
-        bytes
-            .checked_add(size_of::<DocumentWriteOp>())
-            .and_then(|bytes| bytes.checked_add(id.len()))
-            .and_then(|bytes| bytes.checked_add(payload_bytes))
-            .ok_or_else(overflow)
-    })?;
-    // The incoming ops, canonical ops, sorted collection ops and retry-owned
-    // prepared rows overlap. Admit the complete equivalent directories and
-    // payloads before cloning anything.
-    let bytes = batch_bytes
-        .checked_mul(4)
-        .and_then(|bytes| bytes.checked_add(4 * JSON_MAP_ENTRY_BYTES))
-        .ok_or_else(overflow)?;
-    let reservation = controls.reserve_query_memory(bytes)?;
-    let (mut operations, directory) =
-        crate::runtime::owned_memory::try_reserve_vec(changes.len(), &reservation)?;
-    for (id, change) in changes {
-        controls.check_interruption()?;
-        let TransactionRowChange::Upsert(payload) = change else {
-            return Err(CassieError::Execution(
-                "COPY staging produced a delete".to_owned(),
-            ));
-        };
-        operations.push(DocumentWriteOp::Put {
-            id: id.clone(),
-            payload: payload.clone(),
-        });
+    if changes
+        .values()
+        .any(|change| matches!(change, TransactionRowChange::Delete))
+    {
+        return Err(CassieError::Execution(
+            "COPY staging produced a delete".to_owned(),
+        ));
     }
-    let mut reservation = reservation;
-    reservation.absorb(directory);
+    let mut reservation = controls.reserve_query_memory(0)?;
+    let operations =
+        crate::app::statement_mutation::clone_operations(changes, controls, &mut reservation)?;
     Ok((operations, reservation))
 }
 

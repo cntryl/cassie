@@ -341,9 +341,9 @@ fn drop_table_target(
     if let Some(session) = session {
         // Rows staged for the dropped relation must not reach a successor
         // relation created under the same name later in this transaction.
-        session.discard_staged_writes_for_dropped_relation(&collection.name);
+        session.discard_staged_writes_for_relation(&collection.name)?;
         if collection.name != table {
-            session.discard_staged_writes_for_dropped_relation(table);
+            session.discard_staged_writes_for_relation(table)?;
         }
     }
     cassie
@@ -419,7 +419,7 @@ pub(super) fn alter_table(
                 )])
                 .map_err(QueryError::from)?,
             AlterTableOperation::RenameColumn { from, to } => {
-                session.rename_transaction_column(statement.table.as_str(), from, to);
+                session.rename_transaction_column(statement.table.as_str(), from, to)?;
             }
             _ => {}
         }

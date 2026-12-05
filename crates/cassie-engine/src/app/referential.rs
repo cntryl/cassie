@@ -112,7 +112,11 @@ impl Cassie {
             }
             let mut references = ForeignKeyReferences::default();
             let schema = self.catalog.get_schema(&collection);
-            for change in session.collection_changes(&collection).values() {
+            for change in session
+                .exact_current_write_snapshot(&collection)
+                .ordered_changes()
+                .values()
+            {
                 if let TransactionRowChange::Upsert(payload) = change {
                     references.collect(&collection, &constraints, payload, schema.as_ref())?;
                 }
@@ -203,8 +207,9 @@ impl Cassie {
         if referencing.is_empty() {
             return Ok(removed);
         }
-        for (row_id, change) in session.collection_changes(collection) {
-            let Some(committed) = self.midge.get_document(collection, &row_id)? else {
+        let snapshot = session.exact_current_write_snapshot(collection);
+        for (row_id, change) in snapshot.ordered_changes() {
+            let Some(committed) = self.midge.get_document(collection, row_id)? else {
                 continue;
             };
             for (child_table, constraint) in &referencing {
@@ -221,7 +226,7 @@ impl Cassie {
                 ) {
                     continue;
                 }
-                let key_removed = match &change {
+                let key_removed = match change {
                     TransactionRowChange::Delete => true,
                     TransactionRowChange::Upsert(payload) => {
                         payload.get(referenced_column).is_none_or(|value| {

@@ -46,6 +46,7 @@ pub struct CopySkippedRow {
     pub column: String,
     pub value: String,
     error: CassieError,
+    _memory: QueryMemoryReservation,
 }
 
 impl CopySkippedRow {
@@ -61,7 +62,16 @@ impl CopySkippedRow {
 #[doc(hidden)]
 pub struct CopyIngestResult {
     pub count: usize,
-    pub skipped: Vec<CopySkippedRow>,
+    skipped: Vec<CopySkippedRow>,
+    _skipped_memory: QueryMemoryReservation,
+}
+
+impl CopyIngestResult {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn skipped(&self) -> &[CopySkippedRow] {
+        &self.skipped
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -289,20 +299,13 @@ impl Cassie {
                 )
             },
         );
-        let (affected, report, skipped) = result?;
-        let Some(report) = report else {
-            return Ok(CopyIngestResult {
-                count: affected,
-                skipped,
-            });
-        };
-        let started = Instant::now();
-        self.finish_acknowledged_copy_report(&statement.table, report, Some(&controls));
-        memory::phase("maintenance", started, &controls, true);
-        Ok(CopyIngestResult {
-            count: affected,
-            skipped,
-        })
+        let (result, report) = result?;
+        if let Some(report) = report {
+            let started = Instant::now();
+            self.finish_acknowledged_copy_report(&statement.table, report, Some(&controls));
+            memory::phase("maintenance", started, &controls, true);
+        }
+        Ok(result)
     }
 
     /// Prepares, validates and applies COPY rows while the caller holds the
@@ -314,9 +317,8 @@ impl Cassie {
         phase: &mut memory::CopyStagingPhase<'_>,
     ) -> Result<
         (
-            usize,
+            CopyIngestResult,
             Option<crate::midge::adapter::DocumentWriteBatchReport>,
-            Vec<CopySkippedRow>,
         ),
         CassieError,
     > {
@@ -352,7 +354,8 @@ impl Cassie {
         let mut references = super::foreign_key_checks::ForeignKeyReferences::default();
         let schema = self.catalog.get_schema(&statement.table);
         let mut seen_ids = BTreeSet::new();
-        let mut staging_memory = controls.reserve_query_memory(0)?;
+        let mut seen_ids_memory = controls.reserve_query_memory(0)?;
+        let mut skipped_memory = controls.reserve_query_memory(0)?;
         let mut affected = 0usize;
         let mut skipped_rows = 0usize;
         let mut skipped = Vec::new();
@@ -369,6 +372,7 @@ impl Cassie {
                     {
                         return Err(reject_limit_error(options.reject_limit));
                     }
+                    crate::runtime::owned_memory::grow_vec(&mut skipped, 1, &mut skipped_memory)?;
                     skipped.push(rejected);
                     continue;
                 }
@@ -401,7 +405,7 @@ impl Cassie {
                 false,
                 None,
             )?;
-            memory::reserve_staged_row(&mut staging_memory, &row_id, row_id.capacity(), &prepared)?;
+            memory::reserve_duplicate_id(&mut seen_ids_memory, &row_id)?;
             seen_ids.insert(row_id.clone());
             references.collect(&statement.table, &constraints, &prepared, schema.as_ref())?;
             staging.stage_document_write(&statement.table, row_id, prepared)?;
@@ -415,23 +419,21 @@ impl Cassie {
         working.validate_foreign_key_references(Some(staging), &statement.table, &references)?;
 
         phase.completed();
+        let result = CopyIngestResult {
+            count: affected,
+            skipped,
+            _skipped_memory: skipped_memory,
+        };
         if transactional {
             check_copy_cancellation(cancellation)?;
             session.publish_statement_batch(&batch)?;
-            return Ok((affected, None, skipped));
+            return Ok((result, None));
         }
 
         let started = Instant::now();
-        let result = apply_autocommit_copy_rows(
-            self,
-            staging,
-            &statement.table,
-            controls,
-            affected,
-            skipped,
-        );
-        memory::phase("publication", started, controls, result.is_ok());
-        result
+        let report = apply_autocommit_copy_rows(self, staging, &statement.table, controls);
+        memory::phase("publication", started, controls, report.is_ok());
+        Ok((result, report?))
     }
 }
 
@@ -440,22 +442,13 @@ fn apply_autocommit_copy_rows(
     staging: &CassieSession,
     table: &str,
     controls: &QueryExecutionControls,
-    affected: usize,
-    skipped: Vec<CopySkippedRow>,
-) -> Result<
-    (
-        usize,
-        Option<crate::midge::adapter::DocumentWriteBatchReport>,
-        Vec<CopySkippedRow>,
-    ),
-    CassieError,
-> {
+) -> Result<Option<crate::midge::adapter::DocumentWriteBatchReport>, CassieError> {
     // Autocommit COPY has no COMMIT, so run its parent-side check here: an
     // explicit `_id` can replace a referenced key that children still use.
     cassie.validate_staged_parent_references(staging)?;
-    let writes = staging.staged_write_snapshot(table);
+    let writes = staging.exact_current_write_snapshot(table);
     if writes.is_empty() {
-        return Ok((0, None, skipped));
+        return Ok(None);
     }
 
     let (operations, _publication_memory) = memory::publication_operations(&writes, controls)?;
@@ -465,7 +458,7 @@ fn apply_autocommit_copy_rows(
     let report = cassie
         .midge
         .apply_document_write_batch_with_options(table, operations, &options)?;
-    Ok((affected, Some(report), skipped))
+    Ok(Some(report))
 }
 
 fn reject_limit_error(limit: Option<usize>) -> CassieError {

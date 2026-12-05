@@ -2,10 +2,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::midge::adapter::documents::RollupSourceChangeReport;
-use crate::midge::adapter::{DocumentWriteBatchReport, DocumentWriteOp};
+use crate::midge::adapter::DocumentWriteBatchReport;
 use crate::runtime::QueryExecutionControls;
 
-use super::{Cassie, CassieError, CassieSession, StatementMutationBatch, TransactionRowChange};
+use super::{Cassie, CassieError, CassieSession, StatementMutationBatch};
 
 #[cfg(test)]
 #[path = "statement_mutation_tests.rs"]
@@ -21,6 +21,11 @@ mod retry_policy_tests;
 
 #[path = "statement_mutation_maintenance.rs"]
 mod maintenance;
+
+#[path = "statement_mutation/write_operations.rs"]
+mod write_operations;
+pub(super) use write_operations::clone_operations;
+use write_operations::WriteOperations;
 
 /// A database name and the extra Data writes committed with a batch.
 type AdditionalDataWrites = (String, Vec<(Vec<u8>, Option<Vec<u8>>)>);
@@ -155,13 +160,14 @@ impl Cassie {
         transactional_ddl: Option<(&str, &crate::midge::adapter::StorageOverlay)>,
         additional_data: Option<&AdditionalDataWrites>,
     ) -> Result<CommittedWriteBatch, CassieError> {
-        let mut writes = transaction_write_batches(staging);
-        if let Some((database, overlay)) = transactional_ddl {
-            // A staged DROP already removes this relation's name and rows from
-            // the transactional overlay; skip earlier row batches for it.
-            writes.retain(|collection, _| !overlay.drops_collection(collection, database));
-        }
-        if writes.is_empty() && additional_data.is_none() {
+        let fallback = controls
+            .is_none()
+            .then(|| self.runtime.query_controls(std::time::Instant::now()));
+        let request = controls
+            .or(fallback.as_ref())
+            .expect("query memory controls");
+        let writes = WriteOperations::from_session(staging, request, transactional_ddl)?;
+        if writes.rows.is_empty() && additional_data.is_none() {
             check_publication_controls(controls)?;
             self.commit_empty_staged_overlay(staging, transactional_ddl)?;
             return Ok(CommittedWriteBatch {
@@ -171,7 +177,7 @@ impl Cassie {
             });
         }
 
-        let collections = writes.keys().cloned().collect::<Vec<_>>();
+        let collections = writes.rows.keys().cloned().collect::<Vec<_>>();
         let mut options = if collections.is_empty() {
             crate::midge::adapter::DocumentWriteBatchOptions::buffered(
                 self.midge.write_options_buffered(),
@@ -187,11 +193,15 @@ impl Cassie {
         check_publication_controls(controls)?;
         let initial = if let Some((_, overlay)) = transactional_ddl {
             self.midge
-                .apply_document_write_batches_with_transactional_ddl(&writes, &options, overlay)
+                .apply_document_write_batches_with_transactional_ddl(
+                    &writes.rows,
+                    &options,
+                    overlay,
+                )
                 .map_err(CassieError::from)
         } else {
             self.midge
-                .apply_document_write_batches_with_options(&writes, &options)
+                .apply_document_write_batches_with_options(&writes.rows, &options)
                 .map_err(CassieError::from)
         };
         #[cfg(all(test, feature = "replay-benchmark-observation"))]
@@ -211,15 +221,16 @@ impl Cassie {
                 }
                 #[cfg(all(test, feature = "replay-benchmark-observation"))]
                 retry_policy_tests::resolver_entered();
+                drop(writes);
                 crate::executor::resolve_transaction_conflict_intents(self, staging, controls)
                     .map_err(CassieError::from)?;
                 #[cfg(all(test, feature = "replay-benchmark-observation"))]
                 retry_policy_tests::resolved(self);
-                writes = transaction_write_batches(staging);
-                if writes.is_empty() && additional_data.is_none() {
+                let writes = WriteOperations::from_session(staging, request, transactional_ddl)?;
+                if writes.rows.is_empty() && additional_data.is_none() {
                     (BTreeMap::new(), false)
                 } else {
-                    let retry_collections = writes.keys().cloned().collect::<Vec<_>>();
+                    let retry_collections = writes.rows.keys().cloned().collect::<Vec<_>>();
                     let mut retry_options = if retry_collections.is_empty() {
                         crate::midge::adapter::DocumentWriteBatchOptions::buffered(
                             self.midge.write_options_buffered(),
@@ -238,13 +249,15 @@ impl Cassie {
                     let reports = if let Some((_, overlay)) = transactional_ddl {
                         self.midge
                             .apply_document_write_batches_with_transactional_ddl(
-                                &writes,
+                                &writes.rows,
                                 &retry_options,
                                 overlay,
                             )?
                     } else {
-                        self.midge
-                            .apply_document_write_batches_with_options(&writes, &retry_options)?
+                        self.midge.apply_document_write_batches_with_options(
+                            &writes.rows,
+                            &retry_options,
+                        )?
                     };
                     let buffered = Self::has_native_buffered_commit(&reports);
                     (reports, buffered)
@@ -352,27 +365,6 @@ impl Cassie {
             }
         }
     }
-}
-
-fn transaction_write_batches(session: &CassieSession) -> BTreeMap<String, Vec<DocumentWriteOp>> {
-    session
-        .transaction_writes()
-        .into_iter()
-        .filter_map(|(collection, collection_writes)| {
-            let mut write_ops = collection_writes
-                .into_iter()
-                .map(|(id, change)| match change {
-                    TransactionRowChange::Upsert(payload) => DocumentWriteOp::Put { id, payload },
-                    TransactionRowChange::Delete => DocumentWriteOp::Delete { id },
-                })
-                .collect::<Vec<_>>();
-            write_ops.sort_by_key(|operation| match operation {
-                DocumentWriteOp::Delete { .. } => 0,
-                DocumentWriteOp::Put { .. } => 1,
-            });
-            (!write_ops.is_empty()).then_some((collection, write_ops))
-        })
-        .collect()
 }
 
 fn check_publication_controls(

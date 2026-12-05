@@ -330,3 +330,67 @@ fn should_commit_cross_collection_update_cascade() {
 
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_share_retained_write_admission_across_open_transactions() {
+    // Arrange
+    let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 64 * 1_024;
+    config.limits.shared_query_memory_budget_bytes = std::num::NonZeroUsize::new(64 * 1_024);
+    config.limits.execution_result_cache_enabled =
+        cassie::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory instance");
+    cassie.startup().expect("startup");
+    let writer = cassie.create_session("tester", None);
+    let contender = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &writer,
+            "CREATE TABLE reserved_writes (id INT, note TEXT)",
+            vec![],
+        )
+        .expect("create table");
+    for session in [&writer, &contender] {
+        cassie.execute_sql(session, "BEGIN", vec![]).expect("begin");
+    }
+    let sql = "INSERT INTO reserved_writes VALUES ($1, $2)";
+    let insert = |session, id| {
+        cassie.execute_sql(
+            session,
+            sql,
+            vec![Value::Int64(id), Value::String("x".repeat(8 * 1_024))],
+        )
+    };
+
+    // Act
+    insert(&writer, 1).expect("first fitting write");
+    let first_live = cassie.metrics()["query"]["shared_current_accounted_memory_bytes"]
+        .as_u64()
+        .expect("live accounting");
+    for id in 2..=10 {
+        if let Err(error) = insert(&contender, id) {
+            assert_eq!(error.descriptor().sql_state, "54000");
+            break;
+        }
+    }
+    let contender_status = contender.transaction_status();
+    cassie
+        .execute_sql(&contender, "ROLLBACK", vec![])
+        .expect("rollback contender");
+    cassie
+        .execute_sql(&writer, "ROLLBACK", vec![])
+        .expect("rollback writer");
+    let live_after_rollback = cassie.metrics()["query"]["shared_current_accounted_memory_bytes"]
+        .as_u64()
+        .expect("live accounting");
+    insert(&contender, 11).expect("same session can write again");
+
+    // Assert
+    assert!(first_live >= 8 * 1_024);
+    assert_eq!(contender_status, "failed");
+    assert_eq!(live_after_rollback, 0);
+    let result = cassie
+        .execute_sql(&contender, "SELECT id FROM reserved_writes", vec![])
+        .expect("committed rows");
+    assert_eq!(result.rows(), &[vec![Value::Int64(11)]]);
+}

@@ -1,7 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 use std::mem::size_of;
-use std::sync::Arc;
 
 use crate::midge::adapter::{AccountedDocument, DocumentRef, Midge, MidgeRowCursor, RowDecode};
 use crate::runtime::accounted::{json, Accounted, AccountedVec};
@@ -9,8 +7,6 @@ use crate::runtime::QueryExecutionControls;
 
 use super::super::vector_helpers::project_payload_fields;
 use super::super::{CassieError, CassieSession, TransactionRowChange};
-
-type StagedChanges = BTreeMap<String, TransactionRowChange>;
 
 #[derive(Debug)]
 enum StagedProjection {
@@ -22,7 +18,7 @@ enum StagedProjection {
 pub(crate) struct SessionRowCursor {
     persisted: MidgeRowCursor,
     persisted_pending: Option<AccountedDocument>,
-    staged_changes: Accounted<Arc<StagedChanges>>,
+    staged_changes: Accounted<crate::app::SharedCollectionChanges>,
     staged_ids: AccountedVec<String>,
     staged_index: usize,
     projection: StagedProjection,

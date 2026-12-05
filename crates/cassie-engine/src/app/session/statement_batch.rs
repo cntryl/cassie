@@ -1,5 +1,6 @@
 //! Isolated statement mutation forks and atomic publication into the session.
 
+use super::write_memory::{self, row_bytes, shared_collection_bytes, WriteMap};
 use super::{
     Arc, CassieError, CassieSession, Catalog, DeferredFailure, Mutex, SessionTransactionState,
     SessionTransactionStatus, SharedTransactionWrites, StatementMutationBatch,
@@ -231,7 +232,11 @@ impl CassieSession {
                 .writes
                 .get(&mutation.collection)
                 .and_then(|writes| writes.get(&mutation.id));
-            if current != mutation.before.as_ref() {
+            let before = batch
+                .base_writes
+                .get(&mutation.collection)
+                .and_then(|rows| rows.get(&mutation.id));
+            if current != before {
                 return Err(CassieError::Execution(
                     "session transaction changed while statement was executing".to_string(),
                 ));
@@ -266,24 +271,15 @@ impl CassieSession {
             published.inherit_sequence_fork_lease(&parent, request.as_ref())?;
         }
 
-        for mutation in delta.rows {
-            if let Some(change) = mutation.after {
-                let writes = Arc::make_mut(&mut transaction.writes);
-                Arc::make_mut(writes.entry(mutation.collection).or_default())
-                    .insert(mutation.id, change);
-            } else {
-                let writes = Arc::make_mut(&mut transaction.writes);
-                let remove_collection =
-                    writes.get_mut(&mutation.collection).is_some_and(|writes| {
-                        let writes = Arc::make_mut(writes);
-                        writes.remove(&mutation.id);
-                        writes.is_empty()
-                    });
-                if remove_collection {
-                    writes.remove(&mutation.collection);
-                }
-            }
-        }
+        // Transferring the existing private write owners is enough when this
+        // statement is still based on the current rows. Concurrent unrelated
+        // mutations merge into a separately admitted directory before publishing.
+        let writes = if Arc::ptr_eq(&transaction.writes, &batch.base_writes) {
+            delta.working
+        } else {
+            merged_write_delta(&transaction.writes, &delta, controls.as_ref())?
+        };
+        transaction.writes = writes;
         transaction.conflict_intents.extend(delta.conflict_intents);
         transaction.catalog_overlay = batch_transaction
             .catalog_overlay
@@ -367,39 +363,97 @@ impl StatementMutationBatch {
             ));
         }
 
+        let controls = write_memory::controls();
+        let mut row_memory = controls
+            .as_ref()
+            .map(|controls| controls.reserve_query_memory(0))
+            .transpose()?;
         let mut rows = Vec::new();
         for (collection, working_rows) in transaction.writes.iter() {
             let base_rows = self.base_writes.get(collection);
+            if base_rows.is_some_and(|base| Arc::ptr_eq(base, working_rows)) {
+                continue;
+            }
             for (id, change) in working_rows.iter() {
-                let before = base_rows.and_then(|base| base.get(id));
-                if before != Some(change) {
-                    rows.push(StatementRowMutation {
-                        collection: collection.clone(),
-                        id: id.clone(),
-                        before: before.cloned(),
-                        after: Some(change.clone()),
-                    });
+                if base_rows.and_then(|base| base.get(id)) != Some(change) {
+                    push_row_mutation(&mut rows, &mut row_memory, collection, id)?;
                 }
             }
         }
         for (collection, base_rows) in self.base_writes.iter() {
             let working_rows = transaction.writes.get(collection);
-            for (id, change) in base_rows.iter() {
+            if working_rows.is_some_and(|working| Arc::ptr_eq(working, base_rows)) {
+                continue;
+            }
+            for id in base_rows.keys() {
                 if working_rows.is_none_or(|working| !working.contains_key(id)) {
-                    rows.push(StatementRowMutation {
-                        collection: collection.clone(),
-                        id: id.clone(),
-                        before: Some(change.clone()),
-                        after: None,
-                    });
+                    push_row_mutation(&mut rows, &mut row_memory, collection, id)?;
                 }
             }
         }
 
         Ok(StatementMutationDelta {
             rows,
+            working: transaction.writes.clone(),
+            _row_memory: row_memory,
             conflict_intents: transaction.conflict_intents[self.base_conflict_intent_count..]
                 .to_vec(),
         })
     }
+}
+
+fn push_row_mutation(
+    rows: &mut Vec<StatementRowMutation>,
+    memory: &mut Option<crate::runtime::QueryMemoryReservation>,
+    collection: &str,
+    id: &str,
+) -> Result<(), CassieError> {
+    if let Some(memory) = memory {
+        crate::runtime::owned_memory::grow_vec(rows, 1, memory)?;
+        memory.try_grow(collection.len().checked_add(id.len()).ok_or_else(|| {
+            CassieError::ResourceLimit("statement write delta accounting overflow".to_owned())
+        })?)?;
+    }
+    rows.push(StatementRowMutation {
+        collection: collection.to_owned(),
+        id: id.to_owned(),
+    });
+    Ok(())
+}
+
+fn merged_write_delta(
+    current: &SharedTransactionWrites,
+    delta: &StatementMutationDelta,
+    controls: Option<&crate::runtime::QueryExecutionControls>,
+) -> Result<SharedTransactionWrites, CassieError> {
+    let mut merged = current.clone();
+    for mutation in &delta.rows {
+        let after = delta
+            .working
+            .get(&mutation.collection)
+            .and_then(|rows| rows.get(&mutation.id));
+        if let Some(after) = after {
+            let root = WriteMap::make_mut(&mut merged, controls, shared_collection_bytes)?;
+            if let Some(rows) = root.get_mut(&mutation.collection) {
+                WriteMap::make_mut(rows, controls, row_bytes)?.insert_clone(
+                    &mutation.id,
+                    after,
+                    controls,
+                    row_bytes,
+                )?;
+            } else {
+                let mut rows = WriteMap::default();
+                rows.insert_clone(&mutation.id, after, controls, row_bytes)?;
+                root.insert(
+                    mutation.collection.clone(),
+                    Arc::new(rows),
+                    controls,
+                    shared_collection_bytes,
+                )?;
+            }
+        } else {
+            write_memory::remove_row(&mut merged, &mutation.collection, &mutation.id, controls)?;
+        }
+    }
+    Ok(merged)
 }

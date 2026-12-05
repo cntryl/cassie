@@ -36,9 +36,11 @@ use transaction_snapshot::TransactionReadSnapshot;
 mod statement_batch;
 mod statement_read;
 mod statement_text;
+mod write_memory;
 pub(crate) use statement_read::{
     PrivateOutputs, SessionReadScope, StatementDataRead, StatementReadScope,
 };
+use write_memory::{row_bytes, shared_collection_bytes, WriteMap};
 
 mod owned_setting;
 #[path = "session/random_state.rs"]
@@ -234,8 +236,8 @@ pub(crate) enum TransactionRowChange {
 }
 
 type CollectionChanges = BTreeMap<String, TransactionRowChange>;
-type SharedCollectionChanges = Arc<CollectionChanges>;
-type TransactionWrites = BTreeMap<String, SharedCollectionChanges>;
+pub(crate) type SharedCollectionChanges = Arc<WriteMap<TransactionRowChange>>;
+type TransactionWrites = WriteMap<SharedCollectionChanges>;
 type SharedTransactionWrites = Arc<TransactionWrites>;
 
 #[derive(Debug, Clone, Default)]
@@ -262,13 +264,13 @@ pub(crate) struct StatementMutationBatch {
 struct StatementRowMutation {
     collection: String,
     id: String,
-    before: Option<TransactionRowChange>,
-    after: Option<TransactionRowChange>,
 }
 
 #[derive(Debug)]
 struct StatementMutationDelta {
     rows: Vec<StatementRowMutation>,
+    working: SharedTransactionWrites,
+    _row_memory: Option<crate::runtime::QueryMemoryReservation>,
     conflict_intents: Vec<TransactionConflictIntent>,
 }
 
@@ -295,7 +297,7 @@ impl StagedWriteSnapshot {
 
     #[must_use]
     pub(crate) fn ordered_changes(&self) -> &CollectionChanges {
-        &self.changes
+        self.changes.entries()
     }
 
     #[must_use]
@@ -304,7 +306,7 @@ impl StagedWriteSnapshot {
     }
 
     #[must_use]
-    pub(crate) fn shared_changes(&self) -> Arc<CollectionChanges> {
+    pub(crate) fn shared_changes(&self) -> SharedCollectionChanges {
         Arc::clone(&self.changes)
     }
 
@@ -562,18 +564,14 @@ impl CassieSession {
             return Ok(());
         }
 
+        let controls = write_memory::controls();
+        let mut updated = transaction.writes.clone();
         for (current, next) in renames {
-            let writes = Arc::make_mut(&mut transaction.writes);
-            if let Some(changes) = writes.remove(current) {
-                let mut merged = changes.as_ref().clone();
-                if let Some(existing) = writes.remove(next) {
-                    for (id, change) in existing.iter() {
-                        merged.entry(id.clone()).or_insert_with(|| change.clone());
-                    }
-                }
-                writes.insert(next.clone(), Arc::new(merged));
-            }
+            write_memory::rename_collection(&mut updated, current, next, controls.as_ref())?;
+        }
+        transaction.writes = updated;
 
+        for (current, next) in renames {
             for intent in &mut transaction.conflict_intents {
                 if crate::catalog::name_matches(&intent.schema.collection, current) {
                     intent.schema.collection.clone_from(next);
@@ -585,27 +583,27 @@ impl CassieSession {
         Ok(())
     }
 
-    pub(crate) fn rename_transaction_column(&self, collection: &str, current: &str, next: &str) {
+    pub(crate) fn rename_transaction_column(
+        &self,
+        collection: &str,
+        current: &str,
+        next: &str,
+    ) -> Result<(), CassieError> {
         let mut transaction = self.transaction.lock();
-        if self.ensure_operation_current_locked(&transaction).is_err() {
-            return;
-        }
+        self.ensure_operation_current_locked(&transaction)?;
         if transaction.status != SessionTransactionStatus::InTransaction {
-            return;
+            return Ok(());
         }
 
         let current_key = crate::sql::ColumnIdentifierPath::stored_field_key(current);
-        let writes = Arc::make_mut(&mut transaction.writes);
-        for (name, changes) in writes.iter_mut() {
-            if !crate::catalog::name_matches(name, collection) {
-                continue;
-            }
-            for change in Arc::make_mut(changes).values_mut() {
-                if let TransactionRowChange::Upsert(payload) = change {
-                    rename_payload_field(payload, &current_key, next);
-                }
-            }
-        }
+        let controls = write_memory::controls();
+        write_memory::rename_column(
+            &mut transaction.writes,
+            collection,
+            &current_key,
+            next,
+            controls.as_ref(),
+        )?;
 
         for intent in &mut transaction.conflict_intents {
             if !crate::catalog::name_matches(&intent.schema.collection, collection) {
@@ -646,6 +644,7 @@ impl CassieSession {
                 }
             }
         }
+        Ok(())
     }
 
     #[doc(hidden)]
@@ -704,14 +703,7 @@ impl CassieSession {
         id: String,
         payload: serde_json::Value,
     ) -> Result<(), CassieError> {
-        self.ensure_transaction_writable()?;
-        self.preflight_transaction_collections(&[collection.to_string()])?;
-        let mut transaction = self.transaction.lock();
-        self.ensure_operation_current_locked(&transaction)?;
-        let writes = Arc::make_mut(&mut transaction.writes);
-        Arc::make_mut(writes.entry(collection.to_string()).or_default())
-            .insert(id, TransactionRowChange::Upsert(payload));
-        Ok(())
+        self.stage_row_change(collection, id, TransactionRowChange::Upsert(payload))
     }
 
     pub(crate) fn stage_document_delete(
@@ -719,14 +711,7 @@ impl CassieSession {
         collection: &str,
         id: String,
     ) -> Result<(), CassieError> {
-        self.ensure_transaction_writable()?;
-        self.preflight_transaction_collections(&[collection.to_string()])?;
-        let mut transaction = self.transaction.lock();
-        self.ensure_operation_current_locked(&transaction)?;
-        let writes = Arc::make_mut(&mut transaction.writes);
-        Arc::make_mut(writes.entry(collection.to_string()).or_default())
-            .insert(id, TransactionRowChange::Delete);
-        Ok(())
+        self.stage_row_change(collection, id, TransactionRowChange::Delete)
     }
 
     pub(crate) fn document_change(
@@ -739,17 +724,6 @@ impl CassieSession {
             .writes
             .get(collection)
             .and_then(|collection_writes| collection_writes.get(id).cloned())
-    }
-
-    pub(crate) fn collection_changes(
-        &self,
-        collection: &str,
-    ) -> BTreeMap<String, TransactionRowChange> {
-        self.transaction
-            .lock()
-            .writes
-            .get(collection)
-            .map_or_default(|changes| changes.as_ref().clone())
     }
 
     pub(crate) fn collection_changes_matching(
@@ -767,6 +741,15 @@ impl CassieSession {
             return snapshot;
         }
         StagedWriteSnapshot::matching(&self.transaction.lock().writes, collection)
+    }
+
+    pub(super) fn exact_current_write_snapshot(&self, collection: &str) -> StagedWriteSnapshot {
+        self.transaction.lock().writes.get(collection).map_or_else(
+            StagedWriteSnapshot::default,
+            |changes| StagedWriteSnapshot {
+                changes: changes.clone(),
+            },
+        )
     }
 
     #[must_use]
@@ -787,6 +770,11 @@ impl CassieSession {
         self.transaction.lock().writes.keys().cloned().collect()
     }
 
+    pub(super) fn transaction_write_snapshot(&self) -> SharedTransactionWrites {
+        self.transaction.lock().writes.clone()
+    }
+
+    #[cfg(test)]
     pub(crate) fn transaction_writes(
         &self,
     ) -> BTreeMap<String, BTreeMap<String, TransactionRowChange>> {
@@ -794,7 +782,7 @@ impl CassieSession {
             .lock()
             .writes
             .iter()
-            .map(|(collection, changes)| (collection.clone(), changes.as_ref().clone()))
+            .map(|(collection, changes)| (collection.clone(), changes.entries().clone()))
             .collect()
     }
 
@@ -808,15 +796,17 @@ impl CassieSession {
             return Ok(());
         }
 
-        for (staged_collection, changes) in self.transaction_writes() {
-            if !crate::catalog::name_matches(&staged_collection, collection) {
+        let snapshot = self.transaction_write_snapshot();
+        let controls = write_memory::controls();
+        for (staged_collection, changes) in snapshot.iter() {
+            if !crate::catalog::name_matches(staged_collection, collection) {
                 continue;
             }
-            for (id, change) in changes {
-                let TransactionRowChange::Upsert(mut payload) = change else {
+            for (id, change) in changes.iter() {
+                let TransactionRowChange::Upsert(payload) = change else {
                     continue;
                 };
-                let Some(object) = payload.as_object_mut() else {
+                let Some(object) = payload.as_object() else {
                     return Err(CassieError::Execution(format!(
                         "staged row '{id}' in '{staged_collection}' is not a JSON object"
                     )));
@@ -824,8 +814,19 @@ impl CassieSession {
                 if object.contains_key(field) {
                     continue;
                 }
+                let _scratch = controls
+                    .as_ref()
+                    .map(|controls| {
+                        write_memory::reserve_default_clone(controls, payload, field, default_value)
+                    })
+                    .transpose()?;
+                let mut object = object.clone();
                 object.insert(field.to_owned(), default_value.clone());
-                self.stage_document_write(&staged_collection, id, payload)?;
+                self.stage_document_write(
+                    staged_collection,
+                    id.clone(),
+                    serde_json::Value::Object(object),
+                )?;
             }
         }
         Ok(())
@@ -846,22 +847,6 @@ impl CassieSession {
         let mut transaction = self.transaction.lock();
         if self.ensure_operation_current_locked(&transaction).is_ok() {
             transaction.conflict_intents.clear();
-        }
-    }
-
-    pub(crate) fn remove_document_change(&self, collection: &str, id: &str) {
-        let mut transaction = self.transaction.lock();
-        if self.ensure_operation_current_locked(&transaction).is_err() {
-            return;
-        }
-        let transaction_writes = Arc::make_mut(&mut transaction.writes);
-        let Some(writes) = transaction_writes.get_mut(collection) else {
-            return;
-        };
-        let writes = Arc::make_mut(writes);
-        writes.remove(id);
-        if writes.is_empty() {
-            transaction_writes.remove(collection);
         }
     }
 

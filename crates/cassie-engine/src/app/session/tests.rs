@@ -17,10 +17,10 @@ use super::{
 fn should_include_staged_snapshot_btree_nodes_before_retaining_shared_changes() {
     // Arrange
     let snapshot = StagedWriteSnapshot {
-        changes: Arc::new(BTreeMap::from([(
+        changes: Arc::new(super::WriteMap::from_untracked(BTreeMap::from([(
             "one".to_owned(),
             TransactionRowChange::Delete,
-        )])),
+        )]))),
     };
     let node_bytes = 11
         * (std::mem::size_of::<String>() + std::mem::size_of::<TransactionRowChange>())
@@ -216,4 +216,37 @@ fn should_reject_a_statement_fork_from_a_retired_transaction() {
     assert!(matches!(failure, Err(CassieError::Execution(_))));
     assert!(replacement.is_none());
     assert_eq!(session.transaction_status(), "in_transaction");
+}
+
+#[test]
+fn should_hold_old_write_backing_through_savepoint_retirement() {
+    // Arrange
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let _scope = crate::midge::adapter::PublicationControlScope::enter(Some(&controls));
+    let session = CassieSession::new("postgres".into(), None);
+    session.begin_transaction(None).expect("begin");
+    session
+        .stage_document_write("items", "one".into(), json!({"text": "x".repeat(1024)}))
+        .expect("stage original");
+    let original = controls.current_query_memory_bytes();
+    session.create_savepoint("prior").expect("savepoint");
+
+    // Act
+    session
+        .stage_document_write("items", "one".into(), json!({"text": "y".repeat(1024)}))
+        .expect("stage replacement");
+    let overlapping = controls.current_query_memory_bytes();
+    session
+        .release_savepoint("prior")
+        .expect("release savepoint");
+    let replacement = controls.current_query_memory_bytes();
+    session.rollback_transaction();
+
+    // Assert
+    assert!(original >= 1024);
+    assert!(overlapping >= original + 1024);
+    assert!(replacement >= 1024);
+    assert!(replacement < overlapping);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }

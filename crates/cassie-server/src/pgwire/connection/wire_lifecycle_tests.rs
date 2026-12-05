@@ -313,11 +313,13 @@ fn should_cancel_simple_query_before_implicit_commit() {
 
         // Assert
         assert_cancellation(&messages);
-        assert!(harness
-            .query("SELECT id FROM wire_commit_rows")
-            .unwrap()
-            .rows()
-            .is_empty());
+        assert_eq!(
+            harness
+                .query("SELECT id FROM wire_commit_rows")
+                .unwrap()
+                .rows(),
+            []
+        );
         assert_connection_reusable(&mut client).await;
         harness.stop().await;
     });
@@ -373,11 +375,13 @@ fn should_cancel_sync_before_implicit_commit() {
 
         // Assert
         assert_cancellation(&messages);
-        assert!(harness
-            .query("SELECT id FROM wire_commit_rows")
-            .unwrap()
-            .rows()
-            .is_empty());
+        assert_eq!(
+            harness
+                .query("SELECT id FROM wire_commit_rows")
+                .unwrap()
+                .rows(),
+            []
+        );
         assert_connection_reusable(&mut client).await;
         harness.stop().await;
     });

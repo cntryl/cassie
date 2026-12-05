@@ -60,8 +60,8 @@ pub(super) const MAX_PROTOCOL_MESSAGE_BYTES: i64 = 0x3FFF_FFFF;
 /// Validates a frame's declared length and returns its payload size.
 ///
 /// A length below four or above PostgreSQL's limit is unrecoverable framing
-/// corruption. A legitimate message above Cassie's own cap is read and
-/// discarded without allocating it, leaving the stream aligned.
+/// corruption. A legitimate message above Cassie's own cap is discarded
+/// through fixed scratch storage, leaving the stream aligned.
 pub(super) async fn frame_payload_len(
     reader: &mut (impl AsyncRead + Unpin),
     declared: i32,
@@ -87,7 +87,7 @@ pub(super) async fn discard_bytes(
     reader: &mut (impl AsyncRead + Unpin),
     mut remaining: usize,
 ) -> Result<(), HandshakeError> {
-    let mut scratch = [0u8; 8192];
+    let mut scratch = Box::new([0u8; 8192]);
     while remaining != 0 {
         let chunk = remaining.min(scratch.len());
         reader

@@ -34,10 +34,7 @@ impl DispatchAdmission<'_> {
 /// Keep the one socket reader alive during dispatch, including COPY. The
 /// dispatcher consumes look-ahead bytes through the usual frame decoders.
 pub(super) async fn read_ahead(mut source: SocketReader, mut sink: DuplexStream) {
-    loop {
-        let Ok(bytes) = source.fill_buf().await else {
-            break;
-        };
+    while let Ok(bytes) = source.fill_buf().await {
         if bytes.is_empty() {
             break;
         }

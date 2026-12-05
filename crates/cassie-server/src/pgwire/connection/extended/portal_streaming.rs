@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use tokio::io::AsyncWrite;
 
+use super::super::blocking::prepare_pgwire_worker;
 use super::portal_state::{
     write_materialized_result, write_streaming_result, write_suspended_result,
     MaterializedPortalWriteRequest, PortalExecution, PortalFetchWindow, StreamingPortalResult,
@@ -259,23 +260,37 @@ async fn execute_offset_portal_page(
         |handle| registration.resume_query(handle),
     );
     let cancellation_handle = cancellation.handle();
+    let admission = match prepare_pgwire_worker(
+        &cassie,
+        request.session,
+        &parsed.statement,
+        &cancellation_handle,
+    )
+    .await
+    {
+        Ok(admission) => admission,
+        Err(error) => {
+            clear_request_execution(&mut request);
+            return Err(ExtendedQueryError::cassie(&error));
+        }
+    };
     let session = request.session.clone();
     let sql = request.prepared.query.clone();
     let params = request.portal.params.clone();
     let parameter_type_oids = request.prepared.parameter_types.clone();
     let result = run_pgwire_blocking(cassie, "pgwire_extended_query", move |cassie| {
-        cassie.execute_parsed_sql_with_cancellation(
+        cassie.execute_admitted_parsed_sql_retaining_controls(
             &session,
             (parsed, &sql),
             fingerprint,
             (params, &parameter_type_oids),
             ExecutionMode::ExtendedQuery,
-            &cancellation_handle,
+            (&cancellation_handle, admission),
         )
     })
     .await;
     let result = match result {
-        Ok(result) => result,
+        Ok((result, _)) => result,
         Err(error) => {
             request.state.clear_portal_execution(request.portal_name);
             return Err(ExtendedQueryError::cassie(&error));

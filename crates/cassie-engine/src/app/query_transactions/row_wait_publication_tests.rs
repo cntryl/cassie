@@ -293,9 +293,12 @@ fn should_keep_schema_debt_visible_to_row_waiters() {
 const STALE_PROJECTION_SOURCE: &str = "rc_stale_projection_source";
 const STALE_PROJECTION: &str = "rc_stale_projection";
 
-fn stale_projection_fixture() -> Cassie {
+fn stale_projection_fixture(started: bool) -> Cassie {
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    if started {
+        cassie.startup().expect("startup");
+    }
     let session = cassie.create_session("owner", None);
     for sql in [
         "CREATE TABLE rc_stale_projection_source (id INT PRIMARY KEY, n INT)",
@@ -304,53 +307,75 @@ fn stale_projection_fixture() -> Cassie {
     ] {
         cassie.execute_sql(&session, sql, vec![]).expect(sql);
     }
+    let persisted = cassie
+        .midge
+        .projection_metadata(STALE_PROJECTION)
+        .expect("read durable projection")
+        .expect("stored materialized projection");
+    let sources = persisted
+        .materialized
+        .expect("stored projection definition")
+        .source_collections;
+    let source = cassie
+        .midge
+        .canonical_collection_name(STALE_PROJECTION_SOURCE);
+    assert_eq!(
+        sources
+            .iter()
+            .map(|name| cassie.midge.canonical_collection_name(name))
+            .collect::<Vec<_>>(),
+        [source],
+        "persist exactly the intended source in either catalog mode"
+    );
     cassie
 }
 
 #[test]
 fn should_advance_binding_revision_only_for_the_first_projection_stale_mark() {
     // Arrange
-    let cassie = stale_projection_fixture();
-    let read_projection = || {
-        cassie
-            .catalog
-            .get_materialized_projection(STALE_PROJECTION)
-            .expect("materialized projection")
-    };
-    let initial = read_projection();
-    let initial_revision = cassie.catalog.binding_revision();
+    for started in [false, true] {
+        let cassie = stale_projection_fixture(started);
+        let read_projection = || {
+            cassie
+                .catalog
+                .get_materialized_projection(STALE_PROJECTION)
+                .expect("materialized projection")
+        };
+        let initial = read_projection();
+        let initial_revision = cassie.catalog.binding_revision();
 
-    // Act
-    crate::executor::mark_source_projections_stale_external(&cassie, STALE_PROJECTION_SOURCE)
-        .expect("first stale mark");
-    let stale = read_projection();
-    let stale_revision = cassie.catalog.binding_revision();
-    let stale_version = cassie.catalog.version();
-    crate::executor::mark_source_projections_stale_external(&cassie, STALE_PROJECTION_SOURCE)
-        .expect("repeat stale mark");
-    let repeated = read_projection();
+        // Act
+        crate::executor::mark_source_projections_stale_external(&cassie, STALE_PROJECTION_SOURCE)
+            .expect("first stale mark");
+        let stale = read_projection();
+        let stale_revision = cassie.catalog.binding_revision();
+        let stale_version = cassie.catalog.version();
+        crate::executor::mark_source_projections_stale_external(&cassie, STALE_PROJECTION_SOURCE)
+            .expect("repeat stale mark");
+        let repeated = read_projection();
 
-    // Assert
-    assert_eq!(
-        initial.freshness,
-        crate::catalog::ProjectionFreshness::Fresh
-    );
-    assert_eq!(stale.freshness, crate::catalog::ProjectionFreshness::Stale);
-    assert_eq!(repeated.freshness, stale.freshness);
-    assert_eq!(
-        repeated.active_output_collection(),
-        initial.active_output_collection()
-    );
-    assert_eq!(repeated.lag, stale.lag + 1);
-    assert!(stale_revision > initial_revision);
-    assert_eq!(cassie.catalog.binding_revision(), stale_revision);
-    assert!(cassie.catalog.version() > stale_version);
+        // Assert
+        assert_eq!(
+            initial.freshness,
+            crate::catalog::ProjectionFreshness::Fresh
+        );
+        assert_eq!(stale.freshness, crate::catalog::ProjectionFreshness::Stale);
+        assert_eq!(repeated.freshness, stale.freshness);
+        assert_eq!(
+            repeated.active_output_collection(),
+            initial.active_output_collection()
+        );
+        assert_eq!(repeated.lag, stale.lag + 1);
+        assert!(stale_revision > initial_revision);
+        assert_eq!(cassie.catalog.binding_revision(), stale_revision);
+        assert!(cassie.catalog.version() > stale_version);
+    }
 }
 
 #[test]
 fn should_preserve_a_newer_projection_route_after_the_stale_mark_commits() {
     // Arrange
-    let cassie = stale_projection_fixture();
+    let cassie = stale_projection_fixture(false);
     let source = cassie
         .midge
         .canonical_collection_name(STALE_PROJECTION_SOURCE);
@@ -361,7 +386,15 @@ fn should_preserve_a_newer_projection_route_after_the_stale_mark_commits() {
         .persist_materialized_projection_stale_mark(STALE_PROJECTION, &source)
         .expect("commit stale mark")
         .expect("the source feeds this projection");
+    let live_name = cassie
+        .catalog
+        .get_materialized_projection(STALE_PROJECTION)
+        .expect("live projection")
+        .collection;
     let mut newer = prior.clone();
+    // A generic publisher keeps the unscoped live name while the adapter
+    // canonicalizes the collection for its native record.
+    newer.collection.clone_from(&live_name);
     let active = newer.active_version.as_ref().expect("active version");
     let newer_output = "rc_newer_projection_output";
     newer
@@ -381,7 +414,7 @@ fn should_preserve_a_newer_projection_route_after_the_stale_mark_commits() {
     // Act
     cassie
         .catalog
-        .publish_materialized_projection_stale_mark(&prior, updated, &controls);
+        .publish_materialized_projection_stale_mark(&live_name, prior, updated, &controls);
     let published = cassie
         .catalog
         .get_materialized_projection(STALE_PROJECTION)
@@ -396,4 +429,30 @@ fn should_preserve_a_newer_projection_route_after_the_stale_mark_commits() {
     assert_eq!(published.active_output_collection(), Some(newer_output));
     assert_eq!(durable.active_output_collection(), Some(newer_output));
     assert!(cassie.catalog.binding_revision() > revision);
+}
+
+#[test]
+fn should_ignore_another_databases_same_named_projection_source() {
+    // Arrange
+    let cassie = stale_projection_fixture(false);
+    let other_source = crate::catalog::canonical_relation_name(
+        "other_database",
+        crate::catalog::DEFAULT_SCHEMA,
+        STALE_PROJECTION_SOURCE,
+    );
+
+    // Act
+    let result = cassie
+        .midge
+        .persist_materialized_projection_stale_mark(STALE_PROJECTION, &other_source)
+        .expect("check the other database's source identity");
+
+    // Assert
+    assert!(result.is_none());
+    let stored = cassie
+        .midge
+        .projection_metadata(STALE_PROJECTION)
+        .expect("read native metadata")
+        .expect("stored materialized projection");
+    assert_eq!(stored.freshness, crate::catalog::ProjectionFreshness::Fresh);
 }

@@ -749,6 +749,14 @@ fn run_blocked_update_result(
     setup: &[&str],
     update: &'static str,
 ) -> (Cassie, CassieSession, Result<QueryResult, CassieError>) {
+    run_blocked_sql_result(setup, update, true)
+}
+
+fn run_blocked_sql_result(
+    setup: &[&str],
+    sql: &'static str,
+    explicit_waiter: bool,
+) -> (Cassie, CassieSession, Result<QueryResult, CassieError>) {
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
     let owner = cassie.create_session("owner", None);
@@ -758,16 +766,20 @@ fn run_blocked_update_result(
             .execute_sql(&owner, sql, vec![])
             .expect("owner setup");
     }
-    cassie
-        .execute_sql(&waiter, "BEGIN", vec![])
-        .expect("begin waiter");
+    if explicit_waiter {
+        cassie
+            .execute_sql(&waiter, "BEGIN", vec![])
+            .expect("begin waiter");
+    }
     let (wait_reached, boundary) = std::sync::mpsc::channel();
     let _observer = crate::app::install_row_wait_observer(wait_reached);
     let worker_cassie = cassie.clone();
     let worker = std::thread::spawn(move || {
-        let updated = worker_cassie.execute_sql(&waiter, update, vec![])?;
-        worker_cassie.execute_sql(&waiter, "COMMIT", vec![])?;
-        Ok(updated)
+        let result = worker_cassie.execute_sql(&waiter, sql, vec![])?;
+        if explicit_waiter {
+            worker_cassie.execute_sql(&waiter, "COMMIT", vec![])?;
+        }
+        Ok(result)
     });
     let worker = wait_for_row_or_cleanup(&boundary, &cassie, &owner, worker, None);
     cassie

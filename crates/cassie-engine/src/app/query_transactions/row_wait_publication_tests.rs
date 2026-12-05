@@ -86,7 +86,7 @@ fn should_preserve_catalog_serialization_failure_from_a_waiting_call_body() {
     ];
 
     // Act
-    let (cassie, owner, result) = run_blocked_update_result(&setup, "CALL rc_wait_call()");
+    let (cassie, owner, result) = run_blocked_sql_result(&setup, "CALL rc_wait_call()", false);
     let row = cassie
         .execute_sql(&owner, READ_COUNTER, vec![])
         .expect("read the old owner's update");

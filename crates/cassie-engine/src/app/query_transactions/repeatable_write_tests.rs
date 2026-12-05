@@ -563,8 +563,18 @@ fn should_wait_for_a_row_owner_before_nested_modifying_cte_reapplies() {
             .expect("nested update commit");
     });
     let worker = wait_for_row_or_cleanup(&wait_reached_rx, &cassie, &first, worker, None);
+    let catalog_version = cassie.catalog.version();
+    cassie
+        .refresh_projection_metadata("nested_row_wait")
+        .expect("refresh projection metadata while the row is still owned");
+    crate::executor::sync_derived_maintenance_debt_external(&cassie, "nested_row_wait")
+        .expect("synchronize derived maintenance debt");
+    cassie
+        .catalog
+        .hydrate_cardinality_stats("nested_row_wait", Default::default());
 
     // Assert
+    assert!(cassie.catalog.version() > catalog_version);
     assert!(
         !worker.is_finished(),
         "nested waiter completed before owner commit"

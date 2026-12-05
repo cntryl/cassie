@@ -91,6 +91,39 @@ fn owner_fixture(ddl: &str, update: &'static str) -> (QueryResult, CassieError) 
 }
 
 #[test]
+fn should_reject_a_nested_modifying_cte_when_its_outer_relation_changes() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE rc_nested_target (id INT PRIMARY KEY, n INT)",
+        "CREATE TABLE rc_nested_source (n INT)",
+        "INSERT INTO rc_nested_target VALUES (1, 0)",
+        "INSERT INTO rc_nested_source VALUES (4)",
+        "BEGIN",
+        "UPDATE rc_nested_target SET n = 1 WHERE id = 1",
+        "ALTER TABLE rc_nested_source ADD COLUMN added INT",
+        "SET LOCAL statement_timeout = '3000'",
+    ];
+    let update = "WITH changed AS (UPDATE rc_nested_target SET n = 2 WHERE id = 1 RETURNING id)
+        SELECT changed.id, source.* FROM changed CROSS JOIN rc_nested_source source";
+
+    // Act
+    let (cassie, owner, result) = run_blocked_update_result(&setup, update);
+    let visible = cassie
+        .execute_sql(&owner, "SELECT n FROM rc_nested_target", vec![])
+        .expect("read the old owner's update");
+
+    // Assert
+    assert_eq!(
+        result
+            .expect_err("the containing SELECT has a stale source binding")
+            .descriptor()
+            .sql_state,
+        "40001"
+    );
+    assert_eq!(visible.rows(), &[vec![Value::Int64(1)]]);
+}
+
+#[test]
 fn should_reject_a_deferred_catalog_function_after_publication_across_a_row_wait() {
     // Arrange
     let ddl = "CREATE TABLE unrelated_during_catalog_function (id INT)";

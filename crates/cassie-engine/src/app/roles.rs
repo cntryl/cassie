@@ -334,7 +334,9 @@ impl Cassie {
             ));
         }
 
-        let password_hash = password.as_deref().map(hash_password).transpose()?;
+        let password_hash = password
+            .map(|password| hash_password(&password))
+            .transpose()?;
         self.with_current_role(&observed, |mut role| {
             if let Some(login) = login {
                 role.can_login = login;

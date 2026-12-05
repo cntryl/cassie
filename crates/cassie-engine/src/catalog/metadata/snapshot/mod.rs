@@ -19,6 +19,7 @@ use heap::HeapBytes;
 mod database_scope;
 mod delta;
 mod exact_eq;
+mod projection_staleness;
 mod row_wait;
 use delta::{clone_delta_map, delta_map_bytes, is_transaction_map};
 use exact_eq::ExactMetadataEq;

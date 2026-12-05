@@ -278,7 +278,7 @@ fn should_keep_schema_debt_visible_to_row_waiters() {
             artifact,
             1,
             1,
-            "backfill pending",
+            None,
         ));
         let registered = catalog.binding_revision() - start;
         catalog.unregister_maintenance_debt("rc_wait_semantics", artifact);
@@ -354,6 +354,8 @@ fn should_preserve_a_newer_projection_route_after_the_stale_mark_commits() {
     let source = cassie
         .midge
         .canonical_collection_name(STALE_PROJECTION_SOURCE);
+    crate::executor::mark_source_projections_stale_external(&cassie, &source)
+        .expect("first stale mark");
     let (prior, updated) = cassie
         .midge
         .persist_materialized_projection_stale_mark(STALE_PROJECTION, &source)

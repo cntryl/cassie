@@ -4,6 +4,9 @@ use super::*;
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
 
+#[path = "row_wait_publication_tests.rs"]
+mod row_wait_publication_tests;
+
 pub(super) struct RowWaitWorkerGuard<T> {
     cassie: Cassie,
     owner: CassieSession,

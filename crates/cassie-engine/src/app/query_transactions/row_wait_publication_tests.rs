@@ -1,0 +1,142 @@
+//! Catalog and session ownership when READ COMMITTED row admission resumes.
+
+use super::*;
+
+const READ_COUNTER: &str = "SELECT n FROM rc_wait_semantics";
+
+fn owner_fixture(ddl: &str, update: &'static str) -> (QueryResult, CassieError) {
+    let (cassie, owner, updated) = run_blocked_update_result(
+        &[
+            "CREATE TABLE rc_wait_semantics (id INT PRIMARY KEY, n INT DEFAULT 2)",
+            "INSERT INTO rc_wait_semantics VALUES (1, 0)",
+            "BEGIN",
+            "UPDATE rc_wait_semantics SET n = n + 1 WHERE id = 1",
+            ddl,
+            "SET LOCAL statement_timeout = '3000'",
+        ],
+        update,
+    );
+    let row = cassie
+        .execute_sql(&owner, READ_COUNTER, vec![])
+        .expect("read the old owner's update");
+    (
+        row,
+        updated.expect_err("waiter cannot verify its old catalog bindings"),
+    )
+}
+
+#[test]
+fn should_reject_a_deferred_catalog_function_after_publication_across_a_row_wait() {
+    // Arrange
+    let ddl = "CREATE TABLE unrelated_during_catalog_function (id INT)";
+    let update = "UPDATE rc_wait_semantics SET n = CASE
+        WHEN has_table_privilege('rc_wait_semantics', 'SELECT') THEN 41 ELSE 42 END
+        WHERE id = 1";
+
+    // Act
+    let (row, rejection) = owner_fixture(ddl, update);
+
+    // Assert
+    assert_eq!(rejection.descriptor().sql_state, "40001");
+    assert_eq!(row.rows(), &[vec![Value::Int64(1)]]);
+}
+
+#[test]
+fn should_reject_the_new_target_default_when_an_update_already_waited_on_its_row() {
+    // Arrange
+    let ddl = "ALTER TABLE rc_wait_semantics ALTER COLUMN n SET DEFAULT 8";
+    let update = "UPDATE rc_wait_semantics SET n = DEFAULT WHERE id = 1";
+
+    // Act
+    let (row, rejection) = owner_fixture(ddl, update);
+
+    // Assert
+    assert_eq!(rejection.descriptor().sql_state, "40001");
+    assert_eq!(row.rows(), &[vec![Value::Int64(1)]]);
+}
+
+#[test]
+fn should_preserve_catalog_serialization_failure_from_a_waiting_call_body() {
+    // Arrange
+    let setup = [
+        "CREATE TABLE rc_wait_semantics (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO rc_wait_semantics VALUES (1, 0)",
+        r#"CREATE PROCEDURE rc_wait_call() AS "UPDATE rc_wait_semantics SET n = 50 WHERE id = 1""#,
+        "BEGIN",
+        "UPDATE rc_wait_semantics SET n = n + 1 WHERE id = 1",
+        "CREATE TABLE unrelated_during_call (id INT)",
+        "SET LOCAL statement_timeout = '3000'",
+    ];
+
+    // Act
+    let (cassie, owner, result) = run_blocked_update_result(&setup, "CALL rc_wait_call()");
+    let row = cassie
+        .execute_sql(&owner, READ_COUNTER, vec![])
+        .expect("read the old owner's update");
+
+    // Assert
+    assert_eq!(
+        result
+            .expect_err("CALL body conflicted")
+            .descriptor()
+            .sql_state,
+        "40001"
+    );
+    assert_eq!(row.rows(), &[vec![Value::Int64(1)]]);
+}
+
+#[test]
+fn should_leave_a_retired_waiter_without_row_claims_after_its_blocker_commits() {
+    // Arrange
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    let owner = cassie.create_session("owner", None);
+    for sql in [
+        "CREATE TABLE rc_wait_semantics (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO rc_wait_semantics VALUES (1, 0)",
+        "BEGIN",
+        "UPDATE rc_wait_semantics SET n = 1 WHERE id = 1",
+    ] {
+        cassie.execute_sql(&owner, sql, vec![]).expect(sql);
+    }
+    let waiter = cassie.create_session("waiter", None);
+    cassie
+        .execute_sql(&waiter, "BEGIN", vec![])
+        .expect("begin waiter");
+    let retired_owner = waiter.transaction_unique_owner_id();
+    let (wait_reached, boundary) = std::sync::mpsc::channel();
+    let _observer = crate::app::install_row_wait_observer(wait_reached);
+    let worker_cassie = cassie.clone();
+    let worker_session = waiter.clone();
+
+    // Act
+    let worker = std::thread::spawn(move || {
+        worker_cassie.execute_sql(
+            &worker_session,
+            "UPDATE rc_wait_semantics SET n = 9 WHERE id = 1",
+            vec![],
+        )
+    });
+    let worker = wait_for_row_or_cleanup(&boundary, &cassie, &owner, worker, None);
+    cassie
+        .execute_sql(&waiter, "ROLLBACK", vec![])
+        .expect("retire waiter");
+    cassie
+        .execute_sql(&waiter, "BEGIN", vec![])
+        .expect("replace waiter");
+    cassie
+        .execute_sql(&owner, "COMMIT", vec![])
+        .expect("finish owner");
+    let updated = worker.join().expect("waiter worker");
+    let row = cassie
+        .execute_sql(&waiter, READ_COUNTER, vec![])
+        .expect("read under the replacement transaction");
+
+    // Assert
+    assert!(updated.is_err());
+    assert!(cassie
+        .transaction_unique_waits
+        .snapshot_owner_rows(retired_owner)
+        .is_empty());
+    assert_eq!(row.rows(), &[vec![Value::Int64(1)]]);
+}

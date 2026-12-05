@@ -781,7 +781,7 @@ fn should_keep_the_open_duration_for_due_batches_after_reopen() {
 }
 
 #[test]
-fn should_capture_the_legacy_pending_duration_before_alter_and_replay() {
+fn should_capture_a_legacy_pending_duration_before_alter() {
     // Arrange
     let (directory, cassie) = open_duration_fixture();
     seed_duration_fixture(&cassie, 257);

@@ -186,9 +186,9 @@
     ],
     "files": 1924,
     "rust_files": 1885,
-    "rust_test_declarations": 12031,
+    "rust_test_declarations": 12036,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12058,
+    "registered_rust_instances": 12063,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -56226,6 +56226,68 @@
         {
           "suite": "domain_models",
           "name": "time_series_index_completeness::should_maintain_exact_metadata_after_bulk_delete"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "domain_models",
+        "category": "time_series/indexes",
+        "directory": "tests/domain_models/time_series/indexes",
+        "file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs::should_check_healthy_time_series_membership_with_bounded_restart_scratch",
+      "name": "should_check_healthy_time_series_membership_with_bounded_restart_scratch",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
+      "line": 433,
+      "end_line": 488,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "domain_models",
+          "name": "time_series_index_completeness::should_check_healthy_time_series_membership_with_bounded_restart_scratch"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "domain_models",
+        "category": "time_series/indexes",
+        "directory": "tests/domain_models/time_series/indexes",
+        "file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs::should_leave_time_series_membership_intact_after_refused_startup_repair",
+      "name": "should_leave_time_series_membership_intact_after_refused_startup_repair",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
+      "line": 491,
+      "end_line": 520,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "domain_models",
+          "name": "time_series_index_completeness::should_leave_time_series_membership_intact_after_refused_startup_repair"
         }
       ],
       "attributes": [
@@ -285091,6 +285153,37 @@
       }
     },
     {
+      "id": "tests/sql_mutations/transactions/transaction_staging.rs::should_share_retained_write_admission_across_open_transactions",
+      "name": "should_share_retained_write_admission_across_open_transactions",
+      "current_file": "tests/sql_mutations/transactions/transaction_staging.rs",
+      "line": 335,
+      "end_line": 396,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "transaction_staging::should_share_retained_write_admission_across_open_transactions"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/transaction_staging.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/transactions/transaction_storage_failures.rs::should_not_persist_row_when_row_family_failpoint_is_triggered",
       "name": "should_not_persist_row_when_row_family_failpoint_is_triggered",
       "current_file": "tests/sql_mutations/transactions/transaction_storage_failures.rs",
@@ -362904,6 +362997,37 @@
       }
     },
     {
+      "id": "tests/storage_indexes/storage/midge_metadata_stats.rs::should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memory",
+      "name": "should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memory",
+      "current_file": "tests/storage_indexes/storage/midge_metadata_stats.rs",
+      "line": 616,
+      "end_line": 709,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "storage_indexes",
+          "name": "midge_metadata_stats::should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memory"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "storage_indexes",
+        "category": "storage",
+        "directory": "tests/storage_indexes/storage",
+        "file": "tests/storage_indexes/storage/midge_metadata_stats.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/storage_indexes/storage/midge_namespace_hydration.rs::should_reject_legacy_collections_index_on_reopen",
       "name": "should_reject_legacy_collections_index_on_reopen",
       "current_file": "tests/storage_indexes/storage/midge_namespace_hydration.rs",
@@ -369019,6 +369143,37 @@
         {
           "suite": "vector_embeddings",
           "name": "ivfflat_completeness::should_reject_corrupt_membership_key_when_hydrating_ivfflat_state"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "indexes/ivfflat",
+        "directory": "tests/vector_embeddings/indexes/ivfflat",
+        "file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_completeness.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_completeness.rs::should_validate_healthy_ivfflat_without_retaining_all_normalized_rows",
+      "name": "should_validate_healthy_ivfflat_without_retaining_all_normalized_rows",
+      "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_completeness.rs",
+      "line": 299,
+      "end_line": 333,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "ivfflat_completeness::should_validate_healthy_ivfflat_without_retaining_all_normalized_rows"
         }
       ],
       "attributes": [
@@ -379670,9 +379825,9 @@
       "current_file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 430,
-      "sha256": "2b853ee73c49180d95200d6708e243cb6ab4ee147586393e2bad1e0909418f9f",
-      "test_declarations": 10,
+      "lines": 520,
+      "sha256": "81d9b5e2bed8bae9c99a01ce36e63e4c2257d239799eb68010ae201f1f9d2f0b",
+      "test_declarations": 12,
       "registered_suites": [
         "domain_models"
       ],
@@ -395933,9 +396088,9 @@
       "current_file": "tests/sql_mutations/transactions/transaction_staging.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 332,
-      "sha256": "1f4015cb8c20cab59f0bab7ac580b726645205d56db66ffced24e1c26986a105",
-      "test_declarations": 6,
+      "lines": 396,
+      "sha256": "fd015aceda7463ac5fae0090b8f10addd4e958453a82cfd7a6c486e5d4551fe0",
+      "test_declarations": 7,
       "registered_suites": [
         "sql_mutations"
       ],
@@ -400076,9 +400231,9 @@
       "current_file": "tests/storage_indexes/storage/midge_metadata_stats.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 613,
-      "sha256": "060ad8c7df33ab71b1ca13534558e8f6a3e1e189f64072576a5b1e5ffbbbe012",
-      "test_declarations": 9,
+      "lines": 709,
+      "sha256": "f7141aa30cd504e63bbd810a3dd497523844175657aa13cbfea2f1c823ed3dca",
+      "test_declarations": 10,
       "registered_suites": [
         "storage_indexes"
       ],
@@ -402382,9 +402537,9 @@
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_completeness.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 296,
-      "sha256": "ebc97cb3a7bf8cd757bda12e190daf4aae7607d22404a39cbf8f0abe207bdfc0",
-      "test_declarations": 5,
+      "lines": 333,
+      "sha256": "79e22836494d1cd696873813d3f09c563b86624030b8b218c6aa595ffc3dcf5d",
+      "test_declarations": 6,
       "registered_suites": [
         "vector_embeddings"
       ],

@@ -156,6 +156,92 @@ fn should_authenticate_when_a_saturated_password_worker_retires() {
         });
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn should_retire_a_disconnected_password_handshake_while_its_worker_is_unavailable() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            let mut config = CassieRuntimeConfig {
+                password: uuid::Uuid::new_v4().to_string(),
+                ..CassieRuntimeConfig::default()
+            };
+            config.limits.pgwire_max_connections = 2;
+            config.limits.pgwire_max_pending_handshakes = 2;
+            config.limits.max_password_auth_workers = 1;
+            let cassie =
+                Arc::new(Cassie::new_in_memory_with_config(config.clone()).expect("memory Cassie"));
+            cassie.startup().expect("startup");
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind listener");
+            let address = listener.local_addr().expect("listener address");
+            let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+            let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&cassie),
+                config.clone(),
+                Arc::clone(&shutdown),
+            ));
+            let occupied = super::super::blocking::cleanup_test_hooks::install(&cassie, false);
+            let mut first = tokio::net::TcpStream::connect(address)
+                .await
+                .expect("first peer");
+            tokio::time::timeout(HANG_GUARD, submit_password(&mut first, &config.password))
+                .await
+                .expect("first submits its password");
+            let _ = tokio::time::timeout(HANG_GUARD, occupied.entered)
+                .await
+                .expect("first worker hang guard")
+                .expect("sole worker held");
+
+            // Act
+            let retired = with_frozen_deadlines(async {
+                let mut second = tokio::net::TcpStream::connect(address)
+                    .await
+                    .expect("second peer");
+                submit_password(&mut second, &config.password).await;
+                assert_eq!(wait_for_password_saturation(&cassie).await, 1);
+                assert_eq!(cassie.runtime().snapshot().pgwire.active_sessions, 2);
+                drop(second);
+                loop {
+                    let snapshot = cassie.runtime().snapshot().pgwire;
+                    if snapshot.active_sessions == 1 {
+                        break snapshot;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            occupied.resume.send(()).expect("release first worker");
+            let (tag, _) = tokio::time::timeout(HANG_GUARD, startup_result(&mut first))
+                .await
+                .expect("first authenticates");
+            drop(first);
+            tokio::time::timeout(HANG_GUARD, occupied.completed)
+                .await
+                .expect("first cleanup hang guard")
+                .expect("first cleanup completes");
+            shutdown.request();
+            tokio::time::timeout(HANG_GUARD, server)
+                .await
+                .expect("shutdown hang guard")
+                .expect("server task")
+                .expect("listener shuts down");
+
+            // Assert
+            assert_eq!(retired.sessions_finished_total, 1);
+            assert_eq!(retired.active_password_auth_workers, 1);
+            assert_eq!(retired.blocking_started_total.get("pgwire_auth"), Some(&1));
+            assert_eq!(retired.auth_failed_total, 0);
+            assert_eq!(retired.protocol_errors_total, 0);
+            assert_eq!(tag, b'Z');
+        });
+}
+
 #[test]
 fn should_retain_a_copy_where_connection_slot_until_worker_retirement() {
     // Arrange

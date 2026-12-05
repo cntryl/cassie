@@ -611,3 +611,83 @@ fn should_cleanup_projection_checkpoint_metadata_on_rename_drop() {
         let _ = std::fs::remove_dir_all(path);
     });
 }
+
+#[test]
+fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memory() {
+    use cassie::config::CassieRuntimeConfig;
+    use cassie::sql::ast::{CopyFormat, CopyStatement};
+    use cassie::types::Value;
+
+    // Arrange
+    let path = tempfile::tempdir().expect("isolated local storage");
+    let config = CassieRuntimeConfig::default();
+    let cassie = Cassie::new_with_data_dir_and_config(path.path(), config.clone()).unwrap();
+    cassie.startup().unwrap();
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE bounded_stats (id BIGINT PRIMARY KEY, body TEXT)",
+            vec![],
+        )
+        .unwrap();
+    let collection = "bounded_stats";
+    for id in 1..=12 {
+        cassie
+            .midge
+            .put_document(
+                collection,
+                Some(id.to_string()),
+                serde_json::json!({"id": id, "body": format!("{id:02}{}", "x".repeat(512))}),
+            )
+            .unwrap();
+    }
+    cassie.midge.delete_cardinality_stats(collection).unwrap();
+    drop(cassie);
+
+    // Act
+    let mut limited = config.clone();
+    limited.limits.query_memory_budget_bytes = 8 * 1024;
+    let restarted = Cassie::new_with_data_dir_and_config(path.path(), limited).unwrap();
+    restarted.startup().expect("optional planner hints cannot prevent startup");
+    assert!(restarted.midge.get_cardinality_stats(collection).unwrap().is_none());
+    let unavailable_before_copy = restarted.metrics()["cardinality"]["unavailable"]
+        .as_u64()
+        .unwrap();
+    let restored_session = restarted.create_session("tester", None);
+    let affected = restarted
+        .copy_from_csv_stdin(
+            &restored_session,
+            &CopyStatement {
+                table: collection.into(),
+                columns: vec![],
+                format: CopyFormat::Csv,
+                header: false,
+            },
+            b"13,copied\n",
+        )
+        .expect("a statistics refusal cannot undo committed COPY");
+    let missing_after_copy = restarted.midge.get_cardinality_stats(collection).unwrap();
+    let unavailable_after_copy = restarted.metrics()["cardinality"]["unavailable"]
+        .as_u64()
+        .unwrap();
+    drop(restarted);
+    let repaired = Cassie::new_with_data_dir_and_config(path.path(), config).unwrap();
+    repaired.startup().unwrap();
+    let repaired_session = repaired.create_session("tester", None);
+
+    // Assert
+    assert!(unavailable_before_copy > 0);
+    assert_eq!(affected, 1);
+    assert!(missing_after_copy.is_none());
+    assert!(unavailable_after_copy > unavailable_before_copy);
+    let stats = repaired.midge.get_cardinality_stats(collection).unwrap().unwrap();
+    assert_eq!(stats.row_count, 13);
+    let body = stats.field_stats("body").unwrap();
+    assert_eq!(body.distinct_count, 13);
+    assert_eq!(body.confidence, 100);
+    let result = repaired
+        .execute_sql(&repaired_session, "SELECT body FROM bounded_stats WHERE id=13", vec![])
+        .unwrap();
+    assert_eq!(result.rows(), &[vec![Value::String("copied".to_owned())]]);
+}

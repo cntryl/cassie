@@ -250,4 +250,60 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn should_admit_the_cardinality_rebuild_peak_before_publishing_statistics() {
+        use crate::adapter::{request_test_support::TestRequest, CassieError};
+
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").expect("open memory fixture");
+        let collection = "bounded_distinct_values";
+        midge
+            .create_collection(
+                collection,
+                Schema {
+                    fields: vec![FieldSchema {
+                        name: "value".to_owned(),
+                        data_type: DataType::Text,
+                        nullable: true,
+                    }],
+                },
+            )
+            .unwrap();
+        for row in 0..8 {
+            midge
+                .put_document(
+                    collection,
+                    Some(row.to_string()),
+                    serde_json::json!({"value": format!("{row}{}", "x".repeat(256))}),
+                )
+                .unwrap();
+        }
+        let sizing = TestRequest::default();
+        let expected = midge
+            .rebuild_cardinality_stats_with_controls(collection, &sizing.context())
+            .unwrap();
+        let peak = sizing.peak_query_memory_bytes();
+        midge.delete_cardinality_stats(collection).unwrap();
+        let refused = TestRequest::with_budget(peak - 1);
+        let fitting = TestRequest::with_budget(peak);
+
+        // Act
+        let overage = midge.rebuild_cardinality_stats_with_controls(collection, &refused.context());
+        let hint_after_refusal = midge.get_cardinality_stats(collection).unwrap();
+        let rebuilt = midge
+            .rebuild_cardinality_stats_with_controls(collection, &fitting.context())
+            .unwrap();
+
+        // Assert
+        assert!(matches!(overage, Err(CassieError::ResourceLimit(_))));
+        assert!(hint_after_refusal.is_none());
+        assert_eq!(refused.current_query_memory_bytes(), 0);
+        assert_eq!(fitting.current_query_memory_bytes(), 0);
+        assert_eq!(rebuilt, expected);
+        let field = rebuilt.field_stats("value").unwrap();
+        assert_eq!(field.distinct_count, 8);
+        assert_eq!(field.histogram_buckets.len(), 8);
+        assert_eq!(field.heavy_hitters.len(), 8);
+    }
+
 }

@@ -1,16 +1,16 @@
 //! Bind preparation publishes only under the captured frame owner.
 
 use super::{
-    Arc, AsyncWrite, Cassie, CassieError, CassieSession, ExtendedQueryError,
-    MAX_PORTALS_PER_CONNECTION, Portal, RuntimeState, SessionState, bind_parameters, bind_planning,
-    check_prepared_storage_admission, current_catalog_version, describe_prepared,
-    missing_statement_error, session_vector_oid, validate_format_codes, validate_format_count,
-    validate_prepared_result_types, validate_result_formats, write_bind_complete,
+    bind_parameters, bind_planning, check_prepared_storage_admission, current_catalog_version,
+    describe_prepared, missing_statement_error, session_vector_oid, validate_format_codes,
+    validate_format_count, validate_prepared_result_types, validate_result_formats,
+    write_bind_complete, Arc, AsyncWrite, Cassie, CassieError, CassieSession, ExtendedQueryError,
+    Portal, RuntimeState, SessionState, MAX_PORTALS_PER_CONNECTION,
 };
 
 use super::super::trace_parent::RemoteParent;
 use crate::executor::retained_memory::{add, mul};
-use crate::runtime::{QueryMemoryReservation, owned_memory::try_reserve_vec};
+use crate::runtime::{owned_memory::try_reserve_vec, QueryMemoryReservation};
 use std::mem::size_of;
 
 pub(super) struct BindRequest {

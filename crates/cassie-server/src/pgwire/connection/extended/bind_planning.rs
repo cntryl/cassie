@@ -1,8 +1,8 @@
 //! Cancellable planning before a portal or `BindComplete` can become visible.
 use super::bind_parameters::DecodedParameters;
 use super::{
-    Arc, Cassie, CassieSession, ExtendedQueryError, PreparedStatement, SessionState,
-    run_pgwire_blocking,
+    run_pgwire_blocking, Arc, Cassie, CassieSession, ExtendedQueryError, PreparedStatement,
+    SessionState,
 };
 
 type PlannedBind = (DecodedParameters, Option<Arc<crate::app::BoundReadView>>);

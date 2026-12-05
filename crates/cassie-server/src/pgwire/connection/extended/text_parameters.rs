@@ -7,7 +7,7 @@
 
 use super::ExtendedQueryError;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
-use crate::types::builtin::{BuiltinKind, builtin_for_oid};
+use crate::types::builtin::{builtin_for_oid, BuiltinKind};
 use crate::types::extended::ExtendedType;
 use crate::types::{DataType, Value};
 

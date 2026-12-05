@@ -41,11 +41,9 @@ fn should_restore_simple_parse_and_bind_admission_after_another_connection_disco
         (&result.bind_denied, "54000"),
     ] {
         assert_eq!(wire::error_code(frames).as_deref(), Some(code));
-        assert!(
-            !frames
-                .iter()
-                .any(|(tag, _)| matches!(*tag, b'1' | b'2' | b'T' | b'D'))
-        );
+        assert!(!frames
+            .iter()
+            .any(|(tag, _)| matches!(*tag, b'1' | b'2' | b'T' | b'D')));
         assert_eq!(frames.last(), Some(&(b'Z', vec![b'I'])));
     }
     assert_eq!(wire::error_code(&result.query_admitted), None);

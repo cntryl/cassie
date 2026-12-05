@@ -7,12 +7,12 @@
 use super::super::codecs::enum_value;
 use super::text_parameters::DecodedTextParameter;
 use super::{
-    Cassie, CassieSession, ExtendedQueryError, decode_parameter_with_vector, format_for_index,
+    decode_parameter_with_vector, format_for_index, Cassie, CassieSession, ExtendedQueryError,
 };
 use crate::app::enum_parameters::EnumParameter;
 use crate::executor::EnumColumn;
 use crate::runtime::{
-    QueryExecutionControls, QueryMemoryReservation, owned_memory::try_reserve_vec,
+    owned_memory::try_reserve_vec, QueryExecutionControls, QueryMemoryReservation,
 };
 use crate::types::Value;
 

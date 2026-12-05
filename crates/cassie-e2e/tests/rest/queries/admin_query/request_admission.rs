@@ -52,12 +52,10 @@ fn should_release_a_fragmented_rest_request_on_disconnect_and_readmit_json_decod
         assert_eq!(initial.1["valid"], true);
         assert_eq!(initial.1["columns"][0]["name"], "answer");
         assert_eq!(denied.0, StatusCode::BAD_REQUEST);
-        assert!(
-            denied.1["error"]
-                .as_str()
-                .expect("memory error")
-                .contains("query memory budget exceeded")
-        );
+        assert!(denied.1["error"]
+            .as_str()
+            .expect("memory error")
+            .contains("query memory budget exceeded"));
         assert_eq!(retried, initial);
         stop_rest_server(shutdown, server).await;
     });

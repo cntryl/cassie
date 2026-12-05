@@ -77,6 +77,12 @@ impl IvfRestartRead<'_, '_> {
         generation: u64,
         row_count: usize,
     ) -> Result<bool, CassieError> {
+        let floor =
+            match Midge::normalized_generation_floor(self.tx, self.relation_id, self.field_id) {
+                Ok(floor) => floor,
+                Err(CassieError::Parse(_)) => return Ok(false),
+                Err(error) => return Err(error),
+            };
         let mut seen = 0usize;
         let matched = visit_source_vectors(midge, self.index, self.controls, |mut source| {
             let key = Midge::normalized_vector_key(self.relation_id, self.field_id, &source.id);
@@ -96,7 +102,14 @@ impl IvfRestartRead<'_, '_> {
             ) else {
                 return Ok(false);
             };
-            source.built_generation = generation;
+            if !super::super::normalized_generation_is_current(
+                floor,
+                observed.built_generation,
+                generation,
+            ) {
+                return Ok(false);
+            }
+            source.built_generation = observed.built_generation;
             seen += 1;
             Ok(source == observed)
         })?;

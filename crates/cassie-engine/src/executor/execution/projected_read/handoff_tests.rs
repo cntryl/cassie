@@ -556,7 +556,7 @@ fn should_fall_back_for_text_order_without_admitting_a_full_schema_clone() {
         .expect("memory instance");
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
-    let unused_fields = (0..96)
+    let unused_fields = (0..144)
         .map(|index| format!("{}_unused_{index:03} BIGINT", "padding".repeat(7)))
         .collect::<Vec<_>>()
         .join(", ");
@@ -592,13 +592,18 @@ fn should_fall_back_for_text_order_without_admitting_a_full_schema_clone() {
     let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
         .expect("plan");
     let limits = crate::config::CassieRuntimeLimits {
-        query_memory_budget_bytes: 8 * 1024,
+        query_memory_budget_bytes: 16 * 1024,
         ..cassie.runtime.limits()
     };
     let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let schema_probe = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let collection = crate::sql::physical_collection(&plan.source).expect("table source");
     let functions = HashMap::new();
 
     // Act
+    let speculative_clone = cassie
+        .catalog
+        .clone_schema_with_controls(collection, &schema_probe);
     let (rows, _) = execute_projected_filtered_read_with_breakdown(
         &cassie,
         Some(&session),
@@ -611,6 +616,11 @@ fn should_fall_back_for_text_order_without_admitting_a_full_schema_clone() {
     .expect("projected path");
 
     // Assert
+    assert!(matches!(
+        speculative_clone,
+        Err(crate::app::CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(schema_probe.current_query_memory_bytes(), 0);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].get("marker"), Some(&Value::Int64(2)));
     drop(rows);

@@ -68,6 +68,18 @@ struct Incoming {
     constraint: FieldConstraint,
 }
 
+impl Incoming {
+    fn key(&self) -> (&str, &str, Option<&str>, Option<u32>, Option<&str>) {
+        (
+            &self.table,
+            &self.constraint.field,
+            self.constraint.foreign_key_name.as_deref(),
+            self.constraint.foreign_key_ordinal,
+            self.constraint.references_field.as_deref(),
+        )
+    }
+}
+
 #[derive(PartialEq)]
 struct Witness {
     incoming: Vec<Incoming>,
@@ -160,8 +172,10 @@ impl ReferenceProof {
             } else {
                 Vec::new()
             };
-            let (incoming, retained) = incoming.into_parts();
+            let (mut incoming, retained) = incoming.into_parts();
             proof.memory.absorb(retained);
+            // Exact spelling breaks the catalog visitor's case-folded ties.
+            incoming.sort_unstable_by(|left, right| left.key().cmp(&right.key()));
             // Child UPDATE enters update_existing_row again for its one changed
             // field. Child DELETE only walks further for a delete cascade.
             for edge in &incoming {

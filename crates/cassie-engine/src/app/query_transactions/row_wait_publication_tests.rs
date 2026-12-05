@@ -255,3 +255,88 @@ fn should_leave_a_retired_waiter_without_row_claims_after_its_blocker_commits() 
         .is_empty());
     assert_eq!(row.rows(), &[vec![Value::Int64(1)]]);
 }
+
+#[test]
+fn should_keep_schema_debt_visible_to_row_waiters() {
+    // Arrange
+    use crate::catalog::{Catalog, MaintenanceDebtMeta};
+    let catalog = Catalog::new();
+    let schema_journal = MaintenanceDebtMeta::add_column_backfill_artifact("added");
+
+    // Act
+    let revisions = [
+        "rollup",
+        "materialized_projection",
+        &schema_journal,
+        "unknown",
+    ]
+    .map(|artifact| {
+        let start = catalog.binding_revision();
+        let broad_start = catalog.version();
+        catalog.register_maintenance_debt(MaintenanceDebtMeta::new(
+            "rc_wait_semantics",
+            artifact,
+            1,
+            1,
+            "backfill pending",
+        ));
+        let registered = catalog.binding_revision() - start;
+        catalog.unregister_maintenance_debt("rc_wait_semantics", artifact);
+        let unregistered = catalog.binding_revision() - start - registered;
+        (registered, unregistered, catalog.version() - broad_start)
+    });
+
+    // Assert
+    assert_eq!(revisions, [(0, 0, 2), (0, 0, 2), (1, 1, 2), (1, 1, 2)]);
+}
+
+#[test]
+fn should_advance_binding_revision_only_for_the_first_projection_stale_mark() {
+    // Arrange
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    let session = cassie.create_session("owner", None);
+    let source = "rc_stale_projection_source";
+    let projection = "rc_stale_projection";
+    for sql in [
+        "CREATE TABLE rc_stale_projection_source (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO rc_stale_projection_source VALUES (1, 0)",
+        "CREATE MATERIALIZED PROJECTION rc_stale_projection AS SELECT id, n FROM rc_stale_projection_source",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    let read_projection = || {
+        cassie
+            .catalog
+            .get_materialized_projection(projection)
+            .expect("materialized projection")
+    };
+    let initial = read_projection();
+    let initial_revision = cassie.catalog.binding_revision();
+
+    // Act
+    crate::executor::mark_source_projections_stale_external(&cassie, source)
+        .expect("first stale mark");
+    let stale = read_projection();
+    let stale_revision = cassie.catalog.binding_revision();
+    let stale_version = cassie.catalog.version();
+    crate::executor::mark_source_projections_stale_external(&cassie, source)
+        .expect("repeat stale mark");
+    let repeated = read_projection();
+
+    // Assert
+    assert_eq!(
+        initial.freshness,
+        crate::catalog::ProjectionFreshness::Fresh
+    );
+    assert_eq!(stale.freshness, crate::catalog::ProjectionFreshness::Stale);
+    assert_eq!(repeated.freshness, stale.freshness);
+    assert_eq!(
+        repeated.active_output_collection(),
+        initial.active_output_collection()
+    );
+    assert_eq!(repeated.lag, stale.lag + 1);
+    assert!(stale_revision > initial_revision);
+    assert_eq!(cassie.catalog.binding_revision(), stale_revision);
+    assert!(cassie.catalog.version() > stale_version);
+}

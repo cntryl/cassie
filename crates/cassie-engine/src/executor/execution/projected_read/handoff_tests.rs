@@ -509,6 +509,9 @@ fn should_keep_only_the_ordered_window_of_a_dense_rowstore_read() {
             assert_eq!(profiled[index].get("marker"), Some(&Value::Int64(marker)));
             assert_eq!(profiled[index].get("payload"), Some(&payload));
         }
+        let payload_bytes = expected.len() * 16 * 1024;
+        assert!(ordinary_controls.current_query_memory_bytes() >= payload_bytes);
+        assert!(profiled_controls.current_query_memory_bytes() >= payload_bytes);
         drop(ordinary);
         drop(profiled);
         assert_eq!(ordinary_controls.current_query_memory_bytes(), 0);

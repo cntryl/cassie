@@ -81,8 +81,8 @@ peak, including later frontend buffer growth observed through that tracker.
 
 `CASSIE_QUERY_MEMORY_BUDGET_BYTES` configures the per-query accounted-memory budget (default `10485760`); the unreleased temporary-spill name is not accepted. `CASSIE_MAX_RESULT_ROWS` configures the result-row cap (default `100000`). Cassie does not promise disk spilling: operators either stay within accounted memory or fail with `54000`.
 
-Eligible single-table RowStore projections with a positive `LIMIT` and direct
-`SMALLINT`, `INTEGER`, `BIGINT` or `BOOLEAN` order keys use the statement's
+Eligible single-table RowStore projections with a positive `LIMIT`, unaliased
+projections, and direct `BIGINT` or `BOOLEAN` order keys use the statement's
 controlled cursor and exact predicate. A checked `LIMIT + OFFSET` bounds retained
 candidates. The cursor still visits the full input to determine the winners,
 including NULL placement and deterministic ties. The same query budget admits the

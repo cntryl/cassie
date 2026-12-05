@@ -262,3 +262,57 @@ fn should_publish_copy_without_a_durability_only_family_flush() {
         vec![vec![Value::Int64(7)]]
     );
 }
+
+#[test]
+fn should_refuse_copy_when_staged_rows_and_publication_do_not_fit() {
+    // Arrange
+    let (cassie, session, _) = fixture();
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE copy_memory (id BIGINT, embedding VECTOR(32))",
+            vec![],
+        )
+        .expect("create target");
+    let statement = CopyStatement {
+        table: "copy_memory".into(),
+        columns: vec![],
+        format: CopyFormat::Csv,
+        header: false,
+    };
+    let controls = QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits {
+            query_memory_budget_bytes: 24 * 1_024,
+            ..crate::config::CassieRuntimeLimits::default()
+        },
+        std::time::Instant::now(),
+    );
+    let scope = crate::midge::adapter::PublicationControlScope::enter(Some(&controls));
+    let vector = format!("[{}0]", "0,".repeat(31));
+    let mut payload = String::new();
+    for id in 1..=16 {
+        use std::fmt::Write;
+        writeln!(payload, "{id},\"{vector}\"").expect("format row");
+    }
+
+    // Act
+    let denied = cassie.copy_from_csv_stdin(&session, &statement, payload.as_bytes());
+    let admitted =
+        cassie.copy_from_csv_stdin(&session, &statement, format!("1,\"{vector}\"\n").as_bytes());
+    drop(scope);
+
+    // Assert
+    assert_eq!(
+        denied
+            .expect_err("oversized staged batch")
+            .descriptor()
+            .sql_state,
+        "54000"
+    );
+    assert_eq!(admitted.expect("fitting COPY on the same session"), 1);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_eq!(
+        count(&cassie, &session, "SELECT COUNT(*) FROM copy_memory"),
+        vec![vec![Value::Int64(1)]]
+    );
+}

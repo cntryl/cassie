@@ -9,7 +9,7 @@ pub(super) struct CopyInputRow<'a> {
     pub(super) row_id: Option<String>,
     pub(super) payload: serde_json::Map<String, serde_json::Value>,
     pub(super) explicit_json_nulls: Vec<&'a str>,
-    pub(super) memory: Vec<QueryMemoryReservation>,
+    pub(super) memory: QueryMemoryReservation,
 }
 
 pub(super) enum CopyRowOutcome<'a> {
@@ -31,7 +31,8 @@ pub(super) fn convert_copy_row<'a>(
     let mut row_id = None;
     let mut payload = serde_json::Map::new();
     let mut explicit_json_nulls = Vec::new();
-    let mut memory = Vec::new();
+    let mut memory = controls.reserve_query_memory(0)?;
+    let mut null_memory = controls.reserve_query_memory(0)?;
     let mut values = row.into_iter();
     for column in columns {
         let Some(value) = values.next() else {
@@ -55,18 +56,29 @@ pub(super) fn convert_copy_row<'a>(
                     continue;
                 }
                 if value.is_none() && matches!(field.data_type, DataType::Json | DataType::Jsonb) {
+                    crate::runtime::owned_memory::grow_vec(
+                        &mut explicit_json_nulls,
+                        1,
+                        &mut null_memory,
+                    )?;
                     explicit_json_nulls.push(field.name.as_str());
                     continue;
                 }
-                let source_value = value.clone();
+                let diagnostic_memory = if options.on_error_ignore {
+                    Some(controls.reserve_query_memory(value.as_ref().map_or(0, String::len))?)
+                } else {
+                    None
+                };
+                let source_value = diagnostic_memory.as_ref().and(value.as_ref()).cloned();
                 match copy_value_to_json(value, field, controls) {
                     Ok((value, field_memory)) => {
                         if let Some(field_memory) = field_memory {
-                            memory.try_reserve_exact(1).map_err(|error| {
-                                crate::runtime::owned_memory::allocation_error(&error)
-                            })?;
-                            memory.push(field_memory);
+                            memory.absorb(field_memory);
                         }
+                        memory.try_grow(
+                            crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES
+                                .saturating_add(field.name.len()),
+                        )?;
                         payload.insert(field.name.clone(), value);
                     }
                     Err(error) if options.on_error_ignore && is_copy_input_error(&error) => {
@@ -82,6 +94,7 @@ pub(super) fn convert_copy_row<'a>(
             }
         }
     }
+    memory.absorb(null_memory);
     Ok(CopyRowOutcome::Accepted(CopyInputRow {
         row_id,
         payload,

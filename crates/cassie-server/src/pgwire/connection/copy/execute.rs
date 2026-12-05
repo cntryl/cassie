@@ -34,6 +34,7 @@ pub(super) fn execute_decoded_operation(
         )
         .into());
     }
+    let decode_started = std::time::Instant::now();
     let decoded_payload = payload_owner::decode_copy_payload(
         payload,
         request.format,
@@ -82,6 +83,13 @@ pub(super) fn execute_decoded_operation(
             (rows, Some(memory))
         }
     };
+    tracing::debug!(
+        phase = "decode",
+        elapsed_ms = decode_started.elapsed().as_millis(),
+        accounted_bytes = controls.current_query_memory_bytes(),
+        peak_accounted_bytes = controls.peak_query_memory_bytes(),
+        "COPY phase completed"
+    );
     let header = match request.header {
         CopyHeader::None => CopyHeaderMode::None,
         CopyHeader::Skip => CopyHeaderMode::Skip,

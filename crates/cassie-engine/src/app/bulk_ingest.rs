@@ -1,13 +1,14 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::Instant;
 
-use super::{Cassie, CassieError, CassieSession, TransactionRowChange, Uuid};
+use super::{Cassie, CassieError, CassieSession, Uuid};
 use crate::catalog::FieldMeta;
-use crate::midge::adapter::DocumentWriteOp;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::DataType;
 
+#[path = "bulk_ingest/memory.rs"]
+mod memory;
 #[path = "bulk_ingest/row.rs"]
 mod row;
 use row::{convert_copy_row, CopyInputRow, CopyRowOutcome};
@@ -123,12 +124,13 @@ impl Cassie {
     ) -> Result<usize, CassieError> {
         self.check_storage_recovery_required()?;
         let started = Instant::now();
-        let _publication_controls = crate::midge::adapter::PublicationControlScope::for_request(
-            &self.runtime.limits(),
-            cancellation,
-        );
         let mut controls = crate::midge::adapter::PublicationControlScope::current_query_controls()
-            .ok_or_else(|| CassieError::Execution("COPY requires request controls".into()))?;
+            .unwrap_or_else(|| {
+                self.runtime.query_controls_with_cancellation(
+                    started,
+                    cancellation.cloned().unwrap_or_default(),
+                )
+            });
         session.apply_statement_timeout(&mut controls, started);
         let _effective_controls =
             crate::midge::adapter::PublicationControlScope::enter(Some(&controls));
@@ -168,7 +170,8 @@ impl Cassie {
         }
         let csv_memory;
         let mut rows;
-        (rows, csv_memory) = super::parse_copy_csv_payload_controlled(
+        let decode_started = Instant::now();
+        let decoded = super::parse_copy_csv_payload_controlled(
             payload,
             CopyCsvOptions {
                 delimiter: ',',
@@ -180,7 +183,9 @@ impl Cassie {
             },
             true,
             &controls,
-        )?;
+        );
+        memory::phase("decode", decode_started, &controls, decoded.is_ok());
+        (rows, csv_memory) = decoded?;
         if statement.header && !rows.is_empty() {
             rows.remove(0);
         }
@@ -262,7 +267,8 @@ impl Cassie {
         let columns = copy_columns(&statement, schema.fields.as_slice())?;
 
         let collections = self.referential_write_collections(&statement.table);
-        let (affected, report, skipped) = self.midge.with_transaction_write_gates(
+        let mut phase = memory::CopyStagingPhase::new(&controls);
+        let result = self.midge.with_transaction_write_gates(
             &collections,
             true,
             &controls.storage_request(),
@@ -279,16 +285,20 @@ impl Cassie {
                         publication: publication.as_ref(),
                         controls: &controls,
                     },
+                    &mut phase,
                 )
             },
-        )?;
+        );
+        let (affected, report, skipped) = result?;
         let Some(report) = report else {
             return Ok(CopyIngestResult {
                 count: affected,
                 skipped,
             });
         };
+        let started = Instant::now();
         self.finish_acknowledged_copy_report(&statement.table, report, Some(&controls));
+        memory::phase("maintenance", started, &controls, true);
         Ok(CopyIngestResult {
             count: affected,
             skipped,
@@ -301,6 +311,7 @@ impl Cassie {
         &self,
         rows: Vec<Vec<Option<String>>>,
         context: &CopyRowsContext<'_, '_, '_>,
+        phase: &mut memory::CopyStagingPhase<'_>,
     ) -> Result<
         (
             usize,
@@ -341,6 +352,7 @@ impl Cassie {
         let mut references = super::foreign_key_checks::ForeignKeyReferences::default();
         let schema = self.catalog.get_schema(&statement.table);
         let mut seen_ids = BTreeSet::new();
+        let mut staging_memory = controls.reserve_query_memory(0)?;
         let mut affected = 0usize;
         let mut skipped_rows = 0usize;
         let mut skipped = Vec::new();
@@ -368,7 +380,7 @@ impl Cassie {
                 memory: _input_memory,
             } = input;
             let row_id = row_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-            if !seen_ids.insert(row_id.clone()) {
+            if seen_ids.contains(&row_id) {
                 return Err(CassieError::Parse(format!(
                     "COPY row {} duplicates row id '{}'",
                     row_index + 1,
@@ -389,6 +401,8 @@ impl Cassie {
                 false,
                 None,
             )?;
+            memory::reserve_staged_row(&mut staging_memory, &row_id, row_id.capacity(), &prepared)?;
+            seen_ids.insert(row_id.clone());
             references.collect(&statement.table, &constraints, &prepared, schema.as_ref())?;
             staging.stage_document_write(&statement.table, row_id, prepared)?;
             affected = affected.saturating_add(1);
@@ -400,20 +414,24 @@ impl Cassie {
         check_copy_cancellation(cancellation)?;
         working.validate_foreign_key_references(Some(staging), &statement.table, &references)?;
 
+        phase.completed();
         if transactional {
             check_copy_cancellation(cancellation)?;
             session.publish_statement_batch(&batch)?;
             return Ok((affected, None, skipped));
         }
 
-        apply_autocommit_copy_rows(
+        let started = Instant::now();
+        let result = apply_autocommit_copy_rows(
             self,
             staging,
             &statement.table,
-            cancellation,
+            controls,
             affected,
             skipped,
-        )
+        );
+        memory::phase("publication", started, controls, result.is_ok());
+        result
     }
 }
 
@@ -421,7 +439,7 @@ fn apply_autocommit_copy_rows(
     cassie: &Cassie,
     staging: &CassieSession,
     table: &str,
-    cancellation: Option<&QueryCancellationHandle>,
+    controls: &QueryExecutionControls,
     affected: usize,
     skipped: Vec<CopySkippedRow>,
 ) -> Result<
@@ -435,16 +453,13 @@ fn apply_autocommit_copy_rows(
     // Autocommit COPY has no COMMIT, so run its parent-side check here: an
     // explicit `_id` can replace a referenced key that children still use.
     cassie.validate_staged_parent_references(staging)?;
-    let writes = staging
-        .transaction_writes()
-        .remove(table)
-        .unwrap_or_default();
+    let writes = staging.staged_write_snapshot(table);
     if writes.is_empty() {
         return Ok((0, None, skipped));
     }
 
-    let operations = copy_write_operations(writes)?;
-    check_copy_cancellation(cancellation)?;
+    let (operations, _publication_memory) = memory::publication_operations(&writes, controls)?;
+    controls.check_interruption()?;
     let mut options = cassie.buffered_document_write_options(table);
     options.refresh_after_commit = false;
     let report = cassie
@@ -546,20 +561,6 @@ pub fn copy_columns(
     Ok(out)
 }
 
-fn copy_write_operations(
-    writes: BTreeMap<String, TransactionRowChange>,
-) -> Result<Vec<DocumentWriteOp>, CassieError> {
-    writes
-        .into_iter()
-        .map(|(id, change)| match change {
-            TransactionRowChange::Upsert(payload) => Ok(DocumentWriteOp::Put { id, payload }),
-            TransactionRowChange::Delete => Err(CassieError::Execution(
-                "COPY staging produced a delete".to_string(),
-            )),
-        })
-        .collect()
-}
-
 fn copy_value_to_json(
     value: Option<String>,
     field: &FieldMeta,
@@ -590,6 +591,14 @@ fn copy_value_to_json(
         return Ok((value, Some(memory)));
     }
 
+    let allocation = match &field.data_type {
+        DataType::Vector(_) | DataType::Array(_) => {
+            let bytes =
+                crate::runtime::accounted::json::serialized_decode_bytes(value.len().max(1))?;
+            Some(controls.reserve_query_memory(bytes)?)
+        }
+        _ => None,
+    };
     let value = match &field.data_type {
         DataType::SmallInt | DataType::Int | DataType::BigInt => {
             copy_integer_value(&value, &field.data_type)
@@ -666,7 +675,18 @@ fn copy_value_to_json(
         ))),
         DataType::Json | DataType::Jsonb => unreachable!("JSON fields use the controlled parser"),
     }?;
-    Ok((value, None))
+    let memory = allocation
+        .map(|mut reservation| {
+            let retained = crate::runtime::accounted::json::retained_bytes(&value)?;
+            if retained > reservation.bytes() {
+                reservation.try_grow(retained - reservation.bytes())?;
+            } else {
+                reservation.shrink_to(retained);
+            }
+            Ok::<_, CassieError>(reservation)
+        })
+        .transpose()?;
+    Ok((value, memory))
 }
 
 fn copy_integer_value(value: &str, data_type: &DataType) -> Result<serde_json::Value, CassieError> {

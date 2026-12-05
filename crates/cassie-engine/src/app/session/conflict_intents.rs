@@ -223,6 +223,34 @@ impl ConflictIntents {
         Ok(IntentDirectory { entries, memory })
     }
 
+    pub(super) fn without_collection(
+        &self,
+        collection: &str,
+        controls: Option<&QueryExecutionControls>,
+    ) -> Result<Self, CassieError> {
+        let keep = |intent: &OwnedConflictIntent| {
+            !crate::catalog::name_matches(&intent.schema.collection, collection)
+        };
+        let mut surviving = 0;
+        for intent in self.iter() {
+            if let Some(controls) = controls {
+                controls.check_interruption()?;
+            }
+            surviving += usize::from(keep(intent));
+        }
+        if surviving == self.len() {
+            return Ok(self.clone());
+        }
+        if surviving == 0 {
+            return Ok(Self::default());
+        }
+        let mut filtered = Self::new_directory(surviving, &self[0].memory, controls)?;
+        for intent in self.iter().filter(|intent| keep(intent)) {
+            filtered.entries.push(Arc::clone(intent));
+        }
+        Ok(Self(Some(Arc::new(filtered))))
+    }
+
     pub(super) fn rename_collection(
         &mut self,
         current: &str,

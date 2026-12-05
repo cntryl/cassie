@@ -73,3 +73,57 @@ fn should_reject_excluded_scope_given_cancellation_before_materializing_fields()
         .contains("query canceled"));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_reserve_numeric_conflict_probe_workspace_beyond_the_payload_clone() {
+    // Arrange
+    let cassie = crate::app::Cassie::new_in_memory_with_config(
+        crate::config::CassieRuntimeConfig::default(),
+    )
+    .expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE probe_memory (id NUMERIC PRIMARY KEY)",
+            vec![],
+        )
+        .expect("create probe table");
+    let input = serde_json::json!("-123456789012345678901234567890123456789.625");
+    let payload = serde_json::json!({"id": input.clone()});
+    let clone_bytes =
+        crate::runtime::accounted::json::retained_bytes(&payload).expect("clone size");
+    let controls = |budget| {
+        QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: budget,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        )
+    };
+    let tight = controls(clone_bytes);
+    let ample = controls(8192);
+
+    // Act
+    let denied = super::canonical_conflict_probe_payload(&cassie, "probe_memory", &payload, &tight);
+    let admitted =
+        super::canonical_conflict_probe_payload(&cassie, "probe_memory", &payload, &ample)
+            .expect("fit payload and numeric scratch");
+    let expected =
+        crate::types::extended::index_key::numeric_index_carrier(&input).expect("numeric key");
+
+    // Assert
+    assert!(matches!(
+        denied,
+        Err(crate::executor::QueryError::Cassie(
+            crate::app::CassieError::ResourceLimit(_)
+        ))
+    ));
+    assert_eq!(tight.current_query_memory_bytes(), 0);
+    assert_eq!(admitted.get()["id"], expected);
+    assert!(ample.peak_query_memory_bytes() > ample.current_query_memory_bytes());
+    drop(admitted);
+    assert_eq!(ample.current_query_memory_bytes(), 0);
+}

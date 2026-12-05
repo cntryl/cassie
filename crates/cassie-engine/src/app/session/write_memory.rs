@@ -387,23 +387,24 @@ pub(super) fn remove_row(
     Ok(())
 }
 
-pub(super) fn discard_collection(
-    writes: &mut SharedTransactionWrites,
+pub(super) fn without_collection(
+    writes: &SharedTransactionWrites,
     collection: &str,
-) -> Result<(), CassieError> {
-    let matching: Vec<_> = writes
-        .keys()
-        .filter(|name| crate::catalog::name_matches(name, collection))
-        .cloned()
-        .collect();
-    if !matching.is_empty() {
-        let controls = controls();
-        let writes = WriteMap::make_mut(writes, controls.as_ref(), |_| Ok(0))?;
-        for name in matching {
-            writes.remove(&name, |_| Ok(0))?;
-        }
+    controls: Option<&QueryExecutionControls>,
+) -> Result<SharedTransactionWrites, CassieError> {
+    let matches = |name: &str| crate::catalog::name_matches(name, collection);
+    if !writes.keys().any(|name| matches(name)) {
+        return Ok(Arc::clone(writes));
     }
-    Ok(())
+    if writes.keys().all(|name| matches(name)) {
+        return Ok(SharedTransactionWrites::default());
+    }
+    let mut filtered = Arc::clone(writes);
+    let directory = WriteMap::make_mut(&mut filtered, controls, |_| Ok(0))?;
+    for name in writes.keys().filter(|name| matches(name)) {
+        directory.remove(name, |_| Ok(0))?;
+    }
+    Ok(filtered)
 }
 
 pub(super) fn rename_collection(

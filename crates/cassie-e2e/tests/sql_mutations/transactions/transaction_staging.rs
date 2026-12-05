@@ -496,3 +496,37 @@ fn should_retire_conflict_intent_on_disconnect() {
     assert!(result.rows().is_empty());
     assert_eq!(released, Some(0));
 }
+
+#[test]
+fn should_discard_only_truncated_conflict_intents_and_restore_them_at_savepoint() {
+    // Arrange
+    with_two_collections("transaction_stage_truncate_intents", |cassie, session| {
+        let execute = |sql| {
+            cassie
+                .execute_sql(session, sql, vec![])
+                .expect("execute SQL")
+        };
+        execute("BEGIN");
+        execute("INSERT INTO transaction_stage_a VALUES (1, 'first') ON CONFLICT (id) DO NOTHING");
+        execute("INSERT INTO transaction_stage_b VALUES (2, 'second') ON CONFLICT (id) DO NOTHING");
+        execute("SAVEPOINT before_truncate");
+
+        // Act
+        execute("TRUNCATE transaction_stage_a");
+        let private_a = execute("SELECT id FROM transaction_stage_a");
+        let private_b = execute("SELECT id FROM transaction_stage_b");
+        execute("ROLLBACK TO SAVEPOINT before_truncate");
+        let restored = execute("SELECT id FROM transaction_stage_a");
+        execute("TRUNCATE transaction_stage_a");
+        execute("COMMIT");
+        let committed_a = execute("SELECT id FROM transaction_stage_a");
+        let committed_b = execute("SELECT id FROM transaction_stage_b");
+
+        // Assert
+        assert!(private_a.rows().is_empty());
+        assert_eq!(private_b.rows(), &[vec![Value::Int64(2)]]);
+        assert_eq!(restored.rows(), &[vec![Value::Int64(1)]]);
+        assert!(committed_a.rows().is_empty());
+        assert_eq!(committed_b.rows(), &[vec![Value::Int64(2)]]);
+    });
+}

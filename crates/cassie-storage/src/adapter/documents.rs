@@ -824,11 +824,11 @@ impl Midge {
             .payload
             .expect("prepared put operation must include payload");
         // Existing payloads are decoded from row blobs and are already canonical.
-        let (index_payload, _index_payload_memory) = if context.scalar_indexes.is_empty()
+        let index_payload = if context.scalar_indexes.is_empty()
             && context.unique_constraints.is_empty()
             && context.time_series_indexes.is_empty()
         {
-            (std::borrow::Cow::Borrowed(payload), None)
+            prepare::CanonicalIndexPayload::borrowed(payload)
         } else {
             prepare::prepare_index_payload(&context.row_schema, payload)?
         };
@@ -838,7 +838,7 @@ impl Midge {
             context,
             prepared.id,
             existing.payload.as_ref(),
-            Some(index_payload.as_ref()),
+            Some(index_payload.payload.as_ref()),
         )?;
         let legacy_key = Self::doc_key(collection, prepared.id);
         let replacing = existing.row_exists || existing.legacy_exists;
@@ -874,7 +874,7 @@ impl Midge {
             context,
             prepared.id,
             existing.payload.as_ref(),
-            Some(index_payload.as_ref()),
+            Some(index_payload.payload.as_ref()),
         )?;
         report.changed_ids.push(prepared.id.to_owned());
         report.ids.push(prepared.id.to_owned());

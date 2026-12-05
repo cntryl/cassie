@@ -224,10 +224,25 @@ fn prepare_normalized_records<A>(
     Ok(records)
 }
 
+pub(super) struct CanonicalIndexPayload<'a> {
+    // Keep the lease while Rust drops the preceding payload field.
+    pub(super) payload: Cow<'a, serde_json::Value>,
+    _memory: Option<QueryMemoryReservation>,
+}
+
+impl<'a> CanonicalIndexPayload<'a> {
+    pub(super) fn borrowed(payload: &'a serde_json::Value) -> Self {
+        Self {
+            payload: Cow::Borrowed(payload),
+            _memory: None,
+        }
+    }
+}
+
 pub(super) fn prepare_index_payload<'a>(
     schema: &RowSchema,
     payload: &'a serde_json::Value,
-) -> Result<(Cow<'a, serde_json::Value>, Option<QueryMemoryReservation>), CassieError> {
+) -> Result<CanonicalIndexPayload<'a>, CassieError> {
     use cassie_core::request::accounted::json::retained_bytes;
     use cassie_core::request::accounted::retained::{add, mul};
     use cassie_core::types::DataType;
@@ -263,7 +278,7 @@ pub(super) fn prepare_index_payload<'a>(
         )?;
     }
     if transformed == 0 {
-        return Ok((Cow::Borrowed(payload), None));
+        return Ok(CanonicalIndexPayload::borrowed(payload));
     }
     let memory = request
         .as_ref()
@@ -274,7 +289,10 @@ pub(super) fn prepare_index_payload<'a>(
         })
         .transpose()?;
     let canonical = super::super::scalar_indexes::scalar_index_canonical_payload(schema, payload);
-    Ok((canonical, memory))
+    Ok(CanonicalIndexPayload {
+        payload: canonical,
+        _memory: memory,
+    })
 }
 
 #[cfg(test)]

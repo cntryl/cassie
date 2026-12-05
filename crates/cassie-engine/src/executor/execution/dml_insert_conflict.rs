@@ -187,6 +187,83 @@ fn target_key_matches(
     actual.as_slice() == key
 }
 
+fn canonical_conflict_probe_payload(
+    cassie: &Cassie,
+    table: &str,
+    payload: &serde_json::Value,
+    controls: &crate::runtime::QueryExecutionControls,
+) -> Result<crate::runtime::accounted::Accounted<serde_json::Value>, QueryError> {
+    use super::index_probe_canonicalization::{canonicalize_typed_index_probe, probe_field_type};
+    use crate::app::CassieError;
+    use crate::runtime::accounted::json::retained_bytes;
+
+    let mut memory =
+        controls.reserve_query_memory(retained_bytes(payload).map_err(CassieError::from)?)?;
+    let mut canonical = payload.clone();
+    if let Some(fields) = canonical.as_object_mut() {
+        for (field, value) in fields {
+            controls.check_interruption()?;
+            let field_key = crate::sql::ColumnIdentifierPath::stored_field_key(field);
+            let Some(data_type) = probe_field_type(cassie, table, &field_key) else {
+                continue;
+            };
+            let workspace = conflict_probe_workspace(value, &data_type)?;
+            if workspace == 0 {
+                continue;
+            }
+            let before = retained_bytes(value).map_err(CassieError::from)?;
+            let mut scratch = controls.reserve_query_memory(workspace)?;
+            canonicalize_typed_index_probe(&data_type, value);
+            let after = retained_bytes(value).map_err(CassieError::from)?;
+            if after > scratch.bytes() {
+                return Err(CassieError::ResourceLimit(
+                    "canonical conflict probe exceeded admitted capacity".into(),
+                )
+                .into());
+            }
+            // The field slot belongs to the row's map. Move only the
+            // replacement's heap backing from scratch into the retained row.
+            let slot = std::mem::size_of::<serde_json::Value>();
+            memory.shrink_to(memory.bytes() - (before - slot));
+            scratch.shrink_to(after - slot);
+            memory.absorb(scratch);
+        }
+    }
+    Ok(crate::runtime::accounted::Accounted::from_admitted(
+        canonical, memory,
+    ))
+}
+
+fn conflict_probe_workspace(
+    value: &serde_json::Value,
+    data_type: &crate::types::DataType,
+) -> Result<usize, QueryError> {
+    use crate::executor::retained_memory::{add, mul};
+    use crate::types::{extended::ExtendedType, DataType};
+
+    let carrier = value
+        .as_str()
+        .or_else(|| value.as_number().map(serde_json::Number::as_str));
+    let workspace = match (data_type, carrier) {
+        (DataType::Extended(ExtendedType::Numeric(_)), Some(text)) => {
+            // The numeric cast bound includes exponent/radix expansion. Here
+            // the carrier, parser limbs, normalized coefficient, and printable
+            // negative or positive key can overlap during the rewrite.
+            mul(crate::executor::filter::numeric_input_bytes(text)?, 8)?
+        }
+        (data_type, Some(text))
+            if matches!(data_type, DataType::Extended(ExtendedType::Real))
+                || matches!(data_type, DataType::Float) && value.is_number()
+                || matches!(data_type, DataType::Date | DataType::Timestamp)
+                    && value.is_string() =>
+        {
+            add(mul(text.len(), 4)?, 256)?
+        }
+        _ => 0,
+    };
+    Ok(workspace)
+}
+
 pub(super) fn find_insert_conflict_row_id(
     cassie: &Cassie,
     session: Option<&CassieSession>,
@@ -202,22 +279,10 @@ pub(super) fn find_insert_conflict_row_id(
         .midge
         .row_schema(&statement.table)
         .map_err(QueryError::from)?;
-    let _canonical_memory = controls.reserve_query_memory(
-        crate::runtime::accounted::json::retained_bytes(payload)
-            .map_err(crate::app::CassieError::from)?,
-    )?;
-    let mut canonical_payload = payload.clone();
-    if let Some(object) = canonical_payload.as_object_mut() {
-        for (field, value) in object {
-            crate::executor::execution::index_probe_canonicalization::canonicalize_index_probe_value(
-                cassie,
-                &statement.table,
-                &crate::sql::ColumnIdentifierPath::stored_field_key(field),
-                value,
-            );
-        }
-    }
+    let canonical_payload =
+        canonical_conflict_probe_payload(cassie, &statement.table, payload, controls)?;
     let object = canonical_payload
+        .get()
         .as_object()
         .ok_or_else(|| QueryError::General("document payload must be an object".to_string()))?;
 

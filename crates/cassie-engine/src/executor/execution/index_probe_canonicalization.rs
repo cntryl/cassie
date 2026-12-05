@@ -32,26 +32,33 @@ pub(super) fn canonicalize_index_probe_value(
     field: &str,
     value: &mut serde_json::Value,
 ) {
-    match probe_field_type(cassie, collection, field) {
-        Some(crate::types::DataType::Float) => {
+    if let Some(data_type) = probe_field_type(cassie, collection, field) {
+        canonicalize_typed_index_probe(&data_type, value);
+    }
+}
+
+pub(super) fn canonicalize_typed_index_probe(
+    data_type: &crate::types::DataType,
+    value: &mut serde_json::Value,
+) {
+    match data_type {
+        crate::types::DataType::Float => {
             super::index_read::canonicalize_float_number(value);
         }
-        Some(crate::types::DataType::Extended(crate::types::extended::ExtendedType::Numeric(
-            _,
-        ))) => {
+        crate::types::DataType::Extended(crate::types::extended::ExtendedType::Numeric(_)) => {
             if let Some(key) = crate::types::extended::index_key::numeric_index_carrier(value) {
                 *value = key;
             }
         }
-        Some(crate::types::DataType::Extended(crate::types::extended::ExtendedType::Real)) => {
+        crate::types::DataType::Extended(crate::types::extended::ExtendedType::Real) => {
             if let Some(key) = crate::types::extended::index_key::real_probe_index_carrier(value) {
                 *value = key;
             }
         }
-        Some(crate::types::DataType::Date) => {
+        crate::types::DataType::Date => {
             canonicalize_temporal_text(value, crate::types::temporal::canonical_date);
         }
-        Some(crate::types::DataType::Timestamp) => {
+        crate::types::DataType::Timestamp => {
             canonicalize_temporal_text(value, crate::types::temporal::canonical_timestamp);
         }
         _ => {}

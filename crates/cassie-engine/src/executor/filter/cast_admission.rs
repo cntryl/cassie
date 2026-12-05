@@ -58,7 +58,7 @@ pub(super) fn value(
 /// grammar and range errors remain owned by `numeric::parse_text`. Decimal
 /// exponents (including separators) can add digits before or after the point;
 /// radix literals expand by at most four bits per source digit instead.
-pub(super) fn numeric_input_bytes(text: &str) -> Result<usize, QueryError> {
+pub(in crate::executor) fn numeric_input_bytes(text: &str) -> Result<usize, QueryError> {
     let body = text.trim().trim_start_matches(['+', '-']);
     let radix = body.get(..2).is_some_and(|prefix| {
         ["0x", "0o", "0b"]

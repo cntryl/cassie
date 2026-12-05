@@ -361,12 +361,6 @@ impl StatementMutationBatch {
                 "statement mutation batch is not active".to_string(),
             ));
         }
-        if transaction.conflict_intents.len() < self.base_conflict_intents.len() {
-            return Err(CassieError::Execution(
-                "statement mutation changed prior conflict intents".to_string(),
-            ));
-        }
-
         let controls = write_memory::controls();
         let mut row_memory = controls
             .as_ref()

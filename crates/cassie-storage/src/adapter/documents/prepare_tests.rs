@@ -21,7 +21,7 @@ fn should_admit_canonical_index_payload_copy_before_retaining_it() {
         let _scope = NativePublicationControlScope::enter(Some(&tight.context()));
         prepare_index_payload(&schema, &payload)
     };
-    let (canonical, memory) = {
+    let canonical = {
         let _scope = NativePublicationControlScope::enter(Some(&fitting.context()));
         prepare_index_payload(&schema, &payload).expect("fit canonical payload copy")
     };
@@ -30,9 +30,8 @@ fn should_admit_canonical_index_payload_copy_before_retaining_it() {
     // Assert
     assert!(matches!(rejected, Err(CassieError::ResourceLimit(_))));
     assert_eq!(tight.current_query_memory_bytes(), 0);
-    assert_eq!(canonical["key"], "\\xaa");
+    assert_eq!(canonical.payload["key"], "\\xaa");
     assert!(retained >= 1024);
     drop(canonical);
-    drop(memory);
     assert_eq!(fitting.current_query_memory_bytes(), 0);
 }

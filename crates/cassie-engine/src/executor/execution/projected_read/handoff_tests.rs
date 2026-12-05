@@ -445,3 +445,103 @@ fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
         assert_eq!(profiled_controls.current_query_memory_bytes(), 0);
     }
 }
+
+#[test]
+fn should_keep_only_the_ordered_window_of_a_dense_rowstore_read() {
+    // Arrange
+    let (cassie, session) = selective_sort_budget_fixture();
+    let cases = [
+        (
+            "WHERE marker >= 0 ORDER BY sort_key DESC NULLS LAST, marker ASC",
+            [18, 16],
+        ),
+        ("ORDER BY sort_key DESC NULLS LAST, marker ASC", [18, 16]),
+        (
+            "WHERE marker >= 0 ORDER BY keep DESC NULLS LAST, keep ASC",
+            [18, 19],
+        ),
+    ];
+    let limits = cassie.runtime.limits();
+
+    for (order, expected) in cases {
+        let sql =
+            format!("SELECT marker, payload FROM selective_sort_budget {order} LIMIT 2 OFFSET 1");
+        let ordinary_controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+        let profiled_controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+        let statement = crate::sql::parse_statement(&sql).expect("statement");
+        let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
+            .expect("plan");
+        let before = cassie.runtime.snapshot().read_paths;
+
+        // Act
+        let ordinary = cassie
+            .execute_sql_with_controls(
+                &session,
+                &sql,
+                vec![],
+                crate::runtime::ExecutionMode::SimpleQuery,
+                &ordinary_controls,
+            )
+            .expect("bounded ordinary top-k");
+        let (profiled, _) = execute_projected_filtered_read_with_breakdown(
+            &cassie,
+            Some(&session),
+            &plan,
+            &HashMap::new(),
+            &[],
+            &profiled_controls,
+        )
+        .expect("bounded profiled top-k")
+        .expect("projected path");
+
+        // Assert
+        let after = cassie.runtime.snapshot().read_paths;
+        assert_eq!(after.collection_scan_rows - before.collection_scan_rows, 40);
+        assert_eq!(after.heap_top_k_scans - before.heap_top_k_scans, 2);
+        assert_eq!(ordinary.rows().len(), expected.len());
+        assert_eq!(profiled.len(), expected.len());
+        let payload = Value::String("p".repeat(16 * 1024));
+        for (index, marker) in expected.into_iter().enumerate() {
+            assert_eq!(
+                ordinary.rows()[index],
+                [Value::Int64(marker), payload.clone()]
+            );
+            assert_eq!(profiled[index].get("marker"), Some(&Value::Int64(marker)));
+            assert_eq!(profiled[index].get("payload"), Some(&payload));
+        }
+        drop(ordinary);
+        drop(profiled);
+        assert_eq!(ordinary_controls.current_query_memory_bytes(), 0);
+        assert_eq!(profiled_controls.current_query_memory_bytes(), 0);
+    }
+}
+
+#[test]
+fn should_release_rejected_ordered_window_on_the_same_session() {
+    // Arrange
+    let (cassie, session) = selective_sort_budget_fixture();
+    let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
+
+    // Act
+    let rejected = cassie.execute_sql_with_controls(
+        &session,
+        concat!(
+            "SELECT marker, payload FROM selective_sort_budget WHERE marker >= 0 ",
+            "ORDER BY sort_key DESC NULLS LAST, marker ASC LIMIT 20",
+        ),
+        vec![],
+        crate::runtime::ExecutionMode::SimpleQuery,
+        &controls,
+    );
+    let next = cassie
+        .execute_sql(&session, "SELECT 42", vec![])
+        .expect("same session remains available");
+
+    // Assert
+    assert!(matches!(
+        rejected,
+        Err(crate::app::CassieError::ResourceLimit(_))
+    ));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_eq!(next.rows(), &[vec![Value::Int64(42)]]);
+}

@@ -81,6 +81,15 @@ peak, including later frontend buffer growth observed through that tracker.
 
 `CASSIE_QUERY_MEMORY_BUDGET_BYTES` configures the per-query accounted-memory budget (default `10485760`); the unreleased temporary-spill name is not accepted. `CASSIE_MAX_RESULT_ROWS` configures the result-row cap (default `100000`). Cassie does not promise disk spilling: operators either stay within accounted memory or fail with `54000`.
 
+Eligible single-table RowStore projections with a positive `LIMIT` and direct
+`SMALLINT`, `INTEGER`, `BIGINT` or `BOOLEAN` order keys use the statement's
+controlled cursor and exact predicate. A checked `LIMIT + OFFSET` bounds retained
+candidates. The cursor still visits the full input to determine the winners,
+including NULL placement and deterministic ties. The same query budget admits the
+current row, keys, heap backing, and result handoff. A window too large for that
+budget returns `54000`.
+The executor preserves the selected index and covering paths. [#1674](https://github.com/cntryl/cassie/issues/1674)
+
 Execution-result caching is configured by `CASSIE_EXECUTION_RESULT_CACHE_ENABLED` (default `true`), `CASSIE_EXECUTION_RESULT_CACHE_MAX_ENTRIES` (default `64`), and `CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES` (default `67108864`). Eligibility is decided from the resolved physical plan. Active transactions, virtual catalogs, provider-backed work, session-mutating builtins (including qualified calls and calls through views), and non-immutable user functions bypass the cache. Safe keys include normalized user, database, search path, session-settings fingerprint, parameters, execution mode, schema epoch, and data epoch.
 
 ColumnStore table scans enumerate bounded marker pages and reconstruct only requested fields

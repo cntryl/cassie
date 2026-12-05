@@ -14,12 +14,13 @@ mod wire_failure_test_hooks;
 #[path = "connection/wire_lifecycle_tests.rs"]
 mod wire_lifecycle_tests;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::pgwire::protocol::{ReadyState, WireError};
+use crate::transport::TimedWriteTransport;
 
 const PROTOCOL_MAJOR_3: i32 = 3;
 /// Newest protocol 3 minor version Cassie speaks (3.2).
@@ -197,11 +198,8 @@ pub(super) async fn run_connection_with_iam(
         return;
     }
     let transport_close = transport.close_observer();
-    let transport = crate::transport::TimedWriteTransport::new(
-        transport,
-        Duration::from_millis(config.limits.pgwire_write_timeout_ms),
-    );
-    let (read_half, mut write_half) = tokio::io::split(transport);
+    let write_timeout = Duration::from_millis(config.limits.pgwire_write_timeout_ms);
+    let (read_half, mut write_half) = split(TimedWriteTransport::new(transport, write_timeout));
     let mut reader = BufReader::new(read_half);
     let mut state = SessionState::new(&runtime.limits());
     let mut handshake_state = HandshakeState::AwaitStartup;

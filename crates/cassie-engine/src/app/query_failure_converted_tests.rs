@@ -204,9 +204,7 @@ fn should_preserve_independent_query_deadline_during_rest_explain_report() {
     // Assert
     assert_committed_explain_row(&cassie);
     assert!(EXPLAIN_REPORT_QUERY_DEADLINE.take().is_none());
-    let error = result
-        .err()
-        .expect("the independent deadline ended the report");
+    let error = result.expect_err("the independent deadline ended the report");
     assert_eq!(error.descriptor().http_status, 504);
     assert_eq!(error.descriptor().sql_state, "57014");
 }
@@ -238,9 +236,7 @@ fn should_cancel_a_completed_rest_explain_report_after_the_timer_fires() {
     // Assert
     assert!(EXPLAIN_REPORT_TIMER.take().is_none());
     assert_committed_explain_row(&cassie);
-    let error = result
-        .err()
-        .expect("late explicit cancellation interrupts rendering");
+    let error = result.expect_err("late explicit cancellation interrupts rendering");
     assert_eq!(error.descriptor().http_status, 499);
     assert_eq!(error.descriptor().sql_state, "57014");
 }

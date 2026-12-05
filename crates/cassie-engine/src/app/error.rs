@@ -181,8 +181,21 @@ pub enum CassieError {
     #[error("query timeout exceeded")]
     DeadlineExceeded,
 
+    /// Independent deadline while rendering a completed REST statement's analyze report.
+    #[doc(hidden)]
+    #[error("query timeout exceeded")]
+    ExplainReportDeadlineExceeded,
+
+    #[error("REST request timed out")]
+    RestDeadlineExceeded,
+
     #[error("query canceled")]
     QueryCanceled,
+
+    /// Explicit cancellation after the REST timer fired and SQL succeeded.
+    #[doc(hidden)]
+    #[error("query canceled")]
+    RestResponseCanceled,
 
     #[error("resource limit exceeded: {0}")]
     ResourceLimit(String),
@@ -327,8 +340,9 @@ impl CassieError {
                 column: None,
                 constraint: None,
             },
-            Self::DeadlineExceeded => timeout_descriptor(),
-            Self::QueryCanceled => cancellation_descriptor(),
+            Self::DeadlineExceeded | Self::ExplainReportDeadlineExceeded => timeout_descriptor(),
+            Self::RestDeadlineExceeded => deadline_descriptor(408, self.to_string()),
+            Self::QueryCanceled | Self::RestResponseCanceled => cancellation_descriptor(),
             Self::ResourceLimit(message) => resource_limit_descriptor(message.clone()),
             Self::Execution(message) => execution_descriptor(message),
             Self::Configuration(_) => service_unavailable_descriptor("58030", self.to_string()),
@@ -523,10 +537,14 @@ fn service_unavailable_descriptor(
 }
 
 fn timeout_descriptor() -> CassieErrorDescriptor {
+    deadline_descriptor(504, CassieError::DeadlineExceeded.to_string())
+}
+
+fn deadline_descriptor(http_status: u16, message: String) -> CassieErrorDescriptor {
     CassieErrorDescriptor {
-        http_status: 504,
+        http_status,
         sql_state: "57014",
-        message: CassieError::DeadlineExceeded.to_string(),
+        message,
         table: None,
         column: None,
         constraint: None,

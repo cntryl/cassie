@@ -168,7 +168,10 @@ impl Cassie {
         self.commit_transaction_with_controls(session, &controls)
     }
 
-    pub(crate) fn commit_transaction_with_controls(
+    /// # Errors
+    /// Returns transaction, storage, or interruption errors before publication is confirmed.
+    #[doc(hidden)]
+    pub fn commit_transaction_with_controls(
         &self,
         session: &CassieSession,
         controls: &crate::runtime::QueryExecutionControls,

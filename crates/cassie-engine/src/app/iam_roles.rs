@@ -171,7 +171,7 @@ impl Cassie {
         };
         let mut role = RoleMeta::new(normalized, true, false, None);
         role.aws_iam_login = true;
-        self.store_new_role(role, database)
+        self.store_new_role(role, database, if_not_exists)
     }
 
     pub(crate) fn alter_aws_iam_role_binding(

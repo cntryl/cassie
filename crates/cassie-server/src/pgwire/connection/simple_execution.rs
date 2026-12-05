@@ -22,7 +22,7 @@ pub(super) async fn run_batch(
     session: &CassieSession,
     query: (Vec<String>, String),
     parsed: Vec<ParsedStatement>,
-) -> Result<CassieSession, ()> {
+) -> Result<(CassieSession, Option<transactions::ActiveQuery>), ()> {
     let (statements, frontend_sql) = query;
     if crate::app::is_indexed_table_batch(&parsed) {
         let statements = statements.try_into().map_err(|_| ())?;
@@ -35,7 +35,8 @@ pub(super) async fn run_batch(
             statements,
             frontend_sql,
         )
-        .await;
+        .await
+        .map(|operation| (operation, None));
     }
     let frontend_sql: Arc<str> = frontend_sql.into();
     let mut operation = session.with_new_wire_operation();
@@ -45,8 +46,10 @@ pub(super) async fn run_batch(
             .await
             .map_err(|_| ())?;
     }
-    let standalone = statements.len() == 1;
-    for (statement, parsed) in statements.into_iter().zip(parsed) {
+    let statement_count = statements.len();
+    let standalone = statement_count == 1;
+    let mut active = None;
+    for (index, (statement, parsed)) in statements.into_iter().zip(parsed).enumerate() {
         operation = session.with_new_wire_operation();
         let session = &operation;
         let notice = statement_notice(&cassie, session, &parsed, standalone);
@@ -84,19 +87,23 @@ pub(super) async fn run_batch(
                 frontend_sql: Arc::clone(&frontend_sql),
                 notice,
                 trace: &trace,
+                finishes_query: index + 1 == statement_count,
             },
         )
         .instrument(trace.clone())
         .await;
-        if !matches!(result, Ok(true)) {
+        if !matches!(&result, Ok(StatementOutcome::Succeeded(_))) {
             trace.record("otel.status_code", "ERROR");
         }
-        if !result? {
-            transactions::fail_owned_query(runtime, state, session).await;
-            break;
+        match result? {
+            StatementOutcome::Succeeded(completion) => active = completion,
+            StatementOutcome::Failed => {
+                transactions::fail_owned_query(runtime, state, session).await;
+                break;
+            }
         }
     }
-    Ok(operation)
+    Ok((operation, active))
 }
 
 struct SimpleStatement<'a> {
@@ -104,6 +111,12 @@ struct SimpleStatement<'a> {
     frontend_sql: Arc<str>,
     notice: Option<WireNotice>,
     trace: &'a tracing::Span,
+    finishes_query: bool,
+}
+
+enum StatementOutcome {
+    Succeeded(Option<transactions::ActiveQuery>),
+    Failed,
 }
 
 async fn execute_simple_statement(
@@ -113,12 +126,13 @@ async fn execute_simple_statement(
     state: &mut SessionState,
     session: &CassieSession,
     statement: SimpleStatement<'_>,
-) -> Result<bool, ()> {
+) -> Result<StatementOutcome, ()> {
     let SimpleStatement {
         sql,
         frontend_sql,
         notice,
         trace,
+        finishes_query,
     } = statement;
     let registration = state.backend_registration.as_ref().ok_or(())?;
     let cancellation = registration.begin_query();
@@ -127,7 +141,7 @@ async fn execute_simple_statement(
     session.note_operation_worker_started();
     let query_result =
         run_pgwire_blocking(Arc::clone(&cassie), "pgwire_simple_query", move |cassie| {
-            cassie.execute_pgwire_sql_with_cancellation(
+            cassie.execute_pgwire_sql_retaining_controls(
                 &execution_session,
                 (&sql, &frontend_sql),
                 &cancellation_handle,
@@ -136,18 +150,29 @@ async fn execute_simple_statement(
         .await;
     #[cfg(test)]
     super::wire_failure_test_hooks::after_worker(&cassie, session);
-    drop(cancellation);
+    let registration =
+        if finishes_query && query_result.is_ok() && session.is_implicit_transaction() {
+            Some(cancellation)
+        } else {
+            drop(cancellation);
+            None
+        };
     transactions::clear_owned_idle_portals(runtime, state, session);
 
     match query_result {
-        Ok(result) => {
+        Ok((result, controls)) => {
             if let Some(notice) = notice {
                 write_wire_notice(write_half, &notice)
                     .await
                     .map_err(|_| ())?;
             }
             match write_simple_query_result(write_half, result).await {
-                Ok(()) => Ok(true),
+                Ok(()) => Ok(StatementOutcome::Succeeded(registration.map(
+                    |registration| transactions::ActiveQuery {
+                        registration,
+                        controls,
+                    },
+                ))),
                 Err(error) if writers::query_memory_error(&error).is_some() => {
                     transactions::fail_owned_transaction(session).await;
                     let error = writers::query_memory_error(&error).expect("query memory error");
@@ -182,11 +207,11 @@ async fn write_statement_error(
     write_half: &mut (impl AsyncWrite + Unpin),
     trace: &tracing::Span,
     error: &PgWireError,
-) -> Result<bool, ()> {
+) -> Result<StatementOutcome, ()> {
     trace.record("db.response.status_code", error.code);
     write_error_response(write_half, error)
         .await
-        .map(|()| false)
+        .map(|()| StatementOutcome::Failed)
         .map_err(|_| ())
 }
 

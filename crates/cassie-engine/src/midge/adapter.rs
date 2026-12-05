@@ -197,6 +197,7 @@ impl From<cassie_storage::StorageError> for crate::app::CassieError {
             StorageError::QueryCanceled => Self::QueryCanceled,
             StorageError::Sequence(error) => Self::Sequence(error),
             StorageError::DeadlineExceeded => Self::DeadlineExceeded,
+            StorageError::RestDeadlineExceeded => Self::RestDeadlineExceeded,
             StorageError::CollectionNotFound(name) => Self::CollectionNotFound(name),
             StorageError::NotFound(message) => Self::NotFound(message),
             StorageError::Storage(message) => Self::Storage(message),
@@ -353,6 +354,9 @@ fn decode_storage_json(bytes: &[u8]) -> Result<serde_json::Value, cassie_storage
         }
         crate::app::CassieError::QueryCanceled => cassie_storage::StorageError::QueryCanceled,
         crate::app::CassieError::DeadlineExceeded => cassie_storage::StorageError::DeadlineExceeded,
+        crate::app::CassieError::RestDeadlineExceeded => {
+            cassie_storage::StorageError::RestDeadlineExceeded
+        }
         other => engine_callback_error(other),
     })
 }

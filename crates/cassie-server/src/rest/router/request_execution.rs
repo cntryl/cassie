@@ -1,5 +1,5 @@
 use std::convert::Infallible;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,6 +25,11 @@ use super::{
     record_rest_error, route, too_many_connections_response, MAX_REST_HEADER_BYTES,
     REST_HEADER_READ_TIMEOUT, REST_REQUEST_TIMEOUT,
 };
+
+#[cfg(test)]
+pub(super) mod lifecycle_test_hooks;
+
+mod connections;
 
 const REST_TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -110,148 +115,102 @@ async fn serve(
         tls_config
     };
     let (tls_config, mut expiry) = ExpiryObserver::start(tls_config, OffsetDateTime::now_utc());
-    let (admission, handshakes, overflow) = connection_semaphores(&cassie);
+    let mut connections = connections::AcceptedConnections::new(&cassie);
     let cassie = Arc::new(cassie);
     let admin_ui = Arc::new(AdminUiStaticFiles::new(admin_ui_dir));
     let mut accept_backoff = Duration::from_millis(10);
-    let mut rejected = 0_u64;
-    let mut last_summary = Instant::now();
 
-    loop {
+    let result = loop {
         tokio::select! {
             biased;
             () = shutdown.wait() => {
                 tracing::info!(target: "rest", address = %actual_addr, "shutdown requested");
-                break;
+                break Ok(());
             }
             () = expiry.tick(OffsetDateTime::now_utc) => {}
-            accept = listener.accept() => {
-                let (stream, peer) = match accept {
-                    Ok(accepted) => { accept_backoff = Duration::from_millis(10); accepted }
+            completed = connections.tasks.join_next(), if !connections.tasks.is_empty() => {
+                if let Some(Err(error)) = completed {
+                    tracing::warn!(%error, "rest connection task failed");
+                }
+            }
+            accepted = listener.accept() => {
+                match accepted {
+                    Ok((stream, peer)) => {
+                        accept_backoff = Duration::from_millis(10);
+                        connections.spawn(stream, tls_config.clone(), AcceptedConnection {
+                            cassie: Arc::clone(&cassie),
+                            admin_ui: Arc::clone(&admin_ui),
+                            shutdown: Arc::clone(&shutdown),
+                            peer_ip: peer.ip(),
+                            oidc: oidc.clone(),
+                        });
+                    }
                     Err(error) => {
                         if !crate::transport::transient_accept_error(&error) {
-                            return Err(CassieError::Execution(error.to_string()));
+                            break Err(CassieError::Execution(error.to_string()));
                         }
                         tokio::select! {
-                            () = shutdown.wait() => break,
+                            () = shutdown.wait() => break Ok(()),
                             () = tokio::time::sleep(accept_backoff) => {}
                         }
                         accept_backoff = (accept_backoff * 2).min(Duration::from_secs(1));
-                        continue;
                     }
-                };
-                let permit = admission.clone().try_acquire_owned();
-                let handshake = if tls_config.is_some() {
-                    handshakes.clone().try_acquire_owned().map(Some)
-                } else { Ok(None) };
-                if permit.is_err() { cassie.runtime().record_rest_admission("connection_saturated"); }
-                if handshake.is_err() { cassie.runtime().record_rest_admission("handshake_saturated"); }
-                let (Ok(permit), Ok(handshake)) = (permit, handshake) else {
-                    rejected = rejected.saturating_add(1);
-                    if last_summary.elapsed() >= Duration::from_secs(10) {
-                        tracing::warn!(target: "rest", rejected, "connection admission saturated");
-                        last_summary = Instant::now();
-                        rejected = 0;
-                    }
-                    let write_timeout = Duration::from_millis(
-                        cassie.runtime().limits().rest_write_timeout_ms,
-                    );
-                    let rejection_tls_config = tls_config.clone();
-                    if let Ok(overflow_permit) = overflow.clone().try_acquire_owned() {
-                        cassie.runtime().record_rest_admission("overflow_admitted");
-                        spawn_admission_rejection(
-                            stream, rejection_tls_config, write_timeout,
-                            Arc::clone(&handshakes), cassie.runtime().clone(), overflow_permit,
-                        );
-                    } else {
-                        cassie.runtime().record_rest_admission("overflow_saturated");
-                    }
-                    continue;
-                };
-                cassie.runtime().record_rest_admission("connection_admitted");
-                let cassie = Arc::clone(&cassie);
-                let admin_ui = Arc::clone(&admin_ui);
-                let tls_config = tls_config.clone();
-                let oidc = oidc.clone();
-                tokio::spawn(async move {
-                    let _permit = permit;
-                    if let Some(config) = tls_config {
-                        serve_tls_application(stream, config, handshake, cassie, admin_ui, peer.ip(), oidc).await;
-                    } else {
-                        serve_application(stream, cassie, admin_ui, false, peer.ip(), oidc).await;
-                    }
-                });
+                }
             }
         }
+    };
+    drop(listener);
+    shutdown.request();
+    while let Some(completed) = connections.tasks.join_next().await {
+        if let Err(error) = completed {
+            tracing::warn!(%error, "rest connection task failed during shutdown");
+        }
     }
+    result
+}
 
-    Ok(())
+struct AcceptedConnection {
+    cassie: Arc<Cassie>,
+    admin_ui: Arc<AdminUiStaticFiles>,
+    shutdown: Arc<Shutdown>,
+    peer_ip: IpAddr,
+    oidc: Option<Arc<super::Oidc>>,
 }
 
 async fn serve_tls_application(
     stream: tokio::net::TcpStream,
     config: Arc<rustls::ServerConfig>,
     handshake: Option<tokio::sync::OwnedSemaphorePermit>,
-    cassie: Arc<Cassie>,
-    admin_ui: Arc<AdminUiStaticFiles>,
-    peer_ip: std::net::IpAddr,
-    oidc: Option<Arc<super::Oidc>>,
+    context: AcceptedConnection,
 ) {
-    let outcome = tokio::time::timeout(
+    let tls_handshake = tokio::time::timeout(
         REST_TLS_HANDSHAKE_TIMEOUT,
         TlsAcceptor::from(config).accept(stream),
-    )
-    .await;
+    );
+    let outcome = tokio::select! {
+        biased;
+        () = context.shutdown.wait() => None,
+        result = tls_handshake => Some(result),
+    };
     drop(handshake);
-    cassie.runtime().record_rest_admission("handshake_finished");
+    context
+        .cassie
+        .runtime()
+        .record_rest_admission("handshake_finished");
     match outcome {
-        Ok(Ok(stream)) => {
-            serve_application(stream, cassie, admin_ui, true, peer_ip, oidc).await;
-        }
-        Ok(Err(error)) => {
+        Some(Ok(Ok(stream))) => serve_application(stream, context, true).await,
+        Some(Ok(Err(error))) => {
             tracing::debug!(%error, "rest TLS handshake rejected");
         }
-        Err(_) => {
-            cassie.runtime().record_rest_admission("handshake_timeout");
+        Some(Err(_)) => {
+            context
+                .cassie
+                .runtime()
+                .record_rest_admission("handshake_timeout");
             tracing::debug!("rest TLS handshake timed out");
         }
+        None => {}
     }
-}
-
-fn connection_semaphores(cassie: &Cassie) -> (Arc<Semaphore>, Arc<Semaphore>, Arc<Semaphore>) {
-    let limits = cassie.runtime().limits();
-    (
-        Arc::new(Semaphore::new(limits.rest_max_connections.max(1))),
-        Arc::new(Semaphore::new(
-            limits.rest_max_pending_tls_handshakes.max(1),
-        )),
-        Arc::new(Semaphore::new(limits.rest_max_overflow_connections.max(1))),
-    )
-}
-
-fn spawn_admission_rejection(
-    stream: tokio::net::TcpStream,
-    tls_config: Option<Arc<rustls::ServerConfig>>,
-    write_timeout: Duration,
-    handshakes: Arc<Semaphore>,
-    runtime: Arc<crate::runtime::RuntimeState>,
-    overflow_permit: tokio::sync::OwnedSemaphorePermit,
-) {
-    let overflow_guard = runtime.begin_overflow(false);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    tokio::spawn(async move {
-        let _permit = overflow_permit;
-        let _guard = overflow_guard;
-        serve_admission_rejection_until(
-            stream,
-            tls_config,
-            write_timeout,
-            handshakes,
-            runtime,
-            deadline,
-        )
-        .await;
-    });
 }
 
 async fn serve_admission_rejection_until(
@@ -318,22 +277,37 @@ where
     }
 }
 
-async fn serve_application<S>(
-    stream: S,
-    cassie: Arc<Cassie>,
-    admin_ui: Arc<AdminUiStaticFiles>,
-    secure_transport: bool,
-    peer_ip: std::net::IpAddr,
-    oidc: Option<Arc<super::Oidc>>,
-) where
+async fn serve_application<S>(stream: S, context: AcceptedConnection, secure_transport: bool)
+where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let AcceptedConnection {
+        cassie,
+        admin_ui,
+        shutdown,
+        peer_ip,
+        oidc,
+    } = context;
     let write_timeout = Duration::from_millis(cassie.runtime().limits().rest_write_timeout_ms);
+    let dispatch_shutdown = Arc::clone(&shutdown);
+    let (connection_work, mut workers_finished) = tokio::sync::mpsc::channel(1);
     let service = service_fn(move |request: Request<hyper::body::Incoming>| {
         let cassie = Arc::clone(&cassie);
         let admin_ui = Arc::clone(&admin_ui);
         let oidc = oidc.clone();
-        async move {
+        let shutdown = Arc::clone(&dispatch_shutdown);
+        connections::CONNECTION_WORK.scope(connection_work.clone(), async move {
+            if shutdown.is_requested() {
+                let mut response = super::json_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    &serde_json::json!({"error": "server is shutting down"}),
+                );
+                response.headers_mut().insert(
+                    hyper::header::CONNECTION,
+                    hyper::header::HeaderValue::from_static("close"),
+                );
+                return Ok(response);
+            }
             route(
                 request,
                 cassie,
@@ -343,23 +317,38 @@ async fn serve_application<S>(
                 oidc.as_deref(),
             )
             .await
-        }
+        })
     });
-    let connection = http1::Builder::new()
-        .timer(TokioTimer::new())
-        .header_read_timeout(REST_HEADER_READ_TIMEOUT)
-        .max_buf_size(MAX_REST_HEADER_BYTES)
-        .serve_connection(
-            TokioIo::new(crate::transport::TimedWriteTransport::new(
-                stream,
-                write_timeout,
-            )),
-            service,
-        )
-        .await;
-    if let Err(error) = connection {
+    let result = {
+        let connection = http1::Builder::new()
+            .timer(TokioTimer::new())
+            .header_read_timeout(REST_HEADER_READ_TIMEOUT)
+            .max_buf_size(MAX_REST_HEADER_BYTES)
+            .serve_connection(
+                TokioIo::new(crate::transport::TimedWriteTransport::new(
+                    stream,
+                    write_timeout,
+                )),
+                service,
+            );
+        tokio::pin!(connection);
+        tokio::select! {
+            biased;
+            () = shutdown.wait() => {
+                connection.as_mut().graceful_shutdown();
+                connection.await
+            }
+            result = &mut connection => result,
+        }
+    };
+    #[cfg(test)]
+    lifecycle_test_hooks::connection_closed();
+    if let Err(error) = result {
         tracing::warn!(%error, "rest connection error");
     }
+    // Hyper has released the service and its sender. Admitted work keeps the
+    // accepted connection task owned until its last completion sender drops.
+    let _ = workers_finished.recv().await;
 }
 
 #[derive(Clone)]
@@ -451,7 +440,18 @@ impl RestRequestExecution {
         let cancellation = self.cancellation.clone();
         let worker_cancellation = cancellation.clone();
         let absolute_deadline = self.deadline;
+        #[cfg(test)]
+        let lifecycle_test_hooks::Probe {
+            deadline: test_deadline,
+            timer: test_timer,
+            before: test_before,
+            after: test_after,
+        } = lifecycle_test_hooks::take(operation_name);
+        #[cfg(test)]
+        let absolute_deadline = test_deadline.unwrap_or(absolute_deadline);
+        let connection_work = connections::current_work();
         let mut worker = task::spawn_blocking(move || {
+            let _connection_work = connection_work;
             let _worker_permit = worker_permit;
             let _auth_permit = auth_permit;
             let _publication_controls =
@@ -459,7 +459,17 @@ impl RestRequestExecution {
                     &worker_cancellation,
                     absolute_deadline,
                 );
+            #[cfg(test)]
+            if let Some(before) = test_before {
+                before(&worker_cancellation)?;
+            }
             cassie.check_storage_recovery_required()?;
+            #[cfg(test)]
+            if let Some(after) = test_after {
+                let result = operation(cassie, &worker_cancellation);
+                after(&worker_cancellation);
+                return result;
+            }
             operation(cassie, &worker_cancellation)
         });
         queued();
@@ -478,16 +488,24 @@ impl RestRequestExecution {
                     false,
                 )
             }
-            () = tokio::time::sleep_until(deadline) => {
-                disconnect.0 = None;
+            () = async {
+                #[cfg(test)]
+                if let Some(test_timer) = test_timer {
+                    test_timer.await.expect("release the HTTP timer");
+                    return;
+                }
+                tokio::time::sleep_until(deadline).await;
+            } => {
                 runtime.record_rest_admission("worker_timeout");
-                cancellation.cancel();
+                let canceled_by_timer = cancellation.cancel_for_rest_deadline();
+                let result = worker.await;
+                disconnect.0 = None;
                 finish_worker(
                     &runtime,
                     operation_name,
                     started_at,
-                    worker.await,
-                    true,
+                    result,
+                    canceled_by_timer,
                 )
             }
         }
@@ -605,14 +623,23 @@ pub(super) async fn run_rest_blocking_route_with_cancellation(
                     .await
             };
             match registration {
-                Some(registration) => registration
-                    .finish_after_worker(worker)
-                    .await
-                    .unwrap_or_else(|error| {
-                        Err(RestBlockingError::Engine(CassieError::StorageRetryable(
-                            format!("rest query operation completion failed: {error}").into(),
-                        )))
-                    }),
+                Some(registration) => {
+                    // The detached task retains this sender in its outcome
+                    // until it finishes the operation registration.
+                    let connection_work = connections::current_work();
+                    registration
+                        .finish_after_worker(async move { (worker.await, connection_work) })
+                        .await
+                        .map_or_else(
+                            |error| {
+                                Err(RestBlockingError::Engine(CassieError::StorageRetryable(
+                                    format!("rest query operation completion failed: {error}")
+                                        .into(),
+                                )))
+                            },
+                            |(outcome, _connection_work)| outcome,
+                        )
+                }
                 None => worker.await,
             }
         }
@@ -661,23 +688,27 @@ fn finish_worker<T>(
     operation_name: &'static str,
     started_at: Instant,
     result: Result<Result<T, CassieError>, task::JoinError>,
-    deadline_fired: bool,
+    canceled_by_timer: bool,
 ) -> Result<T, RestBlockingError> {
     match result {
         Ok(Ok(value)) => {
             runtime.record_rest_boundary_completed(operation_name, started_at.elapsed());
             Ok(value)
         }
-        Ok(Err(CassieError::QueryCanceled | CassieError::DeadlineExceeded)) if deadline_fired => {
-            runtime.record_rest_boundary_error(operation_name, started_at.elapsed());
-            Err(RestBlockingError::TimedOut)
-        }
         Ok(Err(error)) => {
             if matches!(error, CassieError::AuthenticationRateLimited) {
                 runtime.record_rest_admission("authentication_throttled");
             }
             runtime.record_rest_boundary_error(operation_name, started_at.elapsed());
-            Err(RestBlockingError::Engine(error))
+            // The legacy fallback covers active SQL cancellation. Explicit
+            // cancellation of a completed SQL response has its own error.
+            if matches!(error, CassieError::RestDeadlineExceeded)
+                || canceled_by_timer && matches!(error, CassieError::QueryCanceled)
+            {
+                Err(RestBlockingError::TimedOut)
+            } else {
+                Err(RestBlockingError::Engine(error))
+            }
         }
         Err(error) => {
             runtime.record_rest_boundary_join_failed(operation_name, started_at.elapsed());

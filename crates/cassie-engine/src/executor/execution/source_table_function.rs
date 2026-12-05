@@ -211,7 +211,8 @@ fn execute_pg_input_error_info(
         error @ QueryError::Cassie(
             crate::app::CassieError::ResourceLimit(_)
             | crate::app::CassieError::QueryCanceled
-            | crate::app::CassieError::DeadlineExceeded,
+            | crate::app::CassieError::DeadlineExceeded
+            | crate::app::CassieError::RestDeadlineExceeded,
         ),
     ) = result
     {

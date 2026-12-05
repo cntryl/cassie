@@ -30,6 +30,8 @@ pub enum StorageError {
     Sequence(#[from] cassie_core::catalog::SequenceError),
     #[error("query timeout exceeded")]
     DeadlineExceeded,
+    #[error("REST request timed out")]
+    RestDeadlineExceeded,
     #[error("collection not found: {0}")]
     CollectionNotFound(String),
     #[error("not found: {0}")]

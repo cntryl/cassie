@@ -58,6 +58,13 @@ where
         #[cfg(feature = "replay-benchmark-observation")]
         let worker_started = std::time::Instant::now();
         let operation_call = || {
+            #[cfg(test)]
+            super::wire_lifecycle_tests::pause_worker(
+                probe_key,
+                operation_name,
+                super::wire_lifecycle_tests::WorkerBoundary::Before,
+                connection_admission.clone(),
+            );
             #[cfg(all(test, feature = "replay-benchmark-observation"))]
             {
                 native_data_policy_observer::observe_worker(&cleanup_cassie, operation_name, || {
@@ -79,6 +86,13 @@ where
             };
         #[cfg(not(feature = "replay-benchmark-observation"))]
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation_call));
+        #[cfg(test)]
+        super::wire_lifecycle_tests::pause_worker(
+            probe_key,
+            operation_name,
+            super::wire_lifecycle_tests::WorkerBoundary::After,
+            connection_admission.clone(),
+        );
         #[cfg(feature = "replay-benchmark-observation")]
         let operation_elapsed = worker_started.elapsed();
         #[cfg(feature = "replay-benchmark-observation")]

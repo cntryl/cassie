@@ -1,0 +1,555 @@
+//! Bound-listener tests for wire operation cancellation and transport lifetime.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{oneshot, Semaphore};
+
+use crate::app::{Cassie, CassieError, CassieSession};
+use crate::config::CassieRuntimeConfig;
+use crate::shutdown::Shutdown;
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub(super) enum WorkerBoundary {
+    Before,
+    After,
+}
+
+type PauseKey = (usize, &'static str, WorkerBoundary);
+type Admission = Option<Weak<Semaphore>>;
+
+struct WorkerPause {
+    entered: oneshot::Sender<Admission>,
+    resume: mpsc::Receiver<()>,
+}
+
+struct Pause {
+    key: PauseKey,
+    entered: oneshot::Receiver<Admission>,
+    resume: mpsc::SyncSender<()>,
+}
+
+fn pauses() -> &'static Mutex<HashMap<PauseKey, WorkerPause>> {
+    static REGISTRY: OnceLock<Mutex<HashMap<PauseKey, WorkerPause>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn pause_worker(
+    runtime_key: usize,
+    operation: &'static str,
+    boundary: WorkerBoundary,
+    admission: Admission,
+) {
+    let pause = pauses()
+        .lock()
+        .unwrap()
+        .remove(&(runtime_key, operation, boundary));
+    if let Some(pause) = pause {
+        if pause.entered.send(admission).is_ok() {
+            let _ = pause.resume.recv_timeout(Duration::from_secs(30));
+        }
+    }
+}
+
+impl Pause {
+    fn install(cassie: &Cassie, operation: &'static str, boundary: WorkerBoundary) -> Self {
+        let key = (
+            super::blocking::cleanup_test_hooks::key(cassie),
+            operation,
+            boundary,
+        );
+        let (entered, entered_rx) = oneshot::channel();
+        let (resume, resume_rx) = mpsc::sync_channel(1);
+        let replaced = pauses().lock().unwrap().insert(
+            key,
+            WorkerPause {
+                entered,
+                resume: resume_rx,
+            },
+        );
+        assert!(replaced.is_none());
+        Self {
+            key,
+            entered: entered_rx,
+            resume,
+        }
+    }
+
+    async fn wait(&mut self) -> Admission {
+        (&mut self.entered).await.expect("selected wire worker")
+    }
+
+    fn release(&self) {
+        self.resume.send(()).expect("resume selected wire worker");
+    }
+}
+
+impl Drop for Pause {
+    fn drop(&mut self) {
+        pauses().lock().unwrap().remove(&self.key);
+    }
+}
+
+fn run_test(test: impl Future<Output = ()>) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), test)
+                .await
+                .expect("wire test exceeded its hang guard");
+        });
+}
+
+struct WireHarness {
+    cassie: Arc<Cassie>,
+    session: CassieSession,
+    address: SocketAddr,
+    shutdown: Arc<Shutdown>,
+    server: tokio::task::JoinHandle<Result<(), CassieError>>,
+}
+
+impl WireHarness {
+    async fn bind(max_connections: usize) -> (Self, Client) {
+        let mut config = CassieRuntimeConfig {
+            password: uuid::Uuid::new_v4().to_string(),
+            ..CassieRuntimeConfig::default()
+        };
+        config.limits.pgwire_max_connections = max_connections;
+        let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+        cassie.startup().unwrap();
+        let session = cassie.create_session("root", None);
+        cassie
+            .execute_sql(&session, "CREATE TABLE wire_commit_rows (id INT)", vec![])
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = Arc::new(Shutdown::new());
+        let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+            listener,
+            Arc::clone(&cassie),
+            config.clone(),
+            Arc::clone(&shutdown),
+        ));
+        let client = Client::connect(address, &config.password).await;
+        (
+            Self {
+                cassie,
+                session,
+                address,
+                shutdown,
+                server,
+            },
+            client,
+        )
+    }
+
+    async fn stop(self) {
+        self.shutdown.request();
+        self.server.await.unwrap().unwrap();
+    }
+
+    fn query(&self, sql: &str) -> Result<crate::executor::QueryResult, CassieError> {
+        self.cassie.execute_sql(&self.session, sql, vec![])
+    }
+}
+
+struct Client {
+    socket: TcpStream,
+    backend_key: Vec<u8>,
+}
+
+impl Client {
+    async fn connect(address: SocketAddr, password: &str) -> Self {
+        let mut client = Self {
+            socket: TcpStream::connect(address).await.unwrap(),
+            backend_key: Vec::new(),
+        };
+        let mut startup = 196_608_u32.to_be_bytes().to_vec();
+        startup.extend_from_slice(b"user\0root\0database\0postgres\0\0");
+        client
+            .socket
+            .write_u32(u32::try_from(startup.len() + 4).unwrap())
+            .await
+            .unwrap();
+        client.socket.write_all(&startup).await.unwrap();
+        assert_eq!(client.read_frame().await.0, b'R');
+        let mut body = password.as_bytes().to_vec();
+        body.push(0);
+        client.send(b'p', &body).await;
+        loop {
+            let (tag, body) = client.read_frame().await;
+            match tag {
+                b'K' => client.backend_key = body,
+                b'E' => panic!("startup rejected: {body:?}"),
+                b'Z' => return client,
+                _ => {}
+            }
+        }
+    }
+
+    fn process_id(&self) -> i32 {
+        i32::from_be_bytes(self.backend_key[..4].try_into().unwrap())
+    }
+
+    async fn cancel(&self, address: SocketAddr) {
+        let mut cancel = TcpStream::connect(address).await.unwrap();
+        cancel
+            .write_u32(u32::try_from(self.backend_key.len() + 8).unwrap())
+            .await
+            .unwrap();
+        cancel.write_u32(80_877_102).await.unwrap();
+        cancel.write_all(&self.backend_key).await.unwrap();
+        assert_eq!(cancel.read(&mut [0]).await.unwrap(), 0);
+    }
+
+    async fn send(&mut self, tag: u8, body: &[u8]) {
+        write_frame(&mut self.socket, tag, body).await.unwrap();
+    }
+
+    async fn simple(&mut self, sql: &[u8]) {
+        self.send(b'Q', sql).await;
+    }
+
+    async fn extended(&mut self, sql: &[u8]) {
+        let mut parse = vec![0];
+        parse.extend_from_slice(sql);
+        parse.extend_from_slice(&[0; 3]);
+        self.send(b'P', &parse).await;
+        self.send(b'B', &[0; 8]).await;
+        self.send(b'E', &[0; 5]).await;
+        self.send(b'S', &[]).await;
+    }
+
+    async fn read_frame(&mut self) -> (u8, Vec<u8>) {
+        let tag = self.socket.read_u8().await.unwrap();
+        let length = self.socket.read_u32().await.unwrap();
+        let mut body = vec![0; usize::try_from(length - 4).unwrap()];
+        self.socket.read_exact(&mut body).await.unwrap();
+        (tag, body)
+    }
+
+    async fn through_ready(&mut self) -> Vec<(u8, Vec<u8>)> {
+        let mut messages = Vec::new();
+        loop {
+            let message = self.read_frame().await;
+            let ready = message.0 == b'Z';
+            messages.push(message);
+            if ready {
+                return messages;
+            }
+        }
+    }
+}
+
+async fn write_frame(socket: &mut TcpStream, tag: u8, body: &[u8]) -> io::Result<()> {
+    socket.write_u8(tag).await?;
+    socket
+        .write_u32(u32::try_from(body.len() + 4).unwrap())
+        .await?;
+    socket.write_all(body).await
+}
+
+fn assert_idle(messages: &[(u8, Vec<u8>)]) {
+    let (tag, ready) = messages.last().unwrap();
+    assert_eq!(*tag, b'Z');
+    assert_eq!(ready.as_slice(), b"I");
+}
+
+fn assert_cancellation(messages: &[(u8, Vec<u8>)]) {
+    assert_idle(messages);
+    assert!(
+        messages.iter().any(|(tag, body)| {
+            *tag == b'E'
+                && body
+                    .split(|byte| *byte == 0)
+                    .any(|field| field == b"C57014")
+        }),
+        "expected SQLSTATE 57014: {messages:?}"
+    );
+}
+
+fn assert_row(messages: &[(u8, Vec<u8>)], expected: u8) {
+    assert_idle(messages);
+    assert!(messages.iter().all(|(tag, _)| *tag != b'E'), "{messages:?}");
+    let rows = messages
+        .iter()
+        .filter_map(|(tag, body)| (*tag == b'D').then_some(body.as_slice()))
+        .collect::<Vec<_>>();
+    assert_eq!(rows, [&[0, 1, 0, 0, 0, 1, expected][..]]);
+}
+
+async fn assert_connection_reusable(client: &mut Client) {
+    client.simple(b"SELECT 9\0").await;
+    assert_row(&client.through_ready().await, b'9');
+}
+
+#[test]
+fn should_cancel_simple_query_before_implicit_commit() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        let mut pause = Pause::install(
+            &harness.cassie,
+            "pgwire_implicit_commit",
+            WorkerBoundary::Before,
+        );
+
+        // Act
+        client
+            .simple(b"INSERT INTO wire_commit_rows VALUES (1)\0")
+            .await;
+        pause.wait().await;
+        client.cancel(harness.address).await;
+        pause.release();
+        let messages = client.through_ready().await;
+
+        // Assert
+        assert_cancellation(&messages);
+        assert_eq!(
+            harness
+                .query("SELECT id FROM wire_commit_rows")
+                .unwrap()
+                .rows(),
+            &[] as &[Vec<crate::types::Value>]
+        );
+        assert_connection_reusable(&mut client).await;
+        harness.stop().await;
+    });
+}
+
+#[test]
+fn should_cancel_standalone_execute_before_implicit_commit() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        let mut pause = Pause::install(
+            &harness.cassie,
+            "pgwire_standalone_ddl_commit",
+            WorkerBoundary::Before,
+        );
+
+        // Act
+        client
+            .extended(b"ALTER TABLE wire_commit_rows ADD COLUMN extra INT")
+            .await;
+        pause.wait().await;
+        client.cancel(harness.address).await;
+        pause.release();
+        let messages = client.through_ready().await;
+
+        // Assert
+        assert_cancellation(&messages);
+        assert!(harness.query("SELECT extra FROM wire_commit_rows").is_err());
+        assert_connection_reusable(&mut client).await;
+        harness.stop().await;
+    });
+}
+
+#[test]
+fn should_cancel_sync_before_implicit_commit() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        let mut pause = Pause::install(
+            &harness.cassie,
+            "pgwire_implicit_commit",
+            WorkerBoundary::Before,
+        );
+
+        // Act
+        client
+            .extended(b"INSERT INTO wire_commit_rows VALUES (1)")
+            .await;
+        pause.wait().await;
+        client.cancel(harness.address).await;
+        pause.release();
+        let messages = client.through_ready().await;
+
+        // Assert
+        assert_cancellation(&messages);
+        assert_eq!(
+            harness
+                .query("SELECT id FROM wire_commit_rows")
+                .unwrap()
+                .rows(),
+            &[] as &[Vec<crate::types::Value>]
+        );
+        assert_connection_reusable(&mut client).await;
+        harness.stop().await;
+    });
+}
+
+#[test]
+fn should_preserve_success_after_confirmed_implicit_commit() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        let mut pause = Pause::install(
+            &harness.cassie,
+            "pgwire_standalone_ddl_commit",
+            WorkerBoundary::After,
+        );
+
+        // Act
+        client
+            .extended(b"ALTER TABLE wire_commit_rows ADD COLUMN extra INT")
+            .await;
+        pause.wait().await;
+        client.cancel(harness.address).await;
+        let cancellation = harness
+            .cassie
+            .runtime()
+            .pgwire_query_is_canceled_for_test(client.process_id());
+        pause.release();
+        let messages = client.through_ready().await;
+
+        // Assert
+        assert_eq!(cancellation, Some(true));
+        assert_idle(&messages);
+        assert!(messages.iter().all(|(tag, _)| *tag != b'E'), "{messages:?}");
+        assert!(messages
+            .iter()
+            .any(|(tag, body)| *tag == b'C' && body == b"ALTER TABLE\0"));
+        assert_eq!(
+            harness
+                .query("SELECT extra FROM wire_commit_rows")
+                .unwrap()
+                .columns()[0]
+                .name,
+            "extra"
+        );
+        assert_connection_reusable(&mut client).await;
+        harness.stop().await;
+    });
+}
+
+#[test]
+fn should_stop_dispatch_on_an_established_pgwire_connection_after_shutdown() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+
+        // Act
+        harness.stop().await;
+        let sent = write_frame(&mut client.socket, b'Q', b"SELECT 9\0").await;
+        let next_tag = if sent.is_ok() {
+            client.socket.read_u8().await.ok()
+        } else {
+            None
+        };
+
+        // Assert
+        assert!(!matches!(next_tag, Some(b'T' | b'D' | b'C')));
+    });
+}
+
+#[test]
+fn should_drain_admitted_pgwire_dispatch_before_listener_shutdown_completes() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        let mut pause = Pause::install(
+            &harness.cassie,
+            "pgwire_simple_query",
+            WorkerBoundary::After,
+        );
+        client.simple(b"SELECT 9\0").await;
+        pause.wait().await;
+
+        // Act
+        harness.shutdown.request();
+        while TcpStream::connect(harness.address).await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+        let draining = !harness.server.is_finished();
+        pause.release();
+        let completed = client.through_ready().await;
+        harness.stop().await;
+
+        // Assert
+        assert!(
+            draining,
+            "listener returned while admitted cleanup was paused"
+        );
+        assert_row(&completed, b'9');
+    });
+}
+
+#[test]
+fn should_cancel_disconnected_pgwire_query_without_releasing_its_worker_lease() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(1).await;
+        let mut pause = Pause::install(
+            &harness.cassie,
+            "pgwire_simple_query",
+            WorkerBoundary::Before,
+        );
+        client.simple(b"SELECT 1\0").await;
+        let admission = pause.wait().await.unwrap().upgrade().unwrap();
+        let process_id = client.process_id();
+
+        // Act
+        drop(client);
+        let canceled = tokio::time::timeout(Duration::from_secs(3), async {
+            while harness
+                .cassie
+                .runtime()
+                .pgwire_query_is_canceled_for_test(process_id)
+                != Some(true)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        let retained = admission.try_acquire().is_err();
+        pause.release();
+        let retired = admission.clone().acquire_owned().await.unwrap();
+
+        // Assert
+        assert!(
+            canceled.is_ok(),
+            "disconnect did not cancel the paused operation"
+        );
+        assert!(
+            retained,
+            "disconnect released an active worker's listener slot"
+        );
+        assert_eq!(retired.num_permits(), 1);
+        harness.stop().await;
+    });
+}
+
+#[test]
+fn should_preserve_a_pipelined_frontend_frame_during_pgwire_execution() {
+    run_test(async {
+        // Arrange
+        let (harness, mut client) = WireHarness::bind(2).await;
+        let mut pause = Pause::install(
+            &harness.cassie,
+            "pgwire_simple_query",
+            WorkerBoundary::Before,
+        );
+        client.simple(b"SELECT 1\0").await;
+        pause.wait().await;
+
+        // Act
+        client.simple(b"SELECT 2\0").await;
+        pause.release();
+        let first = client.through_ready().await;
+        let second = client.through_ready().await;
+
+        // Assert
+        assert_row(&first, b'1');
+        assert_row(&second, b'2');
+        harness.stop().await;
+    });
+}

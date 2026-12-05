@@ -31,6 +31,29 @@ fn should_wake_late_subscriber_after_cancellation() {
 }
 
 #[test]
+fn should_observe_explicit_cancellation_after_retiring_an_earlier_rest_timer() {
+    // Arrange
+    let cancellation = RequestCancellation::new();
+    let executing = Interruption::new(None, &cancellation);
+    let independent_deadline = Interruption::new(Some(Instant::now()), &cancellation);
+    let rendering = executing.after_rest_execution();
+    assert!(cancellation.cancel_for_rest_deadline());
+    assert_eq!(rendering.check(), Ok(()));
+
+    // Act
+    cancellation.cancel();
+
+    // Assert
+    assert!(cancellation.canceled_by_rest_deadline());
+    assert_eq!(executing.check(), Err(InterruptionError::Canceled));
+    assert_eq!(
+        independent_deadline.check(),
+        Err(InterruptionError::DeadlineExceeded)
+    );
+    assert_eq!(rendering.check(), Err(InterruptionError::Canceled));
+}
+
+#[test]
 fn should_transfer_memory_lease_with_same_tracker() {
     // Arrange
     let request = RequestMemory::new(10);

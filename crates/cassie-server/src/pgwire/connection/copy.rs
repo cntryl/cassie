@@ -6,6 +6,7 @@ use super::{
     write_ready_for_query, Arc, AsyncWrite, Cassie, CassieError, CassieSession, FrontendMessage,
     HandshakeError, PgWireError, PgWireSeverity, PgwireReader, MAX_FRONTEND_MESSAGE_BYTES,
 };
+use crate::shutdown::Shutdown;
 use crate::sql::ast::CopyStatement;
 use std::collections::HashMap;
 
@@ -95,7 +96,7 @@ pub(super) async fn handle_simple_copy_candidate(
     state: &mut SessionState,
     session: &CassieSession,
     sql: &str,
-    reader: &mut PgwireReader,
+    (reader, shutdown): (&mut PgwireReader, &Shutdown),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     let streaming = super::simple_query::is_streaming_copy(sql);
@@ -127,7 +128,7 @@ pub(super) async fn handle_simple_copy_candidate(
         sql,
         &mut state.parameter_statuses,
         handle.as_ref(),
-        reader,
+        (reader, shutdown),
         write_half,
     )
     .await;
@@ -157,7 +158,7 @@ pub(super) async fn try_handle_simple_copy_query(
     sql: &str,
     parameter_statuses: &mut HashMap<String, String>,
     cancellation: Option<&crate::runtime::QueryCancellationHandle>,
-    reader: &mut PgwireReader,
+    (reader, shutdown): (&mut PgwireReader, &Shutdown),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     if super::simple_query::is_streaming_copy(sql) {
@@ -166,7 +167,8 @@ pub(super) async fn try_handle_simple_copy_query(
         }
     }
     if let Some(command) = parse_database_copy_command(sql) {
-        return handle_database_copy(cassie, session, command, reader, write_half).await;
+        return handle_database_copy(cassie, session, command, (reader, shutdown), write_half)
+            .await;
     }
     let bound = match bind_copy_request(cassie.clone(), session.clone(), sql, cancellation.cloned())
         .await
@@ -208,7 +210,7 @@ pub(super) async fn try_handle_simple_copy_query(
                 session,
                 request,
                 cancellation.cloned(),
-                reader,
+                (reader, shutdown),
                 write_half,
             )
             .await
@@ -485,7 +487,7 @@ async fn handle_database_copy(
     cassie: Arc<Cassie>,
     session: CassieSession,
     command: DatabaseCopyCommand,
-    reader: &mut PgwireReader,
+    (reader, shutdown): (&mut PgwireReader, &Shutdown),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     let database = match &command {
@@ -513,7 +515,7 @@ async fn handle_database_copy(
             handle_database_backup(cassie, session, source, write_half).await
         }
         DatabaseCopyCommand::Restore { target } => {
-            handle_database_restore(cassie, session, target, reader, write_half).await
+            handle_database_restore(cassie, session, target, (reader, shutdown), write_half).await
         }
     }
 }
@@ -599,7 +601,7 @@ async fn handle_database_restore(
     cassie: Arc<Cassie>,
     session: CassieSession,
     target: String,
-    reader: &mut PgwireReader,
+    (reader, shutdown): (&mut PgwireReader, &Shutdown),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     let restore = run_pgwire_blocking(
@@ -618,18 +620,23 @@ async fn handle_database_restore(
         return SimpleCopyOutcome::ConnectionClosed;
     }
 
-    consume_database_restore(cassie, session, restore, reader, write_half).await
+    consume_database_restore(cassie, session, restore, (reader, shutdown), write_half).await
 }
 
 async fn consume_database_restore(
     cassie: Arc<Cassie>,
     session: CassieSession,
     mut restore: crate::app::DatabaseRestoreSession,
-    reader: &mut PgwireReader,
+    (reader, shutdown): (&mut PgwireReader, &Shutdown),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> SimpleCopyOutcome {
     loop {
-        let error = match read_frontend_message(reader).await {
+        let message = tokio::select! {
+            biased;
+            () = shutdown.wait() => Err(HandshakeError::Closed),
+            message = read_frontend_message(reader) => message,
+        };
+        let error = match message {
             Ok(FrontendMessage::CopyData(chunk)) => {
                 match push_database_restore_chunk(cassie.clone(), restore, chunk).await {
                     Ok(Ok(next_restore)) => {
@@ -757,7 +764,7 @@ async fn handle_simple_copy_from_stdin(
     session: CassieSession,
     request: CopyRequest,
     cancellation: Option<crate::runtime::QueryCancellationHandle>,
-    reader: &mut PgwireReader,
+    (reader, shutdown): (&mut PgwireReader, &Shutdown),
     write_half: &mut (impl AsyncWrite + Unpin),
 ) -> bool {
     let mut payload = match CopyPayload::new(binding.controls()) {
@@ -771,14 +778,17 @@ async fn handle_simple_copy_from_stdin(
     };
 
     let error = loop {
-        let (message, _frame_memory) = match read_admitted_copy_message(
-            cancellation.as_ref(),
-            binding.controls().deadline,
-            binding.controls(),
-            reader,
-        )
-        .await
-        {
+        let read = tokio::select! {
+            biased;
+            () = shutdown.wait() => return false,
+            read = read_admitted_copy_message(
+                cancellation.as_ref(),
+                binding.controls().deadline,
+                binding.controls(),
+                reader,
+            ) => read,
+        };
+        let (message, _frame_memory) = match read {
             CopyReadOutcome::Canceled => break cassie_pg_error(&CassieError::QueryCanceled),
             CopyReadOutcome::DeadlineIdle => break cassie_pg_error(&CassieError::DeadlineExceeded),
             CopyReadOutcome::DeadlinePartial => return false,

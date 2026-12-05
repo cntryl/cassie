@@ -1,4 +1,5 @@
 //! One extended-protocol message retains its operation through async output.
+use super::super::frontend_input::DispatchAdmission;
 use super::super::trace_parent::{prepared_marker, PREPARED_MARKER_NAME};
 use super::{
     dispatch_message, read_frontend_message, write_error_response, Arc, AsyncWrite, Cassie,
@@ -94,14 +95,17 @@ async fn handle_trace_marker(
 pub(in crate::pgwire::connection) async fn handle_frontend_message(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
-    reader: &mut PgwireReader,
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     awaiting_sync: &mut bool,
     session: &CassieSession,
 ) -> ConnectionStep {
     let trace_parent = state.pending_trace_parent.take();
-    let message = match read_frontend_message(reader).await {
+    let Some(message) = admission.read(read_frontend_message(reader)).await else {
+        return ConnectionStep::Break;
+    };
+    let message = match message {
         Ok(message) => message,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
         Err(error) => {

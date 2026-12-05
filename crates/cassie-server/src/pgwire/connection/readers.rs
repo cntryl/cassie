@@ -1,6 +1,6 @@
 use super::{
     io, str, AsyncRead, AsyncReadExt, DescribeTarget, FrontendMessage, HandshakeError,
-    PgwireReader, StartupFrame, StartupPacket, MAX_FRONTEND_MESSAGE_BYTES,
+    PgwireReader, SocketReader, StartupFrame, StartupPacket, MAX_FRONTEND_MESSAGE_BYTES,
     MAX_STARTUP_MESSAGE_BYTES, MIN_STARTUP_MESSAGE_BYTES, PASSWORD_MESSAGE_TAG,
 };
 use crate::pgwire::connection::{CANCEL_REQUEST_CODE, PROTOCOL_MAJOR_3};
@@ -60,8 +60,8 @@ pub(super) const MAX_PROTOCOL_MESSAGE_BYTES: i64 = 0x3FFF_FFFF;
 /// Validates a frame's declared length and returns its payload size.
 ///
 /// A length below four or above PostgreSQL's limit is unrecoverable framing
-/// corruption. A legitimate message above Cassie's own cap is read and
-/// discarded without allocating it, leaving the stream aligned.
+/// corruption. A legitimate message above Cassie's own cap is discarded
+/// through fixed scratch storage, leaving the stream aligned.
 pub(super) async fn frame_payload_len(
     reader: &mut (impl AsyncRead + Unpin),
     declared: i32,
@@ -87,7 +87,7 @@ pub(super) async fn discard_bytes(
     reader: &mut (impl AsyncRead + Unpin),
     mut remaining: usize,
 ) -> Result<(), HandshakeError> {
-    let mut scratch = [0u8; 8192];
+    let mut scratch = Box::new([0u8; 8192]);
     while remaining != 0 {
         let chunk = remaining.min(scratch.len());
         reader
@@ -479,7 +479,7 @@ pub(super) fn read_frontend_i32(payload: &[u8], cursor: &mut usize) -> Result<i3
 }
 
 pub(super) async fn read_startup_frame(
-    reader: &mut PgwireReader,
+    reader: &mut SocketReader,
 ) -> Result<StartupFrame, HandshakeError> {
     let mut length = [0u8; 4];
     reader.read_exact(&mut length).await.map_err(|error| {
@@ -559,7 +559,7 @@ pub(super) async fn read_startup_frame(
 }
 
 pub(super) async fn read_password_message(
-    reader: &mut PgwireReader,
+    reader: &mut SocketReader,
     credential_limit: Option<usize>,
 ) -> Result<String, HandshakeError> {
     let mut header = [0u8; 5];

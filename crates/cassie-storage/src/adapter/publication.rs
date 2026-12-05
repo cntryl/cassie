@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard};
 
 use super::{CassieError, Midge, NativeRequestControls, StorageRequestContext};
-use cassie_core::request::{Interruption, RequestCancellation};
+use cassie_core::request::{Interruption, InterruptionError, RequestCancellation};
 
 #[cfg(any(test, feature = "storage-test-hooks"))]
 mod confirmation_test_hook;
@@ -200,15 +200,28 @@ struct RestWaitControls {
 impl PublicationWaitControls {
     fn check_interruption(&self) -> Result<(), CassieError> {
         if let Some(controls) = &self.query {
-            controls.context().check_interruption()?;
+            let query = controls.context();
+            let outcome = query.check_interruption();
+            // A reported query deadline proves that an earlier REST deadline
+            // has also elapsed, even if the HTTP future has not fired yet.
+            if matches!(outcome, Err(CassieError::DeadlineExceeded))
+                && self.rest.as_ref().is_some_and(|rest| {
+                    query
+                        .deadline()
+                        .is_some_and(|deadline| rest.deadline <= deadline)
+                })
+            {
+                return Err(CassieError::RestDeadlineExceeded);
+            }
+            outcome?;
         }
         if let Some(controls) = &self.rest {
-            if controls.cancellation.is_canceled() {
-                return Err(CassieError::QueryCanceled);
-            }
-            if Instant::now() >= controls.deadline {
-                return Err(CassieError::DeadlineExceeded);
-            }
+            Interruption::new(Some(controls.deadline), &controls.cancellation)
+                .check()
+                .map_err(|error| match error {
+                    InterruptionError::Canceled => CassieError::QueryCanceled,
+                    InterruptionError::DeadlineExceeded => CassieError::RestDeadlineExceeded,
+                })?;
         }
         if self.replay.iter().any(RequestCancellation::is_canceled) {
             return Err(CassieError::QueryCanceled);
@@ -434,6 +447,19 @@ impl NativePublicationControlScope {
             deadline,
         });
         Self::replace(Some(controls))
+    }
+
+    /// Returns the REST deadline enclosing the current blocking worker.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn current_rest_deadline() -> Option<Instant> {
+        CURRENT_CONTROLS.with(|slot| {
+            slot.borrow()
+                .as_ref()?
+                .rest
+                .as_ref()
+                .map(|rest| rest.deadline)
+        })
     }
 
     /// Adds an explicit replay cancellation handle to the ambient authority.

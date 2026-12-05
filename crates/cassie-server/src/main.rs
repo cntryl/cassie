@@ -83,7 +83,7 @@ async fn run(
         config.admin_ui_dir.clone().into(),
     ));
 
-    let result = supervise_listeners(&shutdown, pgwire, rest, stop).await;
+    let result = supervise_listeners(&shutdown, pgwire, rest, stop, None).await;
     drop_cassie(cassie).await?;
     result
 }
@@ -93,6 +93,7 @@ async fn supervise_listeners(
     mut pgwire: tokio::task::JoinHandle<Result<(), CassieError>>,
     mut rest: tokio::task::JoinHandle<Result<(), CassieError>>,
     mut stop: Pin<&mut impl Future<Output = Result<(), CassieError>>>,
+    _cloud_writer_lease_lost: Option<&Shutdown>,
 ) -> Result<(), CassieError> {
     tokio::select! {
         pgwire_result = &mut pgwire => {
@@ -230,7 +231,7 @@ mod server_shutdown_tests {
                 held_listener(Err(CassieError::Execution("rest failed".into())));
             let mut stop = std::pin::pin!(ready(Ok(())));
             let mut supervision =
-                std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut()));
+                std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut(), None));
 
             // Act
             assert!(poll_once(supervision.as_mut()).await.is_pending());
@@ -259,7 +260,7 @@ mod server_shutdown_tests {
             rest.abort();
             let mut stop = std::pin::pin!(pending());
             let mut supervision =
-                std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut()));
+                std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut(), None));
 
             // Act
             let before_release = tokio::time::timeout(HANG_GUARD, async {
@@ -296,7 +297,7 @@ mod server_shutdown_tests {
             let (rest, release_rest) = held_listener(Ok(()));
             let mut stop = std::pin::pin!(ready(Err(CassieError::Execution("signal failed".into()))));
             let mut supervision =
-                std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut()));
+                std::pin::pin!(supervise_listeners(&shutdown, pgwire, rest, stop.as_mut(), None));
 
             // Act
             let both_held = poll_once(supervision.as_mut()).await;
@@ -318,6 +319,42 @@ mod server_shutdown_tests {
             // Assert
             assert!(latched && draining, "shutdown must latch while cleanup is held");
             assert!(matches!(outcome, Err(CassieError::Execution(message)) if message == "signal failed"));
+        });
+    }
+
+    #[test]
+    fn should_drain_listeners_after_cloud_writer_lease_loss() {
+        // Arrange
+        runtime().block_on(async {
+            let shutdown = Shutdown::new();
+            let cloud_writer_lease_lost = Shutdown::new();
+            let (pgwire, release_pgwire) = held_listener(Ok(()));
+            let (rest, release_rest) = held_listener(Ok(()));
+            let mut stop = std::pin::pin!(pending());
+            let mut supervision = std::pin::pin!(supervise_listeners(
+                &shutdown,
+                pgwire,
+                rest,
+                stop.as_mut(),
+                Some(&cloud_writer_lease_lost),
+            ));
+
+            // Act
+            cloud_writer_lease_lost.request();
+            let before_release = poll_once(supervision.as_mut()).await;
+            let shutdown_started = shutdown.is_requested();
+            let draining = before_release.is_pending();
+            release_pgwire.send(()).unwrap();
+            release_rest.send(()).unwrap();
+            let outcome = finish_supervision(before_release, supervision).await;
+
+            // Assert
+            assert!(shutdown_started, "native lease loss must initiate shutdown");
+            assert!(
+                draining,
+                "supervisor must retain admitted cleanup ownership"
+            );
+            assert!(outcome.is_err(), "a fenced writer must fail after draining");
         });
     }
 }

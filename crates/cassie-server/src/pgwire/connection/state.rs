@@ -6,6 +6,10 @@ use crate::runtime::{
 };
 use std::collections::HashMap;
 
+#[path = "state/portal_directory.rs"]
+mod portal_directory;
+use portal_directory::PortalDirectory;
+
 #[path = "state/portal_owners.rs"]
 mod portal_owners;
 use portal_owners::PortalOwners;
@@ -120,10 +124,12 @@ pub(super) struct SessionState {
     pub(super) prepared_result_descriptors:
         HashMap<u64, std::sync::Arc<crate::pgwire::protocol::PreparedResultDescriptor>>,
     pub(super) portals: HashMap<String, Portal>,
+    portal_directory: Option<QueryMemoryReservation>,
     /// The statement each portal was bound from. A portal keeps what it needs
     /// to run independent of its statement's name entry (Close, re-Parse of
     /// the unnamed statement, or SQL DEALLOCATE).
     pub(super) portal_statements: HashMap<String, PreparedStatement>,
+    portal_statement_directory: Option<QueryMemoryReservation>,
     pub(super) portal_owners: PortalOwners,
     pub(super) portal_cursors: HashMap<String, crate::app::transport::portal::RetainedPortal>,
     pub(super) portal_frames: super::result_frames::PortalFrameOwners,
@@ -137,6 +143,12 @@ pub(super) struct SessionState {
     pub(super) portal_invalidation_owner: Option<crate::app::FailureAuthority>,
     pub(super) extended_cycle: super::transactions::ExtendedCycle,
     pub(super) pending_trace_parent: Option<RemoteParent>,
+}
+
+pub(super) struct PortalBinding {
+    pub(super) read_view: Option<std::sync::Arc<crate::app::BoundReadView>>,
+    pub(super) statement: PreparedStatement,
+    pub(super) trace_parent: Option<RemoteParent>,
 }
 
 impl SessionState {
@@ -169,7 +181,9 @@ impl SessionState {
             prepared_directory: None,
             prepared_result_descriptors: HashMap::new(),
             portals: HashMap::new(),
+            portal_directory: None,
             portal_statements: HashMap::new(),
+            portal_statement_directory: None,
             portal_owners: PortalOwners::default(),
             portal_cursors: HashMap::new(),
             portal_frames: super::result_frames::PortalFrameOwners::default(),
@@ -212,6 +226,11 @@ impl SessionState {
         self.portal_owners.remove(name);
         self.portal_statements.remove(name);
         let portal = self.portals.remove(name);
+        portal_directory::release_empty(&mut self.portals, &mut self.portal_directory);
+        portal_directory::release_empty(
+            &mut self.portal_statements,
+            &mut self.portal_statement_directory,
+        );
         if let Some(portal) = portal.as_ref() {
             self.release_prepared_descriptor(portal.prepared_id);
         }
@@ -240,7 +259,7 @@ impl SessionState {
         &mut self,
         portal: Portal,
         identity: crate::app::FailureAuthorityIdentity,
-        read_view: Option<std::sync::Arc<crate::app::BoundReadView>>,
+        mut binding: Option<PortalBinding>,
         runtime: &RuntimeState,
         limit: usize,
     ) -> Result<(), crate::app::CassieError> {
@@ -250,10 +269,24 @@ impl SessionState {
                 "portal limit exceeded".to_owned(),
             ));
         }
+        let portal_directory =
+            PortalDirectory::prepare(&self.portals, &portal.name, &self.portal_memory_controls)?;
+        let statement_directory = if binding.is_some() {
+            PortalDirectory::prepare(
+                &self.portal_statements,
+                &portal.name,
+                &self.portal_memory_controls,
+            )?
+        } else {
+            None
+        };
         let owner =
             self.portal_owners
                 .prepare(&portal.name, identity, &self.portal_memory_controls)?;
-        if let Some(read_view) = read_view {
+        if let Some(read_view) = binding
+            .as_mut()
+            .and_then(|binding| binding.read_view.take())
+        {
             if let Err(error) =
                 self.portal_reads
                     .insert(&portal.name, read_view, &self.portal_memory_controls)
@@ -266,6 +299,21 @@ impl SessionState {
         }
         self.clear_portal_execution(&portal.name);
         self.portal_owners.publish(owner);
+        if let Some(replacement) = portal_directory {
+            replacement.install(&mut self.portals, &mut self.portal_directory);
+        }
+        if let Some(replacement) = statement_directory {
+            replacement.install(
+                &mut self.portal_statements,
+                &mut self.portal_statement_directory,
+            );
+        }
+        if let Some(binding) = binding {
+            self.portal_owners
+                .attach_trace_parent(&portal.name, binding.trace_parent);
+            self.portal_statements
+                .insert(portal.name.clone(), binding.statement);
+        }
         self.portals.insert(portal.name.clone(), portal);
         if !replaced {
             runtime.record_pgwire_portal_delta(1);

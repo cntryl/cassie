@@ -94,23 +94,17 @@ pub(super) async fn handle_bind(
     session
         .try_with_current_operation_owner(|identity| {
             state.reconcile_portals(identity, runtime);
-            let portal_name = portal.name.clone();
-            let published = state.publish_bound_portal(
+            state.publish_bound_portal(
                 portal,
                 identity,
-                read_view,
+                Some(super::super::state::PortalBinding {
+                    read_view,
+                    statement: retained_statement,
+                    trace_parent,
+                }),
                 runtime,
                 MAX_PORTALS_PER_CONNECTION,
-            );
-            if published.is_ok() {
-                state
-                    .portal_owners
-                    .attach_trace_parent(&portal_name, trace_parent);
-                state
-                    .portal_statements
-                    .insert(portal_name, retained_statement);
-            }
-            published
+            )
         })
         .map_err(|error| ExtendedQueryError::cassie(&error))?
         .map_err(|error| ExtendedQueryError::cassie(&error))?;

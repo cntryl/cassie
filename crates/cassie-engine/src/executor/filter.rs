@@ -22,6 +22,9 @@ use crate::sql::ast::FunctionCall;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::{DataType, Value};
 
+#[path = "filter/catalog_dependencies.rs"]
+pub(crate) mod catalog_dependencies;
+
 /// PostgreSQL's message (SQLSTATE 22003) for an overflowing int8 result.
 pub(crate) const BIGINT_OUT_OF_RANGE: &str = "bigint out of range";
 

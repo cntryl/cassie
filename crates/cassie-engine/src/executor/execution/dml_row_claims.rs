@@ -23,7 +23,7 @@ use super::{
     row_id_from_batch_row, row_id_ref_from_batch_row, BatchRow, Cassie, CassieSession,
     FunctionMeta, HashMap, QueryError, QueryExecutionControls,
 };
-use crate::app::{RowKeyClaim, TransactionUniqueWaits};
+use crate::app::{FailureAuthorityIdentity, RowKeyClaim, TransactionUniqueWaits};
 use crate::executor::retained_memory::{add, mul};
 use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{DeleteStatement, MergeMatch, MergeStatement};
@@ -152,17 +152,18 @@ enum Participation {
     Statement(Arc<TransactionUniqueWaits>),
 }
 
-fn participation(cassie: &Cassie, session: &CassieSession) -> Option<Participation> {
-    if session.is_transaction_active() {
+fn participation(
+    cassie: &Cassie,
+    session: &CassieSession,
+    identity: FailureAuthorityIdentity,
+) -> Option<Participation> {
+    if let Some(owner) = identity.transaction {
         if session.is_repeatable_read_write() {
             return None;
         }
         session.attach_transaction_unique_waits(Arc::clone(&cassie.transaction_unique_waits));
         let waits = session.transaction_unique_waits()?;
-        return Some(Participation::Transaction(
-            waits,
-            session.transaction_unique_owner_id(),
-        ));
+        return Some(Participation::Transaction(waits, owner));
     }
     let waits = Arc::clone(&cassie.transaction_unique_waits);
     waits
@@ -184,7 +185,8 @@ fn admit(
     let Some(session) = session else {
         return Ok(None);
     };
-    let Some(participation) = participation(cassie, session) else {
+    let admission_owner = session.with_row_admission_owner(None, controls, Ok)?;
+    let Some(participation) = participation(cassie, session, admission_owner) else {
         return Ok(None);
     };
     let controls =
@@ -209,6 +211,7 @@ fn admit(
                 session,
                 mutation,
                 functions,
+                admission_owner,
             },
         )?
     };
@@ -233,10 +236,12 @@ pub(super) fn claim_with_wait(
 ) -> Result<Option<RowClaim>, QueryError> {
     loop {
         controls.check_interruption().map_err(QueryError::from)?;
-        match waits
-            .claim_row_keys(owner, context.mutation.table(), ids)
-            .map_err(QueryError::from)?
-        {
+        let claim = context.session.with_row_admission_owner(
+            Some(context.admission_owner),
+            controls,
+            |_| waits.claim_row_keys(owner, context.mutation.table(), ids),
+        )?;
+        match claim {
             RowKeyClaim::Claimed => {
                 return Ok(temporary.then(|| RowClaim { waits, owner }));
             }

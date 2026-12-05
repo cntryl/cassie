@@ -4,6 +4,25 @@ use crate::catalog::object_identity::ObjectScope;
 use crate::types::object_id::{oid_from_integer, parse_oid_text, ObjectIdentifierError};
 use crate::types::ObjectIdKind;
 
+pub(super) enum CatalogCast {
+    Resolve(ObjectIdKind),
+    Render(ObjectIdKind),
+}
+
+pub(super) fn catalog_cast_kind(
+    target: &DataType,
+    source: Option<&DataType>,
+) -> Option<CatalogCast> {
+    match (target, source) {
+        (DataType::ObjectId(kind), _) if kind.is_alias() => Some(CatalogCast::Resolve(*kind)),
+        (
+            DataType::Text | DataType::Varchar { .. } | DataType::Char { .. },
+            Some(DataType::ObjectId(kind)),
+        ) if kind.is_alias() => Some(CatalogCast::Render(*kind)),
+        _ => None,
+    }
+}
+
 /// Casts that need the catalog: text input to a `reg*` alias resolves a name,
 /// and a `reg*` value cast to text renders one. Other casts return `None`.
 pub(super) fn catalog_cast(
@@ -12,20 +31,16 @@ pub(super) fn catalog_cast(
     source: Option<&DataType>,
     session: Option<&CassieSession>,
 ) -> Result<Option<ScalarValue>, QueryError> {
-    match (value, target, source) {
-        (ScalarValue::Str(text), DataType::ObjectId(kind), _) if kind.is_alias() => {
-            let oid = with_scope(session, |scope| scope.resolve_required(*kind, text))?;
+    match (value, catalog_cast_kind(target, source)) {
+        (ScalarValue::Str(text), Some(CatalogCast::Resolve(kind))) => {
+            let oid = with_scope(session, |scope| scope.resolve_required(kind, text))?;
             Ok(Some(ScalarValue::Int(i64::from(oid))))
         }
-        (
-            ScalarValue::Int(oid),
-            DataType::Text | DataType::Varchar { .. } | DataType::Char { .. },
-            Some(DataType::ObjectId(kind)),
-        ) if kind.is_alias() => {
+        (ScalarValue::Int(oid), Some(CatalogCast::Render(kind))) => {
             let oid = u32::try_from(*oid).map_err(|_| {
                 QueryError::Cassie(ObjectIdentifierError::OutOfRange(oid.to_string()).into())
             })?;
-            let label = with_scope(session, |scope| Ok(scope.label(*kind, oid)))?;
+            let label = with_scope(session, |scope| Ok(scope.label(kind, oid)))?;
             Ok(Some(ScalarValue::Str(label)))
         }
         _ => Ok(None),

@@ -110,6 +110,33 @@ impl CassieSession {
         )))
     }
 
+    /// A registry claim shares the session lock with transaction retirement.
+    /// The caller must release it before waiting for a different owner.
+    pub(crate) fn with_row_admission_owner<T>(
+        &self,
+        expected: Option<super::FailureAuthorityIdentity>,
+        controls: &crate::runtime::QueryExecutionControls,
+        claim: impl FnOnce(super::FailureAuthorityIdentity) -> Result<T, super::CassieError>,
+    ) -> Result<T, super::CassieError> {
+        let transaction = loop {
+            controls.check_interruption()?;
+            if let Some(transaction) = self
+                .transaction
+                .try_lock_for(std::time::Duration::from_millis(2))
+            {
+                break transaction;
+            }
+        };
+        self.ensure_operation_current_locked(&transaction)?;
+        let current = super::FailureAuthorityIdentity::from_transaction(&transaction);
+        if transaction.sealed_for_commit || expected.is_some_and(|owner| owner != current) {
+            return Err(super::sequence_effect::changed());
+        }
+        let result = claim(current);
+        drop(transaction);
+        result
+    }
+
     #[doc(hidden)]
     pub fn try_with_retired_operation_owner(
         &self,

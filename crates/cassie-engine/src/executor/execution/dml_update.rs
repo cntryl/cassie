@@ -195,10 +195,11 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     let Some(session) = session else {
         return Ok(None);
     };
-    let temporary = !session.is_transaction_active();
     if session.is_repeatable_read_write() {
         return Ok(None);
     }
+    let admission_owner = session.with_row_admission_owner(None, controls, Ok)?;
+    let temporary = admission_owner.transaction.is_none();
     let waits = if temporary {
         // Autocommit waits only when some transaction already owns rows.
         let waits = std::sync::Arc::clone(&cassie.transaction_unique_waits);
@@ -279,11 +280,9 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
     if initial.ids.is_empty() {
         return Ok(Some(initial));
     }
-    let owner = if temporary {
-        uuid::Uuid::new_v4()
-    } else {
-        session.transaction_unique_owner_id()
-    };
+    let owner = admission_owner
+        .transaction
+        .unwrap_or_else(uuid::Uuid::new_v4);
     use super::dml_row_claims::{claim_with_wait, RowMutation, RowWaitContext};
     initial.claim = claim_with_wait(
         waits,
@@ -296,6 +295,7 @@ pub(in crate::executor::execution) fn admit_read_committed_update_rows(
             session,
             mutation: RowMutation::Update(statement),
             functions: user_functions,
+            admission_owner,
         },
     )?;
     Ok(Some(initial))

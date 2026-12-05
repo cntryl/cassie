@@ -670,7 +670,15 @@ fn execute_call_procedure_command(
             (controls, authority),
         );
         call_session.leave_procedure_call();
-        body_result.map_err(|error| QueryError::General(error.to_string()))?;
+        body_result.map_err(|error| match error {
+            crate::app::CassieError::Transaction {
+                kind: crate::app::TransactionErrorKind::SerializationFailure,
+                ..
+            }
+            | crate::app::CassieError::QueryCanceled
+            | crate::app::CassieError::DeadlineExceeded => QueryError::from(error),
+            error => QueryError::General(error.to_string()),
+        })?;
 
         Ok(output)
     })())

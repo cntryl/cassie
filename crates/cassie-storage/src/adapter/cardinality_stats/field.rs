@@ -21,12 +21,12 @@ pub(super) struct FieldAccumulator {
 
 impl FieldAccumulator {
     pub(super) fn new(
-        name: String,
+        name: &str,
         request_memory: &RequestMemoryReservation,
     ) -> Result<Self, CassieError> {
-        let name_memory = request_memory.try_sibling(name.capacity())?;
+        let name_memory = request_memory.try_sibling(name.len())?;
         Ok(Self {
-            name: Accounted::from_admitted(name, name_memory),
+            name: Accounted::from_admitted(name.to_owned(), name_memory),
             counts: BTreeMap::new(),
             stats: FieldCardinalityStats::default(),
             memory: request_memory.try_sibling(0)?,

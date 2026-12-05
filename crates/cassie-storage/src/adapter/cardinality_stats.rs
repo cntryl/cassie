@@ -10,9 +10,9 @@ use cassie_core::request::{
 };
 
 use super::{
-    payload_contains_index_membership, payload_contains_vector_membership, CassieError,
-    CollectionCardinalityStats, IndexMeta, Midge, NativeStatementReadScope, Query, RowDecode,
-    RowTraversal, StorageRequestContext,
+    key_encoding, payload_contains_index_membership, payload_contains_vector_membership,
+    CassieError, CollectionCardinalityStats, CollectionMeta, IndexMeta, Midge,
+    NativeStatementReadScope, Query, RowSchema, Schema, StorageRequestContext,
 };
 use crate::embeddings::VectorIndexRecord;
 
@@ -33,16 +33,19 @@ impl Midge {
         let controls =
             StorageRequestContext::new(None, Interruption::new(None, &cancellation), &memory);
         self.rebuild_cardinality_stats_with_controls(collection, &controls)
+            .map(|stats| stats.into_parts().0)
     }
 
-    /// Rebuilds exact planner hints before publishing them at the observed collection generation.
+    /// Rebuilds exact planner hints at the observed collection generation. The
+    /// returned result keeps its reservation until the caller publishes it.
     /// # Errors
     /// Returns an error when a rebuild cannot be admitted, read, or published.
+    #[doc(hidden)]
     pub fn rebuild_cardinality_stats_with_controls(
         &self,
         collection: &str,
         controls: &StorageRequestContext<'_>,
-    ) -> Result<CollectionCardinalityStats, CassieError> {
+    ) -> Result<Accounted<CollectionCardinalityStats>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         // Maintenance reads the acknowledged row state, even when a caller is
         // still running with a pre-commit statement snapshot.
@@ -74,7 +77,7 @@ impl Midge {
             .map_err(CassieError::from)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
-        Ok(stats.into_parts().0)
+        Ok(stats)
     }
 
     fn collect_cardinality_stats(
@@ -84,25 +87,23 @@ impl Midge {
         controls: &StorageRequestContext<'_>,
         admission: &RequestMemoryReservation,
     ) -> Result<(CollectionCardinalityStats, RequestMemoryReservation), CassieError> {
-        let schema_fields = self
-            .collection_schema(collection)
-            .map(|schema| schema.fields)
-            .unwrap_or_default();
-        let (fields, field_directory) = try_reserve_vec(schema_fields.len(), admission)?;
+        let (schema, column_store) = self.cardinality_source_descriptor(collection, controls)?;
+        let active_fields = schema.get().fields.iter().filter(|field| !field.retired);
+        let (fields, field_directory) = try_reserve_vec(active_fields.clone().count(), admission)?;
         let _field_directory = field_directory;
         let mut fields = fields;
-        for field in schema_fields {
-            fields.push(FieldAccumulator::new(field.name, admission)?);
+        for field in active_fields {
+            fields.push(FieldAccumulator::new(&field.name, admission)?);
         }
 
         let (indexes, index_directory) =
             self.cardinality_membership_sources(collection, controls, admission)?;
         let _index_directory = index_directory;
         let mut indexes = indexes;
-        let row_count = self.scan_rows_until_with_traversal(
+        let row_count = self.scan_complete_rows_with_schema(
             collection,
-            RowDecode::Full,
-            RowTraversal::CompleteSource,
+            schema,
+            column_store,
             controls,
             |document| {
                 for field in &mut fields {
@@ -131,6 +132,54 @@ impl Midge {
             index.publish(&mut stats, &mut stats_memory)?;
         }
         Ok((stats, stats_memory))
+    }
+
+    fn cardinality_source_descriptor(
+        &self,
+        collection: &str,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<(Accounted<RowSchema>, bool), CassieError> {
+        let tx = self.begin_data_readonly_tx_for(collection)?;
+        let column_store = if let Some(raw) = tx
+            .get(&key_encoding::collection_metadata_key(collection))
+            .map_err(CassieError::from)?
+        {
+            let _memory =
+                controls.reserve_query_memory(json::serialized_decode_bytes(raw.len())?)?;
+            let metadata: CollectionMeta = serde_json::from_slice(&raw).map_err(|error| {
+                CassieError::Parse(format!("invalid collection metadata: {error}"))
+            })?;
+            metadata.storage_mode.uses_column_store_storage()
+        } else {
+            false
+        };
+
+        if let Some(raw) = tx
+            .get(&Self::row_schema_key(collection))
+            .map_err(CassieError::from)?
+        {
+            let memory =
+                controls.reserve_query_memory(json::serialized_decode_bytes(raw.len())?)?;
+            // The existing reader normalizes persisted legacy field names.
+            let schema = Self::load_row_schema_from_tx(&tx, collection)?
+                .ok_or_else(|| CassieError::CollectionNotFound(collection.to_owned()))?;
+            return Ok((Accounted::from_admitted(schema, memory), column_store));
+        }
+
+        let raw = tx
+            .get(&Self::collection_schema_key(collection))
+            .map_err(CassieError::from)?
+            .ok_or_else(|| CassieError::CollectionNotFound(collection.to_owned()))?;
+        let memory = controls.reserve_query_memory(json::serialized_decode_bytes(raw.len())?)?;
+        let schema: Schema = serde_json::from_slice(&raw).map_err(|error| {
+            CassieError::Parse(format!("invalid schema for '{collection}': {error}"))
+        })?;
+        // The legacy conversion clones fields into the row descriptor. The
+        // JSON allowance covers both the source descriptor and its conversion.
+        Ok((
+            Accounted::from_admitted(RowSchema::from_schema(&schema), memory),
+            column_store,
+        ))
     }
 
     fn cardinality_membership_sources(
@@ -492,7 +541,9 @@ mod tests {
             )
             .unwrap();
         let sizing = TestRequest::default();
-        let (schema, _) = midge.cardinality_source_descriptor(collection, &sizing.context()).unwrap();
+        let (schema, _) = midge
+            .cardinality_source_descriptor(collection, &sizing.context())
+            .unwrap();
         let decode_peak = sizing.peak_query_memory_bytes();
         let refused = TestRequest::with_budget(decode_peak - 1);
 

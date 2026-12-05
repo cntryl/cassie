@@ -66,6 +66,23 @@ impl Midge {
         let schema_memory = controls.reserve_query_memory(row_schema_bytes(&descriptor)?)?;
         let row_schema = descriptor.clone();
         drop(descriptor);
+        self.open_controlled_ordered_row_cursor_with_schema(
+            OrderedRowScanRequest {
+                collection: &collection,
+                ..request
+            },
+            Accounted::from_admitted(row_schema, schema_memory),
+            controls,
+        )
+    }
+
+    pub(in crate::adapter) fn open_controlled_ordered_row_cursor_with_schema(
+        &self,
+        request: OrderedRowScanRequest<'_>,
+        schema: Accounted<RowSchema>,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<ControlledOrderedRowCursor, CassieError> {
+        let collection = request.collection;
         let projection_bytes = match &request.decode {
             crate::adapter::RowDecode::Full => 0,
             crate::adapter::RowDecode::Projected(fields)
@@ -100,17 +117,18 @@ impl Midge {
         let descriptor_memory = controls.reserve_query_memory(descriptor_bytes)?;
         let (projection, include_historical_aliases) = request.decode.into_projection();
         let row = OrderedSource::new(
-            Self::row_prefix(row_schema.relation_id),
+            Self::row_prefix(schema.get().relation_id),
             request.start_bound,
             request.end_bound,
         );
         let doc = OrderedSource::new(
-            Self::doc_prefix(&collection),
+            Self::doc_prefix(collection),
             request.start_bound,
             request.end_bound,
         );
-        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let tx = self.begin_data_readonly_tx_for(collection)?;
         check_controls(controls)?;
+        let (row_schema, schema_memory) = schema.into_parts();
         Ok(ControlledOrderedRowCursor {
             tx,
             row_schema,

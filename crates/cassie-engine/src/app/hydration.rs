@@ -584,6 +584,7 @@ impl Cassie {
             .rebuild_cardinality_stats_with_controls(collection, &controls.storage_request())
         {
             Ok(stats) => {
+                let (stats, _admission) = stats.into_parts();
                 self.runtime.record_cardinality_rebuild();
                 self.runtime.record_cardinality_write();
                 self.catalog.hydrate_cardinality_stats(collection, stats);

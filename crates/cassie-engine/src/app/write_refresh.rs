@@ -45,8 +45,9 @@ impl Cassie {
         row_delta: i64,
     ) -> Result<(), CassieError> {
         let Some(mut stats) = self.catalog.get_cardinality_stats(collection) else {
-            // A declined full rebuild leaves no dependable starting count.
-            return self.refresh_cardinality_stats(collection);
+            // Startup or COPY can retry absent hints with a bounded rebuild.
+            // This incremental path has no reliable prior row count.
+            return Ok(());
         };
         if row_delta.is_positive() {
             stats.row_count = stats.row_count.saturating_add(row_delta.unsigned_abs());

@@ -2,6 +2,9 @@ use super::{
     key_encoding, CassieError, DocumentRef, HashSet, Midge, OrderedRowScanRequest, Query, RowDecode,
 };
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
+use crate::row_blob::RowSchema;
+use cassie_core::request::accounted::retained::{add, grown_capacity, mul};
+use cassie_core::request::accounted::Accounted;
 
 mod accounted_page;
 mod column_store;
@@ -420,6 +423,18 @@ impl Midge {
         let collection = self.canonical_collection_name(collection);
         let column_store = self.collection_uses_column_store(&collection)?;
         let row_schema = self.row_schema(&collection)?;
+        self.open_row_cursor_with_schema(collection, row_schema, column_store, decode, traversal)
+            .map(Some)
+    }
+
+    fn open_row_cursor_with_schema(
+        &self,
+        collection: String,
+        row_schema: RowSchema,
+        column_store: bool,
+        decode: RowDecode,
+        traversal: RowTraversal,
+    ) -> Result<MidgeRowCursor, CassieError> {
         let prefix = if column_store {
             Self::column_store_row_prefix(row_schema.relation_id)
         } else {
@@ -431,7 +446,7 @@ impl Midge {
         } else {
             super::ColumnFieldSelection::default()
         };
-        Ok(Some(MidgeRowCursor {
+        Ok(MidgeRowCursor {
             tx: self.begin_data_readonly_tx_for(&collection)?,
             prefix,
             last_key: None,
@@ -445,7 +460,62 @@ impl Midge {
             storage: CursorStorage::new(column_store, traversal),
             collection,
             pruning: None,
-        }))
+        })
+    }
+
+    pub(super) fn scan_complete_rows_with_schema<F>(
+        &self,
+        collection: &str,
+        schema: Accounted<RowSchema>,
+        column_store: bool,
+        controls: &StorageRequestContext<'_>,
+        visit: F,
+    ) -> Result<usize, CassieError>
+    where
+        F: FnMut(DocumentRef) -> Result<bool, CassieError>,
+    {
+        check_controls(controls)?;
+        if column_store {
+            let directory = mul(
+                grown_capacity(schema.get().fields.len(), 4)?,
+                std::mem::size_of::<usize>(),
+            )?;
+            let _cursor_memory = controls.reserve_query_memory(add(
+                add(collection.len(), directory)?,
+                std::mem::size_of::<MidgeRowCursor>() + 32,
+            )?)?;
+            let (row_schema, _schema_memory) = schema.into_parts();
+            let mut cursor = self.open_row_cursor_with_schema(
+                collection.to_owned(),
+                row_schema,
+                true,
+                RowDecode::Full,
+                RowTraversal::CompleteSource,
+            )?;
+            return visit_rows(
+                || cursor.next_accounted_document(self, controls),
+                controls,
+                visit,
+            );
+        }
+
+        let mut cursor = self.open_controlled_ordered_row_cursor_with_schema(
+            OrderedRowScanRequest {
+                collection,
+                decode: RowDecode::Full,
+                start_bound: None,
+                end_bound: None,
+                reverse: false,
+                limit: None,
+            },
+            schema,
+            controls,
+        )?;
+        visit_rows(
+            || cursor.next_accounted_document(self, controls),
+            controls,
+            visit,
+        )
     }
 
     /// Callback scans may stop after any visited row. Full-input callers must
@@ -482,7 +552,7 @@ impl Midge {
         decode: RowDecode,
         traversal: RowTraversal,
         controls: &StorageRequestContext<'_>,
-        mut visit: F,
+        visit: F,
     ) -> Result<usize, E>
     where
         E: From<CassieError>,
@@ -502,21 +572,11 @@ impl Midge {
                         "controlled ColumnStore cursor unavailable".to_owned(),
                     ))
                 })?;
-            let mut emitted = 0usize;
-            while let Some(accounted) = cursor
-                .next_accounted_document(self, controls)
-                .map_err(E::from)?
-            {
-                let (document, _document_memory) = accounted.into_parts();
-                emitted += 1;
-                let keep_scanning = visit(document)?;
-                check_controls(controls).map_err(E::from)?;
-                if !keep_scanning {
-                    break;
-                }
-            }
-            check_controls(controls).map_err(E::from)?;
-            return Ok(emitted);
+            return visit_rows(
+                || cursor.next_accounted_document(self, controls),
+                controls,
+                visit,
+            );
         }
 
         let mut cursor = self
@@ -532,20 +592,33 @@ impl Midge {
                 controls,
             )
             .map_err(E::from)?;
-        let mut emitted = 0usize;
-        while let Some(accounted) = cursor
-            .next_accounted_document(self, controls)
-            .map_err(E::from)?
-        {
-            let (document, _document_memory) = accounted.into_parts();
-            emitted += 1;
-            let keep_scanning = visit(document)?;
-            check_controls(controls).map_err(E::from)?;
-            if !keep_scanning {
-                break;
-            }
-        }
-        check_controls(controls).map_err(E::from)?;
-        Ok(emitted)
+        visit_rows(
+            || cursor.next_accounted_document(self, controls),
+            controls,
+            visit,
+        )
     }
+}
+
+fn visit_rows<E, F>(
+    mut next: impl FnMut() -> Result<Option<AccountedDocument>, CassieError>,
+    controls: &StorageRequestContext<'_>,
+    mut visit: F,
+) -> Result<usize, E>
+where
+    E: From<CassieError>,
+    F: FnMut(DocumentRef) -> Result<bool, E>,
+{
+    let mut emitted = 0;
+    while let Some(accounted) = next().map_err(E::from)? {
+        let (document, _document_memory) = accounted.into_parts();
+        emitted += 1;
+        let keep_scanning = visit(document)?;
+        check_controls(controls).map_err(E::from)?;
+        if !keep_scanning {
+            break;
+        }
+    }
+    check_controls(controls).map_err(E::from)?;
+    Ok(emitted)
 }

@@ -632,13 +632,13 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
         )
         .unwrap();
     let collection = "bounded_stats";
-    for id in 1..=12 {
+    for id in 1..=24 {
         cassie
             .midge
             .put_document(
                 collection,
                 Some(id.to_string()),
-                serde_json::json!({"id": id, "body": format!("{id:02}{}", "x".repeat(512))}),
+                serde_json::json!({"id": id, "body": format!("{id:02}{}", "x".repeat(4 * 1024))}),
             )
             .unwrap();
     }
@@ -647,7 +647,7 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
 
     // Act
     let mut limited = config.clone();
-    limited.limits.query_memory_budget_bytes = 8 * 1024;
+    limited.limits.query_memory_budget_bytes = 128 * 1024;
     let restarted = Cassie::new_with_data_dir_and_config(&path, limited).unwrap();
     restarted
         .startup()
@@ -670,7 +670,7 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
                 format: CopyFormat::Csv,
                 header: false,
             },
-            b"13,copied\n",
+            b"25,copied\n",
         )
         .expect("a statistics refusal cannot undo committed COPY");
     let missing_after_copy = restarted.midge.get_cardinality_stats(collection).unwrap();
@@ -692,14 +692,14 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
         .get_cardinality_stats(collection)
         .unwrap()
         .unwrap();
-    assert_eq!(stats.row_count, 13);
+    assert_eq!(stats.row_count, 25);
     let body = stats.field_stats("body").unwrap();
-    assert_eq!(body.distinct_count, 13);
+    assert_eq!(body.distinct_count, 25);
     assert_eq!(body.confidence, 100);
     let result = repaired
         .execute_sql(
             &repaired_session,
-            "SELECT body FROM bounded_stats WHERE id=13",
+            "SELECT body FROM bounded_stats WHERE id=25",
             vec![],
         )
         .unwrap();

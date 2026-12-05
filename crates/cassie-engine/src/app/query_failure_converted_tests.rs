@@ -3,7 +3,7 @@
 use super::{Cassie, CassieError, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::midge::adapter::PublicationControlScope;
-use crate::runtime::QueryCancellationHandle;
+use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::Value;
 use std::cell::Cell;
 use std::sync::mpsc;
@@ -11,12 +11,20 @@ use std::time::{Duration, Instant};
 
 thread_local! {
     static EXPLAIN_REPORT_TIMER: Cell<Option<QueryCancellationHandle>> = const { Cell::new(None) };
+    static EXPLAIN_REPORT_QUERY_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-pub(super) fn on_explain_report_started() {
+pub(super) fn on_explain_report_started(
+    controls: &QueryExecutionControls,
+) -> QueryExecutionControls {
     if let Some(cancellation) = EXPLAIN_REPORT_TIMER.take() {
         assert!(cancellation.cancel_for_rest_deadline());
     }
+    let mut controls = controls.clone();
+    if let Some(deadline) = EXPLAIN_REPORT_QUERY_DEADLINE.take() {
+        controls.deadline = Some(deadline);
+    }
+    controls
 }
 
 fn fixture() -> (Cassie, CassieSession) {
@@ -163,6 +171,40 @@ fn should_preserve_committed_rest_explain_when_timer_fires_during_conversion() {
         result.expect("confirmed EXPLAIN result stays successful"),
         "EXPLAIN"
     );
+}
+
+#[test]
+fn should_preserve_independent_query_deadline_during_rest_explain_report() {
+    // Arrange
+    let (cassie, session) = rest_explain_fixture();
+    let cancellation = QueryCancellationHandle::new();
+
+    // Act
+    let result = {
+        let _rest = PublicationControlScope::enter_for_rest(
+            &cancellation,
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert!(EXPLAIN_REPORT_QUERY_DEADLINE
+            .replace(Some(Instant::now()))
+            .is_none());
+        cassie.execute_sql_with_cancellation_converted(
+            &session,
+            "EXPLAIN ANALYZE INSERT INTO rest_explain_rows VALUES (42) RETURNING value",
+            vec![],
+            &cancellation,
+            |result, _| Ok(result),
+        )
+    };
+
+    // Assert
+    assert_committed_explain_row(&cassie);
+    assert!(EXPLAIN_REPORT_QUERY_DEADLINE.take().is_none());
+    let error = result
+        .err()
+        .expect("the independent deadline ended the report");
+    assert_eq!(error.descriptor().http_status, 504);
+    assert_eq!(error.descriptor().sql_state, "57014");
 }
 
 #[test]

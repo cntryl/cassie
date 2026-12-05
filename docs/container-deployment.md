@@ -37,6 +37,11 @@ server can still answer probes. On a lease-loss shutdown, Cassie stops
 admitting work, waits for admitted cleanup, and logs the lease loss before
 exiting.
 
+During startup, an operator stop can retire an in-flight storage open before
+the server adopts the engine. Cassie waits for that open to finish cleanup
+and uses the normal shutdown status. Once the server owns the opened engine,
+a latched definitive loss takes precedence when it selects the shutdown reason.
+
 Use a restart-on-failure policy for cloud-backed Cassie. A replacement opens
 storage through ordinary startup and must obtain the writer lease before it
 serves traffic. When `CASSIE_STORAGE_WRITER_GENERATION` is configured, manage

@@ -10,8 +10,10 @@ use super::{
 };
 use crate::catalog::collections::CollectionStorageMode;
 use crate::midge::adapter::RowTraversal;
-use crate::runtime::accounted::AccountedVec;
 use crate::sql::ast::QuerySource;
+
+mod survivors;
+use survivors::OrderedSurvivors;
 
 pub(super) fn try_execute(
     finalization: ProjectedReadFinalization<'_>,
@@ -56,7 +58,7 @@ pub(super) fn try_execute(
         finalization.session,
         finalization.controls,
     );
-    let mut survivors = AccountedVec::try_new(finalization.controls)?;
+    let mut survivors = OrderedSurvivors::new(finalization.controls)?;
     let mut visited = 0_usize;
     let mut filter_elapsed = Duration::ZERO;
     while let Some(row) = stream.next_retained_row_with_lookup()? {
@@ -69,7 +71,7 @@ pub(super) fn try_execute(
         if matches {
             // The row already owns its converted fields and lookup. Grow only
             // the survivor buffer. Rejected rows drop their lease immediately.
-            survivors.try_push_with(0, || row)?;
+            survivors.try_push(row)?;
         }
     }
     drop(stream);

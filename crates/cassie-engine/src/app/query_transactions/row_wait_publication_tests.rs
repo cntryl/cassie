@@ -371,6 +371,10 @@ fn should_preserve_a_newer_projection_route_after_the_stale_mark_commits() {
         .expect("active version metadata")
         .output_collection = newer_output.to_owned();
     let controls = cassie.runtime.query_controls(std::time::Instant::now());
+    cassie
+        .midge
+        .put_projection_metadata(&newer)
+        .expect("commit newer route");
     cassie.catalog.register_projection_metadata(newer);
     let revision = cassie.catalog.binding_revision();
 
@@ -382,8 +386,14 @@ fn should_preserve_a_newer_projection_route_after_the_stale_mark_commits() {
         .catalog
         .get_materialized_projection(STALE_PROJECTION)
         .expect("newer projection");
+    let durable = cassie
+        .midge
+        .projection_metadata(STALE_PROJECTION)
+        .expect("read native metadata")
+        .expect("native projection");
 
     // Assert
     assert_eq!(published.active_output_collection(), Some(newer_output));
+    assert_eq!(durable.active_output_collection(), Some(newer_output));
     assert!(cassie.catalog.binding_revision() > revision);
 }

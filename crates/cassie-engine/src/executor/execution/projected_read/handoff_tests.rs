@@ -327,9 +327,7 @@ fn should_sort_wide_projected_rows_within_the_query_budget() {
     }
 }
 
-#[test]
-fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
-    // Arrange
+fn selective_sort_budget_fixture() -> (Cassie, CassieSession) {
     let mut config = crate::config::CassieRuntimeConfig::default();
     config.limits.query_memory_budget_bytes = 256 * 1024;
     config.limits.execution_result_cache_enabled =
@@ -366,6 +364,13 @@ fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
                 .collect(),
         )
         .expect("seed wide rows with late matches");
+    (cassie, session)
+}
+
+#[test]
+fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
+    // Arrange
+    let (cassie, session) = selective_sort_budget_fixture();
     let cases = [
         ("keep OR marker < 0", "", &[19, 18, 17][..]),
         ("keep OR marker < 0", " LIMIT 2 OFFSET 1", &[18, 17][..]),
@@ -391,6 +396,7 @@ fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
         let statement = crate::sql::parse_statement(&sql).expect("statement");
         let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
             .expect("plan");
+        let before = cassie.runtime.snapshot();
 
         // Act
         let ordinary = cassie
@@ -414,6 +420,14 @@ fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
         .expect("projected path");
 
         // Assert
+        let after = cassie.runtime.snapshot();
+        assert_eq!(
+            (
+                after.parallel_scans.fallback_scans - before.parallel_scans.fallback_scans,
+                after.read_paths.collection_scan_rows - before.read_paths.collection_scan_rows,
+            ),
+            (2, 40)
+        );
         assert_eq!(ordinary.rows().len(), expected.len());
         assert_eq!(profiled.len(), expected.len());
         let payload = Value::String("p".repeat(16 * 1024));

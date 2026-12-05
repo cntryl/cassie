@@ -8,6 +8,7 @@ pub(super) mod authority_test_hooks;
 #[path = "query_prepared/authority_tests.rs"]
 mod authority_tests;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::runtime::{PgwireQueryAdmission, PgwireWorkerAdmission};
@@ -17,7 +18,7 @@ const PGWIRE_QUERY_ADMISSION_WAIT: Duration = Duration::from_millis(250);
 
 use super::{
     Cassie, CassieError, CassieSession, ExecutionMode, QueryCancellationHandle,
-    QueryExecutionControls, QueryResult, Value,
+    QueryExecutionControls, QueryResult, SessionTransactionStatus, Value,
 };
 
 impl Cassie {
@@ -72,6 +73,8 @@ impl Cassie {
             }
         };
         Some(PgwireQueryAdmission {
+            runtime: Arc::downgrade(&self.runtime),
+            cancellation: cancellation.clone(),
             started,
             controls,
             worker,
@@ -150,8 +153,9 @@ impl Cassie {
         admission: (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
     ) -> Result<(QueryResult, QueryExecutionControls), CassieError> {
         let (cancellation, admission) = admission;
-        let admission = self
-            .matching_pgwire_admission(admission, || completes_transaction(&statement.0.statement));
+        let admission = self.matching_pgwire_admission(cancellation, admission, || {
+            completes_transaction(&statement.0.statement)
+        });
         self.execute_pgwire_operation_retaining_controls(
             session,
             (cancellation, admission),
@@ -212,7 +216,7 @@ impl Cassie {
         admission: (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
     ) -> Result<(QueryResult, QueryExecutionControls), CassieError> {
         let (cancellation, admission) = admission;
-        let admission = self.matching_pgwire_admission(admission, || {
+        let admission = self.matching_pgwire_admission(cancellation, admission, || {
             crate::sql::parser::parse_statement(query.0)
                 .is_ok_and(|parsed| completes_transaction(&parsed.statement))
         });
@@ -376,13 +380,15 @@ impl Cassie {
 
     fn matching_pgwire_admission(
         &self,
+        cancellation: &QueryCancellationHandle,
         admission: Option<PgwireQueryAdmission>,
         is_completion: impl FnOnce() -> bool,
     ) -> Option<PgwireQueryAdmission> {
-        admission.filter(|admission| match &admission.worker {
-            PgwireWorkerAdmission::Reserved(permit) => permit.belongs_to(&self.runtime),
-            PgwireWorkerAdmission::CompleteTransaction => is_completion(),
-            PgwireWorkerAdmission::Refused(_) => true,
+        admission.filter(|admission| {
+            std::ptr::eq(admission.runtime.as_ptr(), Arc::as_ptr(&self.runtime))
+                && admission.cancellation.is_same_request(cancellation)
+                && (!matches!(admission.worker, PgwireWorkerAdmission::CompleteTransaction)
+                    || is_completion())
         })
     }
 
@@ -395,15 +401,11 @@ impl Cassie {
         if recovery_required {
             return Ok(None);
         }
-        match admission {
+        let completes_transaction = match admission {
             Some(PgwireWorkerAdmission::Reserved(permit)) => {
-                Ok(Some(self.runtime.begin_reserved_query(permit)))
+                return Ok(Some(self.runtime.begin_reserved_query(permit)));
             }
-            // Completion must release the transaction even when all query
-            // slots are occupied by statements waiting for it.
-            Some(PgwireWorkerAdmission::CompleteTransaction) => {
-                Ok(Some(self.runtime.begin_running_query()))
-            }
+            Some(PgwireWorkerAdmission::CompleteTransaction) => true,
             Some(PgwireWorkerAdmission::Refused(error)) => {
                 if self.check_storage_recovery_required().is_err() {
                     return Ok(None);
@@ -416,19 +418,26 @@ impl Cassie {
                 if session.is_transaction_failed() {
                     return Err(CassieError::failed_transaction());
                 }
-                Err(error)
+                return Err(error);
             }
-            None => {
-                if let Some(guard) = self.runtime.try_begin_running_query() {
-                    return Ok(Some(guard));
-                }
-                if self.check_storage_recovery_required().is_err() {
-                    return Ok(None);
-                }
-                session.reject_operation_admission();
-                Err(query_admission_exhausted())
-            }
+            None => false,
+        };
+        if let Some(permit) = self.runtime.try_reserve_query_worker() {
+            return Ok(Some(self.runtime.begin_reserved_query(permit)));
         }
+        // A connection holding a transaction may release it while the work
+        // cap is full, including when another connection's worker needs it.
+        if completes_transaction
+            && session.transaction_status_snapshot() != SessionTransactionStatus::Idle
+        {
+            return Ok(Some(self.runtime.begin_running_query()));
+        }
+        self.runtime.record_query_admission_rejection();
+        if self.check_storage_recovery_required().is_err() {
+            return Ok(None);
+        }
+        session.reject_operation_admission();
+        Err(query_admission_exhausted())
     }
 }
 

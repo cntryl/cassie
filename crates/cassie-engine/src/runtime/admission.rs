@@ -1,5 +1,5 @@
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use super::{QueryCancellationHandle, QueryExecutionControls, RuntimeState};
 use crate::app::CassieError;
@@ -8,6 +8,8 @@ use std::time::Instant;
 /// The statement controls and its pre-worker admission outcome travel together.
 #[doc(hidden)]
 pub struct PgwireQueryAdmission {
+    pub(crate) runtime: Weak<RuntimeState>,
+    pub(crate) cancellation: QueryCancellationHandle,
     pub(crate) started: Instant,
     pub(crate) controls: QueryExecutionControls,
     pub(crate) worker: PgwireWorkerAdmission,
@@ -22,12 +24,6 @@ pub(crate) enum PgwireWorkerAdmission {
 /// Holds shared execution capacity before the blocking worker takes ownership.
 /// It does not enter the schema epoch until SQL execution starts.
 pub(crate) struct QueryWorkerPermit(Arc<RuntimeState>);
-
-impl QueryWorkerPermit {
-    pub(crate) fn belongs_to(&self, runtime: &Arc<RuntimeState>) -> bool {
-        Arc::ptr_eq(&self.0, runtime)
-    }
-}
 
 impl Drop for QueryWorkerPermit {
     fn drop(&mut self) {
@@ -155,7 +151,7 @@ impl RuntimeState {
         Some(self.begin_reserved_query(permit))
     }
 
-    fn try_reserve_query_worker(self: &Arc<Self>) -> Option<QueryWorkerPermit> {
+    pub(crate) fn try_reserve_query_worker(self: &Arc<Self>) -> Option<QueryWorkerPermit> {
         let limit = self.limits.max_query_workers.max(1) as u64;
         let mut active = self.active_query_permits.load(Ordering::SeqCst);
         loop {

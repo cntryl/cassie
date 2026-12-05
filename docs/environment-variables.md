@@ -315,8 +315,10 @@ DELETE, or MERGE can wait up to 250 milliseconds for SQL worker capacity
 before Cassie starts blocking execution. The configured query timeout and
 session statement timeout include the wait. Cancellation and listener shutdown
 end a pending wait. If only the worker wait expires, Cassie returns SQLSTATE
-`53300` with the message `query admission exhausted`. Transaction completion
-and rollback can release their ownership while a SQL worker is busy.
+`53300` with the message `query admission exhausted`. A pgwire connection
+with an open transaction can complete or roll back that transaction when
+every SQL worker is busy. The admitted connection limit bounds these
+transaction completions.
 
 ### Finite Linux container memory
 

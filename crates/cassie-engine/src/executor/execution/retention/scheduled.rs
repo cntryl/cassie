@@ -41,6 +41,7 @@ fn prepare_due_window(
         RetentionScheduleState::Active => {}
     }
     if metadata.pending_cutoff_us.is_some() {
+        capture_pending_duration(metadata);
         return Ok(true);
     }
     let Some(next_due_at_us) = metadata.next_due_at_us else {
@@ -53,6 +54,7 @@ fn prepare_due_window(
         return Ok(false);
     }
     metadata.pending_cutoff_us = Some(super::timestamp_micros(tick)?);
+    metadata.pending_retention_duration = Some(metadata.retention_duration.clone());
     metadata.pending_last_row_id = None;
     metadata.pending_scanned_rows = 0;
     metadata.pending_deleted_rows = 0;
@@ -60,16 +62,23 @@ fn prepare_due_window(
     Ok(true)
 }
 
+pub(super) fn capture_pending_duration(metadata: &mut RetentionPolicyMeta) {
+    if metadata.pending_cutoff_us.is_some() && metadata.pending_retention_duration.is_none() {
+        metadata.pending_retention_duration = Some(metadata.retention_duration.clone());
+    }
+}
+
 pub(super) fn replay_pending(
     cassie: &Cassie,
     owner: &RetentionOwner,
-    metadata: RetentionPolicyMeta,
+    mut metadata: RetentionPolicyMeta,
     at: &str,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     // Parse the requested AT value for SQL validation, but keep the durable
     // original DUE AT instant while a scheduled window is unfinished.
     let _requested_at = super::parse_timestamp(at)?;
+    capture_pending_duration(&mut metadata);
     let attempted = metadata.clone();
     let result = stage_and_publish_batch(cassie, metadata, controls);
     finish_attempt(cassie, owner, &attempted, result, controls)
@@ -114,8 +123,14 @@ fn stage_and_publish_batch(
     let cutoff_us = metadata.pending_cutoff_us.ok_or_else(|| {
         QueryError::General("scheduled retention has no pending cutoff".to_owned())
     })?;
+    let duration = metadata
+        .pending_retention_duration
+        .as_deref()
+        .ok_or_else(|| {
+            QueryError::General("scheduled retention has no pending duration".to_owned())
+        })?;
     let enforce_at = super::timestamp_from_micros(cutoff_us)?;
-    let delete_before = enforce_at - super::parse_duration(&metadata.retention_duration)?;
+    let delete_before = enforce_at - super::parse_duration(duration)?;
     let staged = stage_retention_rows(cassie, &metadata, delete_before, controls)?;
     let has_more = staged.has_more;
 
@@ -170,6 +185,7 @@ fn complete_cutoff(
     metadata.last_skipped_rows = metadata.pending_skipped_rows;
     metadata.last_enforced_ms = Some(super::timestamp_millis(enforce_at));
     metadata.pending_cutoff_us = None;
+    metadata.pending_retention_duration = None;
     metadata.pending_last_row_id = None;
     metadata.pending_scanned_rows = 0;
     metadata.pending_deleted_rows = 0;
@@ -333,6 +349,14 @@ fn persist_failure(
         && current.schedule_state == attempted.schedule_state
     {
         current.pending_cutoff_us = attempted.pending_cutoff_us;
+    }
+    if current.pending_cutoff_us.is_some()
+        && current.pending_cutoff_us == attempted.pending_cutoff_us
+        && current.pending_retention_duration.is_none()
+    {
+        current
+            .pending_retention_duration
+            .clone_from(&attempted.pending_retention_duration);
     }
     current.state = crate::catalog::RetentionPolicyState::Error;
     current.last_error = Some(message.clone());

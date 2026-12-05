@@ -123,6 +123,7 @@ fn apply_policy_change(
 ) -> Result<(), QueryError> {
     match action {
         AlterRetentionPolicyAction::SetDuration(duration) => {
+            scheduled::capture_pending_duration(metadata);
             metadata.retention_duration.clone_from(duration);
             metadata.state = crate::catalog::RetentionPolicyState::Ready;
             metadata.last_error = None;

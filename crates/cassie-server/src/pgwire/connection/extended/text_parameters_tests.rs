@@ -239,6 +239,36 @@ fn should_charge_temporal_text_bind_scratch_at_the_exact_query_budget() {
 }
 
 #[test]
+fn should_admit_fallback_temporal_text_after_releasing_tokenization_scratch() {
+    // Arrange
+    let input = b"2024-01-15 12:00:00";
+    let text = std::str::from_utf8(input).expect("temporal input");
+    let scratch = crate::types::extended::temporal::tokens::tokenization_memory_bound(text)
+        .expect("temporal scratch bound");
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: scratch + input.len(),
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+    let raw = controls
+        .reserve_query_memory(input.len())
+        .expect("raw Bind input");
+
+    // Act
+    let decoded = decode_text_parameter(input, 1184, &controls).expect("zone-free timestamptz");
+    drop(raw);
+
+    // Assert
+    assert!(matches!(&decoded.value, Value::String(retained) if retained == text));
+    assert_eq!(controls.peak_query_memory_bytes(), scratch + input.len());
+    assert_eq!(controls.current_query_memory_bytes(), input.len());
+    drop(decoded);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
 fn should_preserve_query_cancellation_for_temporal_text_bind() {
     // Arrange
     let cancellation = crate::runtime::QueryCancellationHandle::new();

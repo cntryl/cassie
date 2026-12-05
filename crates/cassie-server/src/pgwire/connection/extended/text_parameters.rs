@@ -77,19 +77,19 @@ fn retained_parameter_bytes(value: &Value) -> Result<usize, crate::app::CassieEr
     })
 }
 
-/// Temporal text parameters decode natively; zone-free `timestamptz`
-/// text stays text for the statement's `TimeZone`.
+/// Temporal text parameters decode natively. The session-dependent fallback
+/// retains its text after the parser releases its scratch.
 fn temporal_parameter(
     text: &str,
     kind: ExtendedType,
     controls: &QueryExecutionControls,
-) -> Result<Value, ExtendedQueryError> {
+) -> Result<DecodedTextParameter, ExtendedQueryError> {
     match crate::types::extended::temporal_parameter_from_text_with_controls(kind, text, controls) {
-        Ok(Some(Ok(value))) => Ok(Value::Typed(value)),
+        Ok(Some(Ok(value))) => Ok(DecodedTextParameter::unaccounted(Value::Typed(value))),
         Ok(Some(Err(error))) => Err(ExtendedQueryError::cassie(
             &crate::app::CassieError::TypeInput(error),
         )),
-        Ok(None) => Ok(Value::String(text.to_string())),
+        Ok(None) => admit_owned_text(text, controls),
         Err(error) => Err(ExtendedQueryError::cassie(&error)),
     }
 }
@@ -118,11 +118,6 @@ pub(super) fn decode_text_parameter(
             crate::types::extended::bit_string::text_capacity(text)
         }
         Some(BuiltinKind::Extended(ExtendedType::Numeric(_))) => numeric_input_bytes(text)?,
-        // These codecs may preserve the original string for session-dependent
-        // interpretation. Their other carriers are inline.
-        Some(BuiltinKind::Extended(
-            ExtendedType::TimestampTz { .. } | ExtendedType::TimeTz { .. },
-        )) => text.len(),
         _ => 0,
     };
     let memory = controls.reserve_query_memory(bytes)?;
@@ -137,7 +132,7 @@ pub(super) fn decode_text_parameter(
             kind @ (ExtendedType::TimeTz { .. }
             | ExtendedType::TimestampTz { .. }
             | ExtendedType::Interval { .. }),
-        )) => temporal_parameter(text, kind, controls),
+        )) => return temporal_parameter(text, kind, controls),
         Some(BuiltinKind::Extended(kind)) if kind.binds_parameters() => {
             kind.parse_text(text).map(Value::Typed).map_err(|error| {
                 ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
@@ -150,12 +145,12 @@ pub(super) fn decode_text_parameter(
             .map_err(|error| {
                 ExtendedQueryError::cassie(&crate::app::CassieError::Parse(error.to_string()))
             }),
-        Some(BuiltinKind::Date) => temporal_parameter(text, ExtendedType::Date, controls),
+        Some(BuiltinKind::Date) => return temporal_parameter(text, ExtendedType::Date, controls),
         Some(BuiltinKind::Time) => {
-            temporal_parameter(text, ExtendedType::Time { precision: None }, controls)
+            return temporal_parameter(text, ExtendedType::Time { precision: None }, controls);
         }
         Some(BuiltinKind::Timestamp) => {
-            temporal_parameter(text, ExtendedType::Timestamp { precision: None }, controls)
+            return temporal_parameter(text, ExtendedType::Timestamp { precision: None }, controls);
         }
         Some(BuiltinKind::Uuid) => crate::types::uuid_text::parse(text)
             .map(|uuid| Value::String(uuid.to_string()))

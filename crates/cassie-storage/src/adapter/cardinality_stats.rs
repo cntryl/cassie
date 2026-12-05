@@ -443,7 +443,9 @@ mod tests {
         let sizing = TestRequest::default();
         let expected = midge
             .rebuild_cardinality_stats_with_controls(collection, &sizing.context())
-            .unwrap();
+            .unwrap()
+            .into_parts()
+            .0;
         let peak = sizing.peak_query_memory_bytes();
         midge.delete_cardinality_stats(collection).unwrap();
         let refused = TestRequest::with_budget(peak - 1);
@@ -460,11 +462,46 @@ mod tests {
         assert!(matches!(overage, Err(CassieError::ResourceLimit(_))));
         assert!(hint_after_refusal.is_none());
         assert_eq!(refused.current_query_memory_bytes(), 0);
-        assert_eq!(fitting.current_query_memory_bytes(), 0);
-        assert_eq!(rebuilt, expected);
-        let field = rebuilt.field_stats("value").unwrap();
+        assert!(fitting.current_query_memory_bytes() > 0);
+        assert_eq!(rebuilt.get(), &expected);
+        let field = rebuilt.get().field_stats("value").unwrap();
         assert_eq!(field.distinct_count, 8);
         assert_eq!(field.histogram_buckets.len(), 8);
         assert_eq!(field.heavy_hitters.len(), 8);
+        drop(rebuilt);
+        assert_eq!(fitting.current_query_memory_bytes(), 0);
+    }
+
+    #[test]
+    fn should_admit_the_durable_cardinality_schema_before_decoding_it() {
+        use crate::adapter::{request_test_support::TestRequest, CassieError};
+
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").expect("open memory fixture");
+        let collection = "postgres.public.cardinality_descriptor";
+        midge
+            .create_collection(
+                collection,
+                Schema {
+                    fields: vec![FieldSchema {
+                        name: "field".repeat(24),
+                        data_type: DataType::Text,
+                        nullable: true,
+                    }],
+                },
+            )
+            .unwrap();
+        let sizing = TestRequest::default();
+        let (schema, _) = midge.cardinality_source_descriptor(collection, &sizing.context()).unwrap();
+        let decode_peak = sizing.peak_query_memory_bytes();
+        let refused = TestRequest::with_budget(decode_peak - 1);
+
+        // Act
+        let result = midge.cardinality_source_descriptor(collection, &refused.context());
+
+        // Assert
+        assert_eq!(schema.get().fields.len(), 1);
+        assert!(matches!(result, Err(CassieError::ResourceLimit(_))));
+        assert_eq!(refused.current_query_memory_bytes(), 0);
     }
 }

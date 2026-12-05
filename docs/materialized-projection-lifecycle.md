@@ -46,6 +46,12 @@ incomplete evidence use base rows until refreshed. Retained `REPEATABLE READ` st
 base rows because their current row descriptors can change while the transaction retains
 its earlier data snapshot.
 
+The selected output must have a physical row descriptor in the same statement snapshot.
+Execution retains that descriptor for the selected internal collection, so in-place
+replacement can publish a new descriptor without changing how an admitted reader
+interprets its rows. When the statement cannot verify an output descriptor, the read
+uses authoritative base rows.
+
 Every column needed by the base query must be copied from the same
 base column under the same name. Filtered, limited, offset-restricted, distinct, grouped,
 joined, or computed projection definitions remain directly queryable but cannot substitute for base rows without

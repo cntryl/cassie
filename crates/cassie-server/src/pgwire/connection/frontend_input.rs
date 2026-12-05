@@ -56,6 +56,55 @@ pub(super) async fn test_reader(frame: &[u8]) -> (PgwireReader, DuplexStream) {
 mod tests {
     use super::{AtomicBool, DispatchAdmission, Ordering, Shutdown};
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn should_observe_tcp_close_while_frontend_capacity_is_held() {
+        // Arrange
+        use crate::pgwire::connection::transport::PgwireTransport;
+        use crate::transport::TimedWriteTransport;
+        use std::time::Duration;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::{TcpListener, TcpStream};
+
+        const HANG_GUARD: Duration = Duration::from_secs(10);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(async {
+                let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+                let mut peer = TcpStream::connect(listener.local_addr().expect("address"))
+                    .await
+                    .expect("peer");
+                let (socket, _) = listener.accept().await.expect("socket");
+                let transport = PgwireTransport::Plain {
+                    socket,
+                    prefix: [0; 8],
+                    prefix_len: 0,
+                    position: 0,
+                    read_error: None,
+                };
+                let transport = TimedWriteTransport::new(transport, HANG_GUARD);
+                let (socket, _write) = tokio::io::split(transport);
+                let (mut input, sink) = tokio::io::duplex(1);
+                peer.write_all(b"ab").await.expect("send two bytes");
+
+                // Act
+                peer.shutdown().await.expect("close write half");
+                let closed = tokio::time::timeout(
+                    HANG_GUARD,
+                    super::read_ahead(BufReader::new(socket), sink),
+                )
+                .await;
+
+                // Assert
+                closed.expect("observe TCP close while the handoff is full");
+                let mut queued = Vec::new();
+                input.read_to_end(&mut queued).await.expect("read queued byte");
+                assert_eq!(queued, b"a");
+            });
+    }
+
     #[test]
     fn should_not_admit_a_frame_completed_after_transport_disconnect() {
         // Arrange

@@ -7,7 +7,7 @@ use hyper::{header::CONTENT_TYPE, Response, StatusCode};
 use crate::app::CassieError;
 use crate::executor::retained_memory::add;
 use crate::rest::body::{full_body, RestBody};
-use crate::rest::query::{RestQueryExplainResponse, RestQueryResult};
+use crate::rest::query::{AdmittedCatalog, RestQueryExplainResponse, RestQueryResult};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
 #[cfg(test)]
@@ -45,9 +45,26 @@ pub(crate) fn try_explain_json_response(
     try_json_response(status, value, controls)
 }
 
+pub(crate) fn try_catalog_json_response(
+    status: StatusCode,
+    catalog: &AdmittedCatalog,
+    controls: &QueryExecutionControls,
+) -> Result<Response<RestBody>, CassieError> {
+    encode_json(status, &catalog.value, &catalog.memory, controls)
+}
+
 fn try_json_response<T: QueryJson>(
     status: StatusCode,
     value: &T,
+    controls: &QueryExecutionControls,
+) -> Result<Response<RestBody>, CassieError> {
+    encode_json(status, value, value.admission(), controls)
+}
+
+fn encode_json<T: serde::Serialize>(
+    status: StatusCode,
+    value: &T,
+    admission: &QueryMemoryReservation,
     controls: &QueryExecutionControls,
 ) -> Result<Response<RestBody>, CassieError> {
     controls.check_interruption()?;
@@ -67,9 +84,7 @@ fn try_json_response<T: QueryJson>(
     // Include its alignment and the boxed Full/MapErr body before either allocation.
     let owner = add(size_of::<EncodedQuery>(), 2 * size_of::<usize>())?;
     let body = add(size_of::<http_body_util::Full<Bytes>>(), size_of::<usize>())?;
-    let reservation = value
-        .admission()
-        .try_sibling(add(counter.length, add(owner, body)?)?)?;
+    let reservation = admission.try_sibling(add(counter.length, add(owner, body)?)?)?;
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(counter.length).map_err(|error| {
         CassieError::ResourceLimit(format!("unable to allocate REST query encoding: {error}"))

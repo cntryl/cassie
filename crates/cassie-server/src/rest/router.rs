@@ -643,16 +643,24 @@ async fn dispatch_admin_query_routes(
         ("GET", ["api", "v1", "admin", "query", "schema"] | ["api", "v1", "admin", "catalog"]) => {
             let database = query_database(context.query)?;
             let session = database_scoped_session(&cassie, context.request_context, &database)?;
-            run_rest_blocking_route(
+            let started_at = context.started_at;
+            run_rest_blocking_route_controlled(
                 cassie,
                 context.method,
                 context.path,
-                context.started_at,
+                started_at,
                 "rest_admin_query_schema",
-                move |cassie| crate::rest::query::schema_with_session(&cassie, &session),
+                move |cassie, cancellation| {
+                    let controls = cassie
+                        .runtime()
+                        .query_controls_with_cancellation(started_at, cancellation.clone());
+                    let value =
+                        crate::rest::query::schema_with_session(&cassie, &session, &controls)?;
+                    query_response::try_catalog_json_response(StatusCode::OK, &value, &controls)
+                },
             )
             .await
-            .map(|value| Some(json_response(StatusCode::OK, &value)))
+            .map(Some)
         }
         (
             "POST",

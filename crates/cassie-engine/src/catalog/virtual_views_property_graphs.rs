@@ -151,7 +151,11 @@ fn elements(graph: &PropertyGraphMeta) -> Vec<Element<'_>> {
 }
 
 /// Whether `session` may read `table`, by the rule ordinary queries follow.
-fn may_read(catalog: &Catalog, session: Option<&CassieSession>, table: &str) -> bool {
+pub(in crate::catalog) fn may_read(
+    catalog: &Catalog,
+    session: Option<&CassieSession>,
+    table: &str,
+) -> bool {
     let Some(session) = session.filter(|session| session.is_network_authenticated()) else {
         return true;
     };

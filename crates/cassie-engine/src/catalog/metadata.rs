@@ -21,6 +21,10 @@ use crate::types::DataType;
 mod cardinality;
 #[path = "metadata/controlled_schema.rs"]
 mod controlled_schema;
+#[path = "metadata/rest_catalog.rs"]
+mod rest_catalog;
+#[doc(hidden)]
+pub use rest_catalog::RestCatalogSource;
 #[path = "metadata/snapshot/mod.rs"]
 mod snapshot;
 use controlled_schema::view_schema_to_collection_schema;

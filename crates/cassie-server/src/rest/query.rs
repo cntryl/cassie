@@ -1,12 +1,11 @@
 use crate::app::{Cassie, CassieError, CassieSession};
-use crate::catalog::IndexKind;
-use crate::catalog::RelationId;
 use crate::executor::ColumnMeta;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{ExtensionAction, QueryStatement, TransactionAction, TypeAction};
 
+mod catalog;
 mod owned;
-mod property_graphs;
+pub(crate) use catalog::AdmittedCatalog;
 pub use owned::{RestQueryExplainResponse, RestQueryResult};
 
 #[cfg(test)]
@@ -243,280 +242,23 @@ pub(crate) fn explain_converted<T>(
 /// Panics when persisted catalog object names violate the canonical
 /// `database.schema.name` invariant.
 pub fn schema(cassie: &Cassie) -> QuerySchemaResponse {
-    schema_for_database(cassie, None, cassie.default_database())
+    let limits = crate::config::CassieRuntimeLimits {
+        query_memory_budget_bytes: usize::MAX,
+        query_timeout_ms: 0,
+        ..crate::config::CassieRuntimeLimits::default()
+    };
+    let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    catalog::project(cassie, None, &controls)
         .expect("catalog metadata must use canonical relation names")
+        .value
 }
 
 pub(crate) fn schema_with_session(
     cassie: &Cassie,
     session: &CassieSession,
-) -> Result<QuerySchemaResponse, CassieError> {
-    cassie.ensure_session_database_access(session)?;
-    let database = session
-        .current_database()
-        .unwrap_or(cassie.default_database());
-    schema_for_database(cassie, Some(session), database)
-}
-
-fn schema_for_database(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    database: &str,
-) -> Result<QuerySchemaResponse, CassieError> {
-    Ok(QuerySchemaResponse {
-        sections: vec![
-            section("tables", "Tables", table_items(cassie, session, database)?),
-            section("views", "Views", view_items(cassie, session, database)?),
-            section(
-                "indexes",
-                "Indexes",
-                index_items(cassie, session, database)?,
-            ),
-            section("udfs", "UDFs", function_items(cassie, database)?),
-            section(
-                "procedures",
-                "Procedures",
-                procedure_items(cassie, database)?,
-            ),
-            section(
-                "property_graphs",
-                "Property graphs",
-                property_graphs::items(cassie, session, database)?,
-            ),
-        ],
-    })
-}
-
-fn section(id: &str, label: &str, items: Vec<QuerySchemaItem>) -> QuerySchemaSection {
-    QuerySchemaSection {
-        id: id.to_string(),
-        label: label.to_string(),
-        items,
-    }
-}
-
-fn table_items(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    database: &str,
-) -> Result<Vec<QuerySchemaItem>, CassieError> {
-    let mut items: Vec<QuerySchemaItem> = cassie
-        .catalog
-        .list_collections_canonical()
-        .into_iter()
-        .filter(|collection| {
-            session.is_none_or(|session| {
-                crate::app::relation_readable(&cassie.catalog, database, session, &collection.name)
-            })
-        })
-        .map(|collection| {
-            let relation = canonical_relation(&collection.name)?;
-            let schema = cassie.catalog.get_schema(collection.name.as_str());
-            let constraints = cassie.catalog.get_constraints(collection.name.as_str());
-            let columns = schema.map_or_else(Vec::new, |schema| {
-                schema
-                    .fields
-                    .iter()
-                    .map(|field| QuerySchemaColumn {
-                        id: format!("column:{}:{}", collection.name, field.name),
-                        name: field.name.clone(),
-                        data_type: field.data_type.type_name().clone(),
-                        primary_key: constraints.iter().any(|constraint| {
-                            constraint.field == field.name && constraint.primary_key
-                        }),
-                    })
-                    .collect()
-            });
-            Ok(QuerySchemaItem {
-                id: format!("table:{}", collection.name),
-                kind: "table".to_string(),
-                label: collection.name,
-                database: relation.database,
-                schema: relation.schema,
-                name: relation.name,
-                metadata: Some(column_count_label(columns.len())),
-                columns,
-            })
-        })
-        .collect::<Result<_, CassieError>>()?;
-
-    items.retain(|item| item.database.eq_ignore_ascii_case(database));
-
-    items.sort_by_key(|item| item.label.to_ascii_lowercase());
-    Ok(items)
-}
-
-fn view_items(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    database: &str,
-) -> Result<Vec<QuerySchemaItem>, CassieError> {
-    let mut items: Vec<QuerySchemaItem> = cassie
-        .catalog
-        .list_views()
-        .into_iter()
-        .filter(|view| {
-            session.is_none_or(|session| {
-                crate::app::relation_readable(&cassie.catalog, database, session, &view.name)
-            })
-        })
-        .map(|view| {
-            let relation = canonical_relation(&view.name)?;
-            let columns = view
-                .schema
-                .fields
-                .iter()
-                .map(|field| QuerySchemaColumn {
-                    id: format!("column:{}:{}", view.name, field.name),
-                    name: field.name.clone(),
-                    data_type: field.data_type.type_name().clone(),
-                    primary_key: false,
-                })
-                .collect::<Vec<_>>();
-            Ok(QuerySchemaItem {
-                id: format!("view:{}", view.name),
-                kind: "view".to_string(),
-                label: view.name,
-                database: relation.database,
-                schema: relation.schema,
-                name: relation.name,
-                metadata: Some(column_count_label(columns.len())),
-                columns,
-            })
-        })
-        .collect::<Result<_, CassieError>>()?;
-    items.retain(|item| item.database.eq_ignore_ascii_case(database));
-
-    items.sort_by_key(|item| item.label.to_ascii_lowercase());
-    Ok(items)
-}
-
-fn index_items(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    database: &str,
-) -> Result<Vec<QuerySchemaItem>, CassieError> {
-    let mut items = Vec::new();
-    for collection in cassie.catalog.list_collections_canonical() {
-        if session.is_some_and(|session| {
-            !crate::app::relation_readable(&cassie.catalog, database, session, &collection.name)
-        }) {
-            continue;
-        }
-        for index in cassie.catalog.list_indexes(collection.name.as_str()) {
-            let relation = canonical_relation(&index.collection)?;
-            let fields = if index.normalized_fields().is_empty() {
-                index.normalized_expressions().join(", ")
-            } else {
-                index.normalized_fields().join(", ")
-            };
-            items.push(QuerySchemaItem {
-                id: format!("index:{}:{}", index.collection, index.name),
-                kind: "index".to_string(),
-                label: index.name.clone(),
-                database: relation.database,
-                schema: relation.schema,
-                name: index.name.clone(),
-                columns: Vec::new(),
-                metadata: Some(format!(
-                    "{} on {}({})",
-                    index_kind_label(index.kind),
-                    index.collection,
-                    fields
-                )),
-            });
-        }
-    }
-    items.retain(|item| item.database.eq_ignore_ascii_case(database));
-    items.sort_by_key(|item| item.label.to_ascii_lowercase());
-    Ok(items)
-}
-
-fn function_items(cassie: &Cassie, database: &str) -> Result<Vec<QuerySchemaItem>, CassieError> {
-    let mut items: Vec<QuerySchemaItem> = cassie
-        .catalog
-        .list_functions()
-        .into_iter()
-        .map(|function| {
-            let relation = canonical_relation(&function.name)?;
-            let args = function
-                .args
-                .iter()
-                .map(|arg| format!("{} {}", arg.name, arg.data_type.type_name()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            Ok(QuerySchemaItem {
-                id: format!("udf:{}", function.name),
-                kind: "udf".to_string(),
-                label: function.name,
-                database: relation.database,
-                schema: relation.schema,
-                name: relation.name,
-                columns: Vec::new(),
-                metadata: Some(format!("({args}) -> {}", function.return_type.type_name())),
-            })
-        })
-        .collect::<Result<_, CassieError>>()?;
-
-    items.retain(|item| item.database.eq_ignore_ascii_case(database));
-    items.sort_by_key(|item| item.label.to_ascii_lowercase());
-    Ok(items)
-}
-
-fn procedure_items(cassie: &Cassie, database: &str) -> Result<Vec<QuerySchemaItem>, CassieError> {
-    let mut items: Vec<QuerySchemaItem> = cassie
-        .catalog
-        .list_procedures()
-        .into_iter()
-        .map(|procedure| {
-            let relation = canonical_relation(&procedure.name)?;
-            let args = procedure
-                .args
-                .iter()
-                .map(|arg| format!("{} {}", arg.name, arg.data_type.type_name()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            Ok(QuerySchemaItem {
-                id: format!("procedure:{}", procedure.name),
-                kind: "procedure".to_string(),
-                label: procedure.name,
-                database: relation.database,
-                schema: relation.schema,
-                name: relation.name,
-                columns: Vec::new(),
-                metadata: Some(format!("({args})")),
-            })
-        })
-        .collect::<Result<_, CassieError>>()?;
-
-    items.retain(|item| item.database.eq_ignore_ascii_case(database));
-    items.sort_by_key(|item| item.label.to_ascii_lowercase());
-    Ok(items)
-}
-
-fn canonical_relation(name: &str) -> Result<RelationId, CassieError> {
-    RelationId::parse_canonical(name).ok_or_else(|| {
-        CassieError::InvalidQuery(format!("catalog object name is not canonical: {name}"))
-    })
-}
-
-fn column_count_label(column_count: usize) -> String {
-    if column_count == 1 {
-        "1 column".to_string()
-    } else {
-        format!("{column_count} columns")
-    }
-}
-
-fn index_kind_label(kind: IndexKind) -> &'static str {
-    match kind {
-        IndexKind::Scalar => "scalar",
-        IndexKind::FullText => "fulltext",
-        IndexKind::Vector => "vector",
-        IndexKind::Hybrid => "hybrid",
-        IndexKind::Column => "column",
-        IndexKind::TimeSeries => "time_series",
-    }
+    controls: &QueryExecutionControls,
+) -> Result<AdmittedCatalog, CassieError> {
+    catalog::project(cassie, Some(session), controls)
 }
 
 fn command_name(statement: &QueryStatement) -> &'static str {

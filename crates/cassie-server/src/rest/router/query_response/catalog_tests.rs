@@ -22,12 +22,20 @@ fn fixture() -> (Cassie, CassieSession) {
     let session = cassie.create_session("root", Some("postgres".to_owned()));
     cassie.catalog.register_collection(
         "postgres.public.scope_target",
-        vec![("id".to_owned(), DataType::BigInt), ("name".to_owned(), DataType::Text)],
+        vec![
+            ("id".to_owned(), DataType::BigInt),
+            ("name".to_owned(), DataType::Text),
+        ],
     );
     cassie.catalog.register_collection(
         "peer.public.large_catalog",
         (0..12)
-            .map(|column| (format!("field_{column}_{}", "x".repeat(2048)), DataType::Text))
+            .map(|column| {
+                (
+                    format!("field_{column}_{}", "x".repeat(2048)),
+                    DataType::Text,
+                )
+            })
             .collect(),
     );
     (cassie, session)
@@ -48,7 +56,9 @@ fn should_bound_catalog_projection_and_encoding_separately() {
     let (cassie, session) = fixture();
     let controls = cassie.runtime().query_controls(Instant::now());
     let pressure = cassie.runtime().query_controls(Instant::now());
-    let blocker = pressure.reserve_query_memory(BUDGET).expect("reserve all bytes");
+    let blocker = pressure
+        .reserve_query_memory(BUDGET)
+        .expect("reserve all bytes");
 
     // Act
     let projection = crate::rest::query::schema_with_session(&cassie, &session, &controls);
@@ -84,7 +94,9 @@ fn should_keep_catalog_response_admitted_through_queue_and_frame_ownership() {
     drop(response(&cassie, &session, &baseline).expect("measure response working set"));
     let peak = baseline.peak_query_memory_bytes();
     let pressure = cassie.runtime().query_controls(Instant::now());
-    let ballast = pressure.reserve_query_memory(BUDGET - peak).expect("leave one request headroom");
+    let ballast = pressure
+        .reserve_query_memory(BUDGET - peak)
+        .expect("leave one request headroom");
     let first = cassie.runtime().query_controls(Instant::now());
     let second = cassie.runtime().query_controls(Instant::now());
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -97,7 +109,12 @@ fn should_keep_catalog_response_admitted_through_queue_and_frame_ownership() {
     let status = queued.status();
     let while_queued = response(&cassie, &session, &second);
     let mut body = queued.into_body();
-    let bytes = runtime.block_on(body.frame()).unwrap().unwrap().into_data().unwrap();
+    let bytes = runtime
+        .block_on(body.frame())
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap();
     let alias = bytes.clone();
     let value: serde_json::Value = serde_json::from_slice(&bytes).expect("catalog JSON");
     drop(body);
@@ -119,7 +136,10 @@ fn should_keep_catalog_response_admitted_through_queue_and_frame_ownership() {
     assert_eq!(value["sections"][0]["items"].as_array().unwrap().len(), 1);
     assert_eq!(value["sections"][0]["items"][0]["columns"][0]["name"], "id");
     assert!(matches!(while_queued, Err(CassieError::ResourceLimit(_))));
-    assert!(matches!(while_frame_retained, Err(CassieError::ResourceLimit(_))));
+    assert!(matches!(
+        while_frame_retained,
+        Err(CassieError::ResourceLimit(_))
+    ));
     assert!(first_live > 0);
     assert_eq!(first.current_query_memory_bytes(), 0);
     assert_eq!(second.current_query_memory_bytes(), 0);

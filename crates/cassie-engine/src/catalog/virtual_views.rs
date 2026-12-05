@@ -79,6 +79,7 @@ mod virtual_views_projections;
 #[path = "virtual_views_property_graphs.rs"]
 mod virtual_views_property_graphs;
 #[doc(hidden)]
+pub(in crate::catalog) use virtual_views_property_graphs::may_read as rest_catalog_graph_table_readable;
 pub use virtual_views_property_graphs::visible_property_graphs;
 #[path = "virtual_views_relations.rs"]
 mod virtual_views_relations;

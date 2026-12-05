@@ -66,7 +66,7 @@ fn should_keep_the_selected_analytical_output_typed_while_refresh_replaces_it() 
                 .map(|result| result.rows().to_vec())
         })
     };
-    recv_test(
+    let () = recv_test(
         &selected_rx,
         "reader selected analytical output before dispatch",
     );

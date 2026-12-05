@@ -169,3 +169,58 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
     assert!(outer.is_err());
     assert_eq!(column_type(&alias), DataType::Text);
 }
+
+#[test]
+fn should_reject_descriptor_memory_before_handing_off_an_analytical_output() {
+    use crate::app::CassieError;
+    use crate::midge::adapter::{StatementDataRead, StatementReadScope};
+    use crate::runtime::QueryExecutionControls;
+    use std::{cell::Cell, collections::HashMap, rc::Rc, time::Instant};
+
+    // Arrange
+    let (cassie, session) = analytical_fixture();
+    let config = CassieRuntimeConfig::default();
+    let controls = QueryExecutionControls::from_limits(&config.limits, Instant::now());
+    let statement = crate::sql::parse_statement(BASE_QUERY).expect("covered SELECT");
+    let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
+        .expect("bound analytical plan");
+    let snapshot = StatementDataRead::capture(&cassie.midge, &cassie.default_database, &controls)
+        .expect("statement Data snapshot");
+    let read = StatementReadScope::enter(Some(&snapshot));
+    let available = controls.query_memory_budget_bytes - controls.current_query_memory_bytes();
+    let occupied = controls
+        .reserve_query_memory(available)
+        .expect("fill query budget");
+    let dispatched = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&dispatched);
+    AFTER_OUTPUT_SELECTION.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || seen.set(true)));
+    });
+    let functions = HashMap::new();
+    let env = super::super::plan_execution_env_with_parameter_oids(
+        &cassie,
+        Some(&session),
+        &functions,
+        &[],
+        &[],
+        &controls,
+    );
+
+    // Act
+    let result =
+        super::try_execute_analytical_projection(&env, &plan, &mut super::CteContext::new());
+    AFTER_OUTPUT_SELECTION.with(|slot| slot.borrow_mut().take());
+    let remaining = controls.current_query_memory_bytes();
+    drop(occupied);
+    drop(read);
+    drop(snapshot);
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(super::QueryError::Cassie(CassieError::ResourceLimit(_)))
+    ));
+    assert!(!dispatched.get());
+    assert_eq!(remaining, controls.query_memory_budget_bytes);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

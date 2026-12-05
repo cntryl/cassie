@@ -39,6 +39,9 @@ pub(super) fn try_execute_analytical_projection(
         return Ok(None);
     };
 
+    #[cfg(test)]
+    tests::after_output_selection();
+
     let mut rewritten = plan.clone();
     rewritten.source = QuerySource::Collection(
         crate::sql::IdentifierPath::parse(&output_collection).map_err(QueryError::General)?,
@@ -242,3 +245,7 @@ fn collect_expr_columns(expr: &Expr, columns: &mut BTreeSet<String>) {
     }
     expr.for_each_child(|child| collect_expr_columns(child, columns));
 }
+
+#[cfg(test)]
+#[path = "analytical_projection_tests.rs"]
+mod tests;

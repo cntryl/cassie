@@ -1,0 +1,119 @@
+use std::cell::RefCell;
+use std::sync::{mpsc, Arc, Barrier};
+
+use crate::app::{Cassie, CassieSession};
+use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use crate::runtime::test_sync::{
+    join_test_thread, recv_test, wait_for_test_barrier, TestBarrierCleanup,
+};
+use crate::types::Value;
+
+const BASE_QUERY: &str = "SELECT amount + 1 FROM analytical_source ORDER BY amount";
+
+thread_local! {
+    static AFTER_OUTPUT_SELECTION: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+}
+
+pub(super) fn after_output_selection() {
+    let callback = AFTER_OUTPUT_SELECTION.with(|slot| slot.borrow_mut().take());
+    if let Some(callback) = callback {
+        callback();
+    }
+}
+
+fn analytical_fixture() -> (Arc<Cassie>, CassieSession) {
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    let cassie = Arc::new(Cassie::new_in_memory_with_config(config).expect("in-memory Cassie"));
+    cassie.startup().expect("start Cassie");
+    let session = cassie.create_session("setup", None);
+    for sql in [
+        "CREATE TABLE analytical_source (amount INT)",
+        "INSERT INTO analytical_source VALUES (10)",
+        "CREATE MATERIALIZED PROJECTION analytical_output WITH (analytical = true) \
+         AS SELECT amount FROM analytical_source",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect(sql);
+    }
+    (cassie, session)
+}
+
+#[test]
+fn should_keep_the_selected_analytical_output_typed_while_refresh_replaces_it() {
+    // Arrange
+    let (cassie, _) = analytical_fixture();
+    let (selected_tx, selected_rx) = mpsc::channel();
+    let dropped = Arc::new(Barrier::new(2));
+    let resume_refresh = Arc::new(Barrier::new(2));
+    let mut cleanup = TestBarrierCleanup::arm([Arc::clone(&dropped), Arc::clone(&resume_refresh)]);
+
+    // Act
+    let reader = {
+        let cassie = Arc::clone(&cassie);
+        let dropped = Arc::clone(&dropped);
+        std::thread::spawn(move || {
+            AFTER_OUTPUT_SELECTION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    selected_tx
+                        .send(())
+                        .expect("reader selected analytical output");
+                    wait_for_test_barrier(&dropped, "analytical output removed");
+                }));
+            });
+            let reader = cassie.create_session("reader", None);
+            cassie
+                .execute_sql(&reader, BASE_QUERY, vec![])
+                .map(|result| result.rows().to_vec())
+        })
+    };
+    recv_test(
+        &selected_rx,
+        "reader selected analytical output before dispatch",
+    );
+    let refresh_barrier = Arc::clone(&resume_refresh);
+    let refresher = std::thread::spawn(move || {
+        crate::executor::set_materialized_projection_replace_barriers(
+            Some(dropped),
+            Some(refresh_barrier),
+        );
+        let refresh = cassie.create_session("refresh", None);
+        cassie.execute_sql(
+            &refresh,
+            "REFRESH MATERIALIZED PROJECTION analytical_output",
+            vec![],
+        )
+    });
+    let rows = join_test_thread(reader, "read through the selected output during refresh");
+    wait_for_test_barrier(&resume_refresh, "finish refresh");
+    cleanup.disarm();
+    join_test_thread(refresher, "refresh analytical output").expect("refresh succeeds");
+
+    // Assert
+    assert_eq!(
+        rows.expect("selected query remains readable during output replacement"),
+        vec![vec![Value::Int64(11)]]
+    );
+}
+
+#[test]
+fn should_route_an_uncontended_covered_expression_to_its_analytical_output() {
+    // Arrange
+    let (cassie, session) = analytical_fixture();
+    let before = cassie
+        .runtime()
+        .snapshot()
+        .projections
+        .mixed_execution_optimized;
+
+    // Act
+    let result = cassie
+        .execute_sql(&session, BASE_QUERY, vec![])
+        .expect("covered query");
+    let projection = cassie.runtime().snapshot().projections;
+
+    // Assert
+    assert_eq!(result.rows(), &[vec![Value::Int64(11)]]);
+    assert_eq!(projection.mixed_execution_optimized, before + 1);
+    assert_eq!(projection.last_state, "optimized");
+    assert!(projection.last_projection.ends_with("analytical_output"));
+}

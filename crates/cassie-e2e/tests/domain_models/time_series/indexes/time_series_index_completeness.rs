@@ -538,7 +538,7 @@ fn should_leave_time_series_membership_intact_after_refused_startup_repair() {
 #[test]
 fn should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_scan() {
     // Arrange
-    use cassie::app::CassieError;
+    use cassie::midge::adapter::StorageError;
     use cassie::midge::adapter::{
         current_query_scan_control_scope, query_scan_control_test_guard,
         set_query_scan_cancellation_after_entries, StorageRequestContext,
@@ -565,7 +565,7 @@ fn should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_s
     let canceled = cassie.midge.reconcile_time_series_indexes(&controls);
 
     // Assert
-    assert!(matches!(canceled, Err(CassieError::QueryCanceled)));
+    assert!(matches!(canceled, Err(StorageError::QueryCanceled)));
     assert!(memory.peak_bytes() > 0);
     assert_eq!(memory.current_bytes(), 0);
     assert_eq!(membership_entries(&cassie), original_memberships);
@@ -595,7 +595,7 @@ fn should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_s
 #[test]
 fn should_keep_the_duplicate_membership_diagnostic_during_time_series_restart() {
     // Arrange
-    use cassie::app::CassieError;
+    use cassie::midge::adapter::StorageError;
     use cassie::midge::adapter::StorageRequestContext;
     use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
 
@@ -629,7 +629,7 @@ fn should_keep_the_duplicate_membership_diagnostic_during_time_series_restart() 
     // Assert
     assert!(matches!(
         refused,
-        Err(CassieError::Parse(message)) if message == "duplicate time-series membership id"
+        Err(StorageError::Parse(message)) if message == "duplicate time-series membership id"
     ));
     assert_eq!(membership_entries(&cassie), persisted);
     assert_eq!(memory.current_bytes(), 0);

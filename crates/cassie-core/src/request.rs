@@ -134,6 +134,7 @@ pub enum DeadlineOrigin {
 pub struct Interruption<'a> {
     deadline: Option<Instant>,
     deadline_origin: DeadlineOrigin,
+    observe_rest_timer: bool,
     cancellation: &'a RequestCancellation,
 }
 
@@ -143,6 +144,7 @@ impl<'a> Interruption<'a> {
         Self {
             deadline,
             deadline_origin: DeadlineOrigin::Query,
+            observe_rest_timer: true,
             cancellation,
         }
     }
@@ -151,6 +153,14 @@ impl<'a> Interruption<'a> {
     #[must_use]
     pub const fn with_deadline_origin(mut self, origin: DeadlineOrigin) -> Self {
         self.deadline_origin = origin;
+        self
+    }
+
+    /// Keeps the independent deadline and explicit cancellation after SQL succeeds.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn after_rest_execution(mut self) -> Self {
+        self.observe_rest_timer = false;
         self
     }
 
@@ -187,7 +197,7 @@ impl<'a> Interruption<'a> {
         {
             return Err(InterruptionError::DeadlineExceeded);
         }
-        if state == CancellationState::RestDeadline as u8 {
+        if self.observe_rest_timer && state == CancellationState::RestDeadline as u8 {
             return Err(InterruptionError::Canceled);
         }
         Ok(())

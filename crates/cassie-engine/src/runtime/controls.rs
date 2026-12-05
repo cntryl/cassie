@@ -188,6 +188,13 @@ impl StatementControlState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RestDeadlineState {
+    Absent,
+    Active,
+    Retired,
+}
+
 #[derive(Debug, Clone)]
 pub struct QueryExecutionControls {
     pub deadline: Option<Instant>,
@@ -196,8 +203,8 @@ pub struct QueryExecutionControls {
     pub cte_recursion_depth: usize,
     cancellation: QueryCancellationHandle,
     relational_cte_boundary: bool,
-    // Response conversion retires the shared REST deadline on this handle only.
-    rest_deadline_active: bool,
+    // Response conversion retires the REST timer on this handle only.
+    rest_deadline_state: RestDeadlineState,
     memory: RequestMemory,
     statement_read: Option<Arc<crate::midge::adapter::StatementDataRead>>,
     /// The statement's `TimeZone`, `DateStyle` and clocks, shared by clones.
@@ -421,18 +428,19 @@ impl QueryExecutionControls {
 
     #[must_use]
     pub fn interruption(&self) -> Interruption<'_> {
-        let rest_deadline = if self.rest_deadline_active {
-            self.statement_state.rest_deadline
-        } else {
-            None
-        };
-        if let Some(rest) =
-            rest_deadline.filter(|rest| self.deadline.is_none_or(|query| *rest <= query))
-        {
-            return Interruption::new(Some(rest), &self.cancellation.0)
-                .with_deadline_origin(DeadlineOrigin::Rest);
+        let query = Interruption::new(self.deadline, &self.cancellation.0);
+        match self.rest_deadline_state {
+            RestDeadlineState::Absent => query,
+            RestDeadlineState::Active => self
+                .statement_state
+                .rest_deadline
+                .filter(|rest| self.deadline.is_none_or(|deadline| *rest <= deadline))
+                .map_or(query, |rest| {
+                    Interruption::new(Some(rest), &self.cancellation.0)
+                        .with_deadline_origin(DeadlineOrigin::Rest)
+                }),
+            RestDeadlineState::Retired => query.after_rest_execution(),
         }
-        Interruption::new(self.deadline, &self.cancellation.0)
     }
 
     pub(crate) fn with_deadline_provenance(&self, error: CassieError) -> CassieError {
@@ -451,7 +459,9 @@ impl QueryExecutionControls {
     }
 
     pub(crate) fn retire_rest_deadline_for_conversion(&mut self) {
-        self.rest_deadline_active = false;
+        if self.rest_deadline_state == RestDeadlineState::Active {
+            self.rest_deadline_state = RestDeadlineState::Retired;
+        }
     }
 
     #[must_use]
@@ -523,7 +533,11 @@ impl QueryExecutionControls {
             cte_recursion_depth: limits.cte_recursion_depth,
             cancellation,
             relational_cte_boundary: false,
-            rest_deadline_active: rest_deadline.is_some(),
+            rest_deadline_state: if rest_deadline.is_some() {
+                RestDeadlineState::Active
+            } else {
+                RestDeadlineState::Absent
+            },
             temporal: Arc::default(),
             statement_state: Arc::new(StatementControlState {
                 rest_deadline,

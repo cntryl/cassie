@@ -5,8 +5,19 @@ use crate::config::CassieRuntimeConfig;
 use crate::midge::adapter::PublicationControlScope;
 use crate::runtime::QueryCancellationHandle;
 use crate::types::Value;
+use std::cell::Cell;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+thread_local! {
+    static EXPLAIN_REPORT_TIMER: Cell<Option<QueryCancellationHandle>> = const { Cell::new(None) };
+}
+
+pub(super) fn on_explain_report_started() {
+    if let Some(cancellation) = EXPLAIN_REPORT_TIMER.take() {
+        assert!(cancellation.cancel_for_rest_deadline());
+    }
+}
 
 fn fixture() -> (Cassie, CassieSession) {
     let cassie =
@@ -57,6 +68,100 @@ fn should_preserve_committed_rest_sql_when_timer_fires_during_conversion() {
     assert_eq!(
         result.expect("confirmed SQL remains successful").rows(),
         committed.rows()
+    );
+}
+
+fn rest_explain_fixture() -> (Cassie, CassieSession) {
+    let (cassie, session) = fixture();
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE rest_explain_rows (value INT)",
+            vec![],
+        )
+        .expect("create rows");
+    (cassie, session)
+}
+
+fn assert_committed_explain_row(cassie: &Cassie) {
+    let peer = cassie.create_session("tester", None);
+    let committed = cassie
+        .execute_sql(&peer, "SELECT value FROM rest_explain_rows", vec![])
+        .expect("read committed row");
+    assert_eq!(committed.rows(), &[vec![Value::Int64(42)]]);
+}
+
+#[test]
+fn should_preserve_committed_rest_explain_when_timer_fires_before_report() {
+    // Arrange
+    let (cassie, session) = rest_explain_fixture();
+    let cancellation = QueryCancellationHandle::new();
+
+    // Act
+    let result = {
+        let _rest = PublicationControlScope::enter_for_rest(
+            &cancellation,
+            Instant::now() + Duration::from_secs(30),
+        );
+        assert!(EXPLAIN_REPORT_TIMER
+            .replace(Some(cancellation.clone()))
+            .is_none());
+        cassie.execute_sql_with_cancellation_converted(
+            &session,
+            "EXPLAIN ANALYZE INSERT INTO rest_explain_rows VALUES (42) RETURNING value",
+            vec![],
+            &cancellation,
+            |result, controls| {
+                controls.check_interruption()?;
+                Ok(result)
+            },
+        )
+    };
+
+    // Assert
+    assert!(
+        EXPLAIN_REPORT_TIMER.take().is_none(),
+        "report boundary was reached"
+    );
+    assert_committed_explain_row(&cassie);
+    assert_eq!(
+        result
+            .expect("confirmed EXPLAIN statement succeeds")
+            .command(),
+        "EXPLAIN"
+    );
+}
+
+#[test]
+fn should_preserve_committed_rest_explain_when_timer_fires_during_conversion() {
+    // Arrange
+    let (cassie, session) = rest_explain_fixture();
+    let cancellation = QueryCancellationHandle::new();
+
+    // Act
+    let result = {
+        let _rest = PublicationControlScope::enter_for_rest(
+            &cancellation,
+            Instant::now() + Duration::from_secs(30),
+        );
+        cassie.explain_sql_with_cancellation_converted(
+            &session,
+            "EXPLAIN ANALYZE INSERT INTO rest_explain_rows VALUES (42) RETURNING value",
+            vec![],
+            &cancellation,
+            |output, controls| {
+                assert!(cancellation.cancel_for_rest_deadline());
+                controls.check_interruption()?;
+                Ok(output.result().command().to_owned())
+            },
+        )
+    };
+
+    // Assert
+    assert_committed_explain_row(&cassie);
+    assert_eq!(
+        result.expect("confirmed EXPLAIN result stays successful"),
+        "EXPLAIN"
     );
 }
 

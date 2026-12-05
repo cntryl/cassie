@@ -865,6 +865,8 @@ impl Cassie {
                 (controls, authority),
                 &before.expect("analyze snapshot"),
             )?;
+            #[cfg(test)]
+            super::query_failure_converted_tests::on_explain_report_started();
             append_explain_analyze(&mut plan, &physical, &report, controls)?;
             if !graph.is_empty() {
                 plan.try_append(controls, |allocation| {

@@ -33,9 +33,9 @@ pub(super) fn intent_bytes(
         .on_conflict
         .as_ref()
         .map_or(Ok(0), |clause| conflict_bytes(clause, controls))?;
-    let payload_bytes =
-        crate::runtime::accounted::json::retained_write_payload_bytes(input.payload.borrow())?
-            - size_of::<serde_json::Value>();
+    let payload_bytes = cassie_core::request::accounted::json::retained_write_payload_bytes(
+        input.payload.borrow(),
+    )? - size_of::<serde_json::Value>();
     let param_bytes = input.params.iter().try_fold(
         mul(input.params.len(), size_of::<Value>())?,
         |bytes, param| {

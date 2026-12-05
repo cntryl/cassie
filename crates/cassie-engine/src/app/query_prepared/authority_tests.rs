@@ -34,6 +34,82 @@ fn execute_statement(
 }
 
 #[test]
+fn should_discard_pgwire_admission_for_a_different_cancellation_request() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let replaced = QueryCancellationHandle::new();
+    replaced.cancel();
+    let active = QueryCancellationHandle::new();
+    let read = "SELECT 1";
+    let parsed = crate::sql::parse_statement(read).expect("parse read");
+    let admission = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(cassie.prepare_pgwire_query_admission(&session, &parsed.statement, &replaced));
+    assert!(admission.is_some());
+
+    // Act
+    let result = cassie.execute_admitted_pgwire_sql_retaining_controls(
+        &session,
+        (read, read),
+        (&active, admission),
+    );
+
+    // Assert
+    assert_eq!(result.expect("active request executes").0.row_count(), 1);
+}
+
+#[test]
+fn should_admit_idle_pgwire_commit_through_the_ordinary_worker_cap() {
+    // Arrange
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.max_query_workers = 1;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    let cancellation = QueryCancellationHandle::new();
+    let commit = "COMMIT";
+    let parsed = crate::sql::parse_statement(commit).expect("parse commit");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let execute = || {
+        let admission = runtime.block_on(cassie.prepare_pgwire_query_admission(
+            &session,
+            &parsed.statement,
+            &cancellation,
+        ));
+        cassie.execute_admitted_pgwire_sql_retaining_controls(
+            &session,
+            (commit, commit),
+            (&cancellation, admission),
+        )
+    };
+    let held = cassie
+        .runtime
+        .try_begin_running_query()
+        .expect("sole worker");
+    let before = cassie.runtime.snapshot().runtime.query_admission_permits;
+
+    // Act
+    let saturated = execute();
+    drop(held);
+    let available = execute();
+
+    // Assert
+    assert!(
+        matches!(saturated, Err(CassieError::Execution(message)) if message == "query admission exhausted")
+    );
+    assert!(available.is_ok());
+    assert_eq!(
+        cassie.runtime.snapshot().runtime.query_admission_permits,
+        before + 1
+    );
+}
+
+#[test]
 fn should_keep_replacement_healthy_after_old_worker_error() {
     const CASE: &str = "private_stale_worker";
     if !crate::app::query_failure_watchdog::enter_child(

@@ -4,10 +4,41 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{CassieError, Catalog, ExactMetadataEq, HeapBytes};
-use crate::catalog::{name_matches, FieldConstraint};
+use crate::catalog::{name_matches, CollectionMeta, FieldConstraint};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
 impl Catalog {
+    pub(crate) fn visit_referencing_constraints(
+        &self,
+        referenced_table: &str,
+        controls: &QueryExecutionControls,
+        mut visit: impl FnMut(&CollectionMeta, &FieldConstraint) -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        for collection in self.list_collections_canonical() {
+            self.with_row_constraints(&collection.name, controls, |constraints| {
+                for constraint in constraints.into_iter().flatten() {
+                    controls.check_interruption()?;
+                    if constraint
+                        .references_table
+                        .as_deref()
+                        .is_some_and(|table| table.eq_ignore_ascii_case(referenced_table))
+                    {
+                        visit(&collection, constraint)?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn row_constraint_retained_bytes(
+        constraint: &FieldConstraint,
+        controls: &QueryExecutionControls,
+    ) -> Result<usize, CassieError> {
+        constraint.heap_bytes(controls)
+    }
+
     pub(crate) fn shares_row_constraint_store(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.constraints, &other.constraints)
     }

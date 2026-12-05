@@ -1,5 +1,6 @@
 //! Preserve row admission while temporarily yielding catalog publication.
 
+use super::super::dml_referential_actions::row_wait::ReferenceProof;
 use crate::app::{
     Cassie, CassieError, CassieSession, FailureAuthorityIdentity, TransactionErrorKind,
 };
@@ -29,6 +30,55 @@ impl<'a> RowMutation<'a> {
             Self::Delete(statement) => &statement.table,
             Self::Merge(statement) => &statement.table,
         }
+    }
+
+    fn deletes_rows(self) -> bool {
+        match self {
+            Self::Delete(_) => true,
+            Self::Update(_) => false,
+            Self::Merge(statement) => statement
+                .clauses
+                .iter()
+                .any(|clause| matches!(clause.action, MergeAction::Delete)),
+        }
+    }
+
+    fn updated_fields(self) -> impl Iterator<Item = &'a str> {
+        let (update, merge) = match self {
+            Self::Update(statement) => (Some(statement), None),
+            Self::Delete(_) => (None, None),
+            Self::Merge(statement) => (None, Some(statement)),
+        };
+        let direct_fields = update.into_iter().flat_map(|statement| {
+            statement
+                .assignments
+                .iter()
+                .map(|(field, _)| field.as_str())
+                .chain(
+                    statement
+                        .row_subqueries
+                        .iter()
+                        .flat_map(|assignment| assignment.columns.iter().map(String::as_str)),
+                )
+        });
+        let merge_fields = merge
+            .into_iter()
+            .flat_map(|statement| &statement.clauses)
+            .flat_map(|clause| match &clause.action {
+                MergeAction::Update {
+                    assignments,
+                    row_subqueries,
+                } => (assignments.as_slice(), row_subqueries.as_slice()),
+                _ => (&[][..], &[][..]),
+            })
+            .flat_map(|(assignments, subqueries)| {
+                assignments.iter().map(|(field, _)| field.as_str()).chain(
+                    subqueries
+                        .iter()
+                        .flat_map(|assignment| assignment.columns.iter().map(String::as_str)),
+                )
+            });
+        direct_fields.chain(merge_fields)
     }
 
     /// After admission, joined inputs already own their rows and field types.
@@ -136,6 +186,21 @@ pub(in crate::executor::execution) struct RowWaitContext<'a> {
 }
 
 impl RowWaitContext<'_> {
+    fn capture_reference_proof(
+        &self,
+        catalog: &crate::catalog::Catalog,
+        controls: &QueryExecutionControls,
+    ) -> Result<ReferenceProof, CassieError> {
+        ReferenceProof::capture(
+            catalog,
+            self.mutation.table(),
+            self.mutation.deletes_rows(),
+            self.mutation.updated_fields(),
+            self.functions,
+            controls,
+        )
+    }
+
     fn published_target(&self) -> Result<PublishedTarget, CassieError> {
         let table = self.mutation.table();
         let database = self
@@ -173,8 +238,14 @@ impl RowWaitContext<'_> {
         let expected_encoding = self.target_encoding()?;
         let (expected_constraints, _retained_memory) =
             published.retain_row_constraints(table, controls)?;
+        let published_references = self.capture_reference_proof(published, controls)?;
         let scoped_constraints = (!effective.shares_row_constraint_store(published))
-            .then(|| effective.retain_row_constraints(table, controls))
+            .then(|| {
+                let version = effective.version();
+                let (constraints, memory) = effective.retain_row_constraints(table, controls)?;
+                let references = self.capture_reference_proof(effective, controls)?;
+                Ok::<_, CassieError>((constraints, memory, references, version))
+            })
             .transpose()?;
         let enclosing_statement = self.cassie.wait_without_statement_catalog(controls, wait)?;
 
@@ -184,11 +255,18 @@ impl RowWaitContext<'_> {
             return Err(catalog_changed());
         }
         self.mutation.reauthorize(self.cassie, self.session)?;
-        let scoped_matches = scoped_constraints
-            .as_ref()
-            .map_or(Ok(true), |(scoped, _)| {
-                effective.matches_row_constraints(table, scoped, controls)
-            })?;
+        let scoped_matches =
+            scoped_constraints
+                .as_ref()
+                .map_or(Ok(true), |(scoped, _, references, version)| {
+                    Ok::<_, CassieError>(
+                        effective.matches_row_constraints(table, scoped, controls)?
+                            && (*version == effective.version()
+                                || references.still_valid(
+                                    &self.capture_reference_proof(effective, controls)?,
+                                )),
+                    )
+                })?;
         if !scoped_matches {
             return Err(catalog_changed());
         }
@@ -196,7 +274,7 @@ impl RowWaitContext<'_> {
             let has_deferred_constraint = {
                 let active_constraints = scoped_constraints
                     .as_ref()
-                    .map_or(expected_constraints.as_slice(), |(scoped, _)| {
+                    .map_or(expected_constraints.as_slice(), |(scoped, ..)| {
                         scoped.as_slice()
                     });
                 let uses_sequences = self.mutation.may_evaluate_target_defaults()
@@ -221,6 +299,8 @@ impl RowWaitContext<'_> {
                 || self.mutation.has_deferred_bindings(self.functions)
                 || has_deferred_constraint
                 || !published.matches_row_constraints(table, &expected_constraints, controls)?
+                || !published_references
+                    .still_valid(&self.capture_reference_proof(published, controls)?)
             {
                 return Err(catalog_changed());
             }

@@ -155,9 +155,11 @@ A row waiter releases its statement's shared catalog publication guard during
 the owner wait. This lets a mixed DDL and DML owner publish its catalog changes
 and release the row. The waiter reacquires the guard before checking its
 existing admission. It checks current authorization and verifies the physical
-target, encoding descriptor, and target constraints and defaults. If the
-catalog changed and the statement still needs a binding it cannot verify, the
-waiter returns SQLSTATE `40001`. The statement keeps its original target rows,
+target, encoding descriptor, and target constraints and defaults. It also
+verifies incoming foreign keys that can affect the requested delete or changed
+fields and any child actions they can invoke. If the catalog changed and the
+statement still needs a binding it cannot verify, the waiter returns SQLSTATE
+`40001`. The statement keeps its original target rows,
 retained expression view, and any already materialized source rows throughout
 the wait. Claiming those rows also requires the same session transaction owner
 and savepoint generation under the registry claim. [#1654](https://github.com/cntryl/cassie/issues/1654)

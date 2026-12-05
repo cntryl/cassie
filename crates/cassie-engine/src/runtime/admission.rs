@@ -50,6 +50,24 @@ impl RuntimeState {
         permit
     }
 
+    /// Waits for the shared password worker after an admitted handshake found it busy.
+    ///
+    /// # Panics
+    /// Panics if the runtime metrics mutex is poisoned.
+    #[doc(hidden)]
+    pub async fn wait_for_password_auth_until(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let queued = Arc::clone(&self.password_auth_workers).acquire_owned();
+        let permit = tokio::time::timeout_at(deadline, queued).await.ok()?.ok()?;
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        self.record_pgwire_admission("password_worker_admitted");
+        Some(permit)
+    }
+
     /// Reserves a shared REST blocking worker without waiting.
     ///
     /// # Panics

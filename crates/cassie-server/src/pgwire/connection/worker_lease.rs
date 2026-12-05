@@ -2,7 +2,10 @@
 use std::cell::RefCell;
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{watch, OwnedSemaphorePermit};
+
+const PASSWORD_WORKER_ADMISSION_WAIT: Duration = Duration::from_millis(250);
 
 tokio::task_local! {
     static CONNECTION_LEASE: Arc<OwnedSemaphorePermit>;
@@ -25,6 +28,23 @@ pub(super) async fn with_auth_lease<T>(
     operation: impl Future<Output = T>,
 ) -> T {
     AUTH_LEASE.scope(Arc::new(permit), operation).await
+}
+
+pub(super) async fn reserve_password_worker(
+    runtime: &crate::runtime::RuntimeState,
+) -> Option<OwnedSemaphorePermit> {
+    if let Some(permit) = runtime.try_begin_password_auth() {
+        return Some(permit);
+    }
+    let admitted = HANDSHAKE_LEASE
+        .try_with(|lease| lease.borrow().is_some())
+        .unwrap_or(false);
+    if !admitted {
+        return None;
+    }
+    // The caller's existing handshake timeout and shutdown can end this wait.
+    let deadline = tokio::time::Instant::now() + PASSWORD_WORKER_ADMISSION_WAIT;
+    runtime.wait_for_password_auth_until(deadline).await
 }
 
 pub(super) fn release_handshake() {

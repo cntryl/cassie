@@ -566,9 +566,11 @@ async fn authenticate_startup_credential(
         })
         .await;
     }
-    let permit = cassie.runtime().try_begin_password_auth().ok_or_else(|| {
-        CassieError::Execution("password authentication capacity exhausted".into())
-    })?;
+    let permit = worker_lease::reserve_password_worker(cassie.runtime())
+        .await
+        .ok_or_else(|| {
+            CassieError::Execution("password authentication capacity exhausted".into())
+        })?;
     worker_lease::with_auth_lease(
         permit,
         run_pgwire_blocking(cassie, "pgwire_auth", move |cassie| {

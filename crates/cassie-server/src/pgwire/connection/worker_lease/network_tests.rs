@@ -73,6 +73,20 @@ async fn with_frozen_deadlines<T>(operation: impl Future<Output = T>) -> T {
     outcome
 }
 
+async fn wait_for_password_saturation(cassie: &Cassie) -> u64 {
+    loop {
+        let pgwire = cassie.runtime().snapshot().pgwire;
+        if pgwire
+            .admission_events_total
+            .get("password_worker_saturated")
+            .is_some_and(|count| *count > 0)
+        {
+            return pgwire.active_password_auth_workers;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
 #[test]
 fn should_authenticate_when_a_saturated_password_worker_retires() {
     // Arrange
@@ -113,17 +127,7 @@ fn should_authenticate_when_a_saturated_password_worker_retires() {
             let (occupied, (tag, body)) = with_frozen_deadlines(async {
                 let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
                 submit_password(&mut second, &config.password).await;
-                let occupied = loop {
-                    let pgwire = cassie.runtime().snapshot().pgwire;
-                    if pgwire
-                        .admission_events_total
-                        .get("password_worker_saturated")
-                        .is_some_and(|count| *count > 0)
-                    {
-                        break pgwire.active_password_auth_workers;
-                    }
-                    tokio::task::yield_now().await;
-                };
+                let occupied = wait_for_password_saturation(&cassie).await;
                 control.resume.send(()).unwrap();
                 (occupied, startup_result(&mut second).await)
             })
@@ -476,37 +480,26 @@ fn should_hold_password_handshake_capacity_through_disconnect_cleanup() {
                 Arc::clone(&shutdown),
             ));
             let control = super::super::blocking::cleanup_test_hooks::install(&cassie, false);
-            let startup = {
-                let mut packet = 196_608_u32.to_be_bytes().to_vec();
-                packet.extend_from_slice(b"user\0root\0database\0postgres\0\0");
-                let mut frame = u32::try_from(packet.len() + 4)
-                    .unwrap()
-                    .to_be_bytes()
-                    .to_vec();
-                frame.extend_from_slice(&packet);
-                frame
-            };
             let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
-            first.write_all(&startup).await.unwrap();
-            assert_eq!(frame(&mut first).await.0, b'R');
-            let mut password = config.password.as_bytes().to_vec();
-            password.push(0);
-            send(&mut first, b'p', &password).await;
-            tokio::time::timeout(Duration::from_secs(10), control.entered)
+            tokio::time::timeout(HANG_GUARD, submit_password(&mut first, &config.password))
+                .await
+                .unwrap();
+            tokio::time::timeout(HANG_GUARD, control.entered)
                 .await
                 .unwrap()
                 .unwrap();
 
             // Act
             drop(first);
-            let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
-            second.write_all(&startup).await.unwrap();
-            assert_eq!(frame(&mut second).await.0, b'R');
-            send(&mut second, b'p', &password).await;
-            let (tag, rejection) =
-                tokio::time::timeout(Duration::from_secs(10), frame(&mut second))
-                    .await
-                    .unwrap();
+            let (tag, rejection) = with_frozen_deadlines(async {
+                let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
+                submit_password(&mut second, &config.password).await;
+                let _ = wait_for_password_saturation(&cassie).await;
+                // Advance past the documented cap and the timer's millisecond rounding.
+                tokio::time::advance(Duration::from_millis(251)).await;
+                startup_result(&mut second).await
+            })
+            .await;
             let active_during_cleanup = cassie
                 .runtime()
                 .snapshot()

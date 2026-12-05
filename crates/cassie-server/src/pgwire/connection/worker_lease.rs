@@ -2,10 +2,11 @@
 use std::cell::RefCell;
 use std::future::Future;
 use std::sync::Arc;
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{watch, OwnedSemaphorePermit};
 
 tokio::task_local! {
     static CONNECTION_LEASE: Arc<OwnedSemaphorePermit>;
+    static CONNECTION_DRAIN: watch::Sender<()>;
     static HANDSHAKE_LEASE: RefCell<Option<Arc<OwnedSemaphorePermit>>>;
     static AUTH_LEASE: Arc<OwnedSemaphorePermit>;
 }
@@ -37,6 +38,19 @@ pub(crate) async fn with_connection_lease<T>(
     CONNECTION_LEASE.scope(Arc::new(permit), connection).await
 }
 
+pub(crate) async fn with_drained_connection_lease(
+    permit: OwnedSemaphorePermit,
+    connection: impl Future<Output = ()>,
+) {
+    let (workers, mut drained) = watch::channel(());
+    CONNECTION_DRAIN
+        .scope(workers, with_connection_lease(permit, connection))
+        .await;
+    // Timed-out or shutdown handshakes can stop awaiting an admitted worker.
+    // The listener still owns its native work and cleanup through this lease.
+    let _ = drained.changed().await;
+}
+
 fn current() -> Option<Arc<OwnedSemaphorePermit>> {
     CONNECTION_LEASE.try_with(Arc::clone).ok()
 }
@@ -47,6 +61,7 @@ pub(super) fn spawn_owned_blocking<T: Send + 'static>(
     // Capture on the async connection, never by reading task-local state on
     // the blocking thread. Lexical ownership covers unwinding as well.
     let lease = current();
+    let drain = CONNECTION_DRAIN.try_with(Clone::clone).ok();
     let handshake = HANDSHAKE_LEASE
         .try_with(|lease| lease.borrow().clone())
         .ok()
@@ -57,6 +72,7 @@ pub(super) fn spawn_owned_blocking<T: Send + 'static>(
         drop(lease);
         drop(handshake);
         drop(auth);
+        drop(drain);
         output
     })
 }

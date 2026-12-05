@@ -2,12 +2,11 @@
 
 use super::{
     handle_simple_query, write_parameter_statuses, Cassie, CassieRuntimeConfig, ConnectionStep,
-    HandshakeState, PgwireTransport, SessionState,
+    DispatchAdmission, HandshakeState, SessionState,
 };
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncReadExt, AsyncWrite};
 
 async fn execute_setup(
     cassie: &Arc<Cassie>,
@@ -26,33 +25,21 @@ async fn execute_setup(
     state.backend_registration = Some(cassie.runtime().register_pgwire_backend());
     state.session = Some(session);
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut client = TcpStream::connect(listener.local_addr().unwrap())
-        .await
-        .unwrap();
-    let (stream, _) = listener.accept().await.unwrap();
-    client.write_u8(b'Q').await.unwrap();
-    client
-        .write_i32(i32::try_from(sql.len() + 5).unwrap())
-        .await
-        .unwrap();
-    client.write_all(sql.as_bytes()).await.unwrap();
-    client.write_u8(0).await.unwrap();
-    let transport = crate::transport::TimedWriteTransport::new(
-        PgwireTransport::Plain {
-            socket: stream,
-            prefix: [0; 8],
-            prefix_len: 0,
-            position: 0,
-            read_error: None,
-        },
-        Duration::from_secs(10),
-    );
-    let (reader, _) = tokio::io::split(transport);
+    let mut frame = vec![b'Q'];
+    frame.extend_from_slice(&i32::try_from(sql.len() + 5).unwrap().to_be_bytes());
+    frame.extend_from_slice(sql.as_bytes());
+    frame.push(0);
+    let (mut reader, _peer) = super::frontend_input::test_reader(&frame).await;
+    let shutdown = crate::shutdown::Shutdown::new();
+    let disconnected = std::sync::atomic::AtomicBool::new(false);
+    let admission = DispatchAdmission {
+        shutdown: &shutdown,
+        disconnected: &disconnected,
+    };
     let step = Box::pin(handle_simple_query(
         Arc::clone(cassie),
         cassie.runtime(),
-        &mut BufReader::new(reader),
+        (&mut reader, &admission),
         output,
         &mut state,
     ))

@@ -199,6 +199,7 @@ impl Cassie {
             let mut rows = 0;
             let result = result.and_then(|result| {
                 rows = result.row_count();
+                controls.retire_rest_deadline_for_conversion();
                 convert(result, &controls)
             });
             self.finish_converted_query(
@@ -240,8 +241,12 @@ impl Cassie {
                     (&controls, Some(&authority)),
                 )
             })
+            .map_err(|error| controls.with_deadline_provenance(error))
             .and_then(|result| {
                 rows = result.row_count();
+                // This result already reached the SQL outcome boundary. Keep
+                // the existing independent conversion controls for its response.
+                controls.retire_rest_deadline_for_conversion();
                 convert(result, &controls)
             });
         self.finish_converted_query(session, started, &controls, &result, rows, Some(&authority));
@@ -294,8 +299,10 @@ impl Cassie {
                     (&controls, Some(&authority)),
                 )
             })
+            .map_err(|error| controls.with_deadline_provenance(error))
             .and_then(|output| {
                 rows = output.result().row_count();
+                controls.retire_rest_deadline_for_conversion();
                 convert(output, &controls)
             });
         self.finish_converted_query(session, started, &controls, &result, rows, Some(&authority));

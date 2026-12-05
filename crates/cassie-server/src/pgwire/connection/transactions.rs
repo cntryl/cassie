@@ -8,9 +8,12 @@ use super::state::SessionState;
 #[cfg(test)]
 use crate::app::SessionTransactionStatus;
 use crate::app::{Cassie, CassieError, CassieSession};
-use crate::runtime::RuntimeState;
+use crate::runtime::{
+    PgwireBackendRegistration, PgwireQueryCancellationGuard, QueryExecutionControls, RuntimeState,
+};
 use crate::sql::ast::{ParsedStatement, QueryStatement, StatementFamily};
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::io::AsyncWrite;
 
 /// Protocol-local failures capture contemporaneously on a blocking worker.
@@ -86,21 +89,71 @@ pub(super) fn clear_idle_portals(
     }
 }
 
+pub(super) struct ActiveQuery {
+    pub(super) registration: PgwireQueryCancellationGuard,
+    pub(super) controls: QueryExecutionControls,
+}
+
+pub(super) async fn commit_implicit_query(
+    cassie: Arc<Cassie>,
+    session: &CassieSession,
+    name: &'static str,
+    controls: QueryExecutionControls,
+) -> Result<(), CassieError> {
+    let transaction_session = session.clone();
+    super::run_pgwire_blocking(cassie, name, move |cassie| {
+        cassie.commit_transaction_with_controls(&transaction_session, &controls)
+    })
+    .await
+}
+
+pub(super) async fn commit_implicit_sync(
+    cassie: Arc<Cassie>,
+    registration: Option<&PgwireBackendRegistration>,
+    session: &CassieSession,
+) -> Result<(), CassieError> {
+    let registration = registration
+        .ok_or_else(|| CassieError::Execution("pgwire backend is not registered".to_owned()))?;
+    let active = registration.begin_query();
+    let cancellation = active.handle();
+    let transaction_session = session.clone();
+    let result = super::run_pgwire_blocking(cassie, "pgwire_implicit_commit", move |cassie| {
+        let started = Instant::now();
+        let mut controls = QueryExecutionControls::with_cancellation(
+            &cassie.runtime().limits(),
+            started,
+            cancellation,
+        );
+        transaction_session.apply_statement_timeout(&mut controls, started);
+        cassie.commit_transaction_with_controls(&transaction_session, &controls)
+    })
+    .await;
+    drop(active);
+    result
+}
+
 pub(super) async fn finish_query(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
+    active: Option<ActiveQuery>,
 ) -> Result<(), std::io::Error> {
     if !session.operation_was_rejected() && session.is_implicit_transaction() {
-        let transaction_session = session.clone();
-        if let Err(error) =
-            super::run_pgwire_blocking(cassie, "pgwire_implicit_commit", move |cassie| {
-                cassie.commit_transaction(&transaction_session)
-            })
-            .await
+        let result = if let Some(ActiveQuery {
+            registration,
+            controls,
+        }) = active
         {
+            let result =
+                commit_implicit_query(cassie, session, "pgwire_implicit_commit", controls).await;
+            drop(registration);
+            result
+        } else {
+            commit_implicit_sync(cassie, state.backend_registration.as_ref(), session).await
+        };
+        if let Err(error) = result {
             fail_owned_transaction(session).await;
             super::write_error_response(write_half, &super::cassie_pg_error(&error)).await?;
         }

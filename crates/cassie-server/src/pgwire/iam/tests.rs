@@ -338,10 +338,10 @@ async fn start_fixture_pgwire(
                 socket,
                 Arc::clone(&cassie),
                 config.clone(),
-                Some(Arc::clone(&tls)),
-                false,
+                (Some(Arc::clone(&tls)), false),
                 peer.ip(),
                 Some(Arc::clone(&verifier)),
+                &crate::shutdown::Shutdown::new(),
             ))
             .await;
         }

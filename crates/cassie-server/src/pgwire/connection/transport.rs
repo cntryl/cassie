@@ -83,6 +83,14 @@ impl PgwireTransport {
     pub(super) const fn is_tls(&self) -> bool {
         matches!(self, Self::Tls(_))
     }
+
+    pub(super) fn close_observer(&self) -> super::transport_close::TransportClose {
+        let socket = match self {
+            Self::Plain { socket, .. } => socket,
+            Self::Tls(stream) => stream.get_ref().0,
+        };
+        super::transport_close::TransportClose::new(socket)
+    }
 }
 
 impl AsyncRead for PgwireTransport {

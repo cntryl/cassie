@@ -197,10 +197,11 @@ async fn handle_sync(
     #[cfg(test)]
     super::transactions::observe_portal_cleanup(session);
     if session.is_implicit_transaction() {
-        let transaction_session = session.clone();
-        let committed = run_pgwire_blocking(cassie, "pgwire_implicit_commit", move |cassie| {
-            cassie.commit_transaction(&transaction_session)
-        })
+        let committed = super::transactions::commit_implicit_sync(
+            cassie,
+            state.backend_registration.as_ref(),
+            session,
+        )
         .await;
         if let Err(error) = committed {
             super::transactions::fail_owned_transaction(session).await;
@@ -389,12 +390,12 @@ async fn execute_prepared_portal(
     );
     let transaction_owner = transaction_boundary::TransactionOwner::capture(session);
     let bound_read = state.portal_reads.get(portal_name);
-    let result = run_pgwire_blocking(
+    let (result, controls) = run_pgwire_blocking(
         Arc::clone(&cassie),
         "pgwire_extended_query",
         move |cassie| {
             let _bound = crate::app::BoundReadScope::enter(bound_read);
-            cassie.execute_parsed_sql_with_cancellation(
+            cassie.execute_parsed_sql_retaining_controls(
                 &execution_session,
                 (parsed, &sql),
                 sql_fingerprint,
@@ -408,7 +409,7 @@ async fn execute_prepared_portal(
     .map_err(|error| ExtendedQueryError::cassie(&error))?;
     let standalone_publication = standalone && session.is_implicit_transaction();
     if standalone_publication {
-        commit_standalone_portal_transaction(&cassie, session).await?;
+        commit_standalone_portal_transaction(cassie, session, controls).await?;
     }
     let publication_complete = explicit_commit || (standalone && !session.is_transaction_active());
     if publication_complete {
@@ -445,14 +446,15 @@ async fn execute_prepared_portal(
 }
 
 async fn commit_standalone_portal_transaction(
-    cassie: &Arc<Cassie>,
+    cassie: Arc<Cassie>,
     session: &CassieSession,
+    controls: crate::runtime::QueryExecutionControls,
 ) -> Result<(), ExtendedQueryError> {
-    let transaction_session = session.clone();
-    if let Err(error) = run_pgwire_blocking(
-        Arc::clone(cassie),
+    if let Err(error) = super::transactions::commit_implicit_query(
+        cassie,
+        session,
         "pgwire_standalone_ddl_commit",
-        move |cassie| cassie.commit_transaction(&transaction_session),
+        controls,
     )
     .await
     {

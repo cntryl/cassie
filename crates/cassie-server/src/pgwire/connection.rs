@@ -10,13 +10,17 @@ mod disjoint_setup_tests;
 mod wire_failure_boundary_tests;
 #[cfg(test)]
 mod wire_failure_test_hooks;
+#[cfg(test)]
+#[path = "connection/wire_lifecycle_tests.rs"]
+mod wire_lifecycle_tests;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{split, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::CassieRuntimeConfig;
 use crate::pgwire::protocol::{ReadyState, WireError};
+use crate::transport::TimedWriteTransport;
 
 const PROTOCOL_MAJOR_3: i32 = 3;
 /// Newest protocol 3 minor version Cassie speaks (3.2).
@@ -71,12 +75,18 @@ mod trace_parent;
 mod transactions;
 #[path = "connection/transport.rs"]
 mod transport;
+#[path = "connection/transport_close.rs"]
+mod transport_close;
 pub(crate) mod worker_lease;
 #[path = "connection/writers.rs"]
 mod writers;
 
+#[path = "connection/frontend_input.rs"]
+mod frontend_input;
+
 use blocking::run_pgwire_blocking;
 use errors::{cassie_pg_error, PgWireError, PgWireSeverity};
+use frontend_input::{DispatchAdmission, PgwireReader};
 #[cfg(test)]
 use readers::read_frontend_message_after_tag;
 use readers::{
@@ -92,7 +102,7 @@ use state::{
 };
 use transport::PgwireTransport;
 
-type PgwireReader =
+type SocketReader =
     BufReader<tokio::io::ReadHalf<crate::transport::TimedWriteTransport<PgwireTransport>>>;
 #[cfg(test)]
 use writers::write_simple_query_result;
@@ -147,10 +157,10 @@ pub async fn run_connection(
         socket,
         cassie,
         config,
-        tls_config,
-        require_tls,
+        (tls_config, require_tls),
         peer_ip,
         iam,
+        &crate::shutdown::Shutdown::new(),
     ))
     .await;
 }
@@ -159,18 +169,22 @@ pub(super) async fn run_connection_with_iam(
     socket: TcpStream,
     cassie: Arc<Cassie>,
     config: CassieRuntimeConfig,
-    tls_config: Option<Arc<rustls::ServerConfig>>,
-    require_tls: bool,
+    tls: (Option<Arc<rustls::ServerConfig>>, bool),
     peer_ip: IpAddr,
     iam: Option<Arc<super::iam::Verifier>>,
+    shutdown: &crate::shutdown::Shutdown,
 ) {
+    let (tls_config, require_tls) = tls;
     let runtime = cassie.runtime().clone();
     let _session_guard = runtime.begin_pgwire_session();
-    let transport = tokio::time::timeout(
-        PGWIRE_HANDSHAKE_TIMEOUT,
-        PgwireTransport::negotiate(socket, tls_config),
-    )
-    .await;
+    let transport = tokio::select! {
+        biased;
+        () = shutdown.wait() => return,
+        transport = tokio::time::timeout(
+            PGWIRE_HANDSHAKE_TIMEOUT,
+            PgwireTransport::negotiate(socket, tls_config),
+        ) => transport,
+    };
     let transport = match transport {
         Ok(Ok(transport)) => transport,
         Ok(Err(_)) => return,
@@ -183,81 +197,128 @@ pub(super) async fn run_connection_with_iam(
     if require_tls && !tls {
         return;
     }
-    let transport = crate::transport::TimedWriteTransport::new(
-        transport,
-        Duration::from_millis(config.limits.pgwire_write_timeout_ms),
-    );
-    let (read_half, mut write_half) = tokio::io::split(transport);
+    let transport_close = transport.close_observer();
+    let write_timeout = Duration::from_millis(config.limits.pgwire_write_timeout_ms);
+    let (read_half, mut write_half) = split(TimedWriteTransport::new(transport, write_timeout));
     let mut reader = BufReader::new(read_half);
     let mut state = SessionState::new(&runtime.limits());
     let mut handshake_state = HandshakeState::AwaitStartup;
-    let mut awaiting_sync = false;
 
     loop {
-        let state_result = match handshake_state {
-            HandshakeState::AwaitStartup => {
-                handshake_with_timeout(
-                    &runtime,
-                    handle_startup(
-                        cassie.clone(),
+        let handshake = async {
+            match handshake_state {
+                HandshakeState::AwaitStartup => {
+                    handshake_with_timeout(
                         &runtime,
-                        &mut reader,
-                        &mut write_half,
-                        &mut state,
-                        iam.as_ref().map(|_| tls),
-                    ),
-                )
-                .await
-            }
-            HandshakeState::AwaitPassword {
-                ref user,
-                ref database,
-            } => {
-                handshake_with_timeout(
-                    &runtime,
-                    handle_password(
-                        cassie.clone(),
+                        handle_startup(
+                            cassie.clone(),
+                            &runtime,
+                            &mut reader,
+                            &mut write_half,
+                            &mut state,
+                            iam.as_ref().map(|_| tls),
+                        ),
+                    )
+                    .await
+                }
+                HandshakeState::AwaitPassword {
+                    ref user,
+                    ref database,
+                } => {
+                    handshake_with_timeout(
                         &runtime,
-                        &mut reader,
-                        &mut write_half,
-                        &mut state,
-                        PasswordAuthContext {
-                            user: user.clone(),
-                            database: database.clone(),
-                            peer_ip,
-                            iam: iam
-                                .as_deref()
-                                .filter(|_| cassie.is_workload_pgwire_selector(user)),
-                        },
-                    ),
-                )
-                .await
+                        handle_password(
+                            cassie.clone(),
+                            &runtime,
+                            &mut reader,
+                            &mut write_half,
+                            &mut state,
+                            PasswordAuthContext {
+                                user: user.clone(),
+                                database: database.clone(),
+                                peer_ip,
+                                iam: iam
+                                    .as_deref()
+                                    .filter(|_| cassie.is_workload_pgwire_selector(user)),
+                            },
+                        ),
+                    )
+                    .await
+                }
+                HandshakeState::Ready => unreachable!("ready dispatch follows authentication"),
             }
-            HandshakeState::Ready => {
-                Box::pin(handle_ready(
-                    cassie.clone(),
-                    &runtime,
-                    &mut reader,
-                    &mut write_half,
-                    &mut state,
-                    &mut awaiting_sync,
-                ))
-                .await
-            }
+        };
+        let state_result = tokio::select! {
+            biased;
+            () = shutdown.wait() => break,
+            step = Box::pin(handshake) => step,
         };
 
         match state_result {
-            ConnectionStep::Continue(next_state) => {
-                if matches!(next_state, HandshakeState::Ready) {
-                    worker_lease::release_handshake();
-                }
-                handshake_state = next_state;
+            ConnectionStep::Continue(HandshakeState::Ready) => {
+                worker_lease::release_handshake();
+                Box::pin(serve_ready(
+                    cassie,
+                    reader,
+                    transport_close,
+                    &mut write_half,
+                    &mut state,
+                    shutdown,
+                ))
+                .await;
+                break;
             }
+            ConnectionStep::Continue(next_state) => handshake_state = next_state,
             ConnectionStep::Break => break,
         }
     }
 
     state.cleanup_pgwire_objects(&runtime);
+}
+
+async fn serve_ready(
+    cassie: Arc<Cassie>,
+    socket: SocketReader,
+    transport_close: transport_close::TransportClose,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    shutdown: &crate::shutdown::Shutdown,
+) {
+    let Some(registration) = state.backend_registration.as_ref() else {
+        return;
+    };
+    let notify_disconnect = registration.transport_disconnect_notifier();
+    let disconnected = std::sync::atomic::AtomicBool::new(false);
+    let admission = DispatchAdmission {
+        shutdown,
+        disconnected: &disconnected,
+    };
+    let (source, sink) = tokio::io::duplex(frontend_input::LOOK_AHEAD_BYTES);
+    // The bounded pipe supplies look-ahead. This buffer only peeks at the next tag.
+    let mut reader = BufReader::with_capacity(1, source);
+    let dispatch = async {
+        let mut awaiting_sync = false;
+        while let ConnectionStep::Continue(_) = Box::pin(handle_ready(
+            Arc::clone(&cassie),
+            cassie.runtime(),
+            (&mut reader, &admission),
+            write_half,
+            state,
+            &mut awaiting_sync,
+        ))
+        .await
+        {}
+    };
+    tokio::pin!(dispatch);
+    tokio::select! {
+        biased;
+        () = frontend_input::read_ahead(socket, sink, transport_close) => {
+            disconnected.store(true, std::sync::atomic::Ordering::Relaxed);
+            notify_disconnect();
+            dispatch.await;
+        }
+        () = &mut dispatch => {}
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -339,7 +400,7 @@ async fn accept_startup_packet(
 async fn handle_startup(
     cassie: Arc<Cassie>,
     runtime: &crate::runtime::RuntimeState,
-    reader: &mut PgwireReader,
+    reader: &mut SocketReader,
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     iam_tls: Option<bool>,
@@ -522,7 +583,7 @@ async fn authenticate_startup_credential(
 async fn handle_password(
     cassie: Arc<Cassie>,
     runtime: &crate::runtime::RuntimeState,
-    reader: &mut PgwireReader,
+    reader: &mut SocketReader,
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     auth: PasswordAuthContext<'_>,
@@ -597,19 +658,21 @@ async fn handle_password(
 async fn handle_ready(
     cassie: Arc<Cassie>,
     runtime: &crate::runtime::RuntimeState,
-    reader: &mut PgwireReader,
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     awaiting_sync: &mut bool,
 ) -> ConnectionStep {
-    let next_tag =
-        match idle_timeout::wait_for_next_message(reader, write_half, state.session.as_ref()).await
-        {
-            idle_timeout::IdleWait::Tag(tag) => tag,
-            idle_timeout::IdleWait::Closed | idle_timeout::IdleWait::TimedOut => {
-                return ConnectionStep::Break;
-            }
-        };
+    let Some(idle_timeout::IdleWait::Tag(next_tag)) = admission
+        .read(idle_timeout::wait_for_next_message(
+            reader,
+            write_half,
+            state.session.as_ref(),
+        ))
+        .await
+    else {
+        return ConnectionStep::Break;
+    };
     let Some(session) = state.session.clone() else {
         runtime.record_pgwire_protocol_error();
         let _ = write_error_response(
@@ -623,7 +686,7 @@ async fn handle_ready(
         return handle_sync_wait(
             cassie,
             runtime,
-            reader,
+            (reader, admission),
             write_half,
             state,
             awaiting_sync,
@@ -634,14 +697,18 @@ async fn handle_ready(
     if next_tag == b'Q' {
         state.pending_trace_parent = None;
         return Box::pin(handle_simple_query(
-            cassie, runtime, reader, write_half, state,
+            cassie,
+            runtime,
+            (reader, admission),
+            write_half,
+            state,
         ))
         .await;
     }
     extended::handle_frontend_message(
         cassie,
         runtime,
-        reader,
+        (reader, admission),
         write_half,
         state,
         awaiting_sync,
@@ -664,13 +731,16 @@ async fn fatal_framing_step(
 async fn handle_sync_wait(
     cassie: Arc<Cassie>,
     runtime: &crate::runtime::RuntimeState,
-    reader: &mut PgwireReader,
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     awaiting_sync: &mut bool,
     session: &CassieSession,
 ) -> ConnectionStep {
-    let message = match read_frontend_message(reader).await {
+    let Some(message) = admission.read(read_frontend_message(reader)).await else {
+        return ConnectionStep::Break;
+    };
+    let message = match message {
         Ok(message) => message,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
         Err(HandshakeError::Fatal(message)) => {
@@ -703,7 +773,7 @@ async fn handle_sync_wait(
             }
             let operation = session.with_new_wire_operation();
             transactions::capture_protocol_owner(&operation).await;
-            if transactions::finish_query(cassie, runtime, write_half, state, &operation)
+            if transactions::finish_query(cassie, runtime, write_half, state, &operation, None)
                 .await
                 .is_err()
             {
@@ -746,7 +816,7 @@ async fn reject_simple_query_read(
 async fn handle_simple_query(
     cassie: Arc<Cassie>,
     runtime: &crate::runtime::RuntimeState,
-    reader: &mut PgwireReader,
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
 ) -> ConnectionStep {
@@ -761,7 +831,10 @@ async fn handle_simple_query(
         .await;
         return ConnectionStep::Continue(HandshakeState::Ready);
     };
-    let sql = match read_simple_query_message(reader).await {
+    let Some(sql) = admission.read(read_simple_query_message(reader)).await else {
+        return ConnectionStep::Break;
+    };
+    let sql = match sql {
         Ok(sql) => sql,
         Err(HandshakeError::Closed) => return ConnectionStep::Break,
         Err(error) => {
@@ -794,7 +867,7 @@ async fn handle_simple_query(
             state,
             &session,
             &statements[0],
-            reader,
+            (reader, admission.shutdown),
             write_half,
         )
         .await
@@ -821,7 +894,7 @@ async fn handle_simple_query(
         }
     };
 
-    let Ok(operation) = simple_execution::run_batch(
+    let Ok((operation, active)) = simple_execution::run_batch(
         cassie.clone(),
         runtime,
         write_half,
@@ -835,7 +908,7 @@ async fn handle_simple_query(
         return ConnectionStep::Break;
     };
 
-    if transactions::finish_query(cassie, runtime, write_half, state, &operation)
+    if transactions::finish_query(cassie, runtime, write_half, state, &operation, active)
         .await
         .is_err()
     {

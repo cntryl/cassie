@@ -1,7 +1,7 @@
 use super::{Arc, CassieError, CassieRuntimeLimits, Duration, Instant, RuntimeState};
 use cassie_core::request::{
-    Interruption, InterruptionError, RequestCancellation, RequestMemory, RequestMemoryReservation,
-    RequestMemoryTracker,
+    DeadlineOrigin, Interruption, InterruptionError, RequestCancellation, RequestMemory,
+    RequestMemoryReservation, RequestMemoryTracker,
 };
 use std::sync::Weak;
 
@@ -88,6 +88,12 @@ impl QueryCancellationHandle {
         self.0.cancel();
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cancel_for_rest_deadline(&self) -> bool {
+        self.0.cancel_for_rest_deadline()
+    }
+
     #[must_use]
     pub fn is_canceled(&self) -> bool {
         self.0.is_canceled()
@@ -165,6 +171,7 @@ type ExecutorCache = parking_lot::Mutex<Option<Box<dyn std::any::Any + Send>>>;
 
 #[derive(Debug, Default)]
 struct StatementControlState {
+    rest_deadline: Option<Instant>,
     // A plain SQL request needs neither the graph cache nor an EXPLAIN observer.
     executor: std::sync::OnceLock<Arc<ExecutorCache>>,
     typed_predicates: std::sync::OnceLock<Arc<ExecutorCache>>,
@@ -181,6 +188,13 @@ impl StatementControlState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RestDeadlineState {
+    Absent,
+    Active,
+    Retired,
+}
+
 #[derive(Debug, Clone)]
 pub struct QueryExecutionControls {
     pub deadline: Option<Instant>,
@@ -189,6 +203,8 @@ pub struct QueryExecutionControls {
     pub cte_recursion_depth: usize,
     cancellation: QueryCancellationHandle,
     relational_cte_boundary: bool,
+    // Response conversion retires the REST timer on this handle only.
+    rest_deadline_state: RestDeadlineState,
     memory: RequestMemory,
     statement_read: Option<Arc<crate::midge::adapter::StatementDataRead>>,
     /// The statement's `TimeZone`, `DateStyle` and clocks, shared by clones.
@@ -305,6 +321,7 @@ impl QueryExecutionControls {
     pub(crate) fn observe_ordered_join(&self) -> Self {
         Self {
             statement_state: Arc::new(StatementControlState {
+                rest_deadline: self.statement_state.rest_deadline,
                 executor: Arc::clone(self.statement_state.executor()).into(),
                 typed_predicates: Arc::clone(self.statement_state.typed_predicates()).into(),
                 ordered_join: Some(Arc::default()),
@@ -397,15 +414,66 @@ impl QueryExecutionControls {
     /// Returns the cancellation or deadline error when execution should stop.
     #[doc(hidden)]
     pub fn check_interruption(&self) -> Result<(), CassieError> {
-        self.interruption().check().map_err(|error| match error {
+        let interruption = self.interruption();
+        interruption.check().map_err(|error| match error {
+            InterruptionError::Canceled if interruption.canceled_after_retired_rest_deadline() => {
+                CassieError::RestResponseCanceled
+            }
             InterruptionError::Canceled => CassieError::QueryCanceled,
+            InterruptionError::DeadlineExceeded
+                if interruption.deadline_origin() == DeadlineOrigin::Rest =>
+            {
+                CassieError::RestDeadlineExceeded
+            }
             InterruptionError::DeadlineExceeded => CassieError::DeadlineExceeded,
         })
     }
 
     #[must_use]
     pub fn interruption(&self) -> Interruption<'_> {
-        Interruption::new(self.deadline, &self.cancellation.0)
+        let query = Interruption::new(self.deadline, &self.cancellation.0);
+        match self.rest_deadline_state {
+            RestDeadlineState::Absent => query,
+            RestDeadlineState::Active => self
+                .statement_state
+                .rest_deadline
+                .filter(|rest| self.deadline.is_none_or(|deadline| *rest <= deadline))
+                .map_or(query, |rest| {
+                    Interruption::new(Some(rest), &self.cancellation.0)
+                        .with_deadline_origin(DeadlineOrigin::Rest)
+                }),
+            RestDeadlineState::Retired => query.after_rest_execution(),
+        }
+    }
+
+    pub(crate) fn with_deadline_provenance(&self, error: CassieError) -> CassieError {
+        match error {
+            CassieError::ExplainReportDeadlineExceeded => CassieError::DeadlineExceeded,
+            CassieError::DeadlineExceeded
+                if self.interruption().deadline_origin() == DeadlineOrigin::Rest =>
+            {
+                CassieError::RestDeadlineExceeded
+            }
+            CassieError::QueryCanceled if self.cancellation.0.canceled_by_rest_deadline() => self
+                .check_interruption()
+                .err()
+                .unwrap_or(CassieError::QueryCanceled),
+            error => error,
+        }
+    }
+
+    pub(crate) fn rest_explain_report_controls(&self) -> Option<Self> {
+        (self.rest_deadline_state == RestDeadlineState::Active).then(|| {
+            let mut report = self.clone();
+            report.retire_rest_deadline_for_conversion();
+            report
+        })
+    }
+
+    pub(crate) fn retire_rest_deadline_for_conversion(&mut self) {
+        if self.rest_deadline_state == RestDeadlineState::Active {
+            self.rest_deadline_state = RestDeadlineState::Retired;
+        }
     }
 
     #[must_use]
@@ -435,6 +503,7 @@ impl QueryExecutionControls {
             statement_read: owner,
             // Each captured read owns its cache. EXPLAIN observes the whole statement.
             statement_state: Arc::new(StatementControlState {
+                rest_deadline: self.statement_state.rest_deadline,
                 executor: std::sync::OnceLock::new(),
                 typed_predicates: std::sync::OnceLock::new(),
                 ordered_join: self.statement_state.ordered_join.clone(),
@@ -465,6 +534,8 @@ impl QueryExecutionControls {
                 .checked_add(Duration::from_millis(limits.query_timeout_ms))
                 .or(Some(started_at))
         };
+        let rest_deadline =
+            crate::midge::adapter::NativePublicationControlScope::current_rest_deadline();
 
         Self {
             statement_read: None,
@@ -474,8 +545,16 @@ impl QueryExecutionControls {
             cte_recursion_depth: limits.cte_recursion_depth,
             cancellation,
             relational_cte_boundary: false,
+            rest_deadline_state: if rest_deadline.is_some() {
+                RestDeadlineState::Active
+            } else {
+                RestDeadlineState::Absent
+            },
             temporal: Arc::default(),
-            statement_state: Arc::default(),
+            statement_state: Arc::new(StatementControlState {
+                rest_deadline,
+                ..StatementControlState::default()
+            }),
             memory: RequestMemory::new(limits.query_memory_budget_bytes),
         }
     }
@@ -562,13 +641,14 @@ impl QueryExecutionControls {
 
     #[must_use]
     pub fn is_timed_out(&self) -> bool {
-        self.deadline
+        self.interruption()
+            .deadline()
             .is_some_and(|deadline| Instant::now() >= deadline)
     }
 
     #[must_use]
     pub fn is_canceled(&self) -> bool {
-        self.cancellation.is_canceled()
+        self.interruption().is_canceled()
     }
 
     /// # Errors

@@ -5,7 +5,8 @@ use crate::catalog::relation_database_name;
 use crate::row_blob::RowSchema;
 use cassie_core::catalog::projection::ProjectionSourceGeneration;
 use cassie_core::request::{
-    Interruption, InterruptionError, RequestCancellation, RequestMemory, RequestMemoryReservation,
+    DeadlineOrigin, Interruption, InterruptionError, RequestCancellation, RequestMemory,
+    RequestMemoryReservation,
 };
 use std::cell::RefCell;
 use std::mem::size_of;
@@ -30,6 +31,7 @@ pub struct StorageRequestContext<'a> {
     snapshot: Option<&'a NativeStatementSnapshot>,
     cancellation: RequestCancellation,
     deadline: Option<Instant>,
+    deadline_origin: DeadlineOrigin,
     memory: RequestMemory,
     scan_control: Option<&'a super::QueryScanControlScope>,
 }
@@ -40,6 +42,7 @@ pub struct StorageRequestContext<'a> {
 pub struct NativeRequestControls {
     cancellation: RequestCancellation,
     deadline: Option<Instant>,
+    deadline_origin: DeadlineOrigin,
     memory: RequestMemory,
 }
 
@@ -51,6 +54,7 @@ impl NativeRequestControls {
         Self {
             cancellation: interruption.cancellation().clone(),
             deadline: interruption.deadline(),
+            deadline_origin: interruption.deadline_origin(),
             memory,
         }
     }
@@ -61,7 +65,8 @@ impl NativeRequestControls {
     pub fn context(&self) -> StorageRequestContext<'static> {
         StorageRequestContext::new(
             None,
-            Interruption::new(self.deadline, &self.cancellation),
+            Interruption::new(self.deadline, &self.cancellation)
+                .with_deadline_origin(self.deadline_origin),
             &self.memory,
         )
     }
@@ -100,6 +105,7 @@ impl<'a> StorageRequestContext<'a> {
             snapshot,
             cancellation: interruption.cancellation().clone(),
             deadline: interruption.deadline(),
+            deadline_origin: interruption.deadline_origin(),
             memory: memory.clone(),
             scan_control: None,
         }
@@ -132,6 +138,7 @@ impl<'a> StorageRequestContext<'a> {
     #[must_use]
     pub fn interruption(&self) -> Interruption<'_> {
         Interruption::new(self.deadline, &self.cancellation)
+            .with_deadline_origin(self.deadline_origin)
     }
 
     #[must_use]
@@ -162,10 +169,13 @@ impl<'a> StorageRequestContext<'a> {
 
     ///
     /// # Errors
-    /// Returns `QueryCanceled` or `DeadlineExceeded` when request execution is interrupted.
+    /// Returns the cancellation or originating deadline error when request execution is interrupted.
     pub fn check_interruption(&self) -> Result<(), CassieError> {
         self.interruption().check().map_err(|error| match error {
             InterruptionError::Canceled => CassieError::QueryCanceled,
+            InterruptionError::DeadlineExceeded if self.deadline_origin == DeadlineOrigin::Rest => {
+                CassieError::RestDeadlineExceeded
+            }
             InterruptionError::DeadlineExceeded => CassieError::DeadlineExceeded,
         })
     }

@@ -6,6 +6,7 @@ use crate::shutdown::Shutdown;
 use crate::transport::tls_identity::{load_acm_tls, ExpiryObserver, ServerTls};
 use time::OffsetDateTime;
 use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 
 /// # Errors
 ///
@@ -156,14 +157,16 @@ async fn serve(
     let mut accept_backoff = std::time::Duration::from_millis(10);
     let mut rejected = 0_u64;
     let mut last_summary = std::time::Instant::now();
+    let mut connections = JoinSet::new();
 
-    loop {
+    let outcome = loop {
         tokio::select! {
             biased;
             () = shutdown.wait() => {
                 tracing::info!(target: "pgwire", address = %listen_address, "shutdown requested");
-                break;
+                break Ok(());
             }
+            Some(joined) = connections.join_next() => observe_connection_exit(&joined),
             () = expiry.tick(OffsetDateTime::now_utc) => {}
             accept = listener.accept() => {
                 match accept {
@@ -183,22 +186,15 @@ async fn serve(
                                 last_summary = std::time::Instant::now();
                                 rejected = 0;
                             }
-                            if let Ok(overflow_permit) = overflow.clone().try_acquire_owned() {
-                                cassie.runtime().record_pgwire_admission("overflow_admitted");
-                                let overflow_guard = cassie.runtime().begin_overflow(true);
-                                let cassie = cassie.clone();
-                                let tls_config = tls_config.clone();
-                                let write_timeout = std::time::Duration::from_millis(config.limits.pgwire_write_timeout_ms);
-                                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-                                let handshakes = Arc::clone(&handshakes);
-                                tokio::spawn(async move {
-                                    let _permit = overflow_permit;
-                                    let _guard = overflow_guard;
-                                    crate::pgwire::connection::reject_too_many_connections(socket, cassie, tls_config, require_tls, write_timeout, deadline, handshakes).await;
-                                });
-                            } else {
-                                cassie.runtime().record_pgwire_admission("overflow_saturated");
-                            }
+                            spawn_overflow_connection(
+                                &mut connections,
+                                socket,
+                                &cassie,
+                                (tls_config.clone(), require_tls),
+                                config.limits.pgwire_write_timeout_ms,
+                                (&overflow, &handshakes),
+                                &shutdown,
+                            );
                             continue;
                         };
                         cassie.runtime().record_pgwire_admission("connection_admitted");
@@ -206,27 +202,29 @@ async fn serve(
                         let config = config.clone();
                         let tls_config = tls_config.clone();
                         let iam = startup.iam.clone();
-                        tokio::spawn(async move {
-                            let () = crate::pgwire::connection::worker_lease::with_connection_lease(
+                        let shutdown = Arc::clone(&shutdown);
+                        connections.spawn(async move {
+                            let () = crate::pgwire::connection::worker_lease::with_drained_connection_lease(
                                 permit,
                                 crate::pgwire::connection::worker_lease::with_handshake_lease(handshake, Box::pin(crate::pgwire::connection::run_connection_with_iam(
                                     socket,
                                     cassie,
                                     config,
-                                    tls_config,
-                                    require_tls,
+                                    (tls_config, require_tls),
                                     peer.ip(),
                                     iam,
+                                    &shutdown,
                                 ))),
                             ).await;
                         });
                     }
                     Err(e) => {
                         if !crate::transport::transient_accept_error(&e) {
-                            return Err(crate::app::CassieError::Execution(e.to_string()));
+                            shutdown.request();
+                            break Err(crate::app::CassieError::Execution(e.to_string()));
                         }
                         tokio::select! {
-                            () = shutdown.wait() => break,
+                            () = shutdown.wait() => break Ok(()),
                             () = tokio::time::sleep(accept_backoff) => {}
                         }
                         accept_backoff = (accept_backoff * 2).min(std::time::Duration::from_secs(1));
@@ -234,9 +232,56 @@ async fn serve(
                 }
             }
         }
-    }
+    };
 
-    Ok(())
+    drop(listener);
+    while let Some(joined) = connections.join_next().await {
+        observe_connection_exit(&joined);
+    }
+    outcome
+}
+
+fn observe_connection_exit(joined: &Result<(), tokio::task::JoinError>) {
+    if let Err(error) = joined {
+        tracing::error!(target: "pgwire", %error, "connection task failed");
+    }
+}
+
+fn spawn_overflow_connection(
+    connections: &mut JoinSet<()>,
+    socket: tokio::net::TcpStream,
+    cassie: &Arc<Cassie>,
+    (tls, require_tls): (Option<Arc<rustls::ServerConfig>>, bool),
+    write_timeout_ms: u64,
+    (overflow, handshakes): (&Arc<Semaphore>, &Arc<Semaphore>),
+    shutdown: &Arc<Shutdown>,
+) {
+    let Ok(permit) = Arc::clone(overflow).try_acquire_owned() else {
+        cassie
+            .runtime()
+            .record_pgwire_admission("overflow_saturated");
+        return;
+    };
+    cassie
+        .runtime()
+        .record_pgwire_admission("overflow_admitted");
+    let guard = cassie.runtime().begin_overflow(true);
+    let cassie = Arc::clone(cassie);
+    let write_timeout = std::time::Duration::from_millis(write_timeout_ms);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let handshakes = Arc::clone(handshakes);
+    let shutdown = Arc::clone(shutdown);
+    connections.spawn(async move {
+        let _permit = permit;
+        let _guard = guard;
+        tokio::select! {
+            biased;
+            () = shutdown.wait() => {}
+            () = crate::pgwire::connection::reject_too_many_connections(
+                socket, cassie, tls, require_tls, write_timeout, deadline, handshakes,
+            ) => {}
+        }
+    });
 }
 
 fn connection_semaphores(

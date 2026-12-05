@@ -437,6 +437,7 @@ fn time_series_error_fallback(
         error,
         crate::app::CassieError::QueryCanceled
             | crate::app::CassieError::DeadlineExceeded
+            | crate::app::CassieError::RestDeadlineExceeded
             | crate::app::CassieError::ResourceLimit(_)
     ) {
         return Err(QueryError::from(error));

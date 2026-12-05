@@ -4,17 +4,31 @@ pub mod text;
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 /// Default request budget shared by execution and standalone native owners.
 pub const DEFAULT_QUERY_MEMORY_BUDGET_BYTES: usize = 10 * 1024 * 1024;
 
+#[repr(u8)]
+enum CancellationState {
+    Active,
+    Explicit,
+    RestDeadline,
+    RestDeadlineThenExplicit,
+}
+
+impl CancellationState {
+    fn began_with_rest_deadline(state: u8) -> bool {
+        state == Self::RestDeadline as u8 || state == Self::RestDeadlineThenExplicit as u8
+    }
+}
+
 /// Shared cancellation state for one request.
 #[derive(Debug, Clone)]
 pub struct RequestCancellation {
-    canceled: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
     signal: tokio::sync::watch::Sender<bool>,
 }
 
@@ -22,7 +36,7 @@ impl Default for RequestCancellation {
     fn default() -> Self {
         let (signal, _) = tokio::sync::watch::channel(false);
         Self {
-            canceled: Arc::new(AtomicBool::new(false)),
+            state: Arc::new(AtomicU8::new(CancellationState::Active as u8)),
             signal,
         }
     }
@@ -35,13 +49,49 @@ impl RequestCancellation {
     }
 
     pub fn cancel(&self) {
-        self.canceled.store(true, Ordering::Release);
+        let first = self.state.compare_exchange(
+            CancellationState::Active as u8,
+            CancellationState::Explicit as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        if first == Err(CancellationState::RestDeadline as u8) {
+            let _ = self.state.compare_exchange(
+                CancellationState::RestDeadline as u8,
+                CancellationState::RestDeadlineThenExplicit as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
         self.signal.send_replace(true);
+    }
+
+    /// Signals the REST timer and reports whether it first canceled the request.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cancel_for_rest_deadline(&self) -> bool {
+        let was_active = self
+            .state
+            .compare_exchange(
+                CancellationState::Active as u8,
+                CancellationState::RestDeadline as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok();
+        self.signal.send_replace(true);
+        was_active
     }
 
     #[must_use]
     pub fn is_canceled(&self) -> bool {
-        self.canceled.load(Ordering::Acquire)
+        self.state.load(Ordering::Acquire) != CancellationState::Active as u8
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn canceled_by_rest_deadline(&self) -> bool {
+        CancellationState::began_with_rest_deadline(self.state.load(Ordering::Acquire))
     }
 
     /// Subscribes to the live request signal, including cancellation that happened earlier.
@@ -61,18 +111,18 @@ impl RequestCancellation {
 
     #[must_use]
     pub fn is_same_request(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.canceled, &other.canceled)
+        Arc::ptr_eq(&self.state, &other.state)
     }
 
     #[must_use]
     pub fn downgrade(&self) -> WeakRequestCancellation {
-        WeakRequestCancellation(Arc::downgrade(&self.canceled))
+        WeakRequestCancellation(Arc::downgrade(&self.state))
     }
 }
 
 /// Non-retaining request identity probe for lifecycle observations.
 #[derive(Debug, Clone)]
-pub struct WeakRequestCancellation(std::sync::Weak<AtomicBool>);
+pub struct WeakRequestCancellation(std::sync::Weak<AtomicU8>);
 
 impl WeakRequestCancellation {
     #[must_use]
@@ -88,10 +138,20 @@ pub enum InterruptionError {
     DeadlineExceeded,
 }
 
+/// Origin of the effective request deadline.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeadlineOrigin {
+    Query,
+    Rest,
+}
+
 /// A live cancellation borrow and an absolute request deadline.
 #[derive(Debug, Clone, Copy)]
 pub struct Interruption<'a> {
     deadline: Option<Instant>,
+    deadline_origin: DeadlineOrigin,
+    observe_rest_timer: bool,
     cancellation: &'a RequestCancellation,
 }
 
@@ -100,8 +160,31 @@ impl<'a> Interruption<'a> {
     pub const fn new(deadline: Option<Instant>, cancellation: &'a RequestCancellation) -> Self {
         Self {
             deadline,
+            deadline_origin: DeadlineOrigin::Query,
+            observe_rest_timer: true,
             cancellation,
         }
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_deadline_origin(mut self, origin: DeadlineOrigin) -> Self {
+        self.deadline_origin = origin;
+        self
+    }
+
+    /// Keeps the independent deadline and explicit cancellation after SQL succeeds.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn after_rest_execution(mut self) -> Self {
+        self.observe_rest_timer = false;
+        self
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn deadline_origin(&self) -> DeadlineOrigin {
+        self.deadline_origin
     }
 
     #[must_use]
@@ -114,20 +197,52 @@ impl<'a> Interruption<'a> {
         self.cancellation
     }
 
+    /// Reports a cancellation that applies to this phase, independent of its deadline.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_canceled(&self) -> bool {
+        let state = self.cancellation.state.load(Ordering::Acquire);
+        self.observes_explicit_cancellation(state) || self.observes_rest_cancellation(state)
+    }
+
+    /// Identifies a late explicit cancellation after this phase has retired the REST timer.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn canceled_after_retired_rest_deadline(&self) -> bool {
+        !self.observe_rest_timer
+            && self.cancellation.state.load(Ordering::Acquire)
+                == CancellationState::RestDeadlineThenExplicit as u8
+    }
+
+    fn observes_explicit_cancellation(&self, state: u8) -> bool {
+        state == CancellationState::Explicit as u8
+            || (!self.observe_rest_timer
+                && state == CancellationState::RestDeadlineThenExplicit as u8)
+    }
+
+    fn observes_rest_cancellation(&self, state: u8) -> bool {
+        self.observe_rest_timer && CancellationState::began_with_rest_deadline(state)
+    }
+
     /// Checks whether cancellation or the request deadline has been reached.
     ///
     /// # Errors
     /// Returns [`InterruptionError::Canceled`] for cancellation or
     /// [`InterruptionError::DeadlineExceeded`] when the deadline has passed.
     pub fn check(&self) -> Result<(), InterruptionError> {
-        if self.cancellation.is_canceled() {
+        let state = self.cancellation.state.load(Ordering::Acquire);
+        if self.observes_explicit_cancellation(state) {
             return Err(InterruptionError::Canceled);
         }
+        // A REST timer wakes the worker, whose effective deadline may be earlier.
         if self
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             return Err(InterruptionError::DeadlineExceeded);
+        }
+        if self.observes_rest_cancellation(state) {
+            return Err(InterruptionError::Canceled);
         }
         Ok(())
     }

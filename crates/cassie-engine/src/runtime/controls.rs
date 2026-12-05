@@ -171,6 +171,7 @@ type ExecutorCache = parking_lot::Mutex<Option<Box<dyn std::any::Any + Send>>>;
 
 #[derive(Debug, Default)]
 struct StatementControlState {
+    rest_deadline: Option<Instant>,
     // A plain SQL request needs neither the graph cache nor an EXPLAIN observer.
     executor: std::sync::OnceLock<Arc<ExecutorCache>>,
     typed_predicates: std::sync::OnceLock<Arc<ExecutorCache>>,
@@ -193,9 +194,10 @@ pub struct QueryExecutionControls {
     pub max_result_rows: usize,
     pub query_memory_budget_bytes: usize,
     pub cte_recursion_depth: usize,
-    rest_deadline: Option<Instant>,
     cancellation: QueryCancellationHandle,
     relational_cte_boundary: bool,
+    // Response conversion retires the shared REST deadline on this handle only.
+    rest_deadline_active: bool,
     memory: RequestMemory,
     statement_read: Option<Arc<crate::midge::adapter::StatementDataRead>>,
     /// The statement's `TimeZone`, `DateStyle` and clocks, shared by clones.
@@ -312,6 +314,7 @@ impl QueryExecutionControls {
     pub(crate) fn observe_ordered_join(&self) -> Self {
         Self {
             statement_state: Arc::new(StatementControlState {
+                rest_deadline: self.statement_state.rest_deadline,
                 executor: Arc::clone(self.statement_state.executor()).into(),
                 typed_predicates: Arc::clone(self.statement_state.typed_predicates()).into(),
                 ordered_join: Some(Arc::default()),
@@ -418,9 +421,13 @@ impl QueryExecutionControls {
 
     #[must_use]
     pub fn interruption(&self) -> Interruption<'_> {
-        if let Some(rest) = self
-            .rest_deadline
-            .filter(|rest| self.deadline.is_none_or(|query| *rest <= query))
+        let rest_deadline = if self.rest_deadline_active {
+            self.statement_state.rest_deadline
+        } else {
+            None
+        };
+        if let Some(rest) =
+            rest_deadline.filter(|rest| self.deadline.is_none_or(|query| *rest <= query))
         {
             return Interruption::new(Some(rest), &self.cancellation.0)
                 .with_deadline_origin(DeadlineOrigin::Rest);
@@ -444,7 +451,7 @@ impl QueryExecutionControls {
     }
 
     pub(crate) fn retire_rest_deadline_for_conversion(&mut self) {
-        self.rest_deadline = None;
+        self.rest_deadline_active = false;
     }
 
     #[must_use]
@@ -474,6 +481,7 @@ impl QueryExecutionControls {
             statement_read: owner,
             // Each captured read owns its cache. EXPLAIN observes the whole statement.
             statement_state: Arc::new(StatementControlState {
+                rest_deadline: self.statement_state.rest_deadline,
                 executor: std::sync::OnceLock::new(),
                 typed_predicates: std::sync::OnceLock::new(),
                 ordered_join: self.statement_state.ordered_join.clone(),
@@ -504,19 +512,23 @@ impl QueryExecutionControls {
                 .checked_add(Duration::from_millis(limits.query_timeout_ms))
                 .or(Some(started_at))
         };
+        let rest_deadline =
+            crate::midge::adapter::NativePublicationControlScope::current_rest_deadline();
 
         Self {
             statement_read: None,
             deadline,
-            rest_deadline:
-                crate::midge::adapter::NativePublicationControlScope::current_rest_deadline(),
             max_result_rows: limits.max_result_rows,
             query_memory_budget_bytes: limits.query_memory_budget_bytes,
             cte_recursion_depth: limits.cte_recursion_depth,
             cancellation,
             relational_cte_boundary: false,
+            rest_deadline_active: rest_deadline.is_some(),
             temporal: Arc::default(),
-            statement_state: Arc::default(),
+            statement_state: Arc::new(StatementControlState {
+                rest_deadline,
+                ..StatementControlState::default()
+            }),
             memory: RequestMemory::new(limits.query_memory_budget_bytes),
         }
     }

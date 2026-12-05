@@ -77,8 +77,8 @@ fn should_return_extended_capacity_refusal_without_retiring_the_transaction() {
     // Assert
     assert_eq!(
         result
-            .err()
-            .expect("capacity refusal")
+            .map(|_| ())
+            .expect_err("capacity refusal")
             .descriptor()
             .sql_state,
         "53300"

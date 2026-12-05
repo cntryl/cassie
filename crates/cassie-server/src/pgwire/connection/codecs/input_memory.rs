@@ -3,6 +3,7 @@ use std::mem::size_of;
 
 use crate::app::CassieError;
 use crate::executor::retained_memory::{add, mul};
+use crate::types::extended::ExtendedType;
 use crate::types::{ArrayDimension, Value};
 
 use super::{
@@ -29,7 +30,6 @@ pub(in crate::pgwire::connection) fn binary(
     let Ok(codec) = binary_codec_for_oid(oid) else {
         return Ok(0);
     };
-    use crate::types::extended::ExtendedType;
     match codec.kind {
         BinaryCodecKind::Bytea => add(2, mul(2, input.len())?),
         BinaryCodecKind::Text

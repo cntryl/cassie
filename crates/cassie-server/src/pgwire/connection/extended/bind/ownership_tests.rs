@@ -368,7 +368,7 @@ fn should_admit_both_empty_portal_directories_before_publishing_bind() {
         refused.expect_err("directory admission").pg_error.code,
         "54000"
     );
-    assert!(output.is_empty());
+    assert_eq!(output, [0_u8; 0]);
     assert_eq!(state.portals.capacity(), 0);
     assert_eq!(state.portal_statements.capacity(), 0);
     assert_eq!(controls.current_query_memory_bytes(), pressure.bytes());

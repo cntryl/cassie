@@ -114632,8 +114632,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/partition_resources.rs::should_recover_the_same_wire_session_given_scalar_window_cancellation_and_refusal",
       "name": "should_recover_the_same_wire_session_given_scalar_window_cancellation_and_refusal",
       "current_file": "tests/pgwire_extended/aggregates/windows/partition_resources.rs",
-      "line": 46,
-      "end_line": 82,
+      "line": 48,
+      "end_line": 84,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -385074,7 +385074,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 243,
-      "sha256": "97a2529912adc86a893fb380e023e2b947a9dc28ab75144ef8cbfa84ecf4a41d",
+      "sha256": "1c3c010eee88fc51c0cda0d3bed43fb5a32c8819ea1adfcb7d5acdbd74123069",
       "test_declarations": 1,
       "registered_suites": [
         "pgwire_extended"
@@ -396413,7 +396413,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 554,
-      "sha256": "280371f016340d88decd9325459b5b5d200b03c3b99e97dd5b59200887a71236",
+      "sha256": "2efcc5ad09a28ee6c34059a11f8ba05f3804600ee14e5daaae04289608613025",
       "test_declarations": 10,
       "registered_suites": [
         "sql_mutations"

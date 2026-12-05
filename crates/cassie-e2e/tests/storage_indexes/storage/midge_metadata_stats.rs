@@ -619,9 +619,9 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
     use cassie::types::Value;
 
     // Arrange
-    let path = tempfile::tempdir().expect("isolated local storage");
+    let path = data_dir("bounded_cardinality_restart");
     let config = CassieRuntimeConfig::default();
-    let cassie = Cassie::new_with_data_dir_and_config(path.path(), config.clone()).unwrap();
+    let cassie = Cassie::new_with_data_dir_and_config(&path, config.clone()).unwrap();
     cassie.startup().unwrap();
     let session = cassie.create_session("tester", None);
     cassie
@@ -648,7 +648,7 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
     // Act
     let mut limited = config.clone();
     limited.limits.query_memory_budget_bytes = 8 * 1024;
-    let restarted = Cassie::new_with_data_dir_and_config(path.path(), limited).unwrap();
+    let restarted = Cassie::new_with_data_dir_and_config(&path, limited).unwrap();
     restarted
         .startup()
         .expect("optional planner hints cannot prevent startup");
@@ -678,7 +678,7 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
         .as_u64()
         .unwrap();
     drop(restarted);
-    let repaired = Cassie::new_with_data_dir_and_config(path.path(), config).unwrap();
+    let repaired = Cassie::new_with_data_dir_and_config(&path, config).unwrap();
     repaired.startup().unwrap();
     let repaired_session = repaired.create_session("tester", None);
 
@@ -704,4 +704,6 @@ fn should_keep_copy_and_restart_available_when_cardinality_rebuild_exceeds_memor
         )
         .unwrap();
     assert_eq!(result.rows(), &[vec![Value::String("copied".to_owned())]]);
+    drop(repaired);
+    std::fs::remove_dir_all(path).unwrap();
 }

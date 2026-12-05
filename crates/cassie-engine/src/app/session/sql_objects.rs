@@ -11,7 +11,11 @@
 use std::collections::BTreeMap;
 
 use super::{CassieError, CassieSession, FailureAuthorityIdentity, SessionTransactionStatus};
-use crate::executor::QueryResult;
+use crate::executor::{
+    retained_memory::{add, mul},
+    QueryResult,
+};
+use crate::runtime::QueryMemoryReservation;
 use std::sync::Arc;
 
 /// Most cursors one session may hold open at once.
@@ -19,18 +23,35 @@ pub(crate) const MAX_CURSORS_PER_SESSION: usize = 256;
 /// Most SQL and protocol prepared statements one session may register.
 pub(crate) const MAX_PREPARED_PER_SESSION: usize = 1024;
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct SessionPrepared {
     /// The text `pg_prepared_statements.statement` shows.
-    pub(crate) statement_text: String,
+    pub(crate) statement_text: Arc<str>,
     /// The statement body run by `EXECUTE`.
-    pub(crate) body_sql: String,
+    pub(crate) body_sql: Arc<str>,
     /// Declared parameter types, as written; empty for an undeclared slot.
     pub(crate) parameter_types: Vec<String>,
     pub(crate) result_types: Vec<String>,
     /// `None` for SQL `PREPARE`; the connection's statement id otherwise.
     pub(crate) wire_id: Option<u64>,
     pub(crate) prepare_time: i64,
+    pub(crate) _registry_memory: QueryMemoryReservation,
+    pub(crate) _wire_memory: Option<Arc<QueryMemoryReservation>>,
+}
+
+impl SessionPrepared {
+    pub(crate) fn registry_bytes(name: &str) -> Result<usize, CassieError> {
+        use std::mem::size_of;
+
+        // Charge one full BTreeMap node for an entry. A split can allocate a
+        // complete node even if a statement happens to share a node today.
+        let node =
+            12 * (size_of::<(String, Arc<Self>)>() + size_of::<usize>()) + 4 * size_of::<usize>();
+        add(
+            name.len(),
+            node + size_of::<Self>() + 2 * size_of::<usize>(),
+        )
+    }
 }
 
 /// The `DECLARE` options `pg_cursors` reports.
@@ -56,7 +77,7 @@ pub(crate) struct SessionCursor {
 
 #[derive(Debug, Default)]
 pub(crate) struct SessionObjects {
-    prepared: BTreeMap<String, SessionPrepared>,
+    prepared: BTreeMap<String, Arc<SessionPrepared>>,
     cursors: BTreeMap<String, SessionCursor>,
     next_cursor_sequence: u64,
     /// Bumped whenever SQL removes protocol-level statements.
@@ -64,25 +85,27 @@ pub(crate) struct SessionObjects {
 }
 
 impl SessionObjects {
-    pub(crate) fn prepared(&self, name: &str) -> Option<&SessionPrepared> {
+    pub(crate) fn prepared(&self, name: &str) -> Option<&Arc<SessionPrepared>> {
         self.prepared.get(name)
     }
 
     pub(crate) fn prepared_statements(&self) -> impl Iterator<Item = (&String, &SessionPrepared)> {
-        self.prepared.iter()
+        self.prepared
+            .iter()
+            .map(|(name, statement)| (name, statement.as_ref()))
     }
 
     pub(crate) fn prepared_count(&self) -> usize {
         self.prepared.len()
     }
 
-    pub(crate) fn insert_prepared(&mut self, name: String, prepared: SessionPrepared) {
+    pub(crate) fn insert_prepared(&mut self, name: String, prepared: Arc<SessionPrepared>) {
         self.prepared.insert(name, prepared);
     }
 
     /// Removes one statement; a protocol statement's removal is published
     /// to its connection through the wire epoch.
-    pub(crate) fn remove_prepared(&mut self, name: &str) -> Option<SessionPrepared> {
+    pub(crate) fn remove_prepared(&mut self, name: &str) -> Option<Arc<SessionPrepared>> {
         let removed = self.prepared.remove(name)?;
         if removed.wire_id.is_some() {
             self.wire_epoch = self.wire_epoch.wrapping_add(1);
@@ -346,7 +369,7 @@ impl CassieSession {
             .is_some_and(|prepared| prepared.wire_id.is_none())
     }
 
-    /// Registers a named protocol-level statement in the shared namespace.
+    #[cfg(any(test, feature = "transport-test-hooks"))]
     #[doc(hidden)]
     pub fn register_wire_prepared(
         &self,
@@ -354,20 +377,45 @@ impl CassieSession {
         id: u64,
         query: &str,
     ) -> Result<(), CassieError> {
+        let controls = crate::runtime::QueryExecutionControls::from_limits(
+            &crate::config::CassieRuntimeLimits::default(),
+            std::time::Instant::now(),
+        );
+        let memory =
+            controls.reserve_query_memory(query.len() + 2 * std::mem::size_of::<usize>())?;
+        self.register_owned_wire_prepared(name, id, Arc::from(query), Arc::new(memory))
+    }
+
+    /// Registers a named protocol statement with a shared SQL payload owner.
+    ///
+    /// # Errors
+    /// Returns a resource, duplicate-name, or stale-operation error before publishing the entry.
+    #[doc(hidden)]
+    pub fn register_owned_wire_prepared(
+        &self,
+        name: &str,
+        id: u64,
+        query: Arc<str>,
+        wire_memory: Arc<QueryMemoryReservation>,
+    ) -> Result<(), CassieError> {
         if name.is_empty() {
             return Ok(());
         }
-        let prepared = SessionPrepared {
-            statement_text: query.to_string(),
-            body_sql: query.to_string(),
-            parameter_types: vec![
-                String::new();
-                crate::sql::parser::max_positional_parameter(query)
-            ],
+        let count = crate::sql::parser::max_positional_parameter(&query);
+        let registry_memory = wire_memory.try_sibling(add(
+            SessionPrepared::registry_bytes(name)?,
+            mul(count, std::mem::size_of::<String>())?,
+        )?)?;
+        let prepared = Arc::new(SessionPrepared {
+            statement_text: Arc::clone(&query),
+            body_sql: query,
+            parameter_types: vec![String::new(); count],
             result_types: Vec::new(),
             wire_id: Some(id),
             prepare_time: crate::types::extended::temporal::session::current_timestamp(),
-        };
+            _registry_memory: registry_memory,
+            _wire_memory: Some(wire_memory),
+        });
         if self.operation_failure_authority.is_none() && self.owns_transaction_lifecycle {
             self.session_objects
                 .lock()

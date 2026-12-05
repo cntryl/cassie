@@ -377,8 +377,9 @@ fn should_keep_the_replacement_healthy_after_an_extended_worker_error() {
             sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
             parsed: Some(std::sync::Arc::new(parsed)),
             parameter_count: 0,
-            parameter_types: vec![],
+            parameter_types: vec![].into(),
             described: false,
+            memory: None,
         },
     );
     state.portals.insert(

@@ -367,10 +367,8 @@ async fn execute_prepared_portal(
     } = request;
     let notice = super::simple_execution::statement_notice(&cassie, session, &parsed, true);
     let execution_session = session.clone();
-    let sql = prepared.query.clone();
+    let execution_prepared = prepared.clone();
     let params = portal.params.clone();
-    let parameter_type_oids = prepared.parameter_types.clone();
-    let sql_fingerprint = prepared.sql_fingerprint;
     let registration = state
         .backend_registration
         .as_ref()
@@ -403,11 +401,12 @@ async fn execute_prepared_portal(
         "pgwire_extended_query",
         move |cassie| {
             let _bound = crate::app::BoundReadScope::enter(bound_read);
+            let prepared = execution_prepared;
             cassie.execute_admitted_parsed_sql_retaining_controls(
                 &execution_session,
-                (parsed, &sql),
-                sql_fingerprint,
-                (params, &parameter_type_oids),
+                (parsed, &prepared.query),
+                prepared.sql_fingerprint,
+                (params, &prepared.parameter_types),
                 ExecutionMode::ExtendedQuery,
                 (&cancellation_handle, admission),
             )
@@ -508,8 +507,7 @@ async fn handle_close(
                 session
                     .try_with_current_operation_owner(|_| {
                         let prepared = state
-                            .prepared_statements
-                            .remove(&name)
+                            .remove_prepared_statement(&name)
                             .expect("checked prepared statement");
                         runtime.record_pgwire_prepared_delta(-1);
                         state.release_prepared_descriptor(prepared.id);
@@ -541,11 +539,12 @@ async fn describe_prepared(
         return Ok(Vec::new());
     };
     run_pgwire_blocking(cassie, "pgwire_describe", move |cassie| {
+        let retained = prepared;
         cassie.describe_pgwire_parsed_statement_for_session(
             &session,
             parsed,
-            prepared.sql_fingerprint,
-            &prepared.parameter_types,
+            retained.sql_fingerprint,
+            &retained.parameter_types,
         )
     })
     .await

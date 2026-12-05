@@ -23,7 +23,12 @@ pub(crate) fn lookup_bytes(entries: usize, names_bytes: usize) -> Result<usize, 
     retained::lookup_bytes(entries, names_bytes).map_err(Into::into)
 }
 
-pub(crate) fn hash_table_bytes<T>(entries: usize) -> Result<usize, CassieError> {
+/// Bounds the bucket directory for a retained hash table.
+///
+/// # Errors
+/// Returns a resource-limit error when the directory size overflows.
+#[doc(hidden)]
+pub fn hash_table_bytes<T>(entries: usize) -> Result<usize, CassieError> {
     retained::hash_table_bytes::<T>(entries).map_err(Into::into)
 }
 

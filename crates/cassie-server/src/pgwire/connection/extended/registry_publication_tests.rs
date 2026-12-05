@@ -69,8 +69,9 @@ fn prepared(name: &str, id: u64) -> PreparedStatement {
         parsed: None,
         sql_fingerprint: 0,
         parameter_count: 0,
-        parameter_types: vec![],
+        parameter_types: vec![].into(),
         described: false,
+        memory: None,
     }
 }
 
@@ -293,4 +294,103 @@ fn should_not_remove_b_portals_for_an_a_portal_close() {
     assert!(state.portals.contains_key("b"));
     assert_eq!(state.portal_owner_identity("b"), Some(owner));
     assert!(!root.is_transaction_failed());
+}
+
+#[test]
+fn should_keep_wire_parse_memory_until_the_last_payload_owner_drops() {
+    // Arrange
+    let (cassie, root, operation, mut state) = fixture();
+    let runtime = runtime();
+    let parse = super::super::parse::ParseRequest {
+        name: "prepared".into(),
+        query: "SELECT 7".into(),
+        parameter_type_oids: vec![],
+    };
+    runtime
+        .block_on(super::super::parse::handle_parse(
+            std::sync::Arc::clone(&cassie),
+            cassie.runtime(),
+            &mut Vec::new(),
+            &mut state,
+            &operation,
+            parse,
+        ))
+        .expect("Parse");
+    let controls = state.portal_memory_controls.clone();
+    let payload = state.prepared_statements["prepared"].clone();
+    let live = controls.current_query_memory_bytes();
+
+    // Act
+    runtime
+        .block_on(super::super::handle_close(
+            std::sync::Arc::clone(&cassie),
+            cassie.runtime(),
+            &mut Vec::new(),
+            (&mut state, &operation),
+            super::super::DescribeTarget::Statement,
+            "prepared".into(),
+        ))
+        .expect("Close");
+
+    // Assert
+    assert!(live >= payload.query.len());
+    assert!(!root.has_wire_prepared("prepared", payload.id));
+    assert!(!state.prepared_statements.contains_key("prepared"));
+    assert!(controls.current_query_memory_bytes() >= payload.query.len());
+    drop(payload);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_publish_only_the_wire_prepared_statements_that_fit_together() {
+    // Arrange
+    let run = |budget, expect_fit| {
+        let (cassie, root, operation, _) = fixture();
+        let mut limits = cassie.runtime().limits();
+        limits.query_memory_budget_bytes = budget;
+        let mut state = SessionState::new(&limits);
+        let runtime = runtime();
+        let mut output = Vec::new();
+        let mut parse = |name: &str| {
+            runtime.block_on(super::super::parse::handle_parse(
+                std::sync::Arc::clone(&cassie),
+                cassie.runtime(),
+                &mut output,
+                &mut state,
+                &operation,
+                super::super::parse::ParseRequest {
+                    name: name.into(),
+                    query: "SELECT 7".into(),
+                    parameter_type_oids: vec![],
+                },
+            ))
+        };
+
+        // Act
+        parse("first").expect("first prepared statement fits");
+        let second = parse("other");
+
+        // Assert
+        assert_eq!(second.is_ok(), expect_fit);
+        if let Err(error) = second {
+            assert_eq!(error.pg_error.code, "54000");
+        }
+        assert_eq!(state.prepared_statements.contains_key("other"), expect_fit);
+        assert_eq!(root.has_prepared_for_test("other"), expect_fit);
+        let peak = state.portal_memory_controls.peak_query_memory_bytes();
+        assert_eq!(
+            state.prepared_statements.len(),
+            if expect_fit { 2 } else { 1 }
+        );
+        let controls = state.portal_memory_controls.clone();
+        drop(state);
+        drop(operation);
+        drop(root);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+        peak
+    };
+    let peak = run(64 * 1024, true);
+    assert!(peak > 0);
+    run(peak, true);
+    run(peak - 1, false);
 }

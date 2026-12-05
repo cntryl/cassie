@@ -401,3 +401,45 @@ fn should_not_transfer_the_roots_idle_retirement_receipt_to_a_detached_fork() {
         "25000"
     );
 }
+
+#[test]
+fn should_keep_sql_prepared_memory_until_deallocate_discard_or_last_reader() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let first = "PREPARE first_plan AS SELECT 7";
+    let other = "PREPARE other_plan AS SELECT 8";
+    let baseline = controls(64 * 1024);
+    drop(leaf(&cassie, &session, first, &baseline).expect("first PREPARE"));
+    let first_bytes = baseline.current_query_memory_bytes();
+    assert!(first_bytes >= first.len());
+    let combined_peak = baseline.peak_query_memory_bytes() + first_bytes;
+    execute(&cassie, &session, "DEALLOCATE ALL");
+    assert_eq!(baseline.current_query_memory_bytes(), 0);
+
+    for (budget, fits) in [(combined_peak - 1, false), (combined_peak, true)] {
+        let limited = controls(budget);
+        drop(leaf(&cassie, &session, first, &limited).expect("first plan fits"));
+        let reader = session.with_session_objects(|objects| {
+            objects
+                .prepared("first_plan")
+                .cloned()
+                .expect("published plan")
+        });
+
+        // Act
+        let second = leaf(&cassie, &session, other, &limited);
+
+        // Assert
+        assert_eq!(second.is_ok(), fits);
+        assert_eq!(session.has_sql_prepared("other_plan"), fits);
+        if let Err(error) = &second {
+            assert_eq!(error.sql_state(), "54000");
+        }
+        drop(second);
+        execute(&cassie, &session, "DEALLOCATE first_plan");
+        assert!(limited.current_query_memory_bytes() >= first_bytes);
+        drop(reader);
+        execute(&cassie, &session, "DISCARD ALL");
+        assert_eq!(limited.current_query_memory_bytes(), 0);
+    }
+}

@@ -1,7 +1,9 @@
 use super::trace_parent::RemoteParent;
-use super::{CassieSession, ReadyState};
+use super::{CassieError, CassieSession, ReadyState};
 use crate::pgwire::protocol::{Portal, PreparedStatement};
-use crate::runtime::{PgwireSecretKey, QueryExecutionControls, RuntimeState};
+use crate::runtime::{
+    PgwireSecretKey, QueryExecutionControls, QueryMemoryReservation, RuntimeState,
+};
 use std::collections::HashMap;
 
 #[path = "state/portal_owners.rs"]
@@ -114,6 +116,7 @@ pub(super) struct SessionState {
     pub(super) authenticated: bool,
     pub(super) ready: ReadyState,
     pub(super) prepared_statements: HashMap<String, PreparedStatement>,
+    prepared_directory: Option<QueryMemoryReservation>,
     pub(super) prepared_result_descriptors:
         HashMap<u64, std::sync::Arc<crate::pgwire::protocol::PreparedResultDescriptor>>,
     pub(super) portals: HashMap<String, Portal>,
@@ -163,6 +166,7 @@ impl SessionState {
             authenticated: false,
             ready: ReadyState::InTransaction,
             prepared_statements: HashMap::new(),
+            prepared_directory: None,
             prepared_result_descriptors: HashMap::new(),
             portals: HashMap::new(),
             portal_statements: HashMap::new(),
@@ -344,8 +348,50 @@ impl SessionState {
         names.len()
     }
 
+    pub(super) fn admit_prepared_directory(&mut self, name: &str) -> Result<(), CassieError> {
+        use crate::executor::retained_memory::{add, hash_table_bytes};
+
+        if self.prepared_statements.contains_key(name) {
+            return Ok(());
+        }
+        let needed = add(self.prepared_statements.len(), 1)?;
+        if needed <= self.prepared_statements.capacity() {
+            return Ok(());
+        }
+        let bytes = hash_table_bytes::<(String, PreparedStatement)>(needed)?;
+        let lease = self.portal_memory_controls.reserve_query_memory(bytes)?;
+        let mut replacement = HashMap::new();
+        replacement.try_reserve(needed).map_err(|error| {
+            CassieError::ResourceLimit(format!(
+                "prepared statement directory allocation failed: {error}"
+            ))
+        })?;
+        if hash_table_bytes::<(String, PreparedStatement)>(replacement.capacity())? > bytes {
+            return Err(CassieError::ResourceLimit(
+                "prepared statement directory exceeded admission".into(),
+            ));
+        }
+        replacement.extend(self.prepared_statements.drain());
+        self.prepared_statements = replacement;
+        self.prepared_directory = Some(lease);
+        Ok(())
+    }
+
+    pub(super) fn release_empty_prepared_directory(&mut self) {
+        if self.prepared_statements.is_empty() {
+            self.prepared_statements = HashMap::new();
+            self.prepared_directory = None;
+        }
+    }
+
+    pub(super) fn remove_prepared_statement(&mut self, name: &str) -> Option<PreparedStatement> {
+        let removed = self.prepared_statements.remove(name);
+        self.release_empty_prepared_directory();
+        removed
+    }
+
     pub(super) fn reset_unnamed_query_objects(&mut self, runtime: &RuntimeState) {
-        if let Some(statement) = self.prepared_statements.remove("") {
+        if let Some(statement) = self.remove_prepared_statement("") {
             runtime.record_pgwire_prepared_delta(-1);
             self.release_prepared_descriptor(statement.id);
         }
@@ -376,7 +422,7 @@ impl SessionState {
             .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
         for name in removed {
-            if let Some(prepared) = self.prepared_statements.remove(&name) {
+            if let Some(prepared) = self.remove_prepared_statement(&name) {
                 runtime.record_pgwire_prepared_delta(-1);
                 self.release_prepared_descriptor(prepared.id);
             }
@@ -400,6 +446,7 @@ impl SessionState {
             runtime.record_pgwire_portal_delta(delta);
         });
         self.prepared_statements.clear();
+        self.release_empty_prepared_directory();
         self.prepared_result_descriptors.clear();
         let portal_names = self.portals.keys().cloned().collect::<Vec<_>>();
         for name in portal_names {

@@ -91,8 +91,9 @@ fn active_query_fixture(
         sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
         parsed: Some(std::sync::Arc::new(parsed)),
         parameter_count: 0,
-        parameter_types: Vec::new(),
+        parameter_types: Vec::new().into(),
         described: true,
+        memory: None,
     };
     state.portals.insert(
         "retained".to_owned(),

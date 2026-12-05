@@ -272,15 +272,15 @@ async fn execute_offset_portal_page(
         }
     };
     let session = request.session.clone();
-    let sql = request.prepared.query.clone();
+    let execution_prepared = request.prepared.clone();
     let params = request.portal.params.clone();
-    let parameter_type_oids = request.prepared.parameter_types.clone();
     let result = run_pgwire_blocking(cassie, "pgwire_extended_query", move |cassie| {
+        let prepared = execution_prepared;
         cassie.execute_admitted_parsed_sql_retaining_controls(
             &session,
-            (parsed, &sql),
+            (parsed, &prepared.query),
             fingerprint,
-            (params, &parameter_type_oids),
+            (params, &prepared.parameter_types),
             ExecutionMode::ExtendedQuery,
             (&cancellation_handle, admission),
         )

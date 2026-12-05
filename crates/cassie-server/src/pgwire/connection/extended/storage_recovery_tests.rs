@@ -20,8 +20,9 @@ fn fixture(sql: &str) -> (Arc<Cassie>, CassieSession, SessionState) {
             sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
             parsed: Some(std::sync::Arc::new(parsed)),
             parameter_count: 0,
-            parameter_types: Vec::new(),
+            parameter_types: Vec::new().into(),
             described: false,
+            memory: None,
         },
     );
     state.portals.insert(

@@ -548,3 +548,71 @@ fn should_release_rejected_ordered_window_on_the_same_session() {
     assert_eq!(controls.current_query_memory_bytes(), 0);
     assert_eq!(next.rows(), &[vec![Value::Int64(42)]]);
 }
+
+#[test]
+fn should_fall_back_for_text_order_without_admitting_a_full_schema_clone() {
+    // Arrange
+    let cassie = Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+        .expect("memory instance");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let unused_fields = (0..96)
+        .map(|index| format!("{}_unused_{index:03} BIGINT", "padding".repeat(7)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    cassie
+        .execute_sql(
+            &session,
+            &format!(
+                r#"CREATE TABLE wide_order_fallback (marker BIGINT, "Order Key" TEXT, {unused_fields})"#
+            ),
+            vec![],
+        )
+        .expect("wide table");
+    cassie
+        .midge
+        .put_fresh_documents(
+            "wide_order_fallback",
+            vec![
+                (
+                    Some("first".into()),
+                    serde_json::json!({"marker": 1, "Order Key": "z"}),
+                ),
+                (
+                    Some("second".into()),
+                    serde_json::json!({"marker": 2, "Order Key": "a"}),
+                ),
+            ],
+        )
+        .expect("seed narrow rows");
+    let statement = crate::sql::parse_statement(
+        r#"SELECT marker FROM wide_order_fallback WHERE marker >= 0 ORDER BY "Order Key" LIMIT 1"#,
+    )
+    .expect("statement");
+    let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
+        .expect("plan");
+    let limits = crate::config::CassieRuntimeLimits {
+        query_memory_budget_bytes: 8 * 1024,
+        ..cassie.runtime.limits()
+    };
+    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let functions = HashMap::new();
+
+    // Act
+    let (rows, _) = execute_projected_filtered_read_with_breakdown(
+        &cassie,
+        Some(&session),
+        &plan,
+        &functions,
+        &[],
+        &controls,
+    )
+    .expect("unsupported order shortcut keeps its small legacy read")
+    .expect("projected path");
+
+    // Assert
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get("marker"), Some(&Value::Int64(2)));
+    drop(rows);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

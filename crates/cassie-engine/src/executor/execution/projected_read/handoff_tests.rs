@@ -40,7 +40,7 @@ fn should_retain_wide_rich_projection_backing_after_specialized_handoff() {
         .retain_operator_memory(&controls, Arc::clone(&parent))
         .expect("prior operator");
     let functions = HashMap::new();
-    let mut batches = vec![vec![row]];
+    let batches = vec![vec![row]];
 
     // Act
     let mut output = finalize_projected_filtered_read(
@@ -55,7 +55,7 @@ fn should_retain_wide_rich_projection_backing_after_specialized_handoff() {
             apply_sort: true,
             index_usage: None,
         },
-        &mut batches,
+        batches,
     )
     .expect("selected finalization");
     drop(parent);
@@ -79,7 +79,6 @@ fn should_retain_wide_rich_projection_backing_after_specialized_handoff() {
     );
     drop(row);
     drop(output);
-    drop(batches);
     assert_eq!(controls.current_query_memory_bytes(), 0);
     drop(cassie);
     std::fs::remove_dir_all(path).expect("strict cleanup");
@@ -231,4 +230,218 @@ fn should_preserve_unpromoted_scalar_expression_projection_values() {
         ))]]
     );
     assert_eq!(result.columns()[0].type_oid, 25);
+}
+
+#[test]
+fn should_sort_wide_projected_rows_within_the_query_budget() {
+    // Arrange
+    let cassie = Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+        .expect("memory instance");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE ordered_projection_budget (sort_key BIGINT, keep BOOLEAN, payload TEXT)",
+            vec![],
+        )
+        .expect("table");
+    let rows = [
+        ("a", Some(10), true),
+        ("b", Some(30), true),
+        ("c", Some(20), true),
+        ("d", None, true),
+        ("e", Some(100), false),
+    ];
+    cassie
+        .midge
+        .put_fresh_documents(
+            "ordered_projection_budget",
+            rows.into_iter()
+                .map(|(marker, sort_key, keep)| {
+                    (
+                        Some(marker.to_owned()),
+                        serde_json::json!({
+                            "sort_key": sort_key,
+                            "keep": keep,
+                            "payload": marker.repeat(48 * 1024),
+                        }),
+                    )
+                })
+                .collect(),
+        )
+        .expect("seed wide rows");
+    let statement = crate::sql::parse_statement(concat!(
+        "SELECT payload FROM ordered_projection_budget WHERE keep = TRUE ",
+        "ORDER BY sort_key DESC NULLS LAST",
+    ))
+    .expect("statement");
+    let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
+        .expect("plan");
+    // Four 48 KiB surviving bodies. The budget admits the input, sort and
+    // output overlap without admitting a duplicate full batch on top.
+    let limits = crate::config::CassieRuntimeLimits {
+        query_memory_budget_bytes: 864 * 1024,
+        ..crate::config::CassieRuntimeLimits::default()
+    };
+    let functions = HashMap::new();
+
+    for profiled in [false, true] {
+        let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+
+        // Act
+        let result = if profiled {
+            execute_projected_filtered_read_with_breakdown(
+                &cassie,
+                Some(&session),
+                &plan,
+                &functions,
+                &[],
+                &controls,
+            )
+            .map(|result| result.map(|(rows, _)| rows))
+        } else {
+            execute_projected_filtered_read(
+                &cassie,
+                Some(&session),
+                &plan,
+                &functions,
+                &[],
+                &controls,
+            )
+        };
+
+        // Assert
+        let result = result.unwrap_or_else(|error| panic!("profiled={profiled}: {error}"));
+        let output = result.expect("projected read path");
+        assert_eq!(output.len(), 4);
+        for (row, marker) in output.iter().zip(["b", "c", "a", "d"]) {
+            assert_eq!(
+                row.get("payload"),
+                Some(&Value::String(marker.repeat(48 * 1024)))
+            );
+        }
+        assert!(controls.current_query_memory_bytes() >= 4 * 48 * 1024);
+        drop(output);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+}
+
+fn selective_sort_budget_fixture() -> (Cassie, CassieSession) {
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.query_memory_budget_bytes = 256 * 1024;
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory instance");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            concat!(
+                "CREATE TABLE selective_sort_budget ",
+                "(marker BIGINT, sort_key BIGINT, keep BOOLEAN, payload TEXT)",
+            ),
+            vec![],
+        )
+        .expect("table");
+    cassie
+        .midge
+        .put_fresh_documents(
+            "selective_sort_budget",
+            (0..20)
+                .map(|marker| {
+                    (
+                        Some(format!("row-{marker:02}")),
+                        serde_json::json!({
+                            "marker": marker,
+                            "sort_key": (marker != 17).then_some(marker),
+                            "keep": (marker != 16).then_some(marker >= 17),
+                            "payload": "p".repeat(16 * 1024),
+                        }),
+                    )
+                })
+                .collect(),
+        )
+        .expect("seed wide rows with late matches");
+    (cassie, session)
+}
+
+#[test]
+fn should_admit_only_matching_rows_to_a_selective_ordered_projection() {
+    // Arrange
+    let (cassie, session) = selective_sort_budget_fixture();
+    let cases = [
+        ("keep OR marker < 0", "", &[19, 18, 17][..]),
+        ("keep OR marker < 0", " LIMIT 2 OFFSET 1", &[18, 17][..]),
+        (
+            "marker >= 17 AND marker < 20",
+            " LIMIT 2 OFFSET 1",
+            &[18, 17][..],
+        ),
+    ];
+
+    for (predicate, pagination, expected) in cases {
+        let sql = format!(
+            concat!(
+                "SELECT marker, payload FROM selective_sort_budget WHERE {} ",
+                "ORDER BY sort_key DESC NULLS LAST, marker{}",
+            ),
+            predicate, pagination
+        );
+        let ordinary_controls =
+            QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
+        let profiled_controls =
+            QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
+        let statement = crate::sql::parse_statement(&sql).expect("statement");
+        let plan = super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
+            .expect("plan");
+        let before = cassie.runtime.snapshot();
+
+        // Act
+        let ordinary = cassie
+            .execute_sql_with_controls(
+                &session,
+                &sql,
+                vec![],
+                crate::runtime::ExecutionMode::SimpleQuery,
+                &ordinary_controls,
+            )
+            .expect("bounded ordinary query");
+        let (profiled, _) = execute_projected_filtered_read_with_breakdown(
+            &cassie,
+            Some(&session),
+            &plan,
+            &HashMap::new(),
+            &[],
+            &profiled_controls,
+        )
+        .expect("bounded profiled query")
+        .expect("projected path");
+
+        // Assert
+        let after = cassie.runtime.snapshot();
+        assert_eq!(
+            (
+                after.parallel_scans.fallback_scans - before.parallel_scans.fallback_scans,
+                after.read_paths.collection_scan_rows - before.read_paths.collection_scan_rows,
+            ),
+            (2, 40)
+        );
+        assert_eq!(ordinary.rows().len(), expected.len());
+        assert_eq!(profiled.len(), expected.len());
+        let payload = Value::String("p".repeat(16 * 1024));
+        for (index, &marker) in expected.iter().enumerate() {
+            assert_eq!(
+                ordinary.rows()[index],
+                [Value::Int64(marker), payload.clone()]
+            );
+            assert_eq!(profiled[index].get("marker"), Some(&Value::Int64(marker)));
+            assert_eq!(profiled[index].get("payload"), Some(&payload));
+        }
+        drop(ordinary);
+        drop(profiled);
+        assert_eq!(ordinary_controls.current_query_memory_bytes(), 0);
+        assert_eq!(profiled_controls.current_query_memory_bytes(), 0);
+    }
 }

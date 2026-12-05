@@ -51,7 +51,9 @@ pub fn data_type_clone_bytes(data_type: &DataType) -> Result<usize, AccountingEr
 ///
 /// Returns an accounting error when the estimate exceeds the supported size.
 #[doc(hidden)]
-pub fn serialized_json_bytes(value: &serde_json::Value) -> Result<usize, AccountingError> {
+pub fn serialized_json_bytes<T: serde::Serialize + ?Sized>(
+    value: &T,
+) -> Result<usize, AccountingError> {
     let mut output = CountingWriter { bytes: 0 };
     serde_json::to_writer(&mut output, value).map_err(|_| AccountingError::StateSizeOverflow)?;
     Ok(output.bytes)

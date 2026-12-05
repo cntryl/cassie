@@ -137,7 +137,7 @@ fn execute_scalar_spec(
 
     let access_plan = crate::planner::physical::partial_index::access_plan(plan, &spec.index);
     let plan = access_plan.as_ref();
-    let mut batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
+    let batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
     let index_usage = if spec.covered && !wildcard_projection {
         projected_read::ProjectedReadIndexUsage::CoveringScalarIndex
     } else {
@@ -158,7 +158,7 @@ fn execute_scalar_spec(
             apply_sort: !spec.sort_applied,
             index_usage: Some(index_usage),
         },
-        &mut batches,
+        batches,
     )?;
     Ok(Some(rows))
 }

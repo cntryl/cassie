@@ -55,7 +55,7 @@ fn run(budget: usize, cancel: bool, empty: bool, array: bool) -> (usize, bool) {
         })
         .collect::<Vec<_>>();
     let tail = rows.split_off(5);
-    let mut batches = vec![rows, tail];
+    let batches = vec![rows, tail];
     let functions = HashMap::new();
     if cancel {
         cancellation.cancel();
@@ -72,7 +72,7 @@ fn run(budget: usize, cancel: bool, empty: bool, array: bool) -> (usize, bool) {
             apply_sort: false,
             index_usage: None,
         },
-        &mut batches,
+        batches,
     );
     drop(parent);
     let succeeded = result.is_ok();
@@ -92,7 +92,6 @@ fn run(budget: usize, cancel: bool, empty: bool, array: bool) -> (usize, bool) {
             "controlled denial: {error:?}"
         ),
     }
-    drop(batches);
     let peak = controls.peak_query_memory_bytes();
     assert_eq!(controls.current_query_memory_bytes(), 0);
     drop(cassie);

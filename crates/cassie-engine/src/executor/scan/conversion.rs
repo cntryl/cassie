@@ -122,11 +122,33 @@ pub(super) fn check_controls(controls: &QueryExecutionControls) -> Result<(), Qu
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum FallbackReport {
+    Record,
+    // A cursor-driven scan may convert one row per call. Its opener already
+    // recorded the single serial scan, so there is nothing to report here.
+    AlreadyRecorded,
+}
+
 pub(super) fn convert(
     cassie: &Cassie,
     inputs: Vec<InputBatch>,
     request: &Request<'_>,
 ) -> Result<ConvertedBatches, QueryError> {
+    convert_with_fallback_report(cassie, inputs, request, FallbackReport::Record)
+}
+
+pub(super) fn convert_with_fallback_report(
+    cassie: &Cassie,
+    inputs: Vec<InputBatch>,
+    request: &Request<'_>,
+    fallback_report: FallbackReport,
+) -> Result<ConvertedBatches, QueryError> {
+    let record_fallback = || {
+        if matches!(fallback_report, FallbackReport::Record) {
+            cassie.runtime.record_parallel_scan_fallback();
+        }
+    };
     check_controls(request.controls)?;
     // Reserve identifier resolution scratch before the estimator or row builder parses names.
     let worker_limit = if request.parallel {
@@ -142,7 +164,7 @@ pub(super) fn convert(
     let batches = if workers < 2 {
         let batches = convert_serial(inputs, request)?;
         check_controls(request.controls)?;
-        cassie.runtime.record_parallel_scan_fallback();
+        record_fallback();
         batches
     } else if let Some(worker_guard) = cassie.runtime.try_acquire_operator_workers(worker_limit) {
         let workers = worker_guard.workers().min(inputs.len());
@@ -156,7 +178,7 @@ pub(super) fn convert(
     } else {
         let batches = convert_serial(inputs, request)?;
         check_controls(request.controls)?;
-        cassie.runtime.record_parallel_scan_fallback();
+        record_fallback();
         batches
     };
     Ok(ConvertedBatches { batches, memory })

@@ -186,9 +186,9 @@
     ],
     "files": 1924,
     "rust_files": 1885,
-    "rust_test_declarations": 12030,
+    "rust_test_declarations": 12031,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12057,
+    "registered_rust_instances": 12058,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -110488,6 +110488,37 @@
         {
           "suite": "pgwire_core",
           "name": "pgwire_simple_query::should_recover_pgwire_after_oversized_sql_resource_limit"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "simple_query/semantics",
+        "directory": "tests/pgwire_core/simple_query/semantics",
+        "file": "tests/pgwire_core/simple_query/semantics/resources.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_core/simple_query/semantics/resources.rs::should_recover_pgwire_after_an_over_budget_ordered_projection",
+      "name": "should_recover_pgwire_after_an_over_budget_ordered_projection",
+      "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
+      "line": 91,
+      "end_line": 159,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_simple_query::should_recover_pgwire_after_an_over_budget_ordered_projection"
         }
       ],
       "attributes": [
@@ -383993,9 +384024,9 @@
       "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 88,
-      "sha256": "b6b3fb7bc6bf463f1392528a5957795d1b2bbd1c0ca2b5e2c96d70489fefcc33",
-      "test_declarations": 2,
+      "lines": 159,
+      "sha256": "e705a51ebbc948102b6125e826416601e681bb87b3fc0d6ce873edc34513a44e",
+      "test_declarations": 3,
       "registered_suites": [
         "pgwire_core"
       ],

@@ -31,6 +31,7 @@ pub(crate) use character_arrays::{
     hydrate_row as hydrate_character_arrays, hydrate_value as hydrate_character_array_value,
 };
 mod conversion;
+use conversion::FallbackReport;
 pub(crate) use conversion::{full_row_bytes, projected_lookup_bytes, projected_row_bytes};
 mod ordered_projection_accounting;
 mod stream_open;
@@ -67,12 +68,16 @@ pub(crate) struct ProjectedScanStream<'a> {
 
 impl BatchStream for ProjectedScanStream<'_> {
     fn next_batch(&mut self) -> Result<Option<Batch>, QueryError> {
-        self.next_bounded_batch(DEFAULT_BATCH_SIZE)
+        self.next_bounded_batch(DEFAULT_BATCH_SIZE, FallbackReport::Record)
     }
 }
 
 impl ProjectedScanStream<'_> {
-    fn next_bounded_batch(&mut self, max_rows: usize) -> Result<Option<Batch>, QueryError> {
+    fn next_bounded_batch(
+        &mut self,
+        max_rows: usize,
+        fallback_report: FallbackReport,
+    ) -> Result<Option<Batch>, QueryError> {
         self.previous_page_memory = None;
         if self.remaining == 0 {
             return Ok(None);
@@ -89,7 +94,7 @@ impl ProjectedScanStream<'_> {
         let _input_memory = self
             .controls
             .reserve_query_memory(std::mem::size_of::<conversion::InputBatch>())?;
-        let converted = conversion::convert(
+        let converted = conversion::convert_with_fallback_report(
             self.cassie,
             vec![conversion::InputBatch::Accounted(accounted_documents)],
             &conversion::Request {
@@ -103,27 +108,44 @@ impl ProjectedScanStream<'_> {
                 #[cfg(test)]
                 after_row: None,
             },
+            fallback_report,
         )?;
         self.previous_page_memory = Some(converted.memory);
         Ok(converted.batches.into_iter().next())
     }
 
     pub(crate) fn next_retained_row(&mut self) -> Result<Option<BatchRow>, QueryError> {
-        let Some(mut batch) = self.next_bounded_batch(1)? else {
+        self.next_retained_row_with_backing(FallbackReport::Record, |_| Ok(0))
+    }
+
+    pub(crate) fn next_retained_row_with_lookup(&mut self) -> Result<Option<BatchRow>, QueryError> {
+        self.next_retained_row_with_backing(
+            FallbackReport::AlreadyRecorded,
+            BatchRow::pending_lookup_bytes,
+        )
+    }
+
+    fn next_retained_row_with_backing(
+        &mut self,
+        fallback_report: FallbackReport,
+        extra_bytes: impl FnOnce(&BatchRow) -> Result<usize, CassieError>,
+    ) -> Result<Option<BatchRow>, QueryError> {
+        let Some(mut batch) = self.next_bounded_batch(1, fallback_report)? else {
             return Ok(None);
         };
         debug_assert!(batch.len() <= 1);
-        let Some(_) = batch.last() else {
+        let Some(row) = batch.last() else {
             return Ok(None);
         };
-        // Keep the conversion owner in the stream until the successor owner is
-        // admitted, so a failed admission never drops the lease before its row.
+        let retained = crate::executor::retained_memory::add(
+            extra_bytes(row)?,
+            std::mem::size_of::<QueryMemoryReservation>() + 2 * std::mem::size_of::<usize>(),
+        )?;
+        // On denial the row drops before the conversion owner in the stream.
         self.previous_page_memory
             .as_mut()
             .expect("converted source row has an owner")
-            .try_grow(
-                std::mem::size_of::<QueryMemoryReservation>() + 2 * std::mem::size_of::<usize>(),
-            )?;
+            .try_grow(retained)?;
         let row = batch.pop().expect("one converted source row");
         let memory = self
             .previous_page_memory

@@ -15,15 +15,7 @@ pub(super) fn enforce_due(
 ) -> Result<QueryResult, QueryError> {
     let tick = super::parse_timestamp(due_at)?;
     let due = prepare_due_window(&mut metadata, tick);
-    let attempted = metadata.clone();
-    let result = due.and_then(|is_due| {
-        if is_due {
-            stage_and_publish_batch(cassie, metadata, controls)
-        } else {
-            Ok(0)
-        }
-    });
-    finish_attempt(cassie, owner, &attempted, result, controls)
+    enforce_window(cassie, owner, metadata, due, controls)
 }
 
 fn prepare_due_window(
@@ -41,7 +33,6 @@ fn prepare_due_window(
         RetentionScheduleState::Active => {}
     }
     if metadata.pending_cutoff_us.is_some() {
-        capture_pending_duration(metadata);
         return Ok(true);
     }
     let Some(next_due_at_us) = metadata.next_due_at_us else {
@@ -54,7 +45,7 @@ fn prepare_due_window(
         return Ok(false);
     }
     metadata.pending_cutoff_us = Some(super::timestamp_micros(tick)?);
-    metadata.pending_retention_duration = Some(metadata.retention_duration.clone());
+    metadata.pending_retention_duration = None;
     metadata.pending_last_row_id = None;
     metadata.pending_scanned_rows = 0;
     metadata.pending_deleted_rows = 0;
@@ -62,39 +53,87 @@ fn prepare_due_window(
     Ok(true)
 }
 
-pub(super) fn capture_pending_duration(metadata: &mut RetentionPolicyMeta) {
-    if metadata.pending_cutoff_us.is_some() && metadata.pending_retention_duration.is_none() {
-        metadata.pending_retention_duration = Some(metadata.retention_duration.clone());
-    }
+pub(super) fn preserve_pending_duration_before_alter(
+    metadata: &mut RetentionPolicyMeta,
+    new_duration: &str,
+) {
+    let (Some(cutoff_us), None) = (
+        metadata.pending_cutoff_us,
+        &metadata.pending_retention_duration,
+    ) else {
+        return;
+    };
+    let Ok(enforce_at) = super::timestamp_from_micros(cutoff_us) else {
+        return;
+    };
+    // Legacy windows first try the duration already configured for the cutoff.
+    metadata.pending_retention_duration = [metadata.retention_duration.as_str(), new_duration]
+        .into_iter()
+        .find(|duration| super::retention_delete_before(enforce_at, duration).is_ok())
+        .map(str::to_owned);
 }
 
 pub(super) fn replay_pending(
     cassie: &Cassie,
     owner: &RetentionOwner,
-    mut metadata: RetentionPolicyMeta,
+    metadata: RetentionPolicyMeta,
     at: &str,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
     // Parse the requested AT value for SQL validation, but keep the durable
     // original DUE AT instant while a scheduled window is unfinished.
     let _requested_at = super::parse_timestamp(at)?;
-    capture_pending_duration(&mut metadata);
-    let attempted = metadata.clone();
-    let result = stage_and_publish_batch(cassie, metadata, controls);
-    finish_attempt(cassie, owner, &attempted, result, controls)
+    enforce_window(cassie, owner, metadata, Ok(true), controls)
 }
 
-fn finish_attempt(
+fn enforce_window(
     cassie: &Cassie,
     owner: &RetentionOwner,
-    attempted: &RetentionPolicyMeta,
-    outcome: Result<u64, QueryError>,
+    mut metadata: RetentionPolicyMeta,
+    due: Result<bool, QueryError>,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
+    let window = due.and_then(|is_due| {
+        is_due
+            .then(|| prepare_pending_window(&mut metadata))
+            .transpose()
+    });
+    let attempted = metadata.clone();
+    let outcome = window.and_then(|window| {
+        window.map_or(Ok(0), |window| {
+            stage_and_publish_batch(cassie, metadata, &window, controls)
+        })
+    });
     if let Err(error) = &outcome {
-        persist_failure(cassie, owner, attempted, error, controls);
+        persist_failure(cassie, owner, &attempted, error, controls);
     }
     outcome.and_then(|deleted| command_count(deleted, controls))
+}
+
+struct PendingWindow {
+    cutoff_us: i64,
+    enforce_at: time::OffsetDateTime,
+    delete_before: time::OffsetDateTime,
+}
+
+fn prepare_pending_window(metadata: &mut RetentionPolicyMeta) -> Result<PendingWindow, QueryError> {
+    let cutoff_us = metadata.pending_cutoff_us.ok_or_else(|| {
+        QueryError::General("scheduled retention has no pending cutoff".to_owned())
+    })?;
+    let enforce_at = super::timestamp_from_micros(cutoff_us)?;
+    let duration = metadata
+        .pending_retention_duration
+        .as_deref()
+        .unwrap_or(&metadata.retention_duration);
+    let delete_before = super::retention_delete_before(enforce_at, duration)?;
+    if metadata.pending_retention_duration.is_none() {
+        metadata.pending_retention_duration = Some(metadata.retention_duration.clone());
+    }
+    Ok(PendingWindow {
+        cutoff_us,
+        enforce_at,
+        delete_before,
+    })
 }
 
 struct StagedRetentionRows {
@@ -109,6 +148,7 @@ struct StagedRetentionRows {
 fn stage_and_publish_batch(
     cassie: &Cassie,
     mut metadata: RetentionPolicyMeta,
+    window: &PendingWindow,
     controls: &QueryExecutionControls,
 ) -> Result<u64, QueryError> {
     if cassie
@@ -120,18 +160,7 @@ fn stage_and_publish_batch(
             "scheduled retention requires row storage".to_owned(),
         ));
     }
-    let cutoff_us = metadata.pending_cutoff_us.ok_or_else(|| {
-        QueryError::General("scheduled retention has no pending cutoff".to_owned())
-    })?;
-    let duration = metadata
-        .pending_retention_duration
-        .as_deref()
-        .ok_or_else(|| {
-            QueryError::General("scheduled retention has no pending duration".to_owned())
-        })?;
-    let enforce_at = super::timestamp_from_micros(cutoff_us)?;
-    let delete_before = enforce_at - super::parse_duration(duration)?;
-    let staged = stage_retention_rows(cassie, &metadata, delete_before, controls)?;
+    let staged = stage_retention_rows(cassie, &metadata, window.delete_before, controls)?;
     let has_more = staged.has_more;
 
     metadata.pending_scanned_rows = metadata
@@ -150,7 +179,7 @@ fn stage_and_publish_batch(
     metadata.state = crate::catalog::RetentionPolicyState::Ready;
     metadata.last_error = None;
     if !has_more {
-        complete_cutoff(&mut metadata, cutoff_us, enforce_at)?;
+        complete_cutoff(&mut metadata, window.cutoff_us, window.enforce_at)?;
     }
     #[cfg(test)]
     super::ownership_tests::reach(super::ownership_tests::Boundary::BeforeBatchPublication);

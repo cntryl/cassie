@@ -1,10 +1,12 @@
-//! A max-one listener retains its actual COPY WHERE worker after client teardown.
+//! Connection, handshake, and worker ownership over a bound pgwire listener.
 use super::*;
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
 use crate::types::Value;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const HANG_GUARD: Duration = Duration::from_secs(10);
 
 async fn frame(socket: &mut tokio::net::TcpStream) -> (u8, Vec<u8>) {
     let tag = socket.read_u8().await.unwrap();
@@ -23,7 +25,7 @@ async fn send(socket: &mut tokio::net::TcpStream, tag: u8, body: &[u8]) {
     socket.write_all(body).await.unwrap();
 }
 
-async fn authenticate(socket: &mut tokio::net::TcpStream, password: &str) {
+async fn submit_password(socket: &mut tokio::net::TcpStream, password: &str) {
     let mut body = 196_608_u32.to_be_bytes().to_vec();
     body.extend_from_slice(b"user\0root\0database\0postgres\0\0");
     socket
@@ -35,13 +37,119 @@ async fn authenticate(socket: &mut tokio::net::TcpStream, password: &str) {
     let mut password = password.as_bytes().to_vec();
     password.push(0);
     send(socket, b'p', &password).await;
+}
+
+async fn startup_result(socket: &mut tokio::net::TcpStream) -> (u8, Vec<u8>) {
     loop {
-        let (tag, body) = frame(socket).await;
-        assert_ne!(tag, b'E', "startup error {body:?}");
-        if tag == b'Z' {
-            break;
+        let response = frame(socket).await;
+        if matches!(response.0, b'E' | b'Z') {
+            return response;
         }
     }
+}
+
+async fn authenticate(socket: &mut tokio::net::TcpStream, password: &str) {
+    submit_password(socket, password).await;
+    let (tag, body) = startup_result(socket).await;
+    assert_eq!(tag, b'Z', "startup error {body:?}");
+}
+
+async fn with_frozen_deadlines<T>(operation: impl Future<Output = T>) -> T {
+    tokio::time::pause();
+    let mut operation = std::pin::pin!(operation);
+    let hang_guard = Instant::now() + HANG_GUARD;
+    let outcome = loop {
+        tokio::select! {
+            biased;
+            outcome = &mut operation => break outcome,
+            // Keep the current-thread driver runnable so virtual time does
+            // not advance while waiting for socket or semaphore events.
+            () = tokio::task::yield_now() => {
+                assert!(Instant::now() < hang_guard, "password admission fixture stalled");
+            }
+        }
+    };
+    tokio::time::resume();
+    outcome
+}
+
+#[test]
+fn should_authenticate_when_a_saturated_password_worker_retires() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut config = CassieRuntimeConfig {
+                password: uuid::Uuid::new_v4().to_string(),
+                ..CassieRuntimeConfig::default()
+            };
+            config.limits.pgwire_max_connections = 2;
+            config.limits.pgwire_max_pending_handshakes = 2;
+            config.limits.max_password_auth_workers = 1;
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+            cassie.startup().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+            let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&cassie),
+                config.clone(),
+                Arc::clone(&shutdown),
+            ));
+            let control = super::super::blocking::cleanup_test_hooks::install(&cassie, false);
+            let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
+            tokio::time::timeout(HANG_GUARD, submit_password(&mut first, &config.password))
+                .await
+                .unwrap();
+            let _ = tokio::time::timeout(HANG_GUARD, control.entered)
+                .await
+                .unwrap()
+                .unwrap();
+
+            // Act
+            let (occupied, (tag, body)) = with_frozen_deadlines(async {
+                let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
+                submit_password(&mut second, &config.password).await;
+                let occupied = loop {
+                    let pgwire = cassie.runtime().snapshot().pgwire;
+                    if pgwire
+                        .admission_events_total
+                        .get("password_worker_saturated")
+                        .is_some_and(|count| *count > 0)
+                    {
+                        break pgwire.active_password_auth_workers;
+                    }
+                    tokio::task::yield_now().await;
+                };
+                control.resume.send(()).unwrap();
+                (occupied, startup_result(&mut second).await)
+            })
+            .await;
+            drop(first);
+            tokio::time::timeout(HANG_GUARD, control.completed)
+                .await
+                .unwrap()
+                .unwrap();
+            shutdown.request();
+            tokio::time::timeout(HANG_GUARD, server)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+
+            // Assert
+            assert_eq!(occupied, 1);
+            assert_eq!(
+                tag,
+                b'Z',
+                "password admission response {}",
+                String::from_utf8_lossy(&body)
+            );
+            assert_eq!(body.as_slice(), b"I");
+        });
 }
 
 #[test]

@@ -1,3 +1,5 @@
+use cassie_core::catalog::MaterializedProjectionState;
+
 use super::{
     check_projection_metadata_persistence_failure_point,
     check_projection_replay_metadata_commit_failure_point, CassieError, Midge, ProjectionMeta,
@@ -371,9 +373,7 @@ impl Midge {
         projection: &str,
         source: &str,
     ) -> Result<Option<(ProjectionMeta, ProjectionMeta)>, CassieError> {
-        use crate::catalog::{
-            MaterializedProjectionState, ProjectionFreshness, ProjectionVerificationState,
-        };
+        use crate::catalog::{ProjectionFreshness, ProjectionVerificationState};
 
         let collection = self.canonical_collection_name(projection);
         // The same-key write conflicts with an active-version publication

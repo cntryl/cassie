@@ -102,11 +102,9 @@ impl CopyFromOperation {
         Cassie::ensure_transaction_recovery(session, &parsed)?;
         session.ensure_transaction_writable()?;
         let started = Instant::now();
-        let mut controls = QueryExecutionControls::with_cancellation(
-            &cassie.runtime().limits(),
-            started,
-            cancellation.unwrap_or_default(),
-        );
+        let mut controls = cassie
+            .runtime()
+            .query_controls_with_cancellation(started, cancellation.unwrap_or_default());
         session.apply_statement_timeout(&mut controls, started);
         cassie.prepare_transaction_read_view(session, &parsed, &controls)?;
         let QueryStatement::Copy(copy) = &parsed.statement else {

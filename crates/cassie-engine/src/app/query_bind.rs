@@ -34,11 +34,9 @@ impl Cassie {
     ) -> Result<Option<std::sync::Arc<super::BoundReadView>>, CassieError> {
         let (cancellation, retention) = authority;
         let started = Instant::now();
-        let mut controls = QueryExecutionControls::with_cancellation(
-            &self.runtime.limits(),
-            started,
-            cancellation.clone(),
-        );
+        let mut controls = self
+            .runtime
+            .query_controls_with_cancellation(started, cancellation.clone());
         session.apply_statement_timeout(&mut controls, started);
         let result = self
             .validate_pgwire_bind_with_controls(

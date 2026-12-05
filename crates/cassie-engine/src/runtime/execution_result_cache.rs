@@ -3,6 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Write};
 use std::mem::size_of;
+use std::sync::Arc;
 
 use crate::app::CassieError;
 use crate::executor::retained_memory::{add, hash_table_bytes, mul};
@@ -15,6 +16,34 @@ use super::{
 };
 
 impl RuntimeState {
+    pub(crate) fn install_shared_cache_reclaimer(
+        self: &Arc<Self>,
+        reclaim_vector: impl Fn() -> bool + Send + Sync + 'static,
+    ) {
+        if let Some(memory) = &self.shared_query_memory {
+            let runtime = Arc::downgrade(self);
+            memory.install_pressure_reclaimer(move || {
+                let sql = runtime
+                    .upgrade()
+                    .is_some_and(|runtime| runtime.try_reclaim_execution_result_cache());
+                reclaim_vector() || sql
+            });
+        }
+    }
+
+    fn try_reclaim_execution_result_cache(&self) -> bool {
+        let Ok(mut cache) = self.execution_result_cache.try_lock() else {
+            return false;
+        };
+        if cache.entries.is_empty() && cache.map_memory.is_none() && cache.order_memory.is_none() {
+            return false;
+        }
+        let retired = std::mem::take(&mut *cache);
+        drop(cache);
+        drop(retired);
+        true
+    }
+
     pub(crate) fn execution_result_cache_lookup_with_controls(
         &self,
         key: &ExecutionResultCacheKey,
@@ -30,7 +59,20 @@ impl RuntimeState {
             self.record_execution_result_cache_miss();
             return Ok(None);
         };
-        let result = entry.result.try_clone_for_query(controls)?;
+        let result = if self.shared_query_memory.is_some() {
+            // Release the cache lock before admitting the requesting owner. On
+            // shared pressure the reserve may retire optional entries from this cache.
+            let result = entry.result.clone();
+            drop(cache);
+            let result = result.try_clone_for_query(controls)?;
+            cache = self
+                .execution_result_cache
+                .lock()
+                .expect("execution result cache");
+            result
+        } else {
+            entry.result.try_clone_for_query(controls)?
+        };
         touch(&mut cache.order, key);
         drop(cache);
         self.record_execution_result_cache_hit();

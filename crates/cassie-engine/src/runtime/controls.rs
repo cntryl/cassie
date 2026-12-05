@@ -110,6 +110,22 @@ impl QueryCancellationHandle {
 }
 
 impl RuntimeState {
+    /// Creates an independent request owner of this runtime's shared allowance.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn query_controls_with_cancellation(
+        &self,
+        started_at: Instant,
+        cancellation: QueryCancellationHandle,
+    ) -> QueryExecutionControls {
+        let budget = self.limits.query_memory_budget_bytes;
+        let memory = self.shared_query_memory.as_ref().map_or_else(
+            || RequestMemory::new(budget),
+            |shared| RequestMemory::with_shared_budget(budget, shared),
+        );
+        QueryExecutionControls::with_memory(&self.limits, started_at, cancellation, memory)
+    }
+
     #[doc(hidden)]
     pub fn record_query_peak_memory(&self, peak_bytes: usize) {
         let mut metrics = self.metrics.lock().expect("runtime metrics");
@@ -318,6 +334,15 @@ impl QueryMemoryReservation {
 }
 
 impl QueryExecutionControls {
+    pub(crate) fn reserve_shared_result_exposure(
+        &self,
+        payload: &QueryMemoryReservation,
+    ) -> Result<Option<cassie_core::request::RequestMemoryExposure>, CassieError> {
+        self.memory
+            .reserve_shared_exposure(payload.as_core())
+            .map_err(memory_budget_error)
+    }
+
     pub(crate) fn observe_ordered_join(&self) -> Self {
         Self {
             statement_state: Arc::new(StatementControlState {
@@ -527,6 +552,20 @@ impl QueryExecutionControls {
         started_at: Instant,
         cancellation: QueryCancellationHandle,
     ) -> Self {
+        Self::with_memory(
+            limits,
+            started_at,
+            cancellation,
+            RequestMemory::new(limits.query_memory_budget_bytes),
+        )
+    }
+
+    fn with_memory(
+        limits: &CassieRuntimeLimits,
+        started_at: Instant,
+        cancellation: QueryCancellationHandle,
+        memory: RequestMemory,
+    ) -> Self {
         let deadline = if limits.query_timeout_ms == 0 {
             None
         } else {
@@ -555,7 +594,7 @@ impl QueryExecutionControls {
                 rest_deadline,
                 ..StatementControlState::default()
             }),
-            memory: RequestMemory::new(limits.query_memory_budget_bytes),
+            memory,
         }
     }
 

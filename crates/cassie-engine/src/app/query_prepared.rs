@@ -7,6 +7,9 @@ pub(super) mod authority_test_hooks;
 #[cfg(test)]
 #[path = "query_prepared/authority_tests.rs"]
 mod authority_tests;
+#[cfg(test)]
+#[path = "query_prepared/refused_admission_tests.rs"]
+mod refused_admission_tests;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -87,11 +90,9 @@ impl Cassie {
         cancellation: &QueryCancellationHandle,
         started: Instant,
     ) -> QueryExecutionControls {
-        let mut controls = QueryExecutionControls::with_cancellation(
-            &self.runtime.limits(),
-            started,
-            cancellation.clone(),
-        );
+        let mut controls = self
+            .runtime
+            .query_controls_with_cancellation(started, cancellation.clone());
         session.apply_statement_timeout(&mut controls, started);
         controls
     }
@@ -416,7 +417,9 @@ impl Cassie {
                 if session.user.is_empty() {
                     return Err(CassieError::Unauthorized);
                 }
-                self.ensure_session_database_access(session)?;
+                // Schema attachment requires an admitted owner. Refusal performs only live checks.
+                self.ensure_session_database_exists(session)?;
+                self.ensure_session_connect_privilege(session)?;
                 if session.is_transaction_failed() {
                     return Err(CassieError::failed_transaction());
                 }

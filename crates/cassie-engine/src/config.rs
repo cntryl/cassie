@@ -1,4 +1,4 @@
-use std::{env, fmt};
+use std::{env, fmt, num::NonZeroUsize};
 
 use crate::embeddings::openai::OpenAiConfig;
 
@@ -40,6 +40,9 @@ pub enum CassieRuntimeConfigError {
 
     #[error("{key} must be a positive integer byte count")]
     InvalidNativeMemoryBytes { key: &'static str },
+
+    #[error("CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES must be a positive integer byte count")]
+    InvalidSharedQueryMemoryBudget,
 
     #[error("{key} must be a positive unsigned millisecond count")]
     InvalidTlsRefreshInterval { key: &'static str },
@@ -184,6 +187,7 @@ pub struct CassieRuntimeLimits {
     pub max_result_rows: usize,
     pub cte_recursion_depth: usize,
     pub query_memory_budget_bytes: usize,
+    pub shared_query_memory_budget_bytes: Option<NonZeroUsize>,
     pub repeatable_read_history_memory_budget_bytes: usize,
     pub execution_result_cache_enabled: ExecutionResultCacheEnabled,
     pub execution_result_cache_max_entries: usize,
@@ -335,6 +339,7 @@ impl Default for CassieRuntimeLimits {
             max_result_rows: 100_000,
             cte_recursion_depth: 64,
             query_memory_budget_bytes: cassie_core::request::DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
+            shared_query_memory_budget_bytes: None,
             repeatable_read_history_memory_budget_bytes: 10 * 1024 * 1024,
             execution_result_cache_enabled: ExecutionResultCacheEnabled::enabled(),
             execution_result_cache_max_entries: 64,

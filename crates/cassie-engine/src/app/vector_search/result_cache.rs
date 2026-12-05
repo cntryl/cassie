@@ -103,6 +103,10 @@ pub(in crate::app) struct VectorResultCache {
 }
 
 impl VectorResultCache {
+    pub(in crate::app) fn has_retained_capacity(&self) -> bool {
+        !self.entries.is_empty() || self.directory_memory.is_some()
+    }
+
     pub(super) fn get(&self, key: &VectorSearchResultCacheKey) -> Option<&QueryResult> {
         self.entries
             .binary_search_by(|entry| entry.key.cmp(key))

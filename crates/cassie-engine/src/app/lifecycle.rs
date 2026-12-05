@@ -185,6 +185,25 @@ impl Cassie {
             limits.repeatable_read_history_memory_budget_bytes,
         )?;
         let runtime = Arc::new(RuntimeState::new(limits)?);
+        let vector_search_result_cache = Arc::new(Mutex::new(
+            super::vector_search::VectorResultCache::default(),
+        ));
+        let vector_cache = Arc::downgrade(&vector_search_result_cache);
+        runtime.install_shared_cache_reclaimer(move || {
+            let Some(cache) = vector_cache.upgrade() else {
+                return false;
+            };
+            let Some(mut locked) = cache.try_lock() else {
+                return false;
+            };
+            if !locked.has_retained_capacity() {
+                return false;
+            }
+            let retired = std::mem::take(&mut *locked);
+            drop(locked);
+            drop(retired);
+            true
+        });
         let catalog = Catalog::new();
         Ok(Self {
             midge,
@@ -201,9 +220,7 @@ impl Cassie {
             feedback_reconciliation_required: Arc::new(AtomicBool::new(false)),
             normalized_vector_cache: Arc::new(Mutex::new(BTreeMap::new())),
             query_embedding_cache: Arc::new(Mutex::new(BTreeMap::new())),
-            vector_search_result_cache: Arc::new(Mutex::new(
-                super::vector_search::VectorResultCache::default(),
-            )),
+            vector_search_result_cache,
             auth_user: "root".to_string(),
             auth_password,
             pgwire_workload_selectors,

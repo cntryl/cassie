@@ -187,8 +187,9 @@ impl Cassie {
     ) -> Result<T, CassieError> {
         let started = Instant::now();
         session.note_operation_worker_started();
-        let mut controls =
-            QueryExecutionControls::with_cancellation(&self.runtime.limits(), started, execution.1);
+        let mut controls = self
+            .runtime
+            .query_controls_with_cancellation(started, execution.1);
         session.apply_statement_timeout(&mut controls, started);
         let quarantine = self.quarantined_sql_result_with_authority(session, sql, &controls);
         #[cfg(test)]
@@ -275,11 +276,9 @@ impl Cassie {
                 "query admission exhausted".to_owned(),
             ));
         };
-        let mut controls = QueryExecutionControls::with_cancellation(
-            &self.runtime.limits(),
-            started,
-            cancellation.clone(),
-        );
+        let mut controls = self
+            .runtime
+            .query_controls_with_cancellation(started, cancellation.clone());
         session.apply_statement_timeout(&mut controls, started);
         #[cfg(test)]
         let authority =

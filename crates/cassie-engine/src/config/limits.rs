@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use super::{
     parse_bool_from, parse_operator_switching_enabled_from, parse_u16_from, parse_u64_from,
     parse_usize_from, parse_usize_min_from, CassieRuntimeConfigError, CassieRuntimeLimits,
@@ -89,6 +91,20 @@ fn parse_admission_limit(
     Ok(permits.max(1))
 }
 
+fn shared_query_memory_budget_from_env(
+    env_reader: &impl Fn(&str) -> Option<String>,
+    fallback: Option<NonZeroUsize>,
+) -> Result<Option<NonZeroUsize>, CassieRuntimeConfigError> {
+    Ok(env_reader("CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES")
+        .map(|raw| {
+            raw.trim()
+                .parse::<NonZeroUsize>()
+                .map_err(|_| CassieRuntimeConfigError::InvalidSharedQueryMemoryBudget)
+        })
+        .transpose()?
+        .or(fallback))
+}
+
 pub(super) fn limits_from_env(
     env_reader: &impl Fn(&str) -> Option<String>,
     defaults: &CassieRuntimeLimits,
@@ -114,6 +130,10 @@ pub(super) fn limits_from_env(
             "CASSIE_QUERY_MEMORY_BUDGET_BYTES",
             defaults.query_memory_budget_bytes,
         ),
+        shared_query_memory_budget_bytes: shared_query_memory_budget_from_env(
+            env_reader,
+            defaults.shared_query_memory_budget_bytes,
+        )?,
         repeatable_read_history_memory_budget_bytes: parse_usize_from(
             env_reader,
             "CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES",
@@ -316,4 +336,36 @@ fn transport_limits_from_env(
         .max(1),
         ..defaults.clone()
     })
+}
+
+#[cfg(test)]
+mod shared_memory_tests {
+    use super::*;
+
+    #[test]
+    fn should_require_positive_shared_query_memory_when_it_is_configured() {
+        // Arrange
+        let defaults = CassieRuntimeLimits::default();
+        let key = "CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES";
+
+        // Act
+        let unset = limits_from_env(&|_| None, &defaults).expect("unset limit");
+        let configured =
+            limits_from_env(&|name| (name == key).then(|| "4096".to_owned()), &defaults)
+                .expect("positive limit");
+        let zero = limits_from_env(&|name| (name == key).then(|| "0".to_owned()), &defaults);
+
+        // Assert
+        assert!(unset.shared_query_memory_budget_bytes.is_none());
+        assert_eq!(
+            configured
+                .shared_query_memory_budget_bytes
+                .map(std::num::NonZeroUsize::get),
+            Some(4096)
+        );
+        assert!(matches!(
+            zero,
+            Err(CassieRuntimeConfigError::InvalidSharedQueryMemoryBudget)
+        ));
+    }
 }

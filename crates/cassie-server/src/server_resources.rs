@@ -1,4 +1,5 @@
 use cassie::{CassieError, CassieRuntimeConfig};
+use std::num::NonZeroUsize;
 
 #[cfg(any(target_os = "linux", test))]
 use std::io;
@@ -43,6 +44,9 @@ pub(super) fn configure(config: &mut CassieRuntimeConfig) -> Result<(), CassieEr
             cgroup_memory_limit_bytes = memory_limit,
             effective_cpus = parallelism,
             query_memory_budget_bytes = limits.query_memory_budget_bytes,
+            shared_query_memory_budget_bytes = limits
+                .shared_query_memory_budget_bytes
+                .map_or(0, NonZeroUsize::get),
             execution_result_cache_max_bytes = limits.execution_result_cache_max_bytes,
             repeatable_read_history_memory_budget_bytes =
                 limits.repeatable_read_history_memory_budget_bytes,
@@ -74,14 +78,13 @@ fn apply_container_limits(
     let Some(memory_limit) = memory_limit else {
         return Ok(());
     };
-    let query_allowance = memory_limit / 8;
-    if query_allowance == 0 {
+    let Some(query_allowance) = NonZeroUsize::new(memory_limit / 8) else {
         return Err(CassieError::ResourceLimit(format!(
             "cgroup memory limit of {memory_limit} bytes cannot fit native storage and query budgets"
         )));
-    }
+    };
     if !cloud_storage {
-        let storage_cap = query_allowance * 3;
+        let storage_cap = query_allowance.get() * 3;
         config.storage_memory_budget_bytes = Some(
             config
                 .storage_memory_budget_bytes
@@ -96,8 +99,14 @@ fn apply_container_limits(
     limits.repeatable_read_history_memory_budget_bytes = limits
         .repeatable_read_history_memory_budget_bytes
         .min(auxiliary_cap);
-    limits.query_memory_budget_bytes = limits.query_memory_budget_bytes.min(query_allowance);
-    let worker_cap = query_allowance / limits.query_memory_budget_bytes.max(1);
+    let shared_query_budget = limits
+        .shared_query_memory_budget_bytes
+        .map_or(query_allowance, |requested| requested.min(query_allowance));
+    limits.shared_query_memory_budget_bytes = Some(shared_query_budget);
+    limits.query_memory_budget_bytes = limits
+        .query_memory_budget_bytes
+        .min(shared_query_budget.get());
+    let worker_cap = shared_query_budget.get() / limits.query_memory_budget_bytes.max(1);
     let cpu_cap = parallelism.max(1);
     limits.max_query_workers = limits.max_query_workers.min(cpu_cap).min(worker_cap);
     limits.parallel_scan_workers = limits.parallel_scan_workers.min(cpu_cap);
@@ -405,6 +414,13 @@ mod tests {
         // Assert
         assert_eq!(config.storage_memory_budget_bytes, Some(192 * MIB));
         assert_eq!(config.limits.query_memory_budget_bytes, 64 * MIB);
+        assert_eq!(
+            config
+                .limits
+                .shared_query_memory_budget_bytes
+                .map(std::num::NonZeroUsize::get),
+            Some(64 * MIB)
+        );
         assert_eq!(config.limits.execution_result_cache_max_bytes, 16 * MIB);
         assert_eq!(config.limits.max_query_workers, 1);
         assert_eq!(config.limits.parallel_scan_workers, 1);
@@ -432,6 +448,33 @@ mod tests {
         assert_eq!(config.limits.query_memory_budget_bytes, 24 * MIB);
         assert_eq!(config.limits.max_query_workers, 2);
         assert_eq!(config.limits.rest_max_blocking_workers, 2);
+    }
+
+    #[test]
+    fn should_cap_an_explicit_shared_query_memory_limit_at_the_container_allowance() {
+        // Arrange
+        let profiles = [(4 * MIB, 4 * MIB), (128 * MIB, 64 * MIB)];
+
+        // Act
+        let limits = profiles.map(|(requested, _)| {
+            let mut config = CassieRuntimeConfig::default();
+            config.limits.shared_query_memory_budget_bytes = std::num::NonZeroUsize::new(requested);
+            apply_container_limits(&mut config, Some(512 * MIB), 8, None, true)
+                .expect("finite cloud profile");
+            config.limits
+        });
+
+        // Assert
+        for (limits, (_, expected)) in limits.iter().zip(profiles) {
+            assert_eq!(
+                limits
+                    .shared_query_memory_budget_bytes
+                    .map(std::num::NonZeroUsize::get),
+                Some(expected)
+            );
+            assert!(limits.query_memory_budget_bytes <= expected);
+            assert!(limits.max_query_workers >= 1);
+        }
     }
 
     #[test]
@@ -472,6 +515,7 @@ mod tests {
 
         // Assert
         assert!(config.storage_memory_budget_bytes.is_none());
+        assert!(config.limits.shared_query_memory_budget_bytes.is_none());
         assert_eq!(config.limits.max_query_workers, 64);
         assert_eq!(config.limits.pgwire_max_connections, 256);
     }

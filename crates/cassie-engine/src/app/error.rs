@@ -192,6 +192,11 @@ pub enum CassieError {
     #[error("query canceled")]
     QueryCanceled,
 
+    /// Explicit cancellation after the REST timer fired and SQL succeeded.
+    #[doc(hidden)]
+    #[error("query canceled")]
+    RestResponseCanceled,
+
     #[error("resource limit exceeded: {0}")]
     ResourceLimit(String),
 
@@ -337,7 +342,7 @@ impl CassieError {
             },
             Self::DeadlineExceeded | Self::ExplainReportDeadlineExceeded => timeout_descriptor(),
             Self::RestDeadlineExceeded => deadline_descriptor(408, self.to_string()),
-            Self::QueryCanceled => cancellation_descriptor(),
+            Self::QueryCanceled | Self::RestResponseCanceled => cancellation_descriptor(),
             Self::ResourceLimit(message) => resource_limit_descriptor(message.clone()),
             Self::Execution(message) => execution_descriptor(message),
             Self::Configuration(_) => service_unavailable_descriptor("58030", self.to_string()),

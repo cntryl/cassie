@@ -16,6 +16,13 @@ enum CancellationState {
     Active,
     Explicit,
     RestDeadline,
+    RestDeadlineThenExplicit,
+}
+
+impl CancellationState {
+    fn began_with_rest_deadline(state: u8) -> bool {
+        state == Self::RestDeadline as u8 || state == Self::RestDeadlineThenExplicit as u8
+    }
 }
 
 /// Shared cancellation state for one request.
@@ -42,22 +49,32 @@ impl RequestCancellation {
     }
 
     pub fn cancel(&self) {
-        self.cancel_if_active(CancellationState::Explicit);
+        let first = self.state.compare_exchange(
+            CancellationState::Active as u8,
+            CancellationState::Explicit as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        if first == Err(CancellationState::RestDeadline as u8) {
+            let _ = self.state.compare_exchange(
+                CancellationState::RestDeadline as u8,
+                CancellationState::RestDeadlineThenExplicit as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+        self.signal.send_replace(true);
     }
 
     /// Signals the REST timer and reports whether it first canceled the request.
     #[doc(hidden)]
     #[must_use]
     pub fn cancel_for_rest_deadline(&self) -> bool {
-        self.cancel_if_active(CancellationState::RestDeadline)
-    }
-
-    fn cancel_if_active(&self, state: CancellationState) -> bool {
         let was_active = self
             .state
             .compare_exchange(
                 CancellationState::Active as u8,
-                state as u8,
+                CancellationState::RestDeadline as u8,
                 Ordering::AcqRel,
                 Ordering::Acquire,
             )
@@ -74,7 +91,7 @@ impl RequestCancellation {
     #[doc(hidden)]
     #[must_use]
     pub fn canceled_by_rest_deadline(&self) -> bool {
-        self.state.load(Ordering::Acquire) == CancellationState::RestDeadline as u8
+        CancellationState::began_with_rest_deadline(self.state.load(Ordering::Acquire))
     }
 
     /// Subscribes to the live request signal, including cancellation that happened earlier.
@@ -180,6 +197,33 @@ impl<'a> Interruption<'a> {
         self.cancellation
     }
 
+    /// Reports a cancellation that applies to this phase, independent of its deadline.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_canceled(&self) -> bool {
+        let state = self.cancellation.state.load(Ordering::Acquire);
+        self.observes_explicit_cancellation(state) || self.observes_rest_cancellation(state)
+    }
+
+    /// Identifies a late explicit cancellation after this phase has retired the REST timer.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn canceled_after_retired_rest_deadline(&self) -> bool {
+        !self.observe_rest_timer
+            && self.cancellation.state.load(Ordering::Acquire)
+                == CancellationState::RestDeadlineThenExplicit as u8
+    }
+
+    fn observes_explicit_cancellation(&self, state: u8) -> bool {
+        state == CancellationState::Explicit as u8
+            || (!self.observe_rest_timer
+                && state == CancellationState::RestDeadlineThenExplicit as u8)
+    }
+
+    fn observes_rest_cancellation(&self, state: u8) -> bool {
+        self.observe_rest_timer && CancellationState::began_with_rest_deadline(state)
+    }
+
     /// Checks whether cancellation or the request deadline has been reached.
     ///
     /// # Errors
@@ -187,7 +231,7 @@ impl<'a> Interruption<'a> {
     /// [`InterruptionError::DeadlineExceeded`] when the deadline has passed.
     pub fn check(&self) -> Result<(), InterruptionError> {
         let state = self.cancellation.state.load(Ordering::Acquire);
-        if state == CancellationState::Explicit as u8 {
+        if self.observes_explicit_cancellation(state) {
             return Err(InterruptionError::Canceled);
         }
         // A REST timer wakes the worker, whose effective deadline may be earlier.
@@ -197,7 +241,7 @@ impl<'a> Interruption<'a> {
         {
             return Err(InterruptionError::DeadlineExceeded);
         }
-        if self.observe_rest_timer && state == CancellationState::RestDeadline as u8 {
+        if self.observes_rest_cancellation(state) {
             return Err(InterruptionError::Canceled);
         }
         Ok(())

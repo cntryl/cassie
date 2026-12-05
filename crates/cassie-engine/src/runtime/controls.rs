@@ -416,6 +416,9 @@ impl QueryExecutionControls {
     pub fn check_interruption(&self) -> Result<(), CassieError> {
         let interruption = self.interruption();
         interruption.check().map_err(|error| match error {
+            InterruptionError::Canceled if interruption.canceled_after_retired_rest_deadline() => {
+                CassieError::RestResponseCanceled
+            }
             InterruptionError::Canceled => CassieError::QueryCanceled,
             InterruptionError::DeadlineExceeded
                 if interruption.deadline_origin() == DeadlineOrigin::Rest =>
@@ -645,7 +648,7 @@ impl QueryExecutionControls {
 
     #[must_use]
     pub fn is_canceled(&self) -> bool {
-        self.cancellation.is_canceled()
+        self.interruption().is_canceled()
     }
 
     /// # Errors

@@ -496,14 +496,15 @@ impl RestRequestExecution {
                 }
                 tokio::time::sleep_until(deadline).await;
             } => {
-                disconnect.0 = None;
                 runtime.record_rest_admission("worker_timeout");
                 let canceled_by_timer = cancellation.cancel_for_rest_deadline();
+                let result = worker.await;
+                disconnect.0 = None;
                 finish_worker(
                     &runtime,
                     operation_name,
                     started_at,
-                    worker.await,
+                    result,
                     canceled_by_timer,
                 )
             }
@@ -699,6 +700,8 @@ fn finish_worker<T>(
                 runtime.record_rest_admission("authentication_throttled");
             }
             runtime.record_rest_boundary_error(operation_name, started_at.elapsed());
+            // The legacy fallback covers active SQL cancellation. Explicit
+            // cancellation of a completed SQL response has its own error.
             if matches!(error, CassieError::RestDeadlineExceeded)
                 || canceled_by_timer && matches!(error, CassieError::QueryCanceled)
             {

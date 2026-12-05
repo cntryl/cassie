@@ -82,8 +82,15 @@ pub(super) fn open_config_with_memory_limits(
     data_dir: &Path,
     budget: Option<usize>,
     memtable: Option<usize>,
+    on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
 ) -> Result<StorageConfig, CassieError> {
-    open_config_from_with_memory_limits(data_dir, &|key| env::var(key).ok(), budget, memtable)
+    open_config_from_with_lease_loss(
+        data_dir,
+        &|key| env::var(key).ok(),
+        budget,
+        memtable,
+        on_lease_loss,
+    )
 }
 
 fn open_config_from_with_memory_limits(
@@ -91,6 +98,16 @@ fn open_config_from_with_memory_limits(
     read_env: &impl Fn(&str) -> Option<String>,
     budget: Option<usize>,
     memtable: Option<usize>,
+) -> Result<StorageConfig, CassieError> {
+    open_config_from_with_lease_loss(data_dir, read_env, budget, memtable, None)
+}
+
+fn open_config_from_with_lease_loss(
+    data_dir: &Path,
+    read_env: &impl Fn(&str) -> Option<String>,
+    budget: Option<usize>,
+    memtable: Option<usize>,
+    on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
 ) -> Result<StorageConfig, CassieError> {
     let writer_handoff = writer_handoff_from_env(read_env)?;
     let mode = storage_mode_from(read_env);
@@ -123,9 +140,14 @@ fn open_config_from_with_memory_limits(
             )))
         }
     };
-    let builder = match writer_handoff {
-        Some(handoff) => builder.writer_handoff(handoff.midge_config()),
-        None => builder,
+    // A directed replacement can also retire the incumbent's native lease.
+    // Its deployment generation remains owned by the operator.
+    let builder = match (writer_handoff, on_lease_loss) {
+        (Some(handoff), _) => builder.writer_handoff(handoff.midge_config()),
+        (None, Some(notify)) if write_policy == WritePolicy::CloudBackground => {
+            builder.on_lease_loss(notify)
+        }
+        _ => builder,
     };
     let (budget, memtable) = if write_policy == WritePolicy::CloudBackground {
         // Lowering Midge 0.7 cloud memory can reject previously acknowledged WAL during replay.

@@ -121,7 +121,7 @@ enum WriteGateName {
 
 pub struct Midge {
     pub(super) engine: Engine,
-    write_policy: super::storage_config::WritePolicy,
+    pub(super) write_policy: super::storage_config::WritePolicy,
     pub(super) native_memory_configuration: NativeMemoryConfiguration,
     compatibility_gate: Mutex<Option<storage_compatibility::Compatibility>>,
     compatibility_is_memory: bool,

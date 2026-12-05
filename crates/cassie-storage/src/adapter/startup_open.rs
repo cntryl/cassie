@@ -21,6 +21,13 @@ impl EnvironmentOpenFailure {
 }
 
 impl Midge {
+    /// Reports when cloud storage can no longer serve reads under its native owner.
+    #[must_use]
+    pub fn cloud_writer_unavailable(&self) -> bool {
+        self.write_policy == storage_config::WritePolicy::CloudBackground
+            && !self.engine.is_primary_lease_healthy()
+    }
+
     /// Reports whether environment-selected storage uses the cloud replay profile.
     #[doc(hidden)]
     #[must_use]
@@ -38,8 +45,27 @@ impl Midge {
         budget: Option<usize>,
         memtable: Option<usize>,
     ) -> Result<Self, EnvironmentOpenFailure> {
-        let config = storage_config::open_config_with_memory_limits(data_dir, budget, memtable)
-            .map_err(EnvironmentOpenFailure::Terminal)?;
+        Self::open_environment_storage_with_lease_loss(data_dir, database, budget, memtable, None)
+    }
+
+    /// Opens storage with an optional notification for ordinary cloud writer lease loss.
+    /// # Errors
+    /// Returns the configuration error or exact native open error.
+    #[doc(hidden)]
+    pub fn open_environment_storage_with_lease_loss(
+        data_dir: &Path,
+        database: &str,
+        budget: Option<usize>,
+        memtable: Option<usize>,
+        on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> Result<Self, EnvironmentOpenFailure> {
+        let config = storage_config::open_config_with_memory_limits(
+            data_dir,
+            budget,
+            memtable,
+            on_lease_loss,
+        )
+        .map_err(EnvironmentOpenFailure::Terminal)?;
         let handoff = config.writer_handoff.is_some();
         let ordinary_cloud =
             !handoff && matches!(config.open_options.storage(), Storage::Cloud { .. });

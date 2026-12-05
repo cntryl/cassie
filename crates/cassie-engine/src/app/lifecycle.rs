@@ -100,15 +100,40 @@ impl Cassie {
         data_dir: impl AsRef<Path>,
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, ServerOpenFailure> {
+        Self::try_open_for_server_inner(data_dir.as_ref(), runtime_config, None)
+    }
+
+    /// Attempts a server open with a nonblocking native cloud lease-loss notification.
+    /// # Errors
+    /// Separates an ordinary cloud writer-lease conflict from other startup failures.
+    #[doc(hidden)]
+    pub fn try_open_for_server_with_lease_loss(
+        data_dir: impl AsRef<Path>,
+        runtime_config: CassieRuntimeConfig,
+        on_lease_loss: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, ServerOpenFailure> {
+        Self::try_open_for_server_inner(
+            data_dir.as_ref(),
+            runtime_config,
+            Some(Box::new(on_lease_loss)),
+        )
+    }
+
+    fn try_open_for_server_inner(
+        data_dir: &Path,
+        runtime_config: CassieRuntimeConfig,
+        on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> Result<Self, ServerOpenFailure> {
         runtime_config
             .limits
             .validate_admission_limits()
             .map_err(|error| ServerOpenFailure::Terminal(Box::new(error.into())))?;
-        let midge = Midge::open_environment_storage(
-            data_dir.as_ref(),
+        let midge = Midge::open_environment_storage_with_lease_loss(
+            data_dir,
             &runtime_config.database,
             runtime_config.storage_memory_budget_bytes,
             runtime_config.storage_memtable_size_bytes,
+            on_lease_loss,
         )
         .map_err(|failure| match failure {
             EnvironmentOpenFailure::CloudLeaseHeld(error) => {

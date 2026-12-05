@@ -409,7 +409,7 @@ fn should_share_retained_write_admission_across_open_transactions() {
 }
 
 #[test]
-fn should_admit_and_retire_conflict_intent_payloads_with_their_savepoint_owners() {
+fn should_track_conflict_intent_memory_through_savepoint_retirement() {
     // Arrange
     let mut config = cassie::config::CassieRuntimeConfig::default();
     config.limits.execution_result_cache_enabled =
@@ -498,7 +498,7 @@ fn should_retire_conflict_intent_on_disconnect() {
 }
 
 #[test]
-fn should_discard_only_truncated_conflict_intents_and_restore_them_at_savepoint() {
+fn should_restore_discarded_conflict_intents_from_a_savepoint() {
     // Arrange
     with_two_collections("transaction_stage_truncate_intents", |cassie, session| {
         let execute = |sql| {

@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1924,
-    "rust_files": 1885,
-    "rust_test_declarations": 12036,
+    "files": 1927,
+    "rust_files": 1888,
+    "rust_test_declarations": 12045,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12063,
+    "registered_rust_instances": 12072,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -56288,6 +56288,68 @@
         {
           "suite": "domain_models",
           "name": "time_series_index_completeness::should_leave_time_series_membership_intact_after_refused_startup_repair"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "domain_models",
+        "category": "time_series/indexes",
+        "directory": "tests/domain_models/time_series/indexes",
+        "file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs::should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_scan",
+      "name": "should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_scan",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
+      "line": 539,
+      "end_line": 593,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "domain_models",
+          "name": "time_series_index_completeness::should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_scan"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "domain_models",
+        "category": "time_series/indexes",
+        "directory": "tests/domain_models/time_series/indexes",
+        "file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs::should_keep_the_duplicate_membership_diagnostic_during_time_series_restart",
+      "name": "should_keep_the_duplicate_membership_diagnostic_during_time_series_restart",
+      "current_file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
+      "line": 596,
+      "end_line": 638,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "domain_models",
+          "name": "time_series_index_completeness::should_keep_the_duplicate_membership_diagnostic_during_time_series_restart"
         }
       ],
       "attributes": [
@@ -114567,6 +114629,37 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/aggregates/windows/partition_resources.rs::should_recover_the_same_wire_session_given_scalar_window_cancellation_and_refusal",
+      "name": "should_recover_the_same_wire_session_given_scalar_window_cancellation_and_refusal",
+      "current_file": "tests/pgwire_extended/aggregates/windows/partition_resources.rs",
+      "line": 45,
+      "end_line": 81,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::postgresql18_window_function_wire::partition_resources::should_recover_the_same_wire_session_given_scalar_window_cancellation_and_refusal"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "aggregates/windows",
+        "directory": "tests/pgwire_extended/aggregates/windows",
+        "file": "tests/pgwire_extended/aggregates/windows/partition_resources.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/aggregates/windows/statistical_filter.rs::should_preserve_statistical_window_result_identities_across_wire_formats",
       "name": "should_preserve_statistical_window_result_identities_across_wire_formats",
       "current_file": "tests/pgwire_extended/aggregates/windows/statistical_filter.rs",
@@ -114663,8 +114756,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_report_ntile_partition_buckets_with_int4_identity",
       "name": "should_report_ntile_partition_buckets_with_int4_identity",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 53,
-      "end_line": 72,
+      "line": 56,
+      "end_line": 75,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114694,8 +114787,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_report_percent_rank_peer_values_with_float8_identity",
       "name": "should_report_percent_rank_peer_values_with_float8_identity",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 75,
-      "end_line": 94,
+      "line": 78,
+      "end_line": 97,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114725,8 +114818,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_report_cume_dist_peer_values_with_float8_identity",
       "name": "should_report_cume_dist_peer_values_with_float8_identity",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 97,
-      "end_line": 116,
+      "line": 100,
+      "end_line": 119,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114756,8 +114849,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_infer_ntile_bucket_parameters_as_int4",
       "name": "should_infer_ntile_bucket_parameters_as_int4",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 119,
-      "end_line": 150,
+      "line": 122,
+      "end_line": 153,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114787,8 +114880,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_infer_integer_window_arguments_as_int4",
       "name": "should_infer_integer_window_arguments_as_int4",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 153,
-      "end_line": 197,
+      "line": 156,
+      "end_line": 200,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114818,8 +114911,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_infer_window_default_parameters_as_int4",
       "name": "should_infer_window_default_parameters_as_int4",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 200,
-      "end_line": 243,
+      "line": 203,
+      "end_line": 246,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114849,8 +114942,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_infer_lag_lead_parameters_from_explicit_default_types",
       "name": "should_infer_lag_lead_parameters_from_explicit_default_types",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 246,
-      "end_line": 297,
+      "line": 249,
+      "end_line": 300,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114880,8 +114973,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_resolve_unknown_lag_lead_value_defaults_as_text",
       "name": "should_resolve_unknown_lag_lead_value_defaults_as_text",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 300,
-      "end_line": 365,
+      "line": 303,
+      "end_line": 368,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114911,8 +115004,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_reject_bigint_window_offset_parameters_with_undefined_function_sqlstate",
       "name": "should_reject_bigint_window_offset_parameters_with_undefined_function_sqlstate",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 368,
-      "end_line": 401,
+      "line": 371,
+      "end_line": 404,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114942,8 +115035,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_reject_incompatible_lag_default_parameter_types",
       "name": "should_reject_incompatible_lag_default_parameter_types",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 404,
-      "end_line": 427,
+      "line": 407,
+      "end_line": 430,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114973,8 +115066,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_reject_unsupported_string_default_for_integer_value",
       "name": "should_reject_unsupported_string_default_for_integer_value",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 430,
-      "end_line": 453,
+      "line": 433,
+      "end_line": 456,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115004,8 +115097,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_reject_unsupported_string_value_for_integer_default",
       "name": "should_reject_unsupported_string_value_for_integer_default",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 456,
-      "end_line": 479,
+      "line": 459,
+      "end_line": 482,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115035,8 +115128,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_reject_bigint_ntile_parameter_with_undefined_function_sqlstate",
       "name": "should_reject_bigint_ntile_parameter_with_undefined_function_sqlstate",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 482,
-      "end_line": 505,
+      "line": 485,
+      "end_line": 508,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115066,8 +115159,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_reject_zero_ntile_bucket_count_with_invalid_parameter_sqlstate",
       "name": "should_reject_zero_ntile_bucket_count_with_invalid_parameter_sqlstate",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 508,
-      "end_line": 518,
+      "line": 511,
+      "end_line": 521,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115097,8 +115190,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_return_null_for_null_ntile_bucket_count",
       "name": "should_return_null_for_null_ntile_bucket_count",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 521,
-      "end_line": 540,
+      "line": 524,
+      "end_line": 543,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115128,8 +115221,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_reject_bigint_ntile_argument_with_undefined_function_sqlstate",
       "name": "should_reject_bigint_ntile_argument_with_undefined_function_sqlstate",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 543,
-      "end_line": 553,
+      "line": 546,
+      "end_line": 556,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115159,8 +115252,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_apply_lag_offset_defaults_as_int4_results",
       "name": "should_apply_lag_offset_defaults_as_int4_results",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 556,
-      "end_line": 575,
+      "line": 559,
+      "end_line": 578,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115190,8 +115283,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_apply_lead_offset_defaults_as_int4_results",
       "name": "should_apply_lead_offset_defaults_as_int4_results",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 578,
-      "end_line": 597,
+      "line": 581,
+      "end_line": 600,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115221,8 +115314,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_report_nth_value_frame_result_with_int4_identity",
       "name": "should_report_nth_value_frame_result_with_int4_identity",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 600,
-      "end_line": 620,
+      "line": 603,
+      "end_line": 623,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -115252,8 +115345,8 @@
       "id": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs::should_reject_nonpositive_nth_value_with_sqlstate_22016",
       "name": "should_reject_nonpositive_nth_value_with_sqlstate_22016",
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
-      "line": 623,
-      "end_line": 632,
+      "line": 626,
+      "end_line": 635,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -181096,8 +181189,8 @@
       "id": "tests/pgwire_extended/parameters/parameter_admission.rs::should_reject_parse_metadata_before_publication_when_shared_budget_is_exceeded",
       "name": "should_reject_parse_metadata_before_publication_when_shared_budget_is_exceeded",
       "current_file": "tests/pgwire_extended/parameters/parameter_admission.rs",
-      "line": 11,
-      "end_line": 118,
+      "line": 14,
+      "end_line": 121,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -181586,6 +181679,37 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/parameters/request_admission.rs::should_restore_wire_request_admission_when_another_connection_disconnects",
+      "name": "should_restore_wire_request_admission_when_another_connection_disconnects",
+      "current_file": "tests/pgwire_extended/parameters/request_admission.rs",
+      "line": 19,
+      "end_line": 64,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "parameter_admission::request_admission::should_restore_wire_request_admission_when_another_connection_disconnects"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "parameters",
+        "directory": "tests/pgwire_extended/parameters",
+        "file": "tests/pgwire_extended/parameters/request_admission.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -251026,7 +251150,7 @@
       "name": "should_retain_registered_worker_after_rest_client_disconnects",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
       "line": 10,
-      "end_line": 72,
+      "end_line": 78,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -251056,8 +251180,8 @@
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_return_gateway_timeout_for_admin_query_deadlines",
       "name": "should_return_gateway_timeout_for_admin_query_deadlines",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
-      "line": 75,
-      "end_line": 146,
+      "line": 81,
+      "end_line": 151,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -251087,8 +251211,8 @@
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_acknowledge_admin_query_cancellation_before_returning",
       "name": "should_acknowledge_admin_query_cancellation_before_returning",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
-      "line": 149,
-      "end_line": 257,
+      "line": 154,
+      "end_line": 262,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -251118,8 +251242,8 @@
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_return_conflicting_status_given_duplicate_completed_operation_id",
       "name": "should_return_conflicting_status_given_duplicate_completed_operation_id",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
-      "line": 260,
-      "end_line": 338,
+      "line": 265,
+      "end_line": 343,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -251264,6 +251388,37 @@
         "category": "queries",
         "directory": "tests/rest/queries",
         "file": "tests/rest/queries/property_graphs.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/rest/queries/admin_query/request_admission.rs::should_readmit_json_decode_when_a_fragmented_rest_request_disconnects",
+      "name": "should_readmit_json_decode_when_a_fragmented_rest_request_disconnects",
+      "current_file": "tests/rest/queries/admin_query/request_admission.rs",
+      "line": 15,
+      "end_line": 62,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "rest",
+          "name": "rest_admin_query::request_admission::should_readmit_json_decode_when_a_fragmented_rest_request_disconnects"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "rest",
+        "category": "queries",
+        "directory": "tests/rest/queries",
+        "file": "tests/rest/queries/request_admission.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -285166,6 +285321,99 @@
         {
           "suite": "sql_mutations",
           "name": "transaction_staging::should_share_retained_write_admission_across_open_transactions"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/transaction_staging.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/transaction_staging.rs::should_track_conflict_intent_memory_through_savepoint_retirement",
+      "name": "should_track_conflict_intent_memory_through_savepoint_retirement",
+      "current_file": "tests/sql_mutations/transactions/transaction_staging.rs",
+      "line": 412,
+      "end_line": 470,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "transaction_staging::should_track_conflict_intent_memory_through_savepoint_retirement"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/transaction_staging.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/transaction_staging.rs::should_retire_conflict_intent_on_disconnect",
+      "name": "should_retire_conflict_intent_on_disconnect",
+      "current_file": "tests/sql_mutations/transactions/transaction_staging.rs",
+      "line": 473,
+      "end_line": 498,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "transaction_staging::should_retire_conflict_intent_on_disconnect"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "transactions",
+        "directory": "tests/sql_mutations/transactions",
+        "file": "tests/sql_mutations/transactions/transaction_staging.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/transactions/transaction_staging.rs::should_restore_discarded_conflict_intents_from_a_savepoint",
+      "name": "should_restore_discarded_conflict_intents_from_a_savepoint",
+      "current_file": "tests/sql_mutations/transactions/transaction_staging.rs",
+      "line": 501,
+      "end_line": 532,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "transaction_staging::should_restore_discarded_conflict_intents_from_a_savepoint"
         }
       ],
       "attributes": [
@@ -369192,6 +369440,37 @@
       }
     },
     {
+      "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_completeness.rs::should_validate_ivfflat_after_writes_leave_unchanged_vectors_at_prior_generations",
+      "name": "should_validate_ivfflat_after_writes_leave_unchanged_vectors_at_prior_generations",
+      "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_completeness.rs",
+      "line": 336,
+      "end_line": 397,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "ivfflat_completeness::should_validate_ivfflat_after_writes_leave_unchanged_vectors_at_prior_generations"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "indexes/ivfflat",
+        "directory": "tests/vector_embeddings/indexes/ivfflat",
+        "file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_completeness.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_clean_batched_ivfflat_sidecars_after_failed_publication_retry",
       "name": "should_clean_batched_ivfflat_sidecars_after_failed_publication_retry",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
@@ -379825,9 +380104,9 @@
       "current_file": "tests/domain_models/time_series/indexes/time_series_index_completeness.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 536,
-      "sha256": "e43b2615abed27699cba6b349d9b276972a2e2e614a1ea7c7876f922f1456e7e",
-      "test_declarations": 12,
+      "lines": 638,
+      "sha256": "7c91e326ee347b59926622b0d2479543826317acd329bcdc9bc9f332d8b967c2",
+      "test_declarations": 14,
       "registered_suites": [
         "domain_models"
       ],
@@ -384791,6 +385070,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/pgwire_extended/aggregates/windows/partition_resources.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 229,
+      "sha256": "089858d1dbe36bfff2751ad63c93a4b500313c9493b28f4cd5532d47b800b38d",
+      "test_declarations": 1,
+      "registered_suites": [
+        "pgwire_extended"
+      ],
+      "destinations": [
+        "tests/pgwire_extended/aggregates/windows/partition_resources.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/pgwire_extended/aggregates/windows/statistical_filter.rs",
       "role": "test_module",
       "action": "keep",
@@ -384809,8 +385103,8 @@
       "current_file": "tests/pgwire_extended/aggregates/windows/window_function_wire.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 632,
-      "sha256": "fd939cfe25b12f7f2f3e0262ce89e8b3cf092d6bc301461fbe34dc00cfac060e",
+      "lines": 635,
+      "sha256": "d30bd59798a7c570dd8aca403286966aa1bc0894c5f693e94fc177a0064a3bca",
       "test_declarations": 20,
       "registered_suites": [
         "pgwire_extended"
@@ -387963,8 +388257,8 @@
       "current_file": "tests/pgwire_extended/parameters/parameter_admission.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 118,
-      "sha256": "02adf9e21f8878afc7854bae9058a3883d7420319814e7a054416d532e2d9c59",
+      "lines": 121,
+      "sha256": "a8c412d1ead8b1b0d55896f232491cd9446f6a30936fe87b10a2837e3c4ba01d",
       "test_declarations": 1,
       "registered_suites": [
         "pgwire_extended"
@@ -388031,6 +388325,21 @@
       ],
       "destinations": [
         "tests/pgwire_extended/parameters/parameter_slot_completeness.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/pgwire_extended/parameters/request_admission.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 196,
+      "sha256": "1774ccf46d022a42883e8490494fcc95fa70d41ad7825accb48d32cff9e578fd",
+      "test_declarations": 1,
+      "registered_suites": [
+        "pgwire_extended"
+      ],
+      "destinations": [
+        "tests/pgwire_extended/parameters/request_admission.rs"
       ],
       "line_limit": 1000
     },
@@ -393553,8 +393862,8 @@
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 338,
-      "sha256": "b7cfc599ff851f33556fe0a2f582f94a27e37a67a4674d760fb7a59e95b5e299",
+      "lines": 343,
+      "sha256": "5a99a360d05c7d8af70083324e9c301035970ca86bf2695073517fa69b710281",
       "test_declarations": 4,
       "registered_suites": [
         "rest"
@@ -393583,8 +393892,8 @@
       "current_file": "tests/rest/queries/admin_query/mod.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 221,
-      "sha256": "908307bf2b04db586c6483542087a99a20b9e462eb4637e4bfd6e84c61198145",
+      "lines": 223,
+      "sha256": "e8b58d4cbaca76b9455dfa7ca7a3dc7e853aedb00eff2a14b549ad3c37cdc430",
       "test_declarations": 0,
       "registered_suites": [
         "rest"
@@ -393606,6 +393915,21 @@
       ],
       "destinations": [
         "tests/rest/queries/property_graphs.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/rest/queries/admin_query/request_admission.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 127,
+      "sha256": "486d173903020b9a4f08b8a90f5da64f78d30c8f144cbc78f3d530aa55855899",
+      "test_declarations": 1,
+      "registered_suites": [
+        "rest"
+      ],
+      "destinations": [
+        "tests/rest/queries/request_admission.rs"
       ],
       "line_limit": 1000
     },
@@ -396088,9 +396412,9 @@
       "current_file": "tests/sql_mutations/transactions/transaction_staging.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 409,
-      "sha256": "2f83f75fb86411ba16722a2d980e5da202be3ab354d43c4470b39126445464bd",
-      "test_declarations": 7,
+      "lines": 532,
+      "sha256": "0fb125051b13de3997c907897596e9aca774ee8ce759f4a93d72a31561434069",
+      "test_declarations": 10,
       "registered_suites": [
         "sql_mutations"
       ],
@@ -402537,9 +402861,9 @@
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_completeness.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 333,
-      "sha256": "79e22836494d1cd696873813d3f09c563b86624030b8b218c6aa595ffc3dcf5d",
-      "test_declarations": 6,
+      "lines": 397,
+      "sha256": "da10d5892195775db4cb0cbd95cbf3f874a9d0f804c7eef3317527d4fd3984e2",
+      "test_declarations": 7,
       "registered_suites": [
         "vector_embeddings"
       ],

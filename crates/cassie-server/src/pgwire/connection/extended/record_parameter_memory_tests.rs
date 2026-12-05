@@ -4,7 +4,7 @@ use crate::types::composite::CompositeType;
 use std::time::Instant;
 
 #[test]
-fn should_hold_normal_composite_text_and_binary_decode_admission_until_release() {
+fn should_hold_composite_decode_admission_until_the_value_is_released() {
     // Arrange
     let record = RecordParameter {
         descriptor: CompositeRef::new(CompositeType::anonymous(vec![DataType::Text])),

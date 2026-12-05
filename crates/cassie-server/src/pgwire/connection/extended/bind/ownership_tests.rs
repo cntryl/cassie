@@ -271,10 +271,11 @@ fn should_keep_decoded_bind_names_with_portals_until_released_or_replaced() {
         );
     };
 
-    // Act and Assert
+    // Act
     let named = "p".repeat(192);
     run(&mut state, &named, &wide, Vec::new()).expect("named Bind");
     let named_live = controls.current_query_memory_bytes();
+    // Assert
     // The portal and its two name-index keys all own their name strings.
     assert!(named_live >= named.len() * 3 + wide.len());
     assert_live(named_live);

@@ -12,7 +12,7 @@ const GUARD: Duration = Duration::from_secs(5);
 const BUDGET: usize = 16 * 1024;
 
 #[test]
-fn should_release_a_fragmented_rest_request_on_disconnect_and_readmit_json_decode() {
+fn should_readmit_json_decode_when_a_fragmented_rest_request_disconnects() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

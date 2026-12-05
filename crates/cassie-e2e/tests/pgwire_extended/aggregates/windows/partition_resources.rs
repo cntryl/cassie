@@ -42,7 +42,7 @@ fn distinct_keys_query(earlier_key_bytes: usize) -> String {
 }
 
 #[test]
-fn should_recover_the_same_wire_session_after_scalar_window_cancellation_and_refusal() {
+fn should_recover_the_same_wire_session_given_scalar_window_cancellation_and_refusal() {
     // Arrange
     let mut config = crate::support_sql::with_test_root_password(
         CassieRuntimeConfig::from_env().expect("runtime config"),

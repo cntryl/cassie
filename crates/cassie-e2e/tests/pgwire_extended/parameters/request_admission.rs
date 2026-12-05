@@ -16,7 +16,7 @@ const TEXT_BYTES: usize = 128;
 type Frames = Vec<(u8, Vec<u8>)>;
 
 #[test]
-fn should_restore_simple_parse_and_bind_admission_after_another_connection_disconnects() {
+fn should_restore_wire_request_admission_when_another_connection_disconnects() {
     // Arrange
     let mut config = crate::support_sql::with_test_root_password(
         CassieRuntimeConfig::from_env().expect("runtime config"),

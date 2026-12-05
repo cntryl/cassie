@@ -124,7 +124,7 @@ fn should_skip_retired_batch_maintenance_after_a_same_generation_replacement() {
 }
 
 #[test]
-fn should_release_intent_and_row_after_commit_admission_failure() {
+fn should_release_conflict_write_memory_when_commit_admission_fails() {
     // Arrange
     let allowance = 128 * 1024;
     let mut config = CassieRuntimeConfig::default();

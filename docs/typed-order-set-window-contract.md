@@ -101,9 +101,12 @@ index/pull LIMIT/EXISTS and exact-vector streaming paths retain their authority.
 
 Full sort and windows initially block with admitted O(n) backing and state.
 DISTINCT/set retains admitted global key/membership state and selected output
-mapping. Top-k uses an O(k) key heap, where k includes offset, but may retain
-O(n) source parent backing through gather views. It is a blocking relational
-operator: no O(k) total-memory, encoded fusion or streaming claim is made.
+mapping. Typed-batch top-k uses an O(k) key heap, where k includes offset, but
+may retain O(n) source parent backing through gather views. It is a blocking
+relational operator: no O(k) total-memory, encoded fusion or streaming claim is
+made. Eligible RowStore reads use the separate
+[bounded cursor window](performance-contracts.md#query-memory-and-results)
+and report `bounded_semantic_keys` for shared comparison over leased rows.
 Exact vector top-k retains its separate bounded-heap contract unchanged.
 
 Before construction/growth admit actual capacities, tuple/key/identity heaps,

@@ -1,8 +1,8 @@
 //! Finish projected reads once their exact predicate has selected the input rows.
 use super::{
-    batch, projection, record_covering_index_usage, slice_batches_for_plan, sort_projected_batches,
-    BatchRow, ExecutionBreakdownDurations, Instant, ProjectedReadFinalization, QueryError,
-    QueryMemoryReservation,
+    batch, heap_top_k_collection, projection, record_covering_index_usage, slice_batches_for_plan,
+    sort_projected_batches, BatchRow, ExecutionBreakdownDurations, Instant,
+    ProjectedReadFinalization, QueryError, QueryMemoryReservation,
 };
 use crate::executor::execution::dispatch::estimate_batch_bytes;
 use crate::executor::execution::projection_handoff::ProjectionOutputMemory;
@@ -10,17 +10,53 @@ use crate::executor::execution::projection_handoff::ProjectionOutputMemory;
 pub(super) fn finish_projected_batches(
     finalization: ProjectedReadFinalization<'_>,
     batches: Vec<batch::Batch>,
+    batch_memory: Option<QueryMemoryReservation>,
+    input_slots: Option<QueryMemoryReservation>,
+    breakdown: Option<&mut ExecutionBreakdownDurations>,
+) -> Result<Vec<BatchRow>, QueryError> {
+    finish_projected(
+        finalization,
+        batches,
+        batch_memory,
+        input_slots,
+        breakdown,
+        false,
+    )
+}
+
+pub(super) fn finish_projected_top_k(
+    finalization: ProjectedReadFinalization<'_>,
+    batches: Vec<batch::Batch>,
+    input_slots: QueryMemoryReservation,
+    breakdown: Option<&mut ExecutionBreakdownDurations>,
+) -> Result<Vec<BatchRow>, QueryError> {
+    finish_projected(
+        finalization,
+        batches,
+        None,
+        Some(input_slots),
+        breakdown,
+        true,
+    )
+}
+
+fn finish_projected(
+    finalization: ProjectedReadFinalization<'_>,
+    batches: Vec<batch::Batch>,
     // Streamed rows own their bodies individually. Materialized legacy rows
     // instead keep the caller's temporary body reservation here.
     mut batch_memory: Option<QueryMemoryReservation>,
     mut input_slots: Option<QueryMemoryReservation>,
     mut breakdown: Option<&mut ExecutionBreakdownDurations>,
+    streaming_top_k: bool,
 ) -> Result<Vec<BatchRow>, QueryError> {
     // Drop the owned backing before the argument reservations if preadmission
     // fails while these batches are still live.
     let mut batches = batches;
     let mut heap_top_k_collection_name = None;
-    if finalization.apply_sort && !finalization.plan.order.is_empty() {
+    if streaming_top_k {
+        heap_top_k_collection_name = heap_top_k_collection(finalization.plan);
+    } else if finalization.apply_sort && !finalization.plan.order.is_empty() {
         let started = breakdown.as_ref().map(|_| Instant::now());
         (batches, heap_top_k_collection_name) = sort_projected_batches(
             batches,
@@ -41,13 +77,21 @@ pub(super) fn finish_projected_batches(
     }
 
     let started = breakdown.as_ref().map(|_| Instant::now());
-    let (projected_output_memory, projection_slice_memory) = ProjectionOutputMemory::admit(
-        finalization.controls,
-        &batches,
-        &finalization.plan.projection,
-        true,
-        false,
-    )?;
+    let (projected_output_memory, projection_slice_memory) = if streaming_top_k {
+        ProjectionOutputMemory::admit_retained_copy(
+            finalization.controls,
+            &batches,
+            &finalization.plan.projection,
+        )?
+    } else {
+        ProjectionOutputMemory::admit(
+            finalization.controls,
+            &batches,
+            &finalization.plan.projection,
+            true,
+            false,
+        )?
+    };
     let mut projected_batches = projection::project_batches(
         batches,
         &finalization.plan.projection,

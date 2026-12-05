@@ -108,10 +108,21 @@ impl Catalog {
     }
 
     pub(crate) fn contains_declared_stored_field(&self, collection: &str, field: &str) -> bool {
-        if let Some(contains) = self.inspect_analytical_output_schema(collection, |schema| {
+        self.inspect_collection_schema(collection, |schema| {
             schema.fields.iter().any(|entry| entry.name == field)
-        }) {
-            return contains;
+        })
+        .unwrap_or(false)
+    }
+
+    /// Inspect a declared schema without allocating a snapshot or admitting a clone.
+    /// The callback returns before this method releases the catalog read guard.
+    pub(crate) fn inspect_collection_schema<T>(
+        &self,
+        collection: &str,
+        inspect: impl Fn(&CollectionSchema) -> T,
+    ) -> Option<T> {
+        if let Some(selected) = self.inspect_analytical_output_schema(collection, &inspect) {
+            return Some(selected);
         }
         let schemas = self.schemas.read();
         schemas
@@ -122,7 +133,7 @@ impl Catalog {
                     .find(|(stored, _)| name_matches(stored, collection))
                     .map(|(_, schema)| schema)
             })
-            .is_some_and(|schema| schema.fields.iter().any(|entry| entry.name == field))
+            .map(inspect)
     }
 
     pub(crate) fn clone_schema_with_controls(

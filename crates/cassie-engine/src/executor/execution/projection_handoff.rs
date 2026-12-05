@@ -2,6 +2,7 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use super::dispatch::streamed_copy_state_bytes;
 use super::{batch, check_timeout, reserve_projection_output_before_building, QueryError};
 use crate::executor::retained_memory::{add, grown_capacity, mul};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
@@ -15,6 +16,13 @@ pub(super) struct ProjectionOutputMemory {
     final_slots: usize,
 }
 
+#[derive(Clone, Copy)]
+enum ProjectionInput {
+    Unowned,
+    Operator,
+    StreamedCopy,
+}
+
 impl ProjectionOutputMemory {
     pub(super) fn admit(
         controls: &QueryExecutionControls,
@@ -23,10 +31,50 @@ impl ProjectionOutputMemory {
         will_flatten: bool,
         retain_scalar: bool,
     ) -> Result<(Self, Option<QueryMemoryReservation>), QueryError> {
-        let operator_input = batches
+        let input = if batches
             .iter()
             .flatten()
-            .any(|row| row.operator_memory().is_some());
+            .any(|row| row.operator_memory().is_some())
+        {
+            ProjectionInput::Operator
+        } else {
+            ProjectionInput::Unowned
+        };
+        Self::admit_with_retention(
+            controls,
+            batches,
+            projection,
+            will_flatten,
+            retain_scalar,
+            input,
+        )
+    }
+
+    pub(super) fn admit_retained_copy(
+        controls: &QueryExecutionControls,
+        batches: &[batch::Batch],
+        projection: &[SelectItem],
+    ) -> Result<(Self, Option<QueryMemoryReservation>), QueryError> {
+        // Streamed winners carry their cursor origin. The freshly copied
+        // projection must gain its own retained reservation at handoff.
+        Self::admit_with_retention(
+            controls,
+            batches,
+            projection,
+            true,
+            false,
+            ProjectionInput::StreamedCopy,
+        )
+    }
+
+    fn admit_with_retention(
+        controls: &QueryExecutionControls,
+        batches: &[batch::Batch],
+        projection: &[SelectItem],
+        will_flatten: bool,
+        retain_scalar: bool,
+        input: ProjectionInput,
+    ) -> Result<(Self, Option<QueryMemoryReservation>), QueryError> {
         let copy = projection.iter().all(|item| match item {
             SelectItem::Wildcard
             | SelectItem::Column { .. }
@@ -36,13 +84,17 @@ impl ProjectionOutputMemory {
             }
             SelectItem::Expr { .. } => false,
         });
-        let tighten = operator_input && copy;
-        let retain = operator_input && (copy || retain_scalar);
-        let scalar_boundary = operator_input && !copy;
+        let retain_input = !matches!(input, ProjectionInput::Unowned);
+        let tighten = retain_input && copy;
+        let retain = retain_input && (copy || retain_scalar);
+        let scalar_boundary = retain_input && !copy;
         if tighten {
             check_timeout(controls)?;
         }
         let mut memory = reserve_projection_output_before_building(controls, batches, projection)?;
+        if matches!(input, ProjectionInput::StreamedCopy) {
+            memory.try_grow(streamed_copy_state_bytes(batches, projection, controls)?)?;
+        }
         let mut final_slots = 0;
         let mut scratch = None;
         if retain {

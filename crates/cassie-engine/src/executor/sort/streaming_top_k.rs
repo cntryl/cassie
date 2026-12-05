@@ -1,0 +1,101 @@
+//! Keep a bounded window of leased rows from a controlled source.
+use std::collections::BinaryHeap;
+use std::mem::size_of;
+use std::num::NonZeroUsize;
+
+use super::{
+    compare_top_candidates, push_top_candidate, sort_allocation_error, typed, EvalInput,
+    TopCandidate,
+};
+use crate::app::CassieError;
+use crate::executor::batch::BatchRow;
+use crate::executor::retained_memory::mul;
+use crate::executor::typed_batch::relational_diagnostics;
+use crate::executor::QueryError;
+use crate::runtime::owned_memory;
+use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+
+pub(crate) struct StreamingTopK<'a> {
+    candidates: BinaryHeap<TopCandidate>,
+    heap_slots: QueryMemoryReservation,
+    max_candidates: NonZeroUsize,
+    eval: EvalInput<'a>,
+    controls: &'a QueryExecutionControls,
+}
+
+impl<'a> StreamingTopK<'a> {
+    pub(crate) fn new(
+        max_candidates: NonZeroUsize,
+        eval: EvalInput<'a>,
+        controls: &'a QueryExecutionControls,
+    ) -> Result<Self, QueryError> {
+        Ok(Self {
+            candidates: BinaryHeap::new(),
+            heap_slots: controls.reserve_query_memory(0)?,
+            max_candidates,
+            eval,
+            controls,
+        })
+    }
+
+    pub(crate) fn push(&mut self, row: BatchRow) -> Result<(), QueryError> {
+        self.controls.check_interruption()?;
+        let candidate = TopCandidate {
+            key: typed::streaming_direct_key(&row, &self.eval, self.controls)?,
+            row,
+        };
+        let limit = self.max_candidates.get();
+        if self.candidates.len() < limit && self.candidates.len() == self.candidates.capacity() {
+            self.grow_heap()?;
+        }
+        push_top_candidate(&mut self.candidates, limit, candidate);
+        Ok(())
+    }
+
+    fn grow_heap(&mut self) -> Result<(), QueryError> {
+        let capacity = self
+            .candidates
+            .capacity()
+            .saturating_mul(2)
+            .max(1)
+            .min(self.max_candidates.get());
+        // Reallocation may hold both old and replacement directories. Keep
+        // the existing reservation until the replacement has been installed.
+        let slots = self
+            .controls
+            .reserve_query_memory(mul(capacity, size_of::<TopCandidate>())?)?;
+        self.candidates
+            .try_reserve_exact(capacity - self.candidates.len())
+            .map_err(|error| sort_allocation_error(&error))?;
+        if self.candidates.capacity() > capacity {
+            self.candidates = BinaryHeap::new();
+            return Err(CassieError::ResourceLimit(
+                "allocator exceeded admitted top-k heap capacity".into(),
+            )
+            .into());
+        }
+        self.heap_slots = slots;
+        Ok(())
+    }
+
+    pub(crate) fn into_rows(self) -> Result<(Vec<BatchRow>, QueryMemoryReservation), QueryError> {
+        self.controls.check_interruption()?;
+        let mut ranked = self.candidates.into_vec();
+        let scratch = self
+            .controls
+            .reserve_query_memory(mul(ranked.len(), size_of::<TopCandidate>())?)?;
+        // Preserve the existing heap's stable final ordering when ties compare equal.
+        ranked.sort_by(compare_top_candidates);
+        drop(scratch);
+        self.controls.check_interruption()?;
+
+        let (rows, slots) = owned_memory::try_reserve_vec(ranked.len(), &self.heap_slots)?;
+        let mut rows = rows;
+        for candidate in ranked {
+            self.controls.check_interruption()?;
+            rows.push(candidate.row);
+        }
+        relational_diagnostics::publish("top_k", "bounded_semantic_keys");
+        Ok((rows, slots))
+    }
+}

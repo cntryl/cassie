@@ -28,7 +28,9 @@ use retention::{SortRetentionContext, SortRetentionPhase};
 pub(crate) mod accounting;
 mod exists;
 pub(crate) mod key_part;
+mod streaming_top_k;
 pub(crate) mod tie;
+pub(crate) use streaming_top_k::StreamingTopK;
 mod typed;
 pub(crate) use exists::{requires_resolver, sort_batches_resolving};
 #[cfg(test)]

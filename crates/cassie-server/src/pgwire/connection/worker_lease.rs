@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{watch, OwnedSemaphorePermit};
 
+use crate::app::CassieError;
+
 const PASSWORD_WORKER_ADMISSION_WAIT: Duration = Duration::from_millis(250);
 
 tokio::task_local! {
@@ -30,21 +32,32 @@ pub(super) async fn with_auth_lease<T>(
     AUTH_LEASE.scope(Arc::new(permit), operation).await
 }
 
-pub(super) async fn reserve_password_worker(
+pub(super) async fn with_password_worker<T>(
     runtime: &crate::runtime::RuntimeState,
-) -> Option<OwnedSemaphorePermit> {
-    if let Some(permit) = runtime.try_begin_password_auth() {
-        return Some(permit);
-    }
-    let admitted = HANDSHAKE_LEASE
+    peer_closed: impl Future<Output = ()>,
+    operation: impl Future<Output = Result<T, CassieError>>,
+) -> Result<Option<T>, CassieError> {
+    let permit = if let Some(permit) = runtime.try_begin_password_auth() {
+        Some(permit)
+    } else if HANDSHAKE_LEASE
         .try_with(|lease| lease.borrow().is_some())
-        .unwrap_or(false);
-    if !admitted {
-        return None;
-    }
-    // The caller's existing handshake timeout and shutdown can end this wait.
-    let deadline = tokio::time::Instant::now() + PASSWORD_WORKER_ADMISSION_WAIT;
-    runtime.wait_for_password_auth_until(deadline).await
+        .unwrap_or(false)
+    {
+        // Close observation belongs to the saturated wait. The caller also
+        // keeps its existing handshake timeout and shutdown deadline.
+        let deadline = tokio::time::Instant::now() + PASSWORD_WORKER_ADMISSION_WAIT;
+        tokio::select! {
+            biased;
+            () = peer_closed => return Ok(None),
+            permit = runtime.wait_for_password_auth_until(deadline) => permit,
+        }
+    } else {
+        None
+    };
+    let permit = permit.ok_or_else(|| {
+        CassieError::Execution("password authentication capacity exhausted".into())
+    })?;
+    with_auth_lease(permit, operation).await.map(Some)
 }
 
 pub(super) fn release_handshake() {

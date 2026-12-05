@@ -30,12 +30,15 @@ fn should_leave_authentication_tokens_untouched_when_password_workers_are_full()
                 peer_ip: std::net::Ipv4Addr::LOCALHOST.into(),
                 iam: None,
             };
+            let authenticate = |cassie| authenticate_startup_credential(
+                cassie, context(), "wrong".to_string(), std::future::pending(),
+            );
 
             // Act
-            let full = authenticate_startup_credential(Arc::clone(&cassie), context(), "wrong".to_string()).await;
+            let full = authenticate(Arc::clone(&cassie)).await;
             drop(permit);
-            let invalid = authenticate_startup_credential(Arc::clone(&cassie), context(), "wrong".to_string()).await;
-            let throttled = authenticate_startup_credential(cassie, context(), "wrong".to_string()).await;
+            let invalid = authenticate(Arc::clone(&cassie)).await;
+            let throttled = authenticate(cassie).await;
 
             // Assert
             assert!(matches!(full, Err(CassieError::Execution(message)) if message == "password authentication capacity exhausted"));

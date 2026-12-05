@@ -197,7 +197,7 @@ pub(super) async fn run_connection_with_iam(
     if require_tls && !tls {
         return;
     }
-    let transport_close = transport.close_observer();
+    let mut transport_close = transport.close_observer();
     let write_timeout = Duration::from_millis(config.limits.pgwire_write_timeout_ms);
     let (read_half, mut write_half) = split(TimedWriteTransport::new(transport, write_timeout));
     let mut reader = BufReader::new(read_half);
@@ -241,6 +241,7 @@ pub(super) async fn run_connection_with_iam(
                                     .as_deref()
                                     .filter(|_| cassie.is_workload_pgwire_selector(user)),
                             },
+                            transport_close.wait(),
                         ),
                     )
                     .await
@@ -540,7 +541,8 @@ async fn authenticate_startup_credential(
     cassie: Arc<Cassie>,
     auth: PasswordAuthContext<'_>,
     credential: String,
-) -> Result<CassieSession, CassieError> {
+    peer_closed: impl std::future::Future<Output = ()>,
+) -> Result<Option<CassieSession>, CassieError> {
     let PasswordAuthContext {
         user,
         database,
@@ -564,16 +566,13 @@ async fn authenticate_startup_credential(
         return run_pgwire_blocking(cassie, "pgwire_auth", move |cassie| {
             cassie.complete_aws_iam_login(attempt, &identity.issuer, &identity.role_arn, database)
         })
-        .await;
-    }
-    let permit = worker_lease::reserve_password_worker(cassie.runtime())
         .await
-        .ok_or_else(|| {
-            CassieError::Execution("password authentication capacity exhausted".into())
-        })?;
-    worker_lease::with_auth_lease(
-        permit,
-        run_pgwire_blocking(cassie, "pgwire_auth", move |cassie| {
+        .map(Some);
+    }
+    worker_lease::with_password_worker(
+        cassie.runtime(),
+        peer_closed,
+        run_pgwire_blocking(Arc::clone(&cassie), "pgwire_auth", move |cassie| {
             cassie
                 .authenticate_network_principal(&user, Some(&credential), database, peer_ip)
                 .map(|principal| principal.session)
@@ -589,6 +588,7 @@ async fn handle_password(
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     auth: PasswordAuthContext<'_>,
+    peer_closed: impl std::future::Future<Output = ()>,
 ) -> ConnectionStep {
     let credential_limit = auth.iam.map(|_| super::iam::MAX_TOKEN_BYTES);
     let requested_user = auth.user.clone();
@@ -597,9 +597,11 @@ async fn handle_password(
         Ok(credential) => {
             runtime.record_pgwire_message("password");
             let auth_result =
-                authenticate_startup_credential(cassie.clone(), auth, credential).await;
+                authenticate_startup_credential(cassie.clone(), auth, credential, peer_closed)
+                    .await;
             match auth_result {
-                Ok(session) => {
+                Ok(None) => ConnectionStep::Break,
+                Ok(Some(session)) => {
                     if let Err(error) =
                         apply_startup_parameters(&session, &state.startup_parameters)
                     {

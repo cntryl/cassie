@@ -1,5 +1,9 @@
 //! Ordered statement execution within an accepted Simple Query boundary.
 
+#[cfg(test)]
+#[path = "simple_admission_tests.rs"]
+mod admission_tests;
+
 use super::state::SessionState;
 use super::trace_parent;
 use super::writers::{self, write_simple_query_result, write_wire_notice, WireNotice};

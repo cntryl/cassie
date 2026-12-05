@@ -1,0 +1,103 @@
+use std::future::{poll_fn, Future};
+use std::pin::pin;
+use std::task::Poll;
+use std::time::Duration;
+
+use super::{run_batch, Arc, Cassie, SessionState};
+use crate::config::CassieRuntimeConfig;
+
+#[test]
+fn should_wait_before_starting_sql_work_and_allow_transaction_completion() {
+    // Arrange
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.max_query_workers = 1;
+    let cassie = Arc::new(Cassie::new_in_memory_with_config(config).expect("memory Cassie"));
+    cassie.startup().expect("startup");
+    let completing = cassie.create_session("root", None);
+    let waiting = cassie.create_session("root", None);
+    cassie
+        .execute_sql(&completing, "CREATE TABLE startup_rows (id INT)", vec![])
+        .expect("startup table");
+    completing
+        .begin_transaction(None)
+        .expect("begin owner's transaction");
+    cassie
+        .execute_sql(&completing, "INSERT INTO startup_rows VALUES (7)", vec![])
+        .expect("stage owner's row");
+    let runtime = cassie.runtime();
+    let held = runtime
+        .try_begin_running_query()
+        .expect("hold sole query permit");
+    let mut completing_wire = SessionState::new(&runtime.limits());
+    completing_wire.backend_registration = Some(runtime.register_pgwire_backend());
+    let mut waiting_wire = SessionState::new(&runtime.limits());
+    waiting_wire.backend_registration = Some(runtime.register_pgwire_backend());
+    let read = "SELECT id FROM startup_rows";
+    let commit = "COMMIT";
+    let read_statement = cassie
+        .parse_statement_for_session(Some(&waiting), read)
+        .expect("parse read");
+    let commit_statement = cassie
+        .parse_statement_for_session(Some(&completing), commit)
+        .expect("parse commit");
+    let worker_starts = || {
+        runtime
+            .snapshot()
+            .pgwire
+            .blocking_started_total
+            .get("pgwire_simple_query")
+            .copied()
+            .unwrap_or(0)
+    };
+    let initial = worker_starts();
+    let mut read_frames = Vec::new();
+    let mut commit_frames = Vec::new();
+
+    // Act
+    let before_release = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(async {
+            let mut request = pin!(run_batch(
+                Arc::clone(&cassie),
+                runtime,
+                &mut read_frames,
+                &mut waiting_wire,
+                &waiting,
+                (vec![read.to_owned()], read.to_owned()),
+                vec![read_statement],
+            ));
+            let first = poll_fn(|context| Poll::Ready(request.as_mut().poll(context))).await;
+            let started_while_waiting = worker_starts() - initial;
+            let commit_result = run_batch(
+                Arc::clone(&cassie),
+                runtime,
+                &mut commit_frames,
+                &mut completing_wire,
+                &completing,
+                (vec![commit.to_owned()], commit.to_owned()),
+                vec![commit_statement],
+            )
+            .await;
+            drop(held);
+            let read_result = match first {
+                Poll::Pending => tokio::time::timeout(Duration::from_secs(5), request)
+                    .await
+                    .expect("read hang guard"),
+                Poll::Ready(result) => result,
+            };
+            assert!(commit_result.is_ok());
+            assert!(read_result.is_ok());
+            started_while_waiting
+        });
+
+    // Assert
+    assert_eq!(before_release, 0);
+    assert!(commit_frames.windows(7).any(|bytes| bytes == b"COMMIT\0"));
+    assert!(read_frames
+        .windows(12)
+        .any(|bytes| bytes == b"D\0\0\0\x0b\0\x01\0\0\0\x017"));
+    assert!(!completing.is_transaction_active());
+    assert_eq!(runtime.snapshot().runtime.running_queries, 0);
+}

@@ -40,7 +40,7 @@ mod write_memory;
 pub(crate) use statement_read::{
     PrivateOutputs, SessionReadScope, StatementDataRead, StatementReadScope,
 };
-use write_memory::{row_bytes, shared_collection_bytes, WriteMap};
+use write_memory::WriteMap;
 
 mod owned_setting;
 #[path = "session/random_state.rs"]

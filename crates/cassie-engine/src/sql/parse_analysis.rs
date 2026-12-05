@@ -82,7 +82,8 @@ pub fn retained_prepared_bytes(
     }
     // Non-SELECT statements have different ASTs. Their structured serialization
     // describes all fields and child nodes; count it without allocating a buffer.
-    let encoded = crate::executor::retained_memory::serialized_json_bytes(&parsed.statement)?;
+    let encoded =
+        cassie_core::request::accounted::retained::serialized_json_bytes(&parsed.statement)?;
     add(
         add(size_of::<ParsedStatement>(), parsed.raw_sql.capacity())?,
         mul(encoded, size_of::<Expr>().div_ceil(8))?,

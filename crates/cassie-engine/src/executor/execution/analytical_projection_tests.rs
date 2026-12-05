@@ -131,9 +131,8 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
     let alias = catalog.clone();
     let other = Catalog::new();
     let name = "internal_projection_output";
-    for live in [&catalog, &other] {
-        live.register_collection(name, vec![("amount".to_owned(), DataType::Text)]);
-    }
+    catalog.register_collection(name, vec![("amount".to_owned(), DataType::Int)]);
+    other.register_collection(name, vec![("amount".to_owned(), DataType::Text)]);
     let config = CassieRuntimeConfig::default();
     let controls = QueryExecutionControls::from_limits(&config.limits, std::time::Instant::now());
     let scoped = |data_type| {
@@ -148,14 +147,17 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
 
     // Act
     let outer = catalog
-        .admit_analytical_output_schema(name, scoped(DataType::Int), &controls)
-        .expect("outer descriptor");
+        .admit_analytical_output_schema(name, &scoped(DataType::Int), &controls)
+        .expect("admit outer descriptor")
+        .expect("matched outer descriptor");
     let outer: Result<(), CassieError> = outer.dispatch(|| {
         assert_eq!(column_type(&alias), DataType::Int);
         assert_eq!(column_type(&other), DataType::Text);
+        catalog.register_collection(name, vec![("amount".to_owned(), DataType::Boolean)]);
         let inner = alias
-            .admit_analytical_output_schema(name, scoped(DataType::Boolean), &controls)
-            .expect("inner descriptor");
+            .admit_analytical_output_schema(name, &scoped(DataType::Boolean), &controls)
+            .expect("admit inner descriptor")
+            .expect("matched inner descriptor");
         let inner: Result<(), CassieError> = inner.dispatch(|| {
             assert_eq!(column_type(&catalog), DataType::Boolean);
             Err(CassieError::Execution("nested query failed".to_owned()))
@@ -167,7 +169,8 @@ fn should_restore_the_analytical_descriptor_after_a_nested_scope_fails() {
 
     // Assert
     assert!(outer.is_err());
-    assert_eq!(column_type(&alias), DataType::Text);
+    assert_eq!(column_type(&alias), DataType::Boolean);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
 #[test]

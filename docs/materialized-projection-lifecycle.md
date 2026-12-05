@@ -47,10 +47,10 @@ base rows because their current row descriptors can change while the transaction
 its earlier data snapshot.
 
 The selected output must have a physical row descriptor in the same statement snapshot.
-Execution retains that descriptor for the selected internal collection, so in-place
-replacement can publish a new descriptor without changing how an admitted reader
-interprets its rows. When the statement cannot verify an output descriptor, the read
-uses authoritative base rows.
+Selection verifies the internal collection's catalog schema against that descriptor and
+retains the admitted schema through execution. An in-place replacement can then publish
+a new descriptor while the reader keeps its original row shape. Missing, mismatched,
+or unreadable output evidence sends the read to authoritative base rows.
 
 Every column needed by the base query must be copied from the same
 base column under the same name. Filtered, limited, offset-restricted, distinct, grouped,

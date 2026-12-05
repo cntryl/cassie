@@ -43,42 +43,53 @@ impl Drop for RestoreAnalyticalOutputSchema {
 }
 
 impl Catalog {
-    /// Admits one verified physical descriptor before constructing its execution shape.
-    /// Catalog aliases share the schema store identity, and dispatch lookup is restricted
-    /// to the exact internal collection key without updating the shared catalog.
+    /// Admits the existing catalog schema once its exact internal key and fields match
+    /// the physical descriptor in the statement snapshot. Named type metadata remains
+    /// catalog-owned; the query owns and charges the normal controlled schema clone.
     pub(crate) fn admit_analytical_output_schema(
         &self,
         collection: &str,
-        row_schema: RowSchema,
+        row_schema: &RowSchema,
         controls: &QueryExecutionControls,
-    ) -> Result<AnalyticalOutputSchema, CassieError> {
+    ) -> Result<Option<AnalyticalOutputSchema>, CassieError> {
         controls.check_interruption()?;
-        let active = row_schema.fields.iter().filter(|field| !field.retired);
-        let field_count = active.clone().count();
-        let bytes = schema_bytes(
-            collection,
-            field_count,
-            active.map(|field| (field.name.as_str(), field.data_type.flattened())),
-        )?;
-        let memory = controls.reserve_query_memory(bytes)?;
+        let captured = self
+            .inspect_matching_analytical_schema(collection, row_schema, |schema| {
+                clone_admitted_schema(schema, controls)
+            })
+            .transpose()?;
         controls.check_interruption()?;
-        let mut fields = Vec::with_capacity(field_count);
-        fields.extend(
-            row_schema
-                .fields
-                .into_iter()
-                .filter(|field| !field.retired)
-                .map(|field| FieldMeta::declared(field.name, field.data_type, true, Some(1.0))),
-        );
-        controls.check_interruption()?;
-        Ok(AnalyticalOutputSchema {
+        Ok(captured.map(|(schema, memory)| AnalyticalOutputSchema {
             schemas: Arc::as_ptr(&self.schemas),
-            schema: CollectionSchema {
-                collection: collection.to_owned(),
-                fields,
-            },
+            schema,
             _memory: memory,
-        })
+        }))
+    }
+
+    pub(crate) fn analytical_output_schema_matches(
+        &self,
+        collection: &str,
+        row_schema: &RowSchema,
+    ) -> bool {
+        self.inspect_matching_analytical_schema(collection, row_schema, |_| ())
+            .is_some()
+    }
+
+    fn inspect_matching_analytical_schema<T>(
+        &self,
+        collection: &str,
+        row_schema: &RowSchema,
+        inspect: impl FnOnce(&CollectionSchema) -> T,
+    ) -> Option<T> {
+        let schemas = self.schemas.read();
+        let schema = schemas.get(collection)?;
+        let mut active = row_schema.fields.iter().filter(|field| !field.retired);
+        let matches = schema.fields.iter().all(|field| {
+            active.next().is_some_and(|stored| {
+                stored.name == field.name && matches_declared_field(field, &stored.data_type)
+            })
+        }) && active.next().is_none();
+        matches.then(|| inspect(schema))
     }
 
     pub(in crate::catalog) fn inspect_analytical_output_schema<T>(
@@ -159,10 +170,52 @@ impl Catalog {
     }
 }
 
+// Reuse the catalog's already normalized type instead of constructing another
+// domain or composite descriptor from newly decoded storage metadata.
+fn matches_declared_field(field: &FieldMeta, declared: &DataType) -> bool {
+    match (declared, &field.data_type) {
+        (DataType::Domain(domain), published) => {
+            field.domain.as_ref() == Some(domain) && published == declared.flattened()
+        }
+        (DataType::Composite(stored), DataType::Composite(published))
+            if stored
+                .fields
+                .iter()
+                .any(|entry| entry.data_type.domain().is_some()) =>
+        {
+            field.domain.is_none()
+                && stored.oid == published.oid
+                && stored.array_oid == published.array_oid
+                && stored.revision == published.revision
+                && stored.name == published.name
+                && stored.qualified_name == published.qualified_name
+                && stored.dropped_positions == published.dropped_positions
+                && stored.fields.len() == published.fields.len()
+                && stored
+                    .fields
+                    .iter()
+                    .zip(&published.fields)
+                    .all(|(stored, published)| {
+                        stored.name == published.name
+                            && stored.data_type.flattened() == &published.data_type
+                    })
+        }
+        (stored, published) => field.domain.is_none() && stored == published,
+    }
+}
+
 fn retain_schema_clone(
     schema: &CollectionSchema,
     controls: &QueryExecutionControls,
 ) -> Result<(Option<CollectionSchema>, Option<QueryMemoryReservation>), CassieError> {
+    let (schema, memory) = clone_admitted_schema(schema, controls)?;
+    Ok((Some(schema), Some(memory)))
+}
+
+fn clone_admitted_schema(
+    schema: &CollectionSchema,
+    controls: &QueryExecutionControls,
+) -> Result<(CollectionSchema, QueryMemoryReservation), CassieError> {
     let bytes = schema_bytes(
         &schema.collection,
         schema.fields.len(),
@@ -172,7 +225,7 @@ fn retain_schema_clone(
             .map(|field| (field.name.as_str(), &field.data_type)),
     )?;
     let memory = controls.reserve_query_memory(bytes)?;
-    Ok((Some(schema.clone()), Some(memory)))
+    Ok((schema.clone(), memory))
 }
 
 fn schema_bytes<'a>(

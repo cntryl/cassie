@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
-use cassie_storage::row_blob::RowSchema;
+use cassie_storage::{row_blob::RowSchema, StorageError};
 
+use crate::app::CassieError;
 use crate::catalog::metadata::AnalyticalOutputSchema;
 use crate::runtime::QueryExecutionControls;
 
@@ -75,9 +76,13 @@ fn analytical_projection_fallback(
     };
     for candidate in analytical_projection_candidates(cassie, source) {
         controls.check_interruption()?;
-        if cassie
-            .midge
-            .has_materialized_projection_maintenance_debt(source)?
+        if optional_projection_evidence(
+            cassie
+                .midge
+                .has_materialized_projection_maintenance_debt(source)
+                .map(Some),
+        )?
+        .unwrap_or(true)
         {
             return Ok(Some((candidate.collection, "maintenance_pending")));
         }
@@ -91,8 +96,12 @@ fn analytical_projection_fallback(
         else {
             return Ok(Some((projection.collection, "stale-or-unverified")));
         };
-        if verified_output_schema(cassie, output, &materialized.output_schema, controls)?.is_none()
-        {
+        let proof = verified_output_schema(cassie, output, &materialized.output_schema, controls)?;
+        if proof.is_none_or(|schema| {
+            !cassie
+                .catalog
+                .analytical_output_schema_matches(output, &schema)
+        }) {
             return Ok(Some((projection.collection, "stale-or-unverified")));
         }
         if !covers_columns(&materialized.output_schema, &needed) {
@@ -124,9 +133,13 @@ fn covered_analytical_projection(
     };
     for candidate in analytical_projection_candidates(cassie, source) {
         controls.check_interruption()?;
-        if cassie
-            .midge
-            .has_materialized_projection_maintenance_debt(source)?
+        if optional_projection_evidence(
+            cassie
+                .midge
+                .has_materialized_projection_maintenance_debt(source)
+                .map(Some),
+        )?
+        .unwrap_or(true)
         {
             continue;
         }
@@ -155,10 +168,12 @@ fn covered_analytical_projection(
         else {
             continue;
         };
-        let schema = cassie
+        if let Some(schema) = cassie
             .catalog
-            .admit_analytical_output_schema(output, schema, controls)?;
-        return Ok(Some((projection.collection, schema)));
+            .admit_analytical_output_schema(output, &schema, controls)?
+        {
+            return Ok(Some((projection.collection, schema)));
+        }
     }
     controls.check_interruption()?;
     Ok(None)
@@ -211,9 +226,11 @@ fn statement_projection(
     let Some(output) = candidate.active_output_collection() else {
         return Ok(None);
     };
-    let Some(projection) = cassie
-        .midge
-        .statement_projection_metadata(&candidate.collection)?
+    let Some(projection) = optional_projection_evidence(
+        cassie
+            .midge
+            .statement_projection_metadata(&candidate.collection),
+    )?
     else {
         return Ok(None);
     };
@@ -248,9 +265,9 @@ fn fresh_output<'a>(
         return Ok(None);
     }
     for source in sources {
-        let Some(generation) = cassie
-            .midge
-            .statement_projection_source_generation(source)?
+        let Some(generation) = optional_projection_evidence(
+            cassie.midge.statement_projection_source_generation(source),
+        )?
         else {
             return Ok(None);
         };
@@ -270,7 +287,7 @@ fn verified_output_schema(
     controls.check_interruption()?;
     let proof = cassie.midge.statement_projection_output_row_schema(output);
     controls.check_interruption()?;
-    let Some(schema) = proof? else {
+    let Some(schema) = optional_projection_evidence(proof)? else {
         return Ok(None);
     };
     let mut active = schema.fields.iter().filter(|field| !field.retired);
@@ -281,6 +298,22 @@ fn verified_output_schema(
     }) && active.next().is_none();
     controls.check_interruption()?;
     Ok(same_shape.then_some(schema))
+}
+
+// Projection evidence is optional. A failed check cannot authorize substitution, but
+// an interruption or resource refusal must still stop the query.
+fn optional_projection_evidence<T>(
+    read: Result<Option<T>, StorageError>,
+) -> Result<Option<T>, QueryError> {
+    match read.map_err(CassieError::from) {
+        Ok(evidence) => Ok(evidence),
+        Err(
+            error @ (CassieError::QueryCanceled
+            | CassieError::DeadlineExceeded
+            | CassieError::ResourceLimit(_)),
+        ) => Err(error.into()),
+        Err(_) => Ok(None),
+    }
 }
 
 fn plan_needed_columns(plan: &LogicalPlan) -> Option<BTreeSet<String>> {

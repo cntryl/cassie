@@ -494,9 +494,14 @@ fn should_reject_a_rest_body_that_stalls_between_frames() {
         .build()
         .expect("runtime");
 
+    let controls = crate::runtime::QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+
     runtime.block_on(async {
         // Act
-        let result = collect_request_body(PendingBody, Duration::from_millis(1)).await;
+        let result = collect_request_body(PendingBody, Duration::from_millis(1), &controls).await;
 
         // Assert
         assert!(matches!(result, Err(RestBodyReadError::TimedOut)));

@@ -55,12 +55,6 @@ impl SemanticKey {
         Self(values)
     }
 
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn from_values<'a>(values: impl IntoIterator<Item = &'a Value>) -> Self {
-        Self(values.into_iter().map(SemanticValue::from_value).collect())
-    }
-
     #[must_use]
     pub(crate) fn single(value: &Value) -> Self {
         Self(vec![SemanticValue::from_value(value)])

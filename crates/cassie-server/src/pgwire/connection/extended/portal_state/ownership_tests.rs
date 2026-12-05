@@ -86,7 +86,7 @@ fn active_query_fixture(
     let parsed = crate::sql::parse_statement(sql).expect("statement");
     let prepared = crate::pgwire::protocol::PreparedStatement {
         id: 1,
-        name: "source".to_owned(),
+        name: "source".into(),
         query: sql.into(),
         sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
         parsed: Some(std::sync::Arc::new(parsed)),

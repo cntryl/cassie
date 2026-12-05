@@ -7,6 +7,9 @@ pub(super) mod authority_test_hooks;
 #[cfg(test)]
 #[path = "query_prepared/authority_tests.rs"]
 mod authority_tests;
+#[cfg(test)]
+#[path = "query_prepared/refused_admission_tests.rs"]
+mod refused_admission_tests;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

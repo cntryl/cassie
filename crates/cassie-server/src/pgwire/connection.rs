@@ -74,6 +74,8 @@ mod trace_parent;
 mod transactions;
 #[path = "connection/transport.rs"]
 mod transport;
+#[path = "connection/transport_close.rs"]
+mod transport_close;
 pub(crate) mod worker_lease;
 #[path = "connection/writers.rs"]
 mod writers;
@@ -194,6 +196,7 @@ pub(super) async fn run_connection_with_iam(
     if require_tls && !tls {
         return;
     }
+    let transport_close = transport.close_observer();
     let transport = crate::transport::TimedWriteTransport::new(
         transport,
         Duration::from_millis(config.limits.pgwire_write_timeout_ms),
@@ -259,6 +262,7 @@ pub(super) async fn run_connection_with_iam(
                 Box::pin(serve_ready(
                     cassie,
                     reader,
+                    transport_close,
                     &mut write_half,
                     &mut state,
                     shutdown,
@@ -277,6 +281,7 @@ pub(super) async fn run_connection_with_iam(
 async fn serve_ready(
     cassie: Arc<Cassie>,
     socket: SocketReader,
+    transport_close: transport_close::TransportClose,
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     shutdown: &crate::shutdown::Shutdown,
@@ -309,7 +314,7 @@ async fn serve_ready(
     tokio::pin!(dispatch);
     tokio::select! {
         biased;
-        () = frontend_input::read_ahead(socket, sink) => {
+        () = frontend_input::read_ahead(socket, sink, transport_close) => {
             disconnected.store(true, std::sync::atomic::Ordering::Relaxed);
             notify_disconnect();
             dispatch.await;

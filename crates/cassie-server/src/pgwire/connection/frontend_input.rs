@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 
-use super::SocketReader;
+use super::{transport_close::TransportClose, SocketReader};
 use crate::shutdown::Shutdown;
 
 // Keep pipelined input bounded independently of the current message size.
@@ -33,14 +33,21 @@ impl DispatchAdmission<'_> {
 
 /// Keep the one socket reader alive during dispatch, including COPY. The
 /// dispatcher consumes look-ahead bytes through the usual frame decoders.
-pub(super) async fn read_ahead(mut source: SocketReader, mut sink: DuplexStream) {
+pub(super) async fn read_ahead(
+    mut source: SocketReader,
+    mut sink: DuplexStream,
+    mut close: TransportClose,
+) {
     while let Ok(bytes) = source.fill_buf().await {
         if bytes.is_empty() {
             break;
         }
-        let Ok(written) = sink.write(bytes).await else {
-            break;
+        let written = tokio::select! {
+            biased;
+            written = sink.write(bytes) => written,
+            () = close.wait() => break,
         };
+        let Ok(written) = written else { break };
         source.consume(written);
     }
 }
@@ -84,6 +91,7 @@ mod tests {
                     position: 0,
                     read_error: None,
                 };
+                let close = transport.close_observer();
                 let transport = TimedWriteTransport::new(transport, HANG_GUARD);
                 let (socket, _write) = tokio::io::split(transport);
                 let (mut input, sink) = tokio::io::duplex(1);
@@ -93,14 +101,17 @@ mod tests {
                 peer.shutdown().await.expect("close write half");
                 let closed = tokio::time::timeout(
                     HANG_GUARD,
-                    super::read_ahead(BufReader::new(socket), sink),
+                    super::read_ahead(BufReader::new(socket), sink, close),
                 )
                 .await;
 
                 // Assert
                 closed.expect("observe TCP close while the handoff is full");
                 let mut queued = Vec::new();
-                input.read_to_end(&mut queued).await.expect("read queued byte");
+                input
+                    .read_to_end(&mut queued)
+                    .await
+                    .expect("read queued byte");
                 assert_eq!(queued, b"a");
             });
     }

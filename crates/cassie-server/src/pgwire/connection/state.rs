@@ -311,10 +311,18 @@ impl SessionState {
         if let Some(binding) = binding {
             self.portal_owners
                 .attach_trace_parent(&portal.name, binding.trace_parent);
-            self.portal_statements
-                .insert(portal.name.clone(), binding.statement);
+            if let Some(statement) = self.portal_statements.get_mut(&portal.name) {
+                *statement = binding.statement;
+            } else {
+                self.portal_statements
+                    .insert(portal.name.clone(), binding.statement);
+            }
         }
-        self.portals.insert(portal.name.clone(), portal);
+        if let Some(previous) = self.portals.get_mut(&portal.name) {
+            *previous = portal;
+        } else {
+            self.portals.insert(portal.name.clone(), portal);
+        }
         if !replaced {
             runtime.record_pgwire_portal_delta(1);
         }

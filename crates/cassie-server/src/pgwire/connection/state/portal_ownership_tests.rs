@@ -33,6 +33,70 @@ fn portal(name: &str) -> Portal {
 }
 
 #[test]
+fn should_replace_unnamed_portal_without_growing_full_registries() {
+    // Arrange
+    let (cassie, session, mut state) = fixture();
+    let identity = FailureAuthority::capture(&session)
+        .identity()
+        .expect("bind owner");
+    let bind = |state: &mut SessionState, name: &str, id: u64| {
+        let mut item = portal(name);
+        item.prepared_id = id;
+        state.publish_bound_portal(
+            item,
+            identity,
+            Some(PortalBinding {
+                read_view: None,
+                statement: PreparedStatement {
+                    id,
+                    name: "source".into(),
+                    query: "".into(),
+                    parsed: None,
+                    parameter_count: 0,
+                    parameter_types: Vec::new().into(),
+                    sql_fingerprint: 0,
+                    described: false,
+                    memory: None,
+                },
+                trace_parent: None,
+            }),
+            cassie.runtime(),
+            8,
+        )
+    };
+    bind(&mut state, "", 1).expect("unnamed seed");
+    let capacity = state.portals.capacity();
+    for index in 1..capacity {
+        bind(&mut state, &index.to_string(), 1).expect("fill the initial directory");
+    }
+    assert_eq!(state.portals.len(), capacity);
+    assert_eq!(
+        state.portal_statements.len(),
+        state.portal_statements.capacity()
+    );
+    let prior_bytes = state.portal_memory_controls.current_query_memory_bytes();
+    let pressure = state
+        .portal_memory_controls
+        .reserve_query_memory(cassie.runtime().limits().query_memory_budget_bytes - prior_bytes)
+        .expect("no headroom for directory growth");
+
+    // Act
+    bind(&mut state, "", 2).expect("replace without any directory growth");
+    drop(pressure);
+
+    // Assert
+    assert_eq!(state.portals[""].prepared_id, 2);
+    assert_eq!(state.portal_statements[""].id, 2);
+    assert_eq!(state.portals.len(), capacity);
+    assert_eq!(state.portals.capacity(), capacity);
+    assert_eq!(state.portal_statements.capacity(), capacity);
+    assert_eq!(
+        state.portal_memory_controls.current_query_memory_bytes(),
+        prior_bytes
+    );
+}
+
+#[test]
 fn should_share_one_runtime_budget_across_requests_with_retained_portals() {
     // Arrange
     const BUDGET: usize = 64 * 1024;

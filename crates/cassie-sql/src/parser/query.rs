@@ -32,7 +32,7 @@ mod query_table_sample;
 mod record_function_source;
 #[path = "set_function_source.rs"]
 mod set_function_source;
-use query_cte::parse_cte_definitions;
+use query_cte::parse_cte_list;
 
 pub(super) fn parse_select_statement(
     sql: &str,
@@ -52,42 +52,18 @@ pub(super) fn parse_with_statement(sql: &str) -> Result<ParsedStatement, SqlErro
     } else {
         remainder
     };
-    if let Some((cte_sql, main)) = super::with_statement::split_dml(after_recursive) {
-        let ctes = parse_cte_definitions(cte_sql, recursive)?;
+    let (ctes, main) = parse_cte_list(after_recursive, recursive)?;
+    let starts = |keyword| super::lexical::pattern_end(main, 0, keyword).is_some();
+    if ["insert", "update", "delete"].into_iter().any(starts) {
         return super::with_statement::parse(ctes, main);
     }
-
-    let select_pos = ["select", "values"]
-        .iter()
-        .filter_map(|keyword| find_top_level_keyword(after_recursive, 0, keyword))
-        .min();
-    if let Some(merge_pos) = find_top_level_keyword(after_recursive, 0, "merge")
-        .filter(|merge_pos| select_pos.is_none_or(|select_pos| *merge_pos < select_pos))
-    {
-        let cte_sql = after_recursive[..merge_pos].trim();
-        let cte_defs = parse_cte_definitions(cte_sql, recursive)?;
-        return super::merge::parse_merge_statement(&after_recursive[merge_pos..], cte_defs);
+    if starts("merge") {
+        return super::merge::parse_merge_statement(main, ctes);
     }
-    let select_pos =
-        select_pos.ok_or_else(|| SqlError::new("missing SELECT after WITH clause".into()))?;
-
-    let cte_sql = after_recursive[..select_pos].trim();
-    if cte_sql.is_empty() {
-        return Err(SqlError::new(
-            "missing CTE definition in WITH clause".into(),
-        ));
+    if main.starts_with('(') || starts("select") || starts("values") {
+        return parse_select_statement(main, ctes, recursive);
     }
-    if super::lexical::pattern_end(&after_recursive[select_pos..], 0, "select").is_none()
-        && super::lexical::pattern_end(&after_recursive[select_pos..], 0, "values").is_none()
-    {
-        return Err(SqlError::new(
-            "only SELECT statements are supported in this stage".into(),
-        ));
-    }
-
-    let cte_defs = parse_cte_definitions(cte_sql, recursive)?;
-    let main_select = &after_recursive[select_pos..];
-    parse_select_statement(main_select, cte_defs, recursive)
+    Err(SqlError::new("missing SELECT after WITH clause".into()))
 }
 
 pub(super) fn parse_projection_items(raw: &str) -> Result<Vec<crate::ast::SelectItem>, SqlError> {

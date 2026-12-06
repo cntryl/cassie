@@ -10,13 +10,16 @@ use std::mem::size_of;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
-use crate::executor::retained_memory::{add, mul};
+use crate::executor::retained_memory::{add, mul, value_clone_bytes};
+use crate::runtime::QueryExecutionControls;
+use crate::sql::ast::Expr;
 use crate::types::extended::numeric::Numeric;
 use crate::types::typed::TypedValue;
 
 use super::{
-    filter, peer_groups, BatchRow, CmpOrdering, QueryError, SortDirection, Value,
-    WindowExecutionContext, WindowFrame, WindowFrameBound, WindowFunctionCall,
+    evaluate_owned_window_expr, filter, peer_groups, AdmittedWindowBuffer, BatchRow, CmpOrdering,
+    QueryError, SortDirection, Value, WindowExecutionContext, WindowFrame, WindowFrameBound,
+    WindowFunctionCall,
 };
 
 pub(super) fn frame_range_bounds(
@@ -43,20 +46,8 @@ pub(super) fn frame_range_bounds(
         ));
     }
     let order = &function.order_by[0];
-    let values = indices
-        .iter()
-        .map(|index| {
-            filter::evaluate_expr_value(
-                &rows[*index],
-                &order.expr,
-                context.params,
-                context.search_context,
-                context.user_functions,
-                context.session,
-                None,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let keys = evaluate_order_keys(indices, rows, &order.expr, context)?;
+    let values = &keys.values;
     if matches!(values[position], Value::Null) {
         let null_frame = WindowFrame {
             unit: frame.unit,
@@ -66,20 +57,25 @@ pub(super) fn frame_range_bounds(
         };
         return peer_range_bounds(position, indices.len(), &groups, &null_frame);
     }
+    let range = RangeOffsetContext {
+        frame,
+        direction: &order.direction,
+        controls: context.controls,
+    };
     if values
         .iter()
         .all(|value| matches!(value, Value::Null | Value::Int64(_)))
     {
-        let integer_values = values
-            .iter()
-            .map(|value| value.as_i64().map(i128::from))
-            .collect::<Vec<_>>();
+        let mut integer_values = AdmittedWindowBuffer::new(values.len(), context.controls)?;
+        for value in values {
+            context.controls.check_interruption()?;
+            integer_values.values.push(value.as_i64().map(i128::from));
+        }
         return range_offset_bounds(
             position,
             &groups,
-            frame,
-            &order.direction,
-            &integer_values,
+            &range,
+            &integer_values.values,
             |value, offset| value + offset,
             i128::cmp,
         );
@@ -88,45 +84,22 @@ pub(super) fn frame_range_bounds(
         .iter()
         .any(|value| matches!(value, Value::Typed(TypedValue::Numeric(_))))
     {
-        let memory = context
-            .controls
-            .reserve_query_memory(decimal_workspace(&values)?)?;
-        let (reserved_keys, _directory_memory) =
-            crate::runtime::owned_memory::try_reserve_vec(values.len(), &memory)?;
-        let mut decimals = reserved_keys;
-        for value in &values {
-            context.controls.check_interruption()?;
-            decimals.push(match value {
-                Value::Null => None,
-                Value::Int64(value) => Some(Cow::Owned(Numeric::from_i64(*value))),
-                Value::Typed(TypedValue::Numeric(value)) => Some(Cow::Borrowed(value)),
-                _ => return Err(non_numeric_order_key()),
-            });
-        }
-        return range_offset_bounds(
-            position,
-            &groups,
-            frame,
-            &order.direction,
-            &decimals,
-            |value, offset| decimal_boundary(value, offset),
-            |value, target| value.compare(target),
-        );
+        return decimal_range_bounds(position, &groups, &range, values);
     }
-    let float_values = values
-        .iter()
-        .map(|value| match value {
-            Value::Null => Ok(None),
-            Value::Typed(TypedValue::Real(value)) => Ok(Some(f64::from(*value))),
-            _ => value.as_f64().map(Some).ok_or_else(non_numeric_order_key),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut float_values = AdmittedWindowBuffer::new(values.len(), context.controls)?;
+    for value in values {
+        context.controls.check_interruption()?;
+        float_values.values.push(match value {
+            Value::Null => None,
+            Value::Typed(TypedValue::Real(value)) => Some(f64::from(*value)),
+            _ => Some(value.as_f64().ok_or_else(non_numeric_order_key)?),
+        });
+    }
     range_offset_bounds(
         position,
         &groups,
-        frame,
-        &order.direction,
-        &float_values,
+        &range,
+        &float_values.values,
         |value, offset| value + offset.to_f64().expect("integer RANGE offset fits FLOAT8"),
         |value, target| {
             crate::types::semantic::compare_values(
@@ -134,6 +107,57 @@ pub(super) fn frame_range_bounds(
                 &Value::Float64(*target),
             )
         },
+    )
+}
+
+fn evaluate_order_keys(
+    indices: &[usize],
+    rows: &[BatchRow],
+    expression: &Expr,
+    context: &WindowExecutionContext<'_>,
+) -> Result<AdmittedWindowBuffer<Value>, QueryError> {
+    let mut keys = AdmittedWindowBuffer::new(indices.len(), context.controls)?;
+    for &index in indices {
+        let memory = filter::EvaluationMemory::new(context.controls)?;
+        let value = evaluate_owned_window_expr(&rows[index], expression, &memory, context)?;
+        context.controls.check_interruption()?;
+        let retained = value_clone_bytes(&value)?;
+        if retained > memory.bytes() {
+            memory.grow(retained - memory.bytes())?;
+        }
+        memory.shrink_to(retained);
+        keys.memory.absorb(memory.into_reservation());
+        keys.values.push(value);
+    }
+    Ok(keys)
+}
+
+fn decimal_range_bounds(
+    position: usize,
+    groups: &[(usize, usize)],
+    range: &RangeOffsetContext<'_>,
+    values: &[Value],
+) -> Result<Option<(usize, usize)>, QueryError> {
+    let _workspace = range
+        .controls
+        .reserve_query_memory(decimal_workspace(values)?)?;
+    let mut decimals = AdmittedWindowBuffer::new(values.len(), range.controls)?;
+    for value in values {
+        range.controls.check_interruption()?;
+        decimals.values.push(match value {
+            Value::Null => None,
+            Value::Int64(value) => Some(Cow::Owned(Numeric::from_i64(*value))),
+            Value::Typed(TypedValue::Numeric(value)) => Some(Cow::Borrowed(value)),
+            _ => return Err(non_numeric_order_key()),
+        });
+    }
+    range_offset_bounds(
+        position,
+        groups,
+        range,
+        &decimals.values,
+        |value, offset| decimal_boundary(value, offset),
+        |value, target| value.compare(target),
     )
 }
 
@@ -173,11 +197,16 @@ fn decimal_boundary(value: &Numeric, offset: i128) -> Numeric {
     Numeric::finite(mantissa + offset, *scale)
 }
 
+struct RangeOffsetContext<'a> {
+    frame: &'a WindowFrame,
+    direction: &'a SortDirection,
+    controls: &'a QueryExecutionControls,
+}
+
 fn range_offset_bounds<T, B>(
     position: usize,
     groups: &[(usize, usize)],
-    frame: &WindowFrame,
-    direction: &SortDirection,
+    range: &RangeOffsetContext<'_>,
     values: &[Option<T>],
     make_target: impl Fn(&T, i128) -> B,
     compare: impl Fn(&T, &B) -> CmpOrdering,
@@ -185,7 +214,8 @@ fn range_offset_bounds<T, B>(
     let current = values[position]
         .as_ref()
         .ok_or_else(|| QueryError::General("window RANGE value is missing".into()))?;
-    let ascending = matches!(direction, SortDirection::Asc);
+    range.controls.check_interruption()?;
+    let ascending = matches!(range.direction, SortDirection::Asc);
     let target = |bound: WindowFrameBound| {
         let offset = match bound {
             WindowFrameBound::Preceding(offset) => -i128::from(offset),
@@ -203,28 +233,30 @@ fn range_offset_bounds<T, B>(
         }
     };
     let partition_len = values.len();
-    let start = match frame.start {
+    let start = match range.frame.start {
         WindowFrameBound::UnboundedPreceding => 0,
         WindowFrameBound::CurrentRow => groups
             .iter()
             .find(|(start, end)| (*start..=*end).contains(&position))
             .map_or(position, |group| group.0),
-        bound => range_start_boundary(values, &target(bound), &ordered),
+        bound => range_start_boundary(values, &target(bound), &ordered, range.controls)?,
     };
-    let end = match frame.end {
+    let end = match range.frame.end {
         WindowFrameBound::UnboundedFollowing => partition_len.saturating_sub(1),
         WindowFrameBound::CurrentRow => groups
             .iter()
             .find(|(start, end)| (*start..=*end).contains(&position))
             .map_or(position, |group| group.1),
         bound => {
-            let Some(end) = range_end_boundary(values, &target(bound), &ordered) else {
+            let Some(end) = range_end_boundary(values, &target(bound), &ordered, range.controls)?
+            else {
                 // No row satisfies the end bound, so the frame ends before the first row.
                 return Ok(None);
             };
             end
         }
     };
+    range.controls.check_interruption()?;
     Ok((start <= end && start < partition_len)
         .then_some((start, end.min(partition_len.saturating_sub(1)))))
 }
@@ -267,42 +299,42 @@ fn range_start_boundary<T, B>(
     values: &[Option<T>],
     target: &B,
     compare: &impl Fn(&T, &B) -> CmpOrdering,
-) -> usize {
-    values
-        .iter()
-        .position(|value| {
-            value
-                .as_ref()
-                .is_some_and(|value| compare(value, target).is_ge())
-        })
-        // No ordered value reaches the bound: only trailing NULL rows, which an
-        // unbounded end still covers, can follow it.
-        .unwrap_or_else(|| {
-            let trailing_nulls = values
-                .iter()
-                .rev()
-                .take_while(|value| value.is_none())
-                .count();
-            values.len() - trailing_nulls
-        })
+    controls: &QueryExecutionControls,
+) -> Result<usize, QueryError> {
+    let mut after_last_value = 0;
+    for (position, value) in values.iter().enumerate() {
+        controls.check_interruption()?;
+        if let Some(value) = value {
+            let order = compare(value, target);
+            controls.check_interruption()?;
+            if order.is_ge() {
+                return Ok(position);
+            }
+            after_last_value = position + 1;
+        }
+    }
+    // Only trailing NULL rows can follow a bound beyond the last value.
+    Ok(after_last_value)
 }
 
-/// Last row within the end bound, or `None` when no row lies within it. Leading
-/// NULL rows precede every bound, so an unbounded start still covers them.
 fn range_end_boundary<T, B>(
     values: &[Option<T>],
     target: &B,
     compare: &impl Fn(&T, &B) -> CmpOrdering,
-) -> Option<usize> {
-    values
-        .iter()
-        .rposition(|value| {
-            value
-                .as_ref()
-                .is_some_and(|value| compare(value, target).is_le())
-        })
-        .or_else(|| {
-            let leading_nulls = values.iter().take_while(|value| value.is_none()).count();
-            leading_nulls.checked_sub(1)
-        })
+    controls: &QueryExecutionControls,
+) -> Result<Option<usize>, QueryError> {
+    let mut before_first_value = values.len().checked_sub(1);
+    for (position, value) in values.iter().enumerate().rev() {
+        controls.check_interruption()?;
+        if let Some(value) = value {
+            let order = compare(value, target);
+            controls.check_interruption()?;
+            if order.is_le() {
+                return Ok(Some(position));
+            }
+            before_first_value = position.checked_sub(1);
+        }
+    }
+    // A bound preceding the first value can still include leading NULL rows.
+    Ok(before_first_value)
 }

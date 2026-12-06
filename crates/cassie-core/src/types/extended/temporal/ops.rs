@@ -183,6 +183,20 @@ fn date_plus_days(date: i32, days: i64) -> Result<i32, TypeInputError> {
     i32::try_from(result).map_err(|_| date_range())
 }
 
+fn date_plus_timetz(date: i32, time: &TimeTz) -> Result<i64, TypeInputError> {
+    date_to_timestamp(date).and_then(|value| {
+        if is_infinite_timestamp(value) {
+            Ok(value)
+        } else {
+            value
+                .checked_add(time.time)
+                .and_then(|value| value.checked_add(i64::from(time.zone) * USECS_PER_SEC))
+                .filter(|value| is_valid_timestamp(*value))
+                .ok_or_else(timestamp_range)
+        }
+    })
+}
+
 fn time_plus(time: i64, micros: i64) -> i64 {
     (time + micros % USECS_PER_DAY).rem_euclid(USECS_PER_DAY)
 }
@@ -264,11 +278,9 @@ pub fn arithmetic(
                 })
                 .map(Ts),
         ),
-        (T(Date(date)), Add, T(Tz(time))) | (T(Tz(time)), Add, T(Date(date))) => typed(
-            date_to_timestamp(*date)
-                .map(|value| value + time.time + i64::from(time.zone) * USECS_PER_SEC)
-                .map(Tstz),
-        ),
+        (T(Date(date)), Add, T(Tz(time))) | (T(Tz(time)), Add, T(Date(date))) => {
+            typed(date_plus_timetz(*date, time).map(Tstz))
+        }
         (T(Ts(value)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Ts(value))) => {
             let span = if op == Sub {
                 span.negate().ok()?

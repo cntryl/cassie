@@ -1,7 +1,57 @@
-//! PostgreSQL string-function error SQLSTATEs for #803.
+//! PostgreSQL string-function error SQLSTATEs for #803 and #1735.
 
 use crate::support_parameter_occurrence_wire::{run_script, Step};
 use crate::support_pgwire as wire;
+
+#[test]
+fn should_return_22003_and_recover_given_overflowing_overlay_bounds() {
+    // Arrange
+    let batches = run_script(
+        "overlay-int4-overflow-sqlstate-recovery",
+        vec![
+            Step::ThroughReady(vec![wire::simple_query_frame(
+                "SELECT overlay('x' PLACING 'y' FROM 2147483646 FOR 1), \
+                 overlay('x' PLACING 'y' FROM 2147483645 FOR 2)",
+            )]),
+            Step::ThroughReady(vec![wire::simple_query_frame(
+                "SELECT overlay('x' PLACING 'y' FROM 2147483647 FOR 1)",
+            )]),
+            Step::ThroughReady(vec![wire::simple_query_frame("SELECT 1 AS recovery")]),
+            Step::ThroughReady(vec![wire::simple_query_frame(
+                "SELECT overlay('x' PLACING 'y' FROM 2 FOR 2147483647)",
+            )]),
+            Step::ThroughReady(vec![wire::simple_query_frame("SELECT 1 AS recovery")]),
+        ],
+    );
+
+    // Act
+    let boundary_controls = &batches[0];
+    let from_overflow = &batches[1];
+    let from_recovery = &batches[2];
+    let for_overflow = &batches[3];
+    let for_recovery = &batches[4];
+
+    // Assert
+    assert_eq!(wire::error_code(boundary_controls), None);
+    assert_eq!(
+        wire::data_rows(boundary_controls),
+        vec![vec![Some("xy".to_owned()), Some("xy".to_owned())]]
+    );
+    assert_eq!(wire::error_code(from_overflow).as_deref(), Some("22003"));
+    assert_eq!(wire::data_rows(from_overflow), Vec::<Vec<Option<String>>>::new());
+    assert_eq!(wire::error_code(from_recovery), None);
+    assert_eq!(
+        wire::data_rows(from_recovery),
+        vec![vec![Some("1".to_owned())]]
+    );
+    assert_eq!(wire::error_code(for_overflow).as_deref(), Some("22003"));
+    assert_eq!(wire::data_rows(for_overflow), Vec::<Vec<Option<String>>>::new());
+    assert_eq!(wire::error_code(for_recovery), None);
+    assert_eq!(
+        wire::data_rows(for_recovery),
+        vec![vec![Some("1".to_owned())]]
+    );
+}
 
 #[test]
 fn should_return_22023_given_a_zero_field_position_when_split_part_is_called() {

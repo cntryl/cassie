@@ -809,8 +809,9 @@ negative literals as parseable SQL without changing the metadata representation.
 
 Three original parser/math tests were red at baseline
 `41b5d59923814c99bb2d3672205fcffd7011c5e9`. Initial wire testing found two signed-zero
-mismatches (129 passed/2 failed); native dsqrt/dcbrt return positive zero for either
-zero sign. The correction preserves ordinary unary sign behavior. Jev's integer
+mismatches (129 passed/2 failed). The earlier assumption that PostgreSQL's native
+dsqrt/dcbrt return positive zero for either zero sign was disproved by the PostgreSQL
+18.6 FLOAT8 oracle; both root operators preserve negative zero. Jev's integer
 boundary gap probability of 0.59 prompted native minimum-value errors in every
 integer width and 12 parameter-format crosses, followed by Rust Bind-error,
 statement-description and successful-rebind recovery checks. Seven successful

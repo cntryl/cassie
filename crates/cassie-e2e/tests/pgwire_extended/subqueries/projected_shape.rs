@@ -171,7 +171,7 @@ fn should_expand_qualified_wildcard_slots_with_duplicate_source_labels() {
 }
 
 #[test]
-fn should_keep_qualified_wildcard_types_and_positions_in_joined_views() {
+fn should_preserve_qualified_wildcard_slot_identity_in_joined_views() {
     // Arrange
     let derived = "SELECT q.*, u.x FROM (SELECT 1 AS v, 'two'::TEXT AS v) q \
                    CROSS JOIN (SELECT 3 AS x) u";

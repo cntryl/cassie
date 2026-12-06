@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 
 use crate::catalog::FunctionMeta;
 use crate::sql::ast::Expr;
-use crate::types::{DataType, Schema, Value};
+use crate::types::{DataType, Schema, SqlArray, Value};
 
 use super::batch::RowAccess;
 use super::semantic::SemanticValue;
@@ -346,7 +346,7 @@ pub(super) fn compare_with_controls<R: RowAccess + ?Sized>(
     };
     if matches!(
         (&left_type, &right_type),
-        (DataType::Jsonb, DataType::Jsonb)
+        (DataType::Jsonb, DataType::Jsonb) | (DataType::Composite(_), DataType::Composite(_))
     ) {
         return crate::executor::filter::compare_sql_arrays_controlled(
             left_array,
@@ -359,48 +359,66 @@ pub(super) fn compare_with_controls<R: RowAccess + ?Sized>(
     Ok(crate::executor::filter::compare_sql_arrays(&left, &right))
 }
 
-pub(super) enum DirectJsonbArrayComparison {
+pub(super) enum DirectArrayComparison {
     NotApplicable,
     Unordered,
     Ordered(Ordering),
 }
 
-pub(super) fn compare_direct_jsonb_arrays<R: RowAccess + ?Sized>(
+pub(super) fn compare_direct_arrays<R: RowAccess + ?Sized>(
     row: &R,
     left: (&Expr, &crate::types::SqlArray),
     right: (&Expr, &crate::types::SqlArray),
     functions: &HashMap<String, FunctionMeta>,
     local_args: Option<&HashMap<String, Value>>,
     controls: &crate::runtime::QueryExecutionControls,
-) -> Result<DirectJsonbArrayComparison, crate::app::CassieError> {
-    if !row.has_array_types() {
-        return Ok(DirectJsonbArrayComparison::NotApplicable);
-    }
-    let is_jsonb_column = |expr: &Expr| match expr {
-        Expr::Column(name) => {
-            matches!(row.column_type(name), Some(DataType::Array(element)) if matches!(element.as_ref(), DataType::Jsonb))
+) -> Result<DirectArrayComparison, crate::app::CassieError> {
+    if !has_record_element(left.1, controls)? && !has_record_element(right.1, controls)? {
+        if !row.has_array_types() {
+            return Ok(DirectArrayComparison::NotApplicable);
         }
-        _ => false,
-    };
-    let left_column = is_jsonb_column(left.0);
-    let right_column = is_jsonb_column(right.0);
-    if !((left_column && (right_column || matches!(right.0, Expr::Param(_))))
-        || (right_column && matches!(left.0, Expr::Param(_))))
-    {
-        return Ok(DirectJsonbArrayComparison::NotApplicable);
-    }
-    if !matches!(
-        comparison_expression_types(row, left.0, right.0, functions, local_args),
-        Some((DataType::Jsonb, DataType::Jsonb))
-    ) {
-        return Ok(DirectJsonbArrayComparison::NotApplicable);
+        let is_jsonb_column = |expr: &Expr| match expr {
+            Expr::Column(name) => {
+                matches!(row.column_type(name), Some(DataType::Array(element)) if matches!(element.as_ref(), DataType::Jsonb))
+            }
+            _ => false,
+        };
+        let left_column = is_jsonb_column(left.0);
+        let right_column = is_jsonb_column(right.0);
+        if !((left_column && (right_column || matches!(right.0, Expr::Param(_))))
+            || (right_column && matches!(left.0, Expr::Param(_))))
+        {
+            return Ok(DirectArrayComparison::NotApplicable);
+        }
+        if !matches!(
+            comparison_expression_types(row, left.0, right.0, functions, local_args),
+            Some((DataType::Jsonb, DataType::Jsonb))
+        ) {
+            return Ok(DirectArrayComparison::NotApplicable);
+        }
     }
     Ok(
         match crate::executor::filter::compare_sql_arrays_controlled(left.1, right.1, controls)? {
-            Some(ordering) => DirectJsonbArrayComparison::Ordered(ordering),
-            None => DirectJsonbArrayComparison::Unordered,
+            Some(ordering) => DirectArrayComparison::Ordered(ordering),
+            None => DirectArrayComparison::Unordered,
         },
     )
+}
+
+fn has_record_element(
+    array: &SqlArray,
+    controls: &crate::runtime::QueryExecutionControls,
+) -> Result<bool, crate::app::CassieError> {
+    for value in array.elements() {
+        controls.check_interruption()?;
+        if !value.is_null() {
+            return Ok(matches!(
+                value,
+                Value::Typed(crate::types::typed::TypedValue::Record(_))
+            ));
+        }
+    }
+    Ok(false)
 }
 
 fn comparison_types<R: RowAccess + ?Sized>(

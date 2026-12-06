@@ -380,7 +380,7 @@ pub(super) fn compare_array_operands<R: RowAccess + ?Sized>(
     if let (Some(controls), ScalarValue::Array(left_array), ScalarValue::Array(right_array)) =
         (controls, left.1, right.1)
     {
-        match super::super::array_order::compare_direct_jsonb_arrays(
+        match super::super::array_order::compare_direct_arrays(
             row,
             (left.0, left_array),
             (right.0, right_array),
@@ -388,9 +388,9 @@ pub(super) fn compare_array_operands<R: RowAccess + ?Sized>(
             context.local_args,
             controls,
         )? {
-            super::super::array_order::DirectJsonbArrayComparison::NotApplicable => {}
-            super::super::array_order::DirectJsonbArrayComparison::Unordered => return Ok(None),
-            super::super::array_order::DirectJsonbArrayComparison::Ordered(ordering) => {
+            super::super::array_order::DirectArrayComparison::NotApplicable => {}
+            super::super::array_order::DirectArrayComparison::Unordered => return Ok(None),
+            super::super::array_order::DirectArrayComparison::Ordered(ordering) => {
                 return Ok(Some(ordering));
             }
         }

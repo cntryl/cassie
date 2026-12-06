@@ -401,7 +401,7 @@ fn should_admit_document_record_keys_before_comparing_native_arrays() {
     let record_bound = RecordKey::allocation_bound(&record) + RecordKey::owner_bytes();
     let values = Value::Array(array(vec![Value::Typed(TypedValue::Record(record))], 1));
     let row = BatchRow::new(vec![("a".into(), values.clone()), ("b".into(), values)]);
-    let expr = crate::sql::parse_expression("a = b").expect("comparison");
+    let expr = crate::sql::parser::parse_expression("a = b").expect("comparison");
     let functions = HashMap::new();
     let short = controls(record_bound - 1);
     let ample = controls(record_bound * 2);

@@ -93,6 +93,14 @@ PostgreSQL NaN parity. ARRAY comparison remains its shared typed-element authori
 Window peer equality must not include deterministic row identity tie breakers.
 Grouping/HAVING → windows → sort/DISTINCT ON → projection/DISTINCT → set
 finalization/set-order → OFFSET/LIMIT remains the current phase order.
+Transient aggregate and computed grouping keys distinguish each binary expression
+from its children. Aggregate arguments, DISTINCT, FILTER, grouping, HAVING, and
+projection lookup use that expression identity. Rollup bucket and group names
+and default aggregate aliases use the legacy persisted key format. Rollup
+eligibility compares the requested aggregate identity with the identity of the
+reparsed stored expression, so different parenthesized calculations cannot share
+the same precomputed output. This preserves the recorded rollup format across
+restart.
 Eligibility decline precedes native input conversion; admitted failures are
 terminal, never retried on partially consumed scalar input. Existing ordered
 index/pull LIMIT/EXISTS and exact-vector streaming paths retain their authority.

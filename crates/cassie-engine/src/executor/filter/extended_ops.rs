@@ -116,20 +116,9 @@ fn comparison(
         ))));
     }
     let ordering = || {
-        if let (
-            ScalarValue::Typed(TypedValue::Record(left)),
-            ScalarValue::Typed(TypedValue::Record(right)),
-        ) = (left, right)
-        {
-            let left = crate::executor::semantic::record_value_key(left, controls)?;
-            let right = crate::executor::semantic::record_value_key(right, controls)?;
-            let ordering = left.cmp(&right);
-            if let Some(controls) = controls {
-                controls.check_interruption()?;
-            }
-            return Ok(ordering);
-        }
-        compare(left, right).ok_or_else(|| undefined(left, op, right))
+        compare_records(left, right, controls)?
+            .or_else(|| compare(left, right))
+            .ok_or_else(|| undefined(left, op, right))
     };
     let ordered = |test: fn(std::cmp::Ordering) -> bool| {
         Some(if null {
@@ -159,6 +148,27 @@ fn comparison(
         }
         _ => None,
     }
+}
+
+pub(super) fn compare_records(
+    left: &ScalarValue,
+    right: &ScalarValue,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Option<std::cmp::Ordering>, QueryError> {
+    let (
+        ScalarValue::Typed(TypedValue::Record(left)),
+        ScalarValue::Typed(TypedValue::Record(right)),
+    ) = (left, right)
+    else {
+        return Ok(None);
+    };
+    let left = crate::executor::semantic::record_value_key(left, controls)?;
+    let right = crate::executor::semantic::record_value_key(right, controls)?;
+    let order = left.cmp(&right);
+    if let Some(controls) = controls {
+        controls.check_interruption()?;
+    }
+    Ok(Some(order))
 }
 
 /// An enum compared with an untyped label: the label must be valid input for

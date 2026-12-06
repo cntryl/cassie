@@ -108,7 +108,7 @@ fn should_preserve_date_infinities_for_date_plus_timetz() {
     // Assert
     assert_eq!(wire::error_code(&batches[0]), None);
     let assert_value = |index, type_oid, value: &str| {
-        let batch = &batches[index];
+        let batch = batches[index].as_slice();
         assert_eq!(wire::error_code(batch), None, "query {index}");
         let description = batch
             .iter()

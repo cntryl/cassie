@@ -175,6 +175,15 @@ fn should_offer_ancestor_fields_to_join_predicates() {
          ) ORDER BY o.a",
     );
 
+    let nearest = fixture.rows(
+        "SELECT o.a FROM (VALUES (1), (2)) AS o(a) CROSS JOIN (VALUES (9)) AS z(a) WHERE EXISTS (\
+           SELECT 1 FROM (VALUES (1)) AS m(a) WHERE EXISTS (\
+             SELECT 1 FROM (VALUES (1)) AS p(x) JOIN (VALUES (1)) AS q(y) \
+               ON p.x = q.y AND q.y = a\
+           )\
+         ) ORDER BY o.a",
+    );
+
     // Assert
     assert_eq!(inner, vec![vec![Value::Int64(1)]]);
     assert_eq!(where_control, inner);
@@ -182,6 +191,7 @@ fn should_offer_ancestor_fields_to_join_predicates() {
     assert_eq!(joined_outer, inner);
     assert_eq!(ambiguous_outer.sql_state(), "42702");
     assert_eq!(local, vec![vec![Value::Int64(1)], vec![Value::Int64(2)]]);
+    assert_eq!(nearest, local);
 }
 
 #[test]

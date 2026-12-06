@@ -354,7 +354,7 @@ pub(super) fn evaluate_expr_value_with_context<R: RowAccess + ?Sized>(
         }
         Expr::Column(name) => {
             evaluation::admit_leaf(row, expr, context)?;
-            let value = local_argument_ref(name, context.local_args).or_else(|| row.get(name));
+            let value = column_value_ref(row, name, context.local_args);
             #[cfg(test)]
             functions::record_input_value_clone(value.is_some());
             Ok(value.cloned().unwrap_or(Value::Null))
@@ -905,6 +905,14 @@ pub(super) fn scalar_from_value(value: &Value) -> ScalarValue {
         Value::Array(v) => ScalarValue::Array(v.clone()),
         Value::Null => ScalarValue::Null,
     }
+}
+
+fn column_value_ref<'a, R: RowAccess + ?Sized>(
+    row: &'a R,
+    name: &str,
+    local_args: Option<&'a HashMap<String, Value>>,
+) -> Option<&'a Value> {
+    local_argument_ref(name, local_args).or_else(|| row.get(name))
 }
 
 fn local_argument_ref<'a>(

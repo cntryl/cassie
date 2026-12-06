@@ -295,7 +295,7 @@ impl DirectOrder {
                 | SelectItem::WindowFunction { alias, .. } => {
                     add(bytes, alias.as_ref().map_or(0, String::len))
                 }
-                _ => Ok(bytes),
+                SelectItem::Wildcard => Ok(bytes),
             })?;
         let memory = controls.reserve_query_memory(add(
             mul(eval.order.len(), size_of::<OrderExpr>() + 512)?,

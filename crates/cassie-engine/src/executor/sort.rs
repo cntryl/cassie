@@ -349,7 +349,7 @@ fn alias_item<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Option<&'a Selec
             | SelectItem::Function { alias, .. }
             | SelectItem::Expr { alias, .. }
             | SelectItem::WindowFunction { alias, .. } => alias.as_ref(),
-            _ => None,
+            SelectItem::Wildcard => None,
         };
         alias.is_some_and(|alias| {
             crate::sql::ColumnIdentifierPath::stored_field_key(alias) == reference_key

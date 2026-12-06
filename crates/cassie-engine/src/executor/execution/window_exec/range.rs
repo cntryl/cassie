@@ -1,5 +1,9 @@
 //! Scalar RANGE bounds over the partition's native order keys.
 
+#[cfg(test)]
+#[path = "range_tests.rs"]
+mod tests;
+
 use std::borrow::Cow;
 use std::mem::size_of;
 

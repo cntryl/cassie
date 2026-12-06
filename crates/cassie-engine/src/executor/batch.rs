@@ -160,6 +160,10 @@ impl BatchRow {
         self
     }
 
+    pub(crate) fn set_outer_scope(&mut self, scope: Option<Arc<Self>>) {
+        self.outer_scope = scope;
+    }
+
     pub(crate) fn outer_scope(&self) -> Option<&Arc<Self>> {
         self.outer_scope.as_ref()
     }

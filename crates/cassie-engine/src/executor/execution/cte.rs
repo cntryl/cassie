@@ -1,7 +1,6 @@
 use super::{
-    build_logical_plan, check_timeout, execute_plan_with_parameter_oids, row_signature, BatchRow,
-    CommonTableExpression, CteQuery, HashMap, PlanExecutionEnv, QueryError, QueryExecutionControls,
-    Value,
+    build_logical_plan, check_timeout, row_signature, BatchRow, CommonTableExpression, CteQuery,
+    HashMap, PlanExecutionEnv, QueryError, QueryExecutionControls, Value,
 };
 #[cfg(test)]
 use super::{execute_plan, Cassie};
@@ -97,6 +96,7 @@ pub(super) fn execute_cte<'a>(
     env: &'a PlanExecutionEnv<'a>,
     cte: &'a CommonTableExpression,
     cte_context: &'a mut CteContext,
+    outer_row: Option<&'a BatchRow>,
 ) -> CteExecution<'a> {
     let controls = env.controls;
     check_timeout(controls)?;
@@ -123,10 +123,14 @@ pub(super) fn execute_cte<'a>(
     let output = match &cte.query {
         CteQuery::Simple(statement) => {
             let logical = build_logical_plan(&env.cassie.catalog, statement.as_ref())?;
-            execute_cte_plan(env, &logical, cte_context)?
+            execute_cte_plan(env, &logical, cte_context, outer_row)?
         }
         CteQuery::Recursive { .. } => {
-            let mut environment = RecursiveCteEnvironment { env, cte_context };
+            let mut environment = RecursiveCteEnvironment {
+                env,
+                cte_context,
+                outer_row,
+            };
             execute_recursive_cte(&mut environment, cte, &fields)?
         }
     };
@@ -153,6 +157,7 @@ pub(super) fn execute_cte<'a>(
 struct RecursiveCteEnvironment<'a> {
     env: &'a PlanExecutionEnv<'a>,
     cte_context: &'a mut CteContext,
+    outer_row: Option<&'a BatchRow>,
 }
 
 fn execute_recursive_cte(
@@ -179,7 +184,12 @@ fn execute_recursive_cte(
         cte.cycle.as_ref(),
     )?;
     let recursive_plan = build_logical_plan(&environment.env.cassie.catalog, &recursive_statement)?;
-    let mut rows = execute_cte_plan(environment.env, &base_plan, environment.cte_context)?;
+    let mut rows = execute_cte_plan(
+        environment.env,
+        &base_plan,
+        environment.cte_context,
+        environment.outer_row,
+    )?;
     rows = rows.rename(&cte.aliases, environment.env.controls)?;
     search_cycle::append_base_metadata(
         &mut rows,
@@ -238,8 +248,12 @@ fn execute_recursive_cte_steps(
     };
     for _ in 0..environment.env.controls.cte_recursion_depth {
         check_timeout(environment.env.controls)?;
-        let recursive_rows =
-            execute_cte_plan(environment.env, recursive_plan, environment.cte_context)?;
+        let recursive_rows = execute_cte_plan(
+            environment.env,
+            recursive_plan,
+            environment.cte_context,
+            environment.outer_row,
+        )?;
         let mut recursive_rows = recursive_rows.rename(&cte.aliases, environment.env.controls)?;
         search_cycle::append_recursive_metadata(
             &mut recursive_rows,
@@ -312,13 +326,14 @@ fn execute_cte_plan(
     env: &PlanExecutionEnv<'_>,
     plan: &crate::planner::LogicalPlan,
     context: &mut CteContext,
+    outer_row: Option<&BatchRow>,
 ) -> Result<RetainedRows, QueryError> {
     let controls = env.controls.for_relational_scalar_cte();
     let env = PlanExecutionEnv {
         controls: &controls,
         ..*env
     };
-    execute_plan_with_parameter_oids(&env, plan, context)
+    super::dispatch::execute_child_plan(&env, plan, context, outer_row)
         .and_then(|rows| RetainedRows::from_output(rows, &controls))
 }
 

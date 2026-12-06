@@ -546,7 +546,7 @@ fn should_preserve_alias_scopes_in_existing_correlated_selects() {
 
     let shadowed = fixture.cassie.execute_sql(&fixture.session,
         "SELECT r.key FROM records r(key) WHERE EXISTS (SELECT r.key FROM chosen r(key) WHERE r.key=2 LIMIT $1) ORDER BY r.key", vec![Value::Int64(1)]);
-    let unsupported_on = fixture.cassie.execute_sql(&fixture.session,
+    let qualified_on = fixture.cassie.execute_sql(&fixture.session,
         "SELECT id FROM records WHERE EXISTS (SELECT chosen.id FROM chosen JOIN (SELECT id FROM chosen) inside ON chosen.id=records.id AND inside.id=chosen.id LIMIT $1) ORDER BY id", vec![Value::Int64(1)]);
     let aliased_on = fixture.cassie.execute_sql(&fixture.session,
         "SELECT r.key FROM records r(key) WHERE EXISTS (SELECT chosen.id FROM chosen JOIN records ON chosen.id=r.key AND records.id=chosen.id LIMIT $1) ORDER BY r.key", vec![Value::Int64(1)]);
@@ -556,18 +556,16 @@ fn should_preserve_alias_scopes_in_existing_correlated_selects() {
         shadowed.expect("inner alias shadows outer alias").rows(),
         vec![vec![Value::Int64(1)], vec![Value::Int64(2)]]
     );
-    assert!(unsupported_on
-        .expect_err("existing outer reference in JOIN ON is unsupported")
-        .to_string()
-        .contains("unresolvable column reference"));
-    assert!(aliased_on
-        .expect_err("aliases preserve the existing JOIN ON boundary")
-        .to_string()
-        .contains("unresolvable column reference"));
+    let expected = vec![vec![Value::Int64(2)]];
     assert_eq!(
-        control.expect("existing correlated path").rows(),
-        vec![vec![Value::Int64(2)]]
+        qualified_on.expect("qualified ancestor in JOIN ON").rows(),
+        expected
     );
+    assert_eq!(
+        aliased_on.expect("aliased ancestor in JOIN ON").rows(),
+        expected
+    );
+    assert_eq!(control.expect("existing correlated path").rows(), expected);
     for (sql, result) in candidates.iter().zip(results) {
         assert_eq!(result.expect(sql).rows(), vec![vec![Value::Int64(2)]]);
     }

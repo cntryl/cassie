@@ -283,7 +283,7 @@ fn execute_selected(
         right: &right,
         kind: JoinKind::Inner,
         on: &on,
-        outer_row: None,
+        scope: crate::executor::execution::source::SourceRowScope::default(),
         row_budget: Some(1),
         traversal: crate::midge::adapter::RowTraversal::VisitedRows,
     };

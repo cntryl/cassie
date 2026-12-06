@@ -186,9 +186,9 @@
     ],
     "files": 1929,
     "rust_files": 1890,
-    "rust_test_declarations": 12080,
+    "rust_test_declarations": 12087,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12107,
+    "registered_rust_instances": 12114,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -261996,6 +261996,161 @@
       }
     },
     {
+      "id": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs::should_reject_ambiguous_outer_references_before_evaluating_correlated_rows",
+      "name": "should_reject_ambiguous_outer_references_before_evaluating_correlated_rows",
+      "current_file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+      "line": 66,
+      "end_line": 103,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_exists_subqueries",
+          "name": "correlated_exists::should_reject_ambiguous_outer_references_before_evaluating_correlated_rows"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_exists_subqueries",
+        "category": "subqueries",
+        "directory": "tests/sql_exists_subqueries/subqueries",
+        "file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs::should_allow_ancestor_fields_in_non_lateral_derived_queries",
+      "name": "should_allow_ancestor_fields_in_non_lateral_derived_queries",
+      "current_file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+      "line": 106,
+      "end_line": 132,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_exists_subqueries",
+          "name": "correlated_exists::should_allow_ancestor_fields_in_non_lateral_derived_queries"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_exists_subqueries",
+        "category": "subqueries",
+        "directory": "tests/sql_exists_subqueries/subqueries",
+        "file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs::should_offer_ancestor_fields_to_join_predicates",
+      "name": "should_offer_ancestor_fields_to_join_predicates",
+      "current_file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+      "line": 135,
+      "end_line": 195,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_exists_subqueries",
+          "name": "correlated_exists::should_offer_ancestor_fields_to_join_predicates"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_exists_subqueries",
+        "category": "subqueries",
+        "directory": "tests/sql_exists_subqueries/subqueries",
+        "file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs::should_resolve_a_deep_derived_reference_from_its_nearest_scope",
+      "name": "should_resolve_a_deep_derived_reference_from_its_nearest_scope",
+      "current_file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+      "line": 198,
+      "end_line": 221,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_exists_subqueries",
+          "name": "correlated_exists::should_resolve_a_deep_derived_reference_from_its_nearest_scope"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_exists_subqueries",
+        "category": "subqueries",
+        "directory": "tests/sql_exists_subqueries/subqueries",
+        "file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs::should_reject_shadowed_ancestor_columns_in_join_predicates",
+      "name": "should_reject_shadowed_ancestor_columns_in_join_predicates",
+      "current_file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+      "line": 224,
+      "end_line": 250,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_exists_subqueries",
+          "name": "correlated_exists::should_reject_shadowed_ancestor_columns_in_join_predicates"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_exists_subqueries",
+        "category": "subqueries",
+        "directory": "tests/sql_exists_subqueries/subqueries",
+        "file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_exists_subqueries/subqueries/exists_cte_scope.rs::should_bind_exists_subquery_relations_to_enclosing_ctes",
       "name": "should_bind_exists_subquery_relations_to_enclosing_ctes",
       "current_file": "tests/sql_exists_subqueries/subqueries/exists_cte_scope.rs",
@@ -262009,6 +262164,68 @@
         {
           "suite": "sql_exists_subqueries",
           "name": "exists_cte_scope::should_bind_exists_subquery_relations_to_enclosing_ctes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_exists_subqueries",
+        "category": "subqueries",
+        "directory": "tests/sql_exists_subqueries/subqueries",
+        "file": "tests/sql_exists_subqueries/subqueries/exists_cte_scope.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_exists_subqueries/subqueries/exists_cte_scope.rs::should_leave_a_shadowed_cte_available_to_the_outer_query",
+      "name": "should_leave_a_shadowed_cte_available_to_the_outer_query",
+      "current_file": "tests/sql_exists_subqueries/subqueries/exists_cte_scope.rs",
+      "line": 35,
+      "end_line": 49,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_exists_subqueries",
+          "name": "exists_cte_scope::should_leave_a_shadowed_cte_available_to_the_outer_query"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_exists_subqueries",
+        "category": "subqueries",
+        "directory": "tests/sql_exists_subqueries/subqueries",
+        "file": "tests/sql_exists_subqueries/subqueries/exists_cte_scope.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/sql_exists_subqueries/subqueries/exists_cte_scope.rs::should_evaluate_correlated_cte_bodies_against_each_ancestor_row",
+      "name": "should_evaluate_correlated_cte_bodies_against_each_ancestor_row",
+      "current_file": "tests/sql_exists_subqueries/subqueries/exists_cte_scope.rs",
+      "line": 52,
+      "end_line": 78,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_exists_subqueries",
+          "name": "exists_cte_scope::should_evaluate_correlated_cte_bodies_against_each_ancestor_row"
         }
       ],
       "attributes": [
@@ -309988,7 +310205,7 @@
       "name": "should_preserve_alias_scopes_in_existing_correlated_selects",
       "current_file": "tests/sql_queries/expressions/aliases.rs",
       "line": 515,
-      "end_line": 574,
+      "end_line": 572,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -310018,8 +310235,8 @@
       "id": "tests/sql_queries/expressions/aliases.rs::should_preserve_ordinary_aliases_in_existing_lateral_scopes",
       "name": "should_preserve_ordinary_aliases_in_existing_lateral_scopes",
       "current_file": "tests/sql_queries/expressions/aliases.rs",
-      "line": 577,
-      "end_line": 600,
+      "line": 575,
+      "end_line": 598,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -395907,9 +396124,9 @@
       "current_file": "tests/sql_exists_subqueries/subqueries/correlated_exists.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 63,
-      "sha256": "6159f6f7cb9fc1df0b7515ad030c3311eca2e5fbdddc11fe1323bd656e4e7660",
-      "test_declarations": 1,
+      "lines": 250,
+      "sha256": "f4597a9096285f07c90e09839abaa3976dd7c232d23fa9478c113fe25e6e47b2",
+      "test_declarations": 6,
       "registered_suites": [
         "sql_exists_subqueries"
       ],
@@ -395922,9 +396139,9 @@
       "current_file": "tests/sql_exists_subqueries/subqueries/exists_cte_scope.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 32,
-      "sha256": "09c1b268917b399b070ac65e3f6690bb80e3e5a4dd5d2672862ff56837071b96",
-      "test_declarations": 1,
+      "lines": 78,
+      "sha256": "18cf02ddb542caf3e4032fd88d3e103fd614870654e8b09b6db7a1df47de934e",
+      "test_declarations": 3,
       "registered_suites": [
         "sql_exists_subqueries"
       ],
@@ -399146,8 +399363,8 @@
       "current_file": "tests/sql_queries/expressions/aliases.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 600,
-      "sha256": "a56bf7adb09cfc4cb87cccacff42e975c771eff633c92baf3012b7f176aed69c",
+      "lines": 598,
+      "sha256": "d970c4e09aa513a754e8e4fbd1827899432f8149eb14532441370d10e9db378c",
       "test_declarations": 14,
       "registered_suites": [
         "sql_queries"

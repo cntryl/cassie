@@ -169,37 +169,60 @@ pub(super) fn execute_query_source_with_traversal(
     row_budget: Option<usize>,
     traversal: crate::midge::adapter::RowTraversal,
 ) -> SourceExecution {
+    execute_query_source_in_scope(
+        env,
+        source,
+        cte_context,
+        qualify,
+        SourceRowScope {
+            enclosing: outer_row,
+            preceding: None,
+        },
+        row_budget,
+        traversal,
+    )
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct SourceRowScope<'a> {
+    pub(super) enclosing: Option<&'a BatchRow>,
+    pub(super) preceding: Option<&'a BatchRow>,
+}
+
+impl<'a> SourceRowScope<'a> {
+    pub(super) fn visible_to_lateral(self) -> Option<&'a BatchRow> {
+        self.preceding.or(self.enclosing)
+    }
+}
+
+pub(super) fn execute_query_source_in_scope(
+    env: &SourceExecutionEnv<'_>,
+    source: &QuerySource,
+    cte_context: &mut CteContext,
+    qualify: bool,
+    scope: SourceRowScope<'_>,
+    row_budget: Option<usize>,
+    traversal: crate::midge::adapter::RowTraversal,
+) -> SourceExecution {
     let (mut batches, text_fields) = match source {
         QuerySource::Values { rows } if rows.iter().flatten().any(Expr::contains_subquery) => {
-            let rows = super::subquery_values::resolve(env, cte_context, rows, outer_row)?;
-            source_values::execute(env, &rows, cte_context, outer_row, row_budget)
+            let rows = super::subquery_values::resolve(env, cte_context, rows, scope.enclosing)?;
+            source_values::execute(env, &rows, cte_context, scope.enclosing, row_budget)
         }
         QuerySource::Values { rows } => {
-            source_values::execute(env, rows, cte_context, outer_row, row_budget)
+            source_values::execute(env, rows, cte_context, scope.enclosing, row_budget)
         }
         QuerySource::Aliased { source, alias, .. } => {
-            let (batches, text_fields) = execute_query_source_with_traversal(
+            let (batches, text_fields) = execute_query_source_in_scope(
                 env,
                 source,
                 cte_context,
                 false,
-                outer_row,
+                scope,
                 row_budget,
                 traversal,
             )?;
-            let owned = batches
-                .iter()
-                .flatten()
-                .any(|row| row.query_memory().is_some() || row.operator_memory().is_some());
-            let batches = if owned {
-                let (qualifier, _scratch) = source_qualification::alias_qualifier(env, alias)?;
-                source_qualification::qualify_owned(env, batches, &qualifier)?
-            } else {
-                source_rows::qualify_batches(
-                    batches,
-                    &crate::sql::binder::alias_row_qualifier(alias),
-                )
-            };
+            let batches = qualify_alias_source(env, batches, alias)?;
             Ok((batches, text_fields))
         }
         QuerySource::Collection(name) => {
@@ -223,17 +246,29 @@ pub(super) fn execute_query_source_with_traversal(
         QuerySource::TableFunction { name, .. }
             if crate::sql::table_sources::is_graph_table(name) =>
         {
-            source_graph_table::execute(env, source, outer_row, qualify)
+            source_graph_table::execute(env, source, scope.visible_to_lateral(), qualify)
         }
-        QuerySource::TableFunction { .. } => {
-            source_table_function::execute(env, source, outer_row, qualify, row_budget, cte_context)
-        }
+        QuerySource::TableFunction { .. } => source_table_function::execute(
+            env,
+            source,
+            scope.visible_to_lateral(),
+            qualify,
+            row_budget,
+            cte_context,
+        ),
         QuerySource::Cte(name) => execute_cte_source(env, cte_context, name, qualify),
         QuerySource::Subquery {
             alias,
             select,
             lateral,
-        } => execute_subquery_source(env, cte_context, alias, select, *lateral, outer_row),
+        } => {
+            let outer = if *lateral {
+                scope.visible_to_lateral()
+            } else {
+                scope.enclosing
+            };
+            execute_subquery_source(env, cte_context, alias, select, outer)
+        }
         QuerySource::Join {
             left,
             right,
@@ -247,7 +282,7 @@ pub(super) fn execute_query_source_with_traversal(
                 right,
                 kind: *kind,
                 on,
-                outer_row,
+                scope,
                 row_budget,
                 traversal,
             },
@@ -258,6 +293,26 @@ pub(super) fn execute_query_source_with_traversal(
         source_shape::attach_types(env, source, cte_context, &mut batches)?;
     }
     Ok((batches, text_fields))
+}
+
+fn qualify_alias_source(
+    env: &SourceExecutionEnv<'_>,
+    batches: Vec<Batch>,
+    alias: &str,
+) -> Result<Vec<Batch>, QueryError> {
+    let owned = batches
+        .iter()
+        .flatten()
+        .any(|row| row.query_memory().is_some() || row.operator_memory().is_some());
+    if owned {
+        let (qualifier, _scratch) = source_qualification::alias_qualifier(env, alias)?;
+        source_qualification::qualify_owned(env, batches, &qualifier)
+    } else {
+        Ok(source_rows::qualify_batches(
+            batches,
+            &crate::sql::binder::alias_row_qualifier(alias),
+        ))
+    }
 }
 
 fn execute_collection_source(
@@ -345,7 +400,6 @@ fn execute_subquery_source(
     cte_context: &CteContext,
     alias: &str,
     select: &crate::sql::ast::SelectStatement,
-    lateral: bool,
     outer_row: Option<&BatchRow>,
 ) -> SourceExecution {
     let logical = LogicalPlan {
@@ -394,12 +448,7 @@ fn execute_subquery_source(
             &controls,
         )
     };
-    let rows = execute_plan_with_outer_row(
-        &plan_env,
-        &logical,
-        &mut subquery_context,
-        if lateral { outer_row } else { None },
-    )?;
+    let rows = execute_plan_with_outer_row(&plan_env, &logical, &mut subquery_context, outer_row)?;
     let text_fields = deduce_text_fields(&rows);
     finalize_source_batches(
         env,
@@ -834,7 +883,7 @@ fn finalize_plan_rows(
         };
         // A lateral derived table's set-operation branches see the same outer row as the left.
         let right_rows =
-            execute_plan_with_outer_row(&right_env, &right_plan, cte_context, outer_row)?;
+            super::dispatch::execute_child_plan(&right_env, &right_plan, cte_context, outer_row)?;
         rows = apply_set_operation(rows, right_rows, &left_output_names, set, env.controls)?;
     }
     if plan.set.is_some() && !plan.order.is_empty() {

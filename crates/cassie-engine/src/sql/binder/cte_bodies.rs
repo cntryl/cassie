@@ -12,6 +12,25 @@ use super::{
 };
 use crate::sql::ast::{DeleteStatement, InsertStatement, SelectItem, UpdateStatement};
 
+pub(super) fn bind_simple_body(
+    mut statement: ParsedStatement,
+    catalog: &Catalog,
+    scope: &super::CteScope<'_>,
+    enclosing: &super::HashSet<String>,
+    context: &BindingContext,
+) -> Result<ParsedStatement, CassieError> {
+    match statement.statement {
+        QueryStatement::Select(select) if !enclosing.is_empty() => {
+            let bound = super::select::bind_select_with_lateral_fields(
+                *select, catalog, scope, enclosing, context,
+            )?;
+            statement.statement = QueryStatement::Select(Box::new(bound));
+            Ok(statement)
+        }
+        _ => super::bind_statement(statement, catalog, scope, context),
+    }
+}
+
 /// The query whose output a CTE body exposes: the body itself, or the
 /// `RETURNING` view of a data-modifying body.
 pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectStatement>> {

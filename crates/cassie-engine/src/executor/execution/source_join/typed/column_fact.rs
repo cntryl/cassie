@@ -221,7 +221,7 @@ fn eligible_sources(
         || limits.operator_switching_enabled.is_enabled()
         || !matches!(spec.kind, JoinKind::Inner)
         || spec.row_budget.is_some()
-        || spec.outer_row.is_some()
+        || spec.scope.visible_to_lateral().is_some()
         || !matches!(spec.traversal, RowTraversal::CompleteSource)
         || super::super::source_contains_lateral(spec.right)
     {

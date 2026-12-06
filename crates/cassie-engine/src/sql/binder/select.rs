@@ -1,13 +1,12 @@
 use super::table_functions::bind as bind_table_function;
 pub(super) use super::table_functions::columns as table_function_columns;
 use super::{
-    bind_recursive_cte_query, bind_statement, mem, qualified_fields, resolve_relation_path,
-    validate_distinct_on_order_prefix, validate_expression_in_scope,
-    validate_expression_operand_families, validate_expression_references, validate_functions,
-    validate_order_by_references, validate_projection_references, validate_select_operand_families,
-    virtual_views, BindingContext, CassieError, Catalog, CteQuery, CteScope, DataType, Expr,
-    FieldSchema, HashMap, HashSet, QuerySource, QueryStatement, Schema, SelectItem, SelectSet,
-    SelectStatement,
+    mem, qualified_fields, resolve_relation_path, validate_distinct_on_order_prefix,
+    validate_expression_in_scope, validate_expression_operand_families,
+    validate_expression_references, validate_functions, validate_order_by_references,
+    validate_projection_references, validate_select_operand_families, virtual_views,
+    BindingContext, CassieError, Catalog, CteQuery, CteScope, DataType, Expr, FieldSchema, HashMap,
+    HashSet, QuerySource, QueryStatement, Schema, SelectItem, SelectSet, SelectStatement,
 };
 use crate::sql::ast::IdentifierPath;
 use crate::sql::ast::JoinKind;
@@ -19,7 +18,6 @@ use std::borrow::Cow;
 
 #[path = "cte_columns.rs"]
 mod cte_columns;
-use cte_columns::cte_column_aliases;
 
 pub(super) fn bind_select(
     select: SelectStatement,
@@ -38,58 +36,17 @@ pub(super) fn bind_select_with_lateral_fields(
     context: &BindingContext,
 ) -> Result<SelectStatement, CassieError> {
     let mut scope = outer_scope.clone();
-    let mut local_names = HashSet::new();
     let mut select = select;
     let ctes = mem::take(&mut select.ctes);
     let set = mem::take(&mut select.set);
-
-    let mut bound_ctes = Vec::with_capacity(ctes.len());
-    for cte in ctes {
-        let cte_name = cte.name.as_str();
-        let cte_key = register_cte_name(cte_name, &mut local_names)?;
-
-        let declared_aliases = cte.aliases.clone();
-        let query = match cte.query {
-            CteQuery::Simple(next) => {
-                reject_recursive_self_reference(select.recursive, cte_name, next.as_ref())?;
-                CteQuery::Simple(Box::new(bind_statement(*next, catalog, &scope, context)?))
-            }
-            CteQuery::Recursive {
-                operator,
-                base,
-                recursive,
-            } => bind_recursive_cte_query(
-                CteQuery::Recursive {
-                    operator,
-                    base,
-                    recursive,
-                },
-                &declared_aliases,
-                catalog,
-                &scope,
-                cte_name,
-                &super::recursive::RecursiveCteClauses {
-                    search: cte.search.as_ref(),
-                    cycle: cte.cycle.as_ref(),
-                },
-                context,
-            )?,
-        };
-
-        let (_, stored_aliases) =
-            cte_column_aliases(&cte.name, &declared_aliases, &query, &bound_ctes, catalog)?;
-        let bound_cte = crate::sql::ast::CommonTableExpression {
-            name: cte.name,
-            aliases: stored_aliases,
-            query,
-            materialization: cte.materialization,
-            search: cte.search,
-            cycle: cte.cycle,
-        };
-        let binding = cte_columns::binding(&bound_cte, &scope, catalog, context)?;
-        scope.insert(cte_key, binding);
-        bound_ctes.push(bound_cte);
-    }
+    let bound_ctes = cte_columns::bind_declarations(
+        ctes,
+        select.recursive,
+        catalog,
+        &mut scope,
+        lateral_fields,
+        context,
+    )?;
 
     super::values::validate_aliases(&select.source)?;
     cte_columns::preserve_implicit_qualifiers(&mut select.source, &scope);
@@ -164,38 +121,6 @@ fn bind_set_operand(
     }));
     super::set_width::validate_set_operand_widths(select, catalog)?;
     super::set_width::validate_set_operand_types(select, catalog, context, scope)
-}
-
-fn register_cte_name(name: &str, local_names: &mut HashSet<String>) -> Result<String, CassieError> {
-    if name.is_empty() {
-        return Err(CassieError::Planner("CTE name cannot be empty".into()));
-    }
-    let normalized = name.to_owned();
-    if !local_names.insert(normalized.clone()) {
-        return Err(crate::app::DiagnosticError::new(
-            "42712",
-            format!("WITH query name \"{name}\" specified more than once"),
-        )
-        .into());
-    }
-    Ok(normalized)
-}
-
-fn reject_recursive_self_reference(
-    recursive: bool,
-    cte_name: &str,
-    query: &crate::sql::ast::ParsedStatement,
-) -> Result<(), CassieError> {
-    if recursive && super::recursive_cte_references_self(query, cte_name) {
-        return Err(crate::app::DiagnosticError::new(
-            "42P19",
-            format!(
-                "recursive query \"{cte_name}\" does not have the form non-recursive-term UNION [ALL] recursive-term"
-            ),
-        )
-        .into());
-    }
-    Ok(())
 }
 
 pub(super) fn canonicalize_typed_predicate_literals(
@@ -656,7 +581,7 @@ fn bind_query_source_with_lateral_fields(
             let visible_lateral_fields = if lateral {
                 lateral_scope.visible()
             } else {
-                Cow::Owned(HashSet::new())
+                Cow::Borrowed(lateral_scope.enclosing)
             };
             let select = bind_select_with_lateral_fields(
                 *select,
@@ -727,8 +652,14 @@ fn bind_join_source_with_lateral_fields(
         kind,
         on,
     };
-    super::aliases::lower_join_on(&mut joined, catalog, scope)?;
-    validate_join_source(&mut joined, catalog, scope, context)?;
+    super::aliases::lower_join_on(&mut joined, catalog, scope, lateral_scope.enclosing)?;
+    validate_join_source(
+        &mut joined,
+        catalog,
+        scope,
+        lateral_scope.enclosing,
+        context,
+    )?;
     Ok(joined)
 }
 
@@ -764,9 +695,13 @@ fn validate_join_source(
     joined: &mut QuerySource,
     catalog: &Catalog,
     scope: &CteScope<'_>,
+    enclosing: &HashSet<String>,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let known_fields = source_fields(catalog, joined, scope)?;
+    let known_fields = super::references::fields_with_outer_scope(
+        source_fields(catalog, joined, scope)?,
+        enclosing,
+    );
     if let QuerySource::Join { on, .. } = joined {
         validate_expression_in_scope(
             on,
@@ -795,15 +730,33 @@ pub(super) fn source_fields(
     match source {
         QuerySource::Values { rows } => Ok(super::values::names(rows).collect()),
 
-        QuerySource::Aliased { source, alias, .. } => {
-            let names = super::aliases::columns(source, &[], catalog, scope)?;
+        QuerySource::Aliased {
+            source,
+            alias,
+            column_aliases,
+        } => {
+            // Named VALUES columns are also available on captured outer rows.
+            // Generated table functions still use their physical output slots.
+            let named_values =
+                matches!(source.as_ref(), QuerySource::Values { .. }) && !column_aliases.is_empty();
+            let column_names = if named_values {
+                column_aliases.as_slice()
+            } else {
+                &[]
+            };
+            let names = super::aliases::columns(source, column_names, catalog, scope)?;
             let qualifier = super::aliases::qualifier(alias);
             // Alias columns already contain canonical SQL field keys. Do not
             // quote those keys again as literal catalog field spellings.
-            let mut fields = names
-                .into_iter()
-                .flat_map(|(_, physical)| [physical.clone(), format!("{qualifier}.{physical}")])
-                .collect::<HashSet<_>>();
+            let mut fields = HashSet::new();
+            for (visible, physical) in names {
+                if named_values && visible != physical {
+                    fields.insert(format!("{qualifier}.{visible}"));
+                    fields.insert(visible);
+                }
+                fields.insert(format!("{qualifier}.{physical}"));
+                fields.insert(physical);
+            }
             if matches!(source.as_ref(), QuerySource::Collection(_)) {
                 fields.extend(qualified_fields(
                     &qualifier,

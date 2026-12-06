@@ -1,6 +1,8 @@
 //! Native source/projection reference order and controlled literal admission.
 use super::{CassieError, Expr, FunctionCall, HashSet, SelectItem};
 use crate::runtime::QueryExecutionControls;
+use crate::sql::ColumnIdentifierPath;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct ReferenceScope<'a, 'c> {
@@ -49,19 +51,28 @@ impl<'a, 'c> ReferenceScope<'a, 'c> {
         let Some(nested) = self.nested else {
             return Ok(());
         };
-        crate::sql::parse_analysis::validate_rejected_copy(statement, self.controls, |copy| {
-            if let super::QueryStatement::Select(select) = copy.statement {
-                super::select::bind_select_with_lateral_fields(
-                    *select,
-                    nested.catalog,
-                    nested.ctes,
-                    outer_fields,
-                    nested.context,
-                )
-                .map(drop)?;
-            }
-            Ok(())
-        })
+        crate::sql::parse_analysis::validate_nested_copy(
+            statement,
+            self.controls,
+            || {
+                outer_fields
+                    .iter()
+                    .any(|field| field.starts_with("__cassie_ambiguous__."))
+            },
+            |copy| {
+                if let super::QueryStatement::Select(select) = copy.statement {
+                    super::select::bind_select_with_lateral_fields(
+                        *select,
+                        nested.catalog,
+                        nested.ctes,
+                        outer_fields,
+                        nested.context,
+                    )
+                    .map(drop)?;
+                }
+                Ok(())
+            },
+        )
     }
 }
 
@@ -153,8 +164,8 @@ pub(super) fn validate_order_by_references(
     Ok(())
 }
 
-/// A local field shadows both the outer field and its ambiguity diagnostic.
-/// A duplicate in the local scope retains its own diagnostic.
+/// Local fields shadow unqualified outer fields and their ambiguity
+/// diagnostics. A local relation owns its entire qualified namespace.
 pub(super) fn fields_with_outer_scope(
     local: HashSet<String>,
     outer: &HashSet<String>,
@@ -162,16 +173,39 @@ pub(super) fn fields_with_outer_scope(
     if outer.is_empty() {
         return local;
     }
+    let local_qualifiers = local
+        .iter()
+        .filter(|name| !name.starts_with("__cassie_ambiguous__."))
+        .filter_map(|name| relation_qualifier(name))
+        .collect::<HashSet<_>>();
     let mut visible = outer
         .iter()
         .filter(|name| {
-            name.strip_prefix("__cassie_ambiguous__.")
-                .is_none_or(|field| !local.contains(field))
+            let ambiguous = name.strip_prefix("__cassie_ambiguous__.");
+            ambiguous.is_none_or(|field| !local.contains(field))
+                && relation_qualifier(ambiguous.unwrap_or(name))
+                    .is_none_or(|qualifier| !local_qualifiers.contains(&qualifier))
         })
         .cloned()
         .collect::<HashSet<_>>();
     visible.extend(local);
     visible
+}
+
+fn relation_qualifier(name: &str) -> Option<Cow<'_, str>> {
+    if name.starts_with("__cassie_identity__.") {
+        return None;
+    }
+    if name.contains('"') {
+        let path = ColumnIdentifierPath::parse(name).ok()?;
+        return path
+            .namespace_prefix_keys()
+            .into_iter()
+            .next()
+            .map(Cow::Owned);
+    }
+    name.rsplit_once('.')
+        .map(|(qualifier, _)| Cow::Borrowed(qualifier))
 }
 
 pub(super) fn validate_column_reference(

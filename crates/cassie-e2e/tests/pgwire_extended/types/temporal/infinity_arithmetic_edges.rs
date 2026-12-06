@@ -92,6 +92,7 @@ fn should_preserve_date_infinities_for_date_plus_timetz() {
         "SELECT DATE '-infinity' + TIMETZ '12:00:00+00'",
         "SELECT 1",
         "SELECT DATE '2000-01-01' + TIMETZ '12:00:00-05'",
+        "SELECT DATE '2000-01-01' + TIME '12:00:00'",
         "SELECT DATE 'infinity' + TIME '12:00:00'",
     ];
     let steps = sql
@@ -131,7 +132,8 @@ fn should_preserve_date_infinities_for_date_plus_timetz() {
     assert_eq!(wire::error_code(&batches[4]), None);
     assert_eq!(wire::data_rows(&batches[4]), vec![vec![Some("1".to_owned())]]);
     assert_value(5, 1184, "2000-01-01 17:00:00+00");
-    assert_value(6, 1114, "infinity");
+    assert_value(6, 1114, "2000-01-01 12:00:00");
+    assert_value(7, 1114, "infinity");
 }
 
 #[test]

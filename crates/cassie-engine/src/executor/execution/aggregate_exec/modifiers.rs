@@ -706,4 +706,53 @@ mod key_admission_tests {
         assert_eq!(after_original_drop, retained);
         assert_eq!(fitting.current_query_memory_bytes(), 0);
     }
+
+    #[test]
+    fn should_admit_a_jsonb_record_inside_a_named_array_key() {
+        // Arrange
+        let record = RecordValue::anonymous(vec![(
+            Value::Json(serde_json::Value::Array(vec![
+                serde_json::Value::Bool(true);
+                64
+            ])),
+            DataType::Jsonb,
+        )]);
+        let exact = RecordKey::allocation_bound(&record) + RecordKey::owner_bytes();
+        let array = Value::Array(
+            crate::types::SqlArray::from_elements(vec![Value::Typed(TypedValue::Record(record))])
+                .expect("one record array element"),
+        );
+        let controls = QueryExecutionControls::from_limits(
+            &crate::config::CassieRuntimeLimits {
+                query_memory_budget_bytes: exact - 1,
+                ..crate::config::CassieRuntimeLimits::default()
+            },
+            std::time::Instant::now(),
+        );
+
+        // Act
+        let result = scalar_key(&array, &controls);
+
+        // Assert
+        assert!(result.is_err());
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    #[test]
+    fn should_preserve_timestamp_shaped_text_in_distinct_keys() {
+        // Arrange
+        let first = Value::from("2024-01-01T12:00:00Z");
+        let second = Value::from("2024-01-01T12:00:00.000000Z");
+        let controls = QueryExecutionControls::from_limits(
+            &crate::config::CassieRuntimeLimits::default(),
+            std::time::Instant::now(),
+        );
+
+        // Act
+        let first = scalar_key(&first, &controls).expect("first text key");
+        let second = scalar_key(&second, &controls).expect("second text key");
+
+        // Assert
+        assert_ne!(first, second);
+    }
 }

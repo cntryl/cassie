@@ -1,6 +1,6 @@
 use super::{BinaryOp, Cassie, Expr, Value};
 use crate::catalog::IndexMeta;
-use crate::types::extended::ExtendedType;
+use crate::types::extended::{index_key, ExtendedType};
 use crate::types::semantic::compare_values;
 use crate::types::DataType;
 use std::cmp::Ordering;
@@ -29,8 +29,6 @@ pub(super) fn canonicalize_field_constraints(
         let canonicalize: fn(&mut serde_json::Value) =
             match super::index_probe_canonicalization::probe_field_type(cassie, collection, field) {
                 Some(DataType::Float) => canonicalize_float_number,
-                Some(DataType::Timestamp) => canonicalize_timestamp_text,
-                Some(DataType::Extended(ExtendedType::Numeric(_))) => canonicalize_numeric_probe,
                 Some(DataType::Extended(ExtendedType::Real)) => canonicalize_real_probe,
                 Some(DataType::SmallInt | DataType::Int | DataType::BigInt) => {
                     canonicalize_integer_constraint(constraint);
@@ -71,25 +69,6 @@ pub(in crate::executor::execution) fn index_trailing_keys_not_null(
     fields.iter().skip(1).all(|field| {
         not_null_fields.contains(&crate::sql::ColumnIdentifierPath::stored_field_key(field))
     })
-}
-
-/// Widens a canonical-shaped timestamp probe (`...SSZ`) to the fixed-width
-/// form stored keys use. This is the same text normalization the filter
-/// operator applies, so index probes and scans agree on every literal.
-fn canonicalize_timestamp_text(value: &mut serde_json::Value) {
-    let serde_json::Value::String(text) = value else {
-        return;
-    };
-    if let std::borrow::Cow::Owned(widened) = crate::types::temporal::timestamp_order_text(text) {
-        *text = widened;
-    }
-}
-
-/// Rewrites a `numeric` probe to the order-preserving key text stored keys use.
-fn canonicalize_numeric_probe(value: &mut serde_json::Value) {
-    if let Some(key) = crate::types::extended::index_key::numeric_index_carrier(value) {
-        *value = key;
-    }
 }
 
 /// Rewrites a `real` probe, which SQL compares as a double, to its key text.
@@ -386,15 +365,58 @@ fn concrete_bound_value(value: &serde_json::Value) -> Value {
     }
 }
 
+/// Field operands can be inspected in their original form or folded as index keys.
+#[derive(Clone, Copy)]
+pub(super) enum FieldBoundEncoding<'a> {
+    Original,
+    ScalarIndex {
+        cassie: &'a Cassie,
+        collection: &'a str,
+    },
+}
+
+impl FieldBoundEncoding<'_> {
+    fn encode(self, field: &str, value: serde_json::Value) -> Option<serde_json::Value> {
+        let Self::ScalarIndex { cassie, collection } = self else {
+            return Some(value);
+        };
+        if value.is_null() {
+            return Some(value);
+        }
+
+        // Compare each operand in key order before intersection can discard it.
+        // Storage uses exact decimal keys and canonical temporal text, while
+        // incoming native parameters still carry their PostgreSQL display text.
+        match super::index_probe_canonicalization::probe_field_type(cassie, collection, field) {
+            Some(DataType::Extended(ExtendedType::Numeric(_))) => {
+                if !index_key::numeric_probe_is_lossless(&value) {
+                    return None;
+                }
+                index_key::numeric_index_carrier(&value)
+            }
+            Some(DataType::Time) => crate::types::temporal::canonical_time(value.as_str()?)
+                .ok()
+                .map(serde_json::Value::String),
+            Some(DataType::Timestamp) => {
+                crate::types::temporal::canonical_timestamp(value.as_str()?)
+                    .ok()
+                    .map(serde_json::Value::String)
+            }
+            _ => Some(value),
+        }
+    }
+}
+
 pub(super) fn concrete_constraints(
     filter: Option<&Expr>,
     params: &[Value],
+    encoding: FieldBoundEncoding<'_>,
 ) -> Option<BTreeMap<String, ConcreteConstraint>> {
     let mut constraints = BTreeMap::new();
     let Some(filter) = filter else {
         return Some(constraints);
     };
-    collect_concrete_constraints(filter, params, &mut constraints)?;
+    collect_concrete_constraints(filter, params, encoding, &mut constraints)?;
     Some(constraints)
 }
 
@@ -407,18 +429,20 @@ pub(super) struct ExpressionIndexConstraints {
 pub(super) fn expression_index_constraints(
     filter: Option<&Expr>,
     params: &[Value],
+    encoding: FieldBoundEncoding<'_>,
 ) -> Option<ExpressionIndexConstraints> {
     let mut constraints = ExpressionIndexConstraints::default();
     let Some(filter) = filter else {
         return Some(constraints);
     };
-    collect_expression_index_constraints(filter, params, &mut constraints)?;
+    collect_expression_index_constraints(filter, params, encoding, &mut constraints)?;
     Some(constraints)
 }
 
 fn collect_expression_index_constraints(
     expr: &Expr,
     params: &[Value],
+    encoding: FieldBoundEncoding<'_>,
     constraints: &mut ExpressionIndexConstraints,
 ) -> Option<()> {
     match expr {
@@ -427,11 +451,12 @@ fn collect_expression_index_constraints(
             op: BinaryOp::And,
             right,
         } => {
-            collect_expression_index_constraints(left, params, constraints)?;
-            collect_expression_index_constraints(right, params, constraints)
+            collect_expression_index_constraints(left, params, encoding, constraints)?;
+            collect_expression_index_constraints(right, params, encoding, constraints)
         }
         Expr::Binary { left, op, right } => {
             if let Some((field, op, value)) = concrete_constraint(left, op, right, params) {
+                let value = encoding.encode(&field, value)?;
                 return intersect_constraint(
                     constraints.fields.entry(field).or_default(),
                     &op,
@@ -491,6 +516,7 @@ fn expr_has_column(expr: &Expr) -> bool {
 fn collect_concrete_constraints(
     expr: &Expr,
     params: &[Value],
+    encoding: FieldBoundEncoding<'_>,
     constraints: &mut BTreeMap<String, ConcreteConstraint>,
 ) -> Option<()> {
     match expr {
@@ -499,11 +525,12 @@ fn collect_concrete_constraints(
             op: BinaryOp::And,
             right,
         } => {
-            collect_concrete_constraints(left, params, constraints)?;
-            collect_concrete_constraints(right, params, constraints)
+            collect_concrete_constraints(left, params, encoding, constraints)?;
+            collect_concrete_constraints(right, params, encoding, constraints)
         }
         Expr::Binary { left, op, right } => {
             let (field, op, value) = concrete_constraint(left, op, right, params)?;
+            let value = encoding.encode(&field, value)?;
             let entry = constraints.entry(field).or_default();
             intersect_constraint(entry, &op, value)
         }
@@ -517,11 +544,12 @@ fn collect_concrete_constraints(
             let Expr::Column(field) = expr.as_ref() else {
                 return None;
             };
-            let entry = constraints
-                .entry(crate::sql::ColumnIdentifierPath::reference_field_key(field))
-                .or_default();
-            intersect_constraint(entry, &BinaryOp::Gte, expr_to_json(low, params)?)?;
-            intersect_constraint(entry, &BinaryOp::Lte, expr_to_json(high, params)?)
+            let field = crate::sql::ColumnIdentifierPath::reference_field_key(field);
+            let lower = encoding.encode(&field, expr_to_json(low, params)?)?;
+            let upper = encoding.encode(&field, expr_to_json(high, params)?)?;
+            let entry = constraints.entry(field).or_default();
+            intersect_constraint(entry, &BinaryOp::Gte, lower)?;
+            intersect_constraint(entry, &BinaryOp::Lte, upper)
         }
         _ => None,
     }

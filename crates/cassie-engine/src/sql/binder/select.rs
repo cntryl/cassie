@@ -816,13 +816,22 @@ pub(super) fn source_fields(
             alias,
             column_aliases,
         } => {
-            let names = super::aliases::columns(source, column_aliases, catalog, scope)?;
+            // Named VALUES columns are also available on captured outer rows.
+            // Generated table functions still use their physical output slots.
+            let named_values =
+                matches!(source.as_ref(), QuerySource::Values { .. }) && !column_aliases.is_empty();
+            let column_names = if named_values {
+                column_aliases.as_slice()
+            } else {
+                &[]
+            };
+            let names = super::aliases::columns(source, column_names, catalog, scope)?;
             let qualifier = super::aliases::qualifier(alias);
             // Alias columns already contain canonical SQL field keys. Do not
             // quote those keys again as literal catalog field spellings.
             let mut fields = HashSet::new();
             for (visible, physical) in names {
-                if visible != physical {
+                if named_values && visible != physical {
                     fields.insert(format!("{qualifier}.{visible}"));
                     fields.insert(visible);
                 }

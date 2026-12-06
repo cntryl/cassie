@@ -310,7 +310,7 @@ fn should_keep_large_integer_range_offsets_exact() {
 }
 
 #[test]
-fn should_apply_integer_range_offsets_to_exact_numeric_and_real_order_keys() {
+fn should_apply_integer_range_offsets_to_supported_numeric_order_keys() {
     // Arrange
     let fixture = sql_fixture(
         "issue-1709-window-order-types",
@@ -361,7 +361,7 @@ fn should_apply_integer_range_offsets_to_exact_numeric_and_real_order_keys() {
 }
 
 #[test]
-fn should_include_float8_nan_peers_in_ascending_and_descending_offset_range_frames() {
+fn should_include_float8_nan_peers_in_either_range_sort_direction() {
     // Arrange
     let fixture = sql_fixture(
         "issue-1718-window-float8-peers",

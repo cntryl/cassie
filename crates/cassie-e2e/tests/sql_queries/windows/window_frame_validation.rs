@@ -217,7 +217,7 @@ fn should_accept_short_form_preceding_offset() {
 }
 
 #[test]
-fn should_require_order_by_for_inline_and_named_groups_frames() {
+fn should_require_order_by_for_every_groups_frame() {
     // Arrange
     let fixture = sql_fixture("unordered-groups-frame", &["CREATE TABLE uf (id INT)"]);
     let queries = [
@@ -237,7 +237,7 @@ fn should_require_order_by_for_inline_and_named_groups_frames() {
 }
 
 #[test]
-fn should_accept_inherited_groups_ordering_and_unordered_rows_frames() {
+fn should_accept_valid_effective_window_frame_ordering() {
     // Arrange
     let fixture = sql_fixture(
         "inherited-groups-frame",

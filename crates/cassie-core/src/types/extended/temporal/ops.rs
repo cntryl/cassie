@@ -266,11 +266,17 @@ pub fn arithmetic(
         ),
         (T(Date(date)), Add, T(Tz(time))) | (T(Tz(time)), Add, T(Date(date))) => typed(
             date_to_timestamp(*date)
-                .map(|value| {
+                .and_then(|value| {
                     if is_infinite_timestamp(value) {
-                        value
+                        Ok(value)
                     } else {
-                        value + time.time + i64::from(time.zone) * USECS_PER_SEC
+                        value
+                            .checked_add(time.time)
+                            .and_then(|value| {
+                                value.checked_add(i64::from(time.zone) * USECS_PER_SEC)
+                            })
+                            .filter(|value| is_valid_timestamp(*value))
+                            .ok_or_else(timestamp_range)
                     }
                 })
                 .map(Tstz),

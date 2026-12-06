@@ -217,3 +217,47 @@ fn should_report_datetime_22008_for_temporal_range_errors() {
         );
     }
 }
+
+#[test]
+fn should_reject_timetz_adjustment_beyond_timestamp_limit() {
+    // Arrange
+    let statements = [
+        "SET TIME ZONE 'UTC'",
+        "SELECT DATE '294276-12-31' + TIMETZ '23:59:59-14'",
+        "SELECT 1",
+        "SELECT DATE '294276-12-31' + TIMETZ '09:59:59-14'",
+    ];
+    let steps = statements
+        .iter()
+        .map(|statement| Step::ThroughReady(vec![wire::simple_query_frame(statement)]))
+        .collect();
+
+    // Act
+    let batches = run_script("issue-1737-date-timetz-adjusted-range", steps);
+
+    // Assert
+    assert_eq!(wire::error_code(&batches[0]), None);
+    assert_eq!(wire::error_code(&batches[1]).as_deref(), Some("22008"));
+    assert!(batches[1].iter().any(|(tag, payload)| {
+        *tag == b'E'
+            && wire::parse_error_fields(payload)
+                .iter()
+                .any(|(kind, message)| *kind == 'M' && message == "timestamp out of range")
+    }));
+    assert_eq!(wire::error_code(&batches[2]), None);
+    assert_eq!(
+        wire::data_rows(&batches[2]),
+        vec![vec![Some("1".to_owned())]],
+        "connection should recover after the rejected timestamp adjustment"
+    );
+    assert_eq!(wire::error_code(&batches[3]), None);
+    let description = batches[3]
+        .iter()
+        .find(|(tag, _)| *tag == b'T')
+        .expect("valid boundary TIMESTAMPTZ RowDescription");
+    assert_eq!(wire::parse_row_description(&description.1)[0].type_oid, 1184);
+    assert_eq!(
+        wire::data_rows(&batches[3]),
+        vec![vec![Some("294276-12-31 23:59:59+00".to_owned())]]
+    );
+}

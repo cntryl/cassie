@@ -147,7 +147,7 @@ impl Scope<'_> {
             outer,
         )
         .unwrap_or(Schema { fields: Vec::new() });
-        let _ = append_source_qualifiers(source, self.catalog, &mut schema);
+        let _ = append_source_qualifiers(source, self.catalog, ctes, &mut schema);
         let unqualified = infer_source_schema_with_outer(
             source,
             self.catalog,
@@ -335,12 +335,7 @@ impl Scope<'_> {
         let Ok(schema) = inferred(Some(scope)).or_else(|_| inferred(None)) else {
             return Ok(());
         };
-        // A wildcard's width is checked against the executed rows instead.
-        let wildcard = select
-            .projection
-            .iter()
-            .any(|item| matches!(item, SelectItem::Wildcard));
-        if self.bound && !wildcard && schema.fields.len() != subquery.required_width() {
+        if self.bound && schema.fields.len() != subquery.required_width() {
             return Err(subquery.width_error(schema.fields.len()));
         }
         if matches!(subquery.kind, SubqueryKind::Scalar | SubqueryKind::Array) {

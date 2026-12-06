@@ -16,7 +16,7 @@ use projection::projection_schema;
 mod aliases;
 #[path = "inference_set.rs"]
 mod set;
-pub(super) use set::common_set_numeric_type;
+pub(super) use set::{common_set_numeric_type, resolve_set_types, resolved_set_type};
 
 use super::{
     virtual_views, BinaryOp, CassieError, Catalog, CommonTableExpression, CteQuery, DataType, Expr,
@@ -126,6 +126,12 @@ impl ProjectionMode {
     }
 }
 
+#[path = "inference_source.rs"]
+mod source;
+pub(super) use source::{
+    append_source_qualifiers, infer_source_schema_with_outer, infer_source_schema_with_parameters,
+};
+
 pub(super) fn select_schema(
     select: &SelectStatement,
     catalog: &Catalog,
@@ -147,7 +153,7 @@ pub(super) fn select_schema(
         cte_schemas.insert(cte.name.clone(), schema);
     }
 
-    let source_schema = infer_source_schema_with_outer(
+    let source = source::infer_source_schemas(
         &select.source,
         catalog,
         &cte_schemas,
@@ -156,8 +162,8 @@ pub(super) fn select_schema(
         parameter_types,
         outer_fields,
     )?;
-    let mut lookup = source_schema.clone();
-    append_source_qualifiers(&select.source, catalog, &mut lookup)?;
+    let mut lookup = source.lookup;
+    append_source_qualifiers(&select.source, catalog, &cte_schemas, &mut lookup)?;
     if let Some(outer) = outer_fields {
         // The inner source owns unqualified names; explicit outer names remain
         // available only in this inference lookup, never in wildcard output.
@@ -185,7 +191,7 @@ pub(super) fn select_schema(
     };
     let mut fields = infer_select_projection_schema(
         &select.projection,
-        &source_schema,
+        &source.output,
         user_functions,
         parameter_types,
         &wildcard_context,
@@ -209,13 +215,7 @@ pub(super) fn select_schema(
                 right_schema.fields.len()
             )));
         }
-        set::resolve_set_types(&mut fields, &right_schema, set.operator);
-    }
-
-    for group_expr in &select.group_by {
-        if let Expr::Column(name) = group_expr {
-            let _ = schema_field_type(&source_schema, name);
-        }
+        resolve_set_types(&mut fields.fields, &right_schema.fields);
     }
 
     fields.fields.iter_mut().for_each(|field| {
@@ -341,195 +341,6 @@ pub(super) fn infer_cte_schema_with_parameters(
     Ok(schema)
 }
 
-pub(super) fn infer_source_schema_with_parameters(
-    source: &QuerySource,
-    catalog: &Catalog,
-    cte_schemas: &HashMap<String, Schema>,
-    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    qualify: bool,
-    parameter_types: &[i32],
-) -> Result<Schema, CassieError> {
-    infer_source_schema_with_outer(
-        source,
-        catalog,
-        cte_schemas,
-        user_functions,
-        qualify,
-        parameter_types,
-        None,
-    )
-}
-
-pub(super) fn infer_source_schema_with_outer(
-    source: &QuerySource,
-    catalog: &Catalog,
-    cte_schemas: &HashMap<String, Schema>,
-    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    qualify: bool,
-    parameter_types: &[i32],
-    outer_fields: Option<&Schema>,
-) -> Result<Schema, CassieError> {
-    let schema = match source {
-        QuerySource::Values { rows } => {
-            super::values::schema(rows, user_functions, parameter_types)?
-        }
-
-        QuerySource::Aliased { source, alias, .. } => {
-            let mut schema = infer_source_schema_with_outer(
-                source,
-                catalog,
-                cte_schemas,
-                user_functions,
-                false,
-                parameter_types,
-                outer_fields,
-            )?;
-            preserve_alias_identity(source, catalog, &mut schema);
-            qualify_schema(&schema, &super::aliases::qualifier(alias))
-        }
-        QuerySource::TableSample { source, .. } => infer_source_schema_with_outer(
-            source,
-            catalog,
-            cte_schemas,
-            user_functions,
-            qualify,
-            parameter_types,
-            outer_fields,
-        )?,
-        QuerySource::Collection(name) => relation_output_schema(catalog, name)?,
-        QuerySource::Cte(name) => cte_schemas
-            .get(name)
-            .cloned()
-            .ok_or_else(|| CassieError::CollectionNotFound(name.clone()))?,
-        QuerySource::SingleRow => Schema { fields: Vec::new() },
-        QuerySource::TableFunction { .. } => Schema {
-            fields: super::table_functions::typed_columns(
-                source,
-                outer_fields,
-                user_functions,
-                parameter_types,
-            )?
-            .into_iter()
-            .map(|(name, data_type)| FieldSchema {
-                name,
-                data_type,
-                nullable: true,
-            })
-            .collect(),
-        },
-        QuerySource::Subquery {
-            alias,
-            select,
-            lateral,
-        } => {
-            let outer = if *lateral { outer_fields } else { None };
-            let inner = infer_select_schema_with_outer(
-                select,
-                catalog,
-                cte_schemas,
-                user_functions,
-                parameter_types,
-                outer,
-            )?;
-            qualify_schema(&inner, alias)
-        }
-        QuerySource::Join { left, right, .. } => infer_join_source_schema(
-            left,
-            right,
-            catalog,
-            cte_schemas,
-            user_functions,
-            parameter_types,
-            outer_fields,
-        )?,
-    };
-
-    if qualify {
-        Ok(match source {
-            QuerySource::Collection(name) => qualify_schema(&schema, name),
-            QuerySource::Cte(name) => {
-                qualify_schema(&schema, &crate::sql::cte_identity::qualifier(name))
-            }
-            QuerySource::TableFunction { name, .. } => qualify_schema(&schema, name),
-            QuerySource::SingleRow
-            | QuerySource::Values { .. }
-            | QuerySource::Aliased { .. }
-            | QuerySource::TableSample { .. }
-            | QuerySource::Subquery { .. }
-            | QuerySource::Join { .. } => schema,
-        })
-    } else {
-        Ok(schema)
-    }
-}
-
-fn infer_join_source_schema(
-    left: &QuerySource,
-    right: &QuerySource,
-    catalog: &Catalog,
-    cte_schemas: &HashMap<String, Schema>,
-    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    parameter_types: &[i32],
-    outer_fields: Option<&Schema>,
-) -> Result<Schema, CassieError> {
-    let left_schema = infer_source_schema_with_outer(
-        left,
-        catalog,
-        cte_schemas,
-        user_functions,
-        true,
-        parameter_types,
-        outer_fields,
-    )?;
-    let mut lateral_scope = left_schema.clone();
-    append_source_qualifiers(left, catalog, &mut lateral_scope)?;
-    if let Some(outer) = outer_fields {
-        lateral_scope.fields.extend(outer.fields.iter().cloned());
-    }
-    let right_schema = infer_source_schema_with_outer(
-        right,
-        catalog,
-        cte_schemas,
-        user_functions,
-        true,
-        parameter_types,
-        Some(&lateral_scope),
-    )?;
-    let mut fields = left_schema.fields;
-    fields.extend(right_schema.fields);
-    Ok(Schema { fields })
-}
-
-pub(super) fn append_source_qualifiers(
-    source: &crate::sql::ast::QuerySource,
-    catalog: &Catalog,
-    schema: &mut Schema,
-) -> Result<(), CassieError> {
-    match source {
-        crate::sql::ast::QuerySource::Collection(name) => {
-            let fields = relation_output_schema(catalog, name)?;
-            for field in fields.fields {
-                let key =
-                    crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
-                for qualifier in crate::catalog::qualifier_variants(name) {
-                    schema.fields.push(crate::types::FieldSchema {
-                        name: format!("{qualifier}.{key}"),
-                        data_type: field.data_type.clone(),
-                        nullable: field.nullable,
-                    });
-                }
-            }
-        }
-        crate::sql::ast::QuerySource::Join { left, right, .. } => {
-            append_source_qualifiers(left, catalog, schema)?;
-            append_source_qualifiers(right, catalog, schema)?;
-        }
-        QuerySource::Aliased { .. } => aliases::append_visible_fields(source, schema),
-        _ => {}
-    }
-    Ok(())
-}
-
 pub(super) fn relation_output_schema(catalog: &Catalog, name: &str) -> Result<Schema, CassieError> {
     if let Some(fields) = virtual_views::schema(name) {
         return Ok(Schema {
@@ -580,20 +391,6 @@ pub(super) fn relation_output_schema(catalog: &Catalog, name: &str) -> Result<Sc
     }));
 
     Ok(Schema { fields })
-}
-
-pub(super) fn qualify_schema(schema: &Schema, qualifier: &str) -> Schema {
-    let qualifier = qualifier.to_ascii_lowercase();
-    let mut fields = Vec::with_capacity(schema.fields.len() * 2);
-    for field in &schema.fields {
-        fields.push(field.clone());
-        fields.push(FieldSchema {
-            name: format!("{qualifier}.{}", field.name),
-            data_type: field.data_type.clone(),
-            nullable: field.nullable,
-        });
-    }
-    Schema { fields }
 }
 
 pub(super) fn infer_projection_schema_with_parameters(
@@ -955,25 +752,6 @@ fn primitive_cast_return_type(
 #[path = "inference_ordered_set.rs"]
 mod ordered_set;
 use ordered_set::selected_ordered_set_return_type;
-
-fn preserve_alias_identity(source: &QuerySource, catalog: &Catalog, schema: &mut Schema) {
-    if let QuerySource::Collection(name) = source {
-        if catalog
-            .get_schema(name)
-            .is_some_and(|schema| !schema.declares_id())
-        {
-            if let Some(first) = schema.fields.first_mut() {
-                first.name = "_id".into();
-            }
-        } else {
-            schema.fields.push(FieldSchema {
-                name: "_id".into(),
-                data_type: DataType::Text,
-                nullable: true,
-            });
-        }
-    }
-}
 
 #[cfg(test)]
 #[path = "inference_tests.rs"]

@@ -44,7 +44,7 @@ impl Analyzer<'_> {
                     super::inference::common_set_numeric_type,
                 );
             } else {
-                numeric_set_types(&mut output, &right);
+                left_set_types(&mut output, &right);
             }
         }
         Ok(output)
@@ -441,12 +441,11 @@ fn require_width(left: &[OutputField], right: &[OutputField]) -> Result<(), Cass
     Ok(())
 }
 
-/// EXCEPT/INTERSECT emit left rows, but PostgreSQL still resolves each
-/// column's type over both operands including mixed integer widths.
-fn numeric_set_types(left: &mut [OutputField], right: &[OutputField]) {
+/// EXCEPT and INTERSECT emit left rows with the type resolved over both operands.
+fn left_set_types(left: &mut [OutputField], right: &[OutputField]) {
     for (left, right) in left.iter_mut().zip(right) {
         if let Some(common) =
-            super::inference::common_set_numeric_type(&left.value.data_type, &right.value.data_type)
+            super::inference::resolved_set_type(&left.value.data_type, &right.value.data_type)
         {
             left.value = super::OutputType::fixed(common);
         }

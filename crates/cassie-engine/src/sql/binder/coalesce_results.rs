@@ -283,7 +283,7 @@ impl ResultTypes {
         })();
         let schema = match infer {
             Ok(mut schema) => {
-                super::inference::append_source_qualifiers(source, catalog, &mut schema)?;
+                super::inference::append_source_qualifiers(source, catalog, &schemas, &mut schema)?;
                 schema
             }
             Err(CassieError::CollectionNotFound(name))

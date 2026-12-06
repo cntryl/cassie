@@ -360,7 +360,7 @@ fn select_fields(
             if let Some(outer) = outer_fields {
                 // Inner names precede outer names; outer fields are available
                 // only for typing explicit items, never wildcard expansion.
-                append_source_qualifiers(&select.source, catalog, &mut schema)?;
+                append_source_qualifiers(&select.source, catalog, &cte_schemas, &mut schema)?;
                 schema.fields.extend(outer.fields.iter().cloned());
             }
             lookup = Some(schema);
@@ -376,6 +376,17 @@ fn select_fields(
                 .fields,
             );
         }
+    }
+    if let Some(set) = &select.set {
+        let right = select_fields(
+            &set.right,
+            &scope,
+            catalog,
+            user_functions,
+            parameter_types,
+            outer_fields,
+        )?;
+        super::inference::resolve_set_types(&mut fields, &right);
     }
     Ok(fields)
 }
@@ -510,7 +521,7 @@ fn lateral_lookup(
         parameter_types,
         outer_fields,
     )?;
-    append_source_qualifiers(left, catalog, &mut lookup)?;
+    append_source_qualifiers(left, catalog, &cte_schemas, &mut lookup)?;
     if let Some(outer) = outer_fields {
         lookup.fields.extend(outer.fields.iter().cloned());
     }

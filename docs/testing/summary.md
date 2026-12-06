@@ -6,9 +6,9 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 1929 |
 | Rust files | 1890 |
-| Rust test declarations | 12080 |
+| Rust test declarations | 12087 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12107 |
+| Static Rust registration instances | 12114 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |

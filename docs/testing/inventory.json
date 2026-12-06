@@ -396125,7 +396125,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 250,
-      "sha256": "e879eed6c9be2077122949e3e2586b1e5c295942442f0d5e4e142be8429b6a91",
+      "sha256": "f4597a9096285f07c90e09839abaa3976dd7c232d23fa9478c113fe25e6e47b2",
       "test_declarations": 6,
       "registered_suites": [
         "sql_exists_subqueries"

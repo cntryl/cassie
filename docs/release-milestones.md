@@ -1,17 +1,23 @@
 # Release Milestones
 
-This page maps the live open issue backlog to the v0.1.0 and v0.2.0 releases and
-the later v0.3.0 (composite types and JSON recordsets), v0.4.0 (named enums) and
-v0.5.0 (authoritative columnar tables) and v0.6.0 (graph queries) milestones. The [Product Roadmap](product-roadmap.md)
-owns release purpose and scope. GitHub milestone membership and native issue
-dependencies are the live delivery record.
+This page maps the live open issue backlog across the product sequence v0.1.0
+through v1.0.0. Each milestone closes a significant user-facing product outcome
+and builds on earlier delivered capabilities; parser, binder, planner, executor,
+benchmark, and maintenance tasks qualify those outcomes instead of becoming
+standalone milestones. The [Product Roadmap](product-roadmap.md) owns release
+purpose and scope. GitHub milestone membership and native issue dependencies
+are the live delivery record. All currently open issues are assigned below;
+future target dates remain TBD.
 
 ## v0.1.0 Projection Store
 
 This is Cassie's actual unreleased starting point. It establishes durable
 single-node projection writes, replay recovery, schema/object lifecycle,
 rebuild, and the selected PostgreSQL-wire and named-client workflows. The
-former v0.2.0 package value and the former v0.3 Projection Store/v0.4 Query
+remaining transaction-latency qualification in [#1630](https://github.com/cntryl/cassie/issues/1630)
+belongs here because it measures the acknowledgement and maintenance path for
+projection writes while preserving the atomic replay and derived-state contract.
+The former v0.2.0 package value and the former v0.3 Projection Store/v0.4 Query
 planning labels are not prior releases or compatibility commitments. The exact
 v0.1.0 release commit still requires its own local gate. Baseline/recovery PR
 [#1144](https://github.com/cntryl/cassie/pull/1144) merged as
@@ -19,9 +25,11 @@ v0.1.0 release commit still requires its own local gate. Baseline/recovery PR
 that Actions should be enabled on 2026-11-04; normal push and PR checks are
 authorized under the updated `AGENTS.md`.
 
-The GitHub v0.1.0 milestone was closed on 2026-11-04 after live verification
-of zero open issues and 13 closed issues. Release publication and exact-commit
-qualification remain separately evidenced.
+The GitHub v0.1.0 milestone was previously closed after live verification of
+zero open issues and 13 closed issues. Its current live status is open with
+[#1630](https://github.com/cntryl/cassie/issues/1630) assigned for the remaining
+projection transaction latency qualification. Release publication and
+exact-commit qualification remain separately evidenced.
 
 ## v0.2.0 Query and Retrieval
 
@@ -75,7 +83,12 @@ new features moved to later milestones. On 2026-11-12 #817, #818, #828 and #829
 moved to v0.3.0 and #826 moved to v0.5.0. Forms not delivered under #810
 (`row_to_json`/`array_to_json`, `IS JSON`, `JSON_VALUE`, `JSON_QUERY`,
 `PASSING`; explicit `VARIADIC text[]` for `json*_extract_path` is implemented) and the #844 pgvector
-function-name surface are deferred and are not v0.2.0 acceptance criteria.
+function-name surface are deferred and are not v0.2.0 acceptance criteria. The
+remaining issues qualify delivered behavior: [#1737](https://github.com/cntryl/cassie/issues/1737)
+checks `DATE + TIMETZ` infinities and range handling; [#1687](https://github.com/cntryl/cassie/issues/1687)
+bounds repeatable-read history across database families; and [#1365](https://github.com/cntryl/cassie/issues/1365)
+adds representative vector recall and latency evidence. These are finite query
+and retrieval acceptance criteria, not a general SQL-parity program.
 
 ## v0.3.0 Composite Types and JSON Recordsets
 
@@ -83,6 +96,30 @@ Milestone 12 held #817 (catalog introspection), #818 (object identifiers), #828
 (composite and domain types) and #829 (JSON recordsets). The GitHub milestone
 is closed with no open issues. This does not establish composite-array support
 for graph paths, release publication, or exact-head qualification.
+
+## v0.4.0 Named Enum Types
+
+This milestone contained #827 and is closed with no open issues. Its acceptance scope is named ENUM
+creation, lookup, alteration and drop, plus literal, parameter, cast,
+comparison, array and result identities. The milestone
+does not imply general PostgreSQL type or catalog parity; its target date is
+TBD.
+
+## v0.5.0 Authoritative Columnar Tables
+
+This is a substantial storage feature, not a relabeling of existing derived
+column-batch indexes. #1105 defines the contract; #1106 adds table-mode DDL and
+metadata; #1107 implements authoritative storage and recovery; #1108 adds
+atomic mixed-mode writes; #1109 covers mixed-mode queries; #1110 covers
+constraints; #1111 covers derived indexes; and #1112 covers conversion and
+database images. Midge remains the only storage layer. The GitHub milestone is
+closed with no open issues; see [qualification](v0.5-release-qualification.md)
+for evidence and remaining release gates. Its historical native blocker edges
+preserved the stated order: #1106 follows #1105; #1107
+follows #1105/#1106; #1108 follows #1105–#1107; #1109 follows #1105–#1108;
+#1110 follows #1105–#1107; #1111 follows #1105/#1107; and #1112 follows
+#1105–#1108. The row-authoritative DDL issue #826 also waits on #833; schema
+evolution #839 already waits on #833.
 
 ## v0.6.0 Fast, Idiomatic Graphs
 
@@ -106,6 +143,50 @@ legacy graph feature without conversion (#1258), fast reads (#1253, the
 read-bound part of #1254, and #1259), then qualification (#1260). Query
 execution now uses the delivered indexed read paths and controlled exact fallback.
 
+## v0.7.0 Time-Series Read Models
+
+This product outcome follows v0.6 and builds on its delivered graph and read
+paths, while consuming the v0.1 projection and v0.2 query/retrieval contracts.
+It completes the bounded time-series read-model workload, with parser/binding,
+plan selection, execution, result semantics, and resource
+limits accepted together against its documented use cases. Open issue:
+[#1350](https://github.com/cntryl/cassie/issues/1350).
+
+## v0.8.0 Bounded Analytical Read Models
+
+This outcome builds on v0.7, using v0.5 authoritative columnar tables and the
+new time-series workload as earlier foundations. It closes the end-to-end
+analytical product path with typed column execution and workload-measured
+advantage, including a correct bounded fallback.
+Open issues: [#1360](https://github.com/cntryl/cassie/issues/1360) and
+[#1602](https://github.com/cntryl/cassie/issues/1602). Sort spill issue
+[#1674](https://github.com/cntryl/cassie/issues/1674) remains conditional on an
+appropriate published Midge API; Midge source changes and a second storage
+layer are outside scope.
+
+## v0.9.0 Predictable Graph Read Models
+
+This outcome follows v0.8 and combines its bounded execution foundation with
+the graph semantics delivered in v0.6. It closes the supported graph-cost
+envelope for named read-model workloads, with deterministic bounds, fallback
+behavior, and observable plans.
+Open issue: [#1355](https://github.com/cntryl/cassie/issues/1355).
+
+## v1.0.0 Production-Ready Read-Model Service
+
+This final product outcome builds on v0.1.0 through v0.9.0 and makes the
+supported read-model workloads operable under named deployment profiles. It
+covers AWS identity qualification, pgwire TLS certificate rotation, tracing and
+metrics, bounded process memory, and workload-specific Fargate qualification.
+Open issues: [#1567](https://github.com/cntryl/cassie/issues/1567),
+[#1599](https://github.com/cntryl/cassie/issues/1599),
+[#1614](https://github.com/cntryl/cassie/issues/1614),
+[#1652](https://github.com/cntryl/cassie/issues/1652), and
+[#1689](https://github.com/cntryl/cassie/issues/1689). Issue #1652 is blocked
+on a suitable published Midge API. This milestone owns the product exit
+criteria; [Production Readiness](production-readiness.md) records its evidence
+and limits.
+
 ## Replay durability and throughput
 
 The [replay durability and throughput milestone](https://github.com/cntryl/cassie/milestone/14)
@@ -125,30 +206,6 @@ The selected extension-membership rows in `pg_depend` are tracked by
 [Catalog Support](catalog-support.md#extension-membership-dependencies-1273);
 the implementation is covered by focused compatibility regressions, and the
 catalog feature remains outside the replay milestone.
-
-## v0.5.0 Authoritative Columnar Tables
-
-This is a substantial storage feature, not a relabeling of existing derived
-column-batch indexes. #1105 defines the contract; #1106 adds table-mode DDL and
-metadata; #1107 implements authoritative storage and recovery; #1108 adds
-atomic mixed-mode writes; #1109 covers mixed-mode queries; #1110 covers
-constraints; #1111 covers derived indexes; and #1112 covers conversion and
-database images. Midge remains the only storage layer. The GitHub milestone is
-closed with no open issues; see [qualification](v0.5-release-qualification.md)
-for evidence and remaining release gates. Its historical native blocker edges
-preserved the stated order: #1106 follows #1105; #1107
-follows #1105/#1106; #1108 follows #1105–#1107; #1109 follows #1105–#1108;
-#1110 follows #1105–#1107; #1111 follows #1105/#1107; and #1112 follows
-#1105–#1108. The row-authoritative DDL issue #826 also waits on #833; schema
-evolution #839 already waits on #833.
-
-## v0.4.0 Named Enum Types
-
-This milestone contained #827 and is closed with no open issues. Its acceptance scope is named ENUM
-creation, lookup, alteration and drop, plus literal, parameter, cast,
-comparison, array and result identities. The milestone
-does not imply general PostgreSQL type or catalog parity; its target date is
-TBD.
 
 ## Reworked and closed outside the release plan
 
@@ -173,8 +230,7 @@ acceptance contract justify it.
 
 ## Production qualification
 
-Production readiness remains a separate evidence gate described in
-[Production Readiness](production-readiness.md) and the release checklist. It
-covers representative-scale behavior, concurrency, recovery, operations, and
-release evidence. It is not a fourth feature milestone. The former GitHub
-milestone #9 is closed; no v1.0 feature milestone remains open.
+Production readiness is the v1.0.0 product outcome, not a codebase-maintenance
+phase. The former GitHub milestone #9 is retired; the active product milestone
+is [#23 Production-Ready Read-Model Service](https://github.com/cntryl/cassie/milestone/23). Its acceptance issues and evidence are listed above and in
+[Production Readiness](production-readiness.md).

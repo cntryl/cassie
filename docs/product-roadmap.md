@@ -10,25 +10,33 @@ Cassie is a single-node read-model database for event-sourced and CQRS systems.
 The event stream remains the source of truth. Projector processes maintain
 durable read models through PostgreSQL wire using the documented Cassie SQL
 contract; applications query those read models through standard drivers, ORMs,
-psql and pgAdmin. PostgreSQL 18.6 is a semantic oracle for selected in-scope
-behavior. Cassie does not target complete PostgreSQL server or SQL parity.
+psql and pgAdmin. PostgreSQL 18.6 is a semantic oracle for selected in-scope behavior. SQLite may
+cross-check portable SQL semantics, and DuckDB may inform columnar analytical
+execution and performance where the workload is comparable. These references
+do not define full product parity or a suite-wide cross-engine score.
 
 Cassie has never been released. The first planned release, v0.1.0 Projection
 Store, is the initial MVP: it delivers the write and lifecycle path for
 maintaining read models. The earlier 0.2.0 package value and former v0.3
 Projection Store and v0.4 Query labels were unreleased development planning. The
-active feature releases are v0.1.0 Projection Store, v0.2.0 Query and
-Retrieval, v0.3.0 Composite Types and JSON Recordsets, v0.4.0 Named Enum Types,
-v0.5.0 Authoritative Columnar Tables, and v0.6.0 Fast, Idiomatic Graphs. On 2026-11-12 the v0.2.0 milestone
-was narrowed to stabilizing and defect-proofing the delivered feature set;
-#817, #818, #828 and #829 moved to v0.3.0 and #826 moved to v0.5.0. Remaining
-v0.2.0-era scope that was not delivered (`row_to_json`/`array_to_json`,
-`IS JSON`, `JSON_VALUE`, `JSON_QUERY` and `PASSING` under #810 — explicit
-`VARIADIC text[]` for `json*_extract_path` is implemented — and the pgvector function-name surface
-under #844) is deferred, not part of v0.2.0. Production readiness is a separate
-qualification gate after the feature releases, not a feature milestone. Each
-release has its own acceptance scope; completing a later release does not
-expand Cassie's permanent architectural boundaries.
+feature sequence is v0.1.0 Projection Store, v0.2.0 Query and Retrieval,
+v0.3.0 Composite Types and JSON Recordsets, v0.4.0 Named Enum Types, v0.5.0
+Authoritative Columnar Tables, v0.6.0 Fast, Idiomatic Graphs, v0.7.0
+Time-Series Read Models, v0.8.0 Bounded Analytical Read Models, v0.9.0
+Predictable Graph Read Models, and v1.0.0 Production-Ready Read-Model Service.
+Each milestone closes a product outcome and builds on the previous feature
+milestone. Parser, binder, planner, executor, resource, and codebase-maintenance
+work are acceptance dimensions within those product outcomes, not separate
+milestones. On 2026-11-12 the v0.2.0 milestone was narrowed to stabilizing and
+defect-proofing the delivered feature set; #817, #818, #828 and #829 moved to
+v0.3.0 and #826 moved to v0.5.0. Remaining v0.2.0-era scope that was not
+delivered (`row_to_json`/`array_to_json`, `IS JSON`, `JSON_VALUE`, `JSON_QUERY`
+and `PASSING` under #810 — explicit `VARIADIC text[]` for
+`json*_extract_path` is implemented — and the pgvector function-name surface
+under #844) is deferred, not part of v0.2.0. The v1.0.0 outcome includes
+workload-specific deployment, identity, observability, resource, and recovery
+evidence; it does not add PostgreSQL parity or change Cassie's architectural
+boundaries.
 
 The bounded extension compatibility surface is part of v0.2.0: #843 owns the
 selected `vector` and `pgcrypto` identities, including the `pgcrypto.digest`
@@ -108,7 +116,8 @@ The historical replay recovery proof does not qualify the selected atomic
 contract; #1270 records the later recovery and executable evidence. v0.1.0 is the MVP
 feature release, not approval to replace a
 production hosted PostgreSQL service. Production replacement requires the
-separate production-readiness gate and workload-specific migration evidence.
+v1.0.0 service outcome, its operational evidence, and workload-specific
+migration evidence.
 
 The local-development release gate is tracked separately from production
 qualification. It requires the selected schema and index lifecycle, relational
@@ -118,11 +127,16 @@ gate does not establish broader PostgreSQL compatibility or production support.
 
 The [v0.1.0 scope map](v0.1-scope-map.md) records the bounded MVP contract.
 The current open issue-to-release assignment is maintained in
-[Release Milestones](release-milestones.md); every open issue must either
-belong to an active feature release, a named deferred future milestone, or be
-reworked and closed with a recorded disposition. On 2026-11-14, the v0.1–v0.5
-GitHub milestones were closed with no open issues; that is backlog state, not
-proof of release publication or exact-head qualification. The v0.6.0
+[Release Milestones](release-milestones.md); all currently open issues are
+assigned to an active product milestone. The future sequence is v0.7.0
+[#16](https://github.com/cntryl/cassie/milestone/16), v0.8.0
+[#18](https://github.com/cntryl/cassie/milestone/18), v0.9.0
+[#17](https://github.com/cntryl/cassie/milestone/17), and v1.0.0
+[#23](https://github.com/cntryl/cassie/milestone/23); exact target dates remain
+TBD until capacity-backed forecasts are available. The v0.1–v0.5 GitHub
+milestones were previously closed with no open issues; #1630 has since returned
+v0.1.0 to active issue tracking. Milestone state is backlog state, not proof of
+release publication or exact-head qualification. The v0.6.0
 [graph milestone](https://github.com/cntryl/cassie/milestone/13) has its finite
 implementation and closeout evidence in the [graph qualification record](graph-v060-qualification.md).
 Mapped property graphs, `GRAPH_TABLE`, typed paths and weighted paths read the
@@ -138,15 +152,43 @@ tracks atomic replay, public checkpoint-view snapshot correctness, and workload 
 | Milestone | Target date | Ships |
 | --- | --- | --- |
 | [v0.1.0 Projection Store](https://github.com/cntryl/cassie/milestone/7) | 2026-12-11 | MVP: a projector maintains durable read models on one Cassie node through the selected PostgreSQL-wire write contract. The replay contract uses one owning-family transaction for projection rows, transactional derived maintenance, duplicate ledger and checkpoint; #1270 qualified its atomic publication and bounded local recovery. The release also covers schema/object lifecycle, rebuild operations, and named driver/ORM/psql workflows. It excludes cross-database transactions and full PostgreSQL parity. |
-| [v0.2.0 Query and Retrieval](https://github.com/cntryl/cassie/milestone/8) | 2027-04-09 | The finite read-side contract for read-model workloads: selected relational SQL, transaction/query semantics, types and functions, catalog/client support, role-based projector and reader access, and full-text, vector and hybrid retrieval. Each capability is bounded by Feature Support and its live issue criteria; this is not PostgreSQL-wide syntax or semantics. |
+| [v0.2.0 Query and Retrieval](https://github.com/cntryl/cassie/milestone/8) | 2027-04-09 | The finite read-side contract for read-model workloads: selected relational SQL, transaction/query semantics, types and functions, catalog/client support, role-based projector and reader access, and full-text, vector and hybrid retrieval. Tracked closeout includes #1737 temporal correctness, #1687 repeatable-read history bounds, and #1365 representative vector recall evidence. Each capability is bounded by Feature Support and its live issue criteria; this is not PostgreSQL-wide syntax or semantics. |
 | [v0.3.0 Composite Types and JSON Recordsets](https://github.com/cntryl/cassie/milestone/12) | TBD | Composite and domain type behavior, object-identifier conversions, catalog introspection and JSON recordsets. Its issue milestone is closed; composite arrays for graph paths remain a separate v0.6 prerequisite. |
 | [v0.4.0 Named Enum Types](https://github.com/cntryl/cassie/milestone/11) | TBD | The finite named ENUM scope in #827. Its issue milestone is closed; this does not add general PostgreSQL type or catalog parity. |
 | [v0.5.0 Authoritative Columnar Tables](https://github.com/cntryl/cassie/milestone/10) | TBD | Add an opt-in per-table column-authoritative layout alongside row-authoritative tables, with a versioned contract, durable recovery, mixed-mode queries and writes, constraints, derived indexes, and explicit conversion/image behavior. Midge remains the only storage layer. |
 | [v0.6.0 Fast, Idiomatic Graphs](https://github.com/cntryl/cassie/milestone/13) | TBD | Graph queries and native paths over projector-maintained tables, with transaction, correctness, client and resource evidence defined by the graph contract. Features are delivered on exact reads first and fast adjacency reads last; the legacy `CREATE GRAPH` feature is removed without conversion. Delivered: mapped graph DDL, `GRAPH_TABLE`, native path types, weighted paths, indexed/exact read bounds, EXPLAIN, two real-client workflows, an executed [guide](graph-guide.md), and tier 1-3 plus topology-axis benchmarks. The [qualification record](graph-v060-qualification.md) retains actual outcomes; local timing quality does not establish a regression baseline or capacity claim. |
+| [v0.7.0 Time-Series Read Models](https://github.com/cntryl/cassie/milestone/16) | TBD | Complete the bounded time-series read-model workload on top of projection storage and query/retrieval behavior. Open issue: [#1350](https://github.com/cntryl/cassie/issues/1350). |
+| [v0.8.0 Bounded Analytical Read Models](https://github.com/cntryl/cassie/milestone/18) | TBD | Deliver measured columnar advantage and typed column execution on the v0.5 storage feature and v0.7 time-series workload. Open issues: [#1360](https://github.com/cntryl/cassie/issues/1360), [#1602](https://github.com/cntryl/cassie/issues/1602), and [#1674](https://github.com/cntryl/cassie/issues/1674). #1674 remains conditional on a suitable published Midge API. |
+| [v0.9.0 Predictable Graph Read Models](https://github.com/cntryl/cassie/milestone/17) | TBD | Build on v0.6 graph semantics and v0.8 bounded execution to deliver documented graph-cost bounds. Open issue: [#1355](https://github.com/cntryl/cassie/issues/1355). |
+| [v1.0.0 Production-Ready Read-Model Service](https://github.com/cntryl/cassie/milestone/23) | TBD | Close the product deployment outcome across named deployment profiles, workload-specific identity and pgwire TLS operations, observability, bounded process memory, and Fargate evidence. Open issues: [#1567](https://github.com/cntryl/cassie/issues/1567), [#1599](https://github.com/cntryl/cassie/issues/1599), [#1614](https://github.com/cntryl/cassie/issues/1614), [#1652](https://github.com/cntryl/cassie/issues/1652), and [#1689](https://github.com/cntryl/cassie/issues/1689). #1652 is blocked on a published Midge API; Cassie will not modify Midge or add another storage layer. |
+
+## Product milestone exit contract
+
+Every release issue must name the user workload it completes and the supported
+contract for that workload. Parser, binder, planner, executor, memory, and
+maintenance changes belong to an issue only when they establish that product
+behavior.
+
+- **SQL and client behavior:** specify accepted and rejected syntax, binding,
+  plan visibility, result rows, types/OIDs, NULL and ordering behavior, pgwire
+  metadata, transactions, and stable error states.
+- **Semantic evidence:** use PostgreSQL 18.6 for selected PostgreSQL behavior;
+  use SQLite for portable SQL cross-checks and DuckDB for comparable analytical
+  workloads. Record the exact comparison surface; none is a parity target.
+- **Bounded operation:** define memory, cancellation, concurrency, fallback,
+  and recovery criteria where the workload uses them. Persistent or transactional
+  features must retain their crash/restart and visibility requirements.
+- **Performance claims:** retain representative data, query shape, plan, resource
+  measurements, exact source identity, and tiered benchmark results. A microbench
+  or cross-engine score alone does not qualify the product claim.
+- **Milestone closeout:** complete dependencies and acceptance criteria for every
+  assigned issue, update feature support and operator docs, and retain the exact
+  local and hosted release evidence. A dependency blocker remains open with its
+  next action; it is not treated as a completed milestone.
 
 The [v0.5.0 release qualification record](v0.5-release-qualification.md) maps every milestone issue to its finite acceptance evidence and actual validation status.
 
-Production readiness is tracked separately in [Production Readiness](production-readiness.md) and the release checklist. It covers representative-scale resources, concurrency, recovery, operations, and release evidence; it does not create another feature milestone.
+The v1.0.0 product exit evidence is maintained in [Production Readiness](production-readiness.md) and the release checklist. It covers representative-scale resources, concurrency, recovery, operations, and release evidence; the milestone is a user-facing deployment outcome, while its evidence documents support limits.
 
 Requests for additional type families enter a release milestone only after the
 current Type Contract selects their logical identity, SQL and wire semantics,
@@ -159,7 +201,9 @@ Failing tests are the implementation backlog: implement the behavior; never
 ignore, skip or weaken a test. A test for an out-of-scope capability is
 removed, not implemented.
 
-## Production Evidence
+## v1.0.0 Product Outcome Evidence
+
+These evidence requirements support the Production-Ready Read-Model Service milestone; they are acceptance dimensions for that product outcome, not a codebase-maintenance milestone.
 
 - define named disk-backed deployment profiles;
 - retain complete same-commit benchmark manifests at representative scale and concurrency;
@@ -170,10 +214,14 @@ removed, not implemented.
 ## Typed Column Execution Target
 
 The finite [Query Engine Target 1](query-engine-target.md) and complete
-[ownership ledger](query-engine-invariant-ownership.md) define the milestone gates,
-exact child blockers, semantic oracles and qualification boundaries. Existing
-CBM1 codecs and selected column acceleration do not establish a common typed
-relational pipeline; that pipeline remains Planned.
+[ownership ledger](query-engine-invariant-ownership.md) remain engineering
+references for semantic gates, invariant ownership, and qualification. Their
+former issue sequence (#747–#781) is closed; the sequence is not a separate
+feature milestone. New parser, binder, planner, executor, or resource work must
+close a named behavior in the active product milestone and use that milestone's
+source contract, semantic oracle, and workload evidence. Existing CBM1 codecs
+and selected column acceleration do not by themselves qualify a shared typed
+relational pipeline.
 
 1. Contracts and correctness: retain the merged [#748](https://github.com/cntryl/cassie/issues/748)/[#749](https://github.com/cntryl/cassie/issues/749)/[#750](https://github.com/cntryl/cassie/issues/750) repairs, [#432](https://github.com/cntryl/cassie/issues/432) Boolean contract and [#751](https://github.com/cntryl/cassie/issues/751)/[#754](https://github.com/cntryl/cassie/issues/754) foundation;
    retain the merged [finite type/codec contract](type-contract.md) in [#752](https://github.com/cntryl/cassie/issues/752) and the [private batch/view contract](typed-batch-contract.md) in [#753](https://github.com/cntryl/cassie/issues/753).

@@ -186,9 +186,9 @@
     ],
     "files": 1929,
     "rust_files": 1890,
-    "rust_test_declarations": 12073,
+    "rust_test_declarations": 12079,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12100,
+    "registered_rust_instances": 12106,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -52214,6 +52214,37 @@
       }
     },
     {
+      "id": "tests/composite_types/persistence.rs::should_preserve_jsonb_document_null_in_composite_fields_after_restart",
+      "name": "should_preserve_jsonb_document_null_in_composite_fields_after_restart",
+      "current_file": "tests/composite_types/persistence.rs",
+      "line": 223,
+      "end_line": 258,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "composite_types",
+          "name": "persistence::should_preserve_jsonb_document_null_in_composite_fields_after_restart"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "composite_types",
+        "category": "semantics",
+        "directory": "tests/composite_types/semantics",
+        "file": "tests/composite_types/semantics/persistence.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/composite_types/records.rs::should_compare_records_field_wise",
       "name": "should_compare_records_field_wise",
       "current_file": "tests/composite_types/records.rs",
@@ -52537,6 +52568,37 @@
         {
           "suite": "composite_types",
           "name": "records::should_render_records_through_quote_nullable_as_a_literal"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "composite_types",
+        "category": "semantics",
+        "directory": "tests/composite_types/semantics",
+        "file": "tests/composite_types/semantics/records.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/composite_types/records.rs::should_use_exact_jsonb_numeric_identity_in_record_keys",
+      "name": "should_use_exact_jsonb_numeric_identity_in_record_keys",
+      "current_file": "tests/composite_types/records.rs",
+      "line": 182,
+      "end_line": 214,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "composite_types",
+          "name": "records::should_use_exact_jsonb_numeric_identity_in_record_keys"
         }
       ],
       "attributes": [
@@ -208714,6 +208776,68 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/types/arrays/multidimensional_slices.rs::should_distinguish_empty_array_slices_from_null_inputs",
+      "name": "should_distinguish_empty_array_slices_from_null_inputs",
+      "current_file": "tests/pgwire_extended/types/arrays/multidimensional_slices.rs",
+      "line": 40,
+      "end_line": 67,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_extended::multidimensional_array_slices::should_distinguish_empty_array_slices_from_null_inputs"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/arrays",
+        "directory": "tests/pgwire_extended/types/arrays",
+        "file": "tests/pgwire_extended/types/arrays/multidimensional_slices.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/types/arrays/multidimensional_slices.rs::should_rebase_mixed_multidimensional_array_slices",
+      "name": "should_rebase_mixed_multidimensional_array_slices",
+      "current_file": "tests/pgwire_extended/types/arrays/multidimensional_slices.rs",
+      "line": 70,
+      "end_line": 101,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_extended::multidimensional_array_slices::should_rebase_mixed_multidimensional_array_slices"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/arrays",
+        "directory": "tests/pgwire_extended/types/arrays",
+        "file": "tests/pgwire_extended/types/arrays/multidimensional_slices.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/types/arrays/operators/nulls.rs::should_concatenate_arrays_with_postgresql_null_empty_semantics",
       "name": "should_concatenate_arrays_with_postgresql_null_empty_semantics",
       "current_file": "tests/pgwire_extended/types/arrays/operators/nulls.rs",
@@ -226824,6 +226948,37 @@
         {
           "suite": "pgwire_types",
           "name": "pgwire_type_json_scalar_documents::native_jsonb::should_reject_invalid_native_jsonb_given_text_parameters_when_the_connection_is_reused"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/json",
+        "directory": "tests/pgwire_extended/types/json",
+        "file": "tests/pgwire_extended/types/json/native_jsonb.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/types/json/native_jsonb.rs::should_preserve_jsonb_object_identity_across_nested_source_outputs",
+      "name": "should_preserve_jsonb_object_identity_across_nested_source_outputs",
+      "current_file": "tests/pgwire_extended/types/json/native_jsonb.rs",
+      "line": 257,
+      "end_line": 296,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_type_json_scalar_documents::native_jsonb::should_preserve_jsonb_object_identity_across_nested_source_outputs"
         }
       ],
       "attributes": [
@@ -344394,6 +344549,37 @@
       }
     },
     {
+      "id": "tests/sql_queries/set_returning/lateral_outer_joins.rs::should_preserve_nested_type_metadata_after_join_reordering",
+      "name": "should_preserve_nested_type_metadata_after_join_reordering",
+      "current_file": "tests/sql_queries/set_returning/lateral_outer_joins.rs",
+      "line": 96,
+      "end_line": 131,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "lateral_outer_joins::should_preserve_nested_type_metadata_after_join_reordering"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "set_returning",
+        "directory": "tests/sql_queries/set_returning",
+        "file": "tests/sql_queries/set_returning/lateral_outer_joins.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/sql_queries/set_returning/series.rs::should_evaluate_scalar_subquery_series_bounds_with_native_result_identity",
       "name": "should_evaluate_scalar_subquery_series_bounds_with_native_result_identity",
       "current_file": "tests/sql_queries/set_returning/series.rs",
@@ -380418,9 +380604,9 @@
       "current_file": "tests/composite_types/persistence.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 220,
-      "sha256": "c8f7196014f4372edc3aa12021ca8674fb9a092fe6a406e9717cb7a3e47a0a93",
-      "test_declarations": 9,
+      "lines": 258,
+      "sha256": "2bcd0eb6e1d51c8accc15de2c81c5578041bad0dc8384fe20cc0e0efff2af75d",
+      "test_declarations": 10,
       "registered_suites": [
         "composite_types"
       ],
@@ -380433,9 +380619,9 @@
       "current_file": "tests/composite_types/records.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 179,
-      "sha256": "180dd28c963f578be29dcd45c1deda227abd614b06b6f091a07374c6b63cb172",
-      "test_declarations": 11,
+      "lines": 214,
+      "sha256": "4e0af7e7cadbb44a156213fc66e1846183c05d53b3505b1d9d2883918914d789",
+      "test_declarations": 12,
       "registered_suites": [
         "composite_types"
       ],
@@ -391367,9 +391553,9 @@
       "current_file": "tests/pgwire_extended/types/arrays/multidimensional_slices.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 37,
-      "sha256": "6d86885003af1dee4a9a4c41e660b8172ba86aeb64ac4196006ef4c599483781",
-      "test_declarations": 1,
+      "lines": 101,
+      "sha256": "5dd073b8be458d25e4c31de0265ea9b6c140a6c1cfaa976c91906e7290d82c93",
+      "test_declarations": 3,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -392504,9 +392690,9 @@
       "current_file": "tests/pgwire_extended/types/json/native_jsonb.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 254,
-      "sha256": "87c5a494d9ca7e18611b1eca6d64d6f63f9882440bf4088ab1177727f1f5b01e",
-      "test_declarations": 7,
+      "lines": 296,
+      "sha256": "7952c3e39030b97854fe1e286931de0a91e065aa10889d0a05e83f6b66e487d8",
+      "test_declarations": 8,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -400268,9 +400454,9 @@
       "current_file": "tests/sql_queries/set_returning/lateral_outer_joins.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 93,
-      "sha256": "382658798ecf6e467815ccb952f13901a8cc81421ae1432915c2e863a1aa03f0",
-      "test_declarations": 5,
+      "lines": 131,
+      "sha256": "35c1b108476413defe785e76968bbbc351c5b656c069941b27c4f61b90ffaa61",
+      "test_declarations": 6,
       "registered_suites": [
         "sql_queries"
       ],

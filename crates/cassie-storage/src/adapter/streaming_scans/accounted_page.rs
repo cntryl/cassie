@@ -311,6 +311,28 @@ mod tests {
     }
 
     #[test]
+    fn should_pre_admit_the_composite_envelope_and_json_null_positions() {
+        // Arrange
+        use cassie_core::types::composite::{record_to_storage_json, RecordValue};
+        use cassie_core::types::{DataType, Value};
+
+        let record = RecordValue::anonymous(vec![
+            (Value::Json(serde_json::Value::Null), DataType::Jsonb),
+            (Value::Null, DataType::Jsonb),
+        ]);
+        let data_type = DataType::Composite(record.descriptor().clone());
+        let document = record_to_storage_json(&record);
+        let compact = crate::row_blob::encode_compact_value(&data_type, &document)
+            .expect("composite payload");
+
+        // Act
+        let admitted = super::decode_expansion_factor(&data_type) * compact.len();
+
+        // Assert
+        assert!(admitted >= super::json::retained_bytes(&document).expect("composite backing"));
+    }
+
+    #[test]
     fn should_reserve_before_decoding_a_storage_document() {
         // Arrange
         let controls = controls_with_budget(7);

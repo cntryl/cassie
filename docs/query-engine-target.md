@@ -8,6 +8,8 @@ not qualify a feature, adopt a public batch API or select a persistent encoding.
 owner; [Production Readiness](production-readiness.md) remains the readiness owner.
 Target 1 is tracked by [#747](https://github.com/cntryl/cassie/issues/747).
 
+Current product-status note (2026-12-06): Target 1 issue ownership below is historical, not the live v0.2 backlog. #761 and #848 were closed as deferred/not planned; #762 delivered the finite scalar/row/IN/ANY/ALL subquery subset while deferring broad profile qualification. Current selected-profile qualification is [#1742](https://github.com/cntryl/cassie/issues/1742).
+
 The audit baseline is 5f9bfd807d4e647401fbb8a587429c48425af61e. Its inventory has
 275 invariants in 24 domains: 209 mapped source/test rows, 26 architecture
 obligations, 18 probe-needed rows, 15 explicit boundaries and seven confirmed-gap
@@ -43,8 +45,7 @@ isolation or transactional-catalog acceptance.
 
 The former #791–#793 full PostgreSQL 18.6 core-SQL/PLpgSQL program was closed as
 superseded. This target does not expand the supported SQL profile. PostgreSQL
-18.6 remains a semantic oracle for selected in-scope cases; #848 and #849 are
-v1.0 qualification owners bounded by the current roadmap and live issue criteria.
+18.6 remains a semantic oracle for selected in-scope cases. #848 and #849 were closed as deferred/not planned and do not establish qualification; current v1.0 exit owners are listed in the live product milestones.
 
 Vectorized relational execution means operators carrying batches of typed column
 values, with validity, selection, row identity, ownership and bounded state.
@@ -85,7 +86,7 @@ selected boundaries. These specifications do not qualify unimplemented runtime p
 | Aggregation | COUNT/SUM/AVG/MIN/MAX, GROUP BY/HAVING. | Native typed/encoded subset; preserve COUNT BIGINT, empty/all-NULL laws, checked integer overflow and defined FLOAT row-order fold or fallback. | [#758](https://github.com/cntryl/cassie/issues/758); [#761](https://github.com/cntryl/cassie/issues/761) | Exact scalar/hand-derived identities and overflow fixtures; no silent FLOAT reassociation. |
 | Joins | documented inner/outer/cross/lateral/apply/semi/anti forms. | Finite typed build/probe subset, exact NULL/duplicate/outer/residual behavior and legal reorder/switch fallback. | [#759](https://github.com/cntryl/cassie/issues/759); [#761](https://github.com/cntryl/cassie/issues/761) | Legal scalar/indexed/merge joins; reserve build, hot-key fanout and output before retention. |
 | Table/predicate/lateral/correlated subqueries and CTEs | documented forms, including EXISTS and nonrecursive/recursive WITH. | Qualify only implemented grammar/scope/recursive forms; deterministic unsupported errors. | [#761](https://github.com/cntryl/cassie/issues/761) | Exact supported semantics, types/NULLs/errors and empty/recursive boundary cases. |
-| Scalar expression subqueries | Planned; SELECT (SELECT 1) fails 42601 at the baseline. | Selected zero/one/many-row, width/type/correlation/expression/resource contract precedes bounded implementation. | [#754](https://github.com/cntryl/cassie/issues/754) documentation; [#762](https://github.com/cntryl/cassie/issues/762) implementation after [#761](https://github.com/cntryl/cassie/issues/761) | Independent cardinality/scope fixtures and Describe/Execute metadata; no claim while absent. |
+| Scalar expression subqueries | The finite scalar, row-valued, `IN`, `ANY` and `ALL` forms are implemented; see [Feature Support](feature-support.md). | Record selected cardinality, width/type/correlation/expression/resource cases and deterministic boundaries. | [#1742](https://github.com/cntryl/cassie/issues/1742) for current v0.2 profile qualification; #762 is historical implementation ownership. | Independent cardinality/scope fixtures, Describe/Execute metadata and resource/error evidence; do not infer unlisted forms. |
 | Windows | ranking/offset/value functions and documented row frames. | Finite typed/frame subset with exact stage/peer/order/NULL semantics and bounded state. | [#760](https://github.com/cntryl/cassie/issues/760); [#761](https://github.com/cntryl/cassie/issues/761) | Existing scalar window/frame fixtures; retain explicit frame/syntax exclusions. |
 | Logical types and codecs | types/casts across original scalar and container carriers, object identifiers, and the native extended families in the current Type Contract. | Preserve each selected logical identity, codec, semantic key and admitted typed-kernel boundary; extend only from an explicit current contract. | [#752](https://github.com/cntryl/cassie/issues/752); [#753](https://github.com/cntryl/cassie/issues/753); [#776](https://github.com/cntryl/cassie/issues/776) | Exact text/binary/metadata fixtures, large-value and malformed-input boundaries. This target does not authorize a new persistent type, wire ABI or migration. |
 | Physical ColumnStore | field-key tables; separate from Midge families and CBM1 sidecars. | Controlled selected-field reconstruction, row/field atomicity, schema/lifecycle and typed-reader qualification. | [#749](https://github.com/cntryl/cassie/issues/749); [#756](https://github.com/cntryl/cassie/issues/756); [#768](https://github.com/cntryl/cassie/issues/768) | Authoritative rows plus pre-decode reservations, corruption/generation and restart cases. No broad column-store qualification here. |

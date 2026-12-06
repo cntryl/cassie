@@ -17,20 +17,18 @@ latency, recovery time or sustained concurrency at an unmeasured scale.
 
 ## Product release boundary
 
-The [Product Roadmap](product-roadmap.md) defines v0.1.0 Projection Store,
-v0.2.0 Query and Retrieval, v0.3.0 Composite Types and JSON Recordsets,
-v0.4.0 Named Enum Types, v0.5.0 Authoritative Columnar Tables and
-v0.6.0 Fast, Idiomatic Graphs as the feature releases. Deployment qualification is separate from feature delivery;
-this document records its evidence without creating another feature milestone
-or expanding SQL and server compatibility scope.
+The [Product Roadmap](product-roadmap.md) defines the product sequence from
+v0.1.0 Projection Store through v1.0.0 Production-Ready Read-Model Service.
+The v1.0.0 milestone is the product outcome for named deployment profiles,
+security and identity operations, observability, bounded resources, recovery,
+and workload-specific deployment evidence. This document records the supporting
+evidence and limits without expanding SQL or server compatibility scope.
 
 PostgreSQL 18.6 comparisons qualify selected behaviors named by current
 roadmap milestones and issue criteria. The former complete-core-SQL/full-PLpgSQL
 program (#791–#793) was closed as superseded. Neither that program nor the size
 of its retained test corpus is a production-readiness gate. Qualification is
-owned by the [release checklist](release-checklist.md) and the production
-evidence below; GitHub feature milestones remain limited to the finite releases
-in the roadmap.
+owned by the active [v1.0.0 Production-Ready Read-Model Service milestone](https://github.com/cntryl/cassie/milestone/23), the [release checklist](release-checklist.md), and the production evidence below. GitHub milestones remain tied to finite product outcomes in the roadmap.
 
 The [v0.5.0 release qualification record](v0.5-release-qualification.md) tracks the authoritative-columnar feature gate separately from deployment measurements and operational evidence. Its pending checks are not production evidence.
 

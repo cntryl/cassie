@@ -36,18 +36,30 @@ pub(crate) fn typed_value(
         .into()),
         (Value::Typed(TypedValue::Record(record)), _) => record_value_key(record, controls)
             .map(|key| SemanticValue::Typed(TypedKey::Record(key))),
-        (Value::Array(array), _) => Ok(SemanticValue::SqlArray {
-            dimensions: array
-                .dimensions()
-                .iter()
-                .map(|dimension| (dimension.length, dimension.lower_bound))
-                .collect(),
-            elements: array
-                .elements()
-                .iter()
-                .map(|element| typed_value(element, None, controls))
-                .collect::<Result<Vec<_>, _>>()?,
-        }),
+        (Value::Array(array), _) => {
+            // The caller admits the exact directory size. Collecting through
+            // Result loses the iterator's exact size and can overallocate.
+            let mut elements = Vec::new();
+            elements
+                .try_reserve_exact(array.elements().len())
+                .map_err(|error| {
+                    CassieError::ResourceLimit(format!("unable to retain array key: {error}"))
+                })?;
+            for element in array.elements() {
+                if let Some(controls) = controls {
+                    controls.check_interruption()?;
+                }
+                elements.push(typed_value(element, None, controls)?);
+            }
+            Ok(SemanticValue::SqlArray {
+                dimensions: array
+                    .dimensions()
+                    .iter()
+                    .map(|dimension| (dimension.length, dimension.lower_bound))
+                    .collect(),
+                elements,
+            })
+        }
         _ => Ok(SemanticValue::from_value(value)),
     }
 }

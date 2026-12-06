@@ -218,7 +218,7 @@ fn should_intersect_native_numeric_index_bounds_by_value() {
 }
 
 #[test]
-fn should_use_native_time_and_timestamp_parameters_as_scalar_index_bounds() {
+fn should_use_native_temporal_parameters_as_scalar_index_bounds() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

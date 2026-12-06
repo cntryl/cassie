@@ -181744,8 +181744,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/parameters/scalar_index_bounds.rs::should_use_native_time_and_timestamp_parameters_as_scalar_index_bounds",
-      "name": "should_use_native_time_and_timestamp_parameters_as_scalar_index_bounds",
+      "id": "tests/pgwire_extended/parameters/scalar_index_bounds.rs::should_use_native_temporal_parameters_as_scalar_index_bounds",
+      "name": "should_use_native_temporal_parameters_as_scalar_index_bounds",
       "current_file": "tests/pgwire_extended/parameters/scalar_index_bounds.rs",
       "line": 221,
       "end_line": 272,
@@ -181756,7 +181756,7 @@
       "instances": [
         {
           "suite": "pgwire_extended",
-          "name": "scalar_index_bounds::should_use_native_time_and_timestamp_parameters_as_scalar_index_bounds"
+          "name": "scalar_index_bounds::should_use_native_temporal_parameters_as_scalar_index_bounds"
         }
       ],
       "attributes": [
@@ -388410,7 +388410,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 272,
-      "sha256": "6ab5cff14072799cef76a6bab4d443119c009680ac00c90119341249f92d8daf",
+      "sha256": "e7dc0602cd42ad9c0704cb1067fe4b15953f2974adf8b5f2c5f2315b50868db6",
       "test_declarations": 2,
       "registered_suites": [
         "pgwire_extended"

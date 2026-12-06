@@ -38,8 +38,9 @@ fn view_portal_fixture() -> (Arc<Cassie>, CassieSession, PreparedStatement) {
         sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
         parsed: Some(Arc::new(parsed)),
         parameter_count: 0,
-        parameter_types: Vec::new(),
+        parameter_types: Vec::new().into(),
         described: true,
+        memory: None,
     };
     (cassie, session, prepared)
 }
@@ -54,7 +55,7 @@ fn should_wait_for_worker_before_materializing_a_streaming_portal_fallback() {
     state.backend_registration = Some(runtime.register_pgwire_backend());
     let portal = Portal {
         name: name.into(),
-        statement_name: prepared.name.clone(),
+        statement_name: prepared.name.to_string(),
         prepared_id: prepared.id,
         params: Vec::new(),
         parameter_memory: Vec::new(),

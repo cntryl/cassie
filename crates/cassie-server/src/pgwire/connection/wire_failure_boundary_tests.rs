@@ -350,7 +350,7 @@ fn should_keep_the_replacement_healthy_after_a_simple_worker_error() {
             &mut output,
             &mut state,
             &session,
-            (vec!["SELECT 1 / 0".into()], "SELECT 1 / 0".into()),
+            (vec!["SELECT 1 / 0".into()], "SELECT 1 / 0".into(), None),
             parsed,
         ))
         .unwrap();
@@ -377,8 +377,9 @@ fn should_keep_the_replacement_healthy_after_an_extended_worker_error() {
             sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
             parsed: Some(std::sync::Arc::new(parsed)),
             parameter_count: 0,
-            parameter_types: vec![],
+            parameter_types: vec![].into(),
             described: false,
+            memory: None,
         },
     );
     state.portals.insert(
@@ -581,21 +582,25 @@ fn should_release_a_suspended_portal_when_extended_rollback_ends_the_transaction
     let sync = frontend_frame(b'S', &[]);
     runtime.block_on(async {
         let select = parse_frame("SELECT 1 AS id UNION ALL SELECT 2");
-        for frame in [&select, &bind_frame()] {
+        let rollback = frontend_frame(b'P', b"txn\0ROLLBACK\0\0\0");
+        for frame in [&select, &rollback] {
             let output = handle_frame(&cassie, &mut state, frame, &mut awaiting).await;
-            assert!(tagged_frames(&output).iter().all(|(tag, _)| *tag != b'E'));
+            assert!(tagged_frames(&output).iter().any(|(tag, _)| *tag == b'1'));
         }
+        let prepared_bytes = state.portal_memory_controls.current_query_memory_bytes();
+        assert!(prepared_bytes > 0);
+        let bound = handle_frame(&cassie, &mut state, &bind_frame(), &mut awaiting).await;
+        assert!(tagged_frames(&bound).iter().any(|(tag, _)| *tag == b'2'));
         let output = handle_frame(&cassie, &mut state, &first_page, &mut awaiting).await;
         assert!(tagged_frames(&output).iter().any(|(tag, _)| *tag == b's'));
         let output = handle_frame(&cassie, &mut state, &sync, &mut awaiting).await;
         assert_eq!(tagged_frames(&output).last(), Some(&(b'Z', &b"T"[..])));
         assert!(state.portals.contains_key("p"));
         assert_eq!(cassie.runtime().snapshot().pgwire.portals, 1);
-        assert!(state.portal_memory_controls.current_query_memory_bytes() > 0);
+        assert!(state.portal_memory_controls.current_query_memory_bytes() > prepared_bytes);
 
         // Act
         let rollback = [
-            frontend_frame(b'P', b"txn\0ROLLBACK\0\0\0"),
             frontend_frame(b'B', b"txn_portal\0txn\0\0\0\0\0\0\0"),
             frontend_frame(b'E', b"txn_portal\0\0\0\0\0"),
         ];
@@ -611,8 +616,21 @@ fn should_release_a_suspended_portal_when_extended_rollback_ends_the_transaction
         assert!(!session.is_transaction_active());
         assert_eq!(state.portals.keys().next(), None);
         assert_eq!(cassie.runtime().snapshot().pgwire.portals, 0);
-        assert_eq!(state.portal_memory_controls.current_query_memory_bytes(), 0);
+        assert_eq!(
+            state.portal_memory_controls.current_query_memory_bytes(),
+            prepared_bytes
+        );
         assert!(!tagged_frames(&resumed).iter().any(|(tag, _)| *tag == b'D'));
         assert!(resumed.windows(7).any(|field| field == b"C34000\0"));
+
+        // Close the independent prepared owners after resynchronizing the rejected Execute.
+        handle_frame(&cassie, &mut state, &sync, &mut awaiting).await;
+        for close in [b"Ssource\0".as_slice(), b"Stxn\0".as_slice()] {
+            let frame = frontend_frame(b'C', close);
+            let output = handle_frame(&cassie, &mut state, &frame, &mut awaiting).await;
+            assert!(tagged_frames(&output).iter().any(|(tag, _)| *tag == b'3'));
+        }
+        assert!(state.prepared_statements.is_empty());
+        assert_eq!(state.portal_memory_controls.current_query_memory_bytes(), 0);
     });
 }

@@ -2,11 +2,12 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::support_pgwire as wire;
 use cassie::app::{Cassie, CassieError};
-use cassie::config::CassieRuntimeConfig;
+use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits};
+use cassie::runtime::{ExecutionMode, QueryExecutionControls};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 struct AggregateTestServer {
@@ -57,6 +58,11 @@ async fn connect(address: SocketAddr) -> (OwnedReadHalf, OwnedWriteHalf, i32, i3
     (reader, writer, process_id, secret_key)
 }
 
+// Fixture inserts use ordinary admission so the reduced limits exercise the pgwire reads.
+fn seed_controls() -> QueryExecutionControls {
+    QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now())
+}
+
 fn seed_ordered_set_input(cassie: &Cassie, table: &str, row_count: i32) {
     let session = cassie.create_session("tester", None);
     let create_table = format!("CREATE TABLE {table} (id INT4 PRIMARY KEY, value FLOAT8)");
@@ -71,7 +77,13 @@ fn seed_ordered_set_input(cassie: &Cassie, table: &str, row_count: i32) {
             .join(", ");
         let sql = format!("INSERT INTO {table} VALUES {values}");
         cassie
-            .execute_sql(&session, &sql, vec![])
+            .execute_sql_with_controls(
+                &session,
+                &sql,
+                vec![],
+                ExecutionMode::SimpleQuery,
+                &seed_controls(),
+            )
             .unwrap_or_else(|error| {
                 panic!("insert ordered-set input table {table} batch {first}..={last}: {error}")
             });
@@ -87,7 +99,13 @@ fn seed_ordered_set_text_input(cassie: &Cassie, table: &str, value: &str) {
         .unwrap_or_else(|error| panic!("create ordered-set text table {table}: {error}"));
     let insert = format!("INSERT INTO {table} VALUES ('{value}')");
     cassie
-        .execute_sql(&session, &insert, vec![])
+        .execute_sql_with_controls(
+            &session,
+            &insert,
+            vec![],
+            ExecutionMode::SimpleQuery,
+            &seed_controls(),
+        )
         .unwrap_or_else(|error| panic!("insert ordered-set text row {table}: {error}"));
     drop(session);
 }

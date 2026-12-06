@@ -16,10 +16,13 @@ pub fn vector_index_cardinality_key(record: &VectorIndexRecord) -> String {
 
 #[must_use]
 pub fn payload_contains_index_membership(payload: &serde_json::Value, index: &IndexMeta) -> bool {
-    let fields = index.normalized_fields();
+    let fields = if index.fields.is_empty() && !index.field.is_empty() {
+        std::slice::from_ref(&index.field)
+    } else {
+        &index.fields
+    };
     if fields.is_empty() {
-        return matches!(index.kind, IndexKind::Scalar)
-            && !index.normalized_expressions().is_empty();
+        return matches!(index.kind, IndexKind::Scalar) && !index.expressions.is_empty();
     }
 
     match index.kind {
@@ -30,7 +33,7 @@ pub fn payload_contains_index_membership(payload: &serde_json::Value, index: &In
             .iter()
             .any(|field| payload.get(field).is_some_and(|value| !value.is_null())),
         IndexKind::Vector => payload
-            .get(index.primary_field())
+            .get(&fields[0])
             .is_some_and(serde_json::Value::is_array),
     }
 }

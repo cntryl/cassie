@@ -45,12 +45,12 @@ fn field_set(fields: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-pub(crate) fn collect_composite_upsert_unique_keys(
+pub(crate) fn collect_composite_upsert_unique_keys<'a>(
     catalog: &Catalog,
     midge: &Midge,
     collection: &str,
     fields: &[String],
-    payloads: &[serde_json::Value],
+    payloads: impl IntoIterator<Item = &'a serde_json::Value>,
 ) -> BTreeSet<UniqueTransactionKey> {
     let Some(index) = composite_arbiter_index(catalog, collection, fields) else {
         return BTreeSet::new();
@@ -59,7 +59,7 @@ pub(crate) fn collect_composite_upsert_unique_keys(
     let relation = midge.canonical_collection_name(collection);
     let index_fields = index.normalized_fields();
     payloads
-        .iter()
+        .into_iter()
         .filter_map(|payload| {
             let mut tuple = Vec::with_capacity(index_fields.len());
             for field in &index_fields {
@@ -89,15 +89,14 @@ pub(crate) fn collect_written_composite_unique_keys(
     fields: &[String],
 ) -> BTreeSet<UniqueTransactionKey> {
     let relation = midge.canonical_collection_name(collection);
-    let payloads = session
-        .transaction_writes()
-        .into_iter()
+    let writes = session.transaction_write_snapshot();
+    let payloads = writes
+        .iter()
         .filter(|(written, _)| midge.canonical_collection_name(written) == relation)
-        .flat_map(|(_, changes)| changes.into_values())
+        .flat_map(|(_, changes)| changes.values())
         .filter_map(|change| match change {
             TransactionRowChange::Upsert(payload) => Some(payload),
             TransactionRowChange::Delete => None,
-        })
-        .collect::<Vec<_>>();
-    collect_composite_upsert_unique_keys(catalog, midge, collection, fields, &payloads)
+        });
+    collect_composite_upsert_unique_keys(catalog, midge, collection, fields, payloads)
 }

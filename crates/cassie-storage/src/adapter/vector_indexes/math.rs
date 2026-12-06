@@ -44,62 +44,95 @@ fn conservative_list_bounds(
     assignments: &std::collections::BTreeMap<String, usize>,
     centroids: &[Vec<f32>],
 ) -> Option<Vec<Vec<f32>>> {
-    let dimensions = centroids.first()?.len();
-    let mut means = vec![vec![0.0_f64; dimensions]; centroids.len()];
-    let mut counts = vec![0_u32; centroids.len()];
+    let mut means = IvfListMeans::new(centroids.len(), centroids.first()?.len());
     for record in records {
-        let list = *assignments.get(&record.id)?;
-        let mean = means.get_mut(list)?;
-        if record.values.len() != dimensions
+        means.push(record, *assignments.get(&record.id)?)?;
+    }
+    let mut bounds = means.centers()?;
+    let mut radii = vec![0.0_f64; bounds.len()];
+    for record in records {
+        let list = assignments[&record.id];
+        update_ivf_radius(record, &bounds[list], &mut radii[list]);
+    }
+    for (bound, radius) in bounds.iter_mut().zip(radii) {
+        bound.push(round_ivf_radius(radius)?);
+    }
+    Some(bounds)
+}
+
+pub(super) struct IvfListMeans {
+    sums: Vec<Vec<f64>>,
+    counts: Vec<u32>,
+    dimensions: usize,
+}
+
+impl IvfListMeans {
+    pub(super) fn new(lists: usize, dimensions: usize) -> Self {
+        Self {
+            sums: vec![vec![0.0; dimensions]; lists],
+            counts: vec![0; lists],
+            dimensions,
+        }
+    }
+
+    pub(super) fn push(
+        &mut self,
+        record: &crate::embeddings::NormalizedVectorRecord,
+        list: usize,
+    ) -> Option<()> {
+        let mean = self.sums.get_mut(list)?;
+        if record.values.len() != self.dimensions
             || !record.magnitude.is_finite()
             || record.magnitude < 0.0
         {
             return None;
         }
-        counts[list] = counts[list].saturating_add(1);
+        self.counts[list] = self.counts[list].saturating_add(1);
         for (total, normalized) in mean.iter_mut().zip(&record.values) {
             *total += f64::from(*normalized) * record.magnitude;
         }
+        Some(())
     }
 
-    // Measure distance from the rounded center that readers actually use.
-    let mut bounds = means
-        .into_iter()
-        .zip(counts)
-        .map(|(sum, count)| {
-            sum.into_iter()
-                .map(|value| crate::vector::f64_to_finite_f32(value / f64::from(count.max(1))))
-                .collect::<Option<Vec<_>>>()
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let mut radii = vec![0.0_f64; bounds.len()];
-    for record in records {
-        let list = assignments[&record.id];
-        let distance = record
-            .values
-            .iter()
-            .zip(&bounds[list])
-            .map(|(value, center)| {
-                (f64::from(*value) * record.magnitude - f64::from(*center)).powi(2)
+    pub(super) fn centers(self) -> Option<Vec<Vec<f32>>> {
+        self.sums
+            .into_iter()
+            .zip(self.counts)
+            .map(|(sum, count)| {
+                sum.into_iter()
+                    .map(|value| crate::vector::f64_to_finite_f32(value / f64::from(count.max(1))))
+                    .collect::<Option<Vec<_>>>()
             })
-            .sum::<f64>()
-            .sqrt();
-        // f32 normalization can move the reconstructed vector by about one
-        // f32 ulp of its magnitude. Reserve a larger margin for that error,
-        // including subnormals, and f64 accumulation in the supported dimensions.
-        let conservative_distance = distance + (distance + record.magnitude) * 1e-6;
-        radii[list] = radii[list].max(conservative_distance);
+            .collect()
     }
+}
 
-    for (bound, radius) in bounds.iter_mut().zip(radii) {
-        let rounded = crate::vector::f64_to_finite_f32(radius)?;
-        bound.push(if f64::from(rounded) < radius {
-            rounded.next_up()
-        } else {
-            rounded
-        });
-    }
-    Some(bounds)
+/// Measure distance from the rounded center that readers actually use.
+pub(super) fn update_ivf_radius(
+    record: &crate::embeddings::NormalizedVectorRecord,
+    center: &[f32],
+    radius: &mut f64,
+) {
+    let distance = record
+        .values
+        .iter()
+        .zip(center)
+        .map(|(value, center)| (f64::from(*value) * record.magnitude - f64::from(*center)).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    // f32 normalization can move the reconstructed vector by about one ulp
+    // of its magnitude, including subnormals and f64 accumulation error.
+    let conservative = distance + (distance + record.magnitude) * 1e-6;
+    *radius = radius.max(conservative);
+}
+
+pub(super) fn round_ivf_radius(radius: f64) -> Option<f32> {
+    let rounded = crate::vector::f64_to_finite_f32(radius)?;
+    Some(if f64::from(rounded) < radius {
+        rounded.next_up()
+    } else {
+        rounded
+    })
 }
 
 #[cfg(test)]

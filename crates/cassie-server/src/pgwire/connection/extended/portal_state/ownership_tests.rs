@@ -86,13 +86,14 @@ fn active_query_fixture(
     let parsed = crate::sql::parse_statement(sql).expect("statement");
     let prepared = crate::pgwire::protocol::PreparedStatement {
         id: 1,
-        name: "source".to_owned(),
+        name: "source".into(),
         query: sql.into(),
         sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
         parsed: Some(std::sync::Arc::new(parsed)),
         parameter_count: 0,
-        parameter_types: Vec::new(),
+        parameter_types: Vec::new().into(),
         described: true,
+        memory: None,
     };
     state.portals.insert(
         "retained".to_owned(),

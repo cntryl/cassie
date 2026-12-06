@@ -12,6 +12,7 @@ pub(super) struct ParseRequest {
     pub(super) name: String,
     pub(super) query: String,
     pub(super) parameter_type_oids: Vec<i32>,
+    pub(super) input_memory: Option<Arc<crate::runtime::QueryMemoryReservation>>,
 }
 
 pub(super) async fn handle_parse(
@@ -26,10 +27,18 @@ pub(super) async fn handle_parse(
         name,
         query,
         parameter_type_oids,
+        input_memory,
     } = request;
     admit_recovery_parse(&cassie, &query)?;
     validate_prepared_name(state, session, &name)?;
+    let split_memory = input_memory
+        .as_ref()
+        .map(|memory| {
+            memory.try_sibling(super::super::simple_query::split_workspace_bytes(&query)?)
+        })
+        .transpose()?;
     let statement_count = statement_count(&query)?;
+    drop(split_memory);
     if statement_count == Some(0) {
         return store_empty_parse(
             &cassie,
@@ -41,6 +50,7 @@ pub(super) async fn handle_parse(
                 name,
                 query,
                 parameter_type_oids,
+                input_memory,
             },
         )
         .await;
@@ -71,10 +81,12 @@ pub(super) async fn handle_parse(
         let cancellation = registration.begin_query();
         let handle = cancellation.handle();
         let session = session.clone();
+        let worker_input_memory = input_memory.clone();
         run_pgwire_blocking(
             Arc::clone(&cassie),
             "pgwire_parse_snapshot",
             move |cassie| {
+                let _input_memory = worker_input_memory;
                 let started = std::time::Instant::now();
                 let mut controls = cassie
                     .runtime()
@@ -96,24 +108,14 @@ pub(super) async fn handle_parse(
         admit(&cassie, session, parsed, &parameter_type_oids, &controls)?
     };
     let sql_fingerprint = crate::runtime::sql_fingerprint(&parsed);
-    let id = state.next_prepared_id();
-    store_prepared_statement(
-        Arc::clone(&cassie),
-        session,
-        runtime,
+    let prepared = retain_prepared(
         state,
-        PreparedStatement {
-            id,
-            name,
-            query: query.into(),
-            parsed: Some(Arc::new(parsed)),
-            sql_fingerprint,
-            parameter_count: parameter_types.len(),
-            parameter_types,
-            described: false,
-        },
-    )
-    .await?;
+        (name, query),
+        Some(parsed),
+        parameter_types,
+        sql_fingerprint,
+    )?;
+    store_prepared_statement(Arc::clone(&cassie), session, runtime, state, prepared).await?;
 
     let _ = write_parse_complete(write_half).await;
     Ok(())
@@ -151,26 +153,56 @@ async fn store_empty_parse(
     request: ParseRequest,
 ) -> Result<(), ExtendedQueryError> {
     let parameter_types = normalize_parameter_type_oids(&request.parameter_type_oids);
-    let id = state.next_prepared_id();
-    store_prepared_statement(
-        Arc::clone(cassie),
-        session,
-        runtime,
+    let _input_memory = request.input_memory;
+    let prepared = retain_prepared(
         state,
-        PreparedStatement {
-            id,
-            name: request.name,
-            query: request.query.into(),
-            parsed: None,
-            sql_fingerprint: 0,
-            parameter_count: parameter_types.len(),
-            parameter_types,
-            described: false,
-        },
-    )
-    .await?;
+        (request.name, request.query),
+        None,
+        parameter_types,
+        0,
+    )?;
+    store_prepared_statement(Arc::clone(cassie), session, runtime, state, prepared).await?;
     let _ = write_parse_complete(write_half).await;
     Ok(())
+}
+
+fn retain_prepared(
+    state: &mut SessionState,
+    (name, query): (String, String),
+    parsed: Option<crate::sql::ParsedStatement>,
+    parameter_types: Vec<i32>,
+    sql_fingerprint: u64,
+) -> Result<PreparedStatement, ExtendedQueryError> {
+    use crate::executor::retained_memory::{add, mul};
+    use crate::runtime::QueryMemoryReservation;
+    use std::mem::size_of;
+
+    let controls = &state.portal_memory_controls;
+    let ast = parsed
+        .as_ref()
+        .map(|parsed| crate::sql::parse_analysis::retained_prepared_bytes(parsed, controls))
+        .transpose()?
+        .unwrap_or_default();
+    let text = add(mul(name.len(), 2)?, query.len())?;
+    let oids = add(
+        size_of::<Vec<i32>>(),
+        mul(parameter_types.capacity(), size_of::<i32>())?,
+    )?;
+    let headers = 4 * 2 * size_of::<usize>() + size_of::<QueryMemoryReservation>();
+    let bytes = add(add(ast, text)?, add(oids, headers)?)?;
+    let memory = controls.reserve_query_memory(bytes)?;
+    let id = state.next_prepared_id();
+    Ok(PreparedStatement {
+        id,
+        name: name.into(),
+        query: query.into(),
+        parsed: parsed.map(Arc::new),
+        sql_fingerprint,
+        parameter_count: parameter_types.len(),
+        parameter_types: Arc::new(parameter_types),
+        described: false,
+        memory: Some(Arc::new(memory)),
+    })
 }
 
 fn validate_prepared_name(

@@ -98,6 +98,47 @@ pub(crate) fn conversion_bytes(
     add(scalar, retained)
 }
 
+pub(super) fn grouping_conversion_bytes(
+    value: &Value,
+    data_type: Option<&DataType>,
+    controls: &crate::runtime::QueryExecutionControls,
+) -> Result<usize, CassieError> {
+    if let Value::Array(array) = value {
+        let expand_vectors = matches!(
+            data_type,
+            Some(DataType::Array(element)) if matches!(element.as_ref(), DataType::Vector(_))
+        );
+        native_array_key_bytes(array, expand_vectors, controls)
+    } else {
+        conversion_bytes(value, data_type)
+    }
+}
+
+fn native_array_key_bytes(
+    array: &crate::types::SqlArray,
+    expand_vectors: bool,
+    controls: &crate::runtime::QueryExecutionControls,
+) -> Result<usize, CassieError> {
+    let directories = add(
+        mul(array.dimensions().len(), size_of::<(i32, i32)>())?,
+        mul(array.elements().len(), size_of::<SemanticValue>())?,
+    )?;
+    array
+        .elements()
+        .iter()
+        .try_fold(directories, |bytes, value| {
+            controls.check_interruption()?;
+            let element = match value {
+                Value::Vector(vector) if expand_vectors => {
+                    mul(vector.values.len(), size_of::<SemanticValue>())?
+                }
+                Value::Array(array) => native_array_key_bytes(array, false, controls)?,
+                value => ordinary_bytes(value)?,
+            };
+            add(bytes, element)
+        })
+}
+
 fn ordinary_bytes(value: &Value) -> Result<usize, CassieError> {
     match value {
         Value::String(text) => Ok(text.len().max(27)),

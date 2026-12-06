@@ -148,7 +148,7 @@ fn delete_every_row(
         .midge
         .collection_truncate_ranges(table)
         .map_err(QueryError::from)?;
-    working.discard_staged_writes_for_truncated_relation(table);
+    working.discard_staged_writes_for_relation(table)?;
     let overlay = working
         .transaction_storage_overlay()
         .map_err(QueryError::from)?;

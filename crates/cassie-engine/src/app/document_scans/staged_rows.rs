@@ -3,19 +3,14 @@
 //! A vector scan merges them serially into the persisted lanes (#1358, D5): an
 //! upsert replaces or inserts a row, a delete drops it.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
 use crate::runtime::accounted::{Accounted, AccountedVec};
 use crate::runtime::QueryExecutionControls;
 
 use super::super::{CassieError, CassieSession, TransactionRowChange};
 
-type StagedChanges = BTreeMap<String, TransactionRowChange>;
-
 /// A stable snapshot of a session's staged changes for one collection.
 pub(crate) struct StagedRowSet {
-    changes: Accounted<Arc<StagedChanges>>,
+    changes: Accounted<crate::app::SharedCollectionChanges>,
     ids: AccountedVec<String>,
     index: usize,
 }

@@ -44,10 +44,11 @@ impl Cassie {
         collection: &str,
         row_delta: i64,
     ) -> Result<(), CassieError> {
-        let mut stats = self
-            .catalog
-            .get_cardinality_stats(collection)
-            .unwrap_or_default();
+        let Some(mut stats) = self.catalog.get_cardinality_stats(collection) else {
+            // Startup or COPY can retry absent hints with a bounded rebuild.
+            // This incremental path has no reliable prior row count.
+            return Ok(());
+        };
         if row_delta.is_positive() {
             stats.row_count = stats.row_count.saturating_add(row_delta.unsigned_abs());
         } else {

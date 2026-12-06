@@ -188,3 +188,35 @@ fn should_quote_the_value_in_numeric_syntax_errors() {
         )
     );
 }
+
+#[test]
+fn should_hold_a_skipped_copy_field_until_its_diagnostic_is_dropped() {
+    // Arrange
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let text = "x".repeat(64);
+    let columns = columns();
+
+    // Act
+    let outcome = convert_copy_row(
+        &columns,
+        vec![Some(text.clone()), Some("follows".into())],
+        1,
+        CopyIngestOptions {
+            default_marker: None,
+            on_error_ignore: true,
+            reject_limit: None,
+        },
+        &controls,
+    )
+    .expect("skippable conversion");
+
+    // Assert
+    let CopyRowOutcome::Skipped(diagnostic) = outcome else {
+        panic!("integer conversion should be rejected");
+    };
+    assert_eq!(diagnostic.value, text);
+    assert!(controls.current_query_memory_bytes() >= text.len());
+    drop(diagnostic);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

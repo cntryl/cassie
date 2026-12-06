@@ -487,15 +487,15 @@ pub(crate) fn collect_unique_keys(
     midge: &Midge,
     session: &crate::app::CassieSession,
 ) -> BTreeSet<UniqueTransactionKey> {
-    let writes = session.transaction_writes();
+    let writes = session.transaction_write_snapshot();
     let mut keys = BTreeSet::new();
-    for (collection, changes) in writes {
-        let constraints = catalog.get_constraints(&collection);
+    for (collection, changes) in writes.iter() {
+        let constraints = catalog.get_constraints(collection);
         if constraints.is_empty() {
             continue;
         }
-        let schema = catalog.get_schema(&collection);
-        let relation = midge.canonical_collection_name(&collection);
+        let schema = catalog.get_schema(collection);
+        let relation = midge.canonical_collection_name(collection);
         for constraint in &constraints {
             if !crate::catalog::enforces_single_column_uniqueness(constraint, &constraints) {
                 continue;
@@ -505,7 +505,7 @@ pub(crate) fn collect_unique_keys(
                     collect_constraint_value(
                         &mut keys,
                         &relation,
-                        &collection,
+                        collection,
                         constraint,
                         schema.as_ref(),
                         payload,
@@ -530,7 +530,7 @@ pub(crate) fn collect_statement_unique_keys(
     ),
     CassieError,
 > {
-    let writes = session.transaction_writes();
+    let writes = session.transaction_write_snapshot();
     let mut preimages = BTreeSet::new();
     let mut candidates = BTreeSet::new();
     for (collection, ids) in changed_rows {
@@ -657,19 +657,19 @@ pub(crate) fn validate_unique_key_candidate(
     let expected_value = crate::types::array::parse_json_document(&key.value).map_err(|error| {
         CassieError::Execution(format!("invalid staged unique-key value: {error}"))
     })?;
-    for (collection, changes) in session.transaction_writes() {
-        if midge.canonical_collection_name(&collection) != key.relation {
+    for (collection, changes) in session.transaction_write_snapshot().iter() {
+        if midge.canonical_collection_name(collection) != key.relation {
             continue;
         }
-        let constraints = catalog.get_constraints(&collection);
+        let constraints = catalog.get_constraints(collection);
         let Some(constraint) = constraints.iter().find(|constraint| {
             constraint.field == key.field
                 && crate::catalog::enforces_single_column_uniqueness(constraint, &constraints)
-                && constraint.unique_constraint_name(&collection) == key.constraint
+                && constraint.unique_constraint_name(collection) == key.constraint
         }) else {
             continue;
         };
-        for (id, change) in changes {
+        for (id, change) in changes.iter() {
             let TransactionRowChange::Upsert(payload) = change else {
                 continue;
             };
@@ -682,13 +682,8 @@ pub(crate) fn validate_unique_key_candidate(
             let Some(payload) = payload.as_object() else {
                 continue;
             };
-            let validation = cassie.validate_uniques(
-                Some(session),
-                &collection,
-                payload,
-                &constraints,
-                Some(&id),
-            );
+            let validation =
+                cassie.validate_uniques(Some(session), collection, payload, &constraints, Some(id));
             match validation {
                 Ok(()) => {}
                 Err(CassieError::UniqueViolation {

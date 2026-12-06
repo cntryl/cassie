@@ -5,8 +5,9 @@ use execute::handle_execute;
 #[path = "extended/prepared_state.rs"]
 mod prepared_state;
 use prepared_state::{
-    normalize_parameter_type_oids, store_prepared_statement, unknown_high_bit_parameter_oid,
-    unknown_high_bit_projection_oid, with_function_input_scope,
+    normalize_parameter_type_oids, reject_result_describe_in_failed_transaction,
+    store_prepared_statement, unknown_high_bit_parameter_oid, unknown_high_bit_projection_oid,
+    with_function_input_scope,
 };
 
 #[path = "extended/parse.rs"]
@@ -47,7 +48,6 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use super::blocking::run_pgwire_blocking;
 use super::codecs::validate_result_formats;
 use super::errors::{PgWireError, PgWireSeverity};
-use super::readers::read_frontend_message;
 use super::state::{DescribeTarget, FrontendMessage, HandshakeError, HandshakeState, SessionState};
 use super::writers::{
     append_row_description_frame, write_bind_complete, write_close_complete,
@@ -98,7 +98,11 @@ async fn dispatch_message(
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
-    (message, trace_parent): (FrontendMessage, Option<RemoteParent>),
+    (message, trace_parent, input_memory): (
+        FrontendMessage,
+        Option<RemoteParent>,
+        Option<crate::runtime::QueryMemoryReservation>,
+    ),
 ) -> Result<DispatchOutcome, ExtendedQueryError> {
     state.sync_sql_deallocations(session, runtime);
     match message {
@@ -118,6 +122,7 @@ async fn dispatch_message(
                     name,
                     query,
                     parameter_type_oids,
+                    input_memory: input_memory.map(Arc::new),
                 },
             )
             .await?;
@@ -328,18 +333,6 @@ async fn handle_describe(
 
 /// PostgreSQL refuses to describe a row-returning statement or portal while
 /// the transaction is aborted; statements without a result stay describable.
-fn reject_result_describe_in_failed_transaction(
-    session: &CassieSession,
-    columns: &[ColumnMeta],
-) -> Result<(), ExtendedQueryError> {
-    if !columns.is_empty() && session.is_transaction_failed() {
-        return Err(ExtendedQueryError::cassie(
-            &CassieError::failed_transaction(),
-        ));
-    }
-    Ok(())
-}
-
 struct PreparedPortalRequest<'a> {
     portal_name: &'a str,
     portal: &'a PortalExecution,
@@ -367,10 +360,8 @@ async fn execute_prepared_portal(
     } = request;
     let notice = super::simple_execution::statement_notice(&cassie, session, &parsed, true);
     let execution_session = session.clone();
-    let sql = prepared.query.clone();
+    let execution_prepared = prepared.clone();
     let params = portal.params.clone();
-    let parameter_type_oids = prepared.parameter_types.clone();
-    let sql_fingerprint = prepared.sql_fingerprint;
     let registration = state
         .backend_registration
         .as_ref()
@@ -403,11 +394,12 @@ async fn execute_prepared_portal(
         "pgwire_extended_query",
         move |cassie| {
             let _bound = crate::app::BoundReadScope::enter(bound_read);
+            let prepared = execution_prepared;
             cassie.execute_admitted_parsed_sql_retaining_controls(
                 &execution_session,
-                (parsed, &sql),
-                sql_fingerprint,
-                (params, &parameter_type_oids),
+                (parsed, &prepared.query),
+                prepared.sql_fingerprint,
+                (params, &prepared.parameter_types),
                 ExecutionMode::ExtendedQuery,
                 (&cancellation_handle, admission),
             )
@@ -508,8 +500,7 @@ async fn handle_close(
                 session
                     .try_with_current_operation_owner(|_| {
                         let prepared = state
-                            .prepared_statements
-                            .remove(&name)
+                            .remove_prepared_statement(&name)
                             .expect("checked prepared statement");
                         runtime.record_pgwire_prepared_delta(-1);
                         state.release_prepared_descriptor(prepared.id);
@@ -541,11 +532,12 @@ async fn describe_prepared(
         return Ok(Vec::new());
     };
     run_pgwire_blocking(cassie, "pgwire_describe", move |cassie| {
+        let retained = prepared;
         cassie.describe_pgwire_parsed_statement_for_session(
             &session,
             parsed,
-            prepared.sql_fingerprint,
-            &prepared.parameter_types,
+            retained.sql_fingerprint,
+            &retained.parameter_types,
         )
     })
     .await

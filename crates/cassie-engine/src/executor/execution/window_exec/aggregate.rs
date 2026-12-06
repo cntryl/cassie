@@ -1,6 +1,5 @@
 //! Registered aggregate windows reuse the controlled frame transition boundary.
 use super::{BatchRow, QueryError, Value, WindowExecutionContext, WindowFunctionCall};
-use crate::executor::filter::{evaluation::ProjectionValueContext, EvaluationMemory};
 use crate::sql::ast::{Expr, FunctionCall};
 use crate::sql::functions::{aggregate_window_function, FunctionId};
 use crate::types::DataType;
@@ -69,33 +68,9 @@ pub(super) fn evaluate<'a>(
         context.params,
         context.controls,
         output,
-        |row, expression, memory| evaluate_argument(row, expression, memory, context),
-    )
-}
-
-fn evaluate_argument(
-    row: &BatchRow,
-    expression: &Expr,
-    memory: &EvaluationMemory,
-    context: &WindowExecutionContext<'_>,
-) -> Result<Value, QueryError> {
-    if let Some(evaluate) = context.evaluate {
-        return (evaluate.aggregate)(row, expression, memory);
-    }
-    let projection = ProjectionValueContext {
-        params: context.params,
-        search: context.search_context,
-        functions: context.user_functions,
-        session: context.session,
-        resolver: None,
-    };
-    crate::executor::filter::evaluation::evaluate_projection_value_with_owners(
-        row,
-        expression,
-        &projection,
-        context.controls,
-        Some(memory),
-        Some(memory),
+        |row, expression, memory| {
+            super::evaluate_owned_window_expr(row, expression, memory, context)
+        },
     )
 }
 

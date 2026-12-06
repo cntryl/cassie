@@ -19,8 +19,9 @@ fn should_preserve_column_store_reads_with_time_series_indexes() {
 use std::{collections::HashMap, time::Duration};
 
 use cassie::app::Cassie;
-use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use cassie::midge::adapter::StorageFamily;
+use cassie::runtime::{ExecutionMode, QueryExecutionControls};
 use cassie_test_support::support_pgwire as wire;
 use tokio::io::AsyncReadExt;
 mod support_sql {
@@ -234,27 +235,27 @@ fn prepared_local_fixture(data_dir: &str, memory_budget: usize, max_result_rows:
 
 fn seed_prepared_page_twins(cassie: &Cassie) {
     let session = cassie.create_session("tester", None);
+    seed_prepared_page_twins_with(|statement| {
+        support_sql::run(cassie, &session, statement, vec![])
+    });
+}
+
+fn seed_prepared_page_twins_with(
+    run: impl Fn(&str) -> Result<cassie::executor::QueryResult, cassie::app::CassieError>,
+) {
     for table in PREPARED_PAGE_TABLES {
         let storage = if table.starts_with("col_") {
             " WITH (storage = column_store)"
         } else {
             ""
         };
-        support_sql::run(
-            cassie,
-            &session,
-            &format!(
-                "CREATE TABLE {table} (id INT PRIMARY KEY, tenant TEXT, device TEXT, \
+        run(&format!(
+            "CREATE TABLE {table} (id INT PRIMARY KEY, tenant TEXT, device TEXT, \
                  event_at TIMESTAMP, amount INT){storage}"
-            ),
-            vec![],
-        )
+        ))
         .expect("create heap or column-store twin");
-        support_sql::run(
-            cassie,
-            &session,
-            &format!(
-                "INSERT INTO {table} VALUES \
+        run(&format!(
+            "INSERT INTO {table} VALUES \
                  (1,'a','bc','1969-12-31T23:00:00Z',10), \
                  (2,'a','bc','1969-12-31T23:00:00Z',20), \
                  (3,'a','bc','1969-12-31T23:15:00Z',30), \
@@ -263,20 +264,13 @@ fn seed_prepared_page_twins(cassie: &Cassie) {
                  (6,'a','bc','1969-12-31T22:59:59Z',60), \
                  (11,'ab','c','1969-12-31T23:00:00Z',110), \
                  (12,'ab','c','1970-01-01T00:00:00Z',120)"
-            ),
-            vec![],
-        )
+        ))
         .expect("seed half-open range and colliding composite keys");
         if table.ends_with("_idx") {
-            support_sql::run(
-                cassie,
-                &session,
-                &format!(
-                    "CREATE INDEX {table}_ts ON {table} USING time_series(event_at) \
+            run(&format!(
+                "CREATE INDEX {table}_ts ON {table} USING time_series(event_at) \
                      WITH (bucket_width='1 hour',partition_by='tenant,device')"
-                ),
-                vec![],
-            )
+            ))
             .expect("create time-series index");
         }
     }
@@ -477,17 +471,27 @@ fn run_prepared_bucket_hit_probes(cassie: &Cassie, observed: &Cassie) {
 }
 
 fn run_low_budget_membership_fallback_probe() -> WireFrames {
-    // Hypothesis: 4 KiB admits fixture setup but not the 48-row authoritative fallback.
+    // Keep the 4 KiB request allowance for the 48-row authoritative fallback.
     let cassie = prepared_fixture(4 * 1024);
-    seed_prepared_page_twins(&cassie);
     let session = cassie.create_session("tester", None);
-    for id in 100..140 {
-        support_sql::run(
-            &cassie,
+    let setup = |statement: &str| {
+        let controls = QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits::default(),
+            std::time::Instant::now(),
+        );
+        cassie.execute_sql_with_controls(
             &session,
-            &format!("INSERT INTO col_idx VALUES ({id},'a','bc','1970-02-01T00:00:00Z',{id})"),
+            statement,
             vec![],
+            ExecutionMode::SimpleQuery,
+            &controls,
         )
+    };
+    seed_prepared_page_twins_with(setup);
+    for id in 100..140 {
+        setup(&format!(
+            "INSERT INTO col_idx VALUES ({id},'a','bc','1970-02-01T00:00:00Z',{id})"
+        ))
         .expect("seed a bounded page with an over-budget authoritative fallback");
     }
     corrupt_prepared_membership(&cassie, "col_idx", "2");

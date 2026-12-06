@@ -1,6 +1,8 @@
 use super::auth::verify_password;
 use super::{current_time_millis, normalize_role_name, Cassie, CassieError, Instant, RoleMeta};
 use crate::catalog::RoleGrantTarget;
+use crate::runtime::QueryExecutionControls;
+use cassie_storage::StorageError;
 use std::collections::BTreeSet;
 
 impl Cassie {
@@ -546,18 +548,9 @@ impl Cassie {
             }
             Ok(_) => {
                 self.runtime.record_cardinality_unavailable();
-                let stats = self
-                    .midge
-                    .rebuild_cardinality_stats_for_collection(collection)
-                    .map_err(|error| {
-                        CassieError::Storage(format!(
-                            "rebuild cardinality stats for collection '{collection}': {error}"
-                        ))
-                    })?;
-                self.runtime.record_cardinality_rebuild();
-                self.runtime.record_cardinality_write();
-                self.catalog.hydrate_cardinality_stats(collection, stats);
-                Ok(())
+                let controls = self.runtime.query_controls(Instant::now());
+                self.rebuild_cardinality_hint(collection, &controls)
+                    .map(|_| ())
             }
             Err(error) => Err(CassieError::Storage(format!(
                 "load cardinality stats for collection '{collection}': {error}"
@@ -566,18 +559,50 @@ impl Cassie {
     }
 
     pub(crate) fn refresh_cardinality_stats(&self, collection: &str) -> Result<(), CassieError> {
-        let stats = self
-            .midge
-            .rebuild_cardinality_stats_for_collection(collection)
-            .map_err(|error| {
-                CassieError::Storage(format!(
-                    "rebuild cardinality stats for collection '{collection}': {error}"
-                ))
-            })?;
-        self.runtime.record_cardinality_rebuild();
-        self.runtime.record_cardinality_write();
-        self.catalog.hydrate_cardinality_stats(collection, stats);
+        let controls = self.runtime.query_controls(Instant::now());
+        self.refresh_cardinality_stats_with_controls(collection, &controls)
+    }
+
+    pub(super) fn refresh_cardinality_stats_with_controls(
+        &self,
+        collection: &str,
+        controls: &QueryExecutionControls,
+    ) -> Result<(), CassieError> {
+        if !self.rebuild_cardinality_hint(collection, controls)? {
+            self.runtime.record_cardinality_unavailable();
+        }
         Ok(())
+    }
+
+    fn rebuild_cardinality_hint(
+        &self,
+        collection: &str,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, CassieError> {
+        match self
+            .midge
+            .rebuild_cardinality_stats_with_controls(collection, &controls.storage_request())
+        {
+            Ok(stats) => {
+                let (stats, _admission) = stats.into_parts();
+                self.runtime.record_cardinality_rebuild();
+                self.runtime.record_cardinality_write();
+                self.catalog.hydrate_cardinality_stats(collection, stats);
+                Ok(true)
+            }
+            Err(
+                StorageError::ResourceLimit(_)
+                | StorageError::QueryCanceled
+                | StorageError::DeadlineExceeded
+                | StorageError::RestDeadlineExceeded,
+            ) => {
+                self.catalog.clear_cardinality_stats(collection);
+                Ok(false)
+            }
+            Err(error) => Err(CassieError::Storage(format!(
+                "rebuild cardinality stats for collection '{collection}': {error}"
+            ))),
+        }
     }
 
     pub(crate) fn hydrate_runtime_feedback(&self) -> Result<(), CassieError> {

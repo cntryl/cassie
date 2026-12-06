@@ -23,9 +23,8 @@ pub(super) fn finish_retained_join(
         retention::publish(env, diagnostic, switch_state, 0);
         return Ok((Vec::new(), Vec::new()));
     }
-    let (rows, mut memory) = joined.into_parts();
+    let (slots, mut memory, rows) = joined.into_parts();
     let row_count = rows.len();
-    let old_slots = mul(rows.capacity(), size_of::<BatchRow>())?;
     let batch_count = row_count.div_ceil(batch::DEFAULT_BATCH_SIZE);
     let new_backing = add(
         mul(row_count, size_of::<BatchRow>())?,
@@ -35,9 +34,8 @@ pub(super) fn finish_retained_join(
     memory.try_grow(add(new_backing, lease_header)?)?;
     let text_fields = controlled_text_fields(env, &rows, &mut memory)?;
     let mut batches = chunk_rows_exact(rows)?;
-    // The previous joined Vec has now dropped. Keep the same reservation across the transfer,
-    // releasing only its old row-slot backing after the replacement backing exists.
-    memory.shrink_to(memory.bytes() - old_slots);
+    // Chunking has retired the joined directory. The new batches own the payload and slots.
+    drop(slots);
     let memory = Arc::new(memory);
     for row in batches.iter_mut().flatten() {
         if row.operator_memory().is_some() {

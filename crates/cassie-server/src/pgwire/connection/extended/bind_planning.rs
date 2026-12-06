@@ -29,11 +29,12 @@ pub(super) async fn validate(
     let session = session.clone();
     let retention = state.portal_memory_controls.clone();
     run_pgwire_blocking(cassie, "pgwire_bind_plan", move |cassie| {
+        let retained = prepared;
         let read = cassie.validate_pgwire_bind(
             &session,
             parsed,
-            prepared.sql_fingerprint,
-            &prepared.parameter_types,
+            retained.sql_fingerprint,
+            &retained.parameter_types,
             &parameters,
             (&handle, &retention),
         )?;

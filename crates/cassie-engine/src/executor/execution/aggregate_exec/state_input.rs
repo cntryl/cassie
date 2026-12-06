@@ -165,11 +165,18 @@ fn evaluate_input(
 
 /// Bare JSON-valued columns bypass scalar evaluation, which otherwise flattens them to text.
 pub(super) fn stored_json_column_value(row: &BatchRow, expr: &Expr) -> Option<Value> {
+    stored_json_column_value_ref(row, expr).cloned()
+}
+
+pub(super) fn stored_json_column_value_ref<'a>(
+    row: &'a BatchRow,
+    expr: &Expr,
+) -> Option<&'a Value> {
     let Expr::Column(name) = expr else {
         return None;
     };
     match row.get(name) {
-        Some(value @ Value::Json(_)) => Some(value.clone()),
+        Some(value @ Value::Json(_)) => Some(value),
         _ => None,
     }
 }

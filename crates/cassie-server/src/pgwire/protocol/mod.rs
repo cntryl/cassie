@@ -95,7 +95,7 @@ pub enum ReadyState {
 #[derive(Debug, Clone)]
 pub struct PreparedStatement {
     pub id: u64,
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     /// Shared with every portal bound from this statement, so Bind bumps a
     /// refcount instead of copying the text.
     pub query: std::sync::Arc<str>,
@@ -104,8 +104,9 @@ pub struct PreparedStatement {
     pub parsed: Option<std::sync::Arc<crate::sql::ast::ParsedStatement>>,
     pub sql_fingerprint: u64,
     pub parameter_count: usize,
-    pub parameter_types: Vec<i32>,
+    pub parameter_types: std::sync::Arc<Vec<i32>>,
     pub described: bool,
+    pub(crate) memory: Option<std::sync::Arc<crate::runtime::QueryMemoryReservation>>,
 }
 
 #[derive(Debug)]

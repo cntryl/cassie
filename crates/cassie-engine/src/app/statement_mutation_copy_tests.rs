@@ -262,3 +262,102 @@ fn should_publish_copy_without_a_durability_only_family_flush() {
         vec![vec![Value::Int64(7)]]
     );
 }
+
+#[test]
+fn should_refuse_copy_when_staged_rows_and_publication_do_not_fit() {
+    // Arrange
+    let (cassie, session, _) = fixture();
+    cassie
+        .execute_sql(
+            &cassie.create_session("root", None),
+            "CREATE EXTENSION vector",
+            vec![],
+        )
+        .expect("install vector type");
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE copy_memory (id BIGINT, embedding VECTOR(32))",
+            vec![],
+        )
+        .expect("create target");
+    let statement = CopyStatement {
+        table: "copy_memory".into(),
+        columns: vec![],
+        format: CopyFormat::Csv,
+        header: false,
+    };
+    let controls = QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits {
+            query_memory_budget_bytes: 24 * 1_024,
+            ..crate::config::CassieRuntimeLimits::default()
+        },
+        std::time::Instant::now(),
+    );
+    let scope = crate::midge::adapter::PublicationControlScope::enter(Some(&controls));
+    let vector = format!("[{}0]", "0,".repeat(31));
+    let mut payload = String::new();
+    for id in 1..=16 {
+        use std::fmt::Write;
+        writeln!(payload, "{id},\"{vector}\"").expect("format row");
+    }
+
+    // Act
+    let denied = cassie.copy_from_csv_stdin(&session, &statement, payload.as_bytes());
+    let admitted =
+        cassie.copy_from_csv_stdin(&session, &statement, format!("1,\"{vector}\"\n").as_bytes());
+    drop(scope);
+
+    // Assert
+    assert_eq!(
+        denied
+            .expect_err("oversized staged batch")
+            .descriptor()
+            .sql_state,
+        "54000"
+    );
+    assert_eq!(admitted.expect("fitting COPY on the same session"), 1);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_eq!(
+        count(&cassie, &session, "SELECT COUNT(*) FROM copy_memory"),
+        vec![vec![Value::Int64(1)]]
+    );
+}
+
+#[test]
+fn should_finish_copy_publication_for_a_noncanonical_qualified_target() {
+    // Arrange
+    let (cassie, session, canonical) = fixture();
+    let statement = CopyStatement {
+        table: format!(
+            "{}.PUBLIC.COPY_FINISH",
+            cassie.default_database.to_ascii_uppercase()
+        ),
+        columns: vec![],
+        format: CopyFormat::Csv,
+        header: false,
+    };
+    let previous_epoch = cassie.runtime.data_epoch();
+    assert_ne!(statement.table, canonical);
+    assert_eq!(
+        count(&cassie, &session, "SELECT COUNT(*) FROM copy_finish"),
+        vec![vec![Value::Int64(1)]]
+    );
+
+    // Act
+    let copied = cassie
+        .copy_from_csv_stdin(&session, &statement, b"2,1\n")
+        .expect("fully qualified COPY");
+
+    // Assert
+    assert_eq!(copied, 1);
+    assert!(cassie.runtime.data_epoch() > previous_epoch);
+    assert_eq!(
+        cassie.runtime.data_epoch(),
+        cassie.midge.data_epoch().expect("published epoch")
+    );
+    assert_eq!(
+        count(&cassie, &session, "SELECT COUNT(*) FROM copy_finish"),
+        vec![vec![Value::Int64(2)]]
+    );
+}

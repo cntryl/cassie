@@ -428,3 +428,109 @@ fn should_maintain_exact_metadata_after_bulk_delete() {
     drop(cassie);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_check_healthy_time_series_membership_with_bounded_restart_scratch() {
+    // Arrange
+    use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+    let (cassie, path) = fixture("time-series-bounded-restart-scratch");
+    let collection = canonical_collection(&cassie);
+    for batch in 0..8 {
+        let rows = (0..8)
+            .map(|row| {
+                let partition = format!("batch-{batch}-row-{row}");
+                (
+                    Some(partition.clone()),
+                    json!({
+                        "tenant": partition,
+                        "amount": row,
+                        "event_at": "2026-01-01T01:30:00Z"
+                    }),
+                )
+            })
+            .collect();
+        cassie
+            .midge
+            .put_fresh_time_series_documents(&collection, rows)
+            .expect("seed small additional bucket batch");
+    }
+    let original_manifest = manifest(&cassie);
+    let original_sequence = cassie
+        .midge
+        .native_memory_diagnostics()
+        .expect("sequence before healthy restart verification")
+        .runtime
+        .current_sequence;
+    let cancellation = RequestCancellation::new();
+    let interruption = Interruption::new(None, &cancellation);
+    let tiny = RequestMemory::new(1);
+    let bounded = RequestMemory::new(16 * 1024);
+
+    // Act
+    let refused = cassie.midge.reconcile_time_series_indexes(
+        &cassie::midge::adapter::StorageRequestContext::new(None, interruption, &tiny),
+    );
+    cassie
+        .midge
+        .reconcile_time_series_indexes(&cassie::midge::adapter::StorageRequestContext::new(
+            None,
+            interruption,
+            &bounded,
+        ))
+        .expect("streaming restart verification");
+
+    // Assert
+    assert!(refused
+        .expect_err("tiny budget must refuse")
+        .to_string()
+        .contains("memory"));
+    assert_eq!(tiny.current_bytes(), 0);
+    assert!(bounded.peak_bytes() > 0);
+    assert_eq!(bounded.current_bytes(), 0);
+    assert_eq!(manifest(&cassie), original_manifest);
+    assert_eq!(membership_entries(&cassie).len(), 67);
+    assert_eq!(
+        cassie
+            .midge
+            .native_memory_diagnostics()
+            .expect("sequence after healthy restart verification")
+            .runtime
+            .current_sequence,
+        original_sequence,
+        "healthy verification must not repair the index"
+    );
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn should_leave_time_series_membership_intact_after_refused_startup_repair() {
+    // Arrange
+    use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+    let (cassie, path) = fixture("time-series-refused-repair");
+    let original = membership_entries(&cassie);
+    cassie
+        .midge
+        .raw_delete(StorageFamily::Data, &manifest_key(&cassie))
+        .expect("remove manifest");
+    let cancel = RequestCancellation::new();
+    let memory = RequestMemory::new(1);
+    let controls = cassie::midge::adapter::StorageRequestContext::new(
+        None,
+        Interruption::new(None, &cancel),
+        &memory,
+    );
+
+    // Act
+    let refused = cassie.midge.reconcile_time_series_indexes(&controls);
+
+    // Assert
+    assert!(refused
+        .expect_err("repair must refuse tiny budget")
+        .to_string()
+        .contains("memory"));
+    assert_eq!(membership_entries(&cassie), original);
+    assert_eq!(memory.current_bytes(), 0);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(path);
+}

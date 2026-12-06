@@ -1,0 +1,146 @@
+//! Simple Query input admission and dispatch.
+use std::sync::Arc;
+
+use super::{
+    cassie_pg_error, copy, fatal_framing_step, readers::read_simple_query_message,
+    reject_quarantined_simple_query, simple_execution, simple_query, transactions,
+    write_error_response, write_simple_query_error, write_simple_query_split_error, AsyncWrite,
+    Cassie, CassieSession, ConnectionStep, DispatchAdmission, HandshakeError, HandshakeState,
+    PgWireError, PgWireSeverity, PgwireReader, SessionState, WireError,
+};
+
+async fn reject_simple_query_read(
+    runtime: &crate::runtime::RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    session: &CassieSession,
+    error: HandshakeError,
+) -> ConnectionStep {
+    let pg_error = match error {
+        HandshakeError::Closed => return ConnectionStep::Break,
+        HandshakeError::Fatal(message) => {
+            return fatal_framing_step(runtime, write_half, &message).await;
+        }
+        HandshakeError::InvalidEncoding(message) => {
+            PgWireError::new(PgWireSeverity::Error, "22021", message)
+        }
+        HandshakeError::Oversize(message) => {
+            PgWireError::new(PgWireSeverity::Error, "54000", message)
+        }
+        HandshakeError::Invalid(error) => {
+            runtime.record_pgwire_protocol_error();
+            PgWireError::protocol(format!("invalid simple query message: {error}"))
+        }
+    };
+    write_simple_query_error(runtime, write_half, state, session, pg_error).await
+}
+
+pub(super) async fn handle_simple_query(
+    cassie: Arc<Cassie>,
+    runtime: &crate::runtime::RuntimeState,
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+) -> ConnectionStep {
+    runtime.record_pgwire_message("query");
+    runtime.record_pgwire_simple_query();
+    let Some(session) = state.session.clone() else {
+        runtime.record_pgwire_protocol_error();
+        let _ = write_error_response(
+            write_half,
+            &PgWireError::auth_required(WireError::NotAuthenticated.to_string()),
+        )
+        .await;
+        return ConnectionStep::Continue(HandshakeState::Ready);
+    };
+    let Some(sql) = admission
+        .read(read_simple_query_message(
+            reader,
+            &state.portal_memory_controls,
+        ))
+        .await
+    else {
+        return ConnectionStep::Break;
+    };
+    let (sql, mut body_memory) = match sql {
+        Ok(sql) => sql,
+        Err(HandshakeError::Closed) => return ConnectionStep::Break,
+        Err(error) => {
+            return Box::pin(reject_simple_query_read(
+                runtime, write_half, state, &session, error,
+            ))
+            .await;
+        }
+    };
+
+    if let Some(step) =
+        reject_quarantined_simple_query(&cassie, runtime, write_half, state, &session, &sql).await
+    {
+        return step;
+    }
+    state.reset_unnamed_query_objects(runtime);
+    state.extended_cycle = transactions::ExtendedCycle::default();
+    let statements = match simple_query::split_admitted_query(&sql, &mut body_memory) {
+        Ok(statements) => statements,
+        Err(error) => {
+            return write_simple_query_split_error(runtime, write_half, state, &session, error)
+                .await;
+        }
+    };
+
+    if statements.len() == 1 {
+        match copy::handle_simple_copy_candidate(
+            cassie.clone(),
+            runtime,
+            state,
+            &session,
+            &statements[0],
+            (reader, admission.shutdown),
+            write_half,
+        )
+        .await
+        {
+            copy::SimpleCopyOutcome::Handled => {
+                return ConnectionStep::Continue(HandshakeState::Ready)
+            }
+            copy::SimpleCopyOutcome::ConnectionClosed => return ConnectionStep::Break,
+            copy::SimpleCopyOutcome::NotCopy => {}
+        }
+    }
+
+    let parsed = match transactions::preflight(&cassie, &session, &statements) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return write_simple_query_error(
+                runtime,
+                write_half,
+                state,
+                &session,
+                cassie_pg_error(&error),
+            )
+            .await;
+        }
+    };
+
+    let Ok((operation, active)) = simple_execution::run_batch(
+        cassie.clone(),
+        runtime,
+        write_half,
+        state,
+        &session,
+        (statements, sql, Some(Arc::new(body_memory))),
+        parsed,
+    )
+    .await
+    else {
+        return ConnectionStep::Break;
+    };
+
+    if transactions::finish_query(cassie, runtime, write_half, state, &operation, active)
+        .await
+        .is_err()
+    {
+        return ConnectionStep::Break;
+    }
+    ConnectionStep::Continue(HandshakeState::Ready)
+}

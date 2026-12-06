@@ -104,6 +104,43 @@ pub(crate) fn convert<R: RowAccess>(
     Ok((semantic, memory))
 }
 
+/// Preserve the existing partition/group comparator while admitting its independent backing.
+pub(crate) fn convert_group_key<R: RowAccess>(
+    row: &R,
+    expression: &Expr,
+    value: &Value,
+    functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<(SemanticValue, QueryMemoryReservation), QueryError> {
+    let scratch = accounting::type_scratch(row, expression, functions)?;
+    let mut memory = controls.reserve_query_memory(scratch)?;
+    let backing = match expression {
+        Expr::Column(name) => {
+            accounting::grouping_conversion_bytes(value, row.column_type(name), controls)?
+        }
+        Expr::Cast { data_type, .. } => {
+            accounting::grouping_conversion_bytes(value, Some(data_type), controls)?
+        }
+        _ => {
+            let data_type =
+                crate::executor::array_order::expression_type(row, expression, functions);
+            accounting::grouping_conversion_bytes(value, data_type.as_ref(), controls)?
+        }
+    };
+    memory.try_grow(backing)?;
+    let semantic =
+        crate::executor::array_order::key(row, expression, value, functions, Some(controls))?;
+    let retained = accounting::semantic_heap(&semantic)?;
+    if retained > backing {
+        return Err(crate::app::CassieError::ResourceLimit(
+            "group key exceeded its admitted allocation shape".into(),
+        )
+        .into());
+    }
+    memory.shrink_to(retained);
+    Ok((semantic, memory))
+}
+
 #[cfg(test)]
 mod record_memory_tests {
     use super::*;

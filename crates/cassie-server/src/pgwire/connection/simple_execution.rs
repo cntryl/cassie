@@ -12,7 +12,7 @@ use super::{
     write_error_response, AsyncWrite, AsyncWriteExt, Cassie, CassieError, CassieSession,
     PgWireError,
 };
-use crate::runtime::RuntimeState;
+use crate::runtime::{QueryMemoryReservation, RuntimeState};
 use crate::sql::ast::{ParsedStatement, QueryStatement, TransactionAction};
 use std::sync::Arc;
 use tracing::Instrument as _;
@@ -24,10 +24,10 @@ pub(super) async fn run_batch(
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
-    query: (Vec<String>, String),
+    query: (Vec<String>, String, Option<Arc<QueryMemoryReservation>>),
     parsed: Vec<ParsedStatement>,
 ) -> Result<(CassieSession, Option<transactions::ActiveQuery>), ()> {
-    let (statements, frontend_sql) = query;
+    let (statements, frontend_sql, input_memory) = query;
     if crate::app::is_indexed_table_batch(&parsed) {
         let statements = statements.try_into().map_err(|_| ())?;
         return run_indexed_table_batch(
@@ -36,13 +36,12 @@ pub(super) async fn run_batch(
             write_half,
             state,
             session,
-            statements,
-            frontend_sql,
+            (statements, frontend_sql, input_memory),
         )
         .await
         .map(|operation| (operation, None));
     }
-    let frontend_sql: Arc<str> = frontend_sql.into();
+    let frontend_sql = Arc::new(frontend_sql);
     let mut operation = session.with_new_wire_operation();
     if statements.is_empty() {
         transactions::capture_protocol_owner(&operation).await;
@@ -89,6 +88,7 @@ pub(super) async fn run_batch(
             SimpleStatement {
                 sql: statement,
                 frontend_sql: Arc::clone(&frontend_sql),
+                input_memory: input_memory.clone(),
                 parsed: &parsed,
                 notice,
                 trace: &trace,
@@ -113,7 +113,8 @@ pub(super) async fn run_batch(
 
 struct SimpleStatement<'a> {
     sql: String,
-    frontend_sql: Arc<str>,
+    frontend_sql: Arc<String>,
+    input_memory: Option<Arc<QueryMemoryReservation>>,
     parsed: &'a ParsedStatement,
     notice: Option<WireNotice>,
     trace: &'a tracing::Span,
@@ -136,6 +137,7 @@ async fn execute_simple_statement(
     let SimpleStatement {
         sql,
         frontend_sql,
+        input_memory,
         parsed,
         notice,
         trace,
@@ -156,6 +158,7 @@ async fn execute_simple_statement(
             let execution_session = session.clone();
             session.note_operation_worker_started();
             run_pgwire_blocking(Arc::clone(&cassie), "pgwire_simple_query", move |cassie| {
+                let _input_memory = input_memory;
                 cassie.execute_admitted_pgwire_sql_retaining_controls(
                     &execution_session,
                     (&sql, &frontend_sql),
@@ -239,8 +242,11 @@ async fn run_indexed_table_batch(
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
     session: &CassieSession,
-    statements: [String; 2],
-    frontend_sql: String,
+    (statements, frontend_sql, input_memory): (
+        [String; 2],
+        String,
+        Option<Arc<QueryMemoryReservation>>,
+    ),
 ) -> Result<CassieSession, ()> {
     let operation = session.with_new_wire_operation();
     let registration = state.backend_registration.as_ref().ok_or(())?;
@@ -248,6 +254,7 @@ async fn run_indexed_table_batch(
     let cancellation_handle = cancellation.handle();
     let worker_session = operation.clone();
     let result = run_pgwire_blocking(cassie, "pgwire_schema_batch", move |cassie| {
+        let _input_memory = input_memory;
         cassie.execute_pgwire_indexed_table_batch(
             &worker_session,
             &statements,

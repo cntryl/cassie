@@ -15,13 +15,14 @@ fn fixture(sql: &str) -> (Arc<Cassie>, CassieSession, SessionState) {
         "source".to_owned(),
         PreparedStatement {
             id: 1,
-            name: "source".to_owned(),
+            name: "source".into(),
             query: sql.into(),
             sql_fingerprint: crate::runtime::sql_fingerprint(&parsed),
             parsed: Some(std::sync::Arc::new(parsed)),
             parameter_count: 0,
-            parameter_types: Vec::new(),
+            parameter_types: Vec::new().into(),
             described: false,
+            memory: None,
         },
     );
     state.portals.insert(
@@ -174,6 +175,7 @@ fn should_reject_empty_parse_after_quarantine() {
             name: "empty".to_owned(),
             query: String::new(),
             parameter_type_oids: Vec::new(),
+            input_memory: None,
         },
     ));
 

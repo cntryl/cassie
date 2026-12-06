@@ -1,6 +1,9 @@
 //! Prepared-statement ownership and parameter admission helpers.
 
-use super::{Cassie, CassieSession, PreparedStatement, RuntimeState, SessionState, OID_UNKNOWN};
+use super::{
+    Cassie, CassieError, CassieSession, ColumnMeta, ExtendedQueryError, PreparedStatement,
+    RuntimeState, SessionState, OID_UNKNOWN,
+};
 
 pub(super) fn unknown_high_bit_projection_oid(
     parsed: &crate::sql::ast::ParsedStatement,
@@ -65,26 +68,27 @@ pub(super) async fn store_prepared_statement(
     let name = prepared.name.clone();
     let query = prepared.query.clone();
     let id = prepared.id;
-    let connection_name = prepared.name.clone();
-    state.prepared_statements.try_reserve(1).map_err(|error| {
-        super::ExtendedQueryError::cassie(&crate::app::CassieError::ResourceLimit(format!(
-            "prepared statement directory allocation failed: {error}"
-        )))
-    })?;
-    super::run_pgwire_blocking(cassie, "pgwire_register_prepared", move |worker_cassie| {
-        #[cfg(not(test))]
-        drop(worker_cassie);
-        registration_session.register_wire_prepared(&name, id, &query)?;
-        #[cfg(test)]
-        registry_publication_tests::after_registry(&worker_cassie, &registration_session);
-        Ok(())
-    })
-    .await
-    .map_err(|error| super::ExtendedQueryError::cassie(&error))?;
+    let connection_name = prepared.name.to_string();
+    let memory = prepared.memory.clone().expect("admitted prepared payload");
+    state.admit_prepared_directory(&connection_name)?;
+    let registration =
+        super::run_pgwire_blocking(cassie, "pgwire_register_prepared", move |worker_cassie| {
+            #[cfg(not(test))]
+            drop(worker_cassie);
+            registration_session.register_owned_wire_prepared(&name, id, query, memory)?;
+            #[cfg(test)]
+            registry_publication_tests::after_registry(&worker_cassie, &registration_session);
+            Ok(())
+        })
+        .await;
+    if let Err(error) = registration {
+        state.release_empty_prepared_directory();
+        return Err(super::ExtendedQueryError::cassie(&error));
+    }
     let publication = session.try_with_current_operation_owner(|_| {
         let replaced_prepared = state
             .prepared_statements
-            .get(&prepared.name)
+            .get(prepared.name.as_ref())
             .map(|statement| statement.id);
         state.prepared_statements.insert(connection_name, prepared);
         if let Some(prepared_id) = replaced_prepared {
@@ -95,6 +99,7 @@ pub(super) async fn store_prepared_statement(
         }
     });
     if let Err(error) = publication {
+        state.release_empty_prepared_directory();
         if !cleanup_name.is_empty() {
             let cleanup_session = session.without_operation_failure_authority();
             super::run_pgwire_blocking(cleanup_cassie, "pgwire_forget_rejected_parse", move |_| {
@@ -104,6 +109,18 @@ pub(super) async fn store_prepared_statement(
             .map_err(|error| super::ExtendedQueryError::cassie(&error))?;
         }
         return Err(super::ExtendedQueryError::cassie(&error));
+    }
+    Ok(())
+}
+
+pub(super) fn reject_result_describe_in_failed_transaction(
+    session: &CassieSession,
+    columns: &[ColumnMeta],
+) -> Result<(), ExtendedQueryError> {
+    if !columns.is_empty() && session.is_transaction_failed() {
+        return Err(ExtendedQueryError::cassie(
+            &CassieError::failed_transaction(),
+        ));
     }
     Ok(())
 }

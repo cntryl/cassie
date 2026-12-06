@@ -66,6 +66,30 @@ pub fn validate_with_declared_types(
     controls.check_interruption()
 }
 
+/// Bounds the live prepared AST independently of transient binding and raw protocol text.
+///
+/// # Errors
+/// Returns a resource limit or interruption if the AST cannot be measured within its limits.
+#[doc(hidden)]
+pub fn retained_prepared_bytes(
+    parsed: &ParsedStatement,
+    controls: &QueryExecutionControls,
+) -> Result<usize, CassieError> {
+    let footprint = Footprint::new(controls);
+    if is_select(parsed, controls)? {
+        // Parser-built directories can retain their last geometric growth.
+        return mul(footprint.statement(parsed, 0)?, 2);
+    }
+    // Non-SELECT statements have different ASTs. Their structured serialization
+    // describes all fields and child nodes; count it without allocating a buffer.
+    let encoded =
+        cassie_core::request::accounted::retained::serialized_json_bytes(&parsed.statement)?;
+    add(
+        add(size_of::<ParsedStatement>(), parsed.raw_sql.capacity())?,
+        mul(encoded, size_of::<Expr>().div_ceil(8))?,
+    )
+}
+
 fn is_select(
     parsed: &ParsedStatement,
     controls: &QueryExecutionControls,

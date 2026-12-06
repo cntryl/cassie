@@ -2,17 +2,15 @@
 mod owned_error_response;
 
 use std::convert::Infallible;
-use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::shutdown::Shutdown;
-use bytes::{Bytes, BytesMut};
-use http_body_util::{BodyExt, LengthLimitError, Limited};
+use bytes::Bytes;
 use hyper::{
-    body::{Body, Incoming},
+    body::Incoming,
     header::{HeaderValue, ALLOW, CONNECTION, CONTENT_TYPE, RETRY_AFTER},
     Method, Request, Response, StatusCode,
 };
@@ -31,6 +29,8 @@ mod collection_routes;
 mod oidc_routes;
 mod query_response;
 mod recovery_admission;
+mod request_body;
+use request_body::read_request_body;
 mod request_execution;
 #[cfg(test)]
 pub(super) use request_execution::run_oidc_test_listener;
@@ -212,90 +212,6 @@ fn cassie_trace_http_method(method: &Method) -> &'static str {
 }
 
 type RestBytes = Bytes;
-
-#[derive(Debug)]
-enum RestBodyReadError {
-    TimedOut,
-    TooLarge,
-    Invalid(String),
-}
-
-async fn read_request_body<B>(
-    request: Request<B>,
-    cassie: &Arc<Cassie>,
-    method: &Method,
-    path: &str,
-    started_at: Instant,
-) -> Result<RestBytes, (StatusCode, String)>
-where
-    B: Body<Data = Bytes> + Unpin,
-    B::Error: Into<Box<dyn Error + Send + Sync>>,
-{
-    let body = tokio::time::timeout(
-        REST_REQUEST_TIMEOUT,
-        collect_request_body(request.into_body(), REST_BODY_IDLE_TIMEOUT),
-    )
-    .await
-    .unwrap_or(Err(RestBodyReadError::TimedOut));
-    match body {
-        Ok(body) => Ok(body),
-        Err(RestBodyReadError::TimedOut) => Err((
-            StatusCode::REQUEST_TIMEOUT,
-            "request body idle timeout".to_string(),
-        )),
-        Err(RestBodyReadError::TooLarge) => Err((
-            StatusCode::PAYLOAD_TOO_LARGE,
-            format!("request body exceeds {MAX_REST_BODY_BYTES} bytes"),
-        )),
-        Err(RestBodyReadError::Invalid(message)) => {
-            cassie.runtime().record_rest_request(
-                method.as_str(),
-                path,
-                StatusCode::BAD_REQUEST.as_u16(),
-                started_at.elapsed(),
-            );
-            Err((StatusCode::BAD_REQUEST, message))
-        }
-    }
-}
-
-async fn collect_request_body<B>(
-    body: B,
-    idle_timeout: Duration,
-) -> Result<RestBytes, RestBodyReadError>
-where
-    B: Body<Data = Bytes> + Unpin,
-    B::Error: Into<Box<dyn Error + Send + Sync>>,
-{
-    let mut body = Limited::new(body, MAX_REST_BODY_BYTES);
-    let mut bytes = Some(BytesMut::new());
-    loop {
-        let frame = tokio::time::timeout(idle_timeout, body.frame())
-            .await
-            .map_err(|_| RestBodyReadError::TimedOut)?;
-        let Some(frame) = frame else {
-            return match bytes {
-                Some(bytes) => Ok(bytes.freeze()),
-                None => Err(RestBodyReadError::TooLarge),
-            };
-        };
-        let frame = match frame {
-            Ok(frame) => frame,
-            Err(error) if error.downcast_ref::<LengthLimitError>().is_some() => {
-                bytes = None;
-                continue;
-            }
-            Err(error) => {
-                return Err(RestBodyReadError::Invalid(error.to_string()));
-            }
-        };
-        if let Ok(data) = frame.into_data() {
-            if let Some(bytes) = &mut bytes {
-                bytes.extend_from_slice(&data);
-            }
-        }
-    }
-}
 
 fn json_response<T: serde::Serialize>(status: StatusCode, value: &T) -> Response<RestBody> {
     let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec());
@@ -641,18 +557,7 @@ async fn dispatch_admin_query_routes(
             cancel_admin_query_operation(context, operation_id).await
         }
         ("GET", ["api", "v1", "admin", "query", "schema"] | ["api", "v1", "admin", "catalog"]) => {
-            let database = query_database(context.query)?;
-            let session = database_scoped_session(&cassie, context.request_context, &database)?;
-            run_rest_blocking_route(
-                cassie,
-                context.method,
-                context.path,
-                context.started_at,
-                "rest_admin_query_schema",
-                move |cassie| crate::rest::query::schema_with_session(&cassie, &session),
-            )
-            .await
-            .map(|value| Some(json_response(StatusCode::OK, &value)))
+            run_admin_catalog_route(context, cassie).await.map(Some)
         }
         (
             "POST",
@@ -733,6 +638,30 @@ async fn dispatch_admin_query_routes(
         }
         _ => Ok(None),
     }
+}
+
+async fn run_admin_catalog_route(
+    context: RouteDispatchContext<'_>,
+    cassie: Arc<Cassie>,
+) -> Result<Response<RestBody>, (StatusCode, String)> {
+    let database = query_database(context.query)?;
+    let session = database_scoped_session(&cassie, context.request_context, &database)?;
+    let started_at = context.started_at;
+    run_rest_blocking_route_controlled(
+        cassie,
+        context.method,
+        context.path,
+        started_at,
+        "rest_admin_query_schema",
+        move |cassie, cancellation| {
+            let controls = cassie
+                .runtime()
+                .query_controls_with_cancellation(started_at, cancellation.clone());
+            let value = crate::rest::query::schema_with_session(&cassie, &session, &controls)?;
+            query_response::try_catalog_json_response(StatusCode::OK, &value, &controls)
+        },
+    )
+    .await
 }
 
 async fn run_admin_query_operation(

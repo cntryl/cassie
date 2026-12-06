@@ -1,11 +1,14 @@
 //! SQL `PREPARE`, `EXECUTE` and `DEALLOCATE` over the session's shared
 //! prepared-statement namespace.
 
+use std::{mem::size_of, sync::Arc};
+
 use super::{command_result, SessionObjectCall, SessionObjectError};
 use crate::app::{
     Cassie, CassieError, CassieSession, QueryExecutionControls, QueryResult, SessionPrepared,
     MAX_PREPARED_PER_SESSION,
 };
+use crate::executor::retained_memory::{add, mul};
 use crate::sql::ast::{ExecuteStatement, PrepareStatement};
 use crate::types::DataType;
 
@@ -38,7 +41,16 @@ impl Cassie {
                 .max(crate::sql::parser::max_positional_parameter(
                     &prepare.statement_sql,
                 ));
-        let mut parameter_types = prepare.parameter_types.clone();
+        let mut bytes = SessionPrepared::registry_bytes(&prepare.name)?;
+        bytes = add(bytes, add(raw_sql.len(), prepare.statement_sql.len())?)?;
+        bytes = add(bytes, 4 * size_of::<usize>())?;
+        bytes = add(bytes, mul(parameter_count, size_of::<String>())?)?;
+        for data_type in &prepare.parameter_types {
+            bytes = add(bytes, data_type.len())?;
+        }
+        let mut memory = call.controls.reserve_query_memory(bytes)?;
+        let mut parameter_types = Vec::with_capacity(parameter_count);
+        parameter_types.extend(prepare.parameter_types.iter().cloned());
         parameter_types.resize(parameter_count, String::new());
         let database = session.current_database().unwrap_or(&self.default_database);
         let parameter_oids = parameter_types
@@ -62,15 +74,25 @@ impl Cassie {
                 &parameter_oids,
             )?
         };
+        let result_bytes = columns
+            .iter()
+            .try_fold(mul(columns.len(), size_of::<String>())?, |bytes, column| {
+                add(bytes, column.data_type.capacity())
+            })?;
+        memory.try_grow(result_bytes)?;
         let output = command_result("PREPARE", call.controls)?;
-        let prepared = SessionPrepared {
-            statement_text: raw_sql.to_string(),
-            body_sql: prepare.statement_sql.clone(),
+        let mut result_types = Vec::with_capacity(columns.len());
+        result_types.extend(columns.into_iter().map(|column| column.data_type));
+        let prepared = Arc::new(SessionPrepared {
+            statement_text: Arc::from(raw_sql),
+            body_sql: Arc::from(prepare.statement_sql.as_str()),
             parameter_types,
-            result_types: columns.into_iter().map(|column| column.data_type).collect(),
+            result_types,
             wire_id: None,
             prepare_time: crate::types::extended::temporal::session::current_timestamp(),
-        };
+            _registry_memory: memory,
+            _wire_memory: None,
+        });
         session.with_owned_session_objects(|objects, _, _| {
             if objects.prepared(&prepare.name).is_some() {
                 return Err(SessionObjectError::duplicate_prepared(&prepare.name).into());

@@ -701,9 +701,10 @@ fn should_release_retained_join_output_after_a_boolean_predicate_error() {
             .expect("first retained candidate shape");
         let second_output = super::accounting::combined_row_bytes(&left[0], &right[1])
             .expect("second retained candidate shape");
+        let slot = std::mem::size_of::<BatchRow>();
         let expected = [
-            input_bytes + right.len() + first_output,
-            input_bytes + right.len() + first_output + second_output,
+            input_bytes + right.len() + first_output - slot,
+            input_bytes + right.len() + first_output + second_output + 2 * slot,
         ];
         assert!(expected[1] < env.controls.query_memory_budget_bytes);
         let calls = std::cell::Cell::new(0);

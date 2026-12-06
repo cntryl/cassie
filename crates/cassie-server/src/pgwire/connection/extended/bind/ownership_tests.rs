@@ -36,13 +36,14 @@ fn should_reject_stale_bind_without_replacing_a_newer_portal() {
         "source".to_owned(),
         PreparedStatement {
             id: 1,
-            name: "source".to_owned(),
+            name: "source".into(),
             query: String::new().into(),
             parsed: None,
             sql_fingerprint: 0,
             parameter_count: 0,
-            parameter_types: Vec::new(),
+            parameter_types: Vec::new().into(),
             described: false,
+            memory: None,
         },
     );
     let current = FailureAuthority::capture(&session)
@@ -108,13 +109,14 @@ fn should_publish_an_idle_bind_without_starting_a_mutation_transaction() {
         "source".to_owned(),
         PreparedStatement {
             id: 1,
-            name: "source".to_owned(),
+            name: "source".into(),
             query: String::new().into(),
             parsed: None,
             sql_fingerprint: 0,
             parameter_count: 0,
-            parameter_types: Vec::new(),
+            parameter_types: Vec::new().into(),
             described: false,
+            memory: None,
         },
     );
     let mut output = Vec::new();
@@ -160,13 +162,14 @@ fn should_share_one_statement_allocation_with_its_portal() {
         "source".to_owned(),
         PreparedStatement {
             id: 1,
-            name: "source".to_owned(),
+            name: "source".into(),
             query: "SELECT 1".into(),
             parsed: None,
             sql_fingerprint: 0,
             parameter_count: 0,
-            parameter_types: Vec::new(),
+            parameter_types: Vec::new().into(),
             described: false,
+            memory: None,
         },
     );
     let named_query = state.prepared_statements["source"].query.as_ptr();

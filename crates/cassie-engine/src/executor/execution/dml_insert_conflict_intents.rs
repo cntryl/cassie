@@ -16,7 +16,7 @@ pub(crate) fn resolve_transaction_conflict_intents(
         .or(fallback_controls.as_ref())
         .expect("fallback controls are present when caller controls are absent");
     for intent in session.transaction_conflict_intents() {
-        session.remove_document_change(&intent.statement.table, &intent.provisional_id);
+        session.remove_document_change(&intent.statement.table, &intent.provisional_id)?;
         let context = InsertExecutionContext {
             cassie,
             session: Some(session),
@@ -86,7 +86,7 @@ pub(crate) fn repeatable_conflict_failure(
         .expect("current commit controls");
     let diagnosed: Result<(), QueryError> = (|| {
         for intent in session.transaction_conflict_intents() {
-            session.remove_document_change(&intent.statement.table, &intent.provisional_id);
+            session.remove_document_change(&intent.statement.table, &intent.provisional_id)?;
             if let Some(id) = find_insert_conflict_row_id(
                 cassie,
                 Some(session),

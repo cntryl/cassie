@@ -1,6 +1,7 @@
 use crate::executor::batch::BatchRow;
 use crate::executor::semantic::SemanticKey;
 use crate::runtime::QueryExecutionControls;
+#[cfg(test)]
 use crate::types::Value;
 
 use super::state::{AggregateAccumulator, PartialAggregateGroup};
@@ -57,6 +58,7 @@ impl GroupMemory {
     }
 }
 
+#[cfg(test)]
 pub(super) fn serial_group_bytes(
     signature: &SemanticKey,
     values: &[(String, Value)],

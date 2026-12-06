@@ -1,10 +1,13 @@
+use std::time::Instant;
+
 use super::support_pgwire as wire;
 use cassie::app::{Cassie, CassieError};
-use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
 use cassie::executor::projection::set_projection_build_failure_point;
 use cassie::midge::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
 };
+use cassie::runtime::{ExecutionMode, QueryExecutionControls};
 use cassie::types::Value;
 
 fn configured_cassie(memory_budget: usize) -> Cassie {
@@ -737,6 +740,7 @@ fn should_stream_common_aggregates_across_storage_modes() {
     let _hook_guard = query_scan_control_test_guard();
     let cassie = configured_cassie(512 * 1_024);
     let session = cassie.create_session("tester", None);
+    let seed_limits = CassieRuntimeLimits::default();
     for (table, suffix) in [
         ("controlled_row_aggregates", ""),
         (
@@ -767,11 +771,14 @@ fn should_stream_common_aggregates_across_storage_modes() {
                 })
                 .collect::<Vec<_>>()
                 .join(",");
+            let seed_controls = QueryExecutionControls::from_limits(&seed_limits, Instant::now());
             cassie
-                .execute_sql(
+                .execute_sql_with_controls(
                     &session,
                     &format!("INSERT INTO {table} VALUES {values}"),
                     vec![],
+                    ExecutionMode::SimpleQuery,
+                    &seed_controls,
                 )
                 .expect("seed aggregate table");
         }

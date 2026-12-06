@@ -26,7 +26,7 @@ use super::{
     check_document_write_failure_point, vector_field_id, CassieError, DocumentWriteFailurePoint,
     Midge, NormalizedVectorRecord, VectorIndexRecord, VectorIndexState,
 };
-use crate::adapter::{key_encoding, AdapterTransaction};
+use crate::adapter::{key_encoding, AdapterTransaction, QueryMemoryReservation};
 use crate::embeddings::{HnswGraphState, VectorIndexType};
 use crate::vector::hnsw::{
     count_node_heights, GraphMaintainer, HnswLayerCounts, MaintainError, MaintainerSeed,
@@ -141,6 +141,7 @@ pub(in crate::adapter) struct VectorMaintenanceOutcome {
 pub(in crate::adapter) struct VectorBatchWork {
     pub(in crate::adapter) writes_by_collection: BTreeMap<String, Vec<VectorFieldWrites>>,
     pub(in crate::adapter) maintenance: VectorMaintenanceOutcome,
+    pub(in crate::adapter) write_memory: Vec<QueryMemoryReservation>,
 }
 
 enum Incremental {
@@ -150,16 +151,16 @@ enum Incremental {
 
 impl Midge {
     /// Final normalized-vector state of each written document, per indexed field.
-    pub(in crate::adapter) fn vector_field_writes(
+    pub(in crate::adapter) fn vector_field_writes<'a>(
         indexes: &[VectorIndexRecord],
-        writes: &[(String, Vec<NormalizedVectorRecord>)],
+        writes: &(impl Iterator<Item = (&'a str, &'a [NormalizedVectorRecord])> + Clone),
         display_collection: Option<&str>,
     ) -> Vec<VectorFieldWrites> {
         indexes
             .iter()
             .map(|index| {
                 let mut finals = BTreeMap::new();
-                for (id, records) in writes {
+                for (id, records) in writes.clone() {
                     let record = records
                         .iter()
                         .find(|record| record.field == index.field)
@@ -170,7 +171,7 @@ impl Midge {
                             }
                             record
                         });
-                    finals.insert(id.clone(), record);
+                    finals.insert(id.to_owned(), record);
                 }
                 VectorFieldWrites {
                     field: index.field.clone(),

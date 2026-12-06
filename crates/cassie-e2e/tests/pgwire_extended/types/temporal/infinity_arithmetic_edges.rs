@@ -83,6 +83,58 @@ fn should_preserve_temporal_infinities_under_finite_arithmetic() {
 }
 
 #[test]
+fn should_preserve_date_infinities_for_date_plus_timetz() {
+    // Arrange
+    let sql = [
+        "SET TIME ZONE 'UTC'",
+        "SELECT DATE 'infinity' + TIMETZ '12:00:00+00'",
+        "SELECT 1",
+        "SELECT DATE '-infinity' + TIMETZ '12:00:00+00'",
+        "SELECT 1",
+        "SELECT DATE '2000-01-01' + TIMETZ '12:00:00-05'",
+        "SELECT DATE 'infinity' + TIME '12:00:00'",
+    ];
+    let steps = sql
+        .iter()
+        .map(|statement| {
+            Step::ThroughReady(vec![wire::simple_query_frame(statement)])
+        })
+        .collect();
+
+    // Act
+    let batches = run_script("issue-1737-date-plus-timetz-infinities", steps);
+
+    // Assert
+    assert_eq!(wire::error_code(&batches[0]), None);
+    let assert_value = |index, type_oid, value: &str| {
+        let batch = &batches[index];
+        assert_eq!(wire::error_code(batch), None, "query {index}");
+        let description = batch
+            .iter()
+            .find(|(tag, _)| *tag == b'T')
+            .expect("temporal arithmetic RowDescription");
+        assert_eq!(
+            wire::parse_row_description(&description.1)[0].type_oid,
+            type_oid,
+            "query {index} result type"
+        );
+        assert_eq!(
+            wire::data_rows(batch),
+            vec![vec![Some(value.to_owned())]],
+            "query {index} result"
+        );
+    };
+    assert_value(1, 1184, "infinity");
+    assert_eq!(wire::error_code(&batches[2]), None);
+    assert_eq!(wire::data_rows(&batches[2]), vec![vec![Some("1".to_owned())]]);
+    assert_value(3, 1184, "-infinity");
+    assert_eq!(wire::error_code(&batches[4]), None);
+    assert_eq!(wire::data_rows(&batches[4]), vec![vec![Some("1".to_owned())]]);
+    assert_value(5, 1184, "2000-01-01 17:00:00+00");
+    assert_value(6, 1114, "infinity");
+}
+
+#[test]
 fn should_report_datetime_22008_for_temporal_range_errors() {
     // Arrange
     let cases = [
@@ -90,6 +142,11 @@ fn should_report_datetime_22008_for_temporal_range_errors() {
             "date_finite_upper_bound",
             "SELECT DATE '5874897-12-31' + 1",
             "date out of range",
+        ),
+        (
+            "date_timetz_outside_timestamp_range",
+            "SELECT DATE '5874897-12-31' + TIMETZ '12:00:00+00'",
+            "date out of range for timestamp",
         ),
         (
             "timestamp_finite_upper_bound",

@@ -266,7 +266,13 @@ pub fn arithmetic(
         ),
         (T(Date(date)), Add, T(Tz(time))) | (T(Tz(time)), Add, T(Date(date))) => typed(
             date_to_timestamp(*date)
-                .map(|value| value + time.time + i64::from(time.zone) * USECS_PER_SEC)
+                .map(|value| {
+                    if is_infinite_timestamp(value) {
+                        value
+                    } else {
+                        value + time.time + i64::from(time.zone) * USECS_PER_SEC
+                    }
+                })
                 .map(Tstz),
         ),
         (T(Ts(value)), Add | Sub, T(I(span))) | (T(I(span)), Add, T(Ts(value))) => {

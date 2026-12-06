@@ -219,8 +219,9 @@ No unused-slot `42P18` policy or statement-wide UNKNOWN finalizer is selected.
 Wider callable/operator metadata, nonselected DML/RETURNING transformations,
 descriptor-name differences and full resource/restart obligations remain open.
 The original .85/.72 acceptance records are historical. This increment does not
-qualify unrelated behavior or complete the selected SQL-profile and workload
-readiness owners #848 and #849. Issue #904 is closed; its historical acceptance
+qualify unrelated behavior or complete the current relational profile owner
+[#1742](https://github.com/cntryl/cassie/issues/1742). The older #848 and #849
+trackers were closed as deferred/not planned. Issue #904 is closed; its historical acceptance
 record does not define current backlog status. Issues #791–#793 were closed as
 superseded.
 
@@ -383,8 +384,4 @@ and extended COPY stays unsupported. Broader portal, publication and packet/clie
 qualification remains with #757/#763/#780; these finite cases add no transactional
 DDL, stronger isolation or PostgreSQL server-parity promise.
 
-Scalar expression subqueries are not implemented; implemented table/predicate/
-lateral/correlated forms remain evaluation surfaces. Full PostgreSQL server,
-internal catalog, extension and pgvector ABI parity remain unclaimed. External
-driver, trace replay and actual live desktop evidence remain separate; new client
-versions need new finite-workflow evidence.
+The finite scalar, row-valued, `IN`, `ANY` and `ALL` subquery forms documented in [Feature Support](feature-support.md) are implemented. Their selected v0.2 feature-owner qualification is tracked by [#1742](https://github.com/cntryl/cassie/issues/1742); historical #761 qualification was deferred, and #762 delivered the finite implementation without completing broader profile qualification. Full PostgreSQL server, internal catalog, extension and pgvector ABI parity remain unclaimed. External driver, trace replay and actual live desktop evidence remain separate; new client versions need new finite-workflow evidence.

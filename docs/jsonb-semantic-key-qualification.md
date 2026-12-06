@@ -1,10 +1,19 @@
 # JSONB relational key qualification
 
-Issue #809 selects exact JSONB object/value identity and ordering under the
-[Type Contract](type-contract.md#selected-jsonb-contract-2026-10-24). The source
-candidate described here is **awaiting the combined executable gate**. Authored
-regressions, PostgreSQL oracle results and Jev source reviews are not Cassie
-passing runtime evidence. Broader qualification remains outstanding.
+This note records the selected JSONB relational-key cases executed in merged
+[PR #1184](https://github.com/cntryl/cassie/pull/1184), final head
+`161a56371bb2229996a60b2ac5eccfb309ccce7c`, merge commit
+`a10ba322d77047380872f0992b51d1e6ed7a6f2a`. The full local gate passed with
+10,488 tests passed, 0 failed and 12 ignored; strict full pedantic Clippy,
+formatting and all 472 touched-test policies passed. Both optional hosted backend
+test attempts were canceled at their 20-minute limit, so hosted backend tests are
+not claimed as passed. This evidence qualifies only the selected private
+relational-key behavior; it is not blanket JSONB or relational-profile promotion.
+
+The selected JSONB contract is recorded in the
+[Type Contract](type-contract.md#selected-jsonb-contract-2026-10-24). Broader
+v0.2 feature-owner qualification is tracked by
+[#1742](https://github.com/cntryl/cassie/issues/1742).
 
 ## Selected behavior
 
@@ -45,42 +54,38 @@ when keying plain retained CTE rows. Bound JSONB equality continues through its
 qualified scalar join fallback; the primitive equality extractor does not promote
 JSONB to hash or merge joins.
 
-## Evidence awaiting execution
+## Executed evidence
 
-- [SQL relational cases](../tests/sql_queries/ordering/jsonb_semantic_keys.rs):
+- [SQL relational cases](../crates/cassie-e2e/tests/sql_queries/ordering/jsonb_semantic_keys.rs):
   exact order/grouping, DISTINCT, sets, computed/stored/aggregate/window metadata,
-  recursive UNION, lateral outer columns, aggregate DISTINCT, qualified joins and native SQL arrays.
-- [Wire formats](../tests/pgwire_extended/types/json/semantic_keys.rs): JSONB
+  recursive UNION, lateral outer columns, aggregate DISTINCT, scalar-fallback join comparisons and native SQL arrays.
+- [Wire formats](../crates/cassie-e2e/tests/pgwire_extended/types/json/semantic_keys.rs): JSONB
   parameter OIDs, text/binary input, DISTINCT identity and result OID/format.
-- [Native document keys](../src/types/semantic/jsonb_tests.rs): exact Eq/Hash/Ord,
+- [Native document keys](../crates/cassie-engine/src/types/semantic/jsonb_tests.rs): exact Eq/Hash/Ord,
   signed decimal weights, measured admission boundary, cancellation after actual
   token work, last-clone lifetime and late numeric-error cleanup.
-- [Decorated UNION ALL keys](../src/executor/execution/source_rows/jsonb_key_tests.rs)
-  and [outer-column projection ownership](../src/executor/execution/jsonb_projection_tests.rs):
+- [Decorated UNION ALL keys](../crates/cassie-engine/src/executor/execution/source_rows/jsonb_key_tests.rs)
+  and [outer-column projection ownership](../crates/cassie-engine/src/executor/execution/jsonb_projection_tests.rs):
   measured admission boundaries, last-row ownership and late-error cleanup.
-- [Typed carrier cases](../src/executor/semantic/tests.rs): TEXT contrast,
+- [Typed carrier cases](../crates/cassie-engine/src/executor/semantic/tests.rs): TEXT contrast,
   SQL/document NULL, native/legacy/text SQL-array carriers, lower bounds and
   late-element-error cleanup.
 
 Pinned PostgreSQL 18.6 witnesses and bounded Jev request/response records are
-retained in ignored `target/v020-evidence/jsonb-semantic-keys/`. The first source
-review found no concrete counterexample (none probability 0.74), with ownership
-risk 0.23 and comparator risk 0.25. Its metadata probe selection (0.55) caused the
-stored, aggregate, window and recursive UNION regressions to be added. The last caller review selected no confirmed counterexample (0.36, confidence
-0.15), but assigned outer metadata 0.32 and decorated UNION ALL ownership 0.30;
-the two focused native modules above were authored in response. They remain
-unexecuted. Required build, locked tests, full pedantic Clippy, complete final
-formatting/test policy and performance qualification remain pending on the final
-combined head. Scoped source formatting, size checks and focused test-policy
-analysis have passed; these checks do not execute the regressions.
+retained in ignored `target/v020-evidence/jsonb-semantic-keys/`. Jev selected the
+private-key shape and raised metadata and ownership leads; the added native and
+end-to-end regressions are included in PR #1184's passed full local suite. These
+results close those focused source-review questions with executable evidence,
+not Jev probability alone.
 
 ## Remaining acceptance cells
 
-This increment does not close #809. The generic numeric input and JSONB output
-bound correction for `0.01e131073` is now a separate
-[source candidate awaiting execution](jsonb-numeric-producer-qualification.md).
-Recursive SEARCH/CYCLE lineage still uses its established untyped record keys;
-JSONB-valued lineage needs an explicit type-aware follow-up before claiming that
-cell. Persisted JSONB index comparison is outside this private runtime-key change
-and must not be inferred from it. The parent bundle separately owns the remaining
-operator/containment qualification and final lifecycle/performance evidence.
+PR #1184 qualified the selected transient relational-key cases. The broader
+JSON/JSONB operator issue #809 was closed separately by PR #1196; neither merge
+establishes every advertised relational shape. JSONB-valued recursive SEARCH/CYCLE
+lineage and persisted JSONB-index comparison are not established by these tests.
+[#1742](https://github.com/cntryl/cassie/issues/1742) owns the current v0.2
+profile review: qualify those cases if they are in the selected read-model
+contract, or record a deterministic exclusion and focused follow-up if needed.
+The related numeric producer boundary is documented in the
+[executed producer qualification](jsonb-numeric-producer-qualification.md).

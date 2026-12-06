@@ -36,7 +36,7 @@ exact-commit qualification remain separately evidenced.
 This release adds the finite read-side SQL and retrieval feature on top of the
 0.1.0 projection store. Scope is grouped by observable behavior:
 
-- Relational expressions and predicates: #762, #796, #798, #799, #800.
+- Relational expressions and predicates: finite scalar subqueries were delivered under #762; current selected-profile qualification is #1742. Existing expression/function slices remain recorded under #796, #798, #799, and #800.
 - Arrays, table functions, JSON, and collection aggregates: #807–#811 (#829's
   recordset work moved to v0.3.0).
 - Aggregate/window behavior and numeric/time functions: #805, #806, #813,
@@ -83,11 +83,7 @@ new features moved to later milestones. On 2026-11-12 #817, #818, #828 and #829
 moved to v0.3.0 and #826 moved to v0.5.0. Forms not delivered under #810
 (`row_to_json`/`array_to_json`, `IS JSON`, `JSON_VALUE`, `JSON_QUERY`,
 `PASSING`; explicit `VARIADIC text[]` for `json*_extract_path` is implemented) and the #844 pgvector
-function-name surface are deferred and are not v0.2.0 acceptance criteria. The
-tracked closeout items qualify delivered behavior: [#1737](https://github.com/cntryl/cassie/issues/1737)
-checks `DATE + TIMETZ` infinities and range handling; [#1687](https://github.com/cntryl/cassie/issues/1687)
-bounds repeatable-read history across database families; and [#1365](https://github.com/cntryl/cassie/issues/1365)
-adds representative vector recall and latency evidence. These are finite query
+function-name surface are deferred and are not v0.2.0 acceptance criteria. The tracked closeout items qualify delivered behavior: [#1742](https://github.com/cntryl/cassie/issues/1742) owns qualification of the selected relational profile; [#1687](https://github.com/cntryl/cassie/issues/1687) bounds repeatable-read history across database families; and [#1365](https://github.com/cntryl/cassie/issues/1365) adds representative vector recall and latency evidence. The `DATE + TIMETZ` infinity and range defect #1737 was completed by [PR #1740](https://github.com/cntryl/cassie/pull/1740). These are finite query
 and retrieval acceptance criteria, not a general SQL-parity program.
 
 ## v0.3.0 Composite Types and JSON Recordsets

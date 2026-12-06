@@ -1,8 +1,14 @@
 # JSONB numeric producer boundary qualification
 
-This source candidate repairs the confirmed #809 producer boundary after the
-[relational semantic-key candidate](jsonb-semantic-key-qualification.md).
-Executable qualification remains pending under the current compilation deferral.
+This note records numeric producer boundary cases executed in merged
+[PR #1184](https://github.com/cntryl/cassie/pull/1184), final head
+`161a56371bb2229996a60b2ac5eccfb309ccce7c`, merge commit
+`a10ba322d77047380872f0992b51d1e6ed7a6f2a`. The full local gate passed with
+10,488 tests passed, 0 failed and 12 ignored, plus strict pedantic Clippy,
+formatting and all 472 touched-test policies. Optional hosted backend tests were
+canceled at their 20-minute limit and are not claimed as passed. The related
+[selected relational semantic-key cases](jsonb-semantic-key-qualification.md)
+were executed on the same head.
 
 The existing numeric format permits 131072 integer digits, display scale up to
 16383, and exponent magnitude up to 1073741823. Leading coefficient zeroes do not
@@ -25,22 +31,22 @@ as `1e131072x` therefore remains `22P02`; a valid token outside the format repor
 private size estimator, not a second whole-document parser. Existing canonical
 JSON parsing and compound malformed-document error phases are unchanged.
 
-The regressions are authored and have not run:
+The regression modules below ran in PR #1184 final-head `cargo test --locked --no-fail-fast`:
 
-- [NUMERIC input](../src/types/extended/numeric_decimal_tests.rs) and
-  [JSONB size/canonical boundaries](../src/types/jsonb_numeric_tests.rs), including
+- [NUMERIC input](../crates/cassie-engine/src/types/numeric_validation_tests.rs) and
+  [JSONB size/canonical boundaries](../crates/cassie-engine/src/types/jsonb_numeric_tests.rs), including
   a 24-case PostgreSQL spelling corpus across sign, zero, scale and weight.
-- [Actual construction admission](../src/executor/json_construction/numeric_boundary_tests.rs):
+- [Actual construction admission](../crates/cassie-engine/src/executor/json_construction/numeric_boundary_tests.rs):
   measured just-at/just-below output admission and true format errors before an
   output reservation, through the shared bound/reserve/encode/finish path.
-- [SQL values](../tests/sql_queries/types/numeric/jsonb_numeric_boundaries.rs)
-  and [wire errors/recovery](../tests/pgwire_extended/types/json/numeric_weight_boundaries.rs).
+- [SQL values](../crates/cassie-e2e/tests/sql_queries/types/numeric/jsonb_numeric_boundaries.rs)
+  and [wire errors/recovery](../crates/cassie-e2e/tests/pgwire_extended/types/json/numeric_weight_boundaries.rs).
 
 Ignored evidence lives in `target/v020-evidence/jsonb-numeric-producer/`.
 Jev selected the shared borrowed shape and the existing-contract interpretation
 with probability 1.00. Its focused review assigned range risk 0.33 and an
 under-bound candidate 0.32; the independent 24-case pinned spelling corpus and
-corresponding native probes were added in response. These remain model leads
-and authored probes, not passing Cassie runtime evidence. The final combined
-ordered build/test/strict Clippy/format/test-policy and resource qualification
-must pass before this cell is closed.
+corresponding native probes were added in response. These model reviews were leads; the PR #1184 local gate provides the executed
+runtime evidence. The broader v0.2 relational profile remains open under
+[#1742](https://github.com/cntryl/cassie/issues/1742), which will retain exact
+support boundaries and any additional focused follow-ups.

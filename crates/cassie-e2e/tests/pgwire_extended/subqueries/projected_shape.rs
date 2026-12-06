@@ -42,7 +42,7 @@ fn assert_rows(frames: &Frames, columns: &[(&str, i32)], rows: &[&[Option<&str>]
 fn assert_errors(frames: &[Frames], state: &str) {
     for frames in frames {
         assert_eq!(wire::error_code(frames).as_deref(), Some(state));
-        assert!(wire::data_rows(frames).is_empty());
+        assert_eq!(wire::data_rows(frames), Vec::<Vec<Option<String>>>::new());
     }
 }
 

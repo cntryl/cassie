@@ -178,6 +178,9 @@ pub(super) fn attach_types(
         return attach_types(env, source, context, batches);
     }
     match source {
+        // Aliasing qualifies lookups without changing physical slots. Its inner
+        // source already attached the descriptors in the runtime row order.
+        QuerySource::Aliased { .. } => return Ok(()),
         QuerySource::Collection(name)
             if env.cassie.catalog.get_schema(name).is_some()
                 && env.cassie.catalog.get_view(name).is_none()

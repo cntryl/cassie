@@ -89,7 +89,7 @@ pub(in crate::executor::execution) fn outer_row(
     let alias_count = add(mul(row.aliases().len(), 2)?, values_columns.len())?;
     if !values_columns.is_empty() {
         let names_bytes = values_columns.iter().try_fold(0, |bytes, column| {
-            check_timeout(env.controls)?;
+            env.controls.check_interruption()?;
             let bytes = add(bytes, AMBIGUOUS_PREFIX.len())?;
             let bytes = add(bytes, column.physical.len())?;
             Ok::<_, QueryError>(add(bytes, column.visible.len())?)
@@ -165,13 +165,13 @@ fn collect_values_columns<'a>(
     source: &'a QuerySource,
     columns: &mut AccountedVec<ValuesColumn<'a>>,
 ) -> Result<bool, QueryError> {
-    check_timeout(env.controls)?;
+    env.controls.check_interruption()?;
     if let Some((alias, names)) = super::super::exists_correlated::named_values_columns(source) {
         let _scratch = admission::reserve_clone(&alias, env.controls)?;
         let qualifier = crate::sql::binder::alias_row_qualifier(alias);
         let name_bytes = add(mul(qualifier.len(), 2)?, 64)?;
         for (ordinal, visible) in names.iter().enumerate() {
-            check_timeout(env.controls)?;
+            env.controls.check_interruption()?;
             columns.try_push_with(name_bytes, || ValuesColumn {
                 physical: format!("{qualifier}.column{}", ordinal + 1),
                 visible,
@@ -208,7 +208,7 @@ fn resolve_values_slots(
         .map(|(index, (name, _))| (name, index));
     let aliases = row.aliases().iter().map(|(name, index)| (name, *index));
     for (name, index) in entries.chain(aliases) {
-        check_timeout(controls)?;
+        controls.check_interruption()?;
         if index >= row.entries().len() {
             continue;
         }
@@ -227,7 +227,7 @@ fn append_values_aliases(
 ) -> Result<(), QueryError> {
     columns.sort_unstable_by(|left, right| left.visible.cmp(right.visible));
     for columns in columns.chunk_by(|left, right| left.visible == right.visible) {
-        check_timeout(controls)?;
+        controls.check_interruption()?;
         let Some(index) = columns.iter().find_map(|column| column.slot) else {
             continue;
         };

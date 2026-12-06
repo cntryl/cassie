@@ -277,7 +277,7 @@ fn should_preserve_jsonb_object_identity_across_nested_source_outputs() {
         Some("1".to_owned()),
         Some("1".to_owned()),
     ]];
-    for frames in batches {
+    for (query, frames) in queries.into_iter().zip(batches) {
         fixture::assert_success(&frames);
         let (_, description) = frames
             .iter()
@@ -288,8 +288,9 @@ fn should_preserve_jsonb_object_identity_across_nested_source_outputs() {
                 .iter()
                 .map(|column| column.type_oid)
                 .collect::<Vec<_>>(),
-            [25, 25, 3802, 25]
+            [25, 25, 3802, 25],
+            "{query}"
         );
-        assert_eq!(wire::data_rows(&frames), expected_row);
+        assert_eq!(wire::data_rows(&frames), expected_row, "{query}");
     }
 }

@@ -2,7 +2,7 @@
 mod window_frame;
 #[path = "query_window_function.rs"]
 mod window_function;
-use super::clauses::{find_top_level_keyword, split_top_level, strip_parentheses};
+use super::clauses::{split_top_level, strip_parentheses};
 use super::expr::{parse_alias, parse_expression, parse_function, split_csv, split_csv_spans};
 use super::identifiers::parse_relation_path_prefix;
 use super::{

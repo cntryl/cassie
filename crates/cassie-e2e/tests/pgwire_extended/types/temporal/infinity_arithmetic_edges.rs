@@ -97,9 +97,7 @@ fn should_preserve_date_infinities_for_date_plus_timetz() {
     ];
     let steps = sql
         .iter()
-        .map(|statement| {
-            Step::ThroughReady(vec![wire::simple_query_frame(statement)])
-        })
+        .map(|statement| Step::ThroughReady(vec![wire::simple_query_frame(statement)]))
         .collect();
 
     // Act
@@ -127,10 +125,16 @@ fn should_preserve_date_infinities_for_date_plus_timetz() {
     };
     assert_value(1, 1184, "infinity");
     assert_eq!(wire::error_code(&batches[2]), None);
-    assert_eq!(wire::data_rows(&batches[2]), vec![vec![Some("1".to_owned())]]);
+    assert_eq!(
+        wire::data_rows(&batches[2]),
+        vec![vec![Some("1".to_owned())]]
+    );
     assert_value(3, 1184, "-infinity");
     assert_eq!(wire::error_code(&batches[4]), None);
-    assert_eq!(wire::data_rows(&batches[4]), vec![vec![Some("1".to_owned())]]);
+    assert_eq!(
+        wire::data_rows(&batches[4]),
+        vec![vec![Some("1".to_owned())]]
+    );
     assert_value(5, 1184, "2000-01-01 17:00:00+00");
     assert_value(6, 1114, "2000-01-01 12:00:00");
     assert_value(7, 1114, "infinity");
@@ -255,7 +259,10 @@ fn should_reject_timetz_adjustment_beyond_timestamp_limit() {
         .iter()
         .find(|(tag, _)| *tag == b'T')
         .expect("valid boundary TIMESTAMPTZ RowDescription");
-    assert_eq!(wire::parse_row_description(&description.1)[0].type_oid, 1184);
+    assert_eq!(
+        wire::parse_row_description(&description.1)[0].type_oid,
+        1184
+    );
     assert_eq!(
         wire::data_rows(&batches[3]),
         vec![vec![Some("294276-12-31 23:59:59+00".to_owned())]]

@@ -139,8 +139,14 @@ fn should_offer_ancestor_fields_to_join_predicates() {
     // Act
     let inner = fixture.rows(
         "SELECT o.a FROM (VALUES (1), (2)) AS o(a) WHERE EXISTS (\
-           SELECT 1 FROM (VALUES (1)) AS p(x) JOIN (VALUES (1)) AS q(y)\
+           SELECT 1 FROM (VALUES (1)) AS p(x) JOIN (VALUES (1)) AS q(y) \
              ON p.x = q.y AND q.y = a\
+         ) ORDER BY o.a",
+    );
+    let where_control = fixture.rows(
+        "SELECT o.a FROM (VALUES (1), (2)) AS o(a) WHERE EXISTS (\
+           SELECT 1 FROM (VALUES (1)) AS p(x) JOIN (VALUES (1)) AS q(y) \
+             ON p.x = q.y WHERE q.y = a\
          ) ORDER BY o.a",
     );
     let left = fixture.rows(
@@ -152,6 +158,7 @@ fn should_offer_ancestor_fields_to_join_predicates() {
 
     // Assert
     assert_eq!(inner, vec![vec![Value::Int64(1)]]);
+    assert_eq!(where_control, inner);
     assert_eq!(left, vec![vec![Value::Int64(2)]]);
 }
 
@@ -164,7 +171,7 @@ fn should_reject_shadowed_ancestor_columns_in_join_predicates() {
                          ON o.x = q.y AND o.a = q.y\
                     ) ORDER BY o.a";
     let shadowed_derived = "SELECT o.a FROM (SELECT 1 AS a) AS o WHERE EXISTS (\
-                               SELECT 1 FROM (SELECT 1 AS x) AS o JOIN (SELECT 1 AS y) AS q\
+                               SELECT 1 FROM (SELECT 1 AS x) AS o JOIN (SELECT 1 AS y) AS q \
                                  ON o.x = q.y AND o.a = q.y\
                             )";
     let visible = "SELECT o.a FROM (VALUES (1), (2)) AS o(a) WHERE EXISTS (\

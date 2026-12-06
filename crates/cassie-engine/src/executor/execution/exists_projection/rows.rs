@@ -63,10 +63,22 @@ pub(in crate::executor::execution) fn outer_row(
     source: &crate::sql::QuerySource,
     row: &BatchRow,
 ) -> Result<BatchRow, QueryError> {
-    let _qualifier_scratch = admission::reserve_clone(&source, env.controls)?;
+    let named_values = super::super::exists_correlated::named_values_columns(source);
+    let _qualifier_scratch = if let Some((alias, _)) = named_values {
+        admission::reserve_clone(&alias, env.controls)?
+    } else {
+        admission::reserve_clone(&source, env.controls)?
+    };
+    let names: &[String] = named_values.map_or(&[], |(_, names)| names);
     let qualifier = super::super::exists_correlated::outer_qualifier(source);
-    let memory =
-        admission::reserve_clone(&(row.entries(), row.aliases(), &qualifier), env.controls)?;
+    let memory = if names.is_empty() {
+        admission::reserve_clone(&(row.entries(), row.aliases(), &qualifier), env.controls)?
+    } else {
+        admission::reserve_clone(
+            &(row.entries(), row.aliases(), &qualifier, names),
+            env.controls,
+        )?
+    };
     let mut entries = Vec::new();
     entries
         .try_reserve_exact(row.entries().len())
@@ -81,12 +93,19 @@ pub(in crate::executor::execution) fn outer_row(
         );
         entries.push((name, value.clone()));
     }
+    let alias_count = row
+        .aliases()
+        .len()
+        .checked_mul(2)
+        .and_then(|count| count.checked_add(names.len()))
+        .ok_or_else(|| crate::app::CassieError::ResourceLimit("EXISTS alias count overflow".into()))?;
     let mut aliases = Vec::new();
     aliases
-        .try_reserve_exact(row.aliases().len().checked_mul(2).ok_or_else(|| {
-            crate::app::CassieError::ResourceLimit("EXISTS alias count overflow".into())
-        })?)
+        .try_reserve_exact(alias_count)
         .map_err(|error| allocation(&error))?;
+    if let (Some((_, names)), Some(qualifier)) = (named_values, qualifier.as_deref()) {
+        append_named_values_aliases(&mut aliases, row, qualifier, names, env.controls)?;
+    }
     for (name, index) in row.aliases() {
         check_timeout(env.controls)?;
         aliases.push((name.clone(), *index));
@@ -107,6 +126,45 @@ pub(in crate::executor::execution) fn outer_row(
     }
     outer.attach_operator_memory(env.controls, memory)?;
     Ok(outer)
+}
+
+fn append_named_values_aliases(
+    aliases: &mut Vec<(String, usize)>,
+    row: &BatchRow,
+    qualifier: &str,
+    names: &[String],
+    controls: &crate::runtime::QueryExecutionControls,
+) -> Result<(), QueryError> {
+    let mut slots = Vec::new();
+    slots
+        .try_reserve_exact(names.len())
+        .map_err(|error| allocation(&error))?;
+    slots.resize(names.len(), None);
+    let entries = row
+        .entries()
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| (name, index));
+    let aliases_by_slot = row.aliases().iter().map(|(name, index)| (name, *index));
+    for (physical, index) in entries.chain(aliases_by_slot) {
+        check_timeout(controls)?;
+        let ordinal = physical
+            .strip_prefix(qualifier)
+            .and_then(|field| field.strip_prefix(".column"))
+            .and_then(|field| field.parse::<usize>().ok())
+            .and_then(|ordinal| ordinal.checked_sub(1))
+            .filter(|_| index < row.entries().len());
+        if let Some(slot) = ordinal.and_then(|ordinal| slots.get_mut(ordinal)) {
+            slot.get_or_insert(index);
+        }
+    }
+    for (name, index) in names.iter().zip(slots) {
+        check_timeout(controls)?;
+        if let Some(index) = index {
+            aliases.push((name.clone(), index));
+        }
+    }
+    Ok(())
 }
 
 fn allocation(error: &std::collections::TryReserveError) -> QueryError {

@@ -130,6 +130,20 @@ pub(super) fn outer_qualifier(source: &QuerySource) -> Option<String> {
     }
 }
 
+/// Explicit VALUES labels refer to the source's emitted column ordinals.
+pub(super) fn named_values_columns(source: &QuerySource) -> Option<(&str, &[String])> {
+    match source {
+        QuerySource::Aliased {
+            source,
+            alias,
+            column_aliases,
+        } if matches!(source.as_ref(), QuerySource::Values { .. }) && !column_aliases.is_empty() => {
+            Some((alias, column_aliases))
+        }
+        _ => None,
+    }
+}
+
 /// Renames every unqualified entry to `qualifier.column`, so an unqualified
 /// name inside the subquery resolves to the subquery's own columns first
 /// (PostgreSQL scoping) and reaches the outer row only through its suffix.
@@ -139,7 +153,10 @@ fn qualified_outer_row(
     row: &BatchRow,
     qualifier: Option<&str>,
 ) -> Result<BatchRow, QueryError> {
-    if row.has_outer_scope() || matches!(source, QuerySource::Join { .. }) {
+    if row.has_outer_scope()
+        || matches!(source, QuerySource::Join { .. })
+        || named_values_columns(source).is_some()
+    {
         let env = super::source::SourceExecutionEnv {
             cassie: context.cassie,
             session: context.session,
@@ -219,13 +236,7 @@ pub(super) fn scoped_outer_row(
     aliases
         .try_reserve_exact(alias_count)
         .map_err(|error| crate::app::CassieError::ResourceLimit(error.to_string()))?;
-    for (index, (name, _)) in row.entries().iter().enumerate() {
-        super::check_timeout(context.controls)?;
-        let column = crate::sql::ColumnIdentifierPath::stored_row_field_key(name);
-        if !inner_columns.as_slice().contains(&column) {
-            aliases.push((column, index));
-        }
-    }
+    // An explicit SQL label owns its bare name before inferred row suffixes.
     for (name, index) in row.aliases() {
         super::check_timeout(context.controls)?;
         let qualified =
@@ -233,6 +244,13 @@ pub(super) fn scoped_outer_row(
         let column = crate::sql::ColumnIdentifierPath::stored_row_field_key(name);
         if qualified || !inner_columns.as_slice().contains(&column) {
             aliases.push((name.clone(), *index));
+        }
+    }
+    for (index, (name, _)) in row.entries().iter().enumerate() {
+        super::check_timeout(context.controls)?;
+        let column = crate::sql::ColumnIdentifierPath::stored_row_field_key(name);
+        if !inner_columns.as_slice().contains(&column) {
+            aliases.push((column, index));
         }
     }
     let mut retained = BatchRow::with_aliases(row.entries().to_vec(), aliases)

@@ -1,8 +1,8 @@
+use super::source::{execute_query_source_in_scope, SourceRowScope};
 use super::{
-    batch, catalog, check_timeout, combine_rows, execute_query_source_with_traversal, filter,
-    qualify_row, row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow, CteContext,
-    Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution, SourceExecutionEnv,
-    Value,
+    batch, catalog, check_timeout, combine_rows, filter, qualify_row, row_lookup_columns, scan,
+    source_contains_lateral, Batch, BatchRow, CteContext, Expr, JoinKind, LogicalPlan, QueryError,
+    QuerySource, SourceExecution, SourceExecutionEnv, Value,
 };
 use crate::app::CassieSession;
 use crate::executor::semantic::SemanticKey;
@@ -79,7 +79,7 @@ pub(super) struct JoinExecutionSpec<'a> {
     pub(super) right: &'a QuerySource,
     pub(super) kind: JoinKind,
     pub(super) on: &'a Expr,
-    pub(super) outer_row: Option<&'a BatchRow>,
+    pub(super) scope: SourceRowScope<'a>,
     pub(super) row_budget: Option<usize>,
     pub(super) traversal: crate::midge::adapter::RowTraversal,
 }
@@ -116,7 +116,7 @@ pub(in crate::executor::execution) fn authoritative_fact_join_eligible(
         right,
         kind: *kind,
         on,
-        outer_row: None,
+        scope: SourceRowScope::default(),
         row_budget: super::source_rows::source_row_budget(plan, controls.max_result_rows),
         traversal: super::source_traversal(plan),
     };
@@ -161,12 +161,12 @@ pub(super) fn execute_join_source<'a>(
     } else {
         None
     };
-    let (left_batches, _left_text) = execute_query_source_with_traversal(
+    let (left_batches, _left_text) = execute_query_source_in_scope(
         env,
         spec.left,
         cte_context,
         true,
-        spec.outer_row,
+        spec.scope,
         left_row_budget,
         spec.traversal,
     )?;
@@ -180,12 +180,12 @@ pub(super) fn execute_join_source<'a>(
     let right_row_budget = matches!(spec.kind, JoinKind::Cross)
         .then_some(spec.row_budget)
         .flatten();
-    let (right_batches, _right_text) = execute_query_source_with_traversal(
+    let (right_batches, _right_text) = execute_query_source_in_scope(
         env,
         spec.right,
         cte_context,
         true,
-        spec.outer_row,
+        spec.scope,
         right_row_budget,
         spec.traversal,
     )?;
@@ -195,6 +195,7 @@ pub(super) fn execute_join_source<'a>(
     let left_lookup_columns = row_lookup_columns(std::slice::from_ref(&left_template));
     let right_lookup_columns = row_lookup_columns(std::slice::from_ref(&right_template));
 
+    let outer_scope = owned_predicate_scope(env, spec.scope.enclosing)?;
     let joined = execute_loaded_join(
         env,
         JoinRowsSpec {
@@ -202,6 +203,7 @@ pub(super) fn execute_join_source<'a>(
             predicate_context: Some(JoinPredicateContext {
                 source: spec.source,
                 ctes: cte_context,
+                outer_scope: outer_scope.as_ref(),
             }),
             sources: Some((spec.left, spec.right)),
             on: spec.on,
@@ -323,7 +325,12 @@ fn execute_lateral_join<'a>(
     let right_template = super::source_shape::null_row(env, spec.right, cte_context)?;
     // Inside a correlated subquery the `ON` may read the enclosing row, exactly as the
     // `WHERE` does once the source rows carry their outer scope.
-    let outer_scope = spec.outer_row.map(|outer| Arc::new(outer.clone()));
+    let outer_scope = owned_predicate_scope(env, spec.scope.enclosing)?;
+    let preceding_scope = if spec.scope.preceding.is_some() {
+        owned_predicate_scope(env, spec.scope.preceding)?
+    } else {
+        outer_scope.clone()
+    };
 
     'left: for left_row in &left_rows {
         check_timeout(env.controls)?;
@@ -351,12 +358,23 @@ fn execute_lateral_join<'a>(
         }
         let right_budget = matches!(spec.kind, JoinKind::Cross)
             .then_some(output_budget.saturating_sub(joined.len()));
-        let (right_batches, _right_text) = execute_query_source_with_traversal(
+        let preceding;
+        let left_scope = if let Some(parent) = &preceding_scope {
+            preceding = super::source_rows::clone_outer_row(left_row, env.controls)?
+                .with_outer_scope(Arc::clone(parent));
+            &preceding
+        } else {
+            left_row
+        };
+        let (right_batches, _right_text) = execute_query_source_in_scope(
             env,
             spec.right,
             cte_context,
             true,
-            Some(left_row),
+            SourceRowScope {
+                preceding: Some(left_scope),
+                ..spec.scope
+            },
             right_budget,
             spec.traversal,
         )?;
@@ -367,20 +385,14 @@ fn execute_lateral_join<'a>(
             let accepted = joined.try_push_combined(left_row, right_row, || {
                 retention.before(JoinRetentionPhase::NestedOutput)?;
                 check_timeout(env.controls)?;
-                let combined = combine_rows(left_row, right_row)?;
+                let mut combined = combine_rows(left_row, right_row)?;
                 let context = Some(JoinPredicateContext {
                     source: spec.source,
                     ctes: cte_context,
+                    outer_scope: outer_scope.as_ref(),
                 });
-                let passes = if matches!(spec.kind, JoinKind::Cross) {
-                    true
-                } else if outer_scope.is_some() {
-                    // The retained row stays unscoped; only the predicate sees the outer row.
-                    let probe = scoped(combined.clone(), outer_scope.as_ref());
-                    evaluate_join_on(env, context, &probe, spec.on)?
-                } else {
-                    evaluate_join_on(env, context, &combined, spec.on)?
-                };
+                let passes = matches!(spec.kind, JoinKind::Cross)
+                    || evaluate_scoped_join_on(env, context, &mut combined, spec.on)?;
                 Ok(passes.then_some(combined))
             })?;
             if accepted {
@@ -421,6 +433,28 @@ fn execute_lateral_join<'a>(
 struct JoinPredicateContext<'a> {
     source: &'a QuerySource,
     ctes: &'a CteContext,
+    outer_scope: Option<&'a Arc<BatchRow>>,
+}
+
+fn owned_predicate_scope(
+    env: &SourceExecutionEnv<'_>,
+    outer: Option<&BatchRow>,
+) -> Result<Option<Arc<BatchRow>>, QueryError> {
+    outer
+        .map(|row| super::source_rows::clone_outer_row(row, env.controls).map(Arc::new))
+        .transpose()
+}
+
+fn evaluate_scoped_join_on(
+    env: &SourceExecutionEnv<'_>,
+    context: Option<JoinPredicateContext<'_>>,
+    row: &mut BatchRow,
+    on: &Expr,
+) -> Result<bool, QueryError> {
+    row.set_outer_scope(context.and_then(|context| context.outer_scope.cloned()));
+    let result = evaluate_join_on(env, context, row, on);
+    row.set_outer_scope(None);
+    result
 }
 
 /// Attaches the enclosing row of a correlated subquery, when there is one.
@@ -472,6 +506,7 @@ pub(super) fn left_terms_pass(
             Some(JoinPredicateContext {
                 source: context.0,
                 ctes: context.1,
+                outer_scope: None,
             }),
             row,
             term,

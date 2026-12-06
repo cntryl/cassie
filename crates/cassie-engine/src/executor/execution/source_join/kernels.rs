@@ -1,5 +1,5 @@
 use super::{
-    accounting, check_timeout, combine_rows, evaluate_join_on, row_join_key_with_nulls,
+    accounting, check_timeout, combine_rows, evaluate_scoped_join_on, row_join_key_with_nulls,
     vectorized_join_selection, BatchRow, JoinKind, JoinResult, JoinRetentionContext,
     JoinRetentionPhase, JoinRows, JoinRowsSpec, PendingJoinDiagnostic, QueryError,
     SourceExecutionEnv, VectorizedJoinOutcome, VectorizedJoinSelection, VectorizedJoinSpec,
@@ -26,9 +26,14 @@ pub(super) fn execute_nested_loop_join(
             let accepted = joined.try_push_combined(left_row, right_row, || {
                 retention.before(JoinRetentionPhase::NestedOutput)?;
                 check_timeout(env.controls)?;
-                let combined = combine_rows(left_row, right_row)?;
+                let mut combined = combine_rows(left_row, right_row)?;
                 let passes = matches!(spec.kind, JoinKind::Cross)
-                    || evaluate_join_on(env, spec.predicate_context, &combined, spec.on)?;
+                    || evaluate_scoped_join_on(
+                        env,
+                        spec.predicate_context,
+                        &mut combined,
+                        spec.on,
+                    )?;
                 Ok(passes.then_some(combined))
             })?;
             if accepted {

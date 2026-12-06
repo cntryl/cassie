@@ -67,11 +67,10 @@ pub(super) fn qualify_batches(batches: Vec<Batch>, qualifier: &str) -> Vec<Batch
         .collect()
 }
 
-pub(super) fn attach_outer_scope(
-    batches: Vec<Batch>,
+pub(super) fn clone_outer_row(
     outer_row: &BatchRow,
     controls: &QueryExecutionControls,
-) -> Result<Vec<Batch>, QueryError> {
+) -> Result<BatchRow, QueryError> {
     use crate::executor::retained_memory::add;
     use std::mem::size_of;
     super::super::check_timeout(controls)?;
@@ -85,8 +84,18 @@ pub(super) fn attach_outer_scope(
             + 4 * size_of::<usize>(),
     )?;
     let memory = std::sync::Arc::new(controls.reserve_query_memory(bytes)?);
-    let outer_scope =
-        std::sync::Arc::new(outer_row.clone().retain_operator_memory(controls, memory)?);
+    outer_row
+        .clone()
+        .retain_operator_memory(controls, memory)
+        .map_err(Into::into)
+}
+
+pub(super) fn attach_outer_scope(
+    batches: Vec<Batch>,
+    outer_row: &BatchRow,
+    controls: &QueryExecutionControls,
+) -> Result<Vec<Batch>, QueryError> {
+    let outer_scope = std::sync::Arc::new(clone_outer_row(outer_row, controls)?);
     Ok(batches
         .into_iter()
         .map(|batch| {

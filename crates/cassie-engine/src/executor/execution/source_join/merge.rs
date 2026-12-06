@@ -1,7 +1,8 @@
 use super::{
-    accounting, check_timeout, combine_rows, evaluate_join_on, row_join_key_with_nulls, BatchRow,
-    EquiJoinKeys, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRows,
-    JoinRowsSpec, NumericComparisonDomain, PendingJoinDiagnostic, QueryError, SourceExecutionEnv,
+    accounting, check_timeout, combine_rows, evaluate_scoped_join_on, row_join_key_with_nulls,
+    BatchRow, EquiJoinKeys, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase,
+    JoinRows, JoinRowsSpec, NumericComparisonDomain, PendingJoinDiagnostic, QueryError,
+    SourceExecutionEnv,
 };
 use crate::executor::semantic::SemanticKey;
 
@@ -228,9 +229,13 @@ fn merge_equal_key_groups(
             let accepted = joined.try_push_combined(&left_row.row, &right_row.row, || {
                 retention.before(JoinRetentionPhase::MergeOutput)?;
                 check_timeout(env.controls)?;
-                let combined = combine_rows(&left_row.row, &right_row.row)?;
-                let passes =
-                    evaluate_join_on(env, spec.rows.predicate_context, &combined, spec.rows.on)?;
+                let mut combined = combine_rows(&left_row.row, &right_row.row)?;
+                let passes = evaluate_scoped_join_on(
+                    env,
+                    spec.rows.predicate_context,
+                    &mut combined,
+                    spec.rows.on,
+                )?;
                 Ok(passes.then_some(combined))
             })?;
             if accepted {

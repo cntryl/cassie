@@ -431,7 +431,7 @@ fn should_keep_lateral_output_charged_after_its_right_source_drops() {
                 right: &right_source,
                 kind: JoinKind::Cross,
                 on: &on,
-                outer_row: None,
+                scope: crate::executor::execution::source::SourceRowScope::default(),
                 row_budget: None,
                 traversal: crate::midge::adapter::RowTraversal::CompleteSource,
             },

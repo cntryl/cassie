@@ -38,7 +38,8 @@ fn should_cover_wide_vector_expansion_with_match_legacy_key() {
         .expect("bound")
         .expect("selected");
     let old_bound = accounting::conversion_bytes(&value, Some(&data_type)).expect("old bound");
-    let legacy = super::super::typed_key(&value, Some(&data_type));
+    let legacy =
+        super::super::typed_key(&value, Some(&data_type), None).expect("uncontrolled array key");
     let old_retained = accounting::semantic_heap(&legacy).expect("retained");
     assert!(
         old_bound < old_retained,
@@ -68,7 +69,10 @@ fn should_preserve_special_floats_nulls_with_shape() {
     // Act
     let (key, _) = build_observing(&value, &controls, |_| {}).expect("key");
     // Assert
-    assert_eq!(key, super::super::typed_key(&value, Some(&data_type)));
+    assert_eq!(
+        key,
+        super::super::typed_key(&value, Some(&data_type), None).expect("uncontrolled array key")
+    );
     drop(key);
     drop(memory);
     assert_eq!(controls.current_query_memory_bytes(), 0);

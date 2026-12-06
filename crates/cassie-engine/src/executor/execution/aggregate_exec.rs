@@ -72,8 +72,7 @@ use group_keys::GroupValues;
 use group_memory::GroupMemory;
 use group_rows::{AggregateInput, GroupRows};
 pub(super) use rewrite::{
-    contains_aggregate, rewrite_aggregate_expr, rewrite_aggregate_order,
-    rewrite_aggregate_projection,
+    rewrite_aggregate_expr, rewrite_aggregate_order, rewrite_aggregate_projection,
 };
 use state::{AggregateAccumulator, PartialAggregateGroup};
 
@@ -655,13 +654,7 @@ fn aggregate_specs(plan: &LogicalPlan) -> Vec<AggregateSpec> {
             }
             SelectItem::Expr { expr, .. } => collect_aggregate_specs_from_expr(expr, &mut specs),
             SelectItem::WindowFunction { function, .. } => {
-                for expression in function
-                    .args
-                    .iter()
-                    .chain(function.filter.as_deref())
-                    .chain(&function.partition_by)
-                    .chain(function.order_by.iter().map(|key| &key.expr))
-                {
+                for expression in crate::sql::functions::window_inputs(function) {
                     collect_aggregate_specs_from_expr(expression, &mut specs);
                 }
             }

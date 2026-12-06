@@ -56,7 +56,7 @@ impl<'a> ExistsClauses<'a> {
             && !self
                 .order
                 .iter()
-                .any(|order| super::aggregate_exec::contains_aggregate(&order.expr))
+                .any(|order| crate::sql::functions::contains_aggregate(&order.expr))
     }
 }
 
@@ -77,9 +77,9 @@ fn item_changes_row_count(item: &SelectItem) -> bool {
                 || function
                     .args
                     .iter()
-                    .any(super::aggregate_exec::contains_aggregate)
+                    .any(crate::sql::functions::contains_aggregate)
         }
-        SelectItem::Expr { expr, .. } => super::aggregate_exec::contains_aggregate(expr),
+        SelectItem::Expr { expr, .. } => crate::sql::functions::contains_aggregate(expr),
     }
 }
 

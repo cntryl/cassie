@@ -19,18 +19,14 @@ pub(super) fn window(
             windows.as_slice()
         });
     let deferred = projection.iter().any(|item| match item {
-        crate::sql::ast::SelectItem::WindowFunction { function, .. } => function
-            .args
-            .iter()
-            .chain(function.filter.as_deref())
-            .chain(&function.partition_by)
-            .chain(function.order_by.iter().map(|order| &order.expr))
-            .any(|expr| {
+        crate::sql::ast::SelectItem::WindowFunction { function, .. } => {
+            crate::sql::functions::window_inputs(function).any(|expr| {
                 super::super::exists_correlated::contains_exists_or_routine_subquery(
                     expr,
                     env.user_functions,
                 )
-            }),
+            })
+        }
         _ => false,
     });
     let batches = if deferred {
@@ -89,7 +85,7 @@ pub(super) fn sort(
             && plan
                 .distinct_on
                 .iter()
-                .any(aggregate_exec::contains_aggregate)
+                .any(crate::sql::functions::contains_aggregate)
         {
             let mut memory = env.controls.reserve_query_memory(0)?;
             let mut keys = Vec::new();
@@ -180,7 +176,12 @@ fn grouped_window_inputs(
     controls: &crate::runtime::QueryExecutionControls,
 ) -> Result<Option<GroupedWindows>, QueryError> {
     use crate::sql::ast::SelectItem;
-    if plan.group_by.is_empty() || !plan.projection.iter().any(|item| matches!(item, SelectItem::WindowFunction {function,..} if function.args.iter().chain(function.filter.as_deref()).chain(&function.partition_by).chain(function.order_by.iter().map(|key| &key.expr)).any(aggregate_exec::contains_aggregate))) {
+    if !plan_uses_aggregate(plan)
+        || !plan
+            .projection
+            .iter()
+            .any(|item| matches!(item, SelectItem::WindowFunction { .. }))
+    {
         return Ok(None);
     }
     let mut memory = controls.reserve_query_memory(0)?;

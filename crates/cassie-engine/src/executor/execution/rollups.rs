@@ -11,7 +11,7 @@ use crate::executor::batch::{self, Batch, BatchRow};
 use crate::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem};
 use crate::types::{DataType, FieldSchema, Schema, Value};
 
-use super::source::{aggregate_signature, expr_key, group_expr_name};
+use super::source::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 use super::{
     aggregate_exec, check_timeout, filter, projection, reserve_projection_output_before_building,
     scan, sort, Cassie, FunctionMeta, LogicalPlan, QueryError, QueryExecutionControls, QueryResult,
@@ -507,7 +507,11 @@ fn metadata_from_statement(
             "rollup time_bucket timestamp must be a column".to_string(),
         ));
     };
-    let origin = statement.bucket.args.get(2).map(expr_key);
+    let origin = statement
+        .bucket
+        .args
+        .get(2)
+        .map(legacy_rollup_expression_key);
     let aggregates = statement
         .aggregates
         .iter()
@@ -519,8 +523,14 @@ fn metadata_from_statement(
         timestamp_field: timestamp_field.clone(),
         bucket_width: width.clone(),
         origin,
-        bucket_expr: expr_key(&Expr::Function(Box::new(statement.bucket.clone()))),
-        group_keys: statement.group_by.iter().map(group_expr_name).collect(),
+        bucket_expr: legacy_rollup_expression_key(&Expr::Function(Box::new(
+            statement.bucket.clone(),
+        ))),
+        group_keys: statement
+            .group_by
+            .iter()
+            .map(legacy_rollup_expression_key)
+            .collect(),
         aggregates,
         filter_expr: statement.filter.as_ref().map(encode_filter).transpose()?,
     }))
@@ -539,7 +549,7 @@ fn aggregate_meta(
     };
     let alias = alias
         .clone()
-        .unwrap_or_else(|| aggregate_signature(function));
+        .unwrap_or_else(|| legacy_rollup_aggregate_alias(function));
     let expression =
         rollup_expression::canonical_aggregate_expression(function).map_err(QueryError::General)?;
     Ok(RollupAggregateMeta {

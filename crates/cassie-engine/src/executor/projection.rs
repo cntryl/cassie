@@ -242,8 +242,9 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
                     .unwrap_or(function.name.as_str())
                     .to_string();
                 if crate::sql::functions::is_aggregate_function(&function.name) {
-                    let mut lookups = alias.iter().cloned().collect::<Vec<_>>();
-                    lookups.push(crate::executor::execution::aggregate_signature(function));
+                    let mut lookups =
+                        vec![crate::executor::execution::aggregate_signature(function)];
+                    lookups.extend(alias.iter().cloned());
                     lookups.push(function.name.clone());
                     ProjectionOp::AggregateFunction { key, lookups }
                 } else {
@@ -517,14 +518,7 @@ fn projection_expr_key(expr: &Expr) -> String {
                 .collect::<Vec<_>>()
                 .join(",")
         ),
-        Expr::Binary { left, op, right } => {
-            format!(
-                "{}{:?}{}",
-                projection_expr_key(left),
-                op,
-                projection_expr_key(right)
-            )
-        }
+        Expr::Binary { .. } => crate::executor::execution::expr_key(expr),
         Expr::TruthTest {
             expr,
             truth,

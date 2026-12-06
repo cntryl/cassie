@@ -27,6 +27,39 @@ pub(crate) use unsupported_server_control::{
 };
 pub(crate) use unsupported_server_files::rejection as reject_server_file_access;
 
+use crate::sql::ast::{Expr, OrderExpr, SelectItem, WindowFunctionCall};
+
+pub(crate) fn window_inputs(function: &WindowFunctionCall) -> impl Iterator<Item = &Expr> {
+    function
+        .args
+        .iter()
+        .chain(function.filter.as_deref())
+        .chain(&function.partition_by)
+        .chain(function.order_by.iter().map(|order| &order.expr))
+}
+
+pub(crate) fn contains_aggregate(expr: &Expr) -> bool {
+    expr.any_descendant_or_self(&mut |node| {
+        matches!(node, Expr::Function(function) if is_aggregate_function(&function.name))
+    })
+}
+
+pub(crate) fn projection_or_order_has_aggregate(
+    projection: &[SelectItem],
+    order: &[OrderExpr],
+) -> bool {
+    projection.iter().any(|item| match item {
+        SelectItem::Function { function, .. } => {
+            is_aggregate_function(&function.name) || function.expressions().any(contains_aggregate)
+        }
+        SelectItem::Expr { expr, .. } => contains_aggregate(expr),
+        SelectItem::WindowFunction { function, .. } => {
+            window_inputs(function).any(contains_aggregate)
+        }
+        SelectItem::Wildcard | SelectItem::Column { .. } => false,
+    }) || order.iter().any(|order| contains_aggregate(&order.expr))
+}
+
 #[cfg(test)]
 #[path = "functions/tests.rs"]
 mod tests;

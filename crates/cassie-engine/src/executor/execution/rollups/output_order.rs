@@ -2,7 +2,7 @@ use crate::catalog::RollupMeta;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{Expr, OrderExpr};
 
-use super::super::source::{aggregate_signature, expr_key};
+use super::super::source::{aggregate_signature, legacy_rollup_expression_key};
 
 /// Rewrites query ordering to the stored rollup output columns.
 ///
@@ -25,7 +25,7 @@ pub(super) fn rollup_output_order(rollup: &RollupMeta, plan: &LogicalPlan) -> Ve
 }
 
 fn output_column(rollup: &RollupMeta, expr: &Expr) -> Option<Expr> {
-    if expr_key(expr) == rollup.bucket_expr {
+    if legacy_rollup_expression_key(expr) == rollup.bucket_expr {
         return Some(Expr::Column(rollup.bucket_expr.clone()));
     }
     let Expr::Function(function) = expr else {

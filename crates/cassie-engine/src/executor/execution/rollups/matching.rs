@@ -4,7 +4,7 @@ use crate::catalog::{RollupAggregateMeta, RollupMeta};
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
 
-use super::super::source::{aggregate_signature, expr_key};
+use super::super::source::{aggregate_signature, legacy_rollup_expression_key};
 use super::Cassie;
 
 pub(super) fn matching_rollup(
@@ -26,7 +26,11 @@ fn rollup_matches_plan(rollup: &RollupMeta, plan: &LogicalPlan) -> bool {
     let expected_groups = std::iter::once(rollup.bucket_expr.clone())
         .chain(rollup.group_keys.iter().cloned())
         .collect::<Vec<_>>();
-    let actual_groups = plan.group_by.iter().map(expr_key).collect::<Vec<_>>();
+    let actual_groups = plan
+        .group_by
+        .iter()
+        .map(legacy_rollup_expression_key)
+        .collect::<Vec<_>>();
     if actual_groups != expected_groups {
         return false;
     }

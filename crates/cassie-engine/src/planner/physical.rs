@@ -740,15 +740,7 @@ fn source_contains_join(source: &QuerySource) -> bool {
 fn plan_uses_aggregate(plan: &LogicalPlan) -> bool {
     !plan.group_by.is_empty()
         || plan.having.is_some()
-        || plan.projection.iter().any(|item| match item {
-            SelectItem::Function { function, .. } => {
-                crate::sql::functions::is_aggregate_function(&function.name)
-            }
-            SelectItem::Wildcard
-            | SelectItem::Column { .. }
-            | SelectItem::Expr { .. }
-            | SelectItem::WindowFunction { .. } => false,
-        })
+        || crate::sql::functions::projection_or_order_has_aggregate(&plan.projection, &plan.order)
 }
 
 fn plan_supports_parallel_aggregation(plan: &LogicalPlan) -> bool {

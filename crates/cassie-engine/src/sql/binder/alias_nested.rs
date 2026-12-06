@@ -163,11 +163,9 @@ fn source(
             self::source(left, scope, outer)?;
             self::source(right, scope, outer)?;
         }
-        QuerySource::Subquery {
-            select,
-            lateral: true,
-            ..
-        } => query(select, outer)?,
+        // These namespaces belong to a lexical ancestor. The separate
+        // same-level source rewrite still requires LATERAL.
+        QuerySource::Subquery { select, .. } => query(select, outer)?,
         QuerySource::TableFunction {
             function,
             lateral: true,

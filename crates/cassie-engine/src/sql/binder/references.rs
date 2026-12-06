@@ -58,7 +58,6 @@ impl<'a, 'c> ReferenceScope<'a, 'c> {
                 outer_fields
                     .iter()
                     .any(|field| field.starts_with("__cassie_ambiguous__."))
-                    || super::inner_qualifiers::join_shadows_outer(statement, outer_fields)
             },
             |copy| {
                 if let super::QueryStatement::Select(select) = copy.statement {

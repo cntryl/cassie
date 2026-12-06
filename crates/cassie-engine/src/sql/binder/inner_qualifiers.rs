@@ -13,6 +13,7 @@ pub(super) fn validate(
     let QueryStatement::Select(select) = &statement.statement else {
         return Ok(());
     };
+    validate_join_predicates(&select.source, catalog, ctes)?;
     // Only base tables without column aliases list their columns completely here; table
     // functions, graph tables and other sources keep the diagnostics of the binding that follows.
     if !base_tables_only(&select.source) {
@@ -24,19 +25,7 @@ pub(super) fn validate(
     if fields.contains("*") {
         return Ok(());
     }
-    let scope = Scope {
-        qualifiers: fields
-            .iter()
-            .filter(|name| {
-                !name.starts_with("__cassie_ambiguous__.")
-                    && !name.starts_with("__cassie_identity__.")
-            })
-            .filter_map(|name| name.rsplit_once('.').map(|(qualifier, _)| qualifier))
-            .collect(),
-        fields: &fields,
-        catalog,
-        ctes,
-    };
+    let scope = Scope::new(&fields, catalog, ctes);
     for item in &select.projection {
         match item {
             SelectItem::Column { name, .. } => scope.column(name)?,
@@ -58,50 +47,33 @@ pub(super) fn validate(
         .try_for_each(|expr| scope.expression(expr))
 }
 
-/// A JOIN may expose outer fields to its predicate, after binding any name
-/// owned by a local input. Run that binding before correlated row execution
-/// when a local input can shadow an ancestor qualifier.
-pub(super) fn join_shadows_outer(
-    statement: &ParsedStatement,
-    outer_fields: &HashSet<String>,
-) -> bool {
-    let QueryStatement::Select(select) = &statement.statement else {
-        return false;
+/// Check each ON against the inputs it owns before correlated execution can
+/// retry resolution in an ancestor. Private ancestor carriers can have been
+/// renamed by this point, so ownership comes from the local input names.
+fn validate_join_predicates(
+    source: &QuerySource,
+    catalog: &Catalog,
+    ctes: &CteScope<'_>,
+) -> Result<(), CassieError> {
+    let QuerySource::Join { left, right, on, .. } = source else {
+        return Ok(());
     };
-    matches!(select.source, QuerySource::Join { .. })
-        && !outer_fields.is_empty()
-        && source_shadows_outer(&select.source, outer_fields)
-}
-
-fn source_shadows_outer(source: &QuerySource, outer_fields: &HashSet<String>) -> bool {
-    let owns_qualifier = |qualifier: &str| {
-        outer_fields.iter().any(|field| {
-            field
-                .strip_prefix(qualifier)
-                .is_some_and(|suffix| suffix.starts_with('.'))
-        })
-    };
-    match source {
-        QuerySource::Join { left, right, .. } => {
-            source_shadows_outer(left, outer_fields) || source_shadows_outer(right, outer_fields)
-        }
-        QuerySource::TableSample { source, .. } => source_shadows_outer(source, outer_fields),
-        QuerySource::Aliased { alias, .. } | QuerySource::Subquery { alias, .. } => {
-            owns_qualifier(&super::alias_row_qualifier(alias)) || owns_qualifier(alias)
-        }
-        QuerySource::Collection(name) => {
-            crate::catalog::qualifier_variants(name)
-                .iter()
-                .any(|qualifier| {
-                    owns_qualifier(qualifier)
-                        || owns_qualifier(&super::alias_row_qualifier(qualifier))
-                })
-        }
-        QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => {
-            owns_qualifier(name) || owns_qualifier(&super::alias_row_qualifier(name))
-        }
-        QuerySource::SingleRow | QuerySource::Values { .. } => false,
+    validate_join_predicates(left, catalog, ctes)?;
+    validate_join_predicates(right, catalog, ctes)?;
+    if !on.any_descendant_or_self(&mut |expr| {
+        matches!(expr, Expr::Column(name) if name.contains('.'))
+    }) {
+        return Ok(());
     }
+    let Ok(fields) = super::select::source_fields(catalog, source, ctes) else {
+        // A nested WITH or other deferred source may supply the schema when
+        // the subquery is fully bound.
+        return Ok(());
+    };
+    if fields.contains("*") {
+        return Ok(());
+    }
+    Scope::new(&fields, catalog, ctes).expression(on)
 }
 
 fn base_tables_only(source: &QuerySource) -> bool {
@@ -125,7 +97,23 @@ struct Scope<'a> {
     ctes: &'a CteScope<'a>,
 }
 
-impl Scope<'_> {
+impl<'a> Scope<'a> {
+    fn new(fields: &'a HashSet<String>, catalog: &'a Catalog, ctes: &'a CteScope<'a>) -> Self {
+        Self {
+            qualifiers: fields
+                .iter()
+                .filter(|name| {
+                    !name.starts_with("__cassie_ambiguous__.")
+                        && !name.starts_with("__cassie_identity__.")
+                })
+                .filter_map(|name| name.rsplit_once('.').map(|(qualifier, _)| qualifier))
+                .collect(),
+            fields,
+            catalog,
+            ctes,
+        }
+    }
+
     fn expression(&self, expr: &Expr) -> Result<(), CassieError> {
         match expr {
             Expr::Column(name) => return self.column(name),

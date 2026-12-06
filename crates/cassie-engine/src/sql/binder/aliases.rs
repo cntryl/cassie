@@ -339,7 +339,14 @@ fn reference_with_outer(
             return Ok(name.to_string());
         }
     }
-    reference(name, spaces, single)
+    match reference(name, spaces, single) {
+        Err(CassieError::UndefinedColumn(_))
+            if !path.is_qualified() && lateral_fields.contains(&path.lookup_key()) =>
+        {
+            Ok(name.to_string())
+        }
+        result => result,
+    }
 }
 
 fn rewrite_with_outer(
@@ -457,6 +464,7 @@ pub(super) fn lower_join_on(
     source: &mut QuerySource,
     catalog: &Catalog,
     scope: &CteScope<'_>,
+    outer_fields: &std::collections::HashSet<String>,
 ) -> Result<(), CassieError> {
     if !has_alias(source) {
         return Ok(());
@@ -467,7 +475,7 @@ pub(super) fn lower_join_on(
         return Ok(());
     }
     if let QuerySource::Join { on, .. } = source {
-        rewrite(on, &spaces, false)?;
+        rewrite_with_outer(on, &spaces, false, outer_fields)?;
     }
     Ok(())
 }

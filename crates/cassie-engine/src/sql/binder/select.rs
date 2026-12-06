@@ -733,7 +733,7 @@ fn bind_join_source_with_lateral_fields(
         kind,
         on,
     };
-    super::aliases::lower_join_on(&mut joined, catalog, scope)?;
+    super::aliases::lower_join_on(&mut joined, catalog, scope, lateral_scope.enclosing)?;
     validate_join_source(
         &mut joined,
         catalog,
@@ -811,15 +811,24 @@ pub(super) fn source_fields(
     match source {
         QuerySource::Values { rows } => Ok(super::values::names(rows).collect()),
 
-        QuerySource::Aliased { source, alias, .. } => {
-            let names = super::aliases::columns(source, &[], catalog, scope)?;
+        QuerySource::Aliased {
+            source,
+            alias,
+            column_aliases,
+        } => {
+            let names = super::aliases::columns(source, column_aliases, catalog, scope)?;
             let qualifier = super::aliases::qualifier(alias);
             // Alias columns already contain canonical SQL field keys. Do not
             // quote those keys again as literal catalog field spellings.
-            let mut fields = names
-                .into_iter()
-                .flat_map(|(_, physical)| [physical.clone(), format!("{qualifier}.{physical}")])
-                .collect::<HashSet<_>>();
+            let mut fields = HashSet::new();
+            for (visible, physical) in names {
+                if visible != physical {
+                    fields.insert(format!("{qualifier}.{visible}"));
+                    fields.insert(visible);
+                }
+                fields.insert(format!("{qualifier}.{physical}"));
+                fields.insert(physical);
+            }
             if matches!(source.as_ref(), QuerySource::Collection(_)) {
                 fields.extend(qualified_fields(
                     &qualifier,

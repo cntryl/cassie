@@ -52617,8 +52617,8 @@
       }
     },
     {
-      "id": "tests/composite_types/records.rs::should_preserve_jsonb_document_null_and_sql_null_in_inline_record_fields",
-      "name": "should_preserve_jsonb_document_null_and_sql_null_in_inline_record_fields",
+      "id": "tests/composite_types/records.rs::should_distinguish_inline_jsonb_null_from_sql_null",
+      "name": "should_distinguish_inline_jsonb_null_from_sql_null",
       "current_file": "tests/composite_types/records.rs",
       "line": 217,
       "end_line": 246,
@@ -52629,7 +52629,7 @@
       "instances": [
         {
           "suite": "composite_types",
-          "name": "records::should_preserve_jsonb_document_null_and_sql_null_in_inline_record_fields"
+          "name": "records::should_distinguish_inline_jsonb_null_from_sql_null"
         }
       ],
       "attributes": [
@@ -380651,7 +380651,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 246,
-      "sha256": "7afd0e5c38a398c64c351ffeaf6ffc33aa1fb8a939a59121e35dc28f10b7897f",
+      "sha256": "4036bbac96d88c0ed44d5332a5e1d21a8686f7457825e1059f16e9683f080933",
       "test_declarations": 13,
       "registered_suites": [
         "composite_types"

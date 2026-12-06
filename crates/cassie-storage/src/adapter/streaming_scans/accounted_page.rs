@@ -264,6 +264,14 @@ pub(in crate::adapter) fn decode_expansion_factor(data_type: &DataType) -> usize
             }
         }
         DataType::Json | DataType::Jsonb => json::JSON_DECODE_EXPANSION_FACTOR,
+        DataType::Composite(_) => {
+            // The version, OID, revision and field count occupy 17 bytes. They
+            // rebuild an outer envelope and up to four inner entries, including
+            // the optional document-null slot list. Field backing, the list's
+            // growth and nested JSON remain covered by the per-byte decode bound.
+            let envelope = (5 * json::JSON_MAP_ENTRY_BYTES + 48).div_ceil(17);
+            envelope.max(json::JSON_DECODE_EXPANSION_FACTOR)
+        }
         DataType::Vector(_) => 10,
         DataType::Bytea => 3,
         _ => 2,

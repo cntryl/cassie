@@ -214,7 +214,7 @@ fn should_decline_fresh_legacy_rollup_rows_with_colliding_aggregate_states() {
         .expect("source generation");
     assert!(rollup.is_fresh(source_generation));
     let query = "SELECT time_bucket('1 day', ts) AS bucket, tenant, sum((a-b)-c) AS left_sum, sum(a-(b-c)) AS right_sum FROM legacy_shapes GROUP BY time_bucket('1 day', ts), tenant";
-    let control = "SELECT time_bucket('1 day', ts) AS bucket, tenant, sum(a) AS left_sum, sum(b) AS right_sum FROM legacy_shapes GROUP BY time_bucket('1 day', ts), tenant";
+    let control = "SELECT time_bucket('1 day', ts) AS bucket, tenant, sum(a) AS total_a, sum(b) FROM legacy_shapes GROUP BY time_bucket('1 day', ts), tenant";
 
     // Act
     let rows = fixture.rows(query);
@@ -225,6 +225,8 @@ fn should_decline_fresh_legacy_rollup_rows_with_colliding_aggregate_states() {
     // Assert
     assert_eq!(rows[0][2..], [Value::Int64(5), Value::Int64(9)]);
     assert!(matches!(&plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=none")));
+    assert_eq!(control_rows[0][..2], rows[0][..2]);
+    assert_ne!(control_rows[0][0], Value::Null);
     assert_eq!(control_rows[0][2..], [Value::Int64(10), Value::Int64(3)]);
     assert!(
         matches!(&control_plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=") && !plan.contains("rollup_rewrite=none"))

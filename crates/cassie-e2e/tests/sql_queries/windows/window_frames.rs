@@ -7,6 +7,7 @@ use cassie::types::Value;
 use tokio_postgres::{Config, NoTls};
 
 use super::support_sql as support;
+use super::support_sql_fixture::sql_fixture;
 use support::data_dir;
 
 use super::support_pgwire as wire;
@@ -306,6 +307,94 @@ fn should_keep_large_integer_range_offsets_exact() {
     );
 
     let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn should_apply_integer_range_offsets_to_supported_numeric_order_keys() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-1709-window-order-types",
+        &[
+            "CREATE TABLE range_keys (k INT PRIMARY KEY, n NUMERIC, r REAL, b BIGINT, d FLOAT8)",
+            "INSERT INTO range_keys VALUES \
+             (10,9007199254740992.1,16777216,9007199254740992,1), \
+             (5,9007199254740993.2,16777218,9007199254740993,2), \
+             (6,9007199254740994.1,16777220,9007199254740995,4), \
+             (20,NULL,NULL,NULL,NULL), (30,NULL,NULL,NULL,NULL)",
+        ],
+    );
+    let cases = [
+        (
+            "n",
+            [[5, 1, 2], [6, 2, 1], [10, 1, 1], [20, 2, 2], [30, 2, 2]],
+        ),
+        (
+            "r",
+            [[5, 1, 1], [6, 1, 1], [10, 1, 1], [20, 2, 2], [30, 2, 2]],
+        ),
+        (
+            "b",
+            [[5, 2, 1], [6, 1, 1], [10, 1, 2], [20, 2, 2], [30, 2, 2]],
+        ),
+        (
+            "d",
+            [[5, 2, 1], [6, 1, 1], [10, 1, 2], [20, 2, 2], [30, 2, 2]],
+        ),
+    ];
+
+    // Act
+    let results = cases.map(|(column, _)| {
+        fixture.execute(&format!(
+            "SELECT k, \
+             count(*) OVER (ORDER BY {column} ASC RANGE BETWEEN 1 PRECEDING AND CURRENT ROW) AS a, \
+             count(*) OVER (ORDER BY {column} DESC RANGE BETWEEN 1 PRECEDING AND CURRENT ROW) AS z \
+             FROM range_keys ORDER BY k"
+        ))
+    });
+
+    // Assert
+    for (result, (column, expected)) in results.into_iter().zip(cases) {
+        let expected = expected.map(|row| row.map(Value::Int64).to_vec());
+        let result = result.unwrap_or_else(|error| panic!("RANGE for {column}: {error}"));
+        assert_eq!(result.rows(), &expected, "RANGE for {column}");
+    }
+}
+
+#[test]
+fn should_include_float8_nan_peers_in_either_range_sort_direction() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-1718-window-float8-peers",
+        &[
+            "CREATE TABLE range_peers (k INT PRIMARY KEY, x REAL)",
+            "INSERT INTO range_peers VALUES \
+             (1,1),(2,2),(3,'Infinity'),(4,'NaN'),(5,'NaN'),(6,NULL),(7,NULL),(8,'-Infinity')",
+        ],
+    );
+    let query = "SELECT k, \
+                 count(*) OVER (ORDER BY y ASC RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS a, \
+                 count(*) OVER (ORDER BY y DESC RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS z \
+                 FROM (SELECT k, regr_avgx(x,x) AS y FROM range_peers GROUP BY k) t ORDER BY k";
+
+    // Act
+    let result = fixture.execute(query);
+
+    // Assert
+    let expected = [
+        [1, 2, 2],
+        [2, 2, 2],
+        [3, 1, 1],
+        [4, 2, 2],
+        [5, 2, 2],
+        [6, 2, 2],
+        [7, 2, 2],
+        [8, 1, 1],
+    ]
+    .map(|row| row.map(Value::Int64).to_vec());
+    assert_eq!(
+        result.expect("FLOAT8 offset RANGE frames").rows(),
+        &expected
+    );
 }
 
 #[test]

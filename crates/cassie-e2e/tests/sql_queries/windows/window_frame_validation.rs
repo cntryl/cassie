@@ -1,5 +1,6 @@
 use super::support_sql_fixture::sql_fixture;
 use cassie::app::CassieError;
+use cassie::types::Value;
 
 fn frame_error(frame: &str) -> CassieError {
     let fixture = sql_fixture(
@@ -213,4 +214,47 @@ fn should_accept_following_start_with_unbounded_following_end() {
 #[test]
 fn should_accept_short_form_preceding_offset() {
     assert_frame_accepted("ROWS 1 PRECEDING");
+}
+
+#[test]
+fn should_require_order_by_for_every_groups_frame() {
+    // Arrange
+    let fixture = sql_fixture("unordered-groups-frame", &["CREATE TABLE uf (id INT)"]);
+    let queries = [
+        "SELECT count(*) OVER (GROUPS BETWEEN CURRENT ROW AND 1 FOLLOWING) FROM uf",
+        "SELECT count(*) OVER framed FROM uf WINDOW framed AS (GROUPS CURRENT ROW)",
+        "SELECT id FROM uf WINDOW unused AS (GROUPS CURRENT ROW)",
+        "SELECT count(*) OVER (base GROUPS CURRENT ROW) FROM uf WINDOW base AS (PARTITION BY id)",
+    ];
+
+    // Act
+    let errors = queries.map(|sql| fixture.error(sql));
+
+    // Assert
+    for error in &errors {
+        assert_frame_error(error, "GROUPS mode requires an ORDER BY clause");
+    }
+}
+
+#[test]
+fn should_accept_valid_effective_window_frame_ordering() {
+    // Arrange
+    let fixture = sql_fixture(
+        "inherited-groups-frame",
+        &[
+            "CREATE TABLE uf (id INT)",
+            "INSERT INTO uf VALUES (1),(2),(3)",
+        ],
+    );
+    let sql = "SELECT id, count(*) OVER framed AS groups_count, \
+               count(*) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS rows_count \
+               FROM uf WINDOW base AS (ORDER BY id), \
+               framed AS (base GROUPS BETWEEN CURRENT ROW AND 1 FOLLOWING) ORDER BY id";
+
+    // Act
+    let result = fixture.execute(sql);
+
+    // Assert
+    let expected = [[1, 2, 3], [2, 2, 3], [3, 1, 3]].map(|row| row.map(Value::Int64).to_vec());
+    assert_eq!(result.expect("valid window frames").rows(), &expected);
 }

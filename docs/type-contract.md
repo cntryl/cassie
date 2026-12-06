@@ -272,6 +272,17 @@ binary codecs, ordering and selected operators. The detailed boundaries and
 known exclusions live in [Extended Types](extended-types.md) and the canonical
 [Feature Support](feature-support.md) matrix.
 
+### Qualified wildcard output positions
+
+A qualified wildcard exports the selected source's columns in source order,
+including repeated output labels and their individual types. Explicit references
+to repeated labels remain ambiguous. The binder carries a private occurrence
+identifier on repeated physical column references through plan compilation.
+Inference and execution resolve that occurrence within the source's ordered
+fields. The occurrence identifier stays out of SQL text, result labels, view
+and projection definitions, and durable row encoding. Rebuildable cached plans
+use a fresh query cache semantics epoch for this binding change.
+
 ## Qualification boundary
 
 Type registration and a passing case do not promote a capability. Support

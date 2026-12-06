@@ -245,9 +245,10 @@ fn qualify_schema(schema: &Schema, qualifier: &str) -> Schema {
     let qualifier = qualifier.to_ascii_lowercase();
     let mut fields = Vec::with_capacity(schema.fields.len() * 2);
     for field in &schema.fields {
+        let key = crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
         fields.push(field.clone());
         fields.push(FieldSchema {
-            name: format!("{qualifier}.{}", field.name),
+            name: format!("{qualifier}.{key}"),
             data_type: field.data_type.clone(),
             nullable: field.nullable,
         });

@@ -163,6 +163,32 @@ fn should_offer_ancestor_fields_to_join_predicates() {
 }
 
 #[test]
+fn should_resolve_a_deep_derived_reference_from_its_nearest_scope() {
+    // Arrange
+    let fixture = sql_fixture("nearest-derived-ancestor-scope", &[]);
+
+    // Act
+    let nearest = fixture.rows(
+        "SELECT l.a FROM (VALUES (1), (2)) AS l(a) WHERE EXISTS (\
+           SELECT 1 FROM (VALUES (2)) AS l(a) WHERE EXISTS (\
+             SELECT 1 FROM (SELECT 1 AS n WHERE l.a = 2) AS q\
+           )\
+         ) ORDER BY l.a",
+    );
+    let hidden = fixture.execute(
+        "SELECT l.a FROM (VALUES (1), (2)) AS l(a) WHERE EXISTS (\
+           SELECT 1 FROM (VALUES (2)) AS l(b) WHERE EXISTS (\
+             SELECT 1 FROM (SELECT l.a AS n) AS q\
+           )\
+         )",
+    );
+
+    // Assert
+    assert_eq!(nearest, vec![vec![Value::Int64(1)], vec![Value::Int64(2)]]);
+    assert!(hidden.is_err());
+}
+
+#[test]
 fn should_reject_shadowed_ancestor_columns_in_join_predicates() {
     // Arrange
     let fixture = sql_fixture("correlated-join-on-shadowed-alias", &[]);

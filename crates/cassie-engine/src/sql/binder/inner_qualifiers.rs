@@ -58,6 +58,52 @@ pub(super) fn validate(
         .try_for_each(|expr| scope.expression(expr))
 }
 
+/// A JOIN may expose outer fields to its predicate, after binding any name
+/// owned by a local input. Run that binding before correlated row execution
+/// when a local input can shadow an ancestor qualifier.
+pub(super) fn join_shadows_outer(
+    statement: &ParsedStatement,
+    outer_fields: &HashSet<String>,
+) -> bool {
+    let QueryStatement::Select(select) = &statement.statement else {
+        return false;
+    };
+    matches!(select.source, QuerySource::Join { .. })
+        && !outer_fields.is_empty()
+        && source_shadows_outer(&select.source, outer_fields)
+}
+
+fn source_shadows_outer(source: &QuerySource, outer_fields: &HashSet<String>) -> bool {
+    let owns_qualifier = |qualifier: &str| {
+        outer_fields.iter().any(|field| {
+            field
+                .strip_prefix(qualifier)
+                .is_some_and(|suffix| suffix.starts_with('.'))
+        })
+    };
+    match source {
+        QuerySource::Join { left, right, .. } => {
+            source_shadows_outer(left, outer_fields) || source_shadows_outer(right, outer_fields)
+        }
+        QuerySource::TableSample { source, .. } => source_shadows_outer(source, outer_fields),
+        QuerySource::Aliased { alias, .. } | QuerySource::Subquery { alias, .. } => {
+            owns_qualifier(&super::alias_row_qualifier(alias)) || owns_qualifier(alias)
+        }
+        QuerySource::Collection(name) => {
+            crate::catalog::qualifier_variants(name)
+                .iter()
+                .any(|qualifier| {
+                    owns_qualifier(qualifier)
+                        || owns_qualifier(&super::alias_row_qualifier(qualifier))
+                })
+        }
+        QuerySource::Cte(name) | QuerySource::TableFunction { name, .. } => {
+            owns_qualifier(name) || owns_qualifier(&super::alias_row_qualifier(name))
+        }
+        QuerySource::SingleRow | QuerySource::Values { .. } => false,
+    }
+}
+
 fn base_tables_only(source: &QuerySource) -> bool {
     match source {
         QuerySource::Collection(_) => true,

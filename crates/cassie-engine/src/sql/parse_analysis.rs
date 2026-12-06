@@ -112,12 +112,12 @@ fn is_select(
 pub(super) fn validate_nested_copy(
     parsed: &ParsedStatement,
     controls: Option<&QueryExecutionControls>,
-    has_ambiguous_outer_fields: bool,
+    needs_scope_validation: impl FnOnce() -> bool,
     validate: impl FnOnce(ParsedStatement) -> Result<(), CassieError>,
 ) -> Result<(), CassieError> {
     let footprint = Footprint::optional(controls, true);
     let bytes = footprint.statement(parsed, 0)?;
-    if !has_ambiguous_outer_fields && !footprint.rejected_cast.get() {
+    if !needs_scope_validation() && !footprint.rejected_cast.get() {
         return Ok(());
     }
     let _analysis_memory = controls

@@ -261,7 +261,7 @@ fn evaluate_percentile_owned_observed(
     };
     observe(FractionProgress::Ready, fractions.memory.bytes());
     check_timeout(context.controls)?;
-    let mut sorted = collect_sorted_values(function, rows, order, context, || {
+    let sorted = collect_sorted_values(function, rows, order, context, || {
         observe(FractionProgress::SortComparison, fractions.memory.bytes());
     })?;
 
@@ -331,11 +331,10 @@ fn evaluate_percentile_owned_observed(
     percentile_array_values(
         &fractions.values,
         &sorted.values,
-        &mut sorted.memory,
+        &sorted.memory,
         context,
         is_continuous,
     )
-    .map(AggregateOutput::from_value)
 }
 
 fn evaluate_discrete_scalar(
@@ -540,25 +539,24 @@ fn collect_sorted_values_using(
 fn percentile_array_values(
     fractions: &[Option<f64>],
     values: &[Value],
-    retained: &mut QueryMemoryReservation,
+    retained: &QueryMemoryReservation,
     context: &AggregateExecutionContext<'_>,
     is_continuous: bool,
-) -> Result<Value, QueryError> {
-    let json_capacity = fractions
-        .len()
-        .checked_mul(size_of::<serde_json::Value>())
-        .ok_or_else(|| CassieError::ResourceLimit("percentile result capacity overflow".into()))?;
-    retained.try_grow(json_capacity)?;
-    let mut results = Vec::with_capacity(fractions.len());
+) -> Result<AggregateOutput, QueryError> {
+    let (mut results, mut memory) =
+        crate::runtime::owned_memory::try_reserve_vec(fractions.len(), retained)?;
     for fraction in fractions {
         check_timeout(context.controls)?;
         let result = fraction
             .map(|fraction| percentile_value(values, fraction, is_continuous))
             .transpose()?
             .unwrap_or(Value::Null);
-        results.push(to_json(result));
+        results.push(to_json(result, &mut memory)?);
     }
-    Ok(Value::Json(serde_json::Value::Array(results)))
+    Ok(AggregateOutput::from_owned(
+        Value::Json(serde_json::Value::Array(results)),
+        memory,
+    ))
 }
 
 fn parse_array_fraction(
@@ -677,7 +675,12 @@ fn percentile_value(
         .to_usize()
         .ok_or_else(percentile_rank_overflow)?;
     if lower == upper {
-        return continuous_value(&values[lower], &values[lower], 0.0);
+        return match &values[lower] {
+            Value::Typed(TypedValue::Interval(value)) => {
+                Ok(Value::Typed(TypedValue::Interval(*value)))
+            }
+            value => numeric_value(value).map(Value::Float64),
+        };
     }
     let lower_position = lower.to_f64().ok_or_else(percentile_rank_overflow)?;
     continuous_value(&values[lower], &values[upper], position - lower_position)
@@ -739,13 +742,23 @@ fn interval_overflow(
     .into()
 }
 
-fn to_json(value: Value) -> serde_json::Value {
-    match value {
+fn to_json(
+    value: Value,
+    memory: &mut QueryMemoryReservation,
+) -> Result<serde_json::Value, QueryError> {
+    Ok(match value {
         Value::Null => serde_json::Value::Null,
         Value::Bool(value) => serde_json::Value::Bool(value),
         Value::Int64(value) => serde_json::Value::from(value),
-        Value::Float64(value) => serde_json::Number::from_f64(value)
-            .map_or(serde_json::Value::Null, serde_json::Value::Number),
+        Value::Float64(value) => {
+            if let Some(number) = serde_json::Number::from_f64(value) {
+                serde_json::Value::Number(number)
+            } else {
+                // The FLOAT8 array codecs accept the PostgreSQL spelling in the JSON carrier.
+                memory.try_grow("-Infinity".len())?;
+                serde_json::Value::String(crate::types::float_text::format(value))
+            }
+        }
         Value::String(value) => serde_json::Value::String(value),
         Value::Vector(value) => serde_json::Value::Array(
             value
@@ -757,7 +770,7 @@ fn to_json(value: Value) -> serde_json::Value {
         Value::Json(value) => value,
         Value::Typed(value) => value.to_json(),
         Value::Array(value) => value.to_nested_json(),
-    }
+    })
 }
 
 fn expression_memory(

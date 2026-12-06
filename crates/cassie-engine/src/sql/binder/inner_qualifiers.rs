@@ -55,14 +55,17 @@ fn validate_join_predicates(
     catalog: &Catalog,
     ctes: &CteScope<'_>,
 ) -> Result<(), CassieError> {
-    let QuerySource::Join { left, right, on, .. } = source else {
+    let QuerySource::Join {
+        left, right, on, ..
+    } = source
+    else {
         return Ok(());
     };
     validate_join_predicates(left, catalog, ctes)?;
     validate_join_predicates(right, catalog, ctes)?;
-    if !on.any_descendant_or_self(&mut |expr| {
-        matches!(expr, Expr::Column(name) if name.contains('.'))
-    }) {
+    if !on.any_descendant_or_self(
+        &mut |expr| matches!(expr, Expr::Column(name) if name.contains('.')),
+    ) {
         return Ok(());
     }
     let Ok(fields) = super::select::source_fields(catalog, source, ctes) else {

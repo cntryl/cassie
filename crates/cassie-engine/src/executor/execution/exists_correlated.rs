@@ -137,7 +137,9 @@ pub(super) fn named_values_columns(source: &QuerySource) -> Option<(&str, &[Stri
             source,
             alias,
             column_aliases,
-        } if matches!(source.as_ref(), QuerySource::Values { .. }) && !column_aliases.is_empty() => {
+        } if matches!(source.as_ref(), QuerySource::Values { .. })
+            && !column_aliases.is_empty() =>
+        {
             Some((alias, column_aliases))
         }
         _ => None,

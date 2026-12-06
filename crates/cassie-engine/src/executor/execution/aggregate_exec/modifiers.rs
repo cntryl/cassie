@@ -87,11 +87,14 @@ fn scalar_key(
     value: &Value,
     controls: &QueryExecutionControls,
 ) -> Result<SemanticValue, QueryError> {
-    Ok(crate::executor::semantic::typed_value(
-        value,
-        None,
-        Some(controls),
-    )?)
+    match value {
+        Value::String(text) => Ok(SemanticValue::String(text.clone())),
+        _ => Ok(crate::executor::semantic::typed_value(
+            value,
+            None,
+            Some(controls),
+        )?),
+    }
 }
 
 fn allocation_error(owner: &str, error: &impl std::fmt::Display) -> QueryError {

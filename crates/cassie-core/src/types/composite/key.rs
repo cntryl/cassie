@@ -147,14 +147,28 @@ impl RecordKey {
     /// Bound key backing and conversion scratch before field keys are constructed.
     #[must_use]
     pub fn allocation_bound(record: &RecordValue) -> usize {
+        Self::allocation_bound_with_check(record, &|| Ok::<(), std::convert::Infallible>(()))
+            .unwrap_or_else(|error| match error {})
+    }
+
+    /// Counts key storage and scratch while observing the query's interruption boundary.
+    ///
+    /// # Errors
+    /// Returns the first interruption reported by `check`.
+    #[doc(hidden)]
+    pub fn allocation_bound_with_check<E>(
+        record: &RecordValue,
+        check: &impl Fn() -> Result<(), E>,
+    ) -> Result<usize, E> {
+        check()?;
         record
             .fields()
             .iter()
             .zip(&record.descriptor().fields)
-            .fold(
+            .try_fold(
                 record.fields().len().saturating_mul(size_of::<FieldKey>()),
                 |bytes, (value, field)| {
-                    bytes.saturating_add(field_bound(value, Some(&field.data_type)))
+                    Ok(bytes.saturating_add(field_bound(value, Some(&field.data_type), check)?))
                 },
             )
     }
@@ -208,16 +222,23 @@ fn jsonb_type(data_type: Option<&DataType>) -> bool {
     data_type.is_some_and(|data_type| data_type.flattened() == &DataType::Jsonb)
 }
 
-fn field_bound(value: &Value, data_type: Option<&DataType>) -> usize {
-    match value {
+fn field_bound<E>(
+    value: &Value,
+    data_type: Option<&DataType>,
+    check: &impl Fn() -> Result<(), E>,
+) -> Result<usize, E> {
+    check()?;
+    Ok(match value {
         Value::String(text) => text.len(),
-        Value::Typed(TypedValue::Record(record)) => RecordKey::allocation_bound(record),
+        Value::Typed(TypedValue::Record(record)) => {
+            RecordKey::allocation_bound_with_check(record, check)?
+        }
         Value::Typed(TypedValue::Numeric(crate::types::extended::numeric::Numeric::Finite {
             mantissa,
             ..
         })) => numeric_bytes(mantissa.bits()).saturating_mul(2),
         Value::Typed(typed) => typed.heap_bytes(),
-        Value::Array(array) => array.elements().iter().fold(
+        Value::Array(array) => array.elements().iter().try_fold(
             array
                 .elements()
                 .len()
@@ -228,25 +249,31 @@ fn field_bound(value: &Value, data_type: Option<&DataType>) -> usize {
                         .len()
                         .saturating_mul(2 * size_of::<i32>()),
                 ),
-            |bytes, value| bytes.saturating_add(field_bound(value, element_type(data_type))),
-        ),
+            |bytes, value| {
+                Ok::<_, E>(bytes.saturating_add(field_bound(
+                    value,
+                    element_type(data_type),
+                    check,
+                )?))
+            },
+        )?,
         // Formatting and the final join coexist with one string per float.
         Value::Vector(vector) => vector
             .values
             .len()
             .saturating_mul(2 * 351 + size_of::<String>())
             .saturating_add(1_024),
-        Value::Json(document) if jsonb_type(data_type) => jsonb::allocation_bound(document),
+        Value::Json(document) if jsonb_type(data_type) => jsonb::allocation_bound(document, check)?,
         Value::Json(document) => {
             let mut count = JsonBytes(0);
             if serde_json::to_writer(&mut count, document).is_err() {
-                return usize::MAX;
+                return Ok(usize::MAX);
             }
             // serde_json's buffer starts at128 and grows geometrically.
             count.0.saturating_mul(2).max(128)
         }
         Value::Null | Value::Bool(_) | Value::Int64(_) | Value::Float64(_) => 0,
-    }
+    })
 }
 
 struct JsonBytes(usize);

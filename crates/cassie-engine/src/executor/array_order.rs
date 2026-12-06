@@ -89,12 +89,6 @@ fn key_after_lineage<R: RowAccess + ?Sized>(
     parameter_type_oids: &[i32],
     controls: Option<&crate::runtime::QueryExecutionControls>,
 ) -> Result<SemanticValue, crate::app::CassieError> {
-    if matches!(
-        value,
-        Value::Typed(crate::types::typed::TypedValue::Record(_))
-    ) {
-        return super::semantic::typed_value(value, None, controls);
-    }
     let declared = match expr {
         Expr::Column(name) => row.column_type(name),
         Expr::Cast { data_type, .. } => Some(data_type),
@@ -104,16 +98,16 @@ fn key_after_lineage<R: RowAccess + ?Sized>(
         if matches!(declared, DataType::Char { .. }) || super::semantic::jsonb_type(declared) {
             return super::semantic::typed_value(value, Some(declared), controls);
         }
-        return Ok(typed_key(value, Some(declared)));
+        return typed_key(value, Some(declared), controls);
     }
     if matches!(expr, Expr::Column(_)) {
-        return Ok(SemanticValue::from_value(value));
+        return super::semantic::typed_value(value, None, controls);
     }
     let inferred = expression_type_with_parameter_oids(row, expr, functions, parameter_type_oids);
     if inferred.as_ref().is_some_and(super::semantic::jsonb_type) {
         return super::semantic::typed_value(value, inferred.as_ref(), controls);
     }
-    Ok(typed_key(value, inferred.as_ref()))
+    typed_key(value, inferred.as_ref(), controls)
 }
 
 pub(super) fn sort_vector_key<R: RowAccess + ?Sized>(
@@ -185,13 +179,17 @@ pub(super) fn sort_bit_key<R: RowAccess + ?Sized>(
     key_after_lineage(row, expr, value, functions, &[], Some(controls)).map(|key| (key, None))
 }
 
-fn typed_key(value: &Value, data_type: Option<&DataType>) -> SemanticValue {
+fn typed_key(
+    value: &Value,
+    data_type: Option<&DataType>,
+    controls: Option<&crate::runtime::QueryExecutionControls>,
+) -> Result<SemanticValue, crate::app::CassieError> {
     let Some(DataType::Array(element_type)) = data_type else {
-        return SemanticValue::from_value(value);
+        return super::semantic::typed_value(value, None, controls);
     };
     match value {
         Value::Array(array) if matches!(element_type.as_ref(), DataType::Vector(_)) => {
-            SemanticValue::SqlArray {
+            Ok(SemanticValue::SqlArray {
                 dimensions: array
                     .dimensions()
                     .iter()
@@ -213,16 +211,16 @@ fn typed_key(value: &Value, data_type: Option<&DataType>) -> SemanticValue {
                         value => SemanticValue::from_value(value),
                     })
                     .collect(),
-            }
+            })
         }
         Value::Json(json) => {
-            array_key(json, element_type).unwrap_or_else(|| SemanticValue::from_value(value))
+            Ok(array_key(json, element_type).unwrap_or_else(|| SemanticValue::from_value(value)))
         }
-        Value::String(text) => crate::types::array::parse_json_document(text)
+        Value::String(text) => Ok(crate::types::array::parse_json_document(text)
             .ok()
             .and_then(|json| array_key(&json, element_type))
-            .unwrap_or_else(|| SemanticValue::from_value(value)),
-        _ => SemanticValue::from_value(value),
+            .unwrap_or_else(|| SemanticValue::from_value(value))),
+        _ => super::semantic::typed_value(value, None, controls),
     }
 }
 

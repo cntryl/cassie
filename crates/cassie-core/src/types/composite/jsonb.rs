@@ -108,23 +108,28 @@ impl Ord for JsonbFieldKey {
     }
 }
 
-pub(super) fn allocation_bound(value: &Value) -> usize {
+pub(super) fn allocation_bound<E>(
+    value: &Value,
+    check: &impl Fn() -> Result<(), E>,
+) -> Result<usize, E> {
+    check()?;
     // Four slots per token covers initial capacity and old/new Vec backing at growth.
     let slot = 4 * (size_of::<Token>() + size_of::<Work<'_>>());
     let heap = match value {
         Value::String(value) => value.len(),
         Value::Number(value) => value.as_str().len().saturating_mul(8).saturating_add(256),
-        Value::Array(values) => values
-            .iter()
-            .map(allocation_bound)
-            .fold(0, usize::saturating_add),
-        Value::Object(fields) => fields.iter().fold(0_usize, |bytes, (name, value)| {
-            bytes
-                .saturating_add(slot + size_of::<(&str, &Value)>())
-                .saturating_add(name.len())
-                .saturating_add(allocation_bound(value))
-        }),
+        Value::Array(values) => values.iter().try_fold(0_usize, |bytes, value| {
+            Ok::<_, E>(bytes.saturating_add(allocation_bound(value, check)?))
+        })?,
+        Value::Object(fields) => fields.iter().try_fold(0_usize, |bytes, (name, value)| {
+            Ok::<_, E>(
+                bytes
+                    .saturating_add(slot + size_of::<(&str, &Value)>())
+                    .saturating_add(name.len())
+                    .saturating_add(allocation_bound(value, check)?),
+            )
+        })?,
         Value::Null | Value::Bool(_) => 0,
     };
-    slot.saturating_add(heap)
+    Ok(slot.saturating_add(heap))
 }

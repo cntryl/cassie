@@ -36,6 +36,18 @@ pub(crate) fn typed_value(
         .into()),
         (Value::Typed(TypedValue::Record(record)), _) => record_value_key(record, controls)
             .map(|key| SemanticValue::Typed(TypedKey::Record(key))),
+        (Value::Array(array), _) => Ok(SemanticValue::SqlArray {
+            dimensions: array
+                .dimensions()
+                .iter()
+                .map(|dimension| (dimension.length, dimension.lower_bound))
+                .collect(),
+            elements: array
+                .elements()
+                .iter()
+                .map(|element| typed_value(element, None, controls))
+                .collect::<Result<Vec<_>, _>>()?,
+        }),
         _ => Ok(SemanticValue::from_value(value)),
     }
 }
@@ -48,7 +60,9 @@ pub(super) fn record_value_key(
         .filter(|_| composite::RecordKey::needs_jsonb_key_admission(record))
         .map(|controls| {
             let bytes = super::retained_memory::add(
-                composite::RecordKey::allocation_bound(record),
+                composite::RecordKey::allocation_bound_with_check(record, &|| {
+                    controls.check_interruption()
+                })?,
                 composite::RecordKey::owner_bytes(),
             )?;
             controls.reserve_query_memory(bytes)

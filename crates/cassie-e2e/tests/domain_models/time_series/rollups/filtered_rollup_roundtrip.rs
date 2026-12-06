@@ -149,17 +149,49 @@ fn should_hold_the_documented_repro_row() {
     assert_eq!(rows[0][1], Value::String("a".into()));
 }
 
+fn canonical_rollup_fixture(label: &str, setup: &[&str]) -> SqlFixture {
+    let fixture = sql_fixture(label, &[]);
+    fixture
+        .cassie
+        .startup()
+        .expect("bootstrap canonical catalog");
+    for sql in setup {
+        fixture.execute(sql).expect("rollup fixture setup");
+    }
+    fixture
+}
+
+fn fresh_rollup(fixture: &SqlFixture, name: &str) -> cassie::catalog::RollupMeta {
+    let name =
+        cassie::catalog::canonical_relation_name(fixture.cassie.default_database(), "public", name);
+    let rollup = fixture
+        .cassie
+        .catalog
+        .get_rollup(&name)
+        .expect("rollup metadata");
+    assert_eq!(rollup.name, name);
+    let generation = fixture
+        .cassie
+        .midge
+        .collection_generation(&rollup.source_collection)
+        .expect("source generation");
+    assert!(rollup.is_fresh(generation));
+    rollup
+}
+
 #[test]
 fn should_match_a_rollup_only_to_the_same_aggregate_expression_tree() {
     // Arrange
-    let fixture = sql_fixture(
+    // FLOAT8 subtraction uses the same operator in stored SQL and bound queries.
+    let fixture = canonical_rollup_fixture(
         "issue-1715-rollup-expression-identity",
         &[
-            "CREATE TABLE rollup_shapes (tenant TEXT, ts TIMESTAMP, a INT, b INT, c INT)",
-            "INSERT INTO rollup_shapes VALUES ('a', '2024-01-01 00:05:00', 10, 3, 2)",
+            "CREATE TABLE rollup_shapes (tenant TEXT, ts TIMESTAMP, a DOUBLE PRECISION, b DOUBLE PRECISION, c DOUBLE PRECISION)",
+            "INSERT INTO rollup_shapes VALUES ('a', '2024-01-01 00:05:00', 10.0, 3.0, 2.0)",
             "CREATE ROLLUP rs ON rollup_shapes USING time_bucket('1 day', ts) GROUP BY tenant AGGREGATES sum((a-b)-c) AS total",
         ],
     );
+    let rollup = fresh_rollup(&fixture, "rs");
     let matching = "SELECT time_bucket('1 day', ts) AS bucket, tenant, sum((a-b)-c) AS total FROM rollup_shapes GROUP BY time_bucket('1 day', ts), tenant";
     let distinct = "SELECT time_bucket('1 day', ts) AS bucket, tenant, sum(a-(b-c)) AS total FROM rollup_shapes GROUP BY time_bucket('1 day', ts), tenant";
 
@@ -170,10 +202,11 @@ fn should_match_a_rollup_only_to_the_same_aggregate_expression_tree() {
     let distinct_plan = fixture.rows(&format!("EXPLAIN {distinct}"));
 
     // Assert
-    assert_eq!(matching_rows[0][2], Value::Int64(5));
-    assert_eq!(distinct_rows[0][2], Value::Int64(9));
+    assert_eq!(matching_rows[0][2], Value::Float64(5.0));
+    assert_eq!(distinct_rows[0][2], Value::Float64(9.0));
     assert!(
-        matches!(&matching_plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=") && !plan.contains("rollup_rewrite=none"))
+        matches!(&matching_plan[0][0], Value::String(plan) if plan.contains(&format!("rollup_rewrite={}", rollup.name))),
+        "{matching_plan:?}"
     );
     assert!(
         matches!(&distinct_plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=none"))
@@ -183,21 +216,17 @@ fn should_match_a_rollup_only_to_the_same_aggregate_expression_tree() {
 #[test]
 fn should_decline_fresh_legacy_rollup_rows_with_colliding_aggregate_states() {
     // Arrange
-    let fixture = sql_fixture(
+    let fixture = canonical_rollup_fixture(
         "rollup-legacy-aggregate-collision",
         &[
-            "CREATE TABLE legacy_shapes (tenant TEXT, ts TIMESTAMP, a INT, b INT, c INT)",
-            "INSERT INTO legacy_shapes VALUES ('a', '2024-01-01 00:05:00', 10, 3, 2)",
+            "CREATE TABLE legacy_shapes (tenant TEXT, ts TIMESTAMP, a DOUBLE PRECISION, b DOUBLE PRECISION, c DOUBLE PRECISION)",
+            "INSERT INTO legacy_shapes VALUES ('a', '2024-01-01 00:05:00', 10.0, 3.0, 2.0)",
             "CREATE ROLLUP ambiguous ON legacy_shapes USING time_bucket('1 day', ts) GROUP BY tenant AGGREGATES sum((a-b)-c) AS left_sum, sum(a-(b-c)) AS right_sum",
             "CREATE ROLLUP unambiguous ON legacy_shapes USING time_bucket('1 day', ts) GROUP BY tenant AGGREGATES sum(a) AS left_sum, sum(b) AS right_sum",
         ],
     );
-    let name = cassie::catalog::canonical_relation_name("postgres", "public", "ambiguous");
-    let rollup = fixture
-        .cassie
-        .catalog
-        .get_rollup(&name)
-        .expect("rollup metadata");
+    let rollup = fresh_rollup(&fixture, "ambiguous");
+    let unambiguous = fresh_rollup(&fixture, "unambiguous");
     let storage = &fixture.cassie.midge;
     let mut documents = storage
         .scan_documents(&rollup.output_collection)
@@ -223,12 +252,16 @@ fn should_decline_fresh_legacy_rollup_rows_with_colliding_aggregate_states() {
     let control_plan = fixture.rows(&format!("EXPLAIN {control}"));
 
     // Assert
-    assert_eq!(rows[0][2..], [Value::Int64(5), Value::Int64(9)]);
+    assert_eq!(rows[0][2..], [Value::Float64(5.0), Value::Float64(9.0)]);
     assert!(matches!(&plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=none")));
     assert_eq!(control_rows[0][..2], rows[0][..2]);
     assert_ne!(control_rows[0][0], Value::Null);
-    assert_eq!(control_rows[0][2..], [Value::Int64(10), Value::Int64(3)]);
+    assert_eq!(
+        control_rows[0][2..],
+        [Value::Float64(10.0), Value::Float64(3.0)]
+    );
     assert!(
-        matches!(&control_plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=") && !plan.contains("rollup_rewrite=none"))
+        matches!(&control_plan[0][0], Value::String(plan) if plan.contains(&format!("rollup_rewrite={}", unambiguous.name))),
+        "{control_plan:?}"
     );
 }

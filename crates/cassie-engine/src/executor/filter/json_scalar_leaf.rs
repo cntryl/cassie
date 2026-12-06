@@ -1,10 +1,12 @@
 //! Controlled compact serialization for JSON scalar column/parameter leaves.
-use super::{scalar_from_value, EvalContext, QueryError, ScalarValue};
+use super::{
+    local_argument_ref, scalar_from_value, EvalContext, QueryError, RowAccess, ScalarValue,
+};
 use crate::app::CassieError;
 use crate::runtime::accounted::compact_json;
 #[cfg(test)]
 use crate::runtime::accounted::compact_json::Progress;
-use crate::types::Value;
+use crate::types::{DataType, Value};
 
 #[cfg(test)]
 #[path = "json_scalar_leaf_tests.rs"]
@@ -23,6 +25,24 @@ pub(crate) fn cancel_copy_once(handle: crate::runtime::QueryCancellationHandle, 
 #[cfg(test)]
 pub(crate) fn clear_copy_cancellation() {
     CANCEL_COPY.with(|slot| *slot.borrow_mut() = None);
+}
+
+pub(super) fn from_column<R: RowAccess + ?Sized>(
+    row: &R,
+    name: &str,
+    context: EvalContext<'_>,
+) -> Result<ScalarValue, QueryError> {
+    if let Some(argument) = local_argument_ref(name, context.local_args) {
+        return from_value(argument, context);
+    }
+    match row.get(name) {
+        // Derived projections can keep document text with a separate JSONB type.
+        Some(Value::String(document)) if row.column_type(name) == Some(&DataType::Jsonb) => {
+            Ok(ScalarValue::Json(document.clone()))
+        }
+        Some(value) => from_value(value, context),
+        None => Ok(ScalarValue::Null),
+    }
 }
 
 pub(super) fn from_value(

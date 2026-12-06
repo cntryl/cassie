@@ -6,9 +6,9 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 1929 |
 | Rust files | 1890 |
-| Rust test declarations | 12073 |
+| Rust test declarations | 12080 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12100 |
+| Static Rust registration instances | 12107 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -33,7 +33,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [catalog_security](inventory/catalog_security.md) | 663 | 0 |
 | [columnar_surface](inventory/columnar_surface.md) | 100 | 0 |
 | [compatibility](inventory/compatibility.md) | 530 | 0 |
-| [composite_types](inventory/composite_types.md) | 234 | 0 |
+| [composite_types](inventory/composite_types.md) | 237 | 0 |
 | [configuration_isolated](inventory/configuration_isolated.md) | 19 | 0 |
 | [constraint_ingress](inventory/constraint_ingress.md) | 3 | 0 |
 | [domain_models](inventory/domain_models.md) | 100 | 0 |
@@ -55,7 +55,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [pgwire_core](inventory/pgwire_core.md) | 199 | 0 |
 | [pgwire_extended](inventory/pgwire_extended.md) | 1065 | 0 |
 | [pgwire_grammar](inventory/pgwire_grammar.md) | 1241 | 8 |
-| [pgwire_types](inventory/pgwire_types.md) | 1252 | 0 |
+| [pgwire_types](inventory/pgwire_types.md) | 1255 | 0 |
 | [planner_controls](inventory/planner_controls.md) | 143 | 0 |
 | [query_scan_controls](inventory/query_scan_controls.md) | 62 | 3 |
 | [relational_qualification](inventory/relational_qualification.md) | 77 | 0 |
@@ -65,7 +65,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [sql_derived_sources](inventory/sql_derived_sources.md) | 7 | 0 |
 | [sql_exists_subqueries](inventory/sql_exists_subqueries.md) | 61 | 0 |
 | [sql_mutations](inventory/sql_mutations.md) | 824 | 0 |
-| [sql_queries](inventory/sql_queries.md) | 2150 | 0 |
+| [sql_queries](inventory/sql_queries.md) | 2151 | 0 |
 | [sql_relation_identifiers](inventory/sql_relation_identifiers.md) | 8 | 0 |
 | [sql_set_operations](inventory/sql_set_operations.md) | 12 | 0 |
 | [storage_indexes](inventory/storage_indexes.md) | 308 | 0 |

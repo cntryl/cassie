@@ -264,6 +264,14 @@ pub(in crate::adapter) fn decode_expansion_factor(data_type: &DataType) -> usize
             }
         }
         DataType::Json | DataType::Jsonb => json::JSON_DECODE_EXPANSION_FACTOR,
+        DataType::Composite(_) => {
+            // The version, OID, revision and field count occupy 17 bytes. They
+            // rebuild an outer envelope and up to four inner entries, including
+            // the optional document-null slot list. Field backing, the list's
+            // growth and nested JSON remain covered by the per-byte decode bound.
+            let envelope = (5 * json::JSON_MAP_ENTRY_BYTES + 48).div_ceil(17);
+            envelope.max(json::JSON_DECODE_EXPANSION_FACTOR)
+        }
         DataType::Vector(_) => 10,
         DataType::Bytea => 3,
         _ => 2,
@@ -308,6 +316,28 @@ mod tests {
 
     fn controls_with_budget(query_memory_budget_bytes: usize) -> TestRequest {
         TestRequest::with_budget(query_memory_budget_bytes)
+    }
+
+    #[test]
+    fn should_pre_admit_the_composite_envelope_with_json_null_positions() {
+        // Arrange
+        use cassie_core::types::composite::{record_to_storage_json, RecordValue};
+        use cassie_core::types::{DataType, Value};
+
+        let record = RecordValue::anonymous(vec![
+            (Value::Json(serde_json::Value::Null), DataType::Jsonb),
+            (Value::Null, DataType::Jsonb),
+        ]);
+        let data_type = DataType::Composite(record.descriptor().clone());
+        let document = record_to_storage_json(&record);
+        let compact = crate::row_blob::encode_compact_value(&data_type, &document)
+            .expect("composite payload");
+
+        // Act
+        let admitted = super::decode_expansion_factor(&data_type) * compact.len();
+
+        // Assert
+        assert!(admitted >= super::json::retained_bytes(&document).expect("composite backing"));
     }
 
     #[test]

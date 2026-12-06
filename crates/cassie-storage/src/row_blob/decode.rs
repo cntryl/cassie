@@ -493,7 +493,8 @@ fn decode_composite<E>(
         return Err(invalid("composite field count exceeds remaining payload in row blob").into());
     }
     let mut fields = Vec::with_capacity(count);
-    for _ in 0..count {
+    let mut document_null_fields = Vec::new();
+    for slot in 0..count {
         let tag = payload.read_u8()?;
         let value = match tag {
             TYPE_NULL => {
@@ -507,21 +508,20 @@ fn decode_composite<E>(
             TYPE_COMPOSITE => decode_composite(&mut payload, decode_json, depth + 1)?,
             other => decode_value(other, &mut payload, decode_json)?,
         };
+        if tag == TYPE_JSON && value.is_null() {
+            document_null_fields.push(slot.into());
+        }
         fields.push(value);
     }
     if !payload.remaining().is_empty() {
         return Err(invalid("composite payload has unconsumed bytes").into());
     }
-    let mut body = serde_json::Map::new();
-    body.insert("oid".into(), oid.into());
-    body.insert("revision".into(), revision.into());
-    body.insert("fields".into(), fields.into());
-    let mut record = serde_json::Map::new();
-    record.insert(
-        cassie_core::types::composite::RECORD_STORAGE_KEY.into(),
-        body.into(),
-    );
-    Ok(record.into())
+    Ok(cassie_core::types::composite::wire::record_storage_json(
+        oid,
+        revision,
+        fields,
+        document_null_fields,
+    ))
 }
 
 fn decode_domain<E>(

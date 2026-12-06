@@ -1,7 +1,7 @@
-//! Checked comparison of visited JSON values in borrowed native arrays.
+//! Checked comparison of rich values in borrowed native arrays.
 use crate::app::CassieError;
 use crate::runtime::QueryExecutionControls;
-use crate::types::{SqlArray, Value};
+use crate::types::{typed::TypedValue, SqlArray, Value};
 use std::cmp::Ordering;
 
 #[cfg(test)]
@@ -49,6 +49,13 @@ pub(in crate::executor::filter) fn compare_arrays_controlled(
                     controls,
                 )?
                 .or_else(|| super::super::json_order::compare(left.as_str(), right.as_str()))
+            }
+            (Value::Typed(TypedValue::Record(left)), Value::Typed(TypedValue::Record(right))) => {
+                let left = crate::executor::semantic::record_value_key(left, Some(controls))?;
+                let right = crate::executor::semantic::record_value_key(right, Some(controls))?;
+                let order = left.cmp(&right);
+                controls.check_interruption()?;
+                Some(order)
             }
             _ => super::compare_elements(left, right),
         };

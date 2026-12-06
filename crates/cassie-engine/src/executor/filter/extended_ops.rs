@@ -1,6 +1,7 @@
 //! Binary operators over network, bit-string and `pg_lsn` operands.
 use super::{BinaryOp, QueryError, ScalarValue};
 use crate::app::CassieError;
+use crate::runtime::QueryExecutionControls;
 use crate::types::extended::{operations, TypeInputError, TypedOperator};
 use crate::types::typed::TypedValue;
 use crate::types::EnumValue;
@@ -55,6 +56,7 @@ pub(super) fn binary(
     left: &ScalarValue,
     op: &BinaryOp,
     right: &ScalarValue,
+    controls: Option<&QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     if matches!(op, BinaryOp::Quantified { .. }) {
         // `x op ANY|ALL (array)` unpacks the array first; each element then
@@ -71,7 +73,7 @@ pub(super) fn binary(
             }
         });
     }
-    if let Some(result) = comparison(left, op, right, null) {
+    if let Some(result) = comparison(left, op, right, null, controls) {
         return Some(result);
     }
     if null {
@@ -98,6 +100,7 @@ fn comparison(
     op: &BinaryOp,
     right: &ScalarValue,
     null: bool,
+    controls: Option<&QueryExecutionControls>,
 ) -> Option<Result<ScalarValue, QueryError>> {
     if !null {
         if let Some(Err(error)) = enum_label_input(left, right) {
@@ -112,7 +115,11 @@ fn comparison(
             ),
         ))));
     }
-    let ordering = || compare(left, right).ok_or_else(|| undefined(left, op, right));
+    let ordering = || {
+        compare_records(left, right, controls)?
+            .or_else(|| compare(left, right))
+            .ok_or_else(|| undefined(left, op, right))
+    };
     let ordered = |test: fn(std::cmp::Ordering) -> bool| {
         Some(if null {
             Ok(ScalarValue::Null)
@@ -141,6 +148,27 @@ fn comparison(
         }
         _ => None,
     }
+}
+
+pub(super) fn compare_records(
+    left: &ScalarValue,
+    right: &ScalarValue,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<Option<std::cmp::Ordering>, QueryError> {
+    let (
+        ScalarValue::Typed(TypedValue::Record(left)),
+        ScalarValue::Typed(TypedValue::Record(right)),
+    ) = (left, right)
+    else {
+        return Ok(None);
+    };
+    let left = crate::executor::semantic::record_value_key(left, controls)?;
+    let right = crate::executor::semantic::record_value_key(right, controls)?;
+    let order = left.cmp(&right);
+    if let Some(controls) = controls {
+        controls.check_interruption()?;
+    }
+    Ok(Some(order))
 }
 
 /// An enum compared with an untyped label: the label must be valid input for

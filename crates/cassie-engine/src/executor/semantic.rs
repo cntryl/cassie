@@ -2,7 +2,11 @@ pub(crate) use crate::types::semantic::*;
 
 use crate::app::CassieError;
 use crate::runtime::QueryExecutionControls;
-use crate::types::{DataType, Value};
+use crate::types::{
+    composite,
+    typed::{TypedKey, TypedValue},
+    DataType, Value,
+};
 
 /// Declared identities select semantic adapters; a JSON-looking TEXT stays TEXT.
 pub(crate) fn typed_value(
@@ -30,8 +34,69 @@ pub(crate) fn typed_value(
             "invalid input representation for type jsonb".into(),
         )
         .into()),
+        (Value::Typed(TypedValue::Record(record)), _) => record_value_key(record, controls)
+            .map(|key| SemanticValue::Typed(TypedKey::Record(key))),
+        (Value::Array(array), _) => {
+            // The caller admits the exact directory size. Collecting through
+            // Result loses the iterator's exact size and can overallocate.
+            let mut elements = Vec::new();
+            elements
+                .try_reserve_exact(array.elements().len())
+                .map_err(|error| {
+                    CassieError::ResourceLimit(format!("unable to retain array key: {error}"))
+                })?;
+            for element in array.elements() {
+                if let Some(controls) = controls {
+                    controls.check_interruption()?;
+                }
+                elements.push(typed_value(element, None, controls)?);
+            }
+            Ok(SemanticValue::SqlArray {
+                dimensions: array
+                    .dimensions()
+                    .iter()
+                    .map(|dimension| (dimension.length, dimension.lower_bound))
+                    .collect(),
+                elements,
+            })
+        }
         _ => Ok(SemanticValue::from_value(value)),
     }
+}
+
+pub(super) fn record_value_key(
+    record: &composite::RecordValue,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<composite::RecordKey, CassieError> {
+    let mut memory = controls
+        .filter(|_| composite::RecordKey::needs_jsonb_key_admission(record))
+        .map(|controls| {
+            let bytes = super::retained_memory::add(
+                composite::RecordKey::allocation_bound_with_check(record, &|| {
+                    controls.check_interruption()
+                })?,
+                composite::RecordKey::owner_bytes(),
+            )?;
+            controls.reserve_query_memory(bytes)
+        })
+        .transpose()?;
+    let key = composite::record_key_with_check(record, &|| {
+        controls.map_or(Ok(()), QueryExecutionControls::check_interruption)
+    })?;
+    if let Some(lease) = memory.as_mut() {
+        let retained =
+            super::retained_memory::add(key.retained_bytes(), composite::RecordKey::owner_bytes())?;
+        if retained > lease.bytes() {
+            return Err(CassieError::ResourceLimit(
+                "JSONB record key exceeded its admitted shape".into(),
+            ));
+        }
+        lease.shrink_to(retained);
+    }
+    Ok(match memory {
+        Some(lease) => key.with_reservation(lease.into_core()),
+        None => key,
+    })
 }
 
 pub(crate) fn jsonb_type(data_type: &DataType) -> bool {

@@ -12,146 +12,112 @@ pub(super) fn evaluate<R: RowAccess + ?Sized>(
     let ScalarValue::Array(array) = eval_scalar_with_context(row, array_expr, context)? else {
         return Ok(ScalarValue::Null);
     };
-    if array.is_empty() {
-        return Ok(ScalarValue::Null);
-    }
-    if subscripts.len() > array.dimensions().len() {
-        // PostgreSQL yields NULL for more index subscripts than dimensions and
-        // an empty array when any of the subscripts is a slice.
-        let sliced = subscripts
-            .iter()
-            .any(|subscript| matches!(subscript, ArraySubscript::Slice { .. }));
-        return Ok(if sliced {
-            ScalarValue::Array(SqlArray::empty())
-        } else {
-            ScalarValue::Null
-        });
+    if subscripts
+        .iter()
+        .any(|subscript| matches!(subscript, ArraySubscript::Slice { .. }))
+    {
+        return evaluate_slice(row, &array, subscripts, context);
     }
 
-    let mut fixed = Vec::with_capacity(subscripts.len());
-    let mut ranges = Vec::with_capacity(array.dimensions().len());
-    let mut has_slice = false;
-    for (dimension, subscript) in array.dimensions().iter().zip(subscripts) {
-        match subscript {
-            ArraySubscript::Index(expr) => {
-                let value = eval_scalar_with_context(row, expr, context)?;
-                let ScalarValue::Int(index) = value else {
-                    return Ok(ScalarValue::Null);
-                };
-                let index = i32::try_from(index).ok();
-                if index.is_none_or(|index| {
-                    index < dimension.lower_bound
-                        || index > dimension.lower_bound.saturating_add(dimension.length - 1)
-                }) {
-                    return Ok(ScalarValue::Null);
-                }
-                fixed.push(index);
-                ranges.push(None);
-            }
-            ArraySubscript::Slice { lower, upper } => {
-                has_slice = true;
-                fixed.push(None);
-                let lower = optional_bound(row, lower.as_ref(), dimension.lower_bound, context)?;
-                let upper = optional_bound(
-                    row,
-                    upper.as_ref(),
-                    dimension.lower_bound.saturating_add(dimension.length - 1),
-                    context,
-                )?;
-                let min = dimension.lower_bound;
-                let max = min.saturating_add(dimension.length - 1);
-                let start = lower.max(min);
-                let end = upper.min(max);
-                ranges.push((start <= end).then_some((start, end)));
-            }
-        }
-    }
-
-    let fully_indexed = !has_slice && subscripts.len() == array.dimensions().len();
-    if fully_indexed {
-        let indices = fixed.into_iter().flatten().collect::<Vec<_>>();
-        let Some(offset) = array.offset(&indices) else {
+    let mut indices = Vec::with_capacity(subscripts.len());
+    for subscript in subscripts {
+        let ArraySubscript::Index(expression) = subscript else {
+            unreachable!("slice subscripts use the slice evaluator");
+        };
+        let ScalarValue::Int(index) = eval_scalar_with_context(row, expression, context)? else {
             return Ok(ScalarValue::Null);
         };
-        return Ok(value_to_scalar(array.elements()[offset].clone()));
+        let Ok(index) = i32::try_from(index) else {
+            return Ok(ScalarValue::Null);
+        };
+        indices.push(index);
     }
-
-    slice_result(&array, &fixed, &ranges)
+    let Some(offset) = array.offset(&indices) else {
+        return Ok(ScalarValue::Null);
+    };
+    Ok(value_to_scalar(array.elements()[offset].clone()))
 }
 
-fn slice_result(
+fn evaluate_slice<R: RowAccess + ?Sized>(
+    row: &R,
     array: &SqlArray,
-    fixed: &[Option<i32>],
-    ranges: &[Option<(i32, i32)>],
+    subscripts: &[ArraySubscript],
+    context: EvalContext<'_>,
 ) -> Result<ScalarValue, QueryError> {
-    let mut output_dimensions = Vec::new();
-    for (index, dimension) in array.dimensions().iter().enumerate() {
-        if fixed.get(index).copied().flatten().is_some() {
-        } else {
-            let range = ranges.get(index).copied().flatten().unwrap_or((
-                dimension.lower_bound,
-                dimension.lower_bound.saturating_add(dimension.length - 1),
-            ));
-            output_dimensions.push(ArrayDimension {
-                length: range.1 - range.0 + 1,
-                lower_bound: range.0,
-            });
-        }
+    let mut ranges = Vec::with_capacity(array.dimensions().len().max(subscripts.len()));
+    for (index, subscript) in subscripts.iter().enumerate() {
+        let (min, max) = array
+            .dimensions()
+            .get(index)
+            .copied()
+            .map_or((1, 0), dimension_bounds);
+        let (lower, upper) = match subscript {
+            // Any slice makes a bare index an inclusive upper bound with lower bound one.
+            ArraySubscript::Index(expression) => {
+                (Some(1), slice_bound(row, Some(expression), max, context)?)
+            }
+            ArraySubscript::Slice { lower, upper } => (
+                slice_bound(row, lower.as_ref(), min, context)?,
+                slice_bound(row, upper.as_ref(), max, context)?,
+            ),
+        };
+        let (Some(lower), Some(upper)) = (lower, upper) else {
+            return Ok(ScalarValue::Null);
+        };
+        ranges.push((lower.max(min), upper.min(max)));
     }
-    if output_dimensions
-        .iter()
-        .any(|dimension| dimension.length <= 0)
-    {
+    if ranges.iter().any(|(start, end)| start > end) {
         return Ok(ScalarValue::Array(SqlArray::empty()));
     }
-    let mut elements = Vec::new();
-    for (offset, element) in array.elements().iter().enumerate() {
-        let coordinates = coordinates(offset, array.dimensions());
-        let selected = coordinates
+    ranges.extend(
+        array
+            .dimensions()
             .iter()
-            .enumerate()
-            .all(|(dimension_index, coordinate)| {
-                if let Some(Some(index)) = fixed.get(dimension_index) {
-                    coordinate == index
-                } else {
-                    let (start, end) = ranges
-                        .get(dimension_index)
-                        .copied()
-                        .flatten()
-                        .unwrap_or_else(|| {
-                            let dimension = array.dimensions()[dimension_index];
-                            (
-                                dimension.lower_bound,
-                                dimension.lower_bound + dimension.length - 1,
-                            )
-                        });
-                    (start..=end).contains(coordinate)
-                }
-            });
-        if selected {
-            elements.push(element.clone());
-        }
-    }
-    SqlArray::new(output_dimensions, elements)
+            .skip(subscripts.len())
+            .copied()
+            .map(dimension_bounds),
+    );
+    let dimensions = ranges
+        .iter()
+        .map(|(start, end)| ArrayDimension {
+            length: end - start + 1,
+            lower_bound: 1,
+        })
+        .collect();
+    let elements = array
+        .elements()
+        .iter()
+        .enumerate()
+        .filter(|(offset, _)| offset_in_slice(*offset, array.dimensions(), &ranges))
+        .map(|(_, element)| element.clone())
+        .collect();
+    SqlArray::new(dimensions, elements)
         .map(ScalarValue::Array)
         .map_err(|message| crate::app::CassieError::ArrayInput(message).into())
 }
 
-fn optional_bound<R: RowAccess + ?Sized>(
+fn dimension_bounds(dimension: ArrayDimension) -> (i32, i32) {
+    (
+        dimension.lower_bound,
+        dimension.lower_bound.saturating_add(dimension.length - 1),
+    )
+}
+
+fn slice_bound<R: RowAccess + ?Sized>(
     row: &R,
     expression: Option<&Expr>,
     default: i32,
     context: EvalContext<'_>,
-) -> Result<i32, QueryError> {
+) -> Result<Option<i32>, QueryError> {
     let Some(expression) = expression else {
-        return Ok(default);
+        return Ok(Some(default));
     };
     match eval_scalar_with_context(row, expression, context)? {
-        ScalarValue::Int(value) => i32::try_from(value).map_err(|_| {
+        ScalarValue::Int(value) => i32::try_from(value).map(Some).map_err(|_| {
             crate::app::CassieError::ArrayInput("array subscript is out of range".to_string())
                 .into()
         }),
-        ScalarValue::Null => Ok(default),
+        ScalarValue::Null => Ok(None),
         _ => Err(crate::app::CassieError::ArrayInput(
             "array subscript must be an integer".to_string(),
         )
@@ -159,17 +125,23 @@ fn optional_bound<R: RowAccess + ?Sized>(
     }
 }
 
-fn coordinates(mut offset: usize, dimensions: &[ArrayDimension]) -> Vec<i32> {
-    let mut coordinates = vec![0; dimensions.len()];
-    for index in (0..dimensions.len()).rev() {
-        let dimension = dimensions[index];
-        let length = usize::try_from(dimension.length).unwrap_or(1);
-        coordinates[index] = dimension
-            .lower_bound
-            .saturating_add(i32::try_from(offset % length).unwrap_or(0));
-        offset /= length;
-    }
-    coordinates
+fn offset_in_slice(
+    mut offset: usize,
+    dimensions: &[ArrayDimension],
+    ranges: &[(i32, i32)],
+) -> bool {
+    dimensions
+        .iter()
+        .zip(ranges)
+        .rev()
+        .all(|(dimension, &(start, end))| {
+            let length = usize::try_from(dimension.length).unwrap_or(1);
+            let coordinate = dimension
+                .lower_bound
+                .saturating_add(i32::try_from(offset % length).unwrap_or(0));
+            offset /= length;
+            (start..=end).contains(&coordinate)
+        })
 }
 
 fn value_to_scalar(value: Value) -> ScalarValue {

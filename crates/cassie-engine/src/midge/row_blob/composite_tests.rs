@@ -284,3 +284,49 @@ fn should_reject_payloads_nested_beyond_the_depth_limit() {
     // Assert
     assert!(result.is_err());
 }
+
+#[test]
+fn should_encode_json_document_null_with_its_own_record_tag() {
+    // Arrange
+    use crate::types::composite::record_to_storage_json;
+    use crate::types::{RecordValue, Value};
+
+    let mut descriptor = pair_type();
+    for field in &mut descriptor.fields {
+        field.data_type = DataType::Jsonb;
+    }
+    let record = RecordValue::new(
+        CompositeRef::new(descriptor.clone()),
+        vec![Value::Json(serde_json::Value::Null), Value::Null],
+    )
+    .expect("record");
+    let value = record_to_storage_json(&record);
+    let legacy = record_json(
+        descriptor.oid,
+        &[serde_json::Value::Null, serde_json::Value::Null],
+    );
+
+    // Act
+    let (_, payload) = encode_composite(&descriptor, &value).expect("encode record");
+    let (_, legacy_payload) = encode_composite(&descriptor, &legacy).expect("encode legacy record");
+    let decoded = decode_payload(&payload, None, 0).expect("decode record");
+    let legacy_decoded = decode_payload(&legacy_payload, None, 0).expect("decode legacy record");
+
+    // Assert
+    assert_eq!(
+        &payload[17..],
+        &[
+            super::super::TYPE_JSON,
+            4,
+            b'n',
+            b'u',
+            b'l',
+            b'l',
+            TYPE_NULL,
+            0
+        ]
+    );
+    assert_eq!(&legacy_payload[17..], &[TYPE_NULL, 0, TYPE_NULL, 0]);
+    assert_eq!(decoded, value);
+    assert_eq!(legacy_decoded, legacy);
+}

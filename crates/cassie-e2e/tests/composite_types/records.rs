@@ -177,3 +177,70 @@ fn should_render_records_through_quote_nullable_as_a_literal() {
     // Assert
     assert_eq!(text, Some("'(1,2)'".to_owned()));
 }
+
+#[test]
+fn should_use_exact_jsonb_numeric_identity_in_record_keys() {
+    // Arrange
+    let fixture = sql_fixture(
+        "composite-jsonb-numeric-identity",
+        &["CREATE TYPE json_record AS (j JSONB)"],
+    );
+
+    // Act
+    let equalities = fixture.rows(
+        r#"SELECT ROW('{"a":1}'::jsonb)::json_record = ROW('{"a":1.00}'::jsonb)::json_record,
+                  ROW('{"a":9007199254740992.1}'::jsonb)::json_record <
+                       ROW('{"a":9007199254740992.2}'::jsonb)::json_record,
+                  ROW('null'::jsonb)::json_record = ROW(NULL)::json_record"#,
+    );
+    let distinct = fixture.rows(
+        r#"SELECT COUNT(DISTINCT r) FROM (VALUES
+            (ROW('{"a":[1.00]}'::jsonb)::json_record),
+            (ROW('{"a":[1e0]}'::jsonb)::json_record),
+            (ROW('{"a":[1.01]}'::jsonb)::json_record)
+        ) AS t(r)"#,
+    );
+
+    // Assert
+    assert_eq!(
+        equalities,
+        vec![vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(false)
+        ]]
+    );
+    assert_eq!(distinct, vec![vec![Value::Int64(2)]]);
+}
+
+#[test]
+fn should_distinguish_inline_jsonb_null_from_sql_null() {
+    // Arrange
+    let fixture = sql_fixture(
+        "composite-inline-jsonb-null",
+        &["CREATE TYPE json_record AS (j JSONB)"],
+    );
+
+    // Act
+    let values = fixture.rows(
+        "SELECT (r).j IS NULL, jsonb_typeof((r).j), r::text
+           FROM (VALUES
+               (1, ROW('null'::jsonb)::json_record),
+               (2, ROW(NULL)::json_record)
+           ) AS inline_records(ordinal, r)
+           ORDER BY ordinal",
+    );
+
+    // Assert
+    assert_eq!(
+        values,
+        vec![
+            vec![
+                Value::Bool(false),
+                Value::from("null"),
+                Value::from("(null)"),
+            ],
+            vec![Value::Bool(true), Value::Null, Value::from("()")],
+        ]
+    );
+}

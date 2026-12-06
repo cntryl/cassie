@@ -56,6 +56,16 @@ pub(super) fn binary_scalar_with_resources(
     {
         return result;
     }
+    if let BinaryOp::Quantified { comparison, all } = op {
+        return super::quantified_array::evaluate(left, comparison, *all, right, controls);
+    }
+    if let (ScalarValue::Typed(left_record), ScalarValue::Typed(right_record)) = (left, right) {
+        if left_record.as_record().is_some() && right_record.as_record().is_some() {
+            if let Some(result) = super::extended_ops::binary(left, op, right, controls) {
+                return result;
+            }
+        }
+    }
     binary_scalar(left, op, right)
 }
 
@@ -73,7 +83,7 @@ pub(super) fn binary_scalar(
     if let Some(result) = json_operator(left, op, right) {
         return result;
     }
-    if let Some(result) = super::extended_ops::binary(left, op, right) {
+    if let Some(result) = super::extended_ops::binary(left, op, right, None) {
         return result;
     }
     if let Some(result) = super::numeric_ops::arithmetic(left, op, right) {
@@ -81,7 +91,7 @@ pub(super) fn binary_scalar(
     }
     let result = match op {
         BinaryOp::Quantified { comparison, all } => {
-            super::quantified_array::evaluate(left, comparison, *all, right)?
+            super::quantified_array::evaluate(left, comparison, *all, right, None)?
         }
         BinaryOp::JsonbCompare { comparison } => return super::json_order::evaluate(left, *comparison, right),
         BinaryOp::Typed { .. } => {

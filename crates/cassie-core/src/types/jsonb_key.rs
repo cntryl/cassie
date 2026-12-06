@@ -4,13 +4,44 @@ use std::hash::{Hash, Hasher};
 
 use num_bigint::BigInt;
 
-use crate::app::CassieError;
-use crate::runtime::QueryExecutionControls;
 use crate::types::extended::numeric::{decimal, NumericKey};
 use crate::types::extended::TypeInputError;
 
+/// Token shared by scalar and record JSONB comparisons.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Token {
+    Null,
+    String(String),
+    Number(Number),
+    Bool(bool),
+    Array(usize),
+    Object(usize),
+    Field(String),
+}
+
+impl Token {
+    /// Owned bytes outside the inline token slot.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        match self {
+            Self::String(text) | Self::Field(text) => text.capacity(),
+            Self::Number(number) => number.heap_bytes(),
+            _ => 0,
+        }
+    }
+}
+
+/// Compares normalized document streams with PostgreSQL's empty-array ordering.
+#[must_use]
+pub fn compare_tokens(left: &[Token], right: &[Token]) -> Ordering {
+    let empty_array = |tokens: &[Token]| matches!(tokens.first(), Some(Token::Array(0)));
+    empty_array(right)
+        .cmp(&empty_array(left))
+        .then_with(|| left.cmp(right))
+}
+
 #[derive(Debug, Clone)]
-pub(super) struct Number {
+pub struct Number {
     native: NumericKey,
     digits: String,
     sign: i8,
@@ -18,11 +49,14 @@ pub(super) struct Number {
 }
 
 impl Number {
-    // Input is a serde_json Number, so JSON grammar (including finite-only) is validated.
-    pub(super) fn from_validated(
+    /// Normalizes the decimal token without expanding its exponent.
+    ///
+    /// # Errors
+    /// Returns a numeric input error or an interruption from `check`.
+    pub fn from_validated<E: From<TypeInputError>>(
         text: &str,
-        controls: Option<&QueryExecutionControls>,
-    ) -> Result<Self, CassieError> {
+        check: impl Fn() -> Result<(), E>,
+    ) -> Result<Self, E> {
         let parts = decimal::json_parts(text)?;
         let negative = parts.negative;
         let scale = parts.shape.scale;
@@ -34,7 +68,7 @@ impl Number {
             .enumerate()
         {
             if index % 256 == 0 {
-                check(controls)?;
+                check()?;
             }
             digits.push(char::from(byte));
         }
@@ -56,7 +90,7 @@ impl Number {
         digits.drain(end..);
         digits.drain(..first);
         let weight = i64::try_from(digits.len()).map_err(|_| overflow())? + canonical_exponent;
-        let magnitude = coefficient_integer(&digits, controls)?;
+        let magnitude = coefficient_integer(&digits, check)?;
         let mantissa = if negative { -magnitude } else { magnitude };
         Ok(Self {
             native: NumericKey::Finite {
@@ -69,7 +103,9 @@ impl Number {
         })
     }
 
-    pub(super) fn heap_bytes(&self) -> usize {
+    /// Backing retained by this coefficient key.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
         // BigInt's base-2^32 backing fits below one byte per decimal digit plus one limb.
         self.digits
             .capacity()
@@ -117,16 +153,13 @@ impl Ord for Number {
     }
 }
 
-fn overflow() -> CassieError {
-    TypeInputError::new("22003", "value overflows numeric format".into()).into()
+fn overflow() -> TypeInputError {
+    TypeInputError::new("22003", "value overflows numeric format".into())
 }
 
 // Small-radix chunks preserve interruption boundaries during coefficient construction.
 // The lease admits digit text and old/new BigInt limb backing before this loop.
-fn coefficient_integer(
-    digits: &str,
-    controls: Option<&QueryExecutionControls>,
-) -> Result<BigInt, CassieError> {
+fn coefficient_integer<E>(digits: &str, check: impl Fn() -> Result<(), E>) -> Result<BigInt, E> {
     let first = (digits.len() - 1) % 9 + 1;
     let (head, tail) = digits.as_bytes().split_at(first);
     let chunk_value = |chunk: &[u8]| {
@@ -136,13 +169,10 @@ fn coefficient_integer(
     };
     let mut value = BigInt::from(chunk_value(head));
     for chunk in tail.as_chunks::<9>().0 {
-        check(controls)?;
+        check()?;
         value *= 1_000_000_000_u32;
         value += chunk_value(chunk);
     }
-    check(controls)?;
+    check()?;
     Ok(value)
-}
-fn check(controls: Option<&QueryExecutionControls>) -> Result<(), CassieError> {
-    controls.map_or(Ok(()), QueryExecutionControls::check_interruption)
 }

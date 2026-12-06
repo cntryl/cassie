@@ -4,13 +4,15 @@
 //! true and ALL is false when one compares false; an undecided NULL
 //! comparison leaves the result unknown, and the empty array yields false for
 //! ANY and true for ALL.
-use super::{binary_scalar, BinaryOp, PredicateResult, QueryError, ScalarValue};
+use super::{BinaryOp, PredicateResult, QueryError, ScalarValue};
+use crate::runtime::QueryExecutionControls;
 
 pub(super) fn evaluate(
     left: &ScalarValue,
     comparison: &BinaryOp,
     all: bool,
     right: &ScalarValue,
+    controls: Option<&QueryExecutionControls>,
 ) -> Result<ScalarValue, QueryError> {
     let Some(elements) = elements(right)? else {
         return Ok(ScalarValue::Null);
@@ -21,10 +23,14 @@ pub(super) fn evaluate(
         PredicateResult::False
     };
     for element in &elements {
+        if let Some(controls) = controls {
+            controls.check_interruption()?;
+        }
         let element = coerced(left, element);
         match (
             all,
-            binary_scalar(left, comparison, &element)?.predicate_result()?,
+            super::binary::binary_scalar_with_controls(left, comparison, &element, controls)?
+                .predicate_result()?,
         ) {
             (false, PredicateResult::True) => return Ok(ScalarValue::Bool(true)),
             (true, PredicateResult::False) => return Ok(ScalarValue::Bool(false)),

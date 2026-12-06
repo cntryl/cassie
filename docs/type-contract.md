@@ -355,6 +355,25 @@ uses 2249/contextual typmod. Domain output uses base codecs where SQL resolution
 flattens it. Catalog/schema/constraint/row changes publish in one family and survive
 restart/image restore; failed validation publishes nothing.
 
+#### JSON document null in stored composite fields (#1720)
+
+A stored composite distinguishes SQL NULL fields from JSON or JSONB document
+null. The existing CRB1 composite v1 field framing encodes SQL NULL with the
+null tag and a document null with the JSON tag and `null` payload. The record
+carrier retains that distinction using optional physical field indexes in its
+private metadata, outside user documents. Decoders recover the distinction from
+the field tag. Older payloads with the null tag continue to read as SQL NULL.
+Previously written document nulls that used the null tag read as SQL NULL.
+Dropped and missing physical slots continue to read as SQL NULL. This contract
+uses the current tags and version and requires no storage migration.
+
+#### JSONB value identity in records (#1721)
+
+Record comparison, grouping and DISTINCT use the same exact decimal and document
+ordering as a standalone JSONB value for each declared JSONB field. Numeric
+spelling remains available for output. SQL NULL fields keep their record ordering
+and JSON document null remains a JSONB value.
+
 #### #828 increment 1 status (composite types and ROW)
 
 Increment 1 implements `CREATE TYPE [schema.]name AS (field type, ...)`,

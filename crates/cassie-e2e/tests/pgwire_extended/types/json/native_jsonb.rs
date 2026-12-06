@@ -252,3 +252,44 @@ fn should_reject_invalid_native_jsonb_given_text_parameters_when_the_connection_
         assert_eq!(wire::data_rows(&frames[1]), vec![vec![Some("7".into())]]);
     }
 }
+
+#[test]
+fn should_preserve_jsonb_object_identity_across_derived_and_cte_outputs() {
+    // Arrange
+    let queries = [
+        r#"SELECT doc::text, jsonb_typeof(doc), doc -> 'k', doc ->> 'k'
+           FROM (SELECT '{"k":1}'::jsonb AS doc) s"#,
+        r#"WITH s AS (SELECT '{"k":1}'::jsonb AS doc)
+           SELECT doc::text, jsonb_typeof(doc), doc -> 'k', doc ->> 'k' FROM s"#,
+    ];
+    let cycles = queries
+        .into_iter()
+        .map(|sql| fixture::execute_cycle(sql, None, 0, true))
+        .collect();
+
+    // Act
+    let batches = fixture::run_cycles("native-jsonb-nested-projection", &[], cycles);
+
+    // Assert
+    let expected_row = vec![vec![
+        Some(r#"{"k": 1}"#.to_owned()),
+        Some("object".to_owned()),
+        Some("1".to_owned()),
+        Some("1".to_owned()),
+    ]];
+    for frames in batches {
+        fixture::assert_success(&frames);
+        let (_, description) = frames
+            .iter()
+            .find(|(tag, _)| *tag == b'T')
+            .expect("nested JSONB descriptor");
+        assert_eq!(
+            wire::parse_row_description(description)
+                .iter()
+                .map(|column| column.type_oid)
+                .collect::<Vec<_>>(),
+            [25, 25, 3802, 25]
+        );
+        assert_eq!(wire::data_rows(&frames), expected_row);
+    }
+}

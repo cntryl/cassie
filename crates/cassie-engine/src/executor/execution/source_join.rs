@@ -1,7 +1,8 @@
 use super::{
-    batch, catalog, check_timeout, combine_rows, execute_query_source_in_scope, filter, qualify_row,
-    row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow, CteContext, Expr, JoinKind,
-    LogicalPlan, QueryError, QuerySource, SourceExecution, SourceExecutionEnv, SourceRowScope, Value,
+    batch, catalog, check_timeout, combine_rows, execute_query_source_in_scope, filter,
+    qualify_row, row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow, CteContext,
+    Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution, SourceExecutionEnv,
+    SourceRowScope, Value,
 };
 use crate::app::CassieSession;
 use crate::executor::semantic::SemanticKey;
@@ -345,10 +346,7 @@ fn execute_lateral_join<'a>(
             // No right row can satisfy a failed preserved-side conjunct: an inner join drops
             // the row and a left join null-extends it, both without expanding the right side.
             if matches!(spec.kind, JoinKind::Left) {
-                joined.try_push_combined(left_row, &right_template, || {
-                    check_timeout(env.controls)?;
-                    Ok(Some(combine_rows(left_row, &right_template)?))
-                })?;
+                push_null_extended_row(env, &mut joined, left_row, &right_template)?;
                 if joined.len() >= output_budget {
                     break;
                 }
@@ -404,10 +402,7 @@ fn execute_lateral_join<'a>(
         }
 
         if !matched && matches!(spec.kind, JoinKind::Left | JoinKind::Full) {
-            joined.try_push_combined(left_row, &right_template, || {
-                check_timeout(env.controls)?;
-                Ok(Some(combine_rows(left_row, &right_template)?))
-            })?;
+            push_null_extended_row(env, &mut joined, left_row, &right_template)?;
             if joined.len() >= output_budget {
                 break;
             }
@@ -426,6 +421,19 @@ fn execute_lateral_join<'a>(
             },
         ),
     )
+}
+
+fn push_null_extended_row(
+    env: &SourceExecutionEnv<'_>,
+    joined: &mut JoinRows,
+    left_row: &BatchRow,
+    right_template: &BatchRow,
+) -> Result<(), QueryError> {
+    joined.try_push_combined(left_row, right_template, || {
+        check_timeout(env.controls)?;
+        Ok(Some(combine_rows(left_row, right_template)?))
+    })?;
+    Ok(())
 }
 
 #[derive(Clone, Copy)]

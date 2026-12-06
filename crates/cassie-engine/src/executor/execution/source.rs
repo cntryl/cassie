@@ -222,19 +222,7 @@ pub(super) fn execute_query_source_in_scope(
                 row_budget,
                 traversal,
             )?;
-            let owned = batches
-                .iter()
-                .flatten()
-                .any(|row| row.query_memory().is_some() || row.operator_memory().is_some());
-            let batches = if owned {
-                let (qualifier, _scratch) = source_qualification::alias_qualifier(env, alias)?;
-                source_qualification::qualify_owned(env, batches, &qualifier)?
-            } else {
-                source_rows::qualify_batches(
-                    batches,
-                    &crate::sql::binder::alias_row_qualifier(alias),
-                )
-            };
+            let batches = qualify_alias_source(env, batches, alias)?;
             Ok((batches, text_fields))
         }
         QuerySource::Collection(name) => {
@@ -305,6 +293,26 @@ pub(super) fn execute_query_source_in_scope(
         source_shape::attach_types(env, source, cte_context, &mut batches)?;
     }
     Ok((batches, text_fields))
+}
+
+fn qualify_alias_source(
+    env: &SourceExecutionEnv<'_>,
+    batches: Vec<Batch>,
+    alias: &str,
+) -> Result<Vec<Batch>, QueryError> {
+    let owned = batches
+        .iter()
+        .flatten()
+        .any(|row| row.query_memory().is_some() || row.operator_memory().is_some());
+    if owned {
+        let (qualifier, _scratch) = source_qualification::alias_qualifier(env, alias)?;
+        source_qualification::qualify_owned(env, batches, &qualifier)
+    } else {
+        Ok(source_rows::qualify_batches(
+            batches,
+            &crate::sql::binder::alias_row_qualifier(alias),
+        ))
+    }
 }
 
 fn execute_collection_source(

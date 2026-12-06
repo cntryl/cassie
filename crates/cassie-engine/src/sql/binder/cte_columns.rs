@@ -1,6 +1,107 @@
-//! CTE column aliases and their ordered row shape.
+//! Bind CTE declarations and expose their ordered row shape.
 
-use super::{CassieError, Catalog, CteQuery, HashMap, QuerySource};
+use super::super::bind_recursive_cte_query;
+use super::{
+    BindingContext, CassieError, Catalog, CteQuery, CteScope, HashMap, HashSet, QuerySource,
+};
+use crate::sql::ast::CommonTableExpression;
+
+pub(super) fn bind_declarations(
+    ctes: Vec<CommonTableExpression>,
+    recursive_with: bool,
+    catalog: &Catalog,
+    scope: &mut CteScope<'_>,
+    lateral_fields: &HashSet<String>,
+    context: &BindingContext,
+) -> Result<Vec<CommonTableExpression>, CassieError> {
+    let mut local_names = HashSet::new();
+    let mut bound_ctes = Vec::with_capacity(ctes.len());
+    for cte in ctes {
+        let cte_name = cte.name.as_str();
+        let cte_key = register_cte_name(cte_name, &mut local_names)?;
+
+        let declared_aliases = cte.aliases.clone();
+        let query = match cte.query {
+            CteQuery::Simple(next) => {
+                reject_recursive_self_reference(recursive_with, cte_name, next.as_ref())?;
+                CteQuery::Simple(Box::new(super::super::cte_bodies::bind_simple_body(
+                    *next,
+                    catalog,
+                    scope,
+                    lateral_fields,
+                    context,
+                )?))
+            }
+            CteQuery::Recursive {
+                operator,
+                base,
+                recursive,
+            } => bind_recursive_cte_query(
+                CteQuery::Recursive {
+                    operator,
+                    base,
+                    recursive,
+                },
+                &declared_aliases,
+                catalog,
+                scope,
+                cte_name,
+                &super::super::recursive::RecursiveCteClauses {
+                    search: cte.search.as_ref(),
+                    cycle: cte.cycle.as_ref(),
+                },
+                context,
+            )?,
+        };
+
+        let (_, stored_aliases) =
+            cte_column_aliases(&cte.name, &declared_aliases, &query, &bound_ctes, catalog)?;
+        let bound_cte = crate::sql::ast::CommonTableExpression {
+            name: cte.name,
+            aliases: stored_aliases,
+            query,
+            materialization: cte.materialization,
+            search: cte.search,
+            cycle: cte.cycle,
+        };
+        let declaration = binding(&bound_cte, scope, catalog, context)?;
+        scope.insert(cte_key, declaration);
+        bound_ctes.push(bound_cte);
+    }
+    Ok(bound_ctes)
+}
+
+fn register_cte_name(name: &str, local_names: &mut HashSet<String>) -> Result<String, CassieError> {
+    if name.is_empty() {
+        return Err(CassieError::Planner("CTE name cannot be empty".into()));
+    }
+    let normalized = name.to_owned();
+    if !local_names.insert(normalized.clone()) {
+        return Err(crate::app::DiagnosticError::new(
+            "42712",
+            format!("WITH query name \"{name}\" specified more than once"),
+        )
+        .into());
+    }
+    Ok(normalized)
+}
+
+fn reject_recursive_self_reference(
+    recursive: bool,
+    cte_name: &str,
+    query: &crate::sql::ast::ParsedStatement,
+) -> Result<(), CassieError> {
+    if recursive && super::super::recursive_cte_references_self(query, cte_name) {
+        return Err(crate::app::DiagnosticError::new(
+            "42P19",
+            format!(
+                "recursive query \"{cte_name}\" does not have the form non-recursive-term UNION [ALL] recursive-term"
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
 
 /// Delimited CTE names need the same component-preserving row qualifier as an
 /// explicit same-name alias. Keep producer identity on the inner Cte source.

@@ -35,3 +35,67 @@ fn should_preserve_nondefault_bounds_in_int4_array_text_bind() {
         vec![vec![Some("[0:2]={10,20,30}".to_owned())]]
     );
 }
+
+#[test]
+fn should_distinguish_empty_slices_from_null_arrays_and_bounds() {
+    // Arrange
+    let cycle = fixture::execute_cycle(
+        "SELECT (ARRAY[]::int[])[1:2]::text, (ARRAY[7])[2:3]::text, \
+                (NULL::int[])[1:2]::text, (ARRAY[7])[NULL:1]::text, \
+                (ARRAY[]::int[])[1:NULL]::text, (ARRAY[7])[:]::text",
+        None,
+        0,
+        true,
+    );
+
+    // Act
+    let batches = fixture::run_cycles("array-slice-empty-and-null", &[], vec![cycle]);
+
+    // Assert
+    fixture::assert_success(&batches[0]);
+    assert_eq!(
+        wire::data_rows(&batches[0]),
+        vec![vec![
+            Some("{}".into()),
+            Some("{}".into()),
+            None,
+            None,
+            None,
+            Some("{7}".into()),
+        ]]
+    );
+}
+
+#[test]
+fn should_rebase_all_slice_dimensions_and_keep_element_subscripts() {
+    // Arrange
+    let cycle = fixture::execute_cycle(
+        "SELECT ('[0:2]={4,5,6}'::int[])[0:1]::text, \
+                array_lower(('[0:2]={4,5,6}'::int[])[0:1], 1), \
+                (ARRAY[[1,2],[3,4]])[2][1:2]::text, \
+                (ARRAY[[1,2],[3,4]])[1:1]::text, \
+                (ARRAY[[1,2],[3,4]])[2] IS NULL, \
+                (ARRAY[[1,2],[3,4]])[2][1], ('[0:2]={4,5,6}'::int[])[0]",
+        None,
+        0,
+        true,
+    );
+
+    // Act
+    let batches = fixture::run_cycles("array-slice-mixed-dimensions", &[], vec![cycle]);
+
+    // Assert
+    fixture::assert_success(&batches[0]);
+    assert_eq!(
+        wire::data_rows(&batches[0]),
+        vec![vec![
+            Some("{4,5}".into()),
+            Some("1".into()),
+            Some("{{1,2},{3,4}}".into()),
+            Some("{{1,2}}".into()),
+            Some("t".into()),
+            Some("3".into()),
+            Some("4".into()),
+        ]]
+    );
+}

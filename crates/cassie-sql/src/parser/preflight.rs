@@ -26,6 +26,11 @@ pub fn preflight_sql(sql: &str) -> Result<(), SqlError> {
         )));
     }
 
+    if sql.contains('\0') {
+        return Err(SqlError::syntax(
+            "SQL text contains a null character".into(),
+        ));
+    }
     let bytes = sql.as_bytes();
     let mut state = ScanState::Normal;
     let mut index = 0_usize;

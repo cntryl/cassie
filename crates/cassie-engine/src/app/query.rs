@@ -14,7 +14,8 @@ use super::{
 // Catalog read-model schemas and scalar helper signatures share this rebuildable compiled-plan cache epoch.
 // Exact admitted parameter OIDs and distinct JSONB semantics also namespace rebuildable plans.
 // Graph identifier binding and typed key-part argument admission require fresh bound plans.
-const PLAN_CACHE_COST_MODEL_VERSION: u32 = 37;
+// Nested output shapes and wildcard positions are resolved by the binder.
+const PLAN_CACHE_COST_MODEL_VERSION: u32 = 38;
 
 pub(super) struct QueryCacheContext {
     pub(super) is_select: bool,

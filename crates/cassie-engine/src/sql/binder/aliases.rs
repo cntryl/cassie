@@ -216,6 +216,9 @@ fn ambiguous_field(namespace: &Namespace, field: &str) -> bool {
 }
 
 fn reference(name: &str, namespaces: &[Namespace], single: bool) -> Result<String, CassieError> {
+    if crate::sql::projection_slot::ProjectionSlot::parse(name).is_some() {
+        return Ok(name.to_string());
+    }
     let path = ColumnIdentifierPath::parse(name).map_err(CassieError::Planner)?;
     let field = path.field_lookup_key();
     if path.is_qualified() && path.namespace_qualifier().is_none() {
@@ -325,6 +328,9 @@ fn reference_with_outer(
     single: bool,
     lateral_fields: &std::collections::HashSet<String>,
 ) -> Result<String, CassieError> {
+    if crate::sql::projection_slot::ProjectionSlot::parse(name).is_some() {
+        return Ok(name.to_string());
+    }
     let path = ColumnIdentifierPath::parse(name).map_err(CassieError::Planner)?;
     if let Some(qualifier) = path.namespace_qualifier() {
         let claimed_here = spaces
@@ -513,6 +519,8 @@ pub(super) fn lower_select(
             continue;
         }
         match &mut item {
+            SelectItem::Column { name, .. }
+                if crate::sql::projection_slot::ProjectionSlot::parse(name).is_some() => {}
             SelectItem::Column { name, alias } => {
                 let output = ColumnIdentifierPath::parse(name)
                     .map_err(CassieError::Planner)?
@@ -799,17 +807,33 @@ fn expand_wildcard(
     single: bool,
     has_declared_id: bool,
 ) {
+    use std::collections::HashMap;
+
     for space in spaces {
+        let mut widths = HashMap::new();
+        for (_, physical) in &space.fields {
+            *widths.entry(physical.as_str()).or_insert(0usize) += 1;
+        }
+        let mut positions = HashMap::new();
         for (visible, physical) in &space.fields {
             if has_declared_id && physical == "_id" {
                 continue;
             }
+            let name = if single {
+                physical.clone()
+            } else {
+                format!("{}.{}", space.qualifier, physical)
+            };
+            let name = if widths.get(physical.as_str()).copied().unwrap_or(0) > 1 {
+                let position = positions.entry(physical.as_str()).or_insert(0usize);
+                let bound = crate::sql::projection_slot::encode(&name, *position);
+                *position += 1;
+                bound
+            } else {
+                name
+            };
             projection.push(SelectItem::Column {
-                name: if single {
-                    physical.clone()
-                } else {
-                    format!("{}.{}", space.qualifier, physical)
-                },
+                name,
                 alias: Some(
                     ColumnIdentifierPath::parse(visible)
                         .map_or_else(|_| visible.clone(), |path| path.declared_name()),
@@ -857,7 +881,6 @@ pub(super) fn qualified_wildcard_projection_items(
     source: &QuerySource,
     catalog: &Catalog,
     scope: &CteScope<'_>,
-    schema: &Schema,
 ) -> Result<Vec<SelectItem>, CassieError> {
     let mut spaces = Vec::new();
     namespaces(source, catalog, scope, &mut spaces)?;
@@ -869,27 +892,12 @@ pub(super) fn qualified_wildcard_projection_items(
         })
     });
     let mut projection = Vec::new();
-    for (visible, physical) in &namespace.fields {
-        if has_declared_id && physical == "_id" {
-            continue;
-        }
-        let qualified = format!("{}.{}", namespace.qualifier, physical);
-        let has_qualified_field = schema.fields.iter().any(|field| {
-            ColumnIdentifierPath::reference_field_key(&field.name)
-                == ColumnIdentifierPath::reference_field_key(&qualified)
-        });
-        projection.push(SelectItem::Column {
-            name: if has_qualified_field {
-                qualified
-            } else {
-                physical.clone()
-            },
-            alias: Some(
-                ColumnIdentifierPath::parse(visible)
-                    .map_or_else(|_| visible.clone(), |path| path.declared_name()),
-            ),
-        });
-    }
+    expand_wildcard(
+        &mut projection,
+        std::slice::from_ref(namespace),
+        false,
+        has_declared_id,
+    );
     Ok(projection)
 }
 

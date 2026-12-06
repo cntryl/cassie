@@ -447,7 +447,6 @@ fn infer_select_projection_schema(
                     wildcard_context.source,
                     wildcard_context.catalog,
                     wildcard_context.cte_scope,
-                    wildcard_context.lookup,
                 )?
             }
             _ => std::slice::from_ref(item).to_vec(),
@@ -467,6 +466,11 @@ fn infer_select_projection_schema(
 }
 
 pub(super) fn schema_field_type(schema: &Schema, name: &str) -> Option<DataType> {
+    if let Some(slot) = crate::sql::projection_slot::ProjectionSlot::parse(name) {
+        return slot
+            .schema_field(&schema.fields, |field| &field.name)
+            .map(|field| field.data_type.clone());
+    }
     let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
     let field_key = column.field_lookup_key();
     schema

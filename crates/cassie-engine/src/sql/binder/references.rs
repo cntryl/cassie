@@ -180,6 +180,13 @@ pub(super) fn validate_column_reference(
     projection_aliases: &HashSet<String>,
     allow_projection_alias: bool,
 ) -> Result<(), CassieError> {
+    if let Some(slot) = crate::sql::projection_slot::ProjectionSlot::parse(name) {
+        return if known_fields.contains(slot.column) || known_fields.contains("*") {
+            Ok(())
+        } else {
+            Err(CassieError::UndefinedColumn(slot.column.to_owned()))
+        };
+    }
     if known_fields.contains(&format!("__cassie_ambiguous__.{name}")) {
         return Err(CassieError::AmbiguousColumn(name.to_string()));
     }

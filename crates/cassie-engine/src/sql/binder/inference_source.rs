@@ -8,13 +8,8 @@ pub(super) struct SourceSchemas {
 }
 
 impl SourceSchemas {
-    fn unqualified(output: Schema) -> Self {
-        let lookup = output.clone();
-        Self { output, lookup }
-    }
-
-    fn qualified(output: Schema, qualifier: &str) -> Self {
-        let lookup = qualify_schema(&output, qualifier);
+    fn new(output: Schema, qualifier: Option<&str>) -> Self {
+        let lookup = qualifier.map_or_else(|| output.clone(), |name| qualify_schema(&output, name));
         Self { output, lookup }
     }
 }
@@ -68,111 +63,100 @@ pub(super) fn infer_source_schemas(
     parameter_types: &[i32],
     outer_fields: Option<&Schema>,
 ) -> Result<SourceSchemas, CassieError> {
-    let inferred =
-        match source {
-            QuerySource::Values { rows } => SourceSchemas::unqualified(
-                super::super::values::schema(rows, user_functions, parameter_types)?,
-            ),
-            QuerySource::Aliased {
+    let inferred = match source {
+        QuerySource::Values { rows } => SourceSchemas::new(
+            super::super::values::schema(rows, user_functions, parameter_types)?,
+            None,
+        ),
+        QuerySource::Aliased {
+            source,
+            alias,
+            column_aliases,
+        } => {
+            let SourceSchemas {
+                mut output,
+                mut lookup,
+            } = infer_source_schemas(
                 source,
-                alias,
-                column_aliases,
-            } => {
-                let SourceSchemas {
-                    mut output,
-                    mut lookup,
-                } = infer_source_schemas(
+                catalog,
+                cte_schemas,
+                user_functions,
+                false,
+                parameter_types,
+                outer_fields,
+            )?;
+            preserve_alias_identity(source, catalog, &mut lookup);
+            let lookup = qualify_schema(&lookup, &super::super::aliases::qualifier(alias));
+            for (field, alias) in output.fields.iter_mut().zip(column_aliases) {
+                field.name.clone_from(alias);
+            }
+            SourceSchemas { output, lookup }
+        }
+        QuerySource::TableSample { source, .. } => infer_source_schemas(
+            source,
+            catalog,
+            cte_schemas,
+            user_functions,
+            qualify,
+            parameter_types,
+            outer_fields,
+        )?,
+        QuerySource::Collection(name) => {
+            let output = collection_schema(catalog, cte_schemas, name)?;
+            SourceSchemas::new(output, qualify.then_some(name.as_str()))
+        }
+        QuerySource::Cte(name) => {
+            let output = cte_schemas
+                .get(name)
+                .cloned()
+                .ok_or_else(|| CassieError::CollectionNotFound(name.clone()))?;
+            let qualifier = qualify.then(|| crate::sql::cte_identity::qualifier(name));
+            SourceSchemas::new(output, qualifier.as_deref())
+        }
+        QuerySource::SingleRow => SourceSchemas::new(Schema { fields: Vec::new() }, None),
+        QuerySource::TableFunction { name, .. } => {
+            let output = Schema {
+                fields: super::super::table_functions::typed_columns(
                     source,
-                    catalog,
-                    cte_schemas,
-                    user_functions,
-                    false,
-                    parameter_types,
                     outer_fields,
-                )?;
-                preserve_alias_identity(source, catalog, &mut lookup);
-                let lookup = qualify_schema(&lookup, &super::super::aliases::qualifier(alias));
-                for (field, alias) in output.fields.iter_mut().zip(column_aliases) {
-                    field.name.clone_from(alias);
-                }
-                SourceSchemas { output, lookup }
-            }
-            QuerySource::TableSample { source, .. } => infer_source_schemas(
-                source,
-                catalog,
-                cte_schemas,
-                user_functions,
-                qualify,
-                parameter_types,
-                outer_fields,
-            )?,
-            QuerySource::Collection(name) => {
-                let output = collection_schema(catalog, cte_schemas, name)?;
-                if qualify {
-                    SourceSchemas::qualified(output, name)
-                } else {
-                    SourceSchemas::unqualified(output)
-                }
-            }
-            QuerySource::Cte(name) => {
-                let output = cte_schemas
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| CassieError::CollectionNotFound(name.clone()))?;
-                if qualify {
-                    SourceSchemas::qualified(output, &crate::sql::cte_identity::qualifier(name))
-                } else {
-                    SourceSchemas::unqualified(output)
-                }
-            }
-            QuerySource::SingleRow => SourceSchemas::unqualified(Schema { fields: Vec::new() }),
-            QuerySource::TableFunction { name, .. } => {
-                let output = Schema {
-                    fields: super::super::table_functions::typed_columns(
-                        source,
-                        outer_fields,
-                        user_functions,
-                        parameter_types,
-                    )?
-                    .into_iter()
-                    .map(|(name, data_type)| FieldSchema {
-                        name,
-                        data_type,
-                        nullable: true,
-                    })
-                    .collect(),
-                };
-                if qualify {
-                    SourceSchemas::qualified(output, name)
-                } else {
-                    SourceSchemas::unqualified(output)
-                }
-            }
-            QuerySource::Subquery {
-                alias,
-                select,
-                lateral,
-            } => {
-                let output = infer_select_schema_with_outer(
-                    select,
-                    catalog,
-                    cte_schemas,
                     user_functions,
                     parameter_types,
-                    if *lateral { outer_fields } else { None },
-                )?;
-                SourceSchemas::qualified(output, alias)
-            }
-            QuerySource::Join { left, right, .. } => infer_join_source_schemas(
-                left,
-                right,
+                )?
+                .into_iter()
+                .map(|(name, data_type)| FieldSchema {
+                    name,
+                    data_type,
+                    nullable: true,
+                })
+                .collect(),
+            };
+            SourceSchemas::new(output, qualify.then_some(name.as_str()))
+        }
+        QuerySource::Subquery {
+            alias,
+            select,
+            lateral,
+        } => {
+            let output = infer_select_schema_with_outer(
+                select,
                 catalog,
                 cte_schemas,
                 user_functions,
                 parameter_types,
-                outer_fields,
-            )?,
-        };
+                if *lateral { outer_fields } else { None },
+            )?;
+            SourceSchemas::new(output, Some(alias))
+        }
+        QuerySource::Join { left, right, .. } => infer_join_source_schemas(
+            left,
+            right,
+            catalog,
+            cte_schemas,
+            user_functions,
+            parameter_types,
+            outer_fields,
+        )?,
+    };
     Ok(inferred)
 }
 

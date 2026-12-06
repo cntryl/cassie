@@ -87,6 +87,11 @@ impl BatchRow {
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&Value> {
+        if let Some(slot) = crate::sql::projection_slot::ProjectionSlot::parse(name) {
+            return self
+                .positional_index(&slot)
+                .map(|index| &self.values[index].1);
+        }
         if self.aliases.is_empty() && self.values.len() == 1 && self.values[0].0 == name {
             return Some(&self.values[0].1);
         }
@@ -223,7 +228,43 @@ impl BatchRow {
         Ok(())
     }
 
+    fn positional_index(
+        &self,
+        slot: &crate::sql::projection_slot::ProjectionSlot<'_>,
+    ) -> Option<usize> {
+        let column = crate::sql::ColumnIdentifierPath::parse(slot.column).ok()?;
+        let candidates = column.row_lookup_candidates();
+        let (unqualified, qualified) = candidates.split_last()?;
+        for name in qualified {
+            let mut previous = None;
+            if let Some(index) = self
+                .aliases
+                .iter()
+                .filter_map(|(alias, index)| (alias == name).then_some(*index))
+                .filter(|index| previous.replace(*index) != Some(*index))
+                .nth(slot.occurrence)
+            {
+                return Some(index);
+            }
+        }
+        // A standalone CTE emits its fields without building relation aliases.
+        if self.aliases.is_empty() || qualified.is_empty() {
+            return self
+                .values
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (name, _))| (name == unqualified).then_some(index))
+                .nth(slot.occurrence);
+        }
+        None
+    }
+
     fn column_type(&self, name: &str) -> Option<&DataType> {
+        if let Some(slot) = crate::sql::projection_slot::ProjectionSlot::parse(name) {
+            return self
+                .positional_index(&slot)
+                .and_then(|index| self.data_types().get(index));
+        }
         if self.aliases.is_empty() && self.values.len() == 1 && self.values[0].0 == name {
             return self.data_types().first();
         }

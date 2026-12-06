@@ -552,6 +552,12 @@ fn column_data_type(name: &str, schema: Option<&CollectionSchema>) -> DataType {
         return DataType::Text;
     };
 
+    if let Some(slot) = crate::sql::projection_slot::ProjectionSlot::parse(name) {
+        return slot
+            .schema_field(&schema.fields, |field| &field.name)
+            .map_or(DataType::Text, |field| field.data_type.clone());
+    }
+
     // "id" is a normal column when the schema declares one (its own type
     // applies), otherwise a bare "id" reference was already rewritten to
     // "_id" before reaching here (see

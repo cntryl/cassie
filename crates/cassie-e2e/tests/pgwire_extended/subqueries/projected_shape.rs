@@ -35,7 +35,8 @@ fn assert_rows(frames: &Frames, columns: &[(&str, i32)], rows: &[&[Option<&str>]
         .iter()
         .map(|row| row.iter().map(Option::as_deref).collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    assert_eq!(decoded, rows);
+    let expected: Vec<_> = rows.iter().map(|row| row.to_vec()).collect();
+    assert_eq!(decoded, expected);
 }
 
 fn assert_errors(frames: &[Frames], state: &str) {

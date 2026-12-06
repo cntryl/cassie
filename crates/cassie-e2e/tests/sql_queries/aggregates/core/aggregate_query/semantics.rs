@@ -99,7 +99,7 @@ fn should_run_global_aggregation_for_an_aggregate_only_in_order_by() {
 }
 
 #[test]
-fn should_keep_parenthesized_aggregate_filter_and_group_expressions_distinct() {
+fn should_preserve_parenthesized_expression_identity_in_grouped_queries() {
     // Arrange
     let fixture = grouped_output_fixture("issue-1715-grouped-expression-trees");
     let cases: [(&str, &[&[i64]]); 7] = [

@@ -354,7 +354,7 @@ pub(super) fn evaluate_expr_value_with_context<R: RowAccess + ?Sized>(
         }
         Expr::Column(name) => {
             evaluation::admit_leaf(row, expr, context)?;
-            let value = column_value_ref(row, name, context.local_args);
+            let value = local_argument_ref(name, context.local_args).or_else(|| row.get(name));
             #[cfg(test)]
             functions::record_input_value_clone(value.is_some());
             Ok(value.cloned().unwrap_or(Value::Null))
@@ -439,10 +439,7 @@ fn eval_scalar_with_context<R: RowAccess + ?Sized>(
         .transpose()?;
     match expr {
         Expr::RowCompare(comparison) => row_predicates::evaluate(row, comparison, context),
-        Expr::Column(name) => match column_value_ref(row, name, context.local_args) {
-            Some(value) => json_scalar_leaf::from_value(value, context),
-            None => Ok(ScalarValue::Null),
-        },
+        Expr::Column(name) => json_scalar_leaf::from_column(row, name, context),
         Expr::StringLiteral(value) => Ok(ScalarValue::Str(value.clone())),
         Expr::NumberLiteral(value) => Ok(ScalarValue::Float(*value)),
         Expr::IntegerLiteral(value) => Ok(ScalarValue::Int(*value)),
@@ -910,21 +907,14 @@ pub(super) fn scalar_from_value(value: &Value) -> ScalarValue {
     }
 }
 
-// Both evaluators resolve the same canonical local binding before the row.
-// Only the value-returning evaluator clones the original rich Value carrier.
-fn column_value_ref<'a, R: RowAccess + ?Sized>(
-    row: &'a R,
+fn local_argument_ref<'a>(
     name: &str,
     local_args: Option<&'a HashMap<String, Value>>,
 ) -> Option<&'a Value> {
-    if let Some(local_args) = local_args {
-        let key = crate::sql::ColumnIdentifierPath::parse(name)
-            .map_or_else(|_| name.to_ascii_lowercase(), |column| column.lookup_key());
-        if let Some(value) = local_args.get(&key) {
-            return Some(value);
-        }
-    }
-    row.get(name)
+    let local_args = local_args?;
+    let key = crate::sql::ColumnIdentifierPath::parse(name)
+        .map_or_else(|_| name.to_ascii_lowercase(), |column| column.lookup_key());
+    local_args.get(&key)
 }
 
 fn evaluate_function_scalar<R: RowAccess + ?Sized>(

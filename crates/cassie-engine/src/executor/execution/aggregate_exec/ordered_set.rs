@@ -543,8 +543,10 @@ fn percentile_array_values(
     context: &AggregateExecutionContext<'_>,
     is_continuous: bool,
 ) -> Result<AggregateOutput, QueryError> {
-    let (mut results, mut memory) =
+    let (reserved_results, mut memory) =
         crate::runtime::owned_memory::try_reserve_vec(fractions.len(), retained)?;
+    // Drop partial output before its reservation on cancellation or error.
+    let mut results = reserved_results;
     for fraction in fractions {
         check_timeout(context.controls)?;
         let result = fraction

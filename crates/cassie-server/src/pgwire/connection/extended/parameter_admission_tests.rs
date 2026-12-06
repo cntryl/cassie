@@ -101,3 +101,137 @@ fn should_decode_binary_json_bind_formats_as_ordinary_objects() {
     assert!(retained > 0);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_validate_jsonb_bind_at_plain_decode_peak_without_rendering_decimal_text() {
+    // Arrange
+    let text = b"1e+8192";
+    let mut binary = vec![1];
+    binary.extend_from_slice(text);
+    let invalid = br#"{"a-long":"\u0000","z":1e+131072}"#;
+    let ample =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let parsed = crate::runtime::accounted::json_arena::parse_value(text, &ample)
+        .expect("borrowed number carrier");
+    let parse_peak = ample.peak_query_memory_bytes();
+    drop(parsed);
+
+    for (format, raw) in [(0, text.as_slice()), (1, binary.as_slice())] {
+        let budget = raw.len() + parse_peak;
+        let controls = QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: budget,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        );
+        let admission = controls
+            .reserve_query_memory(raw.len())
+            .expect("raw Bind input");
+
+        // Act
+        let result = decode_parameter(Some(raw), format, 3802, 0, &controls);
+
+        // Assert
+        assert!(budget < 8193, "canonical decimal output would not fit");
+        let result = result.expect("JSONB validation needs only the decoded carrier");
+        assert!(matches!(&result.value, Value::Json(value)
+            if value.as_number().is_some_and(|number| number.as_str() == "1e+8192")));
+        drop(result);
+        drop(admission);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    let invalid = decode_parameter(Some(invalid), 0, 3802, 0, &ample);
+    assert!(matches!(invalid, Err(error) if error.pg_error.code == "22003"));
+}
+
+#[test]
+fn should_admit_binary_numeric_scale_alignment_without_masking_invalid_input() {
+    // Arrange
+    let mut numeric = [0_u8, 1, 0xff, 0xb0, 0, 0, 0, 0, 0, 1];
+    let alignment_digits = 4 * 80;
+    let workspace = 32 + 4 * (4 + alignment_digits);
+
+    for allowance in [workspace - 1, workspace] {
+        let controls = QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: numeric.len() + allowance,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        );
+        let admission = controls
+            .reserve_query_memory(numeric.len())
+            .expect("raw Bind input");
+
+        // Act
+        let result = decode_parameter(Some(&numeric), 1, 1700, 0, &controls);
+
+        // Assert
+        if allowance == workspace {
+            let result = result.expect("receive NUMERIC after admitting the divisor");
+            assert_eq!(
+                result.value,
+                Value::Typed(crate::types::typed::TypedValue::Numeric(
+                    crate::types::extended::numeric::Numeric::zero(),
+                )),
+            );
+        } else {
+            assert!(matches!(result, Err(error) if error.pg_error.code == "54000"));
+        }
+        drop(admission);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    numeric[8..].copy_from_slice(&10_000_u16.to_be_bytes());
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: numeric.len(),
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+    let admission = controls
+        .reserve_query_memory(numeric.len())
+        .expect("raw Bind input");
+    let result = decode_parameter(Some(&numeric), 1, 1700, 0, &controls);
+    assert!(matches!(result, Err(error) if error.pg_error.code == "22P03"));
+    drop(admission);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_decode_single_bit_with_one_owned_byte_given_text_and_binary_input() {
+    // Arrange
+    let text = b"1";
+    let binary = [0, 0, 0, 1, 0xff];
+    for (raw, format) in [(text.as_slice(), 0), (binary.as_slice(), 1)] {
+        for oid in [1560, 1562] {
+            let controls = QueryExecutionControls::from_limits(
+                &CassieRuntimeLimits {
+                    query_memory_budget_bytes: raw.len() + 1,
+                    ..CassieRuntimeLimits::default()
+                },
+                Instant::now(),
+            );
+            let admission = controls
+                .reserve_query_memory(raw.len())
+                .expect("raw Bind input");
+
+            // Act
+            let result = decode_parameter(Some(raw), format, oid, 0, &controls)
+                .expect("one packed byte fits");
+
+            // Assert
+            let Value::Typed(value) = &result.value else {
+                panic!("typed bit string");
+            };
+            assert_eq!(value.text(), "1");
+            assert_eq!(controls.current_query_memory_bytes(), raw.len() + 1);
+            drop(result);
+            drop(admission);
+            assert_eq!(controls.current_query_memory_bytes(), 0);
+        }
+    }
+}

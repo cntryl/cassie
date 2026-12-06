@@ -969,6 +969,9 @@ impl From<cassie_storage::native::MidgeError> for CassieError {
                     &message,
                 )
             }
+            cassie_storage::native::MidgeError::ResourceLimit(detail) => {
+                CassieError::ResourceLimit(detail)
+            }
             _ => CassieError::Storage(message),
         }
     }

@@ -534,3 +534,105 @@ fn should_leave_time_series_membership_intact_after_refused_startup_repair() {
     drop(cassie);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[test]
+fn should_preserve_time_series_artifacts_when_repair_is_canceled_during_source_scan() {
+    // Arrange
+    use cassie::midge::adapter::StorageError;
+    use cassie::midge::adapter::{
+        current_query_scan_control_scope, query_scan_control_test_guard,
+        set_query_scan_cancellation_after_entries, StorageRequestContext,
+    };
+    use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+
+    let (cassie, path) = fixture("time-series-canceled-repair");
+    let original_memberships = membership_entries(&cassie);
+    let original_counts = bucket_count_entries(&cassie);
+    let key = manifest_key(&cassie);
+    cassie
+        .midge
+        .raw_delete(StorageFamily::Data, &key)
+        .expect("remove manifest");
+    let guard = query_scan_control_test_guard();
+    set_query_scan_cancellation_after_entries(Some(2));
+    let scope = current_query_scan_control_scope().expect("request-local scan scope");
+    let cancel = RequestCancellation::new();
+    let memory = RequestMemory::new(16 * 1024);
+    let controls = StorageRequestContext::new(None, Interruption::new(None, &cancel), &memory)
+        .with_scan_control(Some(&scope));
+
+    // Act
+    let canceled = cassie.midge.reconcile_time_series_indexes(&controls);
+
+    // Assert
+    assert!(matches!(canceled, Err(StorageError::QueryCanceled)));
+    assert!(memory.peak_bytes() > 0);
+    assert_eq!(memory.current_bytes(), 0);
+    assert_eq!(membership_entries(&cassie), original_memberships);
+    assert_eq!(bucket_count_entries(&cassie), original_counts);
+    assert!(cassie
+        .midge
+        .raw_get(StorageFamily::Data, &key)
+        .expect("read interrupted manifest")
+        .is_none());
+
+    drop(guard);
+    cassie
+        .midge
+        .reconcile_time_series_indexes(&StorageRequestContext::new(
+            None,
+            Interruption::new(None, &cancel),
+            &memory,
+        ))
+        .expect("finish repair with a fresh scan");
+    assert_eq!(execute_query(&cassie).rows(), expected_rows());
+    assert_eq!(manifest(&cassie)["total_membership"].as_u64(), Some(3));
+    assert_eq!(memory.current_bytes(), 0);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+#[test]
+fn should_keep_the_duplicate_membership_diagnostic_during_time_series_restart() {
+    // Arrange
+    use cassie::midge::adapter::StorageError;
+    use cassie::midge::adapter::StorageRequestContext;
+    use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+
+    let (cassie, path) = fixture("time-series-duplicate-restart-membership");
+    let (key, raw) = membership_entries(&cassie)
+        .into_iter()
+        .find(|(key, _)| key.windows(b"event-3".len()).any(|part| part == b"event-3"))
+        .expect("source membership in second bucket");
+    let mut duplicate = key.clone();
+    let id_offset = duplicate
+        .windows(b"event-3".len())
+        .position(|part| part == b"event-3")
+        .expect("source member ID");
+    duplicate[id_offset..id_offset + b"event-1".len()].copy_from_slice(b"event-1");
+    cassie
+        .midge
+        .raw_delete(StorageFamily::Data, &key)
+        .expect("replace second bucket membership");
+    cassie
+        .midge
+        .raw_put(StorageFamily::Data, &duplicate, &raw)
+        .expect("add the first bucket's member ID to the second bucket");
+    let persisted = membership_entries(&cassie);
+    let cancel = RequestCancellation::new();
+    let memory = RequestMemory::new(16 * 1024);
+    let controls = StorageRequestContext::new(None, Interruption::new(None, &cancel), &memory);
+
+    // Act
+    let refused = cassie.midge.reconcile_time_series_indexes(&controls);
+
+    // Assert
+    assert!(matches!(
+        refused,
+        Err(StorageError::Parse(message)) if message == "duplicate time-series membership id"
+    ));
+    assert_eq!(membership_entries(&cassie), persisted);
+    assert_eq!(memory.current_bytes(), 0);
+    drop(cassie);
+    let _ = std::fs::remove_dir_all(path);
+}

@@ -521,6 +521,7 @@ fn execute_insert_payload(
         context.statement,
         &payload,
         context.schema,
+        context.controls,
     )?;
     if let (Some(session), Some(id)) = (context.session, maybe_conflict_id.as_deref()) {
         context.cassie.check_repeatable_conflict_row(
@@ -585,14 +586,17 @@ fn execute_insert_payload(
                         .session
                         .filter(|session| session.is_transaction_active())
                     {
-                        session.stage_conflict_intent(crate::app::TransactionConflictIntent {
-                            provisional_id: row_id.clone(),
-                            statement: context.statement.clone(),
-                            payload,
-                            params: context.params.to_vec(),
-                            user_functions: context.user_functions.clone(),
-                            schema: context.schema.clone(),
-                        });
+                        session.stage_conflict_intent(
+                            crate::app::ConflictIntentInput {
+                                provisional_id: &row_id,
+                                statement: context.statement,
+                                payload,
+                                params: context.params,
+                                user_functions: context.user_functions,
+                                schema: context.schema,
+                            },
+                            context.controls,
+                        )?;
                     }
                 }
                 Ok(Some(row_id))

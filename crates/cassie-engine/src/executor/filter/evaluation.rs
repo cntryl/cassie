@@ -105,7 +105,7 @@ pub(super) fn admit_leaf<R: RowAccess + ?Sized>(
     }
     let bytes = match expr {
         Expr::StringLiteral(text) => text.len(),
-        Expr::NumericLiteral(text) => super::cast_admission::numeric_input_bytes(text)?,
+        Expr::NumericLiteral(text) => crate::executor::retained_memory::numeric_input_bytes(text)?,
         Expr::Column(name) => super::column_value_ref(row, name, context.local_args)
             .map(super::cast_admission::value_workspace_bytes)
             .transpose()?

@@ -134,8 +134,9 @@ pub struct Portal {
     pub statement_name: String,
     pub prepared_id: u64,
     pub params: Vec<crate::types::Value>,
-    pub parameter_memory: Vec<crate::runtime::QueryMemoryReservation>,
     pub result_formats: Vec<i16>,
+    /// Admission for the retained Bind fields, index names and decoded values.
+    pub parameter_memory: Vec<crate::runtime::QueryMemoryReservation>,
     pub described: bool,
     pub suspended: Option<PortalSuspended>,
     /// Command tag reported when a portal that already ran to completion is

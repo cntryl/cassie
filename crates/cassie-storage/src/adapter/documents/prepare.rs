@@ -1,5 +1,6 @@
 //! Operation views and request-owned storage preparation.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::mem::size_of;
 
@@ -222,6 +223,81 @@ fn prepare_normalized_records<A>(
     }
     Ok(records)
 }
+
+pub(super) struct CanonicalIndexPayload<'a> {
+    // Keep the lease while Rust drops the preceding payload field.
+    pub(super) payload: Cow<'a, serde_json::Value>,
+    _memory: Option<QueryMemoryReservation>,
+}
+
+impl<'a> CanonicalIndexPayload<'a> {
+    pub(super) fn borrowed(payload: &'a serde_json::Value) -> Self {
+        Self {
+            payload: Cow::Borrowed(payload),
+            _memory: None,
+        }
+    }
+}
+
+pub(super) fn prepare_index_payload<'a>(
+    schema: &RowSchema,
+    payload: &'a serde_json::Value,
+) -> Result<CanonicalIndexPayload<'a>, CassieError> {
+    use cassie_core::request::accounted::json::retained_bytes;
+    use cassie_core::request::accounted::retained::{add, mul};
+    use cassie_core::types::DataType;
+
+    let request = NativePublicationControlScope::current_request_controls();
+    // The index carrier's transformed fields may overlap with the copy of the
+    // entire row. Simple integer and text fields reuse the proposed payload.
+    let mut transformed = 0;
+    for field in schema.fields.iter().filter(|field| !field.retired) {
+        if let Some(request) = request.as_ref() {
+            request.check_interruption()?;
+        }
+        let Some(value) = payload.get(&field.name) else {
+            continue;
+        };
+        let field_bytes = match field.data_type {
+            DataType::Float if value.as_number().is_some_and(|number| !number.is_f64()) => 64,
+            DataType::Bytea | DataType::Char { .. } => match value.as_str() {
+                Some(text) => add(mul(text.len(), 3)?, 64)?,
+                None => continue,
+            },
+            DataType::Uuid | DataType::Date | DataType::Time | DataType::Timestamp
+                if value.is_string() =>
+            {
+                add(value.as_str().map_or(0, str::len), 128)?
+            }
+            _ => continue,
+        };
+        let directory = 8 * size_of::<(String, serde_json::Value)>();
+        transformed = add(
+            transformed,
+            add(add(directory, field.name.len())?, field_bytes)?,
+        )?;
+    }
+    if transformed == 0 {
+        return Ok(CanonicalIndexPayload::borrowed(payload));
+    }
+    let memory = request
+        .as_ref()
+        .map(|request| {
+            let row_copy = retained_bytes(payload)?;
+            let sorted_fields = mul(schema.fields.len(), 4 * size_of::<usize>())?;
+            request.reserve_query_memory(add(add(row_copy, sorted_fields)?, transformed)?)
+        })
+        .transpose()?;
+    let canonical = super::super::scalar_indexes::scalar_index_canonical_payload(schema, payload);
+    Ok(CanonicalIndexPayload {
+        payload: canonical,
+        _memory: memory,
+    })
+}
+
+#[cfg(test)]
+#[path = "prepare_tests.rs"]
+mod index_payload_tests;
 
 fn allocate(error: &std::collections::TryReserveError) -> CassieError {
     CassieError::ResourceLimit(format!("unable to allocate write preparation: {error}"))

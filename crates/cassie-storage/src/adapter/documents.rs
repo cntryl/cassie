@@ -828,9 +828,9 @@ impl Midge {
             && context.unique_constraints.is_empty()
             && context.time_series_indexes.is_empty()
         {
-            std::borrow::Cow::Borrowed(payload)
+            prepare::CanonicalIndexPayload::borrowed(payload)
         } else {
-            super::scalar_indexes::scalar_index_canonical_payload(&context.row_schema, payload)
+            prepare::prepare_index_payload(&context.row_schema, payload)?
         };
         Self::sync_unique_reservations_for_document(
             tx,
@@ -838,7 +838,7 @@ impl Midge {
             context,
             prepared.id,
             existing.payload.as_ref(),
-            Some(index_payload.as_ref()),
+            Some(index_payload.payload.as_ref()),
         )?;
         let legacy_key = Self::doc_key(collection, prepared.id);
         let replacing = existing.row_exists || existing.legacy_exists;
@@ -874,7 +874,7 @@ impl Midge {
             context,
             prepared.id,
             existing.payload.as_ref(),
-            Some(index_payload.as_ref()),
+            Some(index_payload.payload.as_ref()),
         )?;
         report.changed_ids.push(prepared.id.to_owned());
         report.ids.push(prepared.id.to_owned());

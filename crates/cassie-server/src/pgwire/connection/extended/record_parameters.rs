@@ -4,13 +4,21 @@
 //! literal itself. Binary input (`record_recv`, `array_recv`) is decoded field
 //! by field and handed on as the equivalent literal, so both formats are
 //! converted and validated by the one typed input path the SQL cast uses.
-use super::super::codecs;
-use super::text_parameters::DecodedTextParameter;
-use super::{Cassie, CassieSession, ExtendedQueryError};
+use super::super::codecs::{self, input_memory};
+use super::text_parameters::{admit_owned_text, array_text_memory, DecodedTextParameter};
+use super::{Cassie, ExtendedQueryError};
+use crate::app::CassieError;
+use crate::executor::retained_memory::{add, mul};
+use crate::runtime::QueryExecutionControls;
 use crate::types::composite::{format_record_with, receive_record_binary, CompositeRef};
 use crate::types::extended::temporal::default_session;
 use crate::types::typed::TypedValue;
 use crate::types::{ArrayDimension, DataType, RecordValue, SqlArray, Value};
+use std::mem::size_of;
+
+#[cfg(test)]
+#[path = "record_parameter_memory_tests.rs"]
+mod memory_tests;
 
 /// A parameter slot whose OID names a composite type or its array type.
 #[derive(Debug, Clone)]
@@ -44,25 +52,6 @@ impl RecordParameter {
     }
 }
 
-/// The record description of each parameter slot. Empty when the catalog has
-/// no composite types.
-pub(super) fn for_slots(
-    cassie: &Cassie,
-    session: &CassieSession,
-    parameter_types: &[i32],
-) -> Vec<Option<RecordParameter>> {
-    if !cassie.catalog.has_composite_types() {
-        return Vec::new();
-    }
-    let database = session
-        .current_database()
-        .unwrap_or(cassie.default_database());
-    parameter_types
-        .iter()
-        .map(|oid| RecordParameter::for_oid(cassie, database, *oid))
-        .collect()
-}
-
 fn malformed(index: usize, detail: &str) -> ExtendedQueryError {
     let error: crate::app::CassieError = crate::app::DiagnosticError::new(
         "22P03",
@@ -82,15 +71,31 @@ pub(super) fn decode(
     format: i16,
     record: &RecordParameter,
     index: usize,
+    controls: &QueryExecutionControls,
 ) -> Result<DecodedTextParameter, ExtendedQueryError> {
     let Some(parameter) = parameter else {
         return Ok(DecodedTextParameter::unaccounted(Value::Null));
     };
-    let text = if format == 0 {
-        std::str::from_utf8(parameter)
-            .map(str::to_owned)
-            .map_err(|_| ExtendedQueryError::protocol("invalid composite bind parameter"))?
-    } else if record.is_array {
+    let reserved = crate::types::graph::GraphTypeKind::of(&record.descriptor).is_some();
+    if format == 0 {
+        let text = std::str::from_utf8(parameter)
+            .map_err(|_| ExtendedQueryError::protocol("invalid composite bind parameter"))?;
+        if !reserved {
+            return admit_owned_text(text, controls);
+        }
+        let memory = controls.reserve_query_memory(array_text_memory(text)?)?;
+        if let Some(value) = validate_reserved(text, record)? {
+            return DecodedTextParameter::admitted(value, memory);
+        }
+        return DecodedTextParameter::admitted(Value::String(text.to_owned()), memory);
+    }
+    let bytes = if record.is_array {
+        binary_record_array_bytes(parameter, &record.descriptor)?
+    } else {
+        binary_record_bytes(parameter, &record.descriptor)?
+    };
+    let memory = controls.reserve_query_memory(bytes)?;
+    let text = if record.is_array {
         let array = receive_array(parameter, &record.descriptor)
             .map_err(|detail| malformed(index, &detail))?;
         array_text(&array).map_err(|detail| malformed(index, &detail))?
@@ -99,8 +104,65 @@ pub(super) fn decode(
             .map_err(|detail| malformed(index, &detail))?;
         record_text(&value)
     };
-    let value = validate_reserved(&text, record)?.unwrap_or(Value::String(text));
-    Ok(DecodedTextParameter::unaccounted(value))
+    if reserved {
+        let mut memory = memory;
+        memory.try_grow(array_text_memory(&text)?)?;
+        let value = validate_reserved(&text, record)?.unwrap_or(Value::String(text));
+        return DecodedTextParameter::admitted(value, memory);
+    }
+    DecodedTextParameter::admitted(Value::String(text), memory)
+}
+
+fn binary_record_array_bytes(
+    input: &[u8],
+    descriptor: &CompositeRef,
+) -> Result<usize, CassieError> {
+    let decoded =
+        input_memory::binary_array(input, |field| binary_record_bytes(field, descriptor))?;
+    // The record array renderer builds a parallel array of escaped record literals.
+    mul(4, decoded)
+}
+
+fn binary_record_bytes(mut input: &[u8], descriptor: &CompositeRef) -> Result<usize, CassieError> {
+    if input_memory::read_word(&mut input).and_then(|count| usize::try_from(count).ok())
+        != Some(descriptor.fields.len())
+    {
+        return Ok(0);
+    }
+    let mut bytes = add(8, mul(descriptor.fields.len(), size_of::<Value>())?)?;
+    for field in &descriptor.fields {
+        if input_memory::read_word(&mut input).is_none() {
+            break;
+        }
+        let Some(length) = input_memory::read_word(&mut input) else {
+            break;
+        };
+        if length == -1 {
+            continue;
+        }
+        let Some(length) = usize::try_from(length)
+            .ok()
+            .filter(|length| *length <= input.len())
+        else {
+            break;
+        };
+        let (payload, rest) = input.split_at(length);
+        let data_type = field.data_type.flattened();
+        let field_bytes = if let DataType::Composite(nested) = data_type {
+            binary_record_bytes(payload, nested)?
+        } else if let Some(element) = array_element(data_type) {
+            binary_record_array_bytes(payload, element)?
+        } else {
+            let decoded = input_memory::binary(payload, data_type.type_oid(), false)?;
+            // Scalar formatting keeps its wire value plus a text representation.
+            add(64, add(decoded, mul(6, payload.len())?)?)?
+        };
+        // A parent record quotes or escapes its field representation, then
+        // appends it to a growing output string while the child remains live.
+        bytes = add(bytes, mul(4, field_bytes)?)?;
+        input = rest;
+    }
+    Ok(bytes)
 }
 
 /// The reserved `cassie_graph` types carry invariants beyond their field
@@ -176,7 +238,8 @@ fn receive_array(bytes: &[u8], descriptor: &CompositeRef) -> Result<SqlArray, St
             descriptor.oid
         ));
     }
-    let mut dimensions = Vec::new();
+    let capacity = usize::try_from(dimension_count).expect("validated dimension count");
+    let mut dimensions = Vec::with_capacity(capacity);
     let mut count = usize::from(dimension_count > 0);
     for _ in 0..dimension_count {
         let length = read_i32(&mut cursor)?;

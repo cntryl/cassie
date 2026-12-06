@@ -142,6 +142,7 @@ async fn dispatch_message(
                 parameters,
                 result_formats,
                 trace_parent,
+                input_memory,
             };
             handle_bind(cassie, runtime, write_half, state, session, bind).await?;
         }
@@ -762,8 +763,10 @@ fn decode_parameter_with_vector(
     if matches!(oid, 114 | 3802) {
         return decode_binary_json_parameter(parameter, oid, index, controls);
     }
-    decode_binary_parameter_with_vector(parameter, oid, index, is_vector)
-        .map(DecodedTextParameter::unaccounted)
+    let bytes = super::codecs::input_memory::binary(parameter, i64::from(oid), is_vector)?;
+    let memory = controls.reserve_query_memory(bytes)?;
+    let value = decode_binary_parameter_with_vector(parameter, oid, index, is_vector)?;
+    DecodedTextParameter::admitted(value, memory)
 }
 
 fn decode_binary_json_parameter(
@@ -810,7 +813,7 @@ fn decode_binary_json_parameter(
         }
     };
     if oid == 3802 {
-        crate::types::jsonb::format(parsed.get()).map_err(|error| {
+        crate::types::jsonb::validate(parsed.get()).map_err(|error| {
             ExtendedQueryError::cassie(&crate::app::CassieError::TypeInput(error))
         })?;
     }

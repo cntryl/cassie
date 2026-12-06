@@ -7,6 +7,9 @@ use super::support_pgwire as wire;
 use super::support_sql_fixture::sql_fixture_with_config;
 use cassie::config::CassieRuntimeConfig;
 
+#[path = "request_admission.rs"]
+mod request_admission;
+
 #[test]
 fn should_reject_parse_metadata_before_publication_when_shared_budget_is_exceeded() {
     // Arrange

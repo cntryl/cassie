@@ -9,6 +9,9 @@ use super::{
 };
 
 use super::super::trace_parent::RemoteParent;
+use crate::executor::retained_memory::{add, mul};
+use crate::runtime::{owned_memory::try_reserve_vec, QueryMemoryReservation};
+use std::mem::size_of;
 
 pub(super) struct BindRequest {
     pub(super) portal: String,
@@ -17,6 +20,7 @@ pub(super) struct BindRequest {
     pub(super) parameters: Vec<Option<Vec<u8>>>,
     pub(super) result_formats: Vec<i16>,
     pub(super) trace_parent: Option<RemoteParent>,
+    pub(super) input_memory: Option<QueryMemoryReservation>,
 }
 
 pub(super) async fn handle_bind(
@@ -34,6 +38,7 @@ pub(super) async fn handle_bind(
         parameters,
         result_formats,
         trace_parent,
+        input_memory,
     } = bind;
     validate_format_codes(&parameter_formats, "parameter")?;
     validate_format_codes(&result_formats, "result")?;
@@ -54,81 +59,126 @@ pub(super) async fn handle_bind(
     ensure_bindable_in_transaction(session, &prepared)?;
     reject_duplicate_named_portal(state, session, runtime, &portal)?;
     check_prepared_storage_admission(&cassie, &prepared)?;
-    let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
-    let catalog_version = current_catalog_version(&cassie, session);
-    let descriptor_is_stale = previous_descriptor.as_ref().is_some_and(|descriptor| {
-        session.transaction_catalog_overlay().is_some()
-            || descriptor.catalog_version() != catalog_version
-    });
-    let columns = if !result_formats.is_empty() || descriptor_is_stale {
-        Some(describe_prepared(Arc::clone(&cassie), session.clone(), prepared.clone()).await?)
-    } else {
-        None
-    };
-    if let Some(columns) = columns.as_deref() {
-        validate_prepared_result_types(previous_descriptor.as_deref(), columns)?;
-        if let Some(descriptor) = previous_descriptor.as_ref() {
-            descriptor.set_catalog_version(catalog_version);
-        }
-    }
-    if !result_formats.is_empty() {
-        let columns = columns
-            .as_deref()
-            .expect("nonempty result formats describe the prepared statement");
-        validate_result_formats(columns, &result_formats)
-            .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
-    }
+    validate_bind_result(&cassie, state, session, &prepared, &result_formats).await?;
 
     let vector_oid = session_vector_oid(&cassie, session);
-    let user_types = bind_parameters::user_parameters(&cassie, session, &prepared.parameter_types);
-    let (values, parameter_memory) = bind_parameters::decode(
+    let user_types = bind_parameters::UserParameters::new(&cassie, session);
+    let decoded = bind_parameters::decode(
         (&parameters, &parameter_formats, &prepared.parameter_types),
         &state.portal_memory_controls,
-        (vector_oid, &user_types),
+        (vector_oid, Some(user_types)),
     )?;
 
+    drop(parameters);
+    drop(parameter_formats);
+    let frontend_memory =
+        retain_frontend_fields(input_memory, &portal, &statement, &result_formats)?;
     let prepared_id = prepared.id;
     let described = prepared.described;
     let retained_statement = prepared.clone();
-    let (values, read_view) =
-        bind_planning::validate(cassie, session, state, prepared, values).await?;
+    let (decoded, read_view) =
+        bind_planning::validate(cassie, session, state, prepared, decoded).await?;
+    let parameter_memory = retain_portal_memory(decoded.memory, frontend_memory)?;
+    let portal = Portal {
+        name: portal,
+        statement_name: statement,
+        prepared_id,
+        params: decoded.values,
+        result_formats,
+        parameter_memory,
+        described,
+        suspended: None,
+        completed_command: None,
+    };
 
     session
         .try_with_current_operation_owner(|identity| {
             state.reconcile_portals(identity, runtime);
-            let portal_name = portal.clone();
-            let published = state.publish_bound_portal(
-                Portal {
-                    name: portal,
-                    statement_name: statement,
-                    prepared_id,
-                    params: values,
-                    parameter_memory,
-                    result_formats,
-                    described,
-                    suspended: None,
-                    completed_command: None,
-                },
+            state.publish_bound_portal(
+                portal,
                 identity,
-                read_view,
+                Some(super::super::state::PortalBinding {
+                    read_view,
+                    statement: retained_statement,
+                    trace_parent,
+                }),
                 runtime,
                 MAX_PORTALS_PER_CONNECTION,
-            );
-            if published.is_ok() {
-                state
-                    .portal_owners
-                    .attach_trace_parent(&portal_name, trace_parent);
-                state
-                    .portal_statements
-                    .insert(portal_name, retained_statement);
-            }
-            published
+            )
         })
         .map_err(|error| ExtendedQueryError::cassie(&error))?
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
 
     let _ = write_bind_complete(write_half).await;
     Ok(())
+}
+
+async fn validate_bind_result(
+    cassie: &Arc<Cassie>,
+    state: &mut SessionState,
+    session: &CassieSession,
+    prepared: &crate::pgwire::protocol::PreparedStatement,
+    result_formats: &[i16],
+) -> Result<(), ExtendedQueryError> {
+    let previous_descriptor = state.prepared_result_descriptors.get(&prepared.id).cloned();
+    let catalog_version = current_catalog_version(cassie, session);
+    let descriptor_is_stale = previous_descriptor.as_ref().is_some_and(|descriptor| {
+        session.transaction_catalog_overlay().is_some()
+            || descriptor.catalog_version() != catalog_version
+    });
+    if !result_formats.is_empty() || descriptor_is_stale {
+        let columns =
+            describe_prepared(Arc::clone(cassie), session.clone(), prepared.clone()).await?;
+        validate_prepared_result_types(previous_descriptor.as_deref(), &columns)?;
+        if let Some(descriptor) = previous_descriptor {
+            descriptor.set_catalog_version(catalog_version);
+        }
+        if !result_formats.is_empty() {
+            validate_result_formats(&columns, result_formats)
+                .map_err(|error| ExtendedQueryError::protocol_from_io(&error))?;
+        }
+    }
+    Ok(())
+}
+
+fn retain_frontend_fields(
+    memory: Option<QueryMemoryReservation>,
+    portal: &String,
+    statement: &String,
+    result_formats: &Vec<i16>,
+) -> Result<Option<QueryMemoryReservation>, CassieError> {
+    let Some(mut memory) = memory else {
+        return Ok(None);
+    };
+    let retained = add(
+        add(portal.capacity(), statement.capacity())?,
+        mul(result_formats.capacity(), size_of::<i16>())?,
+    )?;
+    if retained > memory.bytes() {
+        return Err(CassieError::ResourceLimit(
+            "Bind fields exceeded their frontend admission".into(),
+        ));
+    }
+    memory.shrink_to(retained);
+    // The statement and portal indexes both copy the portal name on publication.
+    memory.try_grow(mul(portal.len(), 2)?)?;
+    Ok(Some(memory))
+}
+
+fn retain_portal_memory(
+    mut memory: QueryMemoryReservation,
+    frontend: Option<QueryMemoryReservation>,
+) -> Result<Vec<QueryMemoryReservation>, CassieError> {
+    if let Some(frontend) = frontend {
+        memory.absorb(frontend);
+    }
+    if memory.bytes() == 0 {
+        return Ok(Vec::new());
+    }
+    let (mut reservations, owner_memory) = try_reserve_vec(1, &memory)?;
+    memory.absorb(owner_memory);
+    reservations.push(memory);
+    Ok(reservations)
 }
 
 fn ensure_bindable_in_transaction(

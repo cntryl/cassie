@@ -36,7 +36,7 @@ impl CassieSession {
         let base_rollback_epoch = working_state.rollback_epoch;
         let base_unique_owner_id = working_state.unique_owner_id;
         let base_writes = working_state.writes.clone();
-        let conflict_intents = &working_state.conflict_intents;
+        let base_conflict_intents = working_state.conflict_intents.clone();
         let catalog_overlay = working_state
             .catalog_overlay
             .as_ref()
@@ -44,7 +44,6 @@ impl CassieSession {
         let catalog_base_version = working_state.catalog_base_version;
         let storage_overlay = working_state.storage_overlay.lock().clone();
         let private_outputs = working_state.private_outputs.clone();
-        let base_conflict_intent_count = conflict_intents.len();
         let session = Self {
             statement_text: self.statement_text.clone(),
             operation_failure_authority,
@@ -76,7 +75,7 @@ impl CassieSession {
             base_rollback_epoch,
             base_unique_owner_id,
             base_writes,
-            base_conflict_intent_count,
+            base_conflict_intents,
             base_catalog_overlay: catalog_overlay,
             base_catalog_base_version: catalog_base_version,
             base_storage_overlay: storage_overlay,
@@ -133,7 +132,7 @@ impl CassieSession {
             conflict_intents: if active {
                 current.conflict_intents.clone()
             } else {
-                Vec::new()
+                super::ConflictIntents::default()
             },
             savepoints: Vec::new(),
             catalog_overlay: if active {
@@ -279,8 +278,13 @@ impl CassieSession {
         } else {
             merged_write_delta(&transaction.writes, &delta, controls.as_ref())?
         };
+        let intents = transaction.conflict_intents.published(
+            &batch.base_conflict_intents,
+            delta.conflict_intents,
+            controls.as_ref(),
+        )?;
         transaction.writes = writes;
-        transaction.conflict_intents.extend(delta.conflict_intents);
+        transaction.conflict_intents = intents;
         transaction.catalog_overlay = batch_transaction
             .catalog_overlay
             .as_ref()
@@ -357,12 +361,6 @@ impl StatementMutationBatch {
                 "statement mutation batch is not active".to_string(),
             ));
         }
-        if transaction.conflict_intents.len() < self.base_conflict_intent_count {
-            return Err(CassieError::Execution(
-                "statement mutation changed prior conflict intents".to_string(),
-            ));
-        }
-
         let controls = write_memory::controls();
         let mut row_memory = controls
             .as_ref()
@@ -396,8 +394,7 @@ impl StatementMutationBatch {
             rows,
             working: transaction.writes.clone(),
             _row_memory: row_memory,
-            conflict_intents: transaction.conflict_intents[self.base_conflict_intent_count..]
-                .to_vec(),
+            conflict_intents: transaction.conflict_intents.clone(),
         })
     }
 }

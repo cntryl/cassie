@@ -178,7 +178,8 @@ pub(in crate::pgwire::connection) fn decode_labels(
         }
         return Ok(Value::Array(crate::types::SqlArray::empty()));
     }
-    let mut shape = Vec::new();
+    let mut shape =
+        Vec::with_capacity(usize::try_from(ndim).map_err(|_| invalid_data("enum array"))?);
     let mut count = 1_usize;
     let mut zero_dimension = false;
     for _ in 0..ndim {

@@ -50,6 +50,13 @@ impl RecordValue {
         &self.fields
     }
 
+    /// Capacity of the live field backing buffer.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn field_capacity(&self) -> usize {
+        self.fields.capacity()
+    }
+
     #[must_use]
     pub fn into_fields(self) -> Vec<Value> {
         self.fields

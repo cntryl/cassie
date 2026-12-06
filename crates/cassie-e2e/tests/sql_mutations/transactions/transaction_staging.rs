@@ -407,3 +407,148 @@ fn should_share_retained_write_admission_across_open_transactions() {
         .expect("committed rows");
     assert_eq!(result.rows(), &[vec![Value::Int64(12)]]);
 }
+
+#[test]
+fn should_track_conflict_intent_memory_through_savepoint_retirement() {
+    // Arrange
+    let mut config = cassie::config::CassieRuntimeConfig::default();
+    config.limits.shared_query_memory_budget_bytes = std::num::NonZeroUsize::new(128 * 1_024);
+    config.limits.execution_result_cache_enabled =
+        cassie::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory instance");
+    cassie.startup().expect("startup");
+    let writer = cassie.create_session("tester", None);
+    let execute = |sql| {
+        cassie
+            .execute_sql(&writer, sql, vec![])
+            .expect("execute SQL")
+    };
+    let live = || {
+        cassie.metrics()["query"]["shared_current_accounted_memory_bytes"]
+            .as_u64()
+            .expect("live accounting")
+    };
+    execute("CREATE TABLE intent_owners (id INT PRIMARY KEY, note TEXT)");
+    let insert = |conflict| {
+        let sql = if conflict {
+            "INSERT INTO intent_owners VALUES (1, $1) ON CONFLICT (id) DO NOTHING"
+        } else {
+            "INSERT INTO intent_owners VALUES (1, $1)"
+        };
+        cassie
+            .execute_sql(&writer, sql, vec![Value::String("x".repeat(8 * 1_024))])
+            .expect("stage insert")
+    };
+
+    // Act
+    execute("BEGIN");
+    insert(false);
+    let row_only = live();
+    execute("ROLLBACK");
+
+    execute("BEGIN");
+    execute("SAVEPOINT clean");
+    insert(true);
+    let row_and_intent = live();
+    execute("SAVEPOINT retained");
+    let with_savepoint = live();
+    execute("ROLLBACK TO SAVEPOINT retained");
+    let restored = live();
+    execute("ROLLBACK TO SAVEPOINT clean");
+    let retired = live();
+    insert(true);
+    execute("COMMIT");
+    let after_commit = live();
+    let result = execute("SELECT id FROM intent_owners");
+
+    // Assert
+    assert!(row_only > 0, "the ordinary staged write must be tracked");
+    assert!(
+        row_and_intent >= row_only + 8 * 1_024,
+        "row-only accounting was {row_only} bytes, including the intent it was {row_and_intent} bytes"
+    );
+    assert_eq!(with_savepoint, row_and_intent);
+    assert_eq!(restored, row_and_intent);
+    assert_eq!(retired, 0);
+    assert_eq!(after_commit, 0);
+    assert_eq!(result.rows(), &[vec![Value::Int64(1)]]);
+}
+
+#[test]
+fn should_retire_conflict_intent_on_disconnect() {
+    // Arrange
+    let mut config = crate::support_sql::with_test_root_password(
+        cassie::config::CassieRuntimeConfig::from_env().expect("runtime config"),
+    );
+    config.limits.shared_query_memory_budget_bytes = std::num::NonZeroUsize::new(128 * 1_024);
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory instance");
+    cassie.startup().expect("startup");
+    let writer = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE disconnected_intents (id INT PRIMARY KEY)",
+        "BEGIN",
+        "INSERT INTO disconnected_intents VALUES (1) ON CONFLICT (id) DO NOTHING",
+        "SAVEPOINT retained",
+    ] {
+        cassie.execute_sql(&writer, sql, vec![]).expect("setup");
+    }
+
+    let live = || {
+        cassie
+            .runtime()
+            .snapshot()
+            .query
+            .shared_current_accounted_memory_bytes
+    };
+    let retained = live();
+
+    // Act
+    drop(writer);
+    let released = live();
+    let reader = cassie.create_session("tester", None);
+    let result = cassie
+        .execute_sql(&reader, "SELECT id FROM disconnected_intents", vec![])
+        .expect("read committed rows");
+
+    // Assert
+    assert_eq!(result.rows(), &[] as &[Vec<Value>]);
+    assert!(
+        retained > 0,
+        "the disconnected transaction must have owned memory"
+    );
+    assert_eq!(released, 0);
+}
+
+#[test]
+fn should_restore_discarded_conflict_intents_from_a_savepoint() {
+    // Arrange
+    with_two_collections("transaction_stage_truncate_intents", |cassie, session| {
+        let execute = |sql| {
+            cassie
+                .execute_sql(session, sql, vec![])
+                .expect("execute SQL")
+        };
+        execute("BEGIN");
+        execute("INSERT INTO transaction_stage_a VALUES (1, 'first') ON CONFLICT (id) DO NOTHING");
+        execute("INSERT INTO transaction_stage_b VALUES (2, 'second') ON CONFLICT (id) DO NOTHING");
+        execute("SAVEPOINT before_truncate");
+
+        // Act
+        execute("TRUNCATE transaction_stage_a");
+        let private_a = execute("SELECT id FROM transaction_stage_a");
+        let private_b = execute("SELECT id FROM transaction_stage_b");
+        execute("ROLLBACK TO SAVEPOINT before_truncate");
+        let restored = execute("SELECT id FROM transaction_stage_a");
+        execute("TRUNCATE transaction_stage_a");
+        execute("COMMIT");
+        let committed_a = execute("SELECT id FROM transaction_stage_a");
+        let committed_b = execute("SELECT id FROM transaction_stage_b");
+
+        // Assert
+        assert_eq!(private_a.rows(), &[] as &[Vec<Value>]);
+        assert_eq!(private_b.rows(), &[vec![Value::Int64(2)]]);
+        assert_eq!(restored.rows(), &[vec![Value::Int64(1)]]);
+        assert_eq!(committed_a.rows(), &[] as &[Vec<Value>]);
+        assert_eq!(committed_b.rows(), &[vec![Value::Int64(2)]]);
+    });
+}

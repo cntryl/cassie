@@ -491,10 +491,7 @@ fn prepare_spec(
         };
     Ok(Some(Spec {
         column,
-        name: alias.map_or_else(
-            || super::super::aggregate_signature(function),
-            str::to_owned,
-        ),
+        name: alias.unwrap_or(function.name.as_str()).to_owned(),
         state,
         merge_safe: merge_safe && !function.is_distinct() && function.filter.is_none(),
         distinct: function

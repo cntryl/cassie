@@ -1,7 +1,6 @@
 use super::{
-    aggregate_signature, catalog, projected_read, BatchRow, Cassie, CassieSession, Expr,
-    FunctionMeta, HashMap, HashSet, LogicalPlan, QueryError, QueryExecutionControls, QuerySource,
-    SelectItem, Value,
+    catalog, projected_read, BatchRow, Cassie, CassieSession, Expr, FunctionMeta, HashMap, HashSet,
+    LogicalPlan, QueryError, QueryExecutionControls, QuerySource, SelectItem, Value,
 };
 use crate::catalog::{
     ColumnBatchFieldSummary, ColumnBatchMetadata, ColumnBatchNumericSum, ColumnBatchSegmentMeta,
@@ -251,7 +250,7 @@ fn execute_filtered_aggregate(
 fn aggregate_specs(plan: &LogicalPlan) -> Vec<AggregateSummarySpec> {
     let mut specs = Vec::new();
     for item in &plan.projection {
-        let SelectItem::Function { function, alias } = item else {
+        let SelectItem::Function { function, .. } = item else {
             return Vec::new();
         };
         let function_name = function.name.to_ascii_lowercase();
@@ -272,9 +271,7 @@ fn aggregate_specs(plan: &LogicalPlan) -> Vec<AggregateSummarySpec> {
         specs.push(AggregateSummarySpec {
             function: function_name,
             field,
-            output_name: alias
-                .clone()
-                .unwrap_or_else(|| aggregate_signature(function)),
+            output_name: item.output_name(),
         });
     }
     specs

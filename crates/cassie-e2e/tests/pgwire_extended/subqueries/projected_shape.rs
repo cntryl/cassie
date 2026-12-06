@@ -226,3 +226,51 @@ fn should_keep_resolved_null_types_across_downstream_set_operations() {
         assert_rows(frames, &[("v", 23)], &[&[None], &[Some("2")]]);
     }
 }
+
+#[test]
+fn should_describe_delimited_duplicate_slots_from_the_selected_join_namespace() {
+    // Arrange
+    let query = r#"SELECT q.* FROM (SELECT decode('ff','hex') AS "a.b") u
+        CROSS JOIN (SELECT 1 AS "a.b", 'two'::text AS "a.b") q"#;
+    let create = format!("CREATE VIEW dotted_slots(first_v, second_v) AS {query}");
+    let mut steps = both_protocols(query).into_iter().collect::<Vec<_>>();
+    steps.push(simple(&create));
+    steps.extend(both_protocols("SELECT first_v, second_v FROM dotted_slots"));
+
+    // Act
+    let batches = run_script("delimited-qualified-wildcard-slots", steps);
+
+    // Assert
+    for frames in &batches[..2] {
+        assert_rows(
+            frames,
+            &[("a.b", 23), ("a.b", 25)],
+            &[&[Some("1"), Some("two")]],
+        );
+    }
+    assert_success(&batches[2]);
+    for frames in &batches[3..] {
+        assert_rows(
+            frames,
+            &[("first_v", 23), ("second_v", 25)],
+            &[&[Some("1"), Some("two")]],
+        );
+    }
+}
+
+#[test]
+fn should_keep_a_parenthesized_set_operands_own_with_scope() {
+    // Arrange
+    let query = "WITH t AS (SELECT 1 AS v) \
+                 (WITH t AS (SELECT 3 AS v) SELECT v FROM t) \
+                 UNION ALL SELECT v FROM t ORDER BY 1";
+    let steps = both_protocols(query).into_iter().collect();
+
+    // Act
+    let batches = run_script("parenthesized-nested-with-set-operand", steps);
+
+    // Assert
+    for frames in &batches {
+        assert_rows(frames, &[("v", 23)], &[&[Some("1")], &[Some("3")]]);
+    }
+}

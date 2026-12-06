@@ -227,8 +227,8 @@ pub(super) fn parse_set_select_statement(
 
 fn parse_set_operand(sql: &str) -> Result<(SelectStatement, Vec<super::SelectItem>), SqlError> {
     let (sql, parenthesized) = strip_query_parentheses(sql)?;
-    let parsed = if parenthesized && super::starts_with_keyword(sql, "with") {
-        super::query::parse_with_statement(sql)?
+    let parsed = if parenthesized && crate::parser::lexical::pattern_end(sql, 0, "with").is_some() {
+        super::parse_with_statement(sql)?
     } else {
         parse_select_statement(sql, Vec::new(), false)?
     };

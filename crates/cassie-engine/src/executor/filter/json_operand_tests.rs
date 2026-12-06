@@ -85,7 +85,7 @@ fn should_release_left_conversion_when_the_right_conversion_fails() {
     let controls = controls(10 * 1024 * 1024);
     let owner = EvaluationMemory::new(&controls).expect("owner");
     let mut row = BatchRow::new(vec![
-        ("a".into(), Value::String("payload".repeat(128))),
+        ("a".into(), Value::Int64(42)),
         ("b".into(), Value::Float64(f64::NAN)),
     ]);
     row.set_data_types(vec![DataType::Jsonb, DataType::Jsonb].into());
@@ -105,7 +105,10 @@ fn should_release_left_conversion_when_the_right_conversion_fails() {
     // Act
     let result = evaluate_expr_value_with_context(&row, &expression, context);
     // Assert
-    assert!(result.is_err());
+    assert!(matches!(
+        result,
+        Err(crate::executor::QueryError::General(message)) if message == "invalid JSON number"
+    ));
     assert!(controls.peak_query_memory_bytes() > 0);
     assert_eq!(controls.current_query_memory_bytes(), 0);
     drop(owner);
@@ -125,8 +128,8 @@ fn should_release_converted_operands_when_final_owner_is_foreign() {
     let run_controls = controls(10 * 1024 * 1024);
     let owner = EvaluationMemory::new(&owner_controls).expect("owner");
     let mut row = BatchRow::new(vec![
-        ("a".into(), Value::String("payload".into())),
-        ("b".into(), Value::String("second".into())),
+        ("a".into(), Value::Int64(42)),
+        ("b".into(), Value::Bool(true)),
     ]);
     row.set_data_types(vec![DataType::Jsonb, DataType::Jsonb].into());
     let expression = crate::sql::parser::parse_expression("a || b").expect("expression");

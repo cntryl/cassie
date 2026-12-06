@@ -63,7 +63,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [search](inventory/search.md) | 191 | 0 |
 | [sql_contextual_literals](inventory/sql_contextual_literals.md) | 7 | 0 |
 | [sql_derived_sources](inventory/sql_derived_sources.md) | 7 | 0 |
-| [sql_exists_subqueries](inventory/sql_exists_subqueries.md) | 61 | 0 |
+| [sql_exists_subqueries](inventory/sql_exists_subqueries.md) | 68 | 0 |
 | [sql_mutations](inventory/sql_mutations.md) | 824 | 0 |
 | [sql_queries](inventory/sql_queries.md) | 2151 | 0 |
 | [sql_relation_identifiers](inventory/sql_relation_identifiers.md) | 8 | 0 |

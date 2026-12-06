@@ -211,6 +211,20 @@ pub(super) fn execute_plan_with_outer_row(
         .map(super::owned_rows::OwnedRows::into_legacy)
 }
 
+/// Restricts materialized WITH relations to the child query that declares them.
+pub(super) fn execute_child_plan(
+    env: &PlanExecutionEnv<'_>,
+    plan: &LogicalPlan,
+    cte_context: &mut CteContext,
+    outer_row: Option<&BatchRow>,
+) -> Result<Vec<BatchRow>, QueryError> {
+    if plan.ctes.is_empty() {
+        return execute_plan_with_outer_row(env, plan, cte_context, outer_row);
+    }
+    let mut lexical_context = cte_context.copy(env.controls)?;
+    execute_plan_with_outer_row(env, plan, &mut lexical_context, outer_row)
+}
+
 fn execute_plan_with_physical(
     env: &PlanExecutionEnv<'_>,
     physical: Option<&PhysicalPlan>,
@@ -263,7 +277,7 @@ fn execute_plan_with_physical(
             controls: &cte_controls,
             ..*env
         };
-        let rows = execute_cte(&cte_env, cte, cte_context)?;
+        let rows = execute_cte(&cte_env, cte, cte_context, outer_row)?;
         let _name_memory = cte_controls.reserve_query_memory(cte.name.len())?;
         cte_context.insert(&cte.name, rows, &cte_controls)?;
     }

@@ -834,7 +834,7 @@ fn finalize_plan_rows(
         };
         // A lateral derived table's set-operation branches see the same outer row as the left.
         let right_rows =
-            execute_plan_with_outer_row(&right_env, &right_plan, cte_context, outer_row)?;
+            super::dispatch::execute_child_plan(&right_env, &right_plan, cte_context, outer_row)?;
         rows = apply_set_operation(rows, right_rows, &left_output_names, set, env.controls)?;
     }
     if plan.set.is_some() && !plan.order.is_empty() {

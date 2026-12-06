@@ -52,7 +52,20 @@ pub(super) fn bind_select_with_lateral_fields(
         let query = match cte.query {
             CteQuery::Simple(next) => {
                 reject_recursive_self_reference(select.recursive, cte_name, next.as_ref())?;
-                CteQuery::Simple(Box::new(bind_statement(*next, catalog, &scope, context)?))
+                let mut next = *next;
+                if let QueryStatement::Select(body) = next.statement {
+                    let bound = bind_select_with_lateral_fields(
+                        *body,
+                        catalog,
+                        &scope,
+                        lateral_fields,
+                        context,
+                    )?;
+                    next.statement = QueryStatement::Select(Box::new(bound));
+                } else {
+                    next = bind_statement(next, catalog, &scope, context)?;
+                }
+                CteQuery::Simple(Box::new(next))
             }
             CteQuery::Recursive {
                 operator,

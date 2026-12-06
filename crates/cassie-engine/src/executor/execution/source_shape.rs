@@ -225,7 +225,9 @@ pub(super) fn attach_types(
     if !fields.iter().any(|field| {
         matches!(
             field.data_type,
-            crate::types::DataType::Array(_) | crate::types::DataType::Char { .. }
+            crate::types::DataType::Array(_)
+                | crate::types::DataType::Char { .. }
+                | crate::types::DataType::Jsonb
         )
     }) {
         return Ok(());

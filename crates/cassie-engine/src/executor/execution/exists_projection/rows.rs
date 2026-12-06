@@ -1,4 +1,10 @@
 //! Resolve deferred SELECT nodes with an admitted actual outer-row view.
+use std::mem::size_of;
+
+use crate::executor::retained_memory::{add, lookup_bytes, mul};
+use crate::runtime::accounted::AccountedVec;
+use crate::sql::QuerySource;
+
 use super::super::source::SourceExecutionEnv;
 use super::super::{
     Batch, BatchRow, CteContext, ExistsResolutionContext, Expr, QueryError, SelectItem,
@@ -63,49 +69,66 @@ pub(in crate::executor::execution) fn outer_row(
     source: &crate::sql::QuerySource,
     row: &BatchRow,
 ) -> Result<BatchRow, QueryError> {
-    let named_values = super::super::exists_correlated::named_values_columns(source);
-    let _qualifier_scratch = if let Some((alias, _)) = named_values {
-        admission::reserve_clone(&alias, env.controls)?
-    } else {
-        admission::reserve_clone(&source, env.controls)?
+    let mut values_columns = AccountedVec::try_new(env.controls)?;
+    let values_only = collect_values_columns(env, source, &mut values_columns)?;
+    let (columns, columns_memory) = values_columns.into_parts();
+    let _columns_memory = columns_memory;
+    let mut values_columns = columns;
+    resolve_values_slots(&mut values_columns, row, env.controls)?;
+    let _qualifier_scratch = match (
+        super::super::exists_correlated::named_values_columns(source),
+        values_only,
+    ) {
+        (Some((alias, _)), _) => Some(admission::reserve_clone(&alias, env.controls)?),
+        (None, true) => None,
+        (None, false) => Some(admission::reserve_clone(&source, env.controls)?),
     };
-    let names: &[String] = named_values.map_or(&[], |(_, names)| names);
     let qualifier = super::super::exists_correlated::outer_qualifier(source);
-    let memory = if names.is_empty() {
-        admission::reserve_clone(&(row.entries(), row.aliases(), &qualifier), env.controls)?
-    } else {
-        admission::reserve_clone(
-            &(row.entries(), row.aliases(), &qualifier, names),
-            env.controls,
-        )?
-    };
+    let mut memory =
+        admission::reserve_clone(&(row.entries(), row.aliases(), &qualifier), env.controls)?;
+    let alias_count = add(mul(row.aliases().len(), 2)?, values_columns.len())?;
+    if !values_columns.is_empty() {
+        let names_bytes = values_columns.iter().try_fold(0, |bytes, column| {
+            check_timeout(env.controls)?;
+            let bytes = add(bytes, AMBIGUOUS_PREFIX.len())?;
+            let bytes = add(bytes, column.physical.len())?;
+            Ok::<_, QueryError>(add(bytes, column.visible.len())?)
+        })?;
+        memory.try_grow(add(
+            add(
+                mul(values_columns.len(), size_of::<(String, usize)>())?,
+                names_bytes,
+            )?,
+            lookup_bytes(add(row.entries().len(), alias_count)?, names_bytes)?,
+        )?)?;
+    }
+
+    values_columns.sort_unstable_by_key(|column| column.slot);
     let mut entries = Vec::new();
     entries
         .try_reserve_exact(row.entries().len())
         .map_err(|error| allocation(&error))?;
-    for (name, value) in row.entries() {
+    for (index, (name, value)) in row.entries().iter().enumerate() {
         check_timeout(env.controls)?;
-        let name = super::super::outer_names::outer_field_name(
-            &env.cassie.catalog,
-            source,
-            qualifier.as_deref(),
-            name,
-        );
+        let name = if let Ok(position) =
+            values_columns.binary_search_by_key(&Some(index), |column| column.slot)
+        {
+            values_columns[position].physical.clone()
+        } else {
+            super::super::outer_names::outer_field_name(
+                &env.cassie.catalog,
+                source,
+                qualifier.as_deref(),
+                name,
+            )
+        };
         entries.push((name, value.clone()));
     }
-    let alias_count = row
-        .aliases()
-        .len()
-        .checked_mul(2)
-        .and_then(|count| count.checked_add(names.len()))
-        .ok_or_else(|| crate::app::CassieError::ResourceLimit("EXISTS alias count overflow".into()))?;
     let mut aliases = Vec::new();
     aliases
         .try_reserve_exact(alias_count)
         .map_err(|error| allocation(&error))?;
-    if let (Some((_, names)), Some(qualifier)) = (named_values, qualifier.as_deref()) {
-        append_named_values_aliases(&mut aliases, row, qualifier, names, env.controls)?;
-    }
+    append_values_aliases(&mut aliases, &mut values_columns, env.controls)?;
     for (name, index) in row.aliases() {
         check_timeout(env.controls)?;
         aliases.push((name.clone(), *index));
@@ -128,40 +151,91 @@ pub(in crate::executor::execution) fn outer_row(
     Ok(outer)
 }
 
-fn append_named_values_aliases(
-    aliases: &mut Vec<(String, usize)>,
+const AMBIGUOUS_PREFIX: &str = "__cassie_ambiguous__.";
+
+struct ValuesColumn<'a> {
+    physical: String,
+    visible: &'a str,
+    slot: Option<usize>,
+}
+
+/// Visits only the visible source tree, leaving inner SELECTs and VALUES bodies unloaded.
+fn collect_values_columns<'a>(
+    env: &SourceExecutionEnv<'_>,
+    source: &'a QuerySource,
+    columns: &mut AccountedVec<ValuesColumn<'a>>,
+) -> Result<bool, QueryError> {
+    check_timeout(env.controls)?;
+    if let Some((alias, names)) = super::super::exists_correlated::named_values_columns(source) {
+        let (qualifier, _scratch) =
+            super::super::source_qualification::alias_qualifier(env, alias)?;
+        let name_bytes = add(mul(qualifier.len(), 2)?, 64)?;
+        for (ordinal, visible) in names.iter().enumerate() {
+            check_timeout(env.controls)?;
+            columns.try_push_with(name_bytes, || ValuesColumn {
+                physical: format!("{qualifier}.column{}", ordinal + 1),
+                visible,
+                slot: None,
+            })?;
+        }
+        return Ok(true);
+    }
+    match source {
+        QuerySource::Join { left, right, .. } => {
+            let left = collect_values_columns(env, left, columns)?;
+            let right = collect_values_columns(env, right, columns)?;
+            Ok(left && right)
+        }
+        QuerySource::TableSample { source, .. } => collect_values_columns(env, source, columns),
+        QuerySource::Values { .. } => Ok(true),
+        _ => Ok(false),
+    }
+}
+
+fn resolve_values_slots(
+    columns: &mut [ValuesColumn<'_>],
     row: &BatchRow,
-    qualifier: &str,
-    names: &[String],
     controls: &crate::runtime::QueryExecutionControls,
 ) -> Result<(), QueryError> {
-    let mut slots = Vec::new();
-    slots
-        .try_reserve_exact(names.len())
-        .map_err(|error| allocation(&error))?;
-    slots.resize(names.len(), None);
+    if columns.is_empty() {
+        return Ok(());
+    }
+    columns.sort_unstable_by(|left, right| left.physical.cmp(&right.physical));
     let entries = row
         .entries()
         .iter()
         .enumerate()
         .map(|(index, (name, _))| (name, index));
-    let aliases_by_slot = row.aliases().iter().map(|(name, index)| (name, *index));
-    for (physical, index) in entries.chain(aliases_by_slot) {
+    let aliases = row.aliases().iter().map(|(name, index)| (name, *index));
+    for (name, index) in entries.chain(aliases) {
         check_timeout(controls)?;
-        let ordinal = physical
-            .strip_prefix(qualifier)
-            .and_then(|field| field.strip_prefix(".column"))
-            .and_then(|field| field.parse::<usize>().ok())
-            .and_then(|ordinal| ordinal.checked_sub(1))
-            .filter(|_| index < row.entries().len());
-        if let Some(slot) = ordinal.and_then(|ordinal| slots.get_mut(ordinal)) {
-            slot.get_or_insert(index);
+        if index >= row.entries().len() {
+            continue;
+        }
+        let found = columns.binary_search_by(|column| column.physical.cmp(name));
+        if let Ok(position) = found {
+            columns[position].slot.get_or_insert(index);
         }
     }
-    for (name, index) in names.iter().zip(slots) {
+    Ok(())
+}
+
+fn append_values_aliases(
+    aliases: &mut Vec<(String, usize)>,
+    columns: &mut [ValuesColumn<'_>],
+    controls: &crate::runtime::QueryExecutionControls,
+) -> Result<(), QueryError> {
+    columns.sort_unstable_by(|left, right| left.visible.cmp(right.visible));
+    for columns in columns.chunk_by(|left, right| left.visible == right.visible) {
         check_timeout(controls)?;
-        if let Some(index) = index {
-            aliases.push((name.clone(), index));
+        let Some(index) = columns.iter().find_map(|column| column.slot) else {
+            continue;
+        };
+        let name = columns[0].visible;
+        if columns.len() == 1 {
+            aliases.push((name.to_owned(), index));
+        } else {
+            aliases.push((format!("{AMBIGUOUS_PREFIX}{name}"), index));
         }
     }
     Ok(())

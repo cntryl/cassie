@@ -49,6 +49,7 @@ pub(super) fn outer_fields(
     QueryError,
 > {
     use crate::executor::retained_memory::{add, hash_table_bytes, mul};
+    const AMBIGUOUS_PREFIX: &str = "__cassie_ambiguous__.";
     let mut count = 0;
     let mut names_bytes = 0;
     let mut next = context.outer_row;
@@ -85,6 +86,17 @@ pub(super) fn outer_fields(
     let mut next = context.outer_row;
     while let Some(row) = next {
         super::check_timeout(context.controls)?;
+        // The set holds only closer frames at this point. A duplicate in this
+        // frame is ambiguous unless a closer frame already owns the name.
+        for (name, _) in row.aliases() {
+            super::check_timeout(context.controls)?;
+            if name
+                .strip_prefix(AMBIGUOUS_PREFIX)
+                .is_some_and(|field| !outer_fields.contains(field))
+            {
+                outer_fields.insert(name.clone());
+            }
+        }
         for name in row
             .entries()
             .iter()
@@ -92,6 +104,9 @@ pub(super) fn outer_fields(
             .chain(row.aliases().iter().map(|(name, _)| name))
         {
             super::check_timeout(context.controls)?;
+            if name.starts_with(AMBIGUOUS_PREFIX) {
+                continue;
+            }
             outer_fields.insert(crate::sql::ColumnIdentifierPath::stored_row_lookup_key(
                 name,
             ));

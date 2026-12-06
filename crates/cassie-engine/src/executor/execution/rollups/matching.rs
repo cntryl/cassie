@@ -1,10 +1,14 @@
 //! Decides whether a rollup can answer a query plan.
 
+use std::collections::HashMap;
+
 use crate::catalog::{RollupAggregateMeta, RollupMeta};
 use crate::planner::logical::LogicalPlan;
-use crate::sql::ast::{Expr, QuerySource, SelectItem};
+use crate::sql::ast::{Expr, FunctionCall, QuerySource, SelectItem};
 
-use super::super::source::{aggregate_signature, legacy_rollup_expression_key};
+use super::super::source::{
+    aggregate_signature, legacy_rollup_aggregate_alias, legacy_rollup_expression_key,
+};
 use super::Cassie;
 
 pub(super) fn matching_rollup(
@@ -45,28 +49,44 @@ fn rollup_matches_plan(rollup: &RollupMeta, plan: &LogicalPlan) -> bool {
     if !filter_matches {
         return false;
     }
-    let Some(expected_aggregates) = rollup
-        .aggregates
-        .iter()
-        .map(stored_aggregate_signature)
-        .collect::<Option<Vec<_>>>()
-    else {
+    let Some(expected_aggregates) = rollup_aggregate_signatures(&rollup.aggregates) else {
         return false;
     };
-    let actual_aggregates = plan_aggregate_signatures(plan);
-    actual_aggregates == expected_aggregates
+    plan_aggregate_signatures(plan) == expected_aggregates
+}
+
+fn rollup_aggregate_signatures(aggregates: &[RollupAggregateMeta]) -> Option<Vec<String>> {
+    let mut signatures = Vec::with_capacity(aggregates.len());
+    let mut legacy_slots = HashMap::with_capacity(aggregates.len());
+    for aggregate in aggregates {
+        let function = stored_aggregate(aggregate)?;
+        let signature = aggregate_signature(&function);
+        // A prior refresh could publish only one state for these distinct
+        // expressions, even when the physical columns have different aliases.
+        let previous =
+            legacy_slots.insert(legacy_rollup_aggregate_alias(&function), signatures.len());
+        if previous.is_some_and(|index| signatures[index] != signature) {
+            return None;
+        }
+        signatures.push(signature);
+    }
+    Some(signatures)
 }
 
 pub(super) fn stored_aggregate_signature(aggregate: &RollupAggregateMeta) -> Option<String> {
+    stored_aggregate(aggregate).map(|function| aggregate_signature(&function))
+}
+
+fn stored_aggregate(aggregate: &RollupAggregateMeta) -> Option<Box<FunctionCall>> {
     let Expr::Function(function) =
         crate::sql::parser::parse_expression(&aggregate.expression).ok()?
     else {
         return None;
     };
-    if !function.name.eq_ignore_ascii_case(&aggregate.function) {
-        return None;
-    }
-    Some(aggregate_signature(&function))
+    function
+        .name
+        .eq_ignore_ascii_case(&aggregate.function)
+        .then_some(function)
 }
 
 fn plan_aggregate_signatures(plan: &LogicalPlan) -> Vec<String> {

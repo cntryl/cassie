@@ -4,6 +4,9 @@ use std::fmt::Write as _;
 
 use crate::sql::ast::{Expr, FunctionCall};
 
+#[path = "runtime_key.rs"]
+mod runtime_key;
+
 pub(crate) fn group_expr_name(expr: &Expr) -> String {
     match expr {
         Expr::Column(name) => name.clone(),
@@ -12,30 +15,27 @@ pub(crate) fn group_expr_name(expr: &Expr) -> String {
 }
 
 pub(crate) fn aggregate_signature(function: &FunctionCall) -> String {
-    ExpressionKey::Runtime.aggregate(function)
+    runtime_key::aggregate(function)
 }
 
 pub(crate) fn expr_key(expr: &Expr) -> String {
-    ExpressionKey::Runtime.expression(expr)
+    runtime_key::expression(expr)
 }
 
 pub(in crate::executor::execution) fn legacy_rollup_expression_key(expr: &Expr) -> String {
-    ExpressionKey::LegacyRollup.expression(expr)
+    LegacyRollupKey.expression(expr)
 }
 
 pub(in crate::executor::execution) fn legacy_rollup_aggregate_alias(
     function: &FunctionCall,
 ) -> String {
-    ExpressionKey::LegacyRollup.aggregate(function)
+    LegacyRollupKey.aggregate(function)
 }
 
 #[derive(Clone, Copy)]
-enum ExpressionKey {
-    Runtime,
-    LegacyRollup,
-}
+struct LegacyRollupKey;
 
-impl ExpressionKey {
+impl LegacyRollupKey {
     fn aggregate(self, function: &FunctionCall) -> String {
         let expr_key = |expr: &Expr| self.expression(expr);
         let mut signature = format!(
@@ -86,14 +86,7 @@ impl ExpressionKey {
             Expr::Binary { left, op, right } => {
                 let left = expr_key(left);
                 let right = expr_key(right);
-                match self {
-                    Self::Runtime => format!(
-                        "\0cassie_binary:{op:?}:{}:{left}:{}:{right}",
-                        left.len(),
-                        right.len()
-                    ),
-                    Self::LegacyRollup => format!("{left}{op:?}{right}"),
-                }
+                format!("{left}{op:?}{right}")
             }
             Expr::TruthTest {
                 expr,

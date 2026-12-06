@@ -408,16 +408,11 @@ pub(super) fn try_execute_rollup_query(
         };
         batches = sort::sort_batches_with_controls(batches, &eval, controls)?;
     }
+    let projection = output_order::rollup_output_projection(&rollup, plan);
     let _projected_output_memory =
-        reserve_projection_output_before_building(controls, &batches, &plan.projection)?;
-    batches = projection::project_batches(
-        batches,
-        &plan.projection,
-        params,
-        None,
-        user_functions,
-        None,
-    )?;
+        reserve_projection_output_before_building(controls, &batches, &projection)?;
+    batches =
+        projection::project_batches(batches, &projection, params, None, user_functions, None)?;
     let rows = batch::flatten_batches(batches);
     let rows = super::source::slice_rows(rows, plan.offset_value(), plan.limit_value());
     cassie.runtime.record_rollup_rewrite(rollup.name);

@@ -382,7 +382,7 @@ fn should_evaluate_between_high_operand_before_admitting_low_comparison() {
 }
 
 #[test]
-fn should_admit_document_record_keys_before_comparing_native_arrays() {
+fn should_admit_document_record_keys_before_array_and_membership_comparisons() {
     // Arrange
     use crate::executor::batch::BatchRow;
     use crate::executor::filter::{evaluate_expr_value_with_context, EvalContext};
@@ -399,16 +399,28 @@ fn should_admit_document_record_keys_before_comparing_native_arrays() {
         DataType::Jsonb,
     )]);
     let record_bound = RecordKey::allocation_bound(&record) + RecordKey::owner_bytes();
-    let values = Value::Array(array(vec![Value::Typed(TypedValue::Record(record))], 1));
-    let row = BatchRow::new(vec![("a".into(), values.clone()), ("b".into(), values)]);
-    let expr = crate::sql::parser::parse_expression("a = b").expect("comparison");
+    let candidate = Value::Typed(TypedValue::Record(record));
+    let values = Value::Array(array(vec![candidate.clone()], 1));
+    let row = BatchRow::new(vec![
+        ("a".into(), values.clone()),
+        ("b".into(), values),
+        ("c".into(), candidate),
+    ]);
+    let expressions = [
+        "a = b",
+        "c = ANY(a)",
+        "c = ALL(b)",
+        "c IN (c)",
+        "c BETWEEN c AND c",
+    ]
+    .map(|sql| crate::sql::parser::parse_expression(sql).expect("comparison"));
     let functions = HashMap::new();
     let short = controls(record_bound - 1);
     let ample = controls(record_bound * 2);
-    let evaluate = |controls| {
+    let evaluate = |expr, controls| {
         evaluate_expr_value_with_context(
             &row,
-            &expr,
+            expr,
             EvalContext {
                 params: &[],
                 search_context: None,
@@ -424,12 +436,16 @@ fn should_admit_document_record_keys_before_comparing_native_arrays() {
     };
 
     // Act
-    let refused = evaluate(&short);
-    let equal = evaluate(&ample);
+    let result = expressions
+        .iter()
+        .map(|expr| (evaluate(expr, &short), evaluate(expr, &ample)))
+        .collect::<Vec<_>>();
 
     // Assert
-    assert!(refused.is_err());
-    assert_eq!(equal.expect("admitted comparison"), Value::Bool(true));
+    for (refused, equal) in result {
+        assert!(refused.is_err());
+        assert_eq!(equal.expect("admitted comparison"), Value::Bool(true));
+    }
     assert_eq!(short.current_query_memory_bytes(), 0);
     assert_eq!(ample.current_query_memory_bytes(), 0);
 }

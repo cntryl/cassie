@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use cassie::app::Cassie;
 use cassie::config::CassieRuntimeConfig;
@@ -45,9 +46,14 @@ fn should_start_owned_pgwire_listeners_concurrently_and_close_both_ports() {
             .unwrap();
         drop(first_client);
         drop(second_client);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::try_join!(first_driver, second_driver)
+        })
+        .await
+        .expect("both clients close before the deadline")
+        .expect("join both client drivers");
         tokio::try_join!(first_server.shutdown(), second_server.shutdown())
             .expect("join both stopping servers");
-        tokio::try_join!(first_driver, second_driver).expect("join both client drivers");
 
         // Assert
         assert_eq!(first_server.port(), first_addr.port());

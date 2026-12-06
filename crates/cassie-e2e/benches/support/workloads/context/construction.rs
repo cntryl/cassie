@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
 
@@ -39,16 +37,8 @@ pub(super) fn context_with_index_options_and_runtime(
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
     configure(&mut config);
 
-    let cassie = Arc::new(Cassie::new_with_data_dir_and_config(dir.clone(), config)?);
-    cassie.startup()?;
-    let session = cassie.create_session("benchmark", None);
-    let ctx = BenchContext {
-        cassie,
-        session,
-        collection: "bench_documents".to_string(),
-        data_dir: dir,
-        _embedding_server: None,
-    };
+    let cassie = Cassie::new_with_data_dir_and_config(&dir, config)?;
+    let ctx = BenchContext::start(cassie, dir)?;
     prepare_collection(&ctx, dataset_rows, index_options)?;
     Ok(ctx)
 }

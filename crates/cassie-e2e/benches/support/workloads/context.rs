@@ -45,6 +45,20 @@ pub struct BenchContext {
     pub(super) _embedding_server: Option<Arc<MockTeiEmbeddingServer>>,
 }
 
+impl BenchContext {
+    pub fn start(cassie: Cassie, data_dir: PathBuf) -> Result<Self, CassieError> {
+        cassie.startup()?;
+        let session = cassie.create_session("benchmark", None);
+        Ok(Self {
+            cassie: Arc::new(cassie),
+            session,
+            collection: "bench_documents".to_owned(),
+            data_dir,
+            _embedding_server: None,
+        })
+    }
+}
+
 pub const ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 // The general large analytical profile stays at 100 MiB. Large recursive CTE fixtures
 // use the separate materialized-fanout profile defined in the focused child module.

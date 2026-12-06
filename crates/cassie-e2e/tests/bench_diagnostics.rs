@@ -36,3 +36,6 @@ fn should_preserve_local_column_product_profile() {
     assert_eq!(profile.fact_rows, 100_000);
     assert_eq!(profile.query_budget, 256 * 1024 * 1024);
 }
+
+#[path = "bench_diagnostics/scaling_fixtures.rs"]
+mod scaling_fixtures;

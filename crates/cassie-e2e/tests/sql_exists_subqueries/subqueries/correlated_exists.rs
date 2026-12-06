@@ -154,3 +154,25 @@ fn should_offer_ancestor_fields_to_ordinary_and_outer_join_predicates() {
     assert_eq!(inner, vec![vec![Value::Int64(1)]]);
     assert_eq!(left, vec![vec![Value::Int64(2)]]);
 }
+
+#[test]
+fn should_reject_shadowed_ancestor_columns_in_join_predicates() {
+    // Arrange
+    let fixture = sql_fixture("correlated-join-on-shadowed-alias", &[]);
+    let shadowed = "SELECT o.a FROM (VALUES (1), (2)) AS o(a) WHERE EXISTS (\
+                       SELECT 1 FROM (VALUES (1)) AS o(x) JOIN (VALUES (1)) AS q(y)\
+                         ON o.x = q.y AND o.a = q.y\
+                    ) ORDER BY o.a";
+    let visible = "SELECT o.a FROM (VALUES (1), (2)) AS o(a) WHERE EXISTS (\
+                      SELECT 1 FROM (VALUES (1)) AS p(x) JOIN (VALUES (1)) AS q(y)\
+                        ON p.x = q.y AND o.a = q.y\
+                   ) ORDER BY o.a";
+
+    // Act
+    let rejected = fixture.error(shadowed);
+    let rows = fixture.rows(visible);
+
+    // Assert
+    assert_eq!(rejected.sql_state(), "42703");
+    assert_eq!(rows, vec![vec![Value::Int64(1)]]);
+}

@@ -16,7 +16,7 @@ fn fixture() -> (Arc<Cassie>, CassieRuntimeConfig) {
 }
 
 #[test]
-fn should_start_owned_pgwire_listeners_concurrently_and_close_both_ports() {
+fn should_release_owned_pgwire_listeners_after_concurrent_startup() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -67,7 +67,7 @@ fn should_start_owned_pgwire_listeners_concurrently_and_close_both_ports() {
 }
 
 #[test]
-fn should_report_an_early_pgwire_server_error_and_release_its_listener() {
+fn should_release_the_pgwire_socket_after_an_early_server_error() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -636,3 +636,30 @@ fn compare(left: &OrderedInput, right: &OrderedInput, function: &FunctionCall) -
     }
     Ordering::Equal
 }
+
+#[cfg(test)]
+mod key_admission_tests {
+    use super::*;
+    use crate::types::composite::{record_key, RecordValue};
+    use crate::types::typed::TypedValue;
+    use crate::types::DataType;
+
+    #[test]
+    fn should_admit_jsonb_record_distinct_key_tokens_before_construction() {
+        // Arrange
+        let record = RecordValue::anonymous(vec![(
+            Value::Json(serde_json::Value::Array(vec![
+                serde_json::Value::Bool(true);
+                64
+            ])),
+            DataType::Jsonb,
+        )]);
+        let actual = record_key(&record).retained_bytes();
+
+        // Act
+        let admitted = key_bound(&Value::Typed(TypedValue::Record(record))).expect("key bound");
+
+        // Assert
+        assert!(admitted >= actual);
+    }
+}

@@ -442,3 +442,25 @@ fn should_order_an_infinite_date_after_every_finite_date() {
     // Assert
     assert!(finite < infinite);
 }
+
+#[test]
+fn should_check_interruption_during_jsonb_record_key_construction() {
+    // Arrange
+    let record = RecordValue::anonymous(vec![(
+        Value::Json(serde_json::json!([1, 2, {"k": [3, 4]}])),
+        DataType::Jsonb,
+    )]);
+    let checks = std::cell::Cell::new(0);
+
+    // Act
+    let key = super::key::record_key_with_check(&record, &|| {
+        checks.set(checks.get() + 1);
+        if checks.get() == 8 {
+            return Err("interrupted while visiting JSONB fields");
+        }
+        Ok(())
+    });
+
+    // Assert
+    assert_eq!(key, Err("interrupted while visiting JSONB fields"));
+}

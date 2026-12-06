@@ -212,3 +212,35 @@ fn should_use_exact_jsonb_numeric_identity_in_record_keys() {
     );
     assert_eq!(distinct, vec![vec![Value::Int64(2)]]);
 }
+
+#[test]
+fn should_preserve_jsonb_document_null_and_sql_null_in_inline_record_fields() {
+    // Arrange
+    let fixture = sql_fixture(
+        "composite-inline-jsonb-null",
+        &["CREATE TYPE json_record AS (j JSONB)"],
+    );
+
+    // Act
+    let values = fixture.rows(
+        r#"SELECT (r).j IS NULL, jsonb_typeof((r).j), r::text
+           FROM (VALUES
+               (1, ROW('null'::jsonb)::json_record),
+               (2, ROW(NULL)::json_record)
+           ) AS inline_records(ordinal, r)
+           ORDER BY ordinal"#,
+    );
+
+    // Assert
+    assert_eq!(
+        values,
+        vec![
+            vec![
+                Value::Bool(false),
+                Value::from("null"),
+                Value::from("(null)"),
+            ],
+            vec![Value::Bool(true), Value::Null, Value::from("()")],
+        ]
+    );
+}

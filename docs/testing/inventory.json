@@ -186,9 +186,9 @@
     ],
     "files": 1929,
     "rust_files": 1890,
-    "rust_test_declarations": 12090,
+    "rust_test_declarations": 12092,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12117,
+    "registered_rust_instances": 12119,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -240978,11 +240978,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/types/temporal/infinity_arithmetic_edges.rs::should_preserve_date_infinities_for_date_plus_timetz",
+      "name": "should_preserve_date_infinities_for_date_plus_timetz",
+      "current_file": "tests/pgwire_extended/types/temporal/infinity_arithmetic_edges.rs",
+      "line": 86,
+      "end_line": 141,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::postgresql18_temporal_compat::infinity_arithmetic_edges::should_preserve_date_infinities_for_date_plus_timetz"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "types/temporal",
+        "directory": "tests/pgwire_extended/types/temporal",
+        "file": "tests/pgwire_extended/types/temporal/infinity_arithmetic_edges.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/types/temporal/infinity_arithmetic_edges.rs::should_report_datetime_22008_for_temporal_range_errors",
       "name": "should_report_datetime_22008_for_temporal_range_errors",
       "current_file": "tests/pgwire_extended/types/temporal/infinity_arithmetic_edges.rs",
-      "line": 86,
-      "end_line": 160,
+      "line": 144,
+      "end_line": 223,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -240991,6 +241022,37 @@
         {
           "suite": "pgwire_extended",
           "name": "pgwire_extended::postgresql18_temporal_compat::infinity_arithmetic_edges::should_report_datetime_22008_for_temporal_range_errors"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "types/temporal",
+        "directory": "tests/pgwire_extended/types/temporal",
+        "file": "tests/pgwire_extended/types/temporal/infinity_arithmetic_edges.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/types/temporal/infinity_arithmetic_edges.rs::should_reject_timetz_adjustment_beyond_timestamp_limit",
+      "name": "should_reject_timetz_adjustment_beyond_timestamp_limit",
+      "current_file": "tests/pgwire_extended/types/temporal/infinity_arithmetic_edges.rs",
+      "line": 226,
+      "end_line": 270,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::postgresql18_temporal_compat::infinity_arithmetic_edges::should_reject_timetz_adjustment_beyond_timestamp_limit"
         }
       ],
       "attributes": [
@@ -394133,9 +394195,9 @@
       "current_file": "tests/pgwire_extended/types/temporal/infinity_arithmetic_edges.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 160,
-      "sha256": "3ab80d1099eec4245fb3b0f9cf2205b6181206d807cdc647a062b07cb31f9833",
-      "test_declarations": 3,
+      "lines": 270,
+      "sha256": "2dad03c444c9adb0b73c59304ef8be4ce1cd2af24a359fc7fafcb6c857ed5e98",
+      "test_declarations": 5,
       "registered_suites": [
         "pgwire_extended"
       ],

@@ -132,7 +132,7 @@ fn should_allow_ancestor_fields_in_non_lateral_derived_queries() {
 }
 
 #[test]
-fn should_offer_ancestor_fields_to_ordinary_and_outer_join_predicates() {
+fn should_offer_ancestor_fields_to_join_predicates() {
     // Arrange
     let fixture = sql_fixture("correlated-join-on-ancestor", &[]);
 

@@ -4,7 +4,7 @@ use crate::support_parameter_occurrence_wire::{run_script, Step};
 use crate::support_pgwire as wire;
 
 #[test]
-fn should_return_22003_and_recover_given_overflowing_overlay_bounds() {
+fn should_reject_overlay_bounds_outside_int4_range() {
     // Arrange
     let batches = run_script(
         "overlay-int4-overflow-sqlstate-recovery",
@@ -38,14 +38,20 @@ fn should_return_22003_and_recover_given_overflowing_overlay_bounds() {
         vec![vec![Some("xy".to_owned()), Some("xy".to_owned())]]
     );
     assert_eq!(wire::error_code(from_overflow).as_deref(), Some("22003"));
-    assert_eq!(wire::data_rows(from_overflow), Vec::<Vec<Option<String>>>::new());
+    assert_eq!(
+        wire::data_rows(from_overflow),
+        Vec::<Vec<Option<String>>>::new()
+    );
     assert_eq!(wire::error_code(from_recovery), None);
     assert_eq!(
         wire::data_rows(from_recovery),
         vec![vec![Some("1".to_owned())]]
     );
     assert_eq!(wire::error_code(for_overflow).as_deref(), Some("22003"));
-    assert_eq!(wire::data_rows(for_overflow), Vec::<Vec<Option<String>>>::new());
+    assert_eq!(
+        wire::data_rows(for_overflow),
+        Vec::<Vec<Option<String>>>::new()
+    );
     assert_eq!(wire::error_code(for_recovery), None);
     assert_eq!(
         wire::data_rows(for_recovery),

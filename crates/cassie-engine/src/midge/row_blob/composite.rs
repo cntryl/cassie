@@ -6,12 +6,13 @@
 //! the value directly for fixed-width and self-delimiting tags, otherwise a
 //! varint length and the bytes. Tag `0x10` stays reserved for domains.
 use crate::app::CassieError;
+use crate::types::composite::wire::{record_field_is_document_null, record_storage_json};
 use crate::types::composite::{CompositeType, RECORD_STORAGE_KEY};
 
 use super::encoding::encode_value;
 use super::{
     decode_value, write_varint, Cursor, TYPE_ARRAY, TYPE_BOOL, TYPE_COMPOSITE, TYPE_F64, TYPE_I64,
-    TYPE_NULL, TYPE_UUID,
+    TYPE_JSON, TYPE_NULL, TYPE_UUID,
 };
 
 pub(super) const COMPOSITE_PAYLOAD_VERSION: u8 = 1;
@@ -65,7 +66,12 @@ pub(super) fn encode_composite(
             live.next()
         };
         let (tag, data) = match field {
-            Some(field) if !stored.is_null() => encode_value(&field.data_type, stored)?,
+            Some(field)
+                if !stored.is_null()
+                    || (field.data_type.is_json() && record_field_is_document_null(body, slot)) =>
+            {
+                encode_value(&field.data_type, stored)?
+            }
             _ => (TYPE_NULL, Vec::new()),
         };
         out.push(tag);
@@ -181,7 +187,8 @@ fn decode_payload(
         ));
     }
     let mut fields = Vec::with_capacity(count);
-    for _ in 0..count {
+    let mut document_null_fields = Vec::new();
+    for slot in 0..count {
         let tag = cursor.read_u8()?;
         let field = match tag {
             TYPE_NULL => {
@@ -198,6 +205,9 @@ fn decode_payload(
             }
             other => decode_value(other, &mut cursor, controls)?,
         };
+        if tag == TYPE_JSON && field.is_null() {
+            document_null_fields.push(slot.into());
+        }
         fields.push(field);
     }
     if !cursor.remaining().is_empty() {
@@ -205,16 +215,12 @@ fn decode_payload(
             "composite payload has unconsumed bytes".to_string(),
         ));
     }
-    let mut body = serde_json::Map::new();
-    body.insert("oid".to_string(), serde_json::Value::from(oid));
-    body.insert("revision".to_string(), serde_json::Value::from(revision));
-    body.insert("fields".to_string(), serde_json::Value::Array(fields));
-    let mut object = serde_json::Map::new();
-    object.insert(
-        RECORD_STORAGE_KEY.to_string(),
-        serde_json::Value::Object(body),
-    );
-    Ok(serde_json::Value::Object(object))
+    Ok(record_storage_json(
+        oid,
+        revision,
+        fields,
+        document_null_fields,
+    ))
 }
 
 #[cfg(test)]

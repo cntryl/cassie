@@ -1,4 +1,5 @@
 use super::RowBlobValueError;
+use cassie_core::types::composite::wire::record_field_is_document_null;
 use cassie_core::types::composite::{CompositeType, RECORD_STORAGE_KEY};
 use cassie_core::types::{DataType, DomainType, EnumType, EnumValue};
 use uuid::Uuid;
@@ -375,7 +376,12 @@ fn encode_composite(
             live.next()
         };
         let (tag, data) = match field {
-            Some(field) if !stored.is_null() => encode_value(&field.data_type, stored)?,
+            Some(field)
+                if !stored.is_null()
+                    || (field.data_type.is_json() && record_field_is_document_null(body, slot)) =>
+            {
+                encode_value(&field.data_type, stored)?
+            }
             _ => (TYPE_NULL, Vec::new()),
         };
         out.push(tag);

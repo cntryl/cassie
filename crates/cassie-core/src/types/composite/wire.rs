@@ -4,6 +4,8 @@ use serde_json::{Map, Number};
 use super::{CompositeRef, RecordValue, RECORD_STORAGE_KEY};
 use crate::types::{DataType, Value};
 
+const DOCUMENT_NULL_FIELDS: &str = "document_null_fields";
+
 /// A stored record document that cannot be read as a value of its column type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredRecordError(String);
@@ -31,33 +33,64 @@ impl std::error::Error for StoredRecordError {}
 #[must_use]
 pub fn record_to_storage_json(record: &RecordValue) -> serde_json::Value {
     let descriptor = record.descriptor();
-    let mut live = record
-        .fields()
-        .iter()
-        .zip(&descriptor.fields)
-        .map(|(value, field)| field_to_storage_json(value, &field.data_type));
-    let slots = (0..descriptor.physical_len())
-        .map(|slot| {
-            if descriptor.dropped_positions.contains(&slot) {
-                serde_json::Value::Null
-            } else {
-                live.next().unwrap_or(serde_json::Value::Null)
+    let mut live = record.fields().iter().zip(&descriptor.fields);
+    let mut slots = Vec::with_capacity(descriptor.physical_len());
+    let mut document_null_fields = Vec::new();
+    for slot in 0..descriptor.physical_len() {
+        let value = if descriptor.dropped_positions.contains(&slot) {
+            serde_json::Value::Null
+        } else if let Some((value, field)) = live.next() {
+            let stored = field_to_storage_json(value, &field.data_type);
+            if field.data_type.is_json() && stored.is_null() && !value.is_null() {
+                document_null_fields.push(slot.into());
             }
-        })
-        .collect();
+            stored
+        } else {
+            serde_json::Value::Null
+        };
+        slots.push(value);
+    }
+    record_storage_json(
+        descriptor.oid,
+        descriptor.revision,
+        slots,
+        document_null_fields,
+    )
+}
+
+/// Builds the private record envelope with physical positions of document null fields.
+#[doc(hidden)]
+#[must_use]
+pub fn record_storage_json(
+    oid: u32,
+    revision: u64,
+    slots: Vec<serde_json::Value>,
+    document_null_fields: Vec<serde_json::Value>,
+) -> serde_json::Value {
     let mut body = Map::new();
-    body.insert("oid".to_string(), serde_json::Value::from(descriptor.oid));
-    body.insert(
-        "revision".to_string(),
-        serde_json::Value::from(descriptor.revision),
-    );
-    body.insert("fields".to_string(), serde_json::Value::Array(slots));
+    body.insert("oid".to_owned(), oid.into());
+    body.insert("revision".to_owned(), revision.into());
+    body.insert("fields".to_owned(), slots.into());
+    if !document_null_fields.is_empty() {
+        body.insert(DOCUMENT_NULL_FIELDS.to_owned(), document_null_fields.into());
+    }
     let mut object = Map::new();
-    object.insert(
-        RECORD_STORAGE_KEY.to_string(),
-        serde_json::Value::Object(body),
-    );
-    serde_json::Value::Object(object)
+    object.insert(RECORD_STORAGE_KEY.to_owned(), body.into());
+    object.into()
+}
+
+/// Checks the sorted physical positions in the private record envelope.
+#[doc(hidden)]
+#[must_use]
+pub fn record_field_is_document_null(body: &Map<String, serde_json::Value>, slot: usize) -> bool {
+    let slot = u64::try_from(slot).ok();
+    body.get(DOCUMENT_NULL_FIELDS)
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|fields| {
+            fields
+                .binary_search_by_key(&slot, serde_json::Value::as_u64)
+                .is_ok()
+        })
 }
 
 /// A `json`/`jsonb` field is stored as its document, as a column of that type
@@ -142,6 +175,11 @@ pub fn record_from_storage_json(
         .zip(descriptor.physical_positions())
     {
         values.push(match stored.get(slot) {
+            Some(serde_json::Value::Null)
+                if field.data_type.is_json() && record_field_is_document_null(body, slot) =>
+            {
+                Value::Json(serde_json::Value::Null)
+            }
             None | Some(serde_json::Value::Null) => Value::Null,
             Some(value) => field_from_json(value, field.data_type.flattened())?,
         });

@@ -148,3 +148,34 @@ fn should_hold_the_documented_repro_row() {
     assert_eq!(rows.len(), 4);
     assert_eq!(rows[0][1], Value::String("a".into()));
 }
+
+#[test]
+fn should_match_a_rollup_only_to_the_same_aggregate_expression_tree() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-1715-rollup-expression-identity",
+        &[
+            "CREATE TABLE rollup_shapes (tenant TEXT, ts TIMESTAMP, a INT, b INT, c INT)",
+            "INSERT INTO rollup_shapes VALUES ('a', '2024-01-01 00:05:00', 10, 3, 2)",
+            "CREATE ROLLUP rs ON rollup_shapes USING time_bucket('1 day', ts) GROUP BY tenant AGGREGATES sum((a-b)-c) AS total",
+        ],
+    );
+    let matching = "SELECT time_bucket('1 day', ts) AS bucket, tenant, sum((a-b)-c) AS total FROM rollup_shapes GROUP BY time_bucket('1 day', ts), tenant";
+    let distinct = "SELECT time_bucket('1 day', ts) AS bucket, tenant, sum(a-(b-c)) AS total FROM rollup_shapes GROUP BY time_bucket('1 day', ts), tenant";
+
+    // Act
+    let matching_rows = fixture.rows(matching);
+    let distinct_rows = fixture.rows(distinct);
+    let matching_plan = fixture.rows(&format!("EXPLAIN {matching}"));
+    let distinct_plan = fixture.rows(&format!("EXPLAIN {distinct}"));
+
+    // Assert
+    assert_eq!(matching_rows[0][2], Value::Int64(5));
+    assert_eq!(distinct_rows[0][2], Value::Int64(9));
+    assert!(
+        matches!(&matching_plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=") && !plan.contains("rollup_rewrite=none"))
+    );
+    assert!(
+        matches!(&distinct_plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=none"))
+    );
+}

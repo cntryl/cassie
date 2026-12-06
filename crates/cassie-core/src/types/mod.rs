@@ -15,6 +15,8 @@ pub mod integer;
 pub mod integer_bytea;
 pub mod json;
 pub mod jsonb_format;
+#[doc(hidden)]
+pub mod jsonb_key;
 pub mod lanes;
 pub mod name;
 pub mod numeric;

@@ -2,13 +2,14 @@
 //!
 //! PostgreSQL's `record_cmp` compares field by field in declaration order,
 //! treats two NULL fields as equal and sorts a NULL field after any value.
+use super::jsonb::{self, JsonbFieldKey};
 use super::RecordValue;
 use std::io::{self, Write};
 use std::mem::size_of;
 
 use crate::types::typed::TypedKey;
 use crate::types::typed::TypedValue;
-use crate::types::{extended::numeric::NumericKey, Value};
+use crate::types::{extended::numeric::NumericKey, DataType, Value};
 
 /// A record's btree key: one ordered key per field, compared field by field.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -27,6 +28,7 @@ enum FieldKey {
     /// other extended families order by value and not by their spelling.
     Typed(TypedKey),
     Array(ArrayKey),
+    Jsonb(JsonbFieldKey),
     Null,
 }
 
@@ -53,10 +55,16 @@ impl RecordKey {
     /// Bound key backing and conversion scratch before field keys are constructed.
     #[must_use]
     pub fn allocation_bound(record: &RecordValue) -> usize {
-        record.fields().iter().fold(
-            record.fields().len().saturating_mul(size_of::<FieldKey>()),
-            |bytes, value| bytes.saturating_add(field_bound(value)),
-        )
+        record
+            .fields()
+            .iter()
+            .zip(&record.descriptor().fields)
+            .fold(
+                record.fields().len().saturating_mul(size_of::<FieldKey>()),
+                |bytes, (value, field)| {
+                    bytes.saturating_add(field_bound(value, Some(&field.data_type)))
+                },
+            )
     }
 }
 
@@ -64,6 +72,7 @@ impl FieldKey {
     fn retained_bytes(&self) -> usize {
         match self {
             Self::Text(text) => text.capacity(),
+            Self::Jsonb(key) => key.retained_bytes(),
             Self::Typed(TypedKey::Record(record)) => record.retained_bytes(),
             Self::Typed(TypedKey::Bits(bytes, _)) => bytes.capacity(),
             Self::Typed(TypedKey::Numeric(NumericKey::Finite { mantissa, .. })) => {
@@ -96,7 +105,18 @@ fn numeric_bytes(bits: u64) -> usize {
         .saturating_add(32)
 }
 
-fn field_bound(value: &Value) -> usize {
+fn element_type(data_type: Option<&DataType>) -> Option<&DataType> {
+    match data_type.map(DataType::flattened) {
+        Some(DataType::Array(element)) => Some(element),
+        _ => None,
+    }
+}
+
+fn jsonb_type(data_type: Option<&DataType>) -> bool {
+    data_type.is_some_and(|data_type| data_type.flattened() == &DataType::Jsonb)
+}
+
+fn field_bound(value: &Value, data_type: Option<&DataType>) -> usize {
     match value {
         Value::String(text) => text.len(),
         Value::Typed(TypedValue::Record(record)) => RecordKey::allocation_bound(record),
@@ -116,7 +136,7 @@ fn field_bound(value: &Value) -> usize {
                         .len()
                         .saturating_mul(2 * size_of::<i32>()),
                 ),
-            |bytes, value| bytes.saturating_add(field_bound(value)),
+            |bytes, value| bytes.saturating_add(field_bound(value, element_type(data_type))),
         ),
         // Formatting and the final join coexist with one string per float.
         Value::Vector(vector) => vector
@@ -124,6 +144,7 @@ fn field_bound(value: &Value) -> usize {
             .len()
             .saturating_mul(2 * 351 + size_of::<String>())
             .saturating_add(1_024),
+        Value::Json(document) if jsonb_type(data_type) => jsonb::allocation_bound(document),
         Value::Json(document) => {
             let mut count = JsonBytes(0);
             if serde_json::to_writer(&mut count, document).is_err() {
@@ -152,10 +173,17 @@ impl Write for JsonBytes {
 /// The key whose order is the record's btree order.
 #[must_use]
 pub fn record_key(record: &RecordValue) -> RecordKey {
-    RecordKey(record.fields().iter().map(field_key).collect())
+    RecordKey(
+        record
+            .fields()
+            .iter()
+            .zip(&record.descriptor().fields)
+            .map(|(value, field)| field_key(value, Some(&field.data_type)))
+            .collect(),
+    )
 }
 
-fn field_key(value: &Value) -> FieldKey {
+fn field_key(value: &Value, data_type: Option<&DataType>) -> FieldKey {
     match value {
         Value::Null => FieldKey::Null,
         Value::Bool(flag) => FieldKey::Bool(*flag),
@@ -172,7 +200,11 @@ fn field_key(value: &Value) -> FieldKey {
                 .join(","),
         ),
         Value::Array(array) => FieldKey::Array(ArrayKey {
-            elements: array.elements().iter().map(field_key).collect(),
+            elements: array
+                .elements()
+                .iter()
+                .map(|element| field_key(element, element_type(data_type)))
+                .collect(),
             rank: array.dimensions().len(),
             lengths: array
                 .dimensions()
@@ -185,6 +217,8 @@ fn field_key(value: &Value) -> FieldKey {
                 .map(|dimension| dimension.lower_bound)
                 .collect(),
         }),
+        Value::Json(document) if jsonb_type(data_type) => JsonbFieldKey::new(document)
+            .map_or_else(|_| FieldKey::Text(document.to_string()), FieldKey::Jsonb),
         Value::Json(document) => FieldKey::Text(document.to_string()),
     }
 }

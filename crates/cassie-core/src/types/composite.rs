@@ -9,6 +9,7 @@
 //! forms of a record; type-directed casts of its fields live in the executor.
 
 mod descriptor;
+mod jsonb;
 mod key;
 mod record;
 pub mod text;

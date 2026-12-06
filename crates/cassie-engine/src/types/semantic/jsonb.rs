@@ -8,20 +8,7 @@ use crate::app::CassieError;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::extended::TypeInputError;
 
-#[path = "jsonb_number.rs"]
-mod number;
-use number::Number;
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum Token {
-    Null,
-    String(String),
-    Number(Number),
-    Bool(bool),
-    Array(usize),
-    Object(usize),
-    Field(String),
-}
+use cassie_core::types::jsonb_key::{compare_tokens, Number, Token};
 
 #[derive(Debug)]
 struct Owned {
@@ -96,10 +83,6 @@ impl JsonbKey {
             _memory: builder.memory,
         })))
     }
-
-    fn root_empty(&self) -> bool {
-        matches!(self.0.tokens.first(), Some(Token::Array(0)))
-    }
 }
 impl PartialEq for JsonbKey {
     fn eq(&self, other: &Self) -> bool {
@@ -119,10 +102,7 @@ impl PartialOrd for JsonbKey {
 }
 impl Ord for JsonbKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        other
-            .root_empty()
-            .cmp(&self.root_empty())
-            .then_with(|| self.0.tokens.cmp(&other.0.tokens))
+        compare_tokens(&self.0.tokens, &other.0.tokens)
     }
 }
 
@@ -203,7 +183,7 @@ impl<'a> Builder<'a> {
                             .checked_add(256)
                             .ok_or_else(overflow)?,
                     )?;
-                    let number = Number::from_validated(value.as_str(), self.controls)?;
+                    let number = Number::from_validated(value.as_str(), || check(self.controls))?;
                     check(self.controls)?;
                     self.token(Token::Number(number))
                 }
@@ -254,15 +234,7 @@ impl<'a> Builder<'a> {
             mul(self.tokens.capacity(), size_of::<Token>())?
                 .checked_add(size_of::<Owned>() + 2 * size_of::<usize>())
                 .ok_or_else(overflow)?,
-            |bytes, token| {
-                bytes
-                    .checked_add(match token {
-                        Token::String(text) | Token::Field(text) => text.capacity(),
-                        Token::Number(number) => number.heap_bytes(),
-                        _ => 0,
-                    })
-                    .ok_or_else(overflow)
-            },
+            |bytes, token| bytes.checked_add(token.heap_bytes()).ok_or_else(overflow),
         )
     }
 }

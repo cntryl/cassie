@@ -243,7 +243,7 @@ fn should_reject_shadowed_ancestor_columns_in_join_predicates() {
 
     // Assert
     assert_eq!(
-        rejected.each_ref().map(|error| error.sql_state()),
+        rejected.each_ref().map(cassie::CassieError::sql_state),
         ["42703", "42703"]
     );
     assert_eq!(rows, vec![vec![Value::Int64(1)]]);

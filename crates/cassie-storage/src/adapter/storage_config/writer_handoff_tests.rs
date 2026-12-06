@@ -27,7 +27,7 @@ fn open_local_generation(directory: &Path, generation: &str) -> Midge {
 }
 
 #[test]
-fn should_preserve_buffered_row_and_checkpoint_through_local_writer_handoff() {
+fn should_preserve_buffered_replay_through_local_writer_handoff() {
     // Arrange
     let directory =
         std::env::temp_dir().join(format!("cassie-writer-handoff-{}", uuid::Uuid::new_v4()));

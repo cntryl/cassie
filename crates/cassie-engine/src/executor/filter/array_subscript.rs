@@ -49,6 +49,7 @@ fn evaluate_slice<R: RowAccess + ?Sized>(
         let (min, max) = array
             .dimensions()
             .get(index)
+            .copied()
             .map_or((1, 0), dimension_bounds);
         let (lower, upper) = match subscript {
             // Any slice makes a bare index an inclusive upper bound with lower bound one.
@@ -73,6 +74,7 @@ fn evaluate_slice<R: RowAccess + ?Sized>(
             .dimensions()
             .iter()
             .skip(subscripts.len())
+            .copied()
             .map(dimension_bounds),
     );
     let dimensions = ranges
@@ -94,7 +96,7 @@ fn evaluate_slice<R: RowAccess + ?Sized>(
         .map_err(|message| crate::app::CassieError::ArrayInput(message).into())
 }
 
-fn dimension_bounds(dimension: &ArrayDimension) -> (i32, i32) {
+fn dimension_bounds(dimension: ArrayDimension) -> (i32, i32) {
     (
         dimension.lower_bound,
         dimension.lower_bound.saturating_add(dimension.length - 1),

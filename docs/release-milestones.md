@@ -25,11 +25,10 @@ v0.1.0 release commit still requires its own local gate. Baseline/recovery PR
 that Actions should be enabled on 2026-11-04; normal push and PR checks are
 authorized under the updated `AGENTS.md`.
 
-The GitHub v0.1.0 milestone was previously closed after live verification of
-zero open issues and 13 closed issues. Its current live status is open with
-[#1630](https://github.com/cntryl/cassie/issues/1630) assigned for the remaining
-projection transaction latency qualification. Release publication and
-exact-commit qualification remain separately evidenced.
+The GitHub v0.1.0 milestone reopened for the remaining projection transaction
+latency qualification in [#1630](https://github.com/cntryl/cassie/issues/1630). Qualify the Rust/Midge, Admin UI and
+embedding dependency graph in [#1743](https://github.com/cntryl/cassie/issues/1743) before collecting new latency
+samples. The release record must cite the exact qualified revision and image.
 
 ## v0.2.0 Query and Retrieval
 
@@ -49,6 +48,19 @@ This release adds the finite read-side SQL and retrieval feature on top of the
 - Bounded extension and retrieval compatibility: #843, #844.
 - Synchronized cancellation correctness probes for query and retrieval paths:
   #954.
+
+### Relational qualification closeout
+
+[#1742](https://github.com/cntryl/cassie/issues/1742) consolidates one evidence matrix for a frozen revision. Reuse the
+completed #1381–#1390 workflows and qualify the uncovered cases against
+PostgreSQL 18.6, with SQLite checks for portable results.
+
+| Child | Qualification |
+| --- | --- |
+| [#1744](https://github.com/cntryl/cassie/issues/1744) | Relational parser, binder, error and path selection matrix |
+| [#1745](https://github.com/cntryl/cassie/issues/1745) | Common row-expression types, arrays and wire descriptors |
+| [#1746](https://github.com/cntryl/cassie/issues/1746) | JSONB keys in recursive and persisted indexed reads |
+| [#1747](https://github.com/cntryl/cassie/issues/1747) | Documented regular expression and quantified pattern forms |
 
 ### Stacked delivery bundles selected 2026-11-04 (historical; #817, #818, #826, #828 and #829 have since moved to v0.3.0/v0.5.0)
 
@@ -145,8 +157,10 @@ This product outcome follows v0.6 and builds on its delivered graph and read
 paths, while consuming the v0.1 projection and v0.2 query/retrieval contracts.
 It completes the bounded time-series read-model workload, with parser/binding,
 plan selection, execution, result semantics, and resource
-limits accepted together against its documented use cases. Open issue:
-[#1350](https://github.com/cntryl/cassie/issues/1350).
+limits accepted together against its documented use cases. [#1350](https://github.com/cntryl/cassie/issues/1350)
+requires exact range pages, rollups and retained rows during the mixed workload
+and after reopen. Retain the observed Tier 5 retention memory refusal when
+qualifying the declared budget and workload.
 
 ## v0.8.0 Bounded Analytical Read Models
 
@@ -154,11 +168,11 @@ This outcome builds on v0.7, using v0.5 authoritative columnar tables and the
 new time-series workload as earlier foundations. It closes the end-to-end
 analytical product path with typed column execution and workload-measured
 advantage, including a correct bounded fallback.
-Open issues: [#1360](https://github.com/cntryl/cassie/issues/1360) and
-[#1602](https://github.com/cntryl/cassie/issues/1602). Sort spill issue
-[#1674](https://github.com/cntryl/cassie/issues/1674) remains conditional on an
-appropriate published Midge API; Midge source changes and a second storage
-layer are outside scope.
+[#1360](https://github.com/cntryl/cassie/issues/1360) owns the paired heap comparison and [#1602](https://github.com/cntryl/cassie/issues/1602) owns typed
+column operator eligibility. [#1748](https://github.com/cntryl/cassie/issues/1748) qualifies linear work after ordering
+for the selected paginated count and cumulative windows once [#1742](https://github.com/cntryl/cassie/issues/1742)
+establishes the semantic matrix. Sort spill [#1674](https://github.com/cntryl/cassie/issues/1674) depends on a published
+Midge API with query-scoped admission and bounded iteration.
 
 ## v0.9.0 Predictable Graph Read Models
 
@@ -166,7 +180,8 @@ This outcome follows v0.8 and combines its bounded execution foundation with
 the graph semantics delivered in v0.6. It closes the supported graph-cost
 envelope for named read-model workloads, with deterministic bounds, fallback
 behavior, and observable plans.
-Open issue: [#1355](https://github.com/cntryl/cassie/issues/1355).
+[#1355](https://github.com/cntryl/cassie/issues/1355) requires the registered memory profile for topology measurements
+and separate native disk artifacts for applicable production cases.
 
 ## v1.0.0 Production-Ready Read-Model Service
 
@@ -178,10 +193,10 @@ Open issues: [#1567](https://github.com/cntryl/cassie/issues/1567),
 [#1599](https://github.com/cntryl/cassie/issues/1599),
 [#1614](https://github.com/cntryl/cassie/issues/1614),
 [#1652](https://github.com/cntryl/cassie/issues/1652), and
-[#1689](https://github.com/cntryl/cassie/issues/1689). Issue #1652 is blocked
-on a suitable published Midge API. This milestone owns the product exit
-criteria; [Production Readiness](production-readiness.md) records its evidence
-and limits.
+[#1689](https://github.com/cntryl/cassie/issues/1689), and [#849](https://github.com/cntryl/cassie/issues/849). Issue #1652 is blocked on a suitable published
+Midge API. [#849](https://github.com/cntryl/cassie/issues/849) depends on [#1742](https://github.com/cntryl/cassie/issues/1742) and the five children mapped
+in [Production Readiness](production-readiness.md#remaining-deployment-evidence),
+which records the required evidence and support limits.
 
 ## Replay durability and throughput
 

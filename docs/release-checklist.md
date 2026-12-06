@@ -2,19 +2,15 @@
 
 Use this checklist before approving a Cassie release.
 
-> **Current operations constraint:** The latest repository permission readback
-> (2026-10-30) reports `enabled: true`, but `AGENTS.md` still prohibits enabling
-> or dispatching workflows until the user explicitly changes that direction. Do
-> not dispatch workflows. Required backend and release workflow evidence remains
-> unavailable; do not treat it as a pass.
+Normal push and pull-request workflows are enabled. Release publication
+requires explicit authorization.
 
 ## Build and Test
 
 1. Required local unit, integration, compatibility, browser, and benchmark suites completed
    against the exact release commit.
-2. Read back required hosted checks on the exact release commit. Although the repository
-   permission currently reports enabled, the active no-dispatch instruction remains in force;
-   record unrun backend and release workflows as blocked and do not claim a hosted release pass.
+2. Read back required hosted checks on the exact release commit and record
+   actual outcomes, including any unavailable evidence.
 3. No unresolved critical or high-severity regressions remain.
 
 ## Documentation
@@ -26,8 +22,12 @@ Use this checklist before approving a Cassie release.
 
 ## Operations Readiness
 
-1. [Cross-Architecture Release Rehearsal](cross-architecture-rehearsal.md) is current.
-2. [Snapshot and Restore](snapshot-restore.md) and rollback behavior were rehearsed.
+1. The [production evidence ledger](https://github.com/cntryl/cassie/issues/849)
+   links the immutable revision and image, the qualified relational profile and
+   complete native workload and capacity artifacts.
+2. [Cross-Architecture Release Rehearsal](cross-architecture-rehearsal.md)
+   retains separate native Linux amd64 and arm64 evidence. Exercise
+   [Snapshot and Restore](snapshot-restore.md) and rollback on the release images.
 3. Alerts, diagnostics, capacity limits, and recovery guidance match the release.
 4. The exact Cargo lockfile, Midge version, container digest, and generated Admin UI are retained.
 

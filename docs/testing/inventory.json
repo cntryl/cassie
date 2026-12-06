@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1928,
-    "rust_files": 1889,
-    "rust_test_declarations": 12053,
+    "files": 1929,
+    "rust_files": 1890,
+    "rust_test_declarations": 12062,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12080,
+    "registered_rust_instances": 12089,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -201150,6 +201150,285 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/subqueries/projected_shape.rs::should_infer_projected_set_width_through_parenthesized_cte_operands",
+      "name": "should_infer_projected_set_width_through_parenthesized_cte_operands",
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "line": 50,
+      "end_line": 72,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::projected_shape::should_infer_projected_set_width_through_parenthesized_cte_operands"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "subqueries",
+        "directory": "tests/pgwire_extended/subqueries",
+        "file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/subqueries/projected_shape.rs::should_describe_scalar_sublinks_using_lexically_visible_cte_types",
+      "name": "should_describe_scalar_sublinks_using_lexically_visible_cte_types",
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "line": 75,
+      "end_line": 102,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::projected_shape::should_describe_scalar_sublinks_using_lexically_visible_cte_types"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "subqueries",
+        "directory": "tests/pgwire_extended/subqueries",
+        "file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/subqueries/projected_shape.rs::should_check_scalar_wildcard_width_before_reading_empty_sources",
+      "name": "should_check_scalar_wildcard_width_before_reading_empty_sources",
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "line": 105,
+      "end_line": 128,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::projected_shape::should_check_scalar_wildcard_width_before_reading_empty_sources"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "subqueries",
+        "directory": "tests/pgwire_extended/subqueries",
+        "file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/subqueries/projected_shape.rs::should_keep_leading_with_in_scope_for_parenthesized_set_operands",
+      "name": "should_keep_leading_with_in_scope_for_parenthesized_set_operands",
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "line": 131,
+      "end_line": 148,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::projected_shape::should_keep_leading_with_in_scope_for_parenthesized_set_operands"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "subqueries",
+        "directory": "tests/pgwire_extended/subqueries",
+        "file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/subqueries/projected_shape.rs::should_expand_qualified_wildcard_slots_with_duplicate_source_labels",
+      "name": "should_expand_qualified_wildcard_slots_with_duplicate_source_labels",
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "line": 151,
+      "end_line": 171,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::projected_shape::should_expand_qualified_wildcard_slots_with_duplicate_source_labels"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "subqueries",
+        "directory": "tests/pgwire_extended/subqueries",
+        "file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/subqueries/projected_shape.rs::should_preserve_qualified_wildcard_slot_identity_in_joined_views",
+      "name": "should_preserve_qualified_wildcard_slot_identity_in_joined_views",
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "line": 174,
+      "end_line": 207,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::projected_shape::should_preserve_qualified_wildcard_slot_identity_in_joined_views"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "subqueries",
+        "directory": "tests/pgwire_extended/subqueries",
+        "file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/subqueries/projected_shape.rs::should_keep_resolved_null_types_across_downstream_set_operations",
+      "name": "should_keep_resolved_null_types_across_downstream_set_operations",
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "line": 210,
+      "end_line": 228,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::projected_shape::should_keep_resolved_null_types_across_downstream_set_operations"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "subqueries",
+        "directory": "tests/pgwire_extended/subqueries",
+        "file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/subqueries/projected_shape.rs::should_describe_delimited_duplicate_slots_from_the_selected_join_namespace",
+      "name": "should_describe_delimited_duplicate_slots_from_the_selected_join_namespace",
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "line": 231,
+      "end_line": 259,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::projected_shape::should_describe_delimited_duplicate_slots_from_the_selected_join_namespace"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "subqueries",
+        "directory": "tests/pgwire_extended/subqueries",
+        "file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/subqueries/projected_shape.rs::should_keep_a_parenthesized_set_operands_own_with_scope",
+      "name": "should_keep_a_parenthesized_set_operands_own_with_scope",
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "line": 262,
+      "end_line": 276,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::projected_shape::should_keep_a_parenthesized_set_operands_own_with_scope"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "subqueries",
+        "directory": "tests/pgwire_extended/subqueries",
+        "file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/subqueries/quantified_rows.rs::should_return_unknown_given_null_row_candidates_when_any_has_no_match",
       "name": "should_return_unknown_given_null_row_candidates_when_any_has_no_match",
       "current_file": "tests/pgwire_extended/subqueries/quantified_rows.rs",
@@ -388370,8 +388649,8 @@
       "current_file": "tests/pgwire_extended/mod.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 164,
-      "sha256": "359c07799dd1ec0dc3fcd848fbd34ca7ed1c3ae1257af4ca22ba394b17ac1c7c",
+      "lines": 166,
+      "sha256": "b3ce62cc00d501c327471fd080ec80f96e3da272f13b4e09210bdb4aeb5a31d1",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire_extended"
@@ -389711,6 +389990,21 @@
       ],
       "destinations": [
         "tests/pgwire_extended/subqueries/nulls.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/pgwire_extended/subqueries/projected_shape.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 276,
+      "sha256": "ce7b2bc8f3eadf6dbafc573c7a15b564e70b01ff07f0625bdf71797c9007ad9e",
+      "test_declarations": 9,
+      "registered_suites": [
+        "pgwire_extended"
+      ],
+      "destinations": [
+        "tests/pgwire_extended/subqueries/projected_shape.rs"
       ],
       "line_limit": 1000
     },

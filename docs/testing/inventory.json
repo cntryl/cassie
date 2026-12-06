@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1927,
-    "rust_files": 1888,
-    "rust_test_declarations": 12045,
+    "files": 1928,
+    "rust_files": 1889,
+    "rust_test_declarations": 12047,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12072,
+    "registered_rust_instances": 12074,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -181707,6 +181707,68 @@
         "category": "parameters",
         "directory": "tests/pgwire_extended/parameters",
         "file": "tests/pgwire_extended/parameters/request_admission.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/parameters/scalar_index_bounds.rs::should_intersect_native_numeric_index_bounds_by_value",
+      "name": "should_intersect_native_numeric_index_bounds_by_value",
+      "current_file": "tests/pgwire_extended/parameters/scalar_index_bounds.rs",
+      "line": 179,
+      "end_line": 218,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "scalar_index_bounds::should_intersect_native_numeric_index_bounds_by_value"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "parameters",
+        "directory": "tests/pgwire_extended/parameters",
+        "file": "tests/pgwire_extended/parameters/scalar_index_bounds.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/parameters/scalar_index_bounds.rs::should_use_native_time_and_timestamp_parameters_as_scalar_index_bounds",
+      "name": "should_use_native_time_and_timestamp_parameters_as_scalar_index_bounds",
+      "current_file": "tests/pgwire_extended/parameters/scalar_index_bounds.rs",
+      "line": 221,
+      "end_line": 272,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "scalar_index_bounds::should_use_native_time_and_timestamp_parameters_as_scalar_index_bounds"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "parameters",
+        "directory": "tests/pgwire_extended/parameters",
+        "file": "tests/pgwire_extended/parameters/scalar_index_bounds.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -388344,6 +388406,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/pgwire_extended/parameters/scalar_index_bounds.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 272,
+      "sha256": "6ab5cff14072799cef76a6bab4d443119c009680ac00c90119341249f92d8daf",
+      "test_declarations": 2,
+      "registered_suites": [
+        "pgwire_extended"
+      ],
+      "destinations": [
+        "tests/pgwire_extended/parameters/scalar_index_bounds.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/pgwire_extended/parameters/unsigned_parameter_oids.rs",
       "role": "test_module",
       "action": "keep",
@@ -392871,8 +392948,8 @@
       "current_file": "tests/pgwire_extended.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 250,
-      "sha256": "de727ee9dd301d8c3042eade9dc7f543e9a183718620f6b006d0b28b5656ba1c",
+      "lines": 253,
+      "sha256": "737f768beea17bf7323312df198778ea6532007fdaafed502c17c6af3c15411b",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire_extended"

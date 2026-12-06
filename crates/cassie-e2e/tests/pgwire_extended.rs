@@ -45,6 +45,9 @@ mod pgwire_parameter_signatures;
 #[path = "pgwire_extended/parameters/parameter_admission.rs"]
 mod parameter_admission;
 
+#[path = "pgwire_extended/parameters/scalar_index_bounds.rs"]
+mod scalar_index_bounds;
+
 #[path = "pgwire_extended/security/portal_authorization.rs"]
 mod portal_authorization;
 

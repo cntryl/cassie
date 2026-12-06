@@ -382,7 +382,7 @@ fn should_evaluate_between_high_operand_before_admitting_low_comparison() {
 }
 
 #[test]
-fn should_admit_document_record_keys_before_array_and_membership_comparisons() {
+fn should_admit_document_record_keys_before_comparison_predicates() {
     // Arrange
     use crate::executor::batch::BatchRow;
     use crate::executor::filter::{evaluate_expr_value_with_context, EvalContext};

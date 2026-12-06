@@ -286,7 +286,7 @@ fn should_reject_payloads_nested_beyond_the_depth_limit() {
 }
 
 #[test]
-fn should_encode_distinct_tags_for_document_null_and_legacy_sql_null() {
+fn should_encode_json_document_null_with_its_own_record_tag() {
     // Arrange
     use crate::types::composite::record_to_storage_json;
     use crate::types::{RecordValue, Value};

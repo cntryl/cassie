@@ -254,7 +254,7 @@ fn should_reject_invalid_native_jsonb_given_text_parameters_when_the_connection_
 }
 
 #[test]
-fn should_preserve_jsonb_object_identity_across_derived_and_cte_outputs() {
+fn should_preserve_jsonb_object_identity_across_nested_source_outputs() {
     // Arrange
     let queries = [
         r#"SELECT doc::text, jsonb_typeof(doc), doc -> 'k', doc ->> 'k'

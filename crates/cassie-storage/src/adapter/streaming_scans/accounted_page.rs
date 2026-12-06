@@ -319,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn should_pre_admit_the_composite_envelope_and_json_null_positions() {
+    fn should_pre_admit_the_composite_envelope_with_json_null_positions() {
         // Arrange
         use cassie_core::types::composite::{record_to_storage_json, RecordValue};
         use cassie_core::types::{DataType, Value};

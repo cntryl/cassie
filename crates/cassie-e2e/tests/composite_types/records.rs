@@ -179,7 +179,7 @@ fn should_render_records_through_quote_nullable_as_a_literal() {
 }
 
 #[test]
-fn should_use_exact_jsonb_numeric_identity_for_record_comparison_and_distinct() {
+fn should_use_exact_jsonb_numeric_identity_in_record_keys() {
     // Arrange
     let fixture = sql_fixture(
         "composite-jsonb-numeric-identity",

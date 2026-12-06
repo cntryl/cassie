@@ -37,7 +37,7 @@ fn should_preserve_nondefault_bounds_in_int4_array_text_bind() {
 }
 
 #[test]
-fn should_distinguish_empty_slices_from_null_arrays_and_bounds() {
+fn should_distinguish_empty_array_slices_from_null_inputs() {
     // Arrange
     let cycle = fixture::execute_cycle(
         "SELECT (ARRAY[]::int[])[1:2]::text, (ARRAY[7])[2:3]::text, \
@@ -67,7 +67,7 @@ fn should_distinguish_empty_slices_from_null_arrays_and_bounds() {
 }
 
 #[test]
-fn should_rebase_all_slice_dimensions_and_keep_element_subscripts() {
+fn should_rebase_mixed_multidimensional_array_slices() {
     // Arrange
     let cycle = fixture::execute_cycle(
         "SELECT ('[0:2]={4,5,6}'::int[])[0:1]::text, \

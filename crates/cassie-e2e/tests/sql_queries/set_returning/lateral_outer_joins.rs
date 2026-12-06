@@ -93,7 +93,7 @@ fn should_accept_left_join_lateral_function_that_reads_the_left_side() {
 }
 
 #[test]
-fn should_keep_jsonb_and_array_metadata_in_step_with_joined_row_slots() {
+fn should_preserve_nested_type_metadata_after_join_reordering() {
     // Arrange
     let fixture = sql_fixture(
         "ordered-joins-mixed-fields",

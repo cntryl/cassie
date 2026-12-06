@@ -227,7 +227,12 @@ pub(super) fn parse_set_select_statement(
 
 fn parse_set_operand(sql: &str) -> Result<(SelectStatement, Vec<super::SelectItem>), SqlError> {
     let (sql, parenthesized) = strip_query_parentheses(sql)?;
-    match parse_select_statement(sql, Vec::new(), false)?.statement {
+    let parsed = if parenthesized && crate::parser::lexical::pattern_end(sql, 0, "with").is_some() {
+        super::parse_with_statement(sql)?
+    } else {
+        parse_select_statement(sql, Vec::new(), false)?
+    };
+    match parsed.statement {
         QueryStatement::Select(select) => {
             let projection = select.projection.clone();
             let operand = if parenthesized {

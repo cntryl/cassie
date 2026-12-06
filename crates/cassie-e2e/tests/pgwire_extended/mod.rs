@@ -42,6 +42,8 @@ mod postgresql18_text_compat;
 #[path = "aggregates/windows/window_function_wire.rs"]
 mod postgresql18_window_function_wire;
 
+#[path = "subqueries/projected_shape.rs"]
+mod projected_shape;
 #[path = "subqueries/scalar_subqueries.rs"]
 mod scalar_subqueries;
 #[path = "set_returning/series_contracts.rs"]

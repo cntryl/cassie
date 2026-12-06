@@ -1,98 +1,77 @@
 use super::super::clauses::{find_top_level_keyword, find_top_level_union};
 use super::super::expr::{parse_expression, split_csv};
+use super::super::lexical::{matching_paren, separator_end};
 use super::{parse_statement, CommonTableExpression, SqlError};
 use crate::ast::{CteCycle, CteQuery, CteSearch, CteSearchOrder, Expr, SetOperator};
 
-pub(super) fn parse_cte_definitions(
+/// Read one CTE at a time. After its body and optional SEARCH/CYCLE
+/// suffix, only a comma continues the WITH list.
+pub(super) fn parse_cte_list(
     raw: &str,
     recursive: bool,
-) -> Result<Vec<CommonTableExpression>, SqlError> {
+) -> Result<(Vec<CommonTableExpression>, &str), SqlError> {
     let mut output = Vec::new();
-    for definition in split_cte_definitions(raw) {
-        let definition = super::super::lexical::trim_separators(definition);
-        if definition.is_empty() {
-            continue;
-        }
-        let as_position = find_top_level_keyword(definition, 0, "as").ok_or_else(|| {
-            SqlError::new(format!("invalid CTE definition '{definition}': missing AS"))
-        })?;
-        let (name, aliases) = parse_cte_header(&definition[..as_position])?;
-        let body_start = super::super::lexical::trim_separators(&definition[as_position + 2..]);
-        let (materialization, body_start) = super::super::cte_materialization::parse(body_start);
-        let (body_sql, suffix) = parse_parenthesized_prefix(body_start)
-            .ok_or_else(|| SqlError::new(format!("invalid CTE body for '{name}'")))?;
-        let (search, cycle, remaining) = parse_search_cycle(suffix)?;
-        if !remaining.trim().is_empty() {
-            return Err(SqlError::new(format!(
-                "invalid SEARCH or CYCLE clause for CTE '{name}'"
-            )));
-        }
+    let mut remaining = raw;
+    loop {
+        let (definition, suffix) = parse_cte(skip_separators(remaining), recursive)?;
+        output.push(definition);
+        let suffix = skip_separators(suffix);
+        let Some(next) = suffix.strip_prefix(',') else {
+            return Ok((output, suffix));
+        };
+        remaining = next;
+    }
+}
 
-        let recursive_query = if recursive {
-            parse_recursive_cte_query(&body_sql)?
-        } else {
-            None
-        };
-        let query = if let Some(query) = recursive_query {
-            query
-        } else {
-            let parsed_body = parse_statement(&body_sql).map_err(|error| {
-                SqlError::new(format!("invalid CTE body for '{name}': {error}"))
-            })?;
-            CteQuery::Simple(Box::new(parsed_body))
-        };
-        if (search.is_some() || cycle.is_some()) && !matches!(query, CteQuery::Recursive { .. }) {
-            return Err(SqlError::new(
-                "SEARCH and CYCLE clauses require a recursive CTE".into(),
-            ));
-        }
-        output.push(CommonTableExpression {
+fn parse_cte(raw: &str, recursive: bool) -> Result<(CommonTableExpression, &str), SqlError> {
+    let as_position = find_top_level_keyword(raw, 0, "as")
+        .ok_or_else(|| SqlError::new("invalid CTE definition: missing AS".into()))?;
+    let (name, aliases) = parse_cte_header(&raw[..as_position])?;
+    let (materialization, body_start) =
+        super::super::cte_materialization::parse(skip_separators(&raw[as_position + 2..]));
+    let close = matching_paren(body_start, 0)
+        .ok_or_else(|| SqlError::new(format!("invalid CTE body for '{name}'")))?;
+    let body_sql = &body_start[1..close];
+    let (search, cycle, remaining) = parse_search_cycle(&body_start[close + 1..])?;
+
+    let recursive_query = if recursive {
+        parse_recursive_cte_query(body_sql)?
+    } else {
+        None
+    };
+    let query = if let Some(query) = recursive_query {
+        query
+    } else {
+        let parsed_body = parse_statement(body_sql)
+            .map_err(|error| SqlError::new(format!("invalid CTE body for '{name}': {error}")))?;
+        CteQuery::Simple(Box::new(parsed_body))
+    };
+    if (search.is_some() || cycle.is_some()) && !matches!(query, CteQuery::Recursive { .. }) {
+        return Err(SqlError::new(
+            "SEARCH and CYCLE clauses require a recursive CTE".into(),
+        ));
+    }
+    Ok((
+        CommonTableExpression {
             name,
             aliases,
             query,
             materialization,
             search,
             cycle,
-        });
-    }
-    if output.is_empty() {
-        return Err(SqlError::new("empty WITH clause".into()));
-    }
-    Ok(output)
+        },
+        remaining,
+    ))
 }
 
-fn split_cte_definitions(raw: &str) -> Vec<&str> {
-    let mut definitions = Vec::new();
-    let mut start = 0;
-    let mut cursor = 0;
-    while let Some((position, end)) = super::super::lexical::find_top_level_span(raw, cursor, ",") {
-        if looks_like_cte_definition(&raw[end..]) {
-            definitions.push(&raw[start..position]);
-            start = end;
-        }
-        cursor = end;
-    }
-    definitions.push(&raw[start..]);
-    definitions
-}
-
-fn looks_like_cte_definition(raw: &str) -> bool {
-    let candidate = super::super::lexical::trim_separators(raw);
-    let Some(as_position) = find_top_level_keyword(candidate, 0, "as") else {
-        return false;
-    };
-    if parse_cte_header(&candidate[..as_position]).is_err() {
-        return false;
-    }
-    let body = super::super::lexical::trim_separators(&candidate[as_position + 2..]);
-    let (_, body) = super::super::cte_materialization::parse(body);
-    body.starts_with('(')
+fn skip_separators(raw: &str) -> &str {
+    &raw[separator_end(raw, 0)..]
 }
 
 fn parse_search_cycle(
     suffix: &str,
 ) -> Result<(Option<CteSearch>, Option<CteCycle>, &str), SqlError> {
-    let mut remaining = suffix.trim_start();
+    let mut remaining = skip_separators(suffix);
     let mut search = None;
     let mut cycle = None;
     loop {
@@ -102,7 +81,7 @@ fn parse_search_cycle(
             }
             let (parsed, rest) = parse_search(after_search)?;
             search = Some(parsed);
-            remaining = rest.trim_start();
+            remaining = skip_separators(rest);
             continue;
         }
         if let Some(after_cycle) = keyword_suffix(remaining, "cycle") {
@@ -111,7 +90,7 @@ fn parse_search_cycle(
             }
             let (parsed, rest) = parse_cycle(after_cycle)?;
             cycle = Some(parsed);
-            remaining = rest.trim_start();
+            remaining = skip_separators(rest);
             continue;
         }
         break;
@@ -297,7 +276,13 @@ fn take_column_name(raw: &str) -> Result<(String, &str), SqlError> {
         }
         index
     } else {
-        raw.find(char::is_whitespace).unwrap_or(raw.len())
+        raw.char_indices()
+            .find(|(index, character)| {
+                character.is_whitespace()
+                    || matches!(character, ',' | '(')
+                    || super::super::lexical::comment_end(raw, *index).is_some()
+            })
+            .map_or(raw.len(), |(index, _)| index)
     };
     let token = &raw[..end];
     let name = parse_column_name(token)?;
@@ -305,7 +290,7 @@ fn take_column_name(raw: &str) -> Result<(String, &str), SqlError> {
 }
 
 fn keyword_suffix<'a>(raw: &'a str, keyword: &str) -> Option<&'a str> {
-    let raw = raw.trim_start();
+    let raw = skip_separators(raw);
     let end = super::super::lexical::pattern_end(raw, 0, keyword)?;
     Some(&raw[end..])
 }
@@ -313,12 +298,6 @@ fn keyword_suffix<'a>(raw: &'a str, keyword: &str) -> Option<&'a str> {
 fn expect_keyword<'a>(raw: &'a str, keyword: &str) -> Result<&'a str, SqlError> {
     keyword_suffix(raw, keyword)
         .ok_or_else(|| SqlError::new(format!("expected {keyword} in CTE clause")))
-}
-
-fn parse_parenthesized_prefix(raw: &str) -> Option<(String, &str)> {
-    let raw = raw.trim_start();
-    let close = super::super::lexical::matching_paren(raw, 0)?;
-    Some((raw[1..close].to_string(), &raw[close + 1..]))
 }
 
 fn parse_recursive_cte_query(body: &str) -> Result<Option<CteQuery>, SqlError> {

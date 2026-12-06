@@ -711,6 +711,12 @@ fn statistical_argument(argument: Option<&OutputType>) -> OutputType {
 }
 
 fn column_type(fields: &[OutputField], name: &str) -> Result<OutputType, CassieError> {
+    if let Some(slot) = crate::sql::projection_slot::ProjectionSlot::parse(name) {
+        return slot
+            .schema_field(fields, |field| &field.name)
+            .map(|field| field.value.clone())
+            .ok_or_else(|| CassieError::UndefinedColumn(slot.column.to_owned()));
+    }
     let column = crate::sql::ColumnIdentifierPath::parse(name).map_err(CassieError::Planner)?;
     let found = fields.iter().find(|field| {
         if column.is_qualified() {

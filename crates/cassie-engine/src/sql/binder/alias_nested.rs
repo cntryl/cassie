@@ -36,6 +36,9 @@ fn expression(
     outer: &[Namespace],
 ) -> Result<(), CassieError> {
     if let Expr::Column(name) = expr {
+        if crate::sql::projection_slot::ProjectionSlot::parse(name).is_some() {
+            return Ok(());
+        }
         let path = ColumnIdentifierPath::parse(name).map_err(CassieError::Planner)?;
         if let Some(qualifier) = path.namespace_qualifier() {
             if !shadows(source, &qualifier) && outer.iter().any(|space| space.name == qualifier) {

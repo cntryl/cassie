@@ -19,6 +19,7 @@ pub(crate) mod numeric_comparison;
 pub mod pagination;
 mod parameters;
 pub mod parser;
+pub(crate) mod projection_slot;
 pub(crate) mod subquery_outcome;
 pub(crate) use subquery_outcome::{SubqueryExprWidthError, SubqueryOutcome};
 pub(crate) mod series_signature;

@@ -218,3 +218,41 @@ fn should_keep_the_table_row_type_oid_across_restart() {
     assert!(before.is_some());
     assert_eq!(before, after);
 }
+
+#[test]
+fn should_preserve_jsonb_document_null_in_composite_fields_after_restart() {
+    // Arrange
+    use cassie::types::Value;
+
+    let store = LocalStore::new("composite_restart_jsonb_null");
+    let sql = "SELECT (r).j IS NULL, jsonb_typeof((r).j), r::text FROM docs ORDER BY id";
+    let live = {
+        let cassie = store.open();
+        run(&cassie, "CREATE TYPE doc_record AS (j JSONB)");
+        run(
+            &cassie,
+            "CREATE TABLE docs (id INT PRIMARY KEY, r doc_record)",
+        );
+        run(
+            &cassie,
+            "INSERT INTO docs VALUES (1, ROW('null'::jsonb)::doc_record), \
+                                     (2, ROW(NULL)::doc_record)",
+        );
+        run(&cassie, sql)
+    };
+
+    // Act
+    let reopened = run(&store.open(), sql);
+
+    // Assert
+    let expected = vec![
+        vec![
+            Value::Bool(false),
+            Value::from("null"),
+            Value::from("(null)"),
+        ],
+        vec![Value::Bool(true), Value::Null, Value::from("()")],
+    ];
+    assert_eq!(live, expected);
+    assert_eq!(reopened, expected);
+}

@@ -76,7 +76,7 @@ tokio-postgres.workspace = true
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
 # Diesel's synchronous libpq-based client for the Diesel compatibility probe; libpq is bundled
 # (without OpenSSL) so the test needs no system library.
-diesel = { version = "=2.4.0", default-features = false, features = ["postgres"] }
+diesel = { version = "=2.4.1", default-features = false, features = ["postgres"] }
 pq-sys = { version = "=0.7.10", features = ["bundled_without_openssl"] }
 
 [[test]]

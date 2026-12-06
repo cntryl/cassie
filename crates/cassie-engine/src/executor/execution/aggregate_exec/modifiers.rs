@@ -12,6 +12,8 @@ use crate::executor::retained_memory::{add, mul, serialized_json_bytes, value_cl
 use crate::executor::semantic::SemanticValue;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, FunctionCall, NullsOrder, SortDirection};
+use crate::types::composite::RecordKey;
+use crate::types::typed::TypedValue;
 use crate::types::Value;
 
 use super::state::AggregateAccumulator;
@@ -41,9 +43,13 @@ impl Seen {
         let additional_bytes = additional.map(key_bound).transpose()?.unwrap_or_default();
         let bytes = add(add(key_bound(value)?, additional_bytes)?, 64)?;
         let candidate = controls.reserve_query_memory(bytes)?;
-        let mut key = vec![array_key.cloned().unwrap_or_else(|| scalar_key(value))];
+        let primary = match array_key {
+            Some(key) => key.clone(),
+            None => scalar_key(value, controls)?,
+        };
+        let mut key = vec![primary];
         if let Some(additional) = additional {
-            key.push(scalar_key(additional));
+            key.push(scalar_key(additional, controls)?);
         }
         if self.keys.contains(&key) {
             return Ok(false);
@@ -65,16 +71,27 @@ fn key_bound(value: &Value) -> Result<usize, QueryError> {
             add(mul(serialized_json_bytes(json)?, 2)?, 128)?,
         )?,
         Value::Null | Value::Bool(_) | Value::Int64(_) | Value::Float64(_) => 0,
+        Value::Typed(TypedValue::Record(record)) => {
+            if RecordKey::needs_jsonb_key_admission(record) {
+                0
+            } else {
+                RecordKey::allocation_bound(record)
+            }
+        }
         Value::Typed(typed) => typed.heap_bytes(),
         Value::Array(_) => add(value_clone_bytes(value)?, 128)?,
     })
 }
 
-fn scalar_key(value: &Value) -> SemanticValue {
-    match value {
-        Value::String(text) => SemanticValue::String(text.clone()),
-        _ => SemanticValue::from_value(value),
-    }
+fn scalar_key(
+    value: &Value,
+    controls: &QueryExecutionControls,
+) -> Result<SemanticValue, QueryError> {
+    Ok(crate::executor::semantic::typed_value(
+        value,
+        None,
+        Some(controls),
+    )?)
 }
 
 fn allocation_error(owner: &str, error: &impl std::fmt::Display) -> QueryError {
@@ -188,6 +205,7 @@ fn prepare_input(
                     | SemanticValue::Jsonb(_)
                     | SemanticValue::JsonbArray(_)
                     | SemanticValue::Record(_)
+                    | SemanticValue::Typed(crate::types::typed::TypedKey::Record(_))
             )
         });
     Ok(PreparedInput {
@@ -380,7 +398,10 @@ fn ordered_keys(
             .is_some_and(|input| input.structurally_eq(&order.expr));
         if same_input {
             memory.try_grow(add(key_bound(value)?, 64)?)?;
-            keys.push(array_key.cloned().unwrap_or_else(|| scalar_key(value)));
+            keys.push(match array_key {
+                Some(key) => key.clone(),
+                None => scalar_key(value, context.controls)?,
+            });
         } else {
             let temporary = context.controls.reserve_query_memory(expression_bound(
                 &order.expr,
@@ -640,26 +661,49 @@ fn compare(left: &OrderedInput, right: &OrderedInput, function: &FunctionCall) -
 #[cfg(test)]
 mod key_admission_tests {
     use super::*;
-    use crate::types::composite::{record_key, RecordValue};
-    use crate::types::typed::TypedValue;
-    use crate::types::DataType;
+    use crate::types::{CompositeRef, DataType, RecordValue};
 
     #[test]
     fn should_admit_jsonb_record_distinct_key_tokens_before_construction() {
         // Arrange
-        let record = RecordValue::anonymous(vec![(
-            Value::Json(serde_json::Value::Array(vec![
-                serde_json::Value::Bool(true);
-                64
-            ])),
+        let descriptor = CompositeRef::new(crate::types::CompositeType::anonymous(vec![
             DataType::Jsonb,
-        )]);
-        let actual = record_key(&record).retained_bytes();
+        ]));
+        let record = RecordValue::new(
+            descriptor,
+            vec![Value::Json(serde_json::Value::Array(
+                vec![serde_json::Value::Bool(true); 64],
+            ))],
+        )
+        .expect("one JSONB field");
+        let exact = RecordKey::allocation_bound(&record) + RecordKey::owner_bytes();
+        let value = Value::Typed(TypedValue::Record(record));
+        let controls = |budget| {
+            QueryExecutionControls::from_limits(
+                &crate::config::CassieRuntimeLimits {
+                    query_memory_budget_bytes: budget,
+                    ..crate::config::CassieRuntimeLimits::default()
+                },
+                std::time::Instant::now(),
+            )
+        };
+        let fitting = controls(exact);
+        let short = controls(exact - 1);
 
         // Act
-        let admitted = key_bound(&Value::Typed(TypedValue::Record(record))).expect("key bound");
+        let denied = scalar_key(&value, &short);
+        let key = scalar_key(&value, &fitting).expect("exact key allowance");
+        let shared = key.clone();
+        let retained = fitting.current_query_memory_bytes();
+        drop(key);
+        let after_original_drop = fitting.current_query_memory_bytes();
+        drop(shared);
 
         // Assert
-        assert!(admitted >= actual);
+        assert!(denied.is_err());
+        assert_eq!(short.current_query_memory_bytes(), 0);
+        assert!(retained > 0);
+        assert_eq!(after_original_drop, retained);
+        assert_eq!(fitting.current_query_memory_bytes(), 0);
     }
 }

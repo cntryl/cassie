@@ -56,6 +56,13 @@ pub(super) fn binary_scalar_with_resources(
     {
         return result;
     }
+    if let (ScalarValue::Typed(left_record), ScalarValue::Typed(right_record)) = (left, right) {
+        if left_record.as_record().is_some() && right_record.as_record().is_some() {
+            if let Some(result) = super::extended_ops::binary(left, op, right, controls) {
+                return result;
+            }
+        }
+    }
     binary_scalar(left, op, right)
 }
 
@@ -73,7 +80,7 @@ pub(super) fn binary_scalar(
     if let Some(result) = json_operator(left, op, right) {
         return result;
     }
-    if let Some(result) = super::extended_ops::binary(left, op, right) {
+    if let Some(result) = super::extended_ops::binary(left, op, right, None) {
         return result;
     }
     if let Some(result) = super::numeric_ops::arithmetic(left, op, right) {

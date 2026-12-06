@@ -16,31 +16,66 @@ enum Work<'a> {
     Field(&'a str),
 }
 
+enum NumberError<E> {
+    Invalid,
+    Interrupted(E),
+}
+
+impl<E> From<TypeInputError> for NumberError<E> {
+    fn from(_: TypeInputError) -> Self {
+        Self::Invalid
+    }
+}
+
 impl JsonbFieldKey {
-    pub(super) fn new(value: &Value) -> Result<Self, TypeInputError> {
+    pub(super) fn new<E>(
+        value: &Value,
+        check: &impl Fn() -> Result<(), E>,
+    ) -> Result<Option<Self>, E> {
+        check()?;
         let mut tokens = Vec::new();
         let mut pending = vec![Work::Value(value)];
         while let Some(work) = pending.pop() {
+            check()?;
             let token = match work {
                 Work::Field(name) => Token::Field(name.to_owned()),
                 Work::Value(Value::Null) => Token::Null,
                 Work::Value(Value::Bool(value)) => Token::Bool(*value),
                 Work::Value(Value::String(text)) => Token::String(text.clone()),
                 Work::Value(Value::Number(number)) => {
-                    Token::Number(Number::from_validated(number.as_str(), || {
-                        Ok::<(), TypeInputError>(())
-                    })?)
+                    match Number::from_validated(number.as_str(), || {
+                        check().map_err(NumberError::Interrupted)
+                    }) {
+                        Ok(number) => Token::Number(number),
+                        Err(NumberError::Invalid) => return Ok(None),
+                        Err(NumberError::Interrupted(error)) => return Err(error),
+                    }
                 }
                 Work::Value(Value::Array(values)) => {
-                    pending.extend(values.iter().rev().map(Work::Value));
+                    for value in values.iter().rev() {
+                        check()?;
+                        pending.push(Work::Value(value));
+                    }
                     Token::Array(values.len())
                 }
                 Work::Value(Value::Object(fields)) => {
-                    let mut ordered = fields.iter().collect::<Vec<_>>();
+                    let mut ordered = Vec::with_capacity(fields.len());
+                    for field in fields {
+                        check()?;
+                        ordered.push(field);
+                    }
+                    let mut interruption = None;
                     ordered.sort_unstable_by(|(left, _), (right, _)| {
+                        if interruption.is_none() {
+                            interruption = check().err();
+                        }
                         left.len().cmp(&right.len()).then_with(|| left.cmp(right))
                     });
+                    if let Some(error) = interruption {
+                        return Err(error);
+                    }
                     for (name, value) in ordered.into_iter().rev() {
+                        check()?;
                         pending.push(Work::Value(value));
                         pending.push(Work::Field(name));
                     }
@@ -49,7 +84,8 @@ impl JsonbFieldKey {
             };
             tokens.push(token);
         }
-        Ok(Self(tokens))
+        check()?;
+        Ok(Some(Self(tokens)))
     }
 
     pub(super) fn retained_bytes(&self) -> usize {

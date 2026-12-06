@@ -146,7 +146,11 @@ fn ordinary_bytes(value: &Value) -> Result<usize, CassieError> {
         Value::Json(value) => json_string_bytes(value),
         Value::Float64(_) => Ok(64),
         Value::Typed(crate::types::typed::TypedValue::Record(record)) => {
-            Ok(crate::types::composite::RecordKey::allocation_bound(record))
+            if crate::types::composite::RecordKey::needs_jsonb_key_admission(record) {
+                Ok(0)
+            } else {
+                Ok(crate::types::composite::RecordKey::allocation_bound(record))
+            }
         }
         Value::Typed(typed) => Ok(typed.heap_bytes().max(64)),
         Value::Array(_) => crate::executor::retained_memory::value_clone_bytes(value),

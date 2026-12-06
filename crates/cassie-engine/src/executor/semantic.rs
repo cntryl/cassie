@@ -2,7 +2,11 @@ pub(crate) use crate::types::semantic::*;
 
 use crate::app::CassieError;
 use crate::runtime::QueryExecutionControls;
-use crate::types::{DataType, Value};
+use crate::types::{
+    composite,
+    typed::{TypedKey, TypedValue},
+    DataType, Value,
+};
 
 /// Declared identities select semantic adapters; a JSON-looking TEXT stays TEXT.
 pub(crate) fn typed_value(
@@ -30,8 +34,43 @@ pub(crate) fn typed_value(
             "invalid input representation for type jsonb".into(),
         )
         .into()),
+        (Value::Typed(TypedValue::Record(record)), _) => record_value_key(record, controls)
+            .map(|key| SemanticValue::Typed(TypedKey::Record(key))),
         _ => Ok(SemanticValue::from_value(value)),
     }
+}
+
+pub(super) fn record_value_key(
+    record: &composite::RecordValue,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<composite::RecordKey, CassieError> {
+    let mut memory = controls
+        .filter(|_| composite::RecordKey::needs_jsonb_key_admission(record))
+        .map(|controls| {
+            let bytes = super::retained_memory::add(
+                composite::RecordKey::allocation_bound(record),
+                composite::RecordKey::owner_bytes(),
+            )?;
+            controls.reserve_query_memory(bytes)
+        })
+        .transpose()?;
+    let key = composite::record_key_with_check(record, &|| {
+        controls.map_or(Ok(()), QueryExecutionControls::check_interruption)
+    })?;
+    if let Some(lease) = memory.as_mut() {
+        let retained =
+            super::retained_memory::add(key.retained_bytes(), composite::RecordKey::owner_bytes())?;
+        if retained > lease.bytes() {
+            return Err(CassieError::ResourceLimit(
+                "JSONB record key exceeded its admitted shape".into(),
+            ));
+        }
+        lease.shrink_to(retained);
+    }
+    Ok(match memory {
+        Some(lease) => key.with_reservation(lease.into_core()),
+        None => key,
+    })
 }
 
 pub(crate) fn jsonb_type(data_type: &DataType) -> bool {

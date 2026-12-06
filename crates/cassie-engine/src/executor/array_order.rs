@@ -89,6 +89,12 @@ fn key_after_lineage<R: RowAccess + ?Sized>(
     parameter_type_oids: &[i32],
     controls: Option<&crate::runtime::QueryExecutionControls>,
 ) -> Result<SemanticValue, crate::app::CassieError> {
+    if matches!(
+        value,
+        Value::Typed(crate::types::typed::TypedValue::Record(_))
+    ) {
+        return super::semantic::typed_value(value, None, controls);
+    }
     let declared = match expr {
         Expr::Column(name) => row.column_type(name),
         Expr::Cast { data_type, .. } => Some(data_type),

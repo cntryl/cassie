@@ -126,6 +126,62 @@ fn should_encode_percentile_array_results_given_postgresql_result_formats() {
 }
 
 #[test]
+fn should_distinguish_nan_from_null_in_a_float8_percentile_array_over_pgwire() {
+    // Arrange
+    let setup = [
+        (
+            "CREATE TABLE issue_1717_percentile_values (id INT PRIMARY KEY, x REAL)",
+            Vec::new(),
+        ),
+        (
+            "INSERT INTO issue_1717_percentile_values VALUES (1,1),(2,'NaN')",
+            Vec::new(),
+        ),
+    ];
+    let sql = "SELECT percentile_cont(ARRAY[0.5::FLOAT8,NULL]) WITHIN GROUP (ORDER BY y), \
+                      percentile_cont(0.5) WITHIN GROUP (ORDER BY y)::TEXT \
+               FROM (SELECT id, regr_avgx(x,x) AS y \
+                     FROM issue_1717_percentile_values GROUP BY id) t";
+    let cycles = vec![
+        vec![wire::simple_query_frame(sql)],
+        fixture::execute_cycle(sql, None, 0, true),
+        fixture::execute_cycle(sql, None, 1, true),
+    ];
+
+    // Act
+    let batches = fixture::run_cycles("issue-1717-nan-percentile-arrays", &setup, cycles);
+
+    // Assert
+    for (batch, format) in batches.iter().zip([0, 0, 1]) {
+        fixture::assert_success(batch);
+        let description = batch
+            .iter()
+            .filter(|(tag, _)| *tag == b'T')
+            .map(|(_, payload)| wire::parse_row_description(payload))
+            .next_back()
+            .expect("percentile RowDescription");
+        assert_eq!(
+            description
+                .iter()
+                .map(|column| (column.type_oid, column.format_code))
+                .collect::<Vec<_>>(),
+            vec![(1022, format), (25, format)]
+        );
+    }
+    for batch in &batches[..2] {
+        assert_eq!(
+            wire::data_rows(batch),
+            vec![vec![Some("{NaN,NULL}".into()), Some("NaN".into())]]
+        );
+    }
+    let array = postgres_array(701, &[Some(&f64::NAN.to_be_bytes()), None]);
+    assert_eq!(
+        fixture::data_row_payloads(&batches[2]),
+        vec![data_row(&[&array, b"NaN"])]
+    );
+}
+
+#[test]
 fn should_preserve_percentile_array_identity_through_a_cte_projection() {
     // Arrange
     let setup = [

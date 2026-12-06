@@ -91,3 +91,41 @@ fn should_accept_left_join_lateral_function_that_reads_the_left_side() {
         ]
     );
 }
+
+#[test]
+fn should_keep_jsonb_and_array_metadata_in_step_with_joined_row_slots() {
+    // Arrange
+    let fixture = sql_fixture(
+        "ordered-joins-mixed-fields",
+        &[
+            "CREATE TABLE mixed_join (id INT PRIMARY KEY, j JSONB, a INT[])",
+            "INSERT INTO mixed_join VALUES (2, '{\"x\":2}', ARRAY[9]), (1, '{}', ARRAY[4])",
+        ],
+    );
+
+    // Act
+    let ordinary = fixture.rows(
+        "SELECT h.id, u.x FROM mixed_join AS h LEFT JOIN (SELECT 4 AS x) AS u \
+         ON TRUE ORDER BY h.id",
+    );
+    let lateral = fixture.rows(
+        "SELECT h.id, u.x FROM mixed_join AS h LEFT JOIN LATERAL unnest(h.a) AS u(x) \
+         ON TRUE ORDER BY h.id",
+    );
+
+    // Assert
+    assert_eq!(
+        ordinary,
+        vec![
+            vec![Value::Int64(1), Value::Int64(4)],
+            vec![Value::Int64(2), Value::Int64(4)],
+        ]
+    );
+    assert_eq!(
+        lateral,
+        vec![
+            vec![Value::Int64(1), Value::Int64(4)],
+            vec![Value::Int64(2), Value::Int64(9)],
+        ]
+    );
+}

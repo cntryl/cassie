@@ -633,3 +633,37 @@ fn should_reject_nonpositive_nth_value_with_sqlstate_22016() {
     // Assert
     assert_eq!(wire::error_code(&frames).as_deref(), Some("22016"));
 }
+
+#[test]
+fn should_evaluate_implicit_global_aggregates_consumed_only_by_windows() {
+    // Arrange
+    let queries = [
+        "SELECT sum(count(*)) OVER (), rank() OVER (ORDER BY count(*)) FROM issue_806_window_wire",
+        "SELECT sum(count(*)) OVER (), rank() OVER (ORDER BY count(*)) FROM issue_806_window_wire WHERE FALSE",
+        "SELECT grp, sum(count(*)) OVER (), rank() OVER (ORDER BY count(*)) FROM issue_806_window_wire GROUP BY grp ORDER BY grp",
+    ];
+
+    // Act
+    let [populated, empty, grouped] =
+        queries.map(|query| run_window_query("issue-1707-global-group-window", query));
+
+    // Assert
+    assert_window_rows(
+        &populated,
+        &[1700, 20],
+        &[vec![Some("4".into()), Some("1".into())]],
+    );
+    assert_window_rows(
+        &empty,
+        &[1700, 20],
+        &[vec![Some("0".into()), Some("1".into())]],
+    );
+    assert_window_rows(
+        &grouped,
+        &[25, 1700, 20],
+        &[
+            vec![Some("a".into()), Some("4".into()), Some("2".into())],
+            vec![Some("b".into()), Some("4".into()), Some("1".into())],
+        ],
+    );
+}

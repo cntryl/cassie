@@ -54,13 +54,6 @@ pub(in crate::executor::execution) fn rewrite_aggregate_order(
         .collect()
 }
 
-/// Returns whether `expr` calls an aggregate function anywhere inside it.
-pub(in crate::executor::execution) fn contains_aggregate(expr: &Expr) -> bool {
-    expr.any_descendant_or_self(&mut |expr| {
-        matches!(expr, Expr::Function(function) if is_aggregate_function(&function.name))
-    })
-}
-
 /// Rewrites projection items whose expressions read grouped values or nest
 /// aggregates, so they evaluate against aggregated group rows.
 pub(in crate::executor::execution) fn rewrite_aggregate_projection(
@@ -70,9 +63,9 @@ pub(in crate::executor::execution) fn rewrite_aggregate_projection(
     projection
         .iter()
         .map(|item| match item {
-            SelectItem::Expr { expr, alias } => SelectItem::Expr {
+            SelectItem::Expr { expr, .. } => SelectItem::Expr {
                 expr: rewrite_aggregate_expr(expr, group_by),
-                alias: alias.clone(),
+                alias: Some(item.output_name()),
             },
             SelectItem::Function { function, alias } if !is_aggregate_function(&function.name) => {
                 SelectItem::Function {

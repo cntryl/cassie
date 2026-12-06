@@ -290,10 +290,12 @@ impl DirectOrder {
                     bytes,
                     add(name.len(), alias.as_ref().map_or(0, String::len))?,
                 ),
-                SelectItem::Expr { alias, .. } | SelectItem::Function { alias, .. } => {
+                SelectItem::Expr { alias, .. }
+                | SelectItem::Function { alias, .. }
+                | SelectItem::WindowFunction { alias, .. } => {
                     add(bytes, alias.as_ref().map_or(0, String::len))
                 }
-                _ => Ok(bytes),
+                SelectItem::Wildcard => Ok(bytes),
             })?;
         let memory = controls.reserve_query_memory(add(
             mul(eval.order.len(), size_of::<OrderExpr>() + 512)?,
@@ -302,39 +304,26 @@ impl DirectOrder {
         let mut order = Vec::with_capacity(eval.order.len());
         for item in eval.order {
             check_query_controls(controls)?;
-            let Expr::Column(name) = &item.expr else {
-                order.push(item.clone());
-                continue;
-            };
-            let qualified =
-                crate::sql::ColumnIdentifierPath::parse(name).is_ok_and(|path| path.is_qualified());
-            let reference = crate::sql::ColumnIdentifierPath::reference_field_key(name);
-            let mut resolved = name;
-            for projected in eval.projection {
-                let alias = match projected {
-                    SelectItem::Column { alias, .. }
-                    | SelectItem::Expr { alias, .. }
-                    | SelectItem::Function { alias, .. } => alias.as_ref(),
-                    _ => None,
-                };
-                if !qualified
-                    && alias.is_some_and(|alias| {
-                        crate::sql::ColumnIdentifierPath::stored_field_key(alias) == reference
-                    })
-                {
-                    resolved = match projected {
-                        SelectItem::Column { name, .. }
-                        | SelectItem::Expr {
-                            expr: Expr::Column(name),
-                            ..
-                        } => name,
-                        _ => return Ok(None),
+            let expr = match super::alias_item(&item.expr, eval.projection) {
+                Some(
+                    SelectItem::Column { name, .. }
+                    | SelectItem::Expr {
+                        expr: Expr::Column(name),
+                        ..
+                    },
+                ) => Expr::Column(name.clone()),
+                Some(projected @ SelectItem::WindowFunction { .. }) => {
+                    let Some(expr) = super::projected_window_expr(projected, eval.projection)
+                    else {
+                        return Ok(None);
                     };
-                    break;
+                    expr
                 }
-            }
+                Some(_) => return Ok(None),
+                None => item.expr.clone(),
+            };
             order.push(OrderExpr {
-                expr: Expr::Column(resolved.clone()),
+                expr,
                 direction: item.direction.clone(),
                 nulls: item.nulls,
             });

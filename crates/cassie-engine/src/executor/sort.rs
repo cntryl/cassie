@@ -347,8 +347,9 @@ fn alias_item<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Option<&'a Selec
         let alias = match item {
             SelectItem::Column { alias, .. }
             | SelectItem::Function { alias, .. }
-            | SelectItem::Expr { alias, .. } => alias.as_ref(),
-            _ => None,
+            | SelectItem::Expr { alias, .. }
+            | SelectItem::WindowFunction { alias, .. } => alias.as_ref(),
+            SelectItem::Wildcard => None,
         };
         alias.is_some_and(|alias| {
             crate::sql::ColumnIdentifierPath::stored_field_key(alias) == reference_key
@@ -357,12 +358,31 @@ fn alias_item<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Option<&'a Selec
 }
 
 pub(crate) fn alias_expr(expr: &Expr, projection: &[SelectItem]) -> Option<Expr> {
-    match alias_item(expr, projection)? {
+    let item = match expr {
+        Expr::IntegerLiteral(position) => {
+            let item = projection.get(output_index(*position)?)?;
+            if !matches!(item, SelectItem::WindowFunction { alias: Some(_), .. }) {
+                return None;
+            }
+            item
+        }
+        _ => alias_item(expr, projection)?,
+    };
+    match item {
         SelectItem::Column { name, .. } => Some(Expr::Column(name.clone())),
         SelectItem::Function { function, .. } => Some(Expr::Function(Box::new(function.clone()))),
         SelectItem::Expr { expr, .. } => Some(expr.clone()),
-        _ => None,
+        SelectItem::WindowFunction { .. } => projected_window_expr(item, projection),
+        SelectItem::Wildcard => None,
     }
+}
+
+fn projected_window_expr(item: &SelectItem, projection: &[SelectItem]) -> Option<Expr> {
+    let slot = projection
+        .iter()
+        .filter(|item| matches!(item, SelectItem::WindowFunction { .. }))
+        .position(|candidate| std::ptr::eq(candidate, item))?;
+    Some(Expr::Column(super::projection::window_value_key(slot)))
 }
 
 fn compare_scalar(left: &SemanticValue, right: &SemanticValue) -> Ordering {

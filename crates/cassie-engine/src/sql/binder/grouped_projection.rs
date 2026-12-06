@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use crate::sql::ast::IdentifierPath;
+use crate::sql::functions::{projection_or_order_has_aggregate, window_inputs};
 use crate::sql::ColumnIdentifierPath;
 
 use super::{CassieError, Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
@@ -12,7 +13,10 @@ pub(super) fn validate(
     projection_aliases: &HashSet<String>,
 ) -> Result<(), CassieError> {
     let group_by = select.group_by.as_slice();
-    if group_by.is_empty() && select.having.is_none() && !projection_has_aggregate(select) {
+    if group_by.is_empty()
+        && select.having.is_none()
+        && !projection_or_order_has_aggregate(&select.projection, &select.order)
+    {
         return Ok(());
     }
 
@@ -31,7 +35,12 @@ pub(super) fn validate(
             }
             SelectItem::Function { function, .. } => Expr::Function(Box::new(function.clone())),
             SelectItem::Expr { expr, .. } => expr.clone(),
-            SelectItem::WindowFunction { .. } => continue,
+            SelectItem::WindowFunction { function, .. } => {
+                for input in window_inputs(function) {
+                    reject_ungrouped_column(input, group_by)?;
+                }
+                continue;
+            }
         };
         reject_ungrouped_column(&expression, group_by)?;
     }
@@ -239,7 +248,17 @@ pub(super) fn expand_primary_key_dependent_columns(
                 &dependencies,
                 &mut additional_group_columns,
             ),
-            SelectItem::Wildcard | SelectItem::WindowFunction { .. } => {}
+            SelectItem::WindowFunction { function, .. } => {
+                for input in window_inputs(function) {
+                    collect_dependent_columns(
+                        input,
+                        &select.group_by,
+                        &dependencies,
+                        &mut additional_group_columns,
+                    );
+                }
+            }
+            SelectItem::Wildcard => {}
         }
     }
     if let Some(having) = &select.having {
@@ -485,24 +504,4 @@ fn names_projection_output(
                 if ColumnIdentifierPath::stored_field_key(&function.name)
                     == ColumnIdentifierPath::reference_field_key(name))
         })
-}
-
-/// Whether a projection item calls an aggregate outside a window function.
-fn projection_has_aggregate(select: &SelectStatement) -> bool {
-    let is_aggregate = |expr: &Expr| {
-        expr.any_descendant_or_self(&mut |expr| {
-            matches!(expr, Expr::Function(function)
-                if crate::sql::functions::is_aggregate_function(&function.name))
-        })
-    };
-    select.projection.iter().any(|item| match item {
-        SelectItem::Function { function, .. } => {
-            crate::sql::functions::is_aggregate_function(&function.name)
-                || function.expressions().any(is_aggregate)
-        }
-        SelectItem::Expr { expr, .. } => is_aggregate(expr),
-        SelectItem::Wildcard | SelectItem::Column { .. } | SelectItem::WindowFunction { .. } => {
-            false
-        }
-    })
 }

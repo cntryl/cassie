@@ -436,6 +436,7 @@ pub(super) use source_rows::{
     combine_rows, qualify_row, row_lookup_columns, slice_rows, source_contains_lateral,
     source_traversal,
 };
+pub(super) use source_rows::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 
 fn try_typed_aggregate(
     env: &SourceExecutionEnv<'_>,

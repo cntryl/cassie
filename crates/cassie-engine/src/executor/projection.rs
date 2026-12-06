@@ -242,24 +242,25 @@ fn compile_projection_ops(projection: &[SelectItem]) -> Vec<ProjectionOp> {
                     .unwrap_or(function.name.as_str())
                     .to_string();
                 if crate::sql::functions::is_aggregate_function(&function.name) {
-                    let mut lookups = alias.iter().cloned().collect::<Vec<_>>();
-                    lookups.push(crate::executor::execution::aggregate_signature(function));
+                    let mut lookups =
+                        vec![crate::executor::execution::aggregate_signature(function)];
+                    lookups.extend(alias.iter().cloned());
                     lookups.push(function.name.clone());
                     ProjectionOp::AggregateFunction { key, lookups }
                 } else {
                     ProjectionOp::ScalarFunction {
                         key,
                         expr: Expr::Function(Box::new(function.clone())),
-                        precomputed_key: Some(projection_expr_key(&Expr::Function(Box::new(
-                            function.clone(),
-                        )))),
+                        precomputed_key: Some(crate::executor::execution::expr_key(
+                            &Expr::Function(Box::new(function.clone())),
+                        )),
                     }
                 }
             }
             SelectItem::Expr { expr, alias } => ProjectionOp::ScalarFunction {
                 key: alias.clone().unwrap_or_else(|| expr.implicit_output_name()),
                 expr: expr.clone(),
-                precomputed_key: Some(projection_expr_key(expr)),
+                precomputed_key: Some(crate::executor::execution::expr_key(expr)),
             },
             SelectItem::WindowFunction { function, alias } => {
                 let source = window_value_key(window_index);
@@ -462,10 +463,8 @@ pub(super) enum ProjectionOp {
     },
     AggregateFunction {
         key: String,
-        /// Row entries to read, most specific first: the alias when one was
-        /// written, then the aggregate signature (`count(v)`), which is
-        /// unique per aggregate, then the bare function name for producers
-        /// that only emit that.
+        /// Read the aggregate's expression identity before its output label
+        /// and the bare name supplied by some producers.
         lookups: Vec<String>,
     },
     ScalarFunction {
@@ -487,118 +486,6 @@ pub(crate) fn is_window_value_key(name: &str) -> bool {
     name.starts_with("\0cassie_window_value_")
 }
 
-fn projection_expr_key(expr: &Expr) -> String {
-    match expr {
-        Expr::Case { .. } | Expr::ArraySubscript { .. } => {
-            serde_json::to_string(expr).unwrap_or_default()
-        }
-        Expr::Column(name) => name.clone(),
-        Expr::Param(index) => format!("${}", index + 1),
-        Expr::Null => "null".to_string(),
-        Expr::BoolLiteral(value) => value.to_string(),
-        Expr::NumberLiteral(value) => value.to_string(),
-        Expr::IntegerLiteral(value) => value.to_string(),
-        Expr::NumericLiteral(value) => format!("numeric:{value}"),
-        Expr::StringLiteral(value) => format!("'{value}'"),
-        Expr::Function(function)
-            if function.is_distinct()
-                || function.filter.is_some()
-                || !function.order_by.is_empty() =>
-        {
-            crate::executor::execution::aggregate_signature(function)
-        }
-        Expr::Function(function) => format!(
-            "{}({})",
-            function.name.to_ascii_lowercase(),
-            function
-                .args
-                .iter()
-                .map(projection_expr_key)
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        Expr::Binary { left, op, right } => {
-            format!(
-                "{}{:?}{}",
-                projection_expr_key(left),
-                op,
-                projection_expr_key(right)
-            )
-        }
-        Expr::TruthTest {
-            expr,
-            truth,
-            negated,
-        } => format!("{} {}", projection_expr_key(expr), truth.label(*negated)),
-        Expr::IsNull { expr, negated } => {
-            format!(
-                "{} is{} null",
-                projection_expr_key(expr),
-                if *negated { " not" } else { "" }
-            )
-        }
-        Expr::InList {
-            expr,
-            values,
-            negated,
-        } => projection_in_list_key(expr, values, *negated),
-        Expr::Like {
-            expr,
-            pattern,
-            escape,
-            case_insensitive,
-        } => like_expr_key(expr, pattern, escape, *case_insensitive),
-        Expr::Between {
-            expr,
-            low,
-            high,
-            negated,
-            symmetric,
-        } => format!(
-            "{}{} between{} {} and {}",
-            projection_expr_key(expr),
-            if *negated { " not" } else { "" },
-            if *symmetric { " symmetric" } else { "" },
-            projection_expr_key(low),
-            projection_expr_key(high)
-        ),
-        Expr::Not { expr } => format!("not {}", projection_expr_key(expr)),
-        Expr::RowCompare(_) | Expr::Subquery(_) => crate::executor::execution::expr_key(expr),
-        Expr::UnaryNumeric { expr, op } => format!("unary:{op:?}({})", projection_expr_key(expr)),
-        Expr::IntegerNegate { expr, width } => {
-            format!("negate:{width:?}({})", projection_expr_key(expr))
-        }
-        Expr::Cast {
-            expr,
-            data_type,
-            source_type,
-            identity,
-        } => format!(
-            "{}::{data_type:?}[{source_type:?},{identity:?}]",
-            projection_expr_key(expr)
-        ),
-        Expr::Collate { expr, collation } => collated_projection_expr_key(expr, collation),
-        Expr::Exists(_) => "exists".to_string(),
-    }
-}
-
-fn projection_in_list_key(expr: &Expr, values: &[Expr], negated: bool) -> String {
-    format!(
-        "{}{} in ({})",
-        projection_expr_key(expr),
-        if negated { " not" } else { "" },
-        values
-            .iter()
-            .map(projection_expr_key)
-            .collect::<Vec<_>>()
-            .join(",")
-    )
-}
-
-fn collated_projection_expr_key(expr: &Expr, collation: &str) -> String {
-    format!("{} collate {collation}", projection_expr_key(expr))
-}
-
 impl ProjectionOp {
     fn can_move_owned(&self) -> bool {
         matches!(
@@ -608,16 +495,6 @@ impl ProjectionOp {
                 | ProjectionOp::WindowFunction { .. }
         )
     }
-}
-
-fn like_expr_key(expr: &Expr, pattern: &Expr, escape: &Expr, case_insensitive: bool) -> String {
-    format!(
-        "({} {} {} ESCAPE {})",
-        projection_expr_key(expr),
-        if case_insensitive { "ILIKE" } else { "LIKE" },
-        projection_expr_key(pattern),
-        projection_expr_key(escape)
-    )
 }
 
 #[cfg(test)]

@@ -35,7 +35,6 @@ use std::sync::Arc;
 
 use super::super::{batch, source_collection, BatchRow, QueryError, SourceExecutionEnv};
 use super::{finalize_source_batches, SourceExecution};
-use crate::executor::execution::aggregate_signature;
 use crate::sql::ast::{Expr, QuerySource, SelectItem, TableFunctionForm};
 use crate::types::DataType;
 
@@ -219,7 +218,7 @@ fn graph_count_output_name(plan: &crate::planner::logical::LogicalPlan) -> Optio
     {
         return None;
     }
-    let [SelectItem::Function { function, alias }] = plan.projection.as_slice() else {
+    let [item @ SelectItem::Function { function, .. }] = plan.projection.as_slice() else {
         return None;
     };
     if !function.name.eq_ignore_ascii_case("count")
@@ -230,11 +229,7 @@ fn graph_count_output_name(plan: &crate::planner::logical::LogicalPlan) -> Optio
     {
         return None;
     }
-    Some(
-        alias
-            .clone()
-            .unwrap_or_else(|| aggregate_signature(function)),
-    )
+    Some(item.output_name())
 }
 
 /// The `EXPLAIN` description of every `GRAPH_TABLE` source reachable from `source`: its

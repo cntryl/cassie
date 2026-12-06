@@ -84,7 +84,7 @@ moved to v0.3.0 and #826 moved to v0.5.0. Forms not delivered under #810
 (`row_to_json`/`array_to_json`, `IS JSON`, `JSON_VALUE`, `JSON_QUERY`,
 `PASSING`; explicit `VARIADIC text[]` for `json*_extract_path` is implemented) and the #844 pgvector
 function-name surface are deferred and are not v0.2.0 acceptance criteria. The
-remaining issues qualify delivered behavior: [#1737](https://github.com/cntryl/cassie/issues/1737)
+tracked closeout items qualify delivered behavior: [#1737](https://github.com/cntryl/cassie/issues/1737)
 checks `DATE + TIMETZ` infinities and range handling; [#1687](https://github.com/cntryl/cassie/issues/1687)
 bounds repeatable-read history across database families; and [#1365](https://github.com/cntryl/cassie/issues/1365)
 adds representative vector recall and latency evidence. These are finite query

@@ -223,12 +223,12 @@ fn should_preserve_jsonb_document_null_and_sql_null_in_inline_record_fields() {
 
     // Act
     let values = fixture.rows(
-        r#"SELECT (r).j IS NULL, jsonb_typeof((r).j), r::text
+        "SELECT (r).j IS NULL, jsonb_typeof((r).j), r::text
            FROM (VALUES
                (1, ROW('null'::jsonb)::json_record),
                (2, ROW(NULL)::json_record)
            ) AS inline_records(ordinal, r)
-           ORDER BY ordinal"#,
+           ORDER BY ordinal",
     );
 
     // Assert

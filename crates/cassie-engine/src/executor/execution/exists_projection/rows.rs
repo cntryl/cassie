@@ -167,8 +167,8 @@ fn collect_values_columns<'a>(
 ) -> Result<bool, QueryError> {
     check_timeout(env.controls)?;
     if let Some((alias, names)) = super::super::exists_correlated::named_values_columns(source) {
-        let (qualifier, _scratch) =
-            super::super::source_qualification::alias_qualifier(env, alias)?;
+        let _scratch = admission::reserve_clone(&alias, env.controls)?;
+        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
         let name_bytes = add(mul(qualifier.len(), 2)?, 64)?;
         for (ordinal, visible) in names.iter().enumerate() {
             check_timeout(env.controls)?;

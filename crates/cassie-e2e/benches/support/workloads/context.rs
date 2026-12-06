@@ -30,7 +30,10 @@ mod construction;
 #[path = "context/recursive_cte.rs"]
 mod recursive_cte;
 
-use construction::{context_with_index_options, context_with_index_options_and_runtime};
+use construction::{
+    context_with_index_options, context_with_index_options_and_runtime,
+    context_with_index_options_in_dir,
+};
 pub use recursive_cte::{
     recursive_cte_context, LARGE_RECURSIVE_CTE_BENCHMARK_QUERY_MEMORY_BYTES,
     LARGE_RECURSIVE_CTE_BENCHMARK_RESOURCE_PROFILE,
@@ -298,30 +301,36 @@ pub fn column_batch_context_with_limits(
     query_memory_budget_bytes: usize,
     query_timeout_ms: u64,
 ) -> Ready<Result<BenchContext, CassieError>> {
-    ready(column_batch_context_now(
-        label,
+    column_batch_context_in_dir(
+        benchmark_data_dir(label),
         dataset_rows,
         query_memory_budget_bytes,
         query_timeout_ms,
-    ))
+    )
 }
 
-fn column_batch_context_now(
-    label: &str,
+pub fn column_batch_context_in_dir(
+    path: PathBuf,
     dataset_rows: usize,
     query_memory_budget_bytes: usize,
     query_timeout_ms: u64,
-) -> Result<BenchContext, CassieError> {
-    let ctx = context_with_index_options_and_runtime(
-        label,
-        dataset_rows,
-        BenchIndexOptions::none(),
-        BenchmarkStorageMode::Default,
-        |config| {
-            config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
-            config.limits.query_timeout_ms = query_timeout_ms;
-        },
-    )?;
+) -> Ready<Result<BenchContext, CassieError>> {
+    configure_benchmark_environment();
+    ready(
+        context_with_index_options_in_dir(
+            path,
+            dataset_rows,
+            BenchIndexOptions::none(),
+            |config| {
+                config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
+                config.limits.query_timeout_ms = query_timeout_ms;
+            },
+        )
+        .and_then(index_column_benchmark_context),
+    )
+}
+
+fn index_column_benchmark_context(ctx: BenchContext) -> Result<BenchContext, CassieError> {
     let _ = ctx.cassie.execute_sql(
         &ctx.session,
         "CREATE INDEX bench_documents_column_idx ON bench_documents USING column (title, body, status, score) WITH (segment_size = 256)",
@@ -555,7 +564,7 @@ pub(super) enum BenchmarkStorageMode {
     Disk,
 }
 
-pub(super) fn benchmark_data_dir(label: &str) -> PathBuf {
+pub fn benchmark_data_dir(label: &str) -> PathBuf {
     benchmark_data_dir_for_mode(label, BenchmarkStorageMode::Default)
 }
 

@@ -1,36 +1,31 @@
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+
+use cassie::app::CassieError;
 
 use super::fixture_dir::FixtureDir;
 use super::workloads::BenchContext;
 
 pub(super) struct IsolatedColumnFixture {
     context: BenchContext,
-    setup: Duration,
     // Field drop order closes the storage owner before removing its files.
     _directory: FixtureDir,
 }
 
 impl IsolatedColumnFixture {
     pub(super) fn prepare(
-        column_selected: bool,
-        only_column_selected: bool,
-        build: impl FnOnce() -> BenchContext,
-    ) -> Option<Self> {
-        if !column_selected || only_column_selected {
-            return None;
-        }
-        let started = Instant::now();
-        let context = build();
-        let directory = FixtureDir::new(context.data_dir.clone());
-        Some(Self {
+        path: PathBuf,
+        build: impl FnOnce(PathBuf) -> Result<BenchContext, CassieError>,
+    ) -> Result<Self, CassieError> {
+        let directory = FixtureDir::new(path.clone());
+        let context = build(path)?;
+        Ok(Self {
             context,
-            setup: started.elapsed(),
             _directory: directory,
         })
     }
 
-    pub(super) fn measurement(&self) -> (&BenchContext, Duration) {
-        (&self.context, self.setup)
+    pub(super) fn context(&self) -> &BenchContext {
+        &self.context
     }
 }
 

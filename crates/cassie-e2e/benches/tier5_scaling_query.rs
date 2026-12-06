@@ -318,22 +318,20 @@ fn prepare_isolated_column_context(
     cases: &ScaleCases,
     scale: &str,
     rows: usize,
-) -> Option<IsolatedColumnFixture> {
-    IsolatedColumnFixture::prepare(
-        cases.column.is_some() || cases.column_dml.is_some(),
-        cases.only_column_enabled(),
-        || {
-            let (memory, timeout) = column_curve_limits(rows);
-            runtime
-                .block_on(workloads::column_batch_context_with_limits(
-                    &format!("tier5-column-isolated-{scale}"),
-                    rows,
-                    memory,
-                    timeout,
-                ))
-                .expect("isolated column scaling fixture")
-        },
-    )
+) -> Option<(IsolatedColumnFixture, Duration)> {
+    if cases.only_column_enabled() || (cases.column.is_none() && cases.column_dml.is_none()) {
+        return None;
+    }
+    let started = Instant::now();
+    let (memory, timeout) = column_curve_limits(rows);
+    let path = workloads::benchmark_data_dir(&format!("tier5-column-isolated-{scale}"));
+    let fixture = IsolatedColumnFixture::prepare(path, |path| {
+        runtime.block_on(workloads::column_batch_context_in_dir(
+            path, rows, memory, timeout,
+        ))
+    })
+    .expect("isolated column scaling fixture");
+    Some((fixture, started.elapsed()))
 }
 
 fn measure_primary_cases(
@@ -379,7 +377,9 @@ fn measure_primary_cases(
         prepare_isolated_column_context(runtime, cases, scale, fixture_rows);
     let (column_context, column_setup) = isolated_column_context
         .as_ref()
-        .map_or((context, fixture_setup), IsolatedColumnFixture::measurement);
+        .map_or((context, fixture_setup), |(fixture, setup)| {
+            (fixture.context(), *setup)
+        });
     if let Some(case) = cases.column.clone() {
         let preflight = workloads::assert_explain_contains(
             column_context,
@@ -409,8 +409,8 @@ fn measure_primary_cases(
             runtime.block_on(workloads::column_dml(column_context, current, fixture_rows))
         });
     }
-    if let Some(fixture) = isolated_column_context {
-        workloads::assert_scaling_resource_bounds(fixture.measurement().0);
+    if let Some((fixture, _)) = isolated_column_context {
+        workloads::assert_scaling_resource_bounds(fixture.context());
     }
     measure_legacy_scalar_cases(runner, context, fixture_setup, cases);
     measure_window_frame(

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
 
@@ -33,6 +35,15 @@ pub(super) fn context_with_index_options_and_runtime(
     }
     let dir = benchmark_data_dir_for_mode(label, storage_mode);
 
+    context_with_index_options_in_dir(dir, dataset_rows, index_options, configure)
+}
+
+pub(super) fn context_with_index_options_in_dir(
+    dir: PathBuf,
+    dataset_rows: usize,
+    index_options: BenchIndexOptions,
+    configure: impl FnOnce(&mut CassieRuntimeConfig),
+) -> Result<BenchContext, CassieError> {
     let mut config = CassieRuntimeConfig::from_env()
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
     configure(&mut config);

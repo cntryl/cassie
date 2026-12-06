@@ -195,7 +195,7 @@ active branch protection.
   budget. Refresh, verification, and repair throughput met acceptable or authoritative gate
   quality; replay throughput was noisy on hosted runners and is diagnostic only, not a replay
   latency or capacity objective. Column-store table mode, retained 250k capacity rows, and
-  deployment-profile alert thresholds (#8) remain outside this qualification scope.
+  deployment-profile alert thresholds remain open in [#1752](https://github.com/cntryl/cassie/issues/1752).
 - Canonical v1 column-batch format and corruption tests, automatic typed codecs, selected-value dictionary and FSST decoding, encoded scan and filtered-aggregate parity, generation-fenced range copy-on-write DML, and paired Tier 2 codec acceptance gates. ALP codec version 1 has the retained `should_emit_cross_architecture_stable_alp_bytes` golden fixture, sparse-null and exact-result fallback/rebuild coverage, unknown-version fail-closed coverage, and paired `perf.column.alp_selective_scan.2k` / `perf.column.alp_plain_scan_baseline.2k` owners enforcing at least 75% chunk-byte savings and no more than 5% p95 query regression. FSST codec version 1 has the retained `should_emit_cross_architecture_stable_fsst_bytes` full-CBC1 golden fixture plus sparse-null selected decoding, corrupt-unselected-value rejection, fallback/restart rebuild, and rename/drop lifecycle coverage. Its paired `perf.column.fsst_selective_scan.2k` / `perf.column.fsst_plain_scan_baseline.2k` owners require every candidate chunk to save at least 25% and the selective-query p95 to remain within 5% of forced plain. Each of the four candidate/baseline pairs owns an independent sampling group and alternates within each invocation so unrelated pairs cannot create sustained drift or bias the comparison.
 - Locked UI install, production-dependency audit, generated-client freshness, tests, type checking, lint, and production build.
 - Monaco sanitizer resolution is controlled by the scoped override in
@@ -267,27 +267,38 @@ analytical projection lifecycle remain outside this contract.
 
 ## Remaining Deployment Evidence
 
-Tracking owners #8, #29, and #781 were closed as `NOT_PLANNED` on 2026-10-28.
-Their closure comments say this did not complete the acceptance criteria or
-resolve the outstanding evidence gaps. The blockers below remain active under
-the roadmap's separate operational-evidence scope.
+[#849](https://github.com/cntryl/cassie/issues/849) owns the final production support envelope and evidence ledger.
+Its prerequisite [#1742](https://github.com/cntryl/cassie/issues/1742) qualifies the selected relational semantics.
+The production children track remaining native evidence on the selected
+workload and frozen revision.
+
+| Owner | Pending deliverable |
+| --- | --- |
+| [#1749](https://github.com/cntryl/cassie/issues/1749) | Keep the isolated Tier 5 column fixture alive through shutdown. |
+| [#1750](https://github.com/cntryl/cassie/issues/1750) | Bind an owned Tier 5 pgwire listener and surface early startup errors. |
+| [#1751](https://github.com/cntryl/cassie/issues/1751) | Prove relational read efficiency across scale and skew after semantic qualification and the query fixture repair. |
+| [#1752](https://github.com/cntryl/cassie/issues/1752) | Retain complete native Tier 1–6 capacity and soak evidence after both Tier 5 fixture repairs. |
+| [#1753](https://github.com/cntryl/cassie/issues/1753) | Retain separate recovery rehearsals for native Linux amd64 and arm64. |
+
+[#1689](https://github.com/cntryl/cassie/issues/1689) covers the ARM64 Fargate/S3 task profiles. [#1652](https://github.com/cntryl/cassie/issues/1652) tracks the
+broader process memory and cloud replay qualification, which depends on a future
+published Midge API. AWS IAM qualification [#1567](https://github.com/cntryl/cassie/issues/1567), pgwire TLS rotation
+[#1599](https://github.com/cntryl/cassie/issues/1599) and statement observability [#1614](https://github.com/cntryl/cassie/issues/1614) have separate acceptance
+records.
 
 - Database-image checksums detect content changes but do not authenticate who produced an image.
   Operators must follow the detached-signature and trusted-identity procedure in
   [Snapshot, Backup, Restore, and Repair](snapshot-restore.md) before streaming an image from an
   untrusted channel into `RESTORE`; Cassie intentionally does not define another signing format.
 
-- Retain complete same-commit Tier 1-6 artifacts for
-  `workstation-apple-m5-arm64-apfs`, including the two-hour Tier 6 set, and add
-  representative native-Linux capacity and soak evidence before a project-wide
-  operating-capacity claim.
-- Establish and validate operational thresholds for disk growth, resource admission, backup/restore time, rebuild and repair time, failure injection, cancellation latency, and sustained mixed workloads.
-- Exercise container startup, health, restart, snapshot, restore, and failure-recovery runbooks in each supported release architecture and deployment profile.
-- The cross-architecture rehearsal record is defined in [Cross-Architecture Release Rehearsal](cross-architecture-rehearsal.md); amd64 and arm64 evidence remains pending until separate retained bundles exist.
-- The historical `Operational readiness` workflow from PR #226 is absent from the current
-  `.github/workflows/` tree and GitHub workflow registry. Its shape and scale/endurance modes are
-  not runnable in this checkout. Required retained native amd64/arm64 evidence
-  remains pending; removing feature maturity labels does not supply those measurements.
+- Retain same-commit Tier 1–6 artifacts, including the two-hour Tier 6 soak,
+  for `workstation-apple-m5-arm64-apfs` and the selected native Linux amd64 and
+  arm64 profiles. Use three comparable native runs and a holdout to establish
+  sustainable load, admission, cancellation and disk growth thresholds.
+- Follow [Cross-Architecture Release Rehearsal](cross-architecture-rehearsal.md)
+  for startup, health, snapshot, restore to a fresh path, rebuild, repair,
+  interruption and restart on each release architecture. Record elapsed
+  times, operator actions, acknowledged state and query-visible results.
 - Validate the support, upgrade compatibility, release rollback, and security response expectations
   in [Support, Release, and Security-Response Policy](support-policy.md) against a tagged release
   artifact and rehearsal evidence.
@@ -313,11 +324,8 @@ native adoption and release verification.
 This foundation does not establish a broader measured operating envelope.
 Mapped tests, fixed P0 defects, a completed milestone, trace
 replay and short smoke runs remain distinct from retained native qualification.
-[#8](https://github.com/cntryl/cassie/issues/8) retains native profile objectives,
-measurement windows, repeated-run variance, recovery/scale/soak and fail-closed
-artifact requirements. [#29](https://github.com/cntryl/cassie/issues/29) retains local
-diagnostic qualification after that evidence; its already delivered local field
-contracts are not duplicated. [#781](https://github.com/cntryl/cassie/issues/781)
-consolidates the final exact revision/image/profile/client/known-limit ledger only
-after its dependencies complete. Existing deployment profiles and evidence
-manifest formats remain unchanged; no self-hosted runner work is introduced.
+[#1742](https://github.com/cntryl/cassie/issues/1742) closes the finite relational contract with exact execution
+evidence. [#849](https://github.com/cntryl/cassie/issues/849) records the resulting production support envelope with
+the qualified revision, image, profile, clients and observed limits. Existing
+local diagnostic field contracts are documented in
+[Local Diagnostics](local-diagnostics-contract.md).

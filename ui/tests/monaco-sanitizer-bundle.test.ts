@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { build, optimizeDeps, resolveConfig, type Plugin } from "vite-plus";
 import { expect, it } from "vite-plus/test";
 
+import manifest from "../package.json";
 import config from "../vite.config";
 
 function assertQualifiedSanitizer(modules: string[], chunks: string[]) {
@@ -15,7 +16,7 @@ function assertQualifiedSanitizer(modules: string[], chunks: string[]) {
   const versions = [
     ...chunks.join("\n").matchAll(/\.version\s*=\s*["'`]([0-9]+\.[0-9]+\.[0-9]+)["'`]/g),
   ].map((match) => match[1]);
-  expect(versions).toContain("3.4.17");
+  expect(versions).toContain(manifest.overrides["monaco-editor"].dompurify);
   expect(versions).not.toContain("3.4.8");
 }
 

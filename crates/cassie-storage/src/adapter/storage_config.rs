@@ -533,6 +533,10 @@ fn unsupported(message: String) -> CassieError {
 mod cloud_flush_tests;
 
 #[cfg(test)]
+#[path = "storage_config/writer_handoff_tests.rs"]
+mod writer_handoff_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::HashMap;
     use std::path::Path;
@@ -883,50 +887,6 @@ mod tests {
         assert!(error
             .to_string()
             .contains("CASSIE_STORAGE_WRITER_GENERATION must be a positive unsigned integer"));
-    }
-
-    #[test]
-    fn should_replace_local_writer_from_a_higher_environment_generation() {
-        // Arrange
-        let directory =
-            std::env::temp_dir().join(format!("cassie-writer-handoff-{}", uuid::Uuid::new_v4()));
-        let first_values = HashMap::from([
-            ("CASSIE_STORAGE_MODE", "local"),
-            ("CASSIE_STORAGE_WRITER_GENERATION", "1"),
-        ]);
-        let first_config =
-            open_config_from(&directory, &reader(first_values)).expect("generation one config");
-        let first_handoff_enabled = first_config.writer_handoff.is_some();
-        let first = crate::adapter::core::open_midge_engine(
-            first_config.open_options,
-            first_handoff_enabled,
-        )
-        .expect("open generation one");
-        let replacement_values = HashMap::from([
-            ("CASSIE_STORAGE_MODE", "local"),
-            ("CASSIE_STORAGE_WRITER_GENERATION", "2"),
-        ]);
-        let replacement_config = open_config_from(&directory, &reader(replacement_values))
-            .expect("generation two config");
-
-        // Act
-        let mut replacement = crate::adapter::core::open_midge_engine(
-            replacement_config.open_options,
-            replacement_config.writer_handoff.is_some(),
-        )
-        .expect("promote generation two");
-
-        // Assert
-        assert_eq!(first.writer_state(), cntryl_midge::WriterState::Retired);
-        assert_eq!(
-            replacement.writer_state(),
-            cntryl_midge::WriterState::Serving
-        );
-        drop(first);
-        replacement
-            .shutdown(std::time::Duration::from_secs(5))
-            .expect("shutdown replacement");
-        std::fs::remove_dir_all(&directory).expect("remove local storage directory");
     }
 
     #[test]

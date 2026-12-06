@@ -41,7 +41,7 @@ admission itself reaches scoring. This exact two-boundary regression passed at
 `843500f8`; the [qualification record](evidence/runtime-closeout-2026-11-17/README.md) preserves the earlier
 failed scan oracle, subsequent mechanical initializer change and source identities.
 
-Execution-result caching keeps its separate entry and serialized-payload byte limits. Immutable result payloads, resident keys and backing directories retain narrow reservations through their actual last owner. A distinct requesting query admits its own result exposure before a cache hit. [#766](https://github.com/cntryl/cassie/issues/766) owns current-surface qualification and closeout; [#849](https://github.com/cntryl/cassie/issues/849) retains final resource and restart qualification. Serialized cache limits do not measure retained capacity or process RSS.
+Execution-result caching keeps its separate entry and serialized-payload byte limits. Immutable result payloads, resident keys and backing directories retain narrow reservations through their actual last owner. A distinct requesting query admits its own result exposure before a cache hit. [#766](https://github.com/cntryl/cassie/issues/766) completed the selected cache and result-ownership qualification. [#849](https://github.com/cntryl/cassie/issues/849) owns the final evidence ledger for native resource and restart qualification. Serialized cache limits do not measure retained capacity or process RSS.
 
 On 2026-10-11 the user selected the A+O
 [Query Result Ownership](query-result-ownership.md) contract for the next #766
@@ -65,10 +65,11 @@ Preserve the existing serialized-payload byte setting and `bytes` observation.
 The `execution_result_cache.accounted_retained_bytes` observation reports SQL cache
 retained capacity separately; physically shared allocations count once while
 requester exposure is a distinct query charge. Release evidence follows live
-owners, not a stale last-query snapshot. No public-return transfer exception or
-cache-wide budget is selected. #766 remains open until actual current-surface
-ownership and release acceptance is complete; #849 retains its wider final
-resource/restart qualification.
+owners. The selected contract keeps per-query accounting across public result
+transfer and cache retention. Native workload evidence remains tracked by
+[#1751](https://github.com/cntryl/cassie/issues/1751) for relational efficiency,
+[#1752](https://github.com/cntryl/cassie/issues/1752) for capacity and soak, and
+[#1753](https://github.com/cntryl/cassie/issues/1753) for recovery.
 
 `query.current_accounted_memory_bytes` observes the latest recorded query's
 tracker through a weak reference. SQL execution registers the tracker at entry

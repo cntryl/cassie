@@ -87,6 +87,12 @@ record bags/order, descriptors, NULLs, errors, visibility, side effects and fina
 path diagnostics. ANN recall is not an exact relational oracle. Per-child
 completion and feature qualification remain separate explicit reviews.
 
+The active closeout [#1742](https://github.com/cntryl/cassie/issues/1742) consolidates [#1744](https://github.com/cntryl/cassie/issues/1744) (parser, binder and
+paths), [#1745](https://github.com/cntryl/cassie/issues/1745) (row types and descriptors), [#1746](https://github.com/cntryl/cassie/issues/1746) (JSONB recursive
+and indexed keys) and [#1747](https://github.com/cntryl/cassie/issues/1747) (patterns). Attach each executed case to a
+frozen Cassie revision and record the exact command, oracle, observed result
+and disposition. Record reproducible mismatches in their own issues.
+
 ## Mixed numeric COALESCE boundary
 
 The precision-boundary correction and its scoped/wire witnesses are recorded in

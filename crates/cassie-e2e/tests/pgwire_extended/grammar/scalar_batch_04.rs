@@ -88,11 +88,45 @@ fn should_match_case_4_given_selected_expression_when_native_scalar_is_executed(
 }
 
 #[test]
-fn should_match_case_5_given_selected_expression_when_native_scalar_is_executed() {
+fn should_preserve_negative_zero_for_float8_square_root() {
     // Arrange
     let sql = "SELECT |/(-0.0)::FLOAT8 AS output";
     // Act
     let batches = planning::pruned("ten-batch-4-5", sql);
+    // Assert
+    support_values_casts::assert_result(
+        &batches,
+        ("output", 701, 8, -1),
+        [
+            &[&[0, 1, 0, 0, 0, 2, 45, 48]],
+            &[&[0, 1, 0, 0, 0, 8, 128, 0, 0, 0, 0, 0, 0, 0]],
+        ],
+    );
+}
+
+#[test]
+fn should_preserve_negative_zero_for_float8_cube_root() {
+    // Arrange
+    let sql = "SELECT ||/(-0.0)::FLOAT8 AS output";
+    // Act
+    let batches = planning::pruned("ten-batch-4-6", sql);
+    // Assert
+    support_values_casts::assert_result(
+        &batches,
+        ("output", 701, 8, -1),
+        [
+            &[&[0, 1, 0, 0, 0, 2, 45, 48]],
+            &[&[0, 1, 0, 0, 0, 8, 128, 0, 0, 0, 0, 0, 0, 0]],
+        ],
+    );
+}
+
+#[test]
+fn should_preserve_positive_zero_for_float8_square_root() {
+    // Arrange
+    let sql = "SELECT |/'0'::FLOAT8 AS output";
+    // Act
+    let batches = planning::pruned("ten-batch-4-25", sql);
     // Assert
     support_values_casts::assert_result(
         &batches,
@@ -105,11 +139,11 @@ fn should_match_case_5_given_selected_expression_when_native_scalar_is_executed(
 }
 
 #[test]
-fn should_match_case_6_given_selected_expression_when_native_scalar_is_executed() {
+fn should_preserve_positive_zero_for_float8_cube_root() {
     // Arrange
-    let sql = "SELECT ||/(-0.0)::FLOAT8 AS output";
+    let sql = "SELECT ||/'0'::FLOAT8 AS output";
     // Act
-    let batches = planning::pruned("ten-batch-4-6", sql);
+    let batches = planning::pruned("ten-batch-4-26", sql);
     // Assert
     support_values_casts::assert_result(
         &batches,

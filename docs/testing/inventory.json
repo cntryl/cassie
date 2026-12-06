@@ -186,9 +186,9 @@
     ],
     "files": 1929,
     "rust_files": 1890,
-    "rust_test_declarations": 12087,
+    "rust_test_declarations": 12090,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12114,
+    "registered_rust_instances": 12117,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -138964,11 +138964,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/functions/string/error_sqlstates.rs::should_reject_overlay_bounds_outside_int4_range",
+      "name": "should_reject_overlay_bounds_outside_int4_range",
+      "current_file": "tests/pgwire_extended/functions/string/error_sqlstates.rs",
+      "line": 7,
+      "end_line": 60,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_extended::functions_string_error_sqlstates::should_reject_overlay_bounds_outside_int4_range"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "functions/string",
+        "directory": "tests/pgwire_extended/functions/string",
+        "file": "tests/pgwire_extended/functions/string/error_sqlstates.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/functions/string/error_sqlstates.rs::should_return_22023_given_a_zero_field_position_when_split_part_is_called",
       "name": "should_return_22023_given_a_zero_field_position_when_split_part_is_called",
       "current_file": "tests/pgwire_extended/functions/string/error_sqlstates.rs",
-      "line": 7,
-      "end_line": 51,
+      "line": 63,
+      "end_line": 107,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -138998,8 +139029,8 @@
       "id": "tests/pgwire_extended/functions/string/error_sqlstates.rs::should_return_22004_given_a_null_identifier_when_identifier_formatting_is_requested",
       "name": "should_return_22004_given_a_null_identifier_when_identifier_formatting_is_requested",
       "current_file": "tests/pgwire_extended/functions/string/error_sqlstates.rs",
-      "line": 54,
-      "end_line": 98,
+      "line": 110,
+      "end_line": 154,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154309,8 +154340,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_5_given_selected_expression_when_native_scalar_is_executed",
-      "name": "should_match_case_5_given_selected_expression_when_native_scalar_is_executed",
+      "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_preserve_negative_zero_for_float8_square_root",
+      "name": "should_preserve_negative_zero_for_float8_square_root",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
       "line": 91,
       "end_line": 105,
@@ -154321,7 +154352,7 @@
       "instances": [
         {
           "suite": "pgwire_grammar",
-          "name": "scalar_batch_04::should_match_case_5_given_selected_expression_when_native_scalar_is_executed"
+          "name": "scalar_batch_04::should_preserve_negative_zero_for_float8_square_root"
         }
       ],
       "attributes": [
@@ -154340,8 +154371,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_6_given_selected_expression_when_native_scalar_is_executed",
-      "name": "should_match_case_6_given_selected_expression_when_native_scalar_is_executed",
+      "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_preserve_negative_zero_for_float8_cube_root",
+      "name": "should_preserve_negative_zero_for_float8_cube_root",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
       "line": 108,
       "end_line": 122,
@@ -154352,7 +154383,69 @@
       "instances": [
         {
           "suite": "pgwire_grammar",
-          "name": "scalar_batch_04::should_match_case_6_given_selected_expression_when_native_scalar_is_executed"
+          "name": "scalar_batch_04::should_preserve_negative_zero_for_float8_cube_root"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_preserve_positive_zero_for_float8_square_root",
+      "name": "should_preserve_positive_zero_for_float8_square_root",
+      "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
+      "line": 125,
+      "end_line": 139,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "scalar_batch_04::should_preserve_positive_zero_for_float8_square_root"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_preserve_positive_zero_for_float8_cube_root",
+      "name": "should_preserve_positive_zero_for_float8_cube_root",
+      "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
+      "line": 142,
+      "end_line": 156,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "scalar_batch_04::should_preserve_positive_zero_for_float8_cube_root"
         }
       ],
       "attributes": [
@@ -154374,8 +154467,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_7_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_7_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 125,
-      "end_line": 139,
+      "line": 159,
+      "end_line": 173,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154405,8 +154498,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_8_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_8_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 142,
-      "end_line": 156,
+      "line": 176,
+      "end_line": 190,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154436,8 +154529,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_9_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_9_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 159,
-      "end_line": 173,
+      "line": 193,
+      "end_line": 207,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154467,8 +154560,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_10_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_10_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 176,
-      "end_line": 190,
+      "line": 210,
+      "end_line": 224,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154498,8 +154591,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_11_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_11_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 193,
-      "end_line": 207,
+      "line": 227,
+      "end_line": 241,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154529,8 +154622,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_12_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_12_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 210,
-      "end_line": 227,
+      "line": 244,
+      "end_line": 261,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154560,8 +154653,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_13_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_13_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 230,
-      "end_line": 244,
+      "line": 264,
+      "end_line": 278,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154591,8 +154684,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_14_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_14_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 247,
-      "end_line": 261,
+      "line": 281,
+      "end_line": 295,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154622,8 +154715,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_15_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_15_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 264,
-      "end_line": 278,
+      "line": 298,
+      "end_line": 312,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154653,8 +154746,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_16_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_16_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 281,
-      "end_line": 295,
+      "line": 315,
+      "end_line": 329,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154684,8 +154777,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_17_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_17_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 298,
-      "end_line": 312,
+      "line": 332,
+      "end_line": 346,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154715,8 +154808,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_18_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_18_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 315,
-      "end_line": 329,
+      "line": 349,
+      "end_line": 363,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154746,8 +154839,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_19_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_19_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 332,
-      "end_line": 346,
+      "line": 366,
+      "end_line": 380,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154777,8 +154870,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_20_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_20_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 349,
-      "end_line": 363,
+      "line": 383,
+      "end_line": 397,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154808,8 +154901,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_21_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_21_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 366,
-      "end_line": 380,
+      "line": 400,
+      "end_line": 414,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154839,8 +154932,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_22_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_22_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 383,
-      "end_line": 397,
+      "line": 417,
+      "end_line": 431,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154870,8 +154963,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_23_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_23_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 400,
-      "end_line": 414,
+      "line": 434,
+      "end_line": 448,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -154901,8 +154994,8 @@
       "id": "tests/pgwire_extended/grammar/scalar_batch_04.rs::should_match_case_24_given_selected_expression_when_native_scalar_is_executed",
       "name": "should_match_case_24_given_selected_expression_when_native_scalar_is_executed",
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
-      "line": 417,
-      "end_line": 431,
+      "line": 451,
+      "end_line": 465,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -387560,9 +387653,9 @@
       "current_file": "tests/pgwire_extended/functions/string/error_sqlstates.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 98,
-      "sha256": "57a5a5be5686956fd23e20deea6d5c92f4aad49a4dffc4365d98f18902070a84",
-      "test_declarations": 2,
+      "lines": 154,
+      "sha256": "15c30f9593a9ee93a0197e77a41a4454fd9605ff782bde4168f22fac8f00c1cd",
+      "test_declarations": 3,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -388539,9 +388632,9 @@
       "current_file": "tests/pgwire_extended/grammar/scalar_batch_04.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 431,
-      "sha256": "c0f60e8045562162a72a9173fca0cfcf254e621303ec875fae0baf678c4ee389",
-      "test_declarations": 25,
+      "lines": 465,
+      "sha256": "9570baa9bc4a7328a30604b2cd10450634c9081723085e603a2c536cd9e49b2a",
+      "test_declarations": 27,
       "registered_suites": [
         "pgwire_grammar"
       ],

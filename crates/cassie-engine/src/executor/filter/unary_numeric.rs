@@ -24,10 +24,7 @@ pub(super) fn evaluate(value: &ScalarValue, op: UnaryNumericOp) -> Result<Scalar
                 "cannot take square root of a negative number".into(),
             ));
         }
-        return Ok(ScalarValue::Float(if number == 0.0 {
-            // PostgreSQL's dsqrt/dcbrt return positive zero for either zero sign.
-            0.0
-        } else if op == UnaryNumericOp::SquareRoot {
+        return Ok(ScalarValue::Float(if op == UnaryNumericOp::SquareRoot {
             number.sqrt()
         } else {
             number.cbrt()
@@ -63,6 +60,27 @@ pub(super) fn evaluate(value: &ScalarValue, op: UnaryNumericOp) -> Result<Scalar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_preserve_float_zero_sign_when_square_and_cube_roots_are_evaluated() {
+        // Arrange
+        let operators = [UnaryNumericOp::SquareRoot, UnaryNumericOp::CubeRoot];
+        let inputs = [-0.0_f64, 0.0_f64];
+
+        // Act
+        for operator in operators {
+            for input in inputs {
+                let result = evaluate(&ScalarValue::Float(input), operator).expect("zero root");
+
+                // Assert
+                assert!(matches!(
+                    result,
+                    ScalarValue::Float(value) if value.to_bits() == input.to_bits()
+                ));
+            }
+        }
+    }
+
     #[test]
     fn should_preserve_zero_sign_given_float_operands_when_prefix_signs_are_evaluated() {
         // Arrange

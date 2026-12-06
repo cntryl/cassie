@@ -3,6 +3,7 @@
 use super::{require_arg_count_range, signed_integer_arg, text_selection, QueryError, Value};
 use crate::app::CassieError;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::types::extended::TypeInputError;
 use std::collections::HashMap;
 
 pub(super) fn evaluate(
@@ -66,13 +67,19 @@ fn overlay(args: &[Value], controls: Option<&QueryExecutionControls>) -> Result<
     if start < 1 {
         return Err(CassieError::Execution("negative substring length not allowed".into()).into());
     }
-    let start = usize::try_from(start - 1).unwrap_or(usize::MAX);
     let remove = args
         .get(3)
         .map(|value| signed_integer_arg("overlay", value))
         .transpose()?
         .flatten()
         .unwrap_or_else(|| i64::try_from(placing.chars().count()).unwrap_or(i64::MAX));
+    if remove >= 0 {
+        let end = start.checked_add(remove).ok_or_else(overlay_range_error)?;
+        if end > i64::from(i32::MAX) {
+            return Err(overlay_range_error());
+        }
+    }
+    let start = usize::try_from(start - 1).unwrap_or(usize::MAX);
     let end = if remove < 0 {
         start.saturating_sub(usize::try_from(remove.unsigned_abs()).unwrap_or(usize::MAX))
     } else {
@@ -91,6 +98,14 @@ fn overlay(args: &[Value], controls: Option<&QueryExecutionControls>) -> Result<
     output.push_str(placing);
     output.push_str(&source[suffix_start..]);
     Ok(Value::String(output))
+}
+
+fn overlay_range_error() -> QueryError {
+    CassieError::TypeInput(TypeInputError::new(
+        "22003",
+        "integer out of range".to_owned(),
+    ))
+    .into()
 }
 
 fn pad(

@@ -214,7 +214,7 @@ fn should_use_exact_jsonb_numeric_identity_in_record_keys() {
 }
 
 #[test]
-fn should_preserve_jsonb_document_null_and_sql_null_in_inline_record_fields() {
+fn should_distinguish_inline_jsonb_null_from_sql_null() {
     // Arrange
     let fixture = sql_fixture(
         "composite-inline-jsonb-null",

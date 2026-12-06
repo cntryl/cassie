@@ -209,6 +209,9 @@ fn should_sort_on_a_window_alias_that_shadows_an_input_column() {
             "SELECT id, rank() OVER (ORDER BY id DESC) AS v FROM grouped_window f ORDER BY {order}"
         ))
     });
+    let ordinal_with_repeated_label = fixture.rows(
+        "SELECT id AS v, rank() OVER (ORDER BY id DESC) AS v FROM grouped_window f ORDER BY 2",
+    );
     let error = fixture.error(ambiguous);
 
     // Assert
@@ -217,8 +220,13 @@ fn should_sort_on_a_window_alias_that_shadows_an_input_column() {
             result
                 .unwrap_or_else(|error| panic!("{order}: {error}"))
                 .rows(),
-            &expected.map(|row| row.map(Value::Int64).to_vec())
+            &expected.map(|row| row.map(Value::Int64).to_vec()),
+            "ORDER BY {order}",
         );
     }
+    assert_eq!(
+        ordinal_with_repeated_label,
+        [[10, 1], [6, 2], [5, 3]].map(|row| row.map(Value::Int64).to_vec()),
+    );
     assert_eq!(error.sql_state(), "42702");
 }

@@ -367,6 +367,13 @@ Previously written document nulls that used the null tag read as SQL NULL.
 Dropped and missing physical slots continue to read as SQL NULL. This contract
 uses the current tags and version and requires no storage migration.
 
+#### JSONB value identity in records (#1721)
+
+Record comparison, grouping and DISTINCT use the same exact decimal and document
+ordering as a standalone JSONB value for each declared JSONB field. Numeric
+spelling remains available for output. SQL NULL fields keep their record ordering
+and JSON document null remains a JSONB value.
+
 #### #828 increment 1 status (composite types and ROW)
 
 Increment 1 implements `CREATE TYPE [schema.]name AS (field type, ...)`,

@@ -186,9 +186,9 @@
     ],
     "files": 1928,
     "rust_files": 1889,
-    "rust_test_declarations": 12047,
+    "rust_test_declarations": 12049,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12074,
+    "registered_rust_instances": 12076,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -114381,11 +114381,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/aggregates/ordered_set/arrays.rs::should_distinguish_nan_from_null_in_a_float8_percentile_array_over_pgwire",
+      "name": "should_distinguish_nan_from_null_in_a_float8_percentile_array_over_pgwire",
+      "current_file": "tests/pgwire_extended/aggregates/ordered_set/arrays.rs",
+      "line": 129,
+      "end_line": 182,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "pgwire_extended::aggregates_ordered_set_arrays::should_distinguish_nan_from_null_in_a_float8_percentile_array_over_pgwire"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "aggregates/ordered_set",
+        "directory": "tests/pgwire_extended/aggregates/ordered_set",
+        "file": "tests/pgwire_extended/aggregates/ordered_set/arrays.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/aggregates/ordered_set/arrays.rs::should_preserve_percentile_array_identity_through_a_cte_projection",
       "name": "should_preserve_percentile_array_identity_through_a_cte_projection",
       "current_file": "tests/pgwire_extended/aggregates/ordered_set/arrays.rs",
-      "line": 129,
-      "end_line": 184,
+      "line": 185,
+      "end_line": 240,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114415,8 +114446,8 @@
       "id": "tests/pgwire_extended/aggregates/ordered_set/arrays.rs::should_encode_interval_percentile_array_results_given_postgresql_result_formats",
       "name": "should_encode_interval_percentile_array_results_given_postgresql_result_formats",
       "current_file": "tests/pgwire_extended/aggregates/ordered_set/arrays.rs",
-      "line": 187,
-      "end_line": 256,
+      "line": 243,
+      "end_line": 312,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -289276,11 +289307,42 @@
       }
     },
     {
+      "id": "tests/sql_queries/aggregates/ordered_set/aggregate_semantic_edges.rs::should_return_the_selected_float8_operand_at_an_exact_percentile_rank",
+      "name": "should_return_the_selected_float8_operand_at_an_exact_percentile_rank",
+      "current_file": "tests/sql_queries/aggregates/ordered_set/aggregate_semantic_edges.rs",
+      "line": 91,
+      "end_line": 134,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_queries",
+          "name": "sql_queries::postgresql18_aggregate_semantic_edges::should_return_the_selected_float8_operand_at_an_exact_percentile_rank"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_queries",
+        "category": "aggregates/ordered_set",
+        "directory": "tests/sql_queries/aggregates/ordered_set",
+        "file": "tests/sql_queries/aggregates/ordered_set/aggregate_semantic_edges.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_queries/aggregates/ordered_set/aggregate_semantic_edges.rs::should_apply_ordered_set_empty_input_null_policies",
       "name": "should_apply_ordered_set_empty_input_null_policies",
       "current_file": "tests/sql_queries/aggregates/ordered_set/aggregate_semantic_edges.rs",
-      "line": 91,
-      "end_line": 122,
+      "line": 137,
+      "end_line": 168,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -289310,8 +289372,8 @@
       "id": "tests/sql_queries/aggregates/ordered_set/aggregate_semantic_edges.rs::should_filter_grouped_ordered_set_statistics_before_transitions",
       "name": "should_filter_grouped_ordered_set_statistics_before_transitions",
       "current_file": "tests/sql_queries/aggregates/ordered_set/aggregate_semantic_edges.rs",
-      "line": 125,
-      "end_line": 161,
+      "line": 171,
+      "end_line": 207,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -385075,9 +385137,9 @@
       "current_file": "tests/pgwire_extended/aggregates/ordered_set/arrays.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 256,
-      "sha256": "71c9362df18e6a82dd2df16bd67231b220a6b407bc4d12060d3356dff34f3c92",
-      "test_declarations": 3,
+      "lines": 312,
+      "sha256": "3e0bea2c70df33c1dcb94bbd406aafdcaf886b7097d16089f40ff8c766713087",
+      "test_declarations": 4,
       "registered_suites": [
         "pgwire_extended"
       ],
@@ -397102,9 +397164,9 @@
       "current_file": "tests/sql_queries/aggregates/ordered_set/aggregate_semantic_edges.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 161,
-      "sha256": "346f028859404681a2ddb4eb9f7c8e0f51fc81b60d162434103b8464b2eb1640",
-      "test_declarations": 5,
+      "lines": 207,
+      "sha256": "5f827184489981199d7c02531a4139684c209a7d206f114da7d0e06ece56d353",
+      "test_declarations": 6,
       "registered_suites": [
         "sql_queries"
       ],

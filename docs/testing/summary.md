@@ -6,9 +6,9 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 1928 |
 | Rust files | 1889 |
-| Rust test declarations | 12047 |
+| Rust test declarations | 12049 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12074 |
+| Static Rust registration instances | 12076 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -53,7 +53,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [pg18_parity](inventory/pg18_parity.md) | 16 | 0 |
 | [pgwire_catalogs](inventory/pgwire_catalogs.md) | 605 | 0 |
 | [pgwire_core](inventory/pgwire_core.md) | 199 | 0 |
-| [pgwire_extended](inventory/pgwire_extended.md) | 1054 | 0 |
+| [pgwire_extended](inventory/pgwire_extended.md) | 1055 | 0 |
 | [pgwire_grammar](inventory/pgwire_grammar.md) | 1241 | 8 |
 | [pgwire_types](inventory/pgwire_types.md) | 1252 | 0 |
 | [planner_controls](inventory/planner_controls.md) | 143 | 0 |
@@ -65,7 +65,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [sql_derived_sources](inventory/sql_derived_sources.md) | 7 | 0 |
 | [sql_exists_subqueries](inventory/sql_exists_subqueries.md) | 61 | 0 |
 | [sql_mutations](inventory/sql_mutations.md) | 824 | 0 |
-| [sql_queries](inventory/sql_queries.md) | 2137 | 0 |
+| [sql_queries](inventory/sql_queries.md) | 2138 | 0 |
 | [sql_relation_identifiers](inventory/sql_relation_identifiers.md) | 8 | 0 |
 | [sql_set_operations](inventory/sql_set_operations.md) | 12 | 0 |
 | [storage_indexes](inventory/storage_indexes.md) | 308 | 0 |

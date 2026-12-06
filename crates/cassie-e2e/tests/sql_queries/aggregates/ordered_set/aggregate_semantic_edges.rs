@@ -88,6 +88,52 @@ fn should_include_boundary_fractions_in_ordered_set_percentiles() {
 }
 
 #[test]
+fn should_return_the_selected_float8_operand_at_an_exact_percentile_rank() {
+    // Arrange
+    let fixture = sql_fixture(
+        "issue-1716-exact-float8-percentile-rank",
+        &[
+            "CREATE TABLE issue_1716_percentile_values (id INT PRIMARY KEY, x REAL)",
+            "INSERT INTO issue_1716_percentile_values VALUES (1,1),(2,2),(3,'Infinity'),(4,'-Infinity'),(5,'NaN')",
+        ],
+    );
+    let cases = [
+        ("id <= 3", "1", f64::INFINITY),
+        ("id IN (1,4)", "0", f64::NEG_INFINITY),
+        ("id <= 2", "0.5", 1.5),
+        ("id IN (1,5)", "1", f64::NAN),
+    ];
+
+    // Act
+    let results = cases.map(|(filter, fraction, _)| {
+        fixture.execute(&format!(
+            "SELECT percentile_cont({fraction}) WITHIN GROUP (ORDER BY y) \
+             FROM (SELECT id, regr_avgx(x,x) AS y \
+                   FROM issue_1716_percentile_values WHERE {filter} GROUP BY id) t"
+        ))
+    });
+
+    // Assert
+    for (result, (_, _, expected)) in results.into_iter().zip(cases) {
+        let result = result.expect("continuous FLOAT8 percentile");
+        assert_eq!(result.columns()[0].type_oid, 701);
+        assert_eq!(result.rows().len(), 1);
+        let [Value::Float64(actual)] = result.rows()[0].as_slice() else {
+            panic!("expected a single FLOAT8 result, got {:?}", result.rows());
+        };
+        if expected.is_nan() {
+            assert!(actual.is_nan(), "expected NaN, got {actual}");
+        } else {
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "expected {expected}, got {actual}"
+            );
+        }
+    }
+}
+
+#[test]
 fn should_apply_ordered_set_empty_input_null_policies() {
     // Arrange
     let fixture = sql_fixture(

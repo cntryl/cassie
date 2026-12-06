@@ -107,16 +107,17 @@ fn is_select(
     }
 }
 
-/// Analyze a known rejected nested input at its ordered binding position.
+/// Analyze required nested binding at its ordered position before any rows are read.
 /// The temporary tree retires inside `validate` before its lease is released.
-pub(super) fn validate_rejected_copy(
+pub(super) fn validate_nested_copy(
     parsed: &ParsedStatement,
     controls: Option<&QueryExecutionControls>,
+    has_ambiguous_outer_fields: bool,
     validate: impl FnOnce(ParsedStatement) -> Result<(), CassieError>,
 ) -> Result<(), CassieError> {
     let footprint = Footprint::optional(controls, true);
     let bytes = footprint.statement(parsed, 0)?;
-    if !footprint.rejected_cast.get() {
+    if !has_ambiguous_outer_fields && !footprint.rejected_cast.get() {
         return Ok(());
     }
     let _analysis_memory = controls

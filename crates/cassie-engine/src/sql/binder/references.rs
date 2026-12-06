@@ -49,19 +49,27 @@ impl<'a, 'c> ReferenceScope<'a, 'c> {
         let Some(nested) = self.nested else {
             return Ok(());
         };
-        crate::sql::parse_analysis::validate_rejected_copy(statement, self.controls, |copy| {
-            if let super::QueryStatement::Select(select) = copy.statement {
-                super::select::bind_select_with_lateral_fields(
-                    *select,
-                    nested.catalog,
-                    nested.ctes,
-                    outer_fields,
-                    nested.context,
-                )
-                .map(drop)?;
-            }
-            Ok(())
-        })
+        let has_ambiguous_outer_fields = outer_fields
+            .iter()
+            .any(|field| field.starts_with("__cassie_ambiguous__."));
+        crate::sql::parse_analysis::validate_nested_copy(
+            statement,
+            self.controls,
+            has_ambiguous_outer_fields,
+            |copy| {
+                if let super::QueryStatement::Select(select) = copy.statement {
+                    super::select::bind_select_with_lateral_fields(
+                        *select,
+                        nested.catalog,
+                        nested.ctes,
+                        outer_fields,
+                        nested.context,
+                    )
+                    .map(drop)?;
+                }
+                Ok(())
+            },
+        )
     }
 }
 

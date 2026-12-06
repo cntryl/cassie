@@ -1,7 +1,7 @@
 use super::table_functions::bind as bind_table_function;
 pub(super) use super::table_functions::columns as table_function_columns;
 use super::{
-    bind_recursive_cte_query, bind_statement, mem, qualified_fields, resolve_relation_path,
+    bind_recursive_cte_query, mem, qualified_fields, resolve_relation_path,
     validate_distinct_on_order_prefix, validate_expression_in_scope,
     validate_expression_operand_families, validate_expression_references, validate_functions,
     validate_order_by_references, validate_projection_references, validate_select_operand_families,
@@ -52,20 +52,13 @@ pub(super) fn bind_select_with_lateral_fields(
         let query = match cte.query {
             CteQuery::Simple(next) => {
                 reject_recursive_self_reference(select.recursive, cte_name, next.as_ref())?;
-                let mut next = *next;
-                if let QueryStatement::Select(body) = next.statement {
-                    let bound = bind_select_with_lateral_fields(
-                        *body,
-                        catalog,
-                        &scope,
-                        lateral_fields,
-                        context,
-                    )?;
-                    next.statement = QueryStatement::Select(Box::new(bound));
-                } else {
-                    next = bind_statement(next, catalog, &scope, context)?;
-                }
-                CteQuery::Simple(Box::new(next))
+                CteQuery::Simple(Box::new(super::cte_bodies::bind_simple_body(
+                    *next,
+                    catalog,
+                    &scope,
+                    lateral_fields,
+                    context,
+                )?))
             }
             CteQuery::Recursive {
                 operator,
@@ -669,7 +662,7 @@ fn bind_query_source_with_lateral_fields(
             let visible_lateral_fields = if lateral {
                 lateral_scope.visible()
             } else {
-                Cow::Owned(HashSet::new())
+                Cow::Borrowed(lateral_scope.enclosing)
             };
             let select = bind_select_with_lateral_fields(
                 *select,
@@ -741,7 +734,13 @@ fn bind_join_source_with_lateral_fields(
         on,
     };
     super::aliases::lower_join_on(&mut joined, catalog, scope)?;
-    validate_join_source(&mut joined, catalog, scope, context)?;
+    validate_join_source(
+        &mut joined,
+        catalog,
+        scope,
+        lateral_scope.enclosing,
+        context,
+    )?;
     Ok(joined)
 }
 
@@ -777,9 +776,13 @@ fn validate_join_source(
     joined: &mut QuerySource,
     catalog: &Catalog,
     scope: &CteScope<'_>,
+    enclosing: &HashSet<String>,
     context: &BindingContext,
 ) -> Result<(), CassieError> {
-    let known_fields = source_fields(catalog, joined, scope)?;
+    let known_fields = super::references::fields_with_outer_scope(
+        source_fields(catalog, joined, scope)?,
+        enclosing,
+    );
     if let QuerySource::Join { on, .. } = joined {
         validate_expression_in_scope(
             on,

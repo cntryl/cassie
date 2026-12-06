@@ -372,15 +372,17 @@ pub(crate) fn alias_expr(expr: &Expr, projection: &[SelectItem]) -> Option<Expr>
         SelectItem::Column { name, .. } => Some(Expr::Column(name.clone())),
         SelectItem::Function { function, .. } => Some(Expr::Function(Box::new(function.clone()))),
         SelectItem::Expr { expr, .. } => Some(expr.clone()),
-        SelectItem::WindowFunction { .. } => {
-            let slot = projection
-                .iter()
-                .filter(|item| matches!(item, SelectItem::WindowFunction { .. }))
-                .position(|candidate| std::ptr::eq(candidate, item))?;
-            Some(Expr::Column(super::projection::window_value_key(slot)))
-        }
+        SelectItem::WindowFunction { .. } => projected_window_expr(item, projection),
         SelectItem::Wildcard => None,
     }
+}
+
+fn projected_window_expr(item: &SelectItem, projection: &[SelectItem]) -> Option<Expr> {
+    let slot = projection
+        .iter()
+        .filter(|item| matches!(item, SelectItem::WindowFunction { .. }))
+        .position(|candidate| std::ptr::eq(candidate, item))?;
+    Some(Expr::Column(super::projection::window_value_key(slot)))
 }
 
 fn compare_scalar(left: &SemanticValue, right: &SemanticValue) -> Ordering {

@@ -163,16 +163,23 @@ fn should_reject_shadowed_ancestor_columns_in_join_predicates() {
                        SELECT 1 FROM (VALUES (1)) AS o(x) JOIN (VALUES (1)) AS q(y)\
                          ON o.x = q.y AND o.a = q.y\
                     ) ORDER BY o.a";
+    let shadowed_derived = "SELECT o.a FROM (SELECT 1 AS a) AS o WHERE EXISTS (\
+                               SELECT 1 FROM (SELECT 1 AS x) AS o JOIN (SELECT 1 AS y) AS q\
+                                 ON o.x = q.y AND o.a = q.y\
+                            )";
     let visible = "SELECT o.a FROM (VALUES (1), (2)) AS o(a) WHERE EXISTS (\
                       SELECT 1 FROM (VALUES (1)) AS p(x) JOIN (VALUES (1)) AS q(y)\
                         ON p.x = q.y AND o.a = q.y\
                    ) ORDER BY o.a";
 
     // Act
-    let rejected = fixture.error(shadowed);
+    let rejected = [shadowed, shadowed_derived].map(|sql| fixture.error(sql));
     let rows = fixture.rows(visible);
 
     // Assert
-    assert_eq!(rejected.sql_state(), "42703");
+    assert_eq!(
+        rejected.each_ref().map(|error| error.sql_state()),
+        ["42703", "42703"]
+    );
     assert_eq!(rows, vec![vec![Value::Int64(1)]]);
 }

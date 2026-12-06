@@ -170,6 +170,42 @@ fn should_expand_qualified_wildcard_slots_with_duplicate_source_labels() {
 }
 
 #[test]
+fn should_keep_qualified_wildcard_types_and_positions_in_joined_views() {
+    // Arrange
+    let derived = "SELECT q.*, u.x FROM (SELECT 1 AS v, 'two'::TEXT AS v) q \
+                   CROSS JOIN (SELECT 3 AS x) u";
+    let cte = "WITH q AS (SELECT 1 AS v, 'two'::TEXT AS v) \
+               SELECT q.*, u.x FROM (SELECT 3 AS x) u CROSS JOIN q";
+    let create = format!("CREATE VIEW named_positions(first_v, second_v, x) AS {derived}");
+    let mut steps = both_protocols(derived).into_iter().collect::<Vec<_>>();
+    steps.extend(both_protocols(cte));
+    steps.push(simple(&create));
+    steps.extend(both_protocols(
+        "SELECT first_v, second_v, x FROM named_positions",
+    ));
+
+    // Act
+    let batches = run_script("joined-qualified-wildcard-positions", steps);
+
+    // Assert
+    for frames in &batches[..4] {
+        assert_rows(
+            frames,
+            &[("v", 23), ("v", 25), ("x", 23)],
+            &[&[Some("1"), Some("two"), Some("3")]],
+        );
+    }
+    assert_success(&batches[4]);
+    for frames in &batches[5..] {
+        assert_rows(
+            frames,
+            &[("first_v", 23), ("second_v", 25), ("x", 23)],
+            &[&[Some("1"), Some("two"), Some("3")]],
+        );
+    }
+}
+
+#[test]
 fn should_keep_resolved_null_types_across_downstream_set_operations() {
     // Arrange
     let steps = [

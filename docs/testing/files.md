@@ -348,7 +348,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/composite_types/json_conversion.rs` | test_module | 142 | 7 | composite_types | split_by_contract | `tests/composite_types/aggregates/json/json_conversion.rs`; `tests/composite_types/types/json/json_conversion.rs` |
 | `tests/composite_types/ordering.rs` | test_module | 93 | 5 | composite_types | move_with_module_alias | `tests/composite_types/ordering/ordering.rs` |
 | `tests/composite_types/persistence.rs` | test_module | 258 | 10 | composite_types | move_with_module_alias | `tests/composite_types/semantics/persistence.rs` |
-| `tests/composite_types/records.rs` | test_module | 214 | 12 | composite_types | move_with_module_alias | `tests/composite_types/semantics/records.rs` |
+| `tests/composite_types/records.rs` | test_module | 246 | 13 | composite_types | move_with_module_alias | `tests/composite_types/semantics/records.rs` |
 | `tests/composite_types/row_types.rs` | test_module | 639 | 41 | composite_types | move_with_module_alias | `tests/composite_types/semantics/row_types.rs` |
 | `tests/composite_types/transactions.rs` | test_module | 54 | 2 | composite_types | move_with_module_alias | `tests/composite_types/transactions/transactions.rs` |
 | `tests/composite_types/upsert.rs` | test_module | 55 | 2 | composite_types | move_with_module_alias | `tests/composite_types/conflicts/upsert.rs` |

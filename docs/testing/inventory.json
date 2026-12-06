@@ -186,9 +186,9 @@
     ],
     "files": 1929,
     "rust_files": 1890,
-    "rust_test_declarations": 12079,
+    "rust_test_declarations": 12080,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12106,
+    "registered_rust_instances": 12107,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -52599,6 +52599,37 @@
         {
           "suite": "composite_types",
           "name": "records::should_use_exact_jsonb_numeric_identity_in_record_keys"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "composite_types",
+        "category": "semantics",
+        "directory": "tests/composite_types/semantics",
+        "file": "tests/composite_types/semantics/records.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/composite_types/records.rs::should_preserve_jsonb_document_null_and_sql_null_in_inline_record_fields",
+      "name": "should_preserve_jsonb_document_null_and_sql_null_in_inline_record_fields",
+      "current_file": "tests/composite_types/records.rs",
+      "line": 217,
+      "end_line": 246,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "composite_types",
+          "name": "records::should_preserve_jsonb_document_null_and_sql_null_in_inline_record_fields"
         }
       ],
       "attributes": [
@@ -380619,9 +380650,9 @@
       "current_file": "tests/composite_types/records.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 214,
-      "sha256": "4e0af7e7cadbb44a156213fc66e1846183c05d53b3505b1d9d2883918914d789",
-      "test_declarations": 12,
+      "lines": 246,
+      "sha256": "7afd0e5c38a398c64c351ffeaf6ffc33aa1fb8a939a59121e35dc28f10b7897f",
+      "test_declarations": 13,
       "registered_suites": [
         "composite_types"
       ],

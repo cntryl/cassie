@@ -6,7 +6,6 @@
 use super::{CassieError, Catalog, CteScope, Expr, QuerySource, SelectItem, SelectStatement};
 use crate::sql::ast::{RowComparison, RowComparisonOp};
 use crate::sql::ColumnIdentifierPath;
-use crate::types::Schema;
 use std::fmt::Write;
 
 pub(crate) fn qualifier(alias: &str) -> String {

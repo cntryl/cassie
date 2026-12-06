@@ -235,7 +235,7 @@ pub(in crate::sql::binder) fn append_source_qualifiers(
             append_source_qualifiers(left, catalog, cte_schemas, schema)?;
             append_source_qualifiers(right, catalog, cte_schemas, schema)?;
         }
-        QuerySource::Aliased { .. } => super::super::aliases::append_visible_fields(source, schema),
+        QuerySource::Aliased { .. } => super::aliases::append_visible_fields(source, schema),
         _ => {}
     }
     Ok(())

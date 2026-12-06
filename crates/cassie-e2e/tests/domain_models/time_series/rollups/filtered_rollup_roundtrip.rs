@@ -179,3 +179,54 @@ fn should_match_a_rollup_only_to_the_same_aggregate_expression_tree() {
         matches!(&distinct_plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=none"))
     );
 }
+
+#[test]
+fn should_decline_fresh_legacy_rollup_rows_with_colliding_aggregate_states() {
+    // Arrange
+    let fixture = sql_fixture(
+        "rollup-legacy-aggregate-collision",
+        &[
+            "CREATE TABLE legacy_shapes (tenant TEXT, ts TIMESTAMP, a INT, b INT, c INT)",
+            "INSERT INTO legacy_shapes VALUES ('a', '2024-01-01 00:05:00', 10, 3, 2)",
+            "CREATE ROLLUP ambiguous ON legacy_shapes USING time_bucket('1 day', ts) GROUP BY tenant AGGREGATES sum((a-b)-c) AS left_sum, sum(a-(b-c)) AS right_sum",
+            "CREATE ROLLUP unambiguous ON legacy_shapes USING time_bucket('1 day', ts) GROUP BY tenant AGGREGATES sum(a) AS left_sum, sum(b) AS right_sum",
+        ],
+    );
+    let name = cassie::catalog::canonical_relation_name("postgres", "public", "ambiguous");
+    let rollup = fixture
+        .cassie
+        .catalog
+        .get_rollup(&name)
+        .expect("rollup metadata");
+    let storage = &fixture.cassie.midge;
+    let mut documents = storage
+        .scan_documents(&rollup.output_collection)
+        .expect("stored rollup rows");
+    assert_eq!(documents.len(), 1);
+    let mut row = documents.pop().expect("stored rollup row");
+    // Older refreshes stored the first aggregate state under both aliases.
+    row.payload["right_sum"] = row.payload["left_sum"].clone();
+    storage
+        .put_document(&rollup.output_collection, Some(row.id), row.payload)
+        .expect("model the legacy output row");
+    let source_generation = storage
+        .collection_generation(&rollup.source_collection)
+        .expect("source generation");
+    assert!(rollup.is_fresh(source_generation));
+    let query = "SELECT time_bucket('1 day', ts) AS bucket, tenant, sum((a-b)-c) AS left_sum, sum(a-(b-c)) AS right_sum FROM legacy_shapes GROUP BY time_bucket('1 day', ts), tenant";
+    let control = "SELECT time_bucket('1 day', ts) AS bucket, tenant, sum(a) AS left_sum, sum(b) AS right_sum FROM legacy_shapes GROUP BY time_bucket('1 day', ts), tenant";
+
+    // Act
+    let rows = fixture.rows(query);
+    let plan = fixture.rows(&format!("EXPLAIN {query}"));
+    let control_rows = fixture.rows(control);
+    let control_plan = fixture.rows(&format!("EXPLAIN {control}"));
+
+    // Assert
+    assert_eq!(rows[0][2..], [Value::Int64(5), Value::Int64(9)]);
+    assert!(matches!(&plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=none")));
+    assert_eq!(control_rows[0][2..], [Value::Int64(10), Value::Int64(3)]);
+    assert!(
+        matches!(&control_plan[0][0], Value::String(plan) if plan.contains("rollup_rewrite=") && !plan.contains("rollup_rewrite=none"))
+    );
+}

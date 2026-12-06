@@ -129,3 +129,18 @@ fn should_keep_parenthesized_aggregate_filter_and_group_expressions_distinct() {
         );
     }
 }
+
+#[test]
+fn should_distinguish_aggregate_filter_lists_containing_sql_delimiters() {
+    // Arrange
+    let fixture = grouped_output_fixture("aggregate-filter-list-boundaries");
+    let sql = "SELECT count(*) FILTER (WHERE 'a' IN ('a'',''b','c')), \
+                      count(*) FILTER (WHERE 'a' IN ('a','b'',''c')) \
+               FROM grouped_output";
+
+    // Act
+    let rows = fixture.rows(sql);
+
+    // Assert
+    assert_eq!(rows, vec![vec![Value::Int64(0), Value::Int64(3)]]);
+}

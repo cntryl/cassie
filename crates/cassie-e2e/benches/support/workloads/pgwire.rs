@@ -188,23 +188,31 @@ pub async fn pgwire_transport_for_context(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|error| CassieError::Execution(error.to_string()))?;
-    let (server, client, connection) =
-        PgwireListener::start(listener, ctx.cassie.clone(), &client_config).await?;
-    let extended_statement = client
-        .prepare(PGWIRE_EXTENDED_QUERY)
-        .await
-        .map_err(|error| CassieError::Execution(error.to_string()))?;
-    let portal_statement = client
-        .prepare(PGWIRE_EXTENDED_QUERY)
-        .await
-        .map_err(|error| CassieError::Execution(error.to_string()))?;
-    let binary_client = BinaryPgwireClient::connect(
-        server.port(),
-        "root",
-        &client_config.database,
-        &client_config.password,
-    )
-    .await?;
+    let (server, client, connection, (extended_statement, portal_statement, binary_client)) =
+        PgwireListener::start_with_setup(
+            listener,
+            ctx.cassie.clone(),
+            &client_config,
+            async |client, port| {
+                let extended_statement = client
+                    .prepare(PGWIRE_EXTENDED_QUERY)
+                    .await
+                    .map_err(|error| CassieError::Execution(format!("{error:?}")))?;
+                let portal_statement = client
+                    .prepare(PGWIRE_EXTENDED_QUERY)
+                    .await
+                    .map_err(|error| CassieError::Execution(format!("{error:?}")))?;
+                let binary_client = BinaryPgwireClient::connect(
+                    port,
+                    "root",
+                    &client_config.database,
+                    &client_config.password,
+                )
+                .await?;
+                Ok((extended_statement, portal_statement, binary_client))
+            },
+        )
+        .await?;
     Ok(PgwireTransportBenchContext {
         cassie: ctx.cassie.clone(),
         client: Some(Mutex::new(client)),

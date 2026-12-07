@@ -57,6 +57,25 @@ impl PgwireListener {
         ))
     }
 
+    pub(super) async fn start_with_setup<T>(
+        listener: TcpListener,
+        cassie: Arc<Cassie>,
+        config: &CassieRuntimeConfig,
+        setup: impl AsyncFnOnce(&Client, u16) -> Result<T, CassieError>,
+    ) -> Result<(Self, Client, JoinHandle<()>, T), CassieError> {
+        let (mut server, client, connection) = Self::start(listener, cassie, config).await?;
+        match setup(&client, server.port()).await {
+            Ok(prepared) => Ok((server, client, connection, prepared)),
+            Err(error) => {
+                drop(client);
+                connection.abort();
+                let _ = connection.await;
+                let _ = server.shutdown().await;
+                Err(error)
+            }
+        }
+    }
+
     pub(super) fn port(&self) -> u16 {
         self.port
     }

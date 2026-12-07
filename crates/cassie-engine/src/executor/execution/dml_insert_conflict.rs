@@ -27,7 +27,7 @@ fn find_target_field_conflict_row_id(
             session,
             table,
             target_fields,
-            object,
+            payload,
             schema,
         )? {
             TargetIndexLookup::Resolved(id) => Ok(id),

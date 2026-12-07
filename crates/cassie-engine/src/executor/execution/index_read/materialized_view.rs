@@ -1,7 +1,7 @@
 //! Unique point reads through a SQL materialized view's published output.
 use super::{
     execute_scalar_spec, projected_read, selected_scalar_spec, BatchRow, Cassie, Expr, IndexMeta,
-    LogicalPlan, QueryError, ScalarIndexPlanPath,
+    LogicalPlan, QueryError, ScalarIndexPlanPath, ScalarIndexPredicateResolution,
 };
 use crate::executor::execution::source::SourceExecutionEnv;
 use crate::sql::ast::{BinaryOp, QuerySource};
@@ -160,12 +160,20 @@ pub(in crate::executor::execution) fn execute(
         return Ok(None);
     }
     execute_scalar_spec(
-        env.cassie,
-        env.session,
-        plan,
-        env.user_functions,
-        env.params,
-        env.controls,
+        projected_read::ProjectedReadFinalization {
+            cassie: env.cassie,
+            session: env.session,
+            plan,
+            user_functions: env.user_functions,
+            params: env.params,
+            controls: env.controls,
+            apply_filter: matches!(
+                spec.predicate_resolution,
+                ScalarIndexPredicateResolution::Residual
+            ),
+            apply_sort: !spec.sort_applied,
+            index_usage: None,
+        },
         &spec,
     )
 }

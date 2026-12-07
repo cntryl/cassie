@@ -186,9 +186,9 @@
     ],
     "files": 1934,
     "rust_files": 1895,
-    "rust_test_declarations": 12117,
+    "rust_test_declarations": 12118,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12144,
+    "registered_rust_instances": 12145,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -248201,6 +248201,37 @@
       }
     },
     {
+      "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_bound_mixed_direction_index_queries_given_a_finite_window",
+      "name": "should_bound_mixed_direction_index_queries_given_a_finite_window",
+      "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
+      "line": 178,
+      "end_line": 251,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "query_scan_controls",
+          "name": "scalar_index_resource_controls::should_bound_mixed_direction_index_queries_given_a_finite_window"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "query_scan_controls",
+        "category": "resources",
+        "directory": "tests/query_scan_controls/resources",
+        "file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/query_scan_controls/scans/column_batch_controls.rs::should_reserve_projection_metadata_before_loading_column_segments",
       "name": "should_reserve_projection_metadata_before_loading_column_segments",
       "current_file": "tests/query_scan_controls/scans/column_batch_controls.rs",
@@ -395689,9 +395720,9 @@
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 175,
-      "sha256": "a3d6f11fc65c2ffaadaf132e126d9c9f48f67282518e3c44a8aae6d2a24a80fa",
-      "test_declarations": 3,
+      "lines": 251,
+      "sha256": "6227ea0a8f8e2188b065a277016ed8e3ee1bd85149bd33517ab86acd246d525c",
+      "test_declarations": 4,
       "registered_suites": [
         "query_scan_controls"
       ],

@@ -1279,7 +1279,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/query_scan_controls/column_store/vector_waves.rs` | test_module | 92 | 3 | query_scan_controls | split_by_contract | `tests/query_scan_controls/aggregates/core/vector_waves/cancellation.rs`; `tests/query_scan_controls/cancellation/vector_waves/cancellation.rs` |
 | `tests/query_scan_controls/predicates/fulltext_filtered_controls.rs` | test_module | 209 | 2 | query_scan_controls | keep | `tests/query_scan_controls/predicates/fulltext_filtered_controls.rs` |
 | `tests/query_scan_controls/resources/query_resource_controls.rs` | test_module | 834 | 14 | query_scan_controls | keep | `tests/query_scan_controls/resources/query_resource_controls.rs` |
-| `tests/query_scan_controls/resources/scalar_index_resource_controls.rs` | test_module | 175 | 3 | query_scan_controls | keep | `tests/query_scan_controls/resources/scalar_index_resource_controls.rs` |
+| `tests/query_scan_controls/resources/scalar_index_resource_controls.rs` | test_module | 251 | 4 | query_scan_controls | keep | `tests/query_scan_controls/resources/scalar_index_resource_controls.rs` |
 | `tests/query_scan_controls/scans/column_batch_controls.rs` | test_module | 138 | 2 | query_scan_controls | keep | `tests/query_scan_controls/scans/column_batch_controls.rs` |
 | `tests/query_scan_controls/scans/column_store_query_controls.rs` | test_module | 352 | 7 | query_scan_controls | keep | `tests/query_scan_controls/scans/column_store_query_controls.rs` |
 | `tests/query_scan_controls/scans/normalized_query_controls.rs` | test_module | 80 | 1 | query_scan_controls | keep | `tests/query_scan_controls/scans/normalized_query_controls.rs` |

@@ -6,9 +6,9 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 1934 |
 | Rust files | 1895 |
-| Rust test declarations | 12117 |
+| Rust test declarations | 12118 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12144 |
+| Static Rust registration instances | 12145 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -57,7 +57,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [pgwire_grammar](inventory/pgwire_grammar.md) | 1243 | 8 |
 | [pgwire_types](inventory/pgwire_types.md) | 1256 | 0 |
 | [planner_controls](inventory/planner_controls.md) | 143 | 0 |
-| [query_scan_controls](inventory/query_scan_controls.md) | 62 | 3 |
+| [query_scan_controls](inventory/query_scan_controls.md) | 63 | 3 |
 | [relational_qualification](inventory/relational_qualification.md) | 77 | 0 |
 | [rest](inventory/rest.md) | 110 | 0 |
 | [search](inventory/search.md) | 191 | 0 |

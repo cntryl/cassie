@@ -304,6 +304,21 @@ impl Cassie {
         } else {
             self.publication_catalog.clone()
         };
+        if transaction_active {
+            let untracked = match &parsed.statement {
+                QueryStatement::CreateTable(table) => {
+                    table.as_query.is_some() || table.like.is_some()
+                }
+                QueryStatement::DropTable(_)
+                | QueryStatement::CreateSchema(_)
+                | QueryStatement::DropSchema(_) => false,
+                QueryStatement::Truncate(truncate) => truncate.restart_identity,
+                _ => catalog_statement,
+            };
+            if untracked {
+                session.mark_untracked_ddl_dependencies();
+            }
+        }
         let mut scoped_cassie = self.clone();
         scoped_cassie.metadata_write_catalog = session
             .transaction_catalog_overlay()

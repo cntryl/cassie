@@ -301,7 +301,7 @@ impl Cassie {
             if let Some(staged) = catalog_overlay.as_ref() {
                 self.publish_ddl_catalog(
                     session,
-                    &database,
+                    (&database, collections),
                     staged,
                     &storage_overlay,
                     controls,

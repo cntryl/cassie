@@ -7,7 +7,7 @@ use crate::app::CassieError;
 use crate::catalog::{parse_name, DatabaseMeta, ParsedName};
 use crate::runtime::QueryExecutionControls;
 
-fn name_may_belong_to(name: &str, database: &str, namespace: bool) -> bool {
+pub(super) fn name_may_belong_to(name: &str, database: &str, namespace: bool) -> bool {
     // The common canonical spelling has no quoted components. Leave quoted
     // paths to the identifier parser so dots and case inside quotes survive.
     if !name.contains('"') {
@@ -80,7 +80,7 @@ macro_rules! table_maps {
     };
 }
 
-fn matches_map<V>(
+pub(super) fn matches_map<V>(
     before: &HashMap<String, V>,
     after: &HashMap<String, V>,
     include: impl Fn(&str, &V) -> bool,

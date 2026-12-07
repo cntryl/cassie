@@ -12,6 +12,7 @@ pub(super) struct TransactionCatalogViews {
     base: Option<Arc<TransactionCatalogBase>>,
     sql: Option<(u64, Arc<ControlledCatalogSnapshot>)>,
     descriptors: Option<((u64, u64), Arc<ControlledCatalogSnapshot>)>,
+    untracked_ddl_dependencies: bool,
 }
 
 #[derive(Debug)]
@@ -233,6 +234,21 @@ impl CassieSession {
         let merged = current.snapshot_with_delta(base.catalog(), overlay, controls)?;
         transaction.catalog_views.descriptors = Some((version, Arc::clone(&merged)));
         Ok(Some(merged))
+    }
+
+    pub(crate) fn mark_untracked_ddl_dependencies(&self) {
+        self.transaction
+            .lock()
+            .catalog_views
+            .untracked_ddl_dependencies = true;
+    }
+
+    pub(crate) fn catalog_supports_table_rebase(&self) -> bool {
+        !self
+            .transaction
+            .lock()
+            .catalog_views
+            .untracked_ddl_dependencies
     }
 
     pub(crate) fn transaction_catalog_base_version(&self) -> Option<u64> {

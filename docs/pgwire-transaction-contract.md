@@ -438,9 +438,16 @@ unrelated metadata. For genuine transactional DDL, catalog publication checks
 the metadata of the database that owns the staged writes, its physical family
 identity, and shared authorization dependencies. If another database publishes
 first, Cassie checks those dependencies before writing durable changes and
-installs only the owning catalog records after commit. Changes to the owning
-database's dependencies still fail with `40001`. Writable `REPEATABLE READ`
-DDL uses the same database boundary for definition checks before binding.
+installs only the owning catalog records after commit. For ordinary schema and
+table creation and drop, a concurrent change can also commit within the same
+database when each change is independent of the other's schema and recorded
+collection dependencies. Cassie validates both changes under the publication
+gate, composes the transaction's catalog changes over the latest committed
+catalog, and installs the result only after the staged storage changes commit.
+Changes to overlapping schemas, dependent objects, authorization metadata, or
+DDL with additional untracked dependencies retain the retryable `40001`
+behavior. Writable `REPEATABLE READ` DDL uses the database boundary for
+definition checks before binding.
 Standalone implicit `CREATE TABLE` without `LIKE` or `AS` stages the owning
 database's catalog records so setup avoids copying unrelated table metadata.
 Cassie does not replay explicit user transactions. The concurrent

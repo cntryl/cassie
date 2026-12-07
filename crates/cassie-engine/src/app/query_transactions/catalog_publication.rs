@@ -1,39 +1,54 @@
 //! Commit of a staged catalog and the writes of its exact database owner.
 
 use super::{Cassie, CassieError, CassieSession, TransactionErrorKind};
-use crate::catalog::{Catalog, DatabaseMeta};
+use crate::catalog::{Catalog, ControlledCatalogSnapshot, DatabaseMeta};
 use crate::midge::adapter::StorageOverlay;
 use crate::runtime::QueryExecutionControls;
+use std::sync::Arc;
 
 impl Cassie {
-    fn ensure_commit_catalog_current(
+    fn rebase_ddl_catalog(
         &self,
         session: &CassieSession,
         database: &str,
+        staged: &Catalog,
+        collections: &[String],
         controls: &QueryExecutionControls,
-    ) -> Result<(), CassieError> {
-        if session.transaction_catalog_base_version() == Some(self.publication_catalog.version()) {
-            return Ok(());
+    ) -> Result<Option<Arc<ControlledCatalogSnapshot>>, CassieError> {
+        let live = &self.publication_catalog;
+        if session.transaction_catalog_base_version() == Some(live.version()) {
+            return Ok(None);
         }
-        let current = session.with_catalog_publication_base(|base, _, _| {
-            base.map_or(Ok(false), |base| {
-                self.publication_catalog
-                    .matches_database_transaction_metadata(base, database, true, controls)
+        let allow_rebase = session.catalog_supports_table_rebase();
+        session.with_catalog_publication_base(|base, owner, guarded_table| {
+            if let (Some(base), Some(owner)) = (base, owner) {
+                if live.matches_database_transaction_metadata(base, database, true, controls)? {
+                    return Ok(None);
+                }
+                if allow_rebase
+                    && !guarded_table
+                    && live.can_rebase_table_publication(
+                        base,
+                        staged,
+                        owner,
+                        collections,
+                        controls,
+                    )?
+                {
+                    return live.snapshot_with_delta(base, staged, controls).map(Some);
+                }
+            }
+            Err(CassieError::Transaction {
+                kind: TransactionErrorKind::SerializationFailure,
+                message: "catalog changed while a transactional DDL block was active".to_owned(),
             })
-        })?;
-        if current {
-            return Ok(());
-        }
-        Err(CassieError::Transaction {
-            kind: TransactionErrorKind::SerializationFailure,
-            message: "catalog changed while a transactional DDL block was active".to_owned(),
         })
     }
 
     pub(super) fn publish_ddl_catalog<T>(
         &self,
         session: &CassieSession,
-        database: &str,
+        scope: (&str, &[String]),
         staged: &Catalog,
         storage_overlay: &StorageOverlay,
         controls: &QueryExecutionControls,
@@ -42,7 +57,12 @@ impl Cassie {
         let (expected, guarded_table) =
             session.with_catalog_publication_base(|_, owner, guarded| (owner.cloned(), guarded));
         let publish = || {
-            self.ensure_commit_catalog_current(session, database, controls)?;
+            let (database, collections) = scope;
+            let rebased =
+                self.rebase_ddl_catalog(session, database, staged, collections, controls)?;
+            let staged = rebased
+                .as_ref()
+                .map_or(staged, |snapshot| snapshot.catalog());
             self.ensure_session_database_access(session)?;
             self.refresh_ddl_sequence_cursors(staged, storage_overlay, controls)?;
             let removed_grants = if guarded_table {

@@ -4,11 +4,11 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 1934 |
-| Rust files | 1895 |
-| Rust test declarations | 12118 |
+| Files under `tests/` | 1935 |
+| Rust files | 1896 |
+| Rust test declarations | 12125 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12145 |
+| Static Rust registration instances | 12152 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -27,8 +27,8 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 
 | Owner | Source declarations | Review required |
 | --- | ---: | ---: |
-| [analytics](inventory/analytics.md) | 195 | 0 |
-| [bench_diagnostics](inventory/bench_diagnostics.md) | 44 | 1 |
+| [analytics](inventory/analytics.md) | 199 | 0 |
+| [bench_diagnostics](inventory/bench_diagnostics.md) | 47 | 1 |
 | [bench_operations](inventory/bench_operations.md) | 16 | 0 |
 | [catalog_security](inventory/catalog_security.md) | 663 | 0 |
 | [columnar_surface](inventory/columnar_surface.md) | 100 | 0 |

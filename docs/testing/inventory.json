@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1934,
-    "rust_files": 1895,
-    "rust_test_declarations": 12118,
+    "files": 1935,
+    "rust_files": 1896,
+    "rust_test_declarations": 12125,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12145,
+    "registered_rust_instances": 12152,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -5675,7 +5675,7 @@
       "name": "should_use_bounded_row_count_probe_when_cardinality_stats_are_missing",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
       "line": 445,
-      "end_line": 503,
+      "end_line": 519,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5705,8 +5705,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_keep_existing_streaming_join_when_missing_stats_do_not_prove_smaller_left",
       "name": "should_keep_existing_streaming_join_when_missing_stats_do_not_prove_smaller_left",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 506,
-      "end_line": 566,
+      "line": 522,
+      "end_line": 582,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5736,8 +5736,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_keep_existing_streaming_join_when_left_probe_exceeds_temp_budget",
       "name": "should_keep_existing_streaming_join_when_left_probe_exceeds_temp_budget",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 569,
-      "end_line": 634,
+      "line": 585,
+      "end_line": 650,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5767,8 +5767,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_not_apply_bounded_side_selection_to_left_join_or_ordered_join",
       "name": "should_not_apply_bounded_side_selection_to_left_join_or_ordered_join",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 637,
-      "end_line": 698,
+      "line": 653,
+      "end_line": 714,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5777,6 +5777,130 @@
         {
           "suite": "analytics",
           "name": "read_model_bounded_join_selection::should_not_apply_bounded_side_selection_to_left_join_or_ordered_join"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "analytics",
+        "category": "read_models",
+        "directory": "tests/analytics/read_models",
+        "file": "tests/analytics/read_models/bounded_joins.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/analytics/read_models/bounded_joins.rs::should_preserve_the_limited_left_window_given_larger_right_input",
+      "name": "should_preserve_the_limited_left_window_given_larger_right_input",
+      "current_file": "tests/analytics/read_models/bounded_joins.rs",
+      "line": 717,
+      "end_line": 781,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "analytics",
+          "name": "read_model_bounded_join_selection::should_preserve_the_limited_left_window_given_larger_right_input"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "analytics",
+        "category": "read_models",
+        "directory": "tests/analytics/read_models",
+        "file": "tests/analytics/read_models/bounded_joins.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/analytics/read_models/bounded_joins.rs::should_bound_retained_fanout_groups_given_a_small_output_window",
+      "name": "should_bound_retained_fanout_groups_given_a_small_output_window",
+      "current_file": "tests/analytics/read_models/bounded_joins.rs",
+      "line": 784,
+      "end_line": 846,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "analytics",
+          "name": "read_model_bounded_join_selection::should_bound_retained_fanout_groups_given_a_small_output_window"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "analytics",
+        "category": "read_models",
+        "directory": "tests/analytics/read_models",
+        "file": "tests/analytics/read_models/bounded_joins.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/analytics/read_models/bounded_joins.rs::should_keep_sparse_build_admitted_during_a_late_probe",
+      "name": "should_keep_sparse_build_admitted_during_a_late_probe",
+      "current_file": "tests/analytics/read_models/bounded_joins.rs",
+      "line": 849,
+      "end_line": 915,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "analytics",
+          "name": "read_model_bounded_join_selection::should_keep_sparse_build_admitted_during_a_late_probe"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "analytics",
+        "category": "read_models",
+        "directory": "tests/analytics/read_models",
+        "file": "tests/analytics/read_models/bounded_joins.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/analytics/read_models/bounded_joins.rs::should_release_bounded_integer_join_state_when_probe_is_canceled",
+      "name": "should_release_bounded_integer_join_state_when_probe_is_canceled",
+      "current_file": "tests/analytics/read_models/bounded_joins.rs",
+      "line": 918,
+      "end_line": 966,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "analytics",
+          "name": "read_model_bounded_join_selection::should_release_bounded_integer_join_state_when_probe_is_canceled"
         }
       ],
       "attributes": [
@@ -7378,6 +7502,100 @@
       }
     },
     {
+      "id": "tests/bench_diagnostics/scaling_fixtures/analytics.rs::should_validate_window_frames_with_the_registered_ordering",
+      "name": "should_validate_window_frames_with_the_registered_ordering",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
+      "line": 45,
+      "end_line": 54,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::analytics::should_validate_window_frames_with_the_registered_ordering"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/analytics.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/analytics.rs::should_verify_exact_aggregate_groups_in_the_single_worker_control",
+      "name": "should_verify_exact_aggregate_groups_in_the_single_worker_control",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
+      "line": 57,
+      "end_line": 66,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::analytics::should_verify_exact_aggregate_groups_in_the_single_worker_control"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "aggregates/core",
+        "directory": "tests/bench_diagnostics/aggregates/core",
+        "file": "tests/bench_diagnostics/aggregates/core/analytics.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/analytics.rs::should_reject_parallel_work_in_the_single_worker_control",
+      "name": "should_reject_parallel_work_in_the_single_worker_control",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
+      "line": 70,
+      "end_line": 82,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::analytics::should_reject_parallel_work_in_the_single_worker_control"
+        }
+      ],
+      "attributes": [
+        "#[test]",
+        "#[should_panic(expected = \"one-worker control must not run parallel aggregation\")]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/analytics.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/bench_diagnostics/scaling_fixtures/column.rs::should_keep_the_mixed_column_fixture_through_measurement",
       "name": "should_keep_the_mixed_column_fixture_through_measurement",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
@@ -7474,8 +7692,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/http.rs::should_reopen_the_https_pool_at_each_transport_phase_boundary",
       "name": "should_reopen_the_https_pool_at_each_transport_phase_boundary",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
-      "line": 24,
-      "end_line": 98,
+      "line": 81,
+      "end_line": 168,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -147244,8 +147462,8 @@
       "id": "tests/pgwire_extended/grammar/cancellation.rs::should_cancel_tablesample_filter_without_partial_rows_or_stale_state",
       "name": "should_cancel_tablesample_filter_without_partial_rows_or_stale_state",
       "current_file": "tests/pgwire_extended/grammar/cancellation.rs",
-      "line": 2,
-      "end_line": 114,
+      "line": 16,
+      "end_line": 152,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -377149,9 +377367,9 @@
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 698,
-      "sha256": "98285998e3e1c507d08a6e6720ec986d59a1e4aa4ef61d2409c6ea2fc8503b3e",
-      "test_declarations": 9,
+      "lines": 966,
+      "sha256": "d561a9608d481144d1bd9e57d21f0a41f34b1e6ee7db93b7e024f3d980c98cc1",
+      "test_declarations": 13,
       "registered_suites": [
         "analytics"
       ],
@@ -377371,6 +377589,22 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
+      "role": "test_module",
+      "action": "split_by_contract",
+      "lines": 82,
+      "sha256": "2b08183ddc785864cfb456c77c5cb16bfedf7084676a6627cb5fa7d0012d7576",
+      "test_declarations": 3,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/aggregates/core/analytics.rs",
+        "tests/bench_diagnostics/semantics/analytics.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
@@ -377389,8 +377623,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 98,
-      "sha256": "366604dbb804ab83900430a0a914cbc1aaf8d96cc9c569f4d17070f574e53b8f",
+      "lines": 168,
+      "sha256": "5a1c7e637928b7c365935d9098cb511b981e1ac9bde6279a7bedcf9aa1398d15",
       "test_declarations": 1,
       "registered_suites": [
         "bench_diagnostics"
@@ -377434,8 +377668,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 15,
-      "sha256": "ce79f2d0386d4c35db5b3c5e30016a14871d38daa70cd5936c19aec4f2f550ff",
+      "lines": 17,
+      "sha256": "15de9679b9a503240259d36b8d1ee91314be8aa83db3b57f63d2fa7b84db0b3c",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"
@@ -389050,8 +389284,8 @@
       "current_file": "tests/pgwire_extended/grammar/cancellation.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 114,
-      "sha256": "3ad991159e18f3cff2570def17ba168c656528672004bd3128f347abeaa66df4",
+      "lines": 152,
+      "sha256": "3f8b19cf8d7010751cbaa0be46ee6860628084d7861bb87c9e5c0f54c302d21e",
       "test_declarations": 1,
       "registered_suites": [
         "pgwire_grammar"
@@ -390385,8 +390619,8 @@
       "current_file": "tests/pgwire_extended/grammar.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 40,
-      "sha256": "a3896a55dacf10010cb16a6e5e94d27fca790facd83753d06b6959f3ff08c997",
+      "lines": 32,
+      "sha256": "12a4315af589b0d134ab1024a0e9f548c05bf163b7f94f234e6df258ab923942",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire_grammar"

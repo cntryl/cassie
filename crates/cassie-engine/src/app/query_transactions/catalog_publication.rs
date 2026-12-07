@@ -50,9 +50,9 @@ impl Cassie {
         session: &CassieSession,
         scope: (&str, &[String]),
         staged: &Catalog,
-        storage_overlay: &StorageOverlay,
+        storage_overlay: &mut StorageOverlay,
         controls: &QueryExecutionControls,
-        commit: impl FnOnce(&Catalog) -> Result<T, CassieError>,
+        commit: impl FnOnce(&Catalog, &StorageOverlay) -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
         let (expected, guarded_table) =
             session.with_catalog_publication_base(|_, owner, guarded| (owner.cloned(), guarded));
@@ -64,6 +64,16 @@ impl Cassie {
                 .as_ref()
                 .map_or(staged, |snapshot| snapshot.catalog());
             self.ensure_session_database_access(session)?;
+            let _directories = rebased
+                .as_ref()
+                .map(|_| {
+                    self.midge.rebase_transactional_ddl_directories(
+                        database,
+                        storage_overlay,
+                        &controls.storage_request(),
+                    )
+                })
+                .transpose()?;
             self.refresh_ddl_sequence_cursors(staged, storage_overlay, controls)?;
             let removed_grants = if guarded_table {
                 Vec::new()
@@ -75,7 +85,7 @@ impl Cassie {
                         .map(|owner| owner.physical_family.as_str()),
                 )
             };
-            let committed = commit(staged)?;
+            let committed = commit(staged, storage_overlay)?;
             self.install_ddl_catalog(staged, expected.as_ref(), guarded_table);
             self.cleanup_committed_role_grants(removed_grants);
             Ok(committed)

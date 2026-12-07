@@ -242,7 +242,7 @@ impl Cassie {
         // Freeze the writes and declared mode COMMIT is about to capture. A
         // statement fork that finishes later is rejected, not waited for.
         let mut commit_seal = session.seal_transaction_for_operation()?;
-        let (storage_overlay, _sequence_buffers, _sequence_directory) = session
+        let (mut storage_overlay, _sequence_buffers, _sequence_directory) = session
             .transaction_storage_overlay_snapshot()
             .with_sequence_cursors(&controls.storage_request())?;
         let catalog_overlay = session.transaction_catalog_overlay().filter(|catalog| {
@@ -263,9 +263,6 @@ impl Cassie {
             held_publication,
             controls,
         )?;
-        let transactional_ddl = catalog_overlay
-            .as_ref()
-            .map(|_| (database.as_str(), &storage_overlay));
         #[cfg(test)]
         output_admission_tests::cancel_before_index_guard_if_armed();
         let index_guard = crate::midge::adapter::IndexCleanupCommitGuard::capture(
@@ -286,29 +283,41 @@ impl Cassie {
         let collections = gate_names
             .as_ref()
             .map_or(row_collections.as_slice(), |names| names.values.as_slice());
+        // Release the borrowed plan before rebasing the transaction-local
+        // directories. Re-read its assertions under the selected gates only
+        // when this commit has staged cleanup or index metadata.
+        drop(index_guard);
         let publish = || {
-            index_guard.validate(&self.midge, &controls.storage_request())?;
-            let commit = |catalog: Option<&crate::catalog::Catalog>| {
-                self.publish_transaction_rows(
-                    session,
-                    &database,
-                    catalog,
-                    collections,
-                    controls,
-                    transactional_ddl,
-                )
-            };
+            if gate_names.is_some() {
+                crate::midge::adapter::IndexCleanupCommitGuard::capture(
+                    &storage_overlay,
+                    &controls.storage_request(),
+                )?
+                .validate(&self.midge, &controls.storage_request())?;
+            }
+            let commit =
+                |catalog: Option<&crate::catalog::Catalog>,
+                 overlay: Option<&crate::midge::adapter::StorageOverlay>| {
+                    self.publish_transaction_rows(
+                        session,
+                        &database,
+                        catalog,
+                        collections,
+                        controls,
+                        overlay.map(|overlay| (database.as_str(), overlay)),
+                    )
+                };
             if let Some(staged) = catalog_overlay.as_ref() {
                 self.publish_ddl_catalog(
                     session,
                     (&database, collections),
                     staged,
-                    &storage_overlay,
+                    &mut storage_overlay,
                     controls,
-                    |catalog| commit(Some(catalog)),
+                    |catalog, overlay| commit(Some(catalog), Some(overlay)),
                 )
             } else {
-                commit(None)
+                commit(None, None)
             }
         };
         let committed = self

@@ -444,6 +444,9 @@ database when each change is independent of the other's schema and recorded
 collection dependencies. Cassie validates both changes under the publication
 gate, composes the transaction's catalog changes over the latest committed
 catalog, and installs the result only after the staged storage changes commit.
+Collection and namespace directory updates retain other committed memberships.
+The durable transaction asserts the latest directory preimages and the original
+preimages for individual staged objects.
 Changes to overlapping schemas, dependent objects, authorization metadata, or
 DDL with additional untracked dependencies retain the retryable `40001`
 behavior. Writable `REPEATABLE READ` DDL uses the database boundary for

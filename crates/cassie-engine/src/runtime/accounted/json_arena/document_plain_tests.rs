@@ -11,7 +11,7 @@ fn controls() -> QueryExecutionControls {
 fn should_treat_private_sentinel_names_as_ordinary_keys_at_all_depths() {
     // Arrange
     let controls = controls();
-    let input = r#"{"$serde_json::private::Number":"7","nested":[{"$serde_json::private::RawValue":"[1]"}]}"#;
+    let input = r#"{"$serde_json::private::Number":"7","nested":[{"$serde_json::private::RawValue":" [1] "}]}"#;
     // Act
     let parsed = Document::parse_plain(input, &controls).expect("plain object");
     // Assert
@@ -36,7 +36,7 @@ fn should_treat_private_sentinel_names_as_ordinary_keys_at_all_depths() {
         .member(object, "$serde_json::private::RawValue")
         .expect("lookup")
         .expect("key");
-    assert_eq!(parsed.forest.text_value(raw).expect("text"), Some("[1]"));
+    assert_eq!(parsed.forest.text_value(raw).expect("text"), Some(" [1] "));
     drop(parsed);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

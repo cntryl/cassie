@@ -175,7 +175,7 @@ fn should_render_original_jsonb_copy_diagnostic_for_serde_error_variants() {
 }
 
 #[test]
-fn should_render_nested_raw_with_recursion_diagnostics_with_inner_position() {
+fn should_render_raw_rejection_with_its_inner_position() {
     // Arrange
     let controls = controls(1_048_576);
     let nested =

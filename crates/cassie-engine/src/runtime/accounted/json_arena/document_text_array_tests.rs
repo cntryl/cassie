@@ -54,25 +54,43 @@ fn should_leave_malformed_nonstring_sentinel_with_dimension_forms_to_legacy() {
 }
 
 #[test]
-fn should_preserve_nested_raw_value_sentinel_strings() {
+fn should_preserve_a_string_from_a_single_raw_value_wrapper() {
     // Arrange
     let controls = controls(QueryCancellationHandle::new());
-    let inner = serde_json::json!({"$serde_json::private::RawValue":"\"ok\""}).to_string();
-    let input = serde_json::json!([{"$serde_json::private::RawValue":inner}]).to_string();
-    let old = crate::types::array::parse_text_array(&input, &crate::types::DataType::Text)
+    let input = r#" [{"$serde_json::private::RawValue":"\"ok\""}] "#;
+    let old = crate::types::array::parse_text_array(input, &crate::types::DataType::Text)
         .expect("legacy");
+
     // Act
-    let actual = parse(&input, &controls)
+    let actual = parse(input, &controls)
         .expect("candidate")
         .expect("text array");
+
     // Assert
     assert_eq!(actual.len(), 1);
+    assert_eq!(actual.get(0).expect("element"), Some("ok"));
     assert_eq!(
         actual.get(0).expect("element"),
         old.as_array().expect("array")[0].as_str()
     );
-    assert_eq!(actual.get(0).expect("element"), Some("ok"));
     drop(actual);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_reject_nested_raw_value_wrappers_as_text_array_elements() {
+    // Arrange
+    let controls = controls(QueryCancellationHandle::new());
+    let inner = serde_json::json!({"$serde_json::private::RawValue":"\"ok\""}).to_string();
+    let input = serde_json::json!([{"$serde_json::private::RawValue":inner}]).to_string();
+
+    // Act
+    let legacy = crate::types::array::parse_text_array(&input, &crate::types::DataType::Text);
+    let candidate = parse(&input, &controls).expect("candidate");
+
+    // Assert
+    assert!(legacy.is_err());
+    assert!(candidate.is_none());
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 

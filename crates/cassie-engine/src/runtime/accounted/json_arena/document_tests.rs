@@ -163,11 +163,10 @@ fn should_match_serde_nesting_limit_without_a_new_depth_limit() {
 }
 
 #[test]
-fn should_parse_nested_raw_value_sentinels_without_losing_number_spelling() {
+fn should_preserve_number_spelling_from_a_single_raw_value_wrapper() {
     // Arrange
     let controls = controls();
-    let input =
-        r#"{"$serde_json::private::RawValue":"{\"$serde_json::private::RawValue\":\"1E2\"}"}"#;
+    let input = r#"{"$serde_json::private::RawValue":"1E2"}"#;
     let expected = serde_json::from_str::<serde_json::Value>(input)
         .expect("serde")
         .to_string();
@@ -185,12 +184,42 @@ fn should_parse_nested_raw_value_sentinels_without_losing_number_spelling() {
 }
 
 #[test]
+fn should_reject_nested_raw_value_wrappers_before_interpreting_their_contents() {
+    // Arrange
+    let controls = controls();
+    let inner = serde_json::json!({"$serde_json::private::RawValue": "1E2"}).to_string();
+    let input = serde_json::json!({"$serde_json::private::RawValue": inner}).to_string();
+    let expected = serde_json::from_str::<serde_json::Value>(&input).expect_err("serde");
+    let mut pushed = false;
+
+    // Act
+    let result = Document::parse_observed(&input, &controls, |progress| {
+        pushed |= matches!(progress, DocumentProgress::RawSourcePushed);
+    });
+
+    // Assert
+    let Err(error) = result else {
+        panic!("accepted nested raw value");
+    };
+    assert_eq!(
+        error.test_diagnostic(),
+        Some((expected.classify(), expected.line(), expected.column()))
+    );
+    assert_eq!(error.test_message(), Some(expected.to_string()));
+    assert!(!pushed);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
 fn should_match_raw_sentinel_nested_errors_with_outer_map_precedence() {
     // Arrange
     let controls = controls();
     let inputs = [
         r#"{"$serde_json::private::RawValue":"[1,]","other":1}"#,
         r#"{"$serde_json::private::RawValue":"","other":1}"#,
+        r#"{"$serde_json::private::RawValue":" 1","other":1}"#,
+        r#"{"$serde_json::private::RawValue":"1 ","other":1}"#,
+        r#"{"$serde_json::private::RawValue":"1"},"other":1"#,
         r#"{"$serde_json::private::RawValue":"1","other":1}"#,
         r#"{"$serde_json::private::RawValue":"1" "other":1}"#,
         r#"{"$serde_json::private::RawValue":"\q"}"#,

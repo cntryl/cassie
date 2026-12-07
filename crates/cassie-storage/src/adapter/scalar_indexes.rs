@@ -508,7 +508,10 @@ impl Midge {
                 && !index.nulls_not_distinct()
                 && !row_schema.fields.iter().any(|field_meta| {
                     field_meta.name == field
-                        && matches!(field_meta.data_type, DataType::Json | DataType::Jsonb)
+                        && matches!(
+                            field_meta.data_type.flattened(),
+                            DataType::Json | DataType::Jsonb
+                        )
                 })
             {
                 return Ok(None);
@@ -532,18 +535,19 @@ impl Midge {
             &row,
             index.nulls_not_distinct(),
             evaluator,
-            |expression, value, sql_null| {
+            |expression, value| {
                 if index.jsonb_key_version() == Some("1")
-                    && !sql_null
+                    && !matches!(value, Value::Null)
                     && evaluator
                         .is_jsonb(expression, row_schema)
                         .map_err(ScalarExpressionEvaluationError::Evaluation)?
                 {
-                    jsonb_keys::jsonb_component(&value).map_err(|error| {
+                    jsonb_keys::jsonb_expression_component(value).map_err(|error| {
                         ScalarExpressionEvaluationError::Evaluation(E::from(error))
                     })
                 } else {
-                    Ok(value)
+                    crate::scalar_index::value_to_json(value)
+                        .map_err(ScalarExpressionEvaluationError::UnsupportedValue)
                 }
             },
         )?;

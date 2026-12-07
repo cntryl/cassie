@@ -25,6 +25,32 @@ pub(crate) fn jsonb_component(value: &Value) -> Result<Value, CassieError> {
         .map_err(conversion_error)
 }
 
+pub(super) fn jsonb_expression_component(
+    value: cassie_core::types::Value,
+) -> Result<Value, CassieError> {
+    match value {
+        cassie_core::types::Value::Json(document) => jsonb_component(&document),
+        cassie_core::types::Value::String(serialized) => {
+            // SQL's expression executor renders JSONB as document text. A
+            // Value::Json(String) above is already a decoded JSON string.
+            let controls = NativePublicationControlScope::current_request_controls();
+            let _decoded_memory = controls
+                .as_ref()
+                .map(|controls| {
+                    let bytes = cassie_core::request::accounted::json::serialized_decode_bytes(
+                        serialized.len(),
+                    )?;
+                    controls.context().reserve_query_memory(bytes)
+                })
+                .transpose()?;
+            NativePublicationControlScope::check_current()?;
+            let document = serde_json::from_str(&serialized).map_err(conversion_error)?;
+            jsonb_component(&document)
+        }
+        _ => Err(conversion_error("expected a JSONB expression document")),
+    }
+}
+
 fn append_document(output: &mut Vec<u8>, value: &Value) -> Result<(), CassieError> {
     NativePublicationControlScope::check_current()?;
     match value {

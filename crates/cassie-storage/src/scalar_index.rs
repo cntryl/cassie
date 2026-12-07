@@ -54,7 +54,7 @@ where
         row,
         nulls_not_distinct,
         evaluator,
-        |_, value, _| Ok(value),
+        |_, value| value_to_json(value).map_err(ScalarExpressionEvaluationError::UnsupportedValue),
     )
 }
 
@@ -65,8 +65,7 @@ pub(crate) fn evaluate_expression_index_values_with<Evaluator>(
     evaluator: &Evaluator,
     mut convert: impl FnMut(
         &str,
-        serde_json::Value,
-        bool,
+        Value,
     ) -> Result<
         serde_json::Value,
         ScalarExpressionEvaluationError<Evaluator::Error>,
@@ -80,18 +79,15 @@ where
         let value = evaluator
             .evaluate(expression, row)
             .map_err(ScalarExpressionEvaluationError::Evaluation)?;
-        let sql_null = matches!(value, Value::Null);
-        if sql_null && !nulls_not_distinct {
+        if matches!(value, Value::Null) && !nulls_not_distinct {
             return Ok(None);
         }
-        let value =
-            value_to_json(value).map_err(ScalarExpressionEvaluationError::UnsupportedValue)?;
-        values.push(convert(expression, value, sql_null)?);
+        values.push(convert(expression, value)?);
     }
     Ok(Some(values))
 }
 
-fn value_to_json(value: Value) -> Result<serde_json::Value, String> {
+pub(crate) fn value_to_json(value: Value) -> Result<serde_json::Value, String> {
     match value {
         Value::Null => Ok(serde_json::Value::Null),
         Value::Bool(value) => Ok(serde_json::Value::Bool(value)),

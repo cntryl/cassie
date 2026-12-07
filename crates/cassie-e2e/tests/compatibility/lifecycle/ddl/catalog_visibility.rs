@@ -508,3 +508,130 @@ fn should_conflict_with_a_rebuilt_foreign_key_target_in_another_schema() {
         server.shutdown(right_connection).await;
     });
 }
+
+#[test]
+fn should_conflict_when_ctas_source_changes_after_staging_the_output() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("ctas-ddl-dependency").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA ctas_left",
+                "CREATE SCHEMA ctas_right",
+                "CREATE TABLE ctas_right.source (id INT)",
+                "BEGIN",
+                "CREATE TABLE ctas_left.copied AS SELECT id FROM ctas_right.source WITH NO DATA",
+            ],
+        )
+        .await
+        .expect("stage CTAS dependent on the original source descriptor");
+        execute_statements(
+            &right,
+            &[
+                "BEGIN",
+                "DROP TABLE ctas_right.source",
+                "CREATE TABLE ctas_right.source (id TEXT)",
+                "COMMIT",
+            ],
+        )
+        .await
+        .expect("publish a different source identity and descriptor");
+
+        // Act
+        let commit = left
+            .batch_execute("COMMIT")
+            .await
+            .expect_err("the staged CTAS relied on the old source");
+        let absent = right
+            .query("SELECT id FROM ctas_left.copied", &[])
+            .await
+            .expect_err("the failed CTAS commit must leave no output");
+
+        // Assert
+        assert_eq!(db_error(&commit).code().code(), "40001");
+        assert_eq!(db_error(&absent).code().code(), "42P01");
+        drop((left, right));
+        left_connection.await.expect("close CTAS owner connection");
+        server.shutdown(right_connection).await;
+    });
+}
+
+#[test]
+fn should_preserve_revocation_during_disjoint_catalog_publication() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("ddl-permission-publication").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &right,
+            &[
+                "CREATE SCHEMA auth_ddl_left",
+                "CREATE SCHEMA auth_ddl_right",
+                "CREATE TABLE auth_ddl_right.existing (id INT)",
+                "CREATE ROLE auth_ddl_reader LOGIN PASSWORD 'test-ddl-reader'",
+                "GRANT USAGE ON SCHEMA auth_ddl_right TO auth_ddl_reader",
+                "GRANT SELECT ON TABLE auth_ddl_right.existing TO auth_ddl_reader",
+            ],
+        )
+        .await
+        .expect("seed independent DDL schemas and a reader's privilege");
+        let (reader, reader_connection) = tokio_postgres::Config::new()
+            .host("127.0.0.1")
+            .port(server.addr.port())
+            .dbname("postgres")
+            .user("auth_ddl_reader")
+            .password("test-ddl-reader")
+            .connect(NoTls)
+            .await
+            .expect("connect the granted reader");
+        let reader_connection = tokio::spawn(async move {
+            reader_connection.await.expect("serve reader connection");
+        });
+        reader
+            .query("SELECT id FROM auth_ddl_right.existing", &[])
+            .await
+            .expect("reader can use the granted privilege before revocation");
+        execute_statements(
+            &left,
+            &["BEGIN", "CREATE TABLE auth_ddl_left.pending (id INT)"],
+        )
+        .await
+        .expect("stage an unrelated table using the older grant snapshot");
+        execute_statements(
+            &right,
+            &[
+                "REVOKE SELECT ON TABLE auth_ddl_right.existing FROM auth_ddl_reader",
+                "CREATE TABLE auth_ddl_right.committed (id INT)",
+            ],
+        )
+        .await
+        .expect("change the shared authorization dependency and independent schema");
+
+        // Act
+        let commit = left
+            .batch_execute("COMMIT")
+            .await
+            .expect_err("authorization drift blocks rebasing the staged catalog");
+        let denied = reader
+            .query("SELECT id FROM auth_ddl_right.existing", &[])
+            .await
+            .expect_err("the revocation remains effective after the failed commit");
+        let absent = right
+            .query("SELECT id FROM auth_ddl_left.pending", &[])
+            .await
+            .expect_err("the failed catalog commit must roll back its changes");
+
+        // Assert
+        assert_eq!(db_error(&commit).code().code(), "40001");
+        assert_eq!(db_error(&denied).code().code(), "42501");
+        assert_eq!(db_error(&absent).code().code(), "42P01");
+        drop((left, right, reader));
+        left_connection.await.expect("close owner connection");
+        reader_connection.await.expect("close reader connection");
+        server.shutdown(right_connection).await;
+    });
+}

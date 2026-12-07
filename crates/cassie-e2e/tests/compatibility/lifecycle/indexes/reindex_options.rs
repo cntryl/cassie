@@ -462,9 +462,9 @@ fn should_fence_and_rebuild_legacy_jsonb_indexes_from_authoritative_rows() {
         .expect("failed rebuild leaves old index metadata for repair");
 
     // Assert
-    assert_eq!(write_error.sqlstate(), "55000");
-    assert_eq!(rebuild_error.sqlstate(), "23505");
-    assert_eq!(duplicate.sqlstate(), "23505");
+    assert_eq!(write_error.sql_state(), "55000");
+    assert_eq!(rebuild_error.sql_state(), "23505");
+    assert_eq!(duplicate.sql_state(), "23505");
     assert_ne!(good.storage_id(), Some(legacy));
     assert_eq!(good.catalog_oid(), u32::try_from(legacy).ok());
     assert_eq!(bad.storage_id(), Some(invalid));

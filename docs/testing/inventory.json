@@ -186,9 +186,9 @@
     ],
     "files": 1932,
     "rust_files": 1893,
-    "rust_test_declarations": 12113,
+    "rust_test_declarations": 12114,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12140,
+    "registered_rust_instances": 12141,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -7474,8 +7474,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_owned_pgwire_listeners_after_concurrent_startup",
       "name": "should_release_owned_pgwire_listeners_after_concurrent_startup",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
-      "line": 19,
-      "end_line": 67,
+      "line": 20,
+      "end_line": 68,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7505,8 +7505,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_the_pgwire_socket_after_an_early_server_error",
       "name": "should_release_the_pgwire_socket_after_an_early_server_error",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
-      "line": 70,
-      "end_line": 95,
+      "line": 71,
+      "end_line": 96,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7536,8 +7536,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_owned_pgwire_socket_when_post_handshake_setup_fails",
       "name": "should_release_owned_pgwire_socket_when_post_handshake_setup_fails",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
-      "line": 98,
-      "end_line": 133,
+      "line": 99,
+      "end_line": 134,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7546,6 +7546,37 @@
         {
           "suite": "bench_diagnostics",
           "name": "scaling_fixtures::pgwire::should_release_owned_pgwire_socket_when_post_handshake_setup_fails"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/pgwire.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_owned_pgwire_socket_when_the_driver_is_cancelled",
+      "name": "should_release_owned_pgwire_socket_when_the_driver_is_cancelled",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "line": 137,
+      "end_line": 180,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::pgwire::should_release_owned_pgwire_socket_when_the_driver_is_cancelled"
         }
       ],
       "attributes": [
@@ -377234,9 +377265,9 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 133,
-      "sha256": "c5576d7ae9910b11efd7f762795ee31eeb8eaf17d21dcc9b88f9460ffbfa6407",
-      "test_declarations": 3,
+      "lines": 180,
+      "sha256": "62c8c42649e2902cedaf260eb3d6e1790fa809a576bf7633d20969a62f87f179",
+      "test_declarations": 4,
       "registered_suites": [
         "bench_diagnostics"
       ],

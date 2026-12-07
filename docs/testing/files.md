@@ -52,7 +52,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/bench_diagnostics/replay_mode.rs` | test_module | 192 | 11 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/replay_mode.rs` |
 | `tests/bench_diagnostics/replay_read_ownership.rs` | test_module | 311 | 9 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/security/replay_read_ownership.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/column.rs` | test_module | 95 | 3 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/column.rs` |
-| `tests/bench_diagnostics/scaling_fixtures/pgwire.rs` | test_module | 133 | 3 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/pgwire.rs` |
+| `tests/bench_diagnostics/scaling_fixtures/pgwire.rs` | test_module | 180 | 4 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/pgwire.rs` |
 | `tests/bench_diagnostics/scaling_fixtures.rs` | module_registration | 13 | 0 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures.rs` |
 | `tests/bench_diagnostics.rs` | cargo_target | 41 | 1 | bench_diagnostics | keep_harness_and_extract_tests | `tests/bench_diagnostics.rs`; `tests/bench_diagnostics/semantics/semantics.rs` |
 | `tests/bench_operations/artifacts/ann_recall.rs` | test_module | 258 | 5 | bench_operations | keep | `tests/bench_operations/artifacts/ann_recall.rs` |

@@ -750,6 +750,7 @@ fn measure_legacy_join(
         .expect("activate legacy join access path");
     let preflight =
         workloads::assert_explain_contains(context, sql, vec![], "vectorized_join_candidate=true");
+    workloads::assert_legacy_join_preflight(context, workload, sql, expected_rows);
     let case = evidenced(
         case,
         fixture_setup + preflight_started.elapsed(),

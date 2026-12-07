@@ -213,6 +213,38 @@ pub fn execute_legacy_join_query(
     rows
 }
 
+pub fn assert_legacy_join_preflight(
+    context: &BenchContext,
+    workload: &str,
+    sql: &str,
+    expected_rows: usize,
+) {
+    let (user_range, key_stride, one_order) = match workload {
+        "vectorized_left_join_limited" => (100_000, 1, false),
+        "vectorized_streaming_inner_join" => (50, 1, false),
+        "vectorized_fanout_inner_join" => (100_000 / 3, 10, true),
+        _ => return,
+    };
+    // The fixtures have decimal row IDs. These queries expose the native
+    // traversal prefix, which orders those IDs as text.
+    let mut users = (0..user_range)
+        .step_by(key_stride)
+        .map(|user| (format!("user-{user}"), user))
+        .collect::<Vec<_>>();
+    users.sort_unstable();
+    let expected = users
+        .into_iter()
+        .take(expected_rows)
+        .map(|(name, user)| {
+            let order = if one_order { 0 } else { user };
+            vec![Value::String(name), Value::Int64(usize_mod_i64(order, 100))]
+        })
+        .collect::<Vec<_>>();
+    execute_legacy_query_with(context, sql, vec![], expected_rows, |rows| {
+        assert_eq!(rows, expected, "exact result rows for {workload}");
+    });
+}
+
 fn assert_legacy_join_variant(
     before: &serde_json::Value,
     after: &serde_json::Value,

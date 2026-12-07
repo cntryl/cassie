@@ -531,7 +531,7 @@ namespace and object metadata from the Admin REST catalog. The tool is
 read-only and uses the current Admin UI session.
 
 To try it, open the Admin UI over HTTPS or on loopback with [WebMCP enabled in
-Chromium](https://developer.chrome.com/docs/ai/webmcp/updates). Sign in, then use
+Chromium](https://developer.chrome.com/docs/modern-web-guidance/guides/webmcp/webmcp#implementation_status). Sign in, then use
 the **Application → WebMCP** panel in DevTools to find the tool. Leaving the
 query workspace removes it from the browser's tool list.
 

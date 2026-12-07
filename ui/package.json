@@ -35,6 +35,7 @@
   },
   "devDependencies": {
     "@askrjs/cli": "0.5.3",
+    "@askrjs/lint": "0.1.0",
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.65.2",
     "@types/node": "^26.6.11",
@@ -42,7 +43,8 @@
     "jsdom": "^31.0.1",
     "postcss": "^8.5.34",
     "typescript": "^7.0.2",
-    "vite-plus": "^1.9.0"
+    "vite-plus": "^1.9.0",
+    "webmcp-types": "0.2.1"
   },
   "overrides": {
     "monaco-editor": {

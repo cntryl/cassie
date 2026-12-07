@@ -139,6 +139,7 @@ These groups already exceed 800 lines of test bodies, before imports and helpers
 
 | Proposed file | Test body lines | Tests |
 | --- | ---: | ---: |
+| `tests/analytics/read_models/bounded_joins.rs` | 804 | 13 |
 | `tests/catalog_security/catalogs/types/catalog_discovery/semantics.rs` | 824 | 28 |
 | `tests/catalog_security/catalogs/types/object_identity/user_routines.rs` | 825 | 52 |
 | `tests/compatibility/lifecycle/indexes/pgvector_profile.rs` | 825 | 10 |

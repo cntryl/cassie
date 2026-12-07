@@ -9,3 +9,5 @@ mod workloads;
 mod column;
 #[path = "scaling_fixtures/pgwire.rs"]
 mod pgwire;
+#[path = "scaling_fixtures/scalar.rs"]
+mod scalar;

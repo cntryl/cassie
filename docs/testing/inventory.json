@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1932,
-    "rust_files": 1893,
-    "rust_test_declarations": 12114,
+    "files": 1933,
+    "rust_files": 1894,
+    "rust_test_declarations": 12116,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12141,
+    "registered_rust_instances": 12143,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -7589,6 +7589,68 @@
         "category": "semantics",
         "directory": "tests/bench_diagnostics/semantics",
         "file": "tests/bench_diagnostics/semantics/pgwire.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/scalar.rs::should_use_the_point_lookup_path_given_an_independent_stored_id",
+      "name": "should_use_the_point_lookup_path_given_an_independent_stored_id",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/scalar.rs",
+      "line": 12,
+      "end_line": 73,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::scalar::should_use_the_point_lookup_path_given_an_independent_stored_id"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/scalar.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/scalar.rs::should_use_an_index_prefix_for_the_mixed_direction_scaling_query",
+      "name": "should_use_an_index_prefix_for_the_mixed_direction_scaling_query",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/scalar.rs",
+      "line": 76,
+      "end_line": 126,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::scalar::should_use_an_index_prefix_for_the_mixed_direction_scaling_query"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/scalar.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -377277,11 +377339,26 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/scalar.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 126,
+      "sha256": "d3f2253db432e46b58715167da80b883537c997342927de80c2320f3917246c5",
+      "test_declarations": 2,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/scalar.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 11,
-      "sha256": "734d83903153ab0bb9f8884579ff90d0c7836192d764433396f5fa48e8ac5e18",
+      "lines": 13,
+      "sha256": "203053ed0c3103b11b90ce701b33c00794ee16ce9b8c99c42013cc8b0e404f7d",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"

@@ -194,12 +194,10 @@ separate limits. Effective native options and observed runtime memtable and
 snapshot metrics describe configuration and usage, respectively.
 
 Cloud storage keeps Midge's automatic memory budget and memtable size limit.
-Reducing native memory can prevent Midge 0.7 from replaying existing cloud
-WAL. A crash and reopen probe acknowledged a 7 MiB raw value at 256 MiB,
-then failed replay at 192 MiB because the decoded transaction exceeded the
-smaller replay limit. Reopening at the original budget recovered the value.
-The cloud constructor therefore retains the prior profile while the server
-applies its separate workload admission limits.
+Midge 0.9.0 stages acknowledged WAL during streaming recovery. Its read
+windows and replay working limits still derive from the native budget.
+Keep the established cloud profile through upgrade and use the separate
+Cassie query and connection limits for workload admission.
 
 When the cloud server detects a finite cgroup memory limit, it caps Midge's
 runtime flush threshold at one sixteenth of that limit, bounded by Midge's
@@ -210,6 +208,14 @@ the original native memory budget and memtable size.
 Midge's automatic native memory budget uses roughly half of the effective
 system memory limit, accounting for cgroups where available. It uses 512 MiB
 when it cannot determine that limit.
+
+Cassie uses Midge 0.9.0's automatic flush and compaction worker sizing. On
+Linux, Midge resolves CPU affinity and cgroup quotas in millicores and
+limits maintenance workers to its memory pools. A half-CPU allocation
+uses one flush worker and one compaction worker. Storage startup logs
+report the effective CPU budget and both worker counts. Compare those
+settings with native reservations, retired memtable bytes, and cgroup
+memory when qualifying a deployment profile.
 
 During projector catch-up, writes across many tables can fill the aggregate
 memtable allowance even when no individual table has reached its flush

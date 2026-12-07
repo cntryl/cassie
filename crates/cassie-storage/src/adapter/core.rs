@@ -333,8 +333,18 @@ impl Midge {
     ) -> Result<Self, CassieError> {
         let native_memory_configuration = NativeMemoryConfiguration::from_options(&options);
         let compatibility_is_memory = matches!(options.storage(), cntryl_midge::Storage::InMemory);
+        let storage_cpu_budget_millicores = options.cpu_budget_millicores();
+        let storage_flush_workers = options.flush_concurrency();
+        let storage_compaction_workers = options.compaction_concurrency();
+        let engine = open_midge_engine(options, writer_handoff_enabled)?;
+        tracing::info!(
+            storage_cpu_budget_millicores,
+            storage_flush_workers,
+            storage_compaction_workers,
+            "Opened Midge with effective storage worker limits"
+        );
         Ok(Self {
-            engine: open_midge_engine(options, writer_handoff_enabled)?,
+            engine,
             native_memory_configuration,
             write_policy,
             compatibility_gate: Mutex::new(None),

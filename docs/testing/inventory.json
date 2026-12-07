@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1933,
-    "rust_files": 1894,
-    "rust_test_declarations": 12116,
+    "files": 1934,
+    "rust_files": 1895,
+    "rust_test_declarations": 12117,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12143,
+    "registered_rust_instances": 12144,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -7465,6 +7465,37 @@
         "category": "semantics",
         "directory": "tests/bench_diagnostics/semantics",
         "file": "tests/bench_diagnostics/semantics/column.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/http.rs::should_reopen_the_https_pool_at_each_transport_phase_boundary",
+      "name": "should_reopen_the_https_pool_at_each_transport_phase_boundary",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
+      "line": 24,
+      "end_line": 98,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::http::should_reopen_the_https_pool_at_each_transport_phase_boundary"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/http.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -377324,6 +377355,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 98,
+      "sha256": "366604dbb804ab83900430a0a914cbc1aaf8d96cc9c569f4d17070f574e53b8f",
+      "test_declarations": 1,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/http.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
@@ -377357,8 +377403,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 13,
-      "sha256": "203053ed0c3103b11b90ce701b33c00794ee16ce9b8c99c42013cc8b0e404f7d",
+      "lines": 15,
+      "sha256": "ce79f2d0386d4c35db5b3c5e30016a14871d38daa70cd5936c19aec4f2f550ff",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"

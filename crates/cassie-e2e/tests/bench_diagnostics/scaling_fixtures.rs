@@ -7,6 +7,8 @@ mod workloads;
 
 #[path = "scaling_fixtures/column.rs"]
 mod column;
+#[path = "scaling_fixtures/http.rs"]
+mod http;
 #[path = "scaling_fixtures/pgwire.rs"]
 mod pgwire;
 #[path = "scaling_fixtures/scalar.rs"]

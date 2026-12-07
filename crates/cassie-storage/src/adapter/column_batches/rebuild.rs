@@ -12,6 +12,7 @@ use cntryl_lexkey::LexKey;
 const PREPARED_CHUNK_TX_BYTE_BUDGET: usize = 4 * 1024 * 1024;
 const VALIDATION_OP_BYTES: usize = 512;
 
+#[derive(Clone, Copy)]
 enum RebuildTarget {
     Visible,
     Unpublished,
@@ -155,9 +156,21 @@ impl Midge {
             segment_size,
             segments,
         };
-        let (relation_id, index_id) = Self::column_batch_storage_ids(&index)?;
+        self.write_rebuilt_column_batches(&index, &metadata, &encoded_segments, target)?;
+        self.record_column_batch_build(encoded_segments.as_slice(), true, 0, source_row_count);
+        Ok(metadata)
+    }
 
-        let manifest = encode_manifest(&metadata)?;
+    fn write_rebuilt_column_batches(
+        &self,
+        index: &IndexMeta,
+        metadata: &ColumnBatchMetadata,
+        encoded_segments: &[storage_v1::EncodedSegment],
+        target: RebuildTarget,
+    ) -> Result<(), CassieError> {
+        let (relation_id, index_id) = Self::column_batch_storage_ids(index)?;
+
+        let manifest = encode_manifest(metadata)?;
         let mut data_tx = match target {
             RebuildTarget::Visible => {
                 let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
@@ -165,7 +178,7 @@ impl Midge {
                     &mut tx,
                     Self::column_batch_index_prefix(relation_id, index_id),
                 )?;
-                for segment in &encoded_segments {
+                for segment in encoded_segments {
                     storage_v1::write_segment(&mut tx, relation_id, index_id, segment)?;
                 }
                 tx
@@ -175,7 +188,7 @@ impl Midge {
                     &index.collection,
                     relation_id,
                     index_id,
-                    &encoded_segments,
+                    encoded_segments,
                 )?;
                 self.begin_data_rw_tx_for(&index.collection)?
             }
@@ -189,10 +202,7 @@ impl Midge {
             .map_err(CassieError::from)?;
         data_tx
             .commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        self.record_column_batch_build(encoded_segments.as_slice(), true, 0, source_row_count);
-
-        Ok(metadata)
+            .map_err(CassieError::from)
     }
 
     fn stage_unpublished_column_chunks(

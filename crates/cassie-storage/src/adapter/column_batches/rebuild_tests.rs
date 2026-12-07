@@ -79,35 +79,7 @@ fn should_replay_interrupted_column_chunks_before_exposing_the_index() {
         unique: false,
         options: BTreeMap::from([("segment_size".into(), "2".into())]),
     };
-    let (obsolete_key, neighbor_key) = {
-        let gate = midge.collection_write_gate(&collection);
-        let _guard = gate.lock();
-        let index = midge
-            .prepare_index_metadata(&index)
-            .expect("allocate fresh index identity");
-        midge
-            .prepare_index_publication(&index)
-            .expect("persist recovery intent");
-        let relation = index.relation_id().expect("relation identity");
-        let storage = index.storage_id().expect("index storage identity");
-        let obsolete = Midge::column_batch_field_key(relation, storage, 2, 1, "body");
-        let neighbor = Midge::column_batch_field_key(relation, storage + 1, 2, 1, "body");
-        let mut tx = midge
-            .begin_data_rw_tx_for(&collection)
-            .expect("open staging transaction");
-        for key in [
-            Midge::column_batch_field_key(relation, storage, 0, 1, "body"),
-            obsolete.clone(),
-            Midge::column_batch_metadata_key(relation, storage),
-            neighbor.clone(),
-        ] {
-            tx.put(key, b"interrupted build".to_vec(), None)
-                .expect("stage partial bytes");
-        }
-        tx.commit(midge.write_options_buffered())
-            .expect("commit incomplete staging");
-        (obsolete, neighbor)
-    };
+    let (obsolete_key, neighbor_key) = stage_interrupted_column_index(&midge, &index);
     assert!(midge.get_index(&collection, name).unwrap().is_none());
     assert!(midge
         .get_column_batch_metadata(&collection, name)
@@ -163,4 +135,35 @@ fn should_replay_interrupted_column_chunks_before_exposing_the_index() {
             (String::from("c"), serde_json::json!("third")),
         ],
     );
+}
+
+fn stage_interrupted_column_index(midge: &Midge, index: &IndexMeta) -> (Vec<u8>, Vec<u8>) {
+    let collection = &index.collection;
+    let gate = midge.collection_write_gate(collection);
+    let _guard = gate.lock();
+    let index = midge
+        .prepare_index_metadata(index)
+        .expect("allocate fresh index identity");
+    midge
+        .prepare_index_publication(&index)
+        .expect("persist recovery intent");
+    let relation = index.relation_id().expect("relation identity");
+    let storage = index.storage_id().expect("index storage identity");
+    let obsolete = Midge::column_batch_field_key(relation, storage, 2, 1, "body");
+    let neighbor = Midge::column_batch_field_key(relation, storage + 1, 2, 1, "body");
+    let mut tx = midge
+        .begin_data_rw_tx_for(collection)
+        .expect("open staging transaction");
+    for key in [
+        Midge::column_batch_field_key(relation, storage, 0, 1, "body"),
+        obsolete.clone(),
+        Midge::column_batch_metadata_key(relation, storage),
+        neighbor.clone(),
+    ] {
+        tx.put(key, b"interrupted build".to_vec(), None)
+            .expect("stage partial bytes");
+    }
+    tx.commit(midge.write_options_buffered())
+        .expect("commit incomplete staging");
+    (obsolete, neighbor)
 }

@@ -121,3 +121,33 @@ fn direct_order_and_projection(plan: &crate::planner::logical::LogicalPlan) -> b
 fn unqualified_column(name: &str) -> bool {
     ColumnIdentifierPath::parse(name).is_ok_and(|path| !path.is_qualified())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{direct_order_and_projection, sort, Expr};
+
+    #[test]
+    fn should_decline_direct_order_given_a_shadowing_quoted_projection() {
+        // Arrange
+        let plans = [
+            r#"SELECT _id AS "Score" FROM ranked ORDER BY "Score" DESC, _id ASC LIMIT 2"#,
+            r#"SELECT _id AS id FROM ranked ORDER BY "Score" DESC, _id ASC LIMIT 2"#,
+        ]
+        .map(|sql| {
+            let statement = crate::sql::parse_statement(sql).expect("ordered SQL");
+            crate::planner::logical::plan(&crate::sql::binder::BoundStatement {
+                statement,
+                indexes: Vec::new(),
+            })
+            .expect("ordered logical plan")
+        });
+
+        // Act
+        let eligibility = plans.each_ref().map(direct_order_and_projection);
+        let alias = sort::alias_expr(&plans[0].order[0].expr, &plans[0].projection);
+
+        // Assert
+        assert!(matches!(alias, Some(Expr::Column(name)) if name == "_id"));
+        assert_eq!(eligibility, [false, true]);
+    }
+}

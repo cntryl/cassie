@@ -597,3 +597,43 @@ fn should_enforce_exact_jsonb_uniqueness_for_expression_keys() {
         server.shutdown(connection).await;
     });
 }
+
+#[test]
+fn should_resolve_nullable_jsonb_conflict_targets_inside_a_transaction() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("jsonb-null-conflict-target").await;
+        let (client, connection) = server.connect().await;
+        execute_statements(&client, &[
+            "CREATE TABLE jsonb_null_rows (id INT PRIMARY KEY, key_value JSONB)",
+            "CREATE UNIQUE INDEX jsonb_null_uniq ON jsonb_null_rows (key_value) NULLS NOT DISTINCT",
+            "INSERT INTO jsonb_null_rows VALUES (1, NULL), (2, 'null')",
+            "BEGIN",
+        ]).await.expect("store SQL NULL and JSON null as two distinct keys");
+
+        // Act
+        let sql_null = client
+            .execute(
+                "INSERT INTO jsonb_null_rows VALUES (3, NULL) ON CONFLICT DO NOTHING",
+                &[],
+            )
+            .await
+            .expect("recognize the SQL NULL reservation in an explicit transaction");
+        let json_null = client
+            .execute(
+                "INSERT INTO jsonb_null_rows VALUES (4, 'null') ON CONFLICT DO NOTHING",
+                &[],
+            )
+            .await
+            .expect("recognize the separate JSON null reservation");
+        client
+            .batch_execute("COMMIT")
+            .await
+            .expect("finish the transaction");
+
+        // Assert
+        assert_eq!((sql_null, json_null), (0, 0));
+        drop(client);
+        server.shutdown(connection).await;
+    });
+}

@@ -93,3 +93,41 @@ fn should_release_the_pgwire_socket_after_an_early_server_error() {
         assert!(TcpStream::connect(addr).await.is_err());
     });
 }
+
+#[test]
+fn should_release_owned_pgwire_socket_when_post_handshake_setup_fails() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (cassie, config) = fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        // Act
+        let error =
+            PgwireListener::start_with_setup(listener, cassie, &config, async |client, _port| {
+                client
+                    .prepare("SELECT id FROM missing_pgwire_benchmark_rows")
+                    .await
+                    .map_err(|error| cassie::app::CassieError::Execution(format!("{error:?}")))
+            })
+            .await
+            .err()
+            .expect("setup should fail after the client handshake");
+
+        // Assert
+        assert!(error.to_string().contains("missing_pgwire_benchmark_rows"));
+        // The synchronous bind keeps the current-thread server from polling an
+        // unjoined cancellation between failure and the socket assertion.
+        let replacement = tokio::net::TcpSocket::new_v4().expect("create replacement socket");
+        replacement
+            .set_reuseaddr(true)
+            .expect("reuse closed connection address");
+        replacement
+            .bind(address)
+            .expect("bind immediately after failed setup");
+    });
+}

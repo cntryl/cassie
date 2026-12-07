@@ -1,7 +1,7 @@
 #![allow(unused_imports, dead_code)]
 
 use cassie::app::Cassie;
-use cassie::catalog::{CollectionCardinalityStats, canonical_relation_name};
+use cassie::catalog::{canonical_relation_name, CollectionCardinalityStats};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
 
@@ -912,4 +912,55 @@ fn should_keep_sparse_build_admitted_during_a_late_probe() {
         cassie.metrics()["query"]["current_accounted_memory_bytes"],
         0
     );
+}
+
+#[test]
+fn should_release_bounded_integer_join_state_when_probe_is_canceled() {
+    use cassie::app::CassieError;
+    use cassie::midge::adapter::{
+        query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
+    };
+
+    let _guard = query_scan_control_test_guard();
+    for join in ["LEFT JOIN", "JOIN"] {
+        // Arrange
+        let cassie = Cassie::new_in_memory_with_config(vectorized_join_budget_config(64 * 1024))
+            .expect("low-budget join fixture");
+        cassie.startup().expect("startup");
+        let session = cassie.create_session("tester", None);
+        create_join_tables(&cassie, &session, "cancel_users", "cancel_orders");
+        put_users(&cassie, "cancel_users", 2);
+        put_orders(&cassie, "cancel_orders", &[0, 1]);
+        hydrate_row_count_only(&cassie, "cancel_users", 2);
+        hydrate_row_count_only(&cassie, "cancel_orders", 2);
+        let before = cassie.metrics();
+        let entries = cassie.midge.query_scan_entries_for_diagnostics();
+
+        // Act
+        set_query_scan_cancellation_after_entries(Some(4));
+        let result = cassie.execute_sql(
+            &session,
+            &format!(
+                "SELECT cancel_users.name, cancel_orders.total FROM cancel_users {join} cancel_orders ON cancel_users.user_key = cancel_orders.order_user_key LIMIT 2"
+            ),
+            vec![],
+        );
+        set_query_scan_cancellation_after_entries(None);
+
+        // Assert
+        assert_eq!(
+            cassie.midge.query_scan_entries_for_diagnostics() - entries,
+            4
+        );
+        assert!(
+            matches!(result, Err(CassieError::QueryCanceled)),
+            "{result:?}"
+        );
+        let after = cassie.metrics();
+        assert_eq!(
+            metric_delta(&after, &before, &["joins", "vectorized_joins"]),
+            0
+        );
+        assert_eq!(after["query"]["current_accounted_memory_bytes"], 0);
+    }
 }

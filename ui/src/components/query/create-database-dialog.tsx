@@ -1,4 +1,5 @@
 import { state } from "@askrjs/askr";
+import { scheduleTimeout } from "@askrjs/askr/fx";
 import {
   Dialog,
   DialogClose,
@@ -57,12 +58,21 @@ export function CreateDatabaseDialog({ onClose, onCreated }: CreateDatabaseDialo
 
   function handleSubmit(event: ReviewedSubmitEvent) {
     event.preventDefault();
-    const input =
-      event.target instanceof HTMLFormElement ? new FormData(event.target).get("database") : name();
+    const form = event.target instanceof HTMLFormElement ? event.target : null;
+    const input = form ? new FormData(form).get("database") : name();
     const result = create(typeof input === "string" ? input.trim() : "");
-    if (event.agentInvoked) event.respondWith?.(result);
+    const reviewed = event.agentInvoked === true && typeof event.respondWith === "function";
+    if (reviewed) event.respondWith?.(result);
     void result.then((response) => {
-      if ("database" in response) onClose();
+      if (!("database" in response)) return;
+      if (reviewed && form) {
+        // Native WebMCP must receive the promise result before removing its form.
+        scheduleTimeout(0, () => {
+          if (form.isConnected) onClose();
+        });
+      } else {
+        onClose();
+      }
     });
   }
 

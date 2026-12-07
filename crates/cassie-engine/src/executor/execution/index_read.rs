@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 pub(super) mod key_order;
 pub(super) mod materialized_view;
 pub(super) mod ordered_join;
+mod prefix_top_k;
 
 #[cfg(test)]
 #[path = "index_read/numeric_tests.rs"]
@@ -42,35 +43,45 @@ pub(super) fn execute_scalar_index_read(
     {
         return Ok(None);
     }
-    execute_scalar_spec(
+    let finalization = projected_read::ProjectedReadFinalization {
         cassie,
         session,
         plan,
         user_functions,
         params,
         controls,
-        &spec,
-    )
+        apply_filter: matches!(
+            spec.predicate_resolution,
+            ScalarIndexPredicateResolution::Residual
+        ),
+        apply_sort: !spec.sort_applied,
+        index_usage: None,
+    };
+    execute_scalar_spec(finalization, &spec)
 }
 
 fn execute_scalar_spec(
-    cassie: &Cassie,
-    session: Option<&CassieSession>,
-    plan: &LogicalPlan,
-    user_functions: &HashMap<String, FunctionMeta>,
-    params: &[Value],
-    controls: &QueryExecutionControls,
+    finalization: projected_read::ProjectedReadFinalization<'_>,
     spec: &ScalarIndexReadSpec,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
-    if spec.request.limit == Some(0) {
+    if spec.request.limit == Some(0)
+        || matches!(
+            spec.predicate_resolution,
+            ScalarIndexPredicateResolution::Unsatisfiable
+        )
+    {
         return Ok(Some(Vec::new()));
     }
-    if matches!(
-        spec.predicate_resolution,
-        ScalarIndexPredicateResolution::Unsatisfiable
-    ) {
-        return Ok(Some(Vec::new()));
+    if let Some(rows) = prefix_top_k::try_execute(finalization, spec)? {
+        return Ok(Some(rows));
     }
+    let projected_read::ProjectedReadFinalization {
+        cassie,
+        session,
+        plan,
+        controls,
+        ..
+    } = finalization;
 
     let hits = if spec.timestamp_fields.is_empty() {
         cassie.midge.scan_scalar_index_controlled(
@@ -145,18 +156,9 @@ fn execute_scalar_spec(
     };
     let rows = projected_read::finalize_projected_filtered_read_with_index_usage(
         projected_read::ProjectedReadFinalization {
-            cassie,
-            session,
             plan,
-            user_functions,
-            params,
-            controls,
-            apply_filter: matches!(
-                spec.predicate_resolution,
-                ScalarIndexPredicateResolution::Residual
-            ),
-            apply_sort: !spec.sort_applied,
             index_usage: Some(index_usage),
+            ..finalization
         },
         batches,
     )?;

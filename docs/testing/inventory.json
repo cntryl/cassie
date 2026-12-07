@@ -186,9 +186,9 @@
     ],
     "files": 1929,
     "rust_files": 1890,
-    "rust_test_declarations": 12104,
+    "rust_test_declarations": 12106,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12131,
+    "registered_rust_instances": 12133,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -32533,7 +32533,7 @@
       "name": "should_reject_boolean_arguments_during_int_routine_binding",
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
       "line": 769,
-      "end_line": 854,
+      "end_line": 856,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -36603,6 +36603,68 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_preserve_revocation_during_disjoint_catalog_publication"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_publish_staged_table_membership_after_an_independent_create",
+      "name": "should_publish_staged_table_membership_after_an_independent_create",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 640,
+      "end_line": 710,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_publish_staged_table_membership_after_an_independent_create"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_preserve_disjoint_namespace_membership_during_concurrent_create",
+      "name": "should_preserve_disjoint_namespace_membership_during_concurrent_create",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 713,
+      "end_line": 738,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_preserve_disjoint_namespace_membership_during_concurrent_create"
         }
       ],
       "attributes": [
@@ -40965,7 +41027,7 @@
       "name": "should_attach_exact_jsonb_uniqueness_to_existing_rows",
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
       "line": 544,
-      "end_line": 571,
+      "end_line": 572,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -40995,8 +41057,8 @@
       "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_enforce_exact_jsonb_uniqueness_for_expression_keys",
       "name": "should_enforce_exact_jsonb_uniqueness_for_expression_keys",
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
-      "line": 574,
-      "end_line": 606,
+      "line": 575,
+      "end_line": 625,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -41026,8 +41088,8 @@
       "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_resolve_nullable_jsonb_conflict_targets_inside_a_transaction",
       "name": "should_resolve_nullable_jsonb_conflict_targets_inside_a_transaction",
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
-      "line": 609,
-      "end_line": 646,
+      "line": 628,
+      "end_line": 665,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -378894,8 +378956,8 @@
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 854,
-      "sha256": "d5680ab1656595386b97b0cc227991e1db63ea3e0a9a182f7b2983c4926a5703",
+      "lines": 856,
+      "sha256": "eb37429e6ac7a064f08be67524e18ebc897c59e3e58f789cf4c5658d57cd5f47",
       "test_declarations": 15,
       "registered_suites": [
         "compatibility"
@@ -379522,9 +379584,9 @@
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 637,
-      "sha256": "68ecb20d511d7088551fae5071610d65489447e4c744fc3f2dc0acceeccad03e",
-      "test_declarations": 8,
+      "lines": 738,
+      "sha256": "041fc9aba16739e07f587940a3639ed2ac8f686ee1314d6b0c7876e0105212d1",
+      "test_declarations": 10,
       "registered_suites": [
         "compatibility"
       ],
@@ -380047,8 +380109,8 @@
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 646,
-      "sha256": "f73cd61ef3ed229baaa18691b70fe773b8b3102b616a36a1627ae37c0f464cc0",
+      "lines": 665,
+      "sha256": "22d526da586d0f892ece13e13be5cd177ccfcdf356bc8f77b902aaae77939c7c",
       "test_declarations": 9,
       "registered_suites": [
         "compatibility"

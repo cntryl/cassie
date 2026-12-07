@@ -16,13 +16,21 @@ fn conversion_error(error: impl std::fmt::Display) -> CassieError {
 }
 
 pub(crate) fn jsonb_component(value: &Value) -> Result<Value, CassieError> {
-    let mut output = Vec::new();
-    append_document(&mut output, value)?;
     // Native null is reserved for SQL NULL, including a missing JSONB field.
     // Every JSONB value, including JSON null, has a text carrier.
-    String::from_utf8(output)
-        .map(Value::String)
-        .map_err(conversion_error)
+    exact_jsonb_index_key(value).map(Value::String)
+}
+
+/// Encode a JSONB document using the exact equality shared by index and transaction keys.
+///
+/// # Errors
+///
+/// Returns an error when the document cannot be encoded or the request is interrupted.
+#[doc(hidden)]
+pub fn exact_jsonb_index_key(value: &Value) -> Result<String, CassieError> {
+    let mut output = Vec::new();
+    append_document(&mut output, value)?;
+    String::from_utf8(output).map_err(conversion_error)
 }
 
 pub(super) fn jsonb_expression_component(

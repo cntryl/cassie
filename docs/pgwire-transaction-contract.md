@@ -75,7 +75,9 @@ tracks non-null values from single-column PRIMARY KEY and UNIQUE constraints
 staged by plain SQL `INSERT`, `UPDATE`, `DELETE`, and `MERGE` in an explicit READ
 COMMITTED transaction. A competing plain SQL `INSERT` for the same key waits
 until its owner commits, rolls back, disconnects, or rolls back to a savepoint
-that removed the staged value. `UPDATE` and `MERGE` claim both pre-write and
+that removed the staged value. JSONB keys use exact JSONB equality when claiming
+ownership and checking for duplicates, including equivalent numeric spellings
+within nested documents. `UPDATE` and `MERGE` claim both pre-write and
 staged post-write unique values; `DELETE` and `MERGE`-delete retain the
 pre-write values until the transaction resolves. The claim is made after the
 statement batch is prepared and before it is published. The waiter releases

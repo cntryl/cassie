@@ -220,7 +220,8 @@ fn should_reject_old_fork_when_owner_key_restore_fails_after_savepoint_restore()
         &collection,
         "id",
         &[json!({"id": 7})],
-    );
+    )
+    .expect("collect unique keys");
     assert!(!keys.is_empty());
     let owner = session.transaction_unique_owner_id();
     assert!(matches!(

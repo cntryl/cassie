@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 
 mod codec;
 mod jsonb_keys;
+pub use jsonb_keys::exact_jsonb_index_key;
 pub(super) use jsonb_keys::is_jsonb_field;
 mod reservation_owner;
 mod scan;

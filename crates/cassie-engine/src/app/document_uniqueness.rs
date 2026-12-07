@@ -1,4 +1,5 @@
 //! Reconcile committed unique reservation owners with the session's staged view.
+use super::transaction_unique_waits::is_jsonb_constraint_field;
 use super::{Cassie, CassieError, CassieSession, FieldConstraint, TransactionRowChange};
 use crate::catalog::EngineIndexMetaExt;
 use crate::catalog::{IndexKind, IndexMeta};
@@ -18,17 +19,15 @@ impl Cassie {
             if !crate::catalog::enforces_single_column_uniqueness(constraint, constraints) {
                 continue;
             }
-            if schema.as_ref().is_some_and(|schema| {
-                schema.fields.iter().any(|field| {
-                    field.name == constraint.field
-                        && field.data_type.flattened() == &crate::types::DataType::Jsonb
+            if is_jsonb_constraint_field(schema.as_ref(), &constraint.field)
+                && self.catalog.list_indexes(collection).iter().any(|index| {
+                    index.backs_exact_jsonb_field(
+                        &constraint.field,
+                        constraint.unique_null_policy
+                            == crate::catalog::UniqueNullPolicy::NotDistinct,
+                    )
                 })
-            }) && self.catalog.list_indexes(collection).iter().any(|index| {
-                index.backs_exact_jsonb_field(
-                    &constraint.field,
-                    constraint.unique_null_policy == crate::catalog::UniqueNullPolicy::NotDistinct,
-                )
-            }) {
+            {
                 continue;
             }
             let Some(value) = payload.get(&constraint.field) else {
@@ -77,17 +76,23 @@ impl Cassie {
                 )?
                 .is_some()
             };
-            let conflict_is_owned_by_waiting_transaction = session.is_some_and(|session| {
-                super::has_unique_wait_owner(
-                    &self.catalog,
-                    &self.midge,
-                    session,
-                    collection,
-                    &constraint.field,
-                    value,
-                )
-            });
-            if conflict && !conflict_is_owned_by_waiting_transaction {
+            if !conflict {
+                continue;
+            }
+            let conflict_is_owned_by_waiting_transaction = session
+                .map(|session| {
+                    super::has_unique_wait_owner(
+                        &self.catalog,
+                        &self.midge,
+                        session,
+                        collection,
+                        &constraint.field,
+                        value,
+                    )
+                })
+                .transpose()?
+                .unwrap_or(false);
+            if !conflict_is_owned_by_waiting_transaction {
                 return Err(CassieError::UniqueViolation {
                     table: collection.to_owned(),
                     column: constraint.field.clone(),
@@ -104,6 +109,7 @@ impl Cassie {
         collection: &str,
         payload: &serde_json::Value,
         exclude_id: Option<&str>,
+        rechecked_field: Option<&str>,
     ) -> Result<(), CassieError> {
         payload.as_object().ok_or_else(|| {
             CassieError::InvalidVector("document payload must be a JSON object".to_owned())
@@ -112,7 +118,14 @@ impl Cassie {
         let row_schema = self.midge.row_schema(collection)?;
         let constraints = self.catalog.get_constraints(collection);
         for index in self.catalog.list_indexes(collection) {
-            if !index.unique || index.kind != IndexKind::Scalar {
+            if !index.unique
+                || index.kind != IndexKind::Scalar
+                || rechecked_field.is_some_and(|field| {
+                    index.predicate.is_some()
+                        || !index.normalized_expressions().is_empty()
+                        || index.normalized_fields().as_slice() != [field]
+                })
+            {
                 continue;
             }
             let stored;
@@ -152,36 +165,27 @@ impl Cassie {
                 has_conflicting_owner(self, session, collection, owner, exclude_id, |candidate| {
                     Ok(key_matches(candidate)?.as_deref() == Some(key.as_slice()))
                 })?;
-            let conflict_is_owned_by_waiting_constraint_transaction =
-                session.is_some_and(|session| {
+            if !conflict {
+                continue;
+            }
+            let conflict_is_owned_by_waiting_constraint_transaction = session
+                .map(|session| {
                     let [field] = fields.as_slice() else {
-                        return false;
+                        return Ok(false);
                     };
                     let [value] = key.as_slice() else {
-                        return false;
+                        return Ok(false);
                     };
-                    let backs_single_column_constraint = constraints.iter().any(|constraint| {
-                        let generated_primary_key_name =
-                            format!("{}_pkey", crate::catalog::local_name(collection));
-                        let generated_primary_key_matches = constraint.primary_key
-                            && constraint.primary_key_name.is_none()
-                            && crate::catalog::local_name(&index.name)
-                                == generated_primary_key_name;
-                        constraint.field == *field
-                            && crate::catalog::enforces_single_column_uniqueness(
-                                constraint,
-                                &constraints,
-                            )
-                            && (index.name == constraint.unique_constraint_name(collection)
-                                || constraint.constraint_index_name.as_deref()
-                                    == Some(index.name.as_str())
-                                || generated_primary_key_matches)
-                    });
-                    backs_single_column_constraint
-                        && index.predicate.is_none()
-                        && index.normalized_expressions().is_empty()
-                        && index.normalized_fields().as_slice() == std::slice::from_ref(field)
-                        && super::has_unique_wait_owner(
+                    let value = if is_jsonb_constraint_field(schema.as_ref(), field) {
+                        let Some(value) = payload.get(field) else {
+                            return Ok(false);
+                        };
+                        value
+                    } else {
+                        value
+                    };
+                    if index_backs_wait_constraint(index, collection, field, &constraints) {
+                        super::has_unique_wait_owner(
                             &self.catalog,
                             &self.midge,
                             session,
@@ -189,13 +193,40 @@ impl Cassie {
                             field,
                             value,
                         )
-                });
-            if conflict && !conflict_is_owned_by_waiting_constraint_transaction {
+                    } else {
+                        Ok(false)
+                    }
+                })
+                .transpose()?
+                .unwrap_or(false);
+            if !conflict_is_owned_by_waiting_constraint_transaction {
                 return Err(index.unique_violation(collection));
             }
         }
         Ok(())
     }
+}
+
+fn index_backs_wait_constraint(
+    index: &IndexMeta,
+    collection: &str,
+    field: &str,
+    constraints: &[FieldConstraint],
+) -> bool {
+    if index.predicate.is_some() || !index.normalized_expressions().is_empty() {
+        return false;
+    }
+    constraints.iter().any(|constraint| {
+        let generated_primary_key_matches = constraint.primary_key
+            && constraint.primary_key_name.is_none()
+            && crate::catalog::local_name(&index.name)
+                == format!("{}_pkey", crate::catalog::local_name(collection));
+        constraint.field == field
+            && crate::catalog::enforces_single_column_uniqueness(constraint, constraints)
+            && (index.name == constraint.unique_constraint_name(collection)
+                || constraint.constraint_index_name.as_deref() == Some(index.name.as_str())
+                || generated_primary_key_matches)
+    })
 }
 
 enum PublishedOwner {

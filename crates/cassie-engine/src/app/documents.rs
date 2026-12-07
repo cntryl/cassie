@@ -176,7 +176,7 @@ impl Cassie {
             &constraints,
             exclude_id,
         )?;
-        self.validate_unique_indexes_for_session(session, collection, &payload, exclude_id)?;
+        self.validate_unique_indexes_for_session(session, collection, &payload, exclude_id, None)?;
 
         Ok((payload, constraints))
     }

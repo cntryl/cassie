@@ -186,9 +186,9 @@
     ],
     "files": 1929,
     "rust_files": 1890,
-    "rust_test_declarations": 12106,
+    "rust_test_declarations": 12107,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12133,
+    "registered_rust_instances": 12134,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -40965,7 +40965,7 @@
       "name": "should_serialize_concurrent_writes_to_equivalent_jsonb_keys",
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
       "line": 274,
-      "end_line": 345,
+      "end_line": 346,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -40995,8 +40995,8 @@
       "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows",
       "name": "should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows",
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
-      "line": 443,
-      "end_line": 541,
+      "line": 444,
+      "end_line": 542,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -41026,8 +41026,8 @@
       "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_attach_exact_jsonb_uniqueness_to_existing_rows",
       "name": "should_attach_exact_jsonb_uniqueness_to_existing_rows",
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
-      "line": 544,
-      "end_line": 572,
+      "line": 545,
+      "end_line": 573,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -41057,8 +41057,8 @@
       "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_enforce_exact_jsonb_uniqueness_for_expression_keys",
       "name": "should_enforce_exact_jsonb_uniqueness_for_expression_keys",
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
-      "line": 575,
-      "end_line": 625,
+      "line": 576,
+      "end_line": 626,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -41088,8 +41088,8 @@
       "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_resolve_nullable_jsonb_conflict_targets_inside_a_transaction",
       "name": "should_resolve_nullable_jsonb_conflict_targets_inside_a_transaction",
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
-      "line": 628,
-      "end_line": 665,
+      "line": 629,
+      "end_line": 666,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -47887,6 +47887,37 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::session_transaction::unique_conflict_commit::should_rollback_modifying_cte_side_effect_when_resumed_insert_conflicts"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/unique_conflict_commit.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/transactions/unique_conflict_commit.rs::should_wait_for_the_owner_of_an_equivalent_jsonb_constraint_key",
+      "name": "should_wait_for_the_owner_of_an_equivalent_jsonb_constraint_key",
+      "current_file": "tests/compatibility/lifecycle/transactions/unique_conflict_commit.rs",
+      "line": 515,
+      "end_line": 581,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::session_transaction::unique_conflict_commit::should_wait_for_the_owner_of_an_equivalent_jsonb_constraint_key"
         }
       ],
       "attributes": [
@@ -380109,8 +380140,8 @@
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 665,
-      "sha256": "22d526da586d0f892ece13e13be5cd177ccfcdf356bc8f77b902aaae77939c7c",
+      "lines": 666,
+      "sha256": "5dab6f5fa7ef8804a7c046c7d5d90d002db3a0e2e3642e9b0716977659466185",
       "test_declarations": 9,
       "registered_suites": [
         "compatibility"
@@ -381065,9 +381096,9 @@
       "current_file": "tests/compatibility/lifecycle/transactions/unique_conflict_commit.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 512,
-      "sha256": "fe8c08bc628ee3fc136b01b8b6ca2885950101f81890e07ab5d4fabc453c73e4",
-      "test_declarations": 4,
+      "lines": 581,
+      "sha256": "0783e46f4cb5ee6eae6a2c85059dbf79181c9ed98bbfd24f73016c7af67dcd49",
+      "test_declarations": 5,
       "registered_suites": [
         "compatibility"
       ],

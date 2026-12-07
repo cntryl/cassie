@@ -146,6 +146,11 @@ pub(super) fn execute_join_source<'a>(
         {
             return finish_retained_join(env, joined);
         }
+        if let Some(joined) =
+            bounded::try_execute_limited_integer_left_join(env, &spec, cte_context)?
+        {
+            return finish_retained_join(env, joined);
+        }
         if let Some(joined) = typed::try_execute_authoritative_fact_join(
             env,
             &spec,

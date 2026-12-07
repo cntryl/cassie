@@ -239,10 +239,11 @@ fn assert_legacy_join_variant(
             assert_eq!(index_seeks, 0, "bounded left join must scan its sources");
         }
         "vectorized_streaming_inner_join" => {
-            assert!(
-                build_rows <= 50,
+            assert_eq!(
+                build_rows, 50,
                 "streaming join must build the sparse source"
             );
+            assert_eq!(index_seeks, 0, "streaming join must scan its sources");
             assert!(
                 last_collection.ends_with("bench_sparse_users"),
                 "streaming join must scan the large left source: {last_collection}"
@@ -305,10 +306,20 @@ fn assert_legacy_join_variant(
             );
         }
         "vectorized_fanout_inner_join" => {
-            assert!(
-                build_rows <= 100_000 / 3,
+            assert_eq!(
+                selection_reason, "left_build_fanout_stats",
+                "fanout join must use the fixture's exact join-key cardinalities"
+            );
+            assert_eq!(
+                build_rows,
+                100_000 / 3,
                 "fanout join must build the smaller left side"
             );
+            assert_eq!(
+                probe_rows, 1,
+                "the first right row supplies the output window"
+            );
+            assert_eq!(index_seeks, 0, "fanout join must scan its sources");
             assert!(
                 last_collection.ends_with("bench_fanout_orders"),
                 "fanout join must stream the right source: {last_collection}"

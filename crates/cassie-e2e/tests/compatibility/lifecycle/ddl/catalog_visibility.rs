@@ -285,3 +285,226 @@ fn should_hide_uncommitted_table_drop_from_other_sessions_until_rollback() {
         let _ = observer_connection.await;
     });
 }
+
+async fn connect_ddl_reopen_fixture(
+    server: &crate::support_pgwire::PgwireServer,
+) -> (tokio_postgres::Client, tokio::task::JoinHandle<()>) {
+    let (client, connection) = tokio_postgres::Config::new()
+        .host("127.0.0.1")
+        .port(server.addr.port())
+        .user("root")
+        .password(support::test_root_password())
+        .dbname("postgres")
+        .connect(NoTls)
+        .await
+        .expect("connect to the local fixture");
+    let connection = tokio::spawn(async move { connection.await.expect("serve DDL connection") });
+    (client, connection)
+}
+
+async fn read_disjoint_ddl_rows(client: &tokio_postgres::Client) -> (i32, i32, i32) {
+    let left = client
+        .query_one("SELECT id FROM ddl_left.items", &[])
+        .await
+        .expect("read the left rebuilt table");
+    let right = client
+        .query_one("SELECT id FROM ddl_right.items", &[])
+        .await
+        .expect("read the right rebuilt table");
+    let later = client
+        .query_one("SELECT id FROM ddl_left.later_items", &[])
+        .await
+        .expect("read the table staged after the right commit");
+    (left.get(0), right.get(0), later.get(0))
+}
+
+#[test]
+fn should_publish_disjoint_schema_rebuilds_and_recover_both_after_reopen() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    let directory = cassie_test_support::support_temp_dirs::IsolatedDataDir::new("disjoint-ddl");
+    let open = || {
+        let config =
+            support::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
+        let cassie = Cassie::new_local_with_data_dir_and_config(directory.path(), config)
+            .expect("open local DDL fixture");
+        cassie.startup().expect("start local DDL fixture");
+        cassie
+    };
+    let cassie = open();
+
+    // Act
+    let before_restart = runtime.block_on(async {
+        let server = crate::support_pgwire::spawn_server(cassie.clone()).await;
+        let (left, left_connection) = connect_ddl_reopen_fixture(&server).await;
+        let (right, right_connection) = connect_ddl_reopen_fixture(&server).await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA ddl_left",
+                "CREATE SCHEMA ddl_right",
+                "CREATE TABLE ddl_left.items (id INT PRIMARY KEY)",
+                "CREATE TABLE ddl_right.items (id INT PRIMARY KEY)",
+                "BEGIN",
+                "DROP TABLE ddl_left.items",
+                "CREATE TABLE ddl_left.items (id INT PRIMARY KEY)",
+                "INSERT INTO ddl_left.items VALUES (11)",
+            ],
+        )
+        .await
+        .expect("stage the left rebuild");
+        execute_statements(
+            &right,
+            &[
+                "BEGIN",
+                "DROP TABLE ddl_right.items",
+                "CREATE TABLE ddl_right.items (id INT PRIMARY KEY)",
+                "INSERT INTO ddl_right.items VALUES (22)",
+                "COMMIT",
+            ],
+        )
+        .await
+        .expect("acknowledge the right rebuild while left remains open");
+        execute_statements(
+            &left,
+            &[
+                "CREATE TABLE ddl_left.later_items (id INT PRIMARY KEY)",
+                "INSERT INTO ddl_left.later_items VALUES (33)",
+                "COMMIT",
+            ],
+        )
+        .await
+        .expect("acknowledge the left rebuild without erasing the right rebuild");
+        let rows = read_disjoint_ddl_rows(&right).await;
+        drop((left, right));
+        left_connection.await.expect("close left connection");
+        right_connection.await.expect("close right connection");
+        server.stop().await;
+        rows
+    });
+    cassie.shutdown();
+    drop(cassie);
+    let reopened = open();
+    let after_restart = runtime.block_on(async {
+        let server = crate::support_pgwire::spawn_server(reopened.clone()).await;
+        let (client, connection) = connect_ddl_reopen_fixture(&server).await;
+        let rows = read_disjoint_ddl_rows(&client).await;
+        drop(client);
+        connection.await.expect("close reopened connection");
+        server.stop().await;
+        rows
+    });
+    reopened.shutdown();
+
+    // Assert
+    assert_eq!(before_restart, (11, 22, 33));
+    assert_eq!(after_restart, before_restart);
+}
+
+#[test]
+fn should_fail_overlapping_catalog_publication_and_discard_other_staged_changes() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("overlapping-ddl").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA ddl_shared",
+                "BEGIN",
+                "CREATE TABLE ddl_shared.items (id INT PRIMARY KEY)",
+                "CREATE TABLE ddl_shared.only_left (id INT PRIMARY KEY)",
+                "INSERT INTO ddl_shared.items VALUES (11)",
+            ],
+        )
+        .await
+        .expect("stage both left relations");
+        execute_statements(
+            &right,
+            &[
+                "BEGIN",
+                "CREATE TABLE ddl_shared.items (id INT PRIMARY KEY)",
+                "INSERT INTO ddl_shared.items VALUES (22)",
+                "COMMIT",
+            ],
+        )
+        .await
+        .expect("commit the overlapping relation from the second session");
+
+        // Act
+        let error = left
+            .batch_execute("COMMIT")
+            .await
+            .expect_err("overlapping catalog publication must be retryable");
+        let visible = left
+            .query_one("SELECT id FROM ddl_shared.items", &[])
+            .await
+            .expect("same session reads the winner after failed COMMIT");
+        let absent = right
+            .query("SELECT id FROM ddl_shared.only_left", &[])
+            .await
+            .expect_err("the other staged relation must roll back");
+
+        // Assert
+        assert_eq!(db_error(&error).code().code(), "40001");
+        assert_eq!(visible.get::<_, i32>(0), 22);
+        assert_eq!(db_error(&absent).code().code(), "42P01");
+        drop((left, right));
+        left_connection.await.expect("close left connection");
+        server.shutdown(right_connection).await;
+    });
+}
+
+#[test]
+fn should_conflict_with_a_rebuilt_foreign_key_target_in_another_schema() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("foreign-key-ddl-dependency").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA ddl_child",
+                "CREATE SCHEMA ddl_parent",
+                "CREATE TABLE ddl_parent.items (id INT PRIMARY KEY)",
+                "BEGIN",
+                "CREATE TABLE ddl_child.items \
+                 (id INT PRIMARY KEY, parent_id INT REFERENCES ddl_parent.items(id))",
+            ],
+        )
+        .await
+        .expect("stage a table with a dependency on the original parent");
+        execute_statements(
+            &right,
+            &[
+                "BEGIN",
+                "DROP TABLE ddl_parent.items",
+                "CREATE TABLE ddl_parent.items (id INT PRIMARY KEY)",
+                "COMMIT",
+            ],
+        )
+        .await
+        .expect("replace the parent in the independent session");
+
+        // Act
+        let error = left
+            .batch_execute("COMMIT")
+            .await
+            .expect_err("reject the outdated dependency");
+        let absent = right
+            .query("SELECT id FROM ddl_child.items", &[])
+            .await
+            .expect_err("failed publication preserves the original catalog boundary");
+
+        // Assert
+        assert_eq!(db_error(&error).code().code(), "40001");
+        assert_eq!(db_error(&absent).code().code(), "42P01");
+        drop((left, right));
+        left_connection.await.expect("close left connection");
+        server.shutdown(right_connection).await;
+    });
+}

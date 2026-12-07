@@ -24,6 +24,14 @@ fn vectorized_join_budget_config(query_memory_budget_bytes: usize) -> CassieRunt
     config
 }
 
+fn join_retention_config() -> CassieRuntimeConfig {
+    let mut config = vectorized_join_budget_config(64 * 1024);
+    // These witnesses measure executor-owned bytes after the result is dropped.
+    config.limits.execution_result_cache_enabled =
+        cassie::config::ExecutionResultCacheEnabled::disabled();
+    config
+}
+
 fn canonical_collection(name: &str) -> String {
     canonical_relation_name("postgres", "public", name)
 }
@@ -716,7 +724,7 @@ fn should_not_apply_bounded_side_selection_to_left_join_or_ordered_join() {
 #[test]
 fn should_preserve_the_limited_left_window_given_larger_right_input() {
     // Arrange
-    let cassie = Cassie::new_in_memory_with_config(vectorized_join_budget_config(64 * 1024))
+    let cassie = Cassie::new_in_memory_with_config(join_retention_config())
         .expect("low-budget join fixture");
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
@@ -783,7 +791,7 @@ fn should_preserve_the_limited_left_window_given_larger_right_input() {
 #[test]
 fn should_bound_retained_fanout_groups_given_a_small_output_window() {
     // Arrange
-    let cassie = Cassie::new_in_memory_with_config(vectorized_join_budget_config(64 * 1024))
+    let cassie = Cassie::new_in_memory_with_config(join_retention_config())
         .expect("low-budget join fixture");
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
@@ -848,7 +856,7 @@ fn should_bound_retained_fanout_groups_given_a_small_output_window() {
 #[test]
 fn should_keep_sparse_build_admitted_during_a_late_probe() {
     // Arrange
-    let cassie = Cassie::new_in_memory_with_config(vectorized_join_budget_config(64 * 1024))
+    let cassie = Cassie::new_in_memory_with_config(join_retention_config())
         .expect("low-budget join fixture");
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
@@ -924,7 +932,7 @@ fn should_release_bounded_integer_join_state_when_probe_is_canceled() {
     let _guard = query_scan_control_test_guard();
     for join in ["LEFT JOIN", "JOIN"] {
         // Arrange
-        let cassie = Cassie::new_in_memory_with_config(vectorized_join_budget_config(64 * 1024))
+        let cassie = Cassie::new_in_memory_with_config(join_retention_config())
             .expect("low-budget join fixture");
         cassie.startup().expect("startup");
         let session = cassie.create_session("tester", None);

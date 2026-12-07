@@ -193,8 +193,8 @@ Open issues: [#1567](https://github.com/cntryl/cassie/issues/1567),
 [#1599](https://github.com/cntryl/cassie/issues/1599),
 [#1614](https://github.com/cntryl/cassie/issues/1614),
 [#1652](https://github.com/cntryl/cassie/issues/1652), and
-[#1689](https://github.com/cntryl/cassie/issues/1689), and [#849](https://github.com/cntryl/cassie/issues/849). Issue #1652 is blocked on a suitable published
-Midge API. [#849](https://github.com/cntryl/cassie/issues/849) depends on [#1742](https://github.com/cntryl/cassie/issues/1742) and the five children mapped
+[#1689](https://github.com/cntryl/cassie/issues/1689), and [#849](https://github.com/cntryl/cassie/issues/849). Issue #1652 requires constrained cloud qualification on Midge 0.9.0 and tracks the separate replay budget contract.
+[#849](https://github.com/cntryl/cassie/issues/849) depends on [#1742](https://github.com/cntryl/cassie/issues/1742) and the production evidence mapped
 in [Production Readiness](production-readiness.md#remaining-deployment-evidence),
 which records the required evidence and support limits.
 

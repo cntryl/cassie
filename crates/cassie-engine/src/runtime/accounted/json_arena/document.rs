@@ -13,6 +13,9 @@ use super::sources::SourceStack;
 #[path = "sentinel_type.rs"]
 mod sentinel_type;
 use sentinel_type::{Expected, TypeDiagnostic};
+#[path = "raw_validation.rs"]
+mod raw_validation;
+use raw_validation::{RawValidationDiagnostic, RAW_VALUE_FIELD};
 #[path = "document_binary.rs"]
 pub(super) mod binary;
 #[path = "document_diagnostic.rs"]
@@ -69,6 +72,7 @@ pub(super) enum DocumentError {
     Syntax(SyntaxKind, Position),
     NumberSentinel(NumberDiagnostic),
     SentinelType(TypeDiagnostic),
+    RawValidation(RawValidationDiagnostic),
     Wrapped(WrappedCause),
 }
 
@@ -87,7 +91,7 @@ impl DocumentError {
             Self::Token(error) => Self::Wrapped(WrappedCause::Token(error)),
             Self::NumberSentinel(error) => Self::Wrapped(WrappedCause::Number(error)),
             Self::SentinelType(error) => Self::Wrapped(WrappedCause::Type(error)),
-            other @ (Self::Control(_) | Self::Wrapped(_)) => other,
+            other @ (Self::Control(_) | Self::RawValidation(_) | Self::Wrapped(_)) => other,
         }
     }
 }
@@ -117,6 +121,7 @@ impl DocumentError {
                 (serde_json::error::Category::Data, position)
             }
             Self::SentinelType(error) => error.test_info(),
+            Self::RawValidation(error) => (serde_json::error::Category::Data, error.position),
             Self::Wrapped(cause) => (serde_json::error::Category::Data, cause.test_position()?),
             Self::Syntax(kind, position) => {
                 let category = if matches!(
@@ -145,6 +150,7 @@ impl DocumentError {
     fn test_message(&self) -> Option<String> {
         match self {
             Self::Wrapped(cause) => cause.test_message(),
+            Self::RawValidation(error) => Some(error.to_string()),
             Self::NumberSentinel(error) => Some(error.test_message()),
             Self::SentinelType(error) => Some(error.test_message()),
             _ => None,
@@ -579,7 +585,7 @@ impl<'a> Document<'a> {
             && key.as_str() == "$serde_json::private::Number";
         let raw_sentinel = matches!(self.object_policy, ObjectPolicy::Value)
             && matches!(phase, Phase::ObjectFirst)
-            && key.as_str() == "$serde_json::private::RawValue";
+            && key.as_str() == RAW_VALUE_FIELD;
         match self.whitespace()? {
             Some(b':') => {
                 self.consume()?;
@@ -648,6 +654,8 @@ impl<'a> Document<'a> {
             Some(_) => return Err(self.unexpected_sentinel_type(Expected::RawValue, observer)?),
         }
         let source = self.sources.step(Cursor::read_string)?;
+        let position = self.sources.step(|cursor| Ok(cursor.position()))?;
+        raw_validation::validate(source.as_str(), position, &self.controls)?;
         self.sources.push_owned(source)?;
         self.frames.top_mut().expect("raw frame").phase = Phase::RawWaiting;
         observer(DocumentProgress::RawSourcePushed);

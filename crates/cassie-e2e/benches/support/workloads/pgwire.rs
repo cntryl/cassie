@@ -153,27 +153,30 @@ impl PgwireTransportBenchContext {
     }
 
     pub async fn shutdown(mut self) -> Result<(), CassieError> {
-        if let Some(binary_client) = self.binary_client.take() {
-            binary_client.into_inner().shutdown().await?;
-        }
+        let binary_result = match self.binary_client.take() {
+            Some(binary_client) => binary_client.into_inner().shutdown().await,
+            None => Ok(()),
+        };
         drop(self.client.take());
-        if let Some(connection) = &mut self.connection {
-            match tokio::time::timeout(Duration::from_secs(2), &mut *connection).await {
-                Ok(result) => {
-                    self.connection = None;
-                    result.map_err(|error| CassieError::Execution(error.to_string()))?;
-                }
+        let connection_result = if let Some(connection) = &mut self.connection {
+            let result = match tokio::time::timeout(Duration::from_secs(2), &mut *connection).await
+            {
+                Ok(result) => result.map_err(|error| CassieError::Execution(error.to_string())),
                 Err(_) => {
                     connection.abort();
                     let _ = connection.await;
-                    self.connection = None;
-                    return Err(CassieError::Execution(
+                    Err(CassieError::Execution(
                         "pgwire benchmark client shutdown timed out".to_owned(),
-                    ));
+                    ))
                 }
-            }
-        }
-        self.server.shutdown().await
+            };
+            self.connection = None;
+            result
+        } else {
+            Ok(())
+        };
+        let server_result = self.server.shutdown().await;
+        binary_result.and(connection_result).and(server_result)
     }
 }
 

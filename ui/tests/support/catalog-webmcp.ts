@@ -205,11 +205,28 @@ export async function verifyReviewedDatabaseForm(page: Page, { password }: Fixtu
   void pending.catch(() => undefined);
   await expect(field).toHaveValue(name);
   expect(writes).toEqual([]);
+  let releaseRequest!: () => void;
+  const requestReleased = new Promise<void>((resolve) => {
+    releaseRequest = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === databasePath,
+    async (route) => {
+      if (route.request().method() === "POST") await requestReleased;
+      await route.continue();
+    },
+  );
   const created = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === databasePath && response.request().method() === "POST",
   );
-  await dialog.getByRole("button", { name: "Create database", exact: true }).click();
+  try {
+    await dialog.getByRole("button", { name: "Create database", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "Creating…" })).toBeDisabled();
+    await expect(field).toBeEditable();
+  } finally {
+    releaseRequest();
+  }
 
   // Assert
   expect((await created).status()).toBe(201);

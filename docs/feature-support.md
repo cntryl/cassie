@@ -523,6 +523,25 @@ deterministic baselines and remaining evidence owners for the query families
 above. Each evidence row is limited to its recorded behavior, revision and
 environment.
 
+## Admin UI WebMCP preview
+
+The signed-in query workspace exposes tools to WebMCP-capable browsers using
+the current Admin UI session.
+
+| Tool | What it does |
+| --- | --- |
+| `cassie_list_databases` | Lists databases available to the signed-in user. |
+| `cassie_get_catalog` | Returns namespace and object metadata for the selected database. |
+| `cassie_validate_sql` | Checks a SQL statement in the selected database and returns validation details. |
+| `cassie_prepare_query` | Opens a new query tab with proposed SQL so the user can review it and select **Run**. |
+| `cassie_prepare_create_database` | Fills the name in an open **Create database** dialog. The user reviews the name and submits the form. |
+
+To try it, open the Admin UI over HTTPS or on loopback with [WebMCP enabled in
+Chromium](https://developer.chrome.com/docs/modern-web-guidance/guides/webmcp/webmcp#implementation_status). Sign in, then use
+the **Application → WebMCP** panel in DevTools to find the available tools.
+Open **Create database** to expose its form tool. Leaving the query workspace
+removes its tools and cancels pending read requests.
+
 ## Intentional Limits
 
 Cassie does not claim full PostgreSQL syntax or catalog parity, distributed execution or cluster management, trigger-based application logic, or general OLTP behavior. Unsupported syntax and resource exhaustion return deterministic query-visible errors instead of silently changing semantics.

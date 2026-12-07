@@ -23,9 +23,14 @@ import { NewQueryDialog } from "@/components/query/new-query-dialog";
 import { SidebarPortalContent } from "@/components/shell/sidebar-portal-host";
 import { DatabaseCatalogController } from "@/features/query/database-catalog-controller";
 import { databaseListQuery } from "@/features/query/admin-query";
+import { registerQueryWebMcp } from "@/features/query/query-webmcp";
 import { queryService } from "@/features/query/query-service";
 import { type DatabaseAvailability, QueryWorkspace } from "@/features/query/query-workspace";
-import { loadQueryWorkspace, type PersistedQueryTab } from "@/features/query/query-tabs";
+import {
+  loadQueryWorkspace,
+  type PersistedQueryTab,
+  workspaceFitsDraftLimits,
+} from "@/features/query/query-tabs";
 import { createQueryPersistenceCoordinator } from "@/features/query/query-persistence";
 import { QueryWorkspaceRegistry } from "@/features/query/query-workspace-registry";
 import {
@@ -64,6 +69,7 @@ export default function QueryPage() {
   const databaseCatalogs = catalogController();
   const databaseQuery = createQuery(databaseListQuery, {});
   catalogRevision();
+  task(() => registerQueryWebMcp(document, prepareDraft));
   task(() => {
     const initialActiveDatabase = restored.tabs.find(
       (tab) => tab.id === restored.activeTabId,
@@ -107,13 +113,30 @@ export default function QueryPage() {
     persistence.schedule({ version: 1, tabs: nextTabs, activeTabId: nextActiveTabId }, operationId);
   }
 
-  function createTab(database: string, requestedTitle = "") {
-    const tab = createWorkspaceTab(tabs(), database, requestedTitle, crypto.randomUUID());
-    databaseCatalogs.insert(database);
-    void databaseCatalogs.activate(database);
-    persist([...tabs(), tab], tab.id);
+  function addTab(tab: PersistedQueryTab, nextTabs: PersistedQueryTab[]) {
+    databaseCatalogs.insert(tab.database);
+    void databaseCatalogs.activate(tab.database);
+    persist(nextTabs, tab.id);
     scheduleTimeout(0, () => focusQuery(tab.id));
+  }
+
+  function createTab(database: string, requestedTitle = "") {
+    const current = tabs();
+    const tab = createWorkspaceTab(current, database, requestedTitle, crypto.randomUUID());
+    addTab(tab, [...current, tab]);
     setDialogOpen(false);
+  }
+
+  function prepareDraft(database: string, sql: string) {
+    const current = tabs();
+    const tab = { ...createWorkspaceTab(current, database, "", crypto.randomUUID()), sql };
+    const nextTabs = [...current, tab];
+    if (!workspaceFitsDraftLimits({ version: 1, tabs: nextTabs, activeTabId: tab.id })) {
+      throw new Error("The workspace has reached its saved query limits.");
+    }
+    if (!databaseQuery.data?.some((item) => item.name === database)) void databaseQuery.refresh();
+    addTab(tab, nextTabs);
+    return { id: tab.id, title: tab.title, database: tab.database };
   }
 
   function openNewQuery() {

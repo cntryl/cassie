@@ -18,7 +18,7 @@ const memoryStorage = new Map<string, string>();
 const failedStorageKeys = new Set<string>();
 const MAX_PERSISTED_WORKSPACE_CHARS = 1024 * 1024;
 const MAX_PERSISTED_TABS = 32;
-const MAX_PERSISTED_SQL_CHARS = 256 * 1024;
+export const MAX_PERSISTED_SQL_CHARS = 256 * 1024;
 
 function browserStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -105,6 +105,14 @@ export function saveQueryWorkspace(user: string, workspace: PersistedQueryWorksp
     failedStorageKeys.add(key);
     return false;
   }
+}
+
+export function workspaceFitsDraftLimits(workspace: PersistedQueryWorkspace): boolean {
+  return (
+    workspace.tabs.length <= MAX_PERSISTED_TABS &&
+    workspace.tabs.every((tab) => tab.sql.length <= MAX_PERSISTED_SQL_CHARS) &&
+    JSON.stringify(workspace).length <= MAX_PERSISTED_WORKSPACE_CHARS
+  );
 }
 
 export function clearQueryWorkspace(user: string) {

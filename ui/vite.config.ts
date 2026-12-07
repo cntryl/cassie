@@ -1,3 +1,4 @@
+import { askrLint } from "@askrjs/lint";
 import { askr } from "@askrjs/vite";
 import autoprefixer from "autoprefixer";
 import { defineConfig } from "vite-plus";
@@ -25,7 +26,7 @@ const config = {
     ignorePatterns: ["src/adapters/generated/**", "test-results/**", "playwright-report/**"],
   },
   lint: {
-    ignorePatterns: ["dist/**", "coverage/**"],
+    ...askrLint,
     options: {
       typeAware: true,
       typeCheck: true,

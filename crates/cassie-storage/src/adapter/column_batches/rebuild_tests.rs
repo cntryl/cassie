@@ -14,15 +14,27 @@ fn should_split_prepared_column_records_at_the_native_validation_byte_budget() {
     let records = [small.as_slice(), &small, &small, &large, &small]
         .into_iter()
         .enumerate()
-        .map(|(index, bytes)| (vec![u8::try_from(index).expect("small fixture index")], bytes));
+        .map(|(index, bytes)| {
+            (
+                vec![u8::try_from(index).expect("small fixture index")],
+                bytes,
+            )
+        });
 
     // Act
     let batches = prepared_record_batches(records, budget).collect::<Vec<_>>();
 
     // Assert
-    assert_eq!(batches.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 1, 1]);
     assert_eq!(
-        batches.into_iter().flatten().map(|(key, _)| key).collect::<Vec<_>>(),
+        batches.iter().map(Vec::len).collect::<Vec<_>>(),
+        [2, 1, 1, 1]
+    );
+    assert_eq!(
+        batches
+            .into_iter()
+            .flatten()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>(),
         [vec![0], vec![1], vec![2], vec![3], vec![4]],
     );
 }
@@ -67,7 +79,7 @@ fn should_replay_interrupted_column_chunks_before_exposing_the_index() {
         unique: false,
         options: BTreeMap::from([("segment_size".into(), "2".into())]),
     };
-    let obsolete_key = {
+    let (obsolete_key, neighbor_key) = {
         let gate = midge.collection_write_gate(&collection);
         let _guard = gate.lock();
         let index = midge
@@ -79,22 +91,28 @@ fn should_replay_interrupted_column_chunks_before_exposing_the_index() {
         let relation = index.relation_id().expect("relation identity");
         let storage = index.storage_id().expect("index storage identity");
         let obsolete = Midge::column_batch_field_key(relation, storage, 2, 1, "body");
+        let neighbor = Midge::column_batch_field_key(relation, storage + 1, 2, 1, "body");
         let mut tx = midge
             .begin_data_rw_tx_for(&collection)
             .expect("open staging transaction");
         for key in [
             Midge::column_batch_field_key(relation, storage, 0, 1, "body"),
             obsolete.clone(),
+            Midge::column_batch_metadata_key(relation, storage),
+            neighbor.clone(),
         ] {
             tx.put(key, b"interrupted build".to_vec(), None)
                 .expect("stage partial bytes");
         }
         tx.commit(midge.write_options_buffered())
             .expect("commit incomplete staging");
-        obsolete
+        (obsolete, neighbor)
     };
     assert!(midge.get_index(&collection, name).unwrap().is_none());
-    assert!(midge.get_column_batch_metadata(&collection, name).unwrap().is_none());
+    assert!(midge
+        .get_column_batch_metadata(&collection, name)
+        .unwrap()
+        .is_none());
 
     // Act
     midge
@@ -102,13 +120,29 @@ fn should_replay_interrupted_column_chunks_before_exposing_the_index() {
         .expect("replay hidden chunks and publish the index");
 
     // Assert
-    assert!(!midge.has_persisted_index_publication(&collection, name).unwrap());
+    assert!(!midge
+        .has_persisted_index_publication(&collection, name)
+        .unwrap());
     let tx = midge.begin_data_readonly_tx_for(&collection).unwrap();
     assert!(tx.get(&obsolete_key).unwrap().is_none());
+    assert_eq!(
+        tx.get(&neighbor_key).unwrap().as_deref(),
+        Some(b"interrupted build".as_slice()),
+    );
     drop(tx);
-    let metadata = midge.get_column_batch_metadata(&collection, name).unwrap().unwrap();
+    let metadata = midge
+        .get_column_batch_metadata(&collection, name)
+        .unwrap()
+        .unwrap();
     assert_eq!(metadata.source_row_count, 3);
-    assert_eq!(metadata.segments.iter().map(|segment| segment.row_count).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(
+        metadata
+            .segments
+            .iter()
+            .map(|segment| segment.row_count)
+            .collect::<Vec<_>>(),
+        [2, 1]
+    );
     let decision = midge
         .scan_column_batch_projected_rows(&collection, 2, &["body".into()], None, None, None)
         .expect("read the rebuilt chunks");
@@ -124,9 +158,9 @@ fn should_replay_interrupted_column_chunks_before_exposing_the_index() {
     assert_eq!(
         rows,
         [
-            ("a".into(), serde_json::json!("first")),
-            ("b".into(), serde_json::json!("second")),
-            ("c".into(), serde_json::json!("third")),
+            (String::from("a"), serde_json::json!("first")),
+            (String::from("b"), serde_json::json!("second")),
+            (String::from("c"), serde_json::json!("third")),
         ],
     );
 }

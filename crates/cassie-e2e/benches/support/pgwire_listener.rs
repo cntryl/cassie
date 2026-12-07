@@ -8,14 +8,14 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_postgres::{Client, NoTls};
 
-pub(super) struct PgwireListener {
+pub(crate) struct PgwireListener {
     port: u16,
     shutdown: Arc<Shutdown>,
     task: Option<JoinHandle<Result<(), CassieError>>>,
 }
 
 impl PgwireListener {
-    pub(super) async fn start(
+    pub(crate) async fn start(
         listener: TcpListener,
         cassie: Arc<Cassie>,
         config: &CassieRuntimeConfig,
@@ -57,7 +57,7 @@ impl PgwireListener {
         ))
     }
 
-    pub(super) async fn start_with_setup<T>(
+    pub(crate) async fn start_with_setup<T>(
         listener: TcpListener,
         cassie: Arc<Cassie>,
         config: &CassieRuntimeConfig,
@@ -76,11 +76,11 @@ impl PgwireListener {
         }
     }
 
-    pub(super) fn port(&self) -> u16 {
+    pub(crate) fn port(&self) -> u16 {
         self.port
     }
 
-    pub(super) async fn shutdown(&mut self) -> Result<(), CassieError> {
+    pub(crate) async fn shutdown(&mut self) -> Result<(), CassieError> {
         self.shutdown.request();
         let Some(task) = &mut self.task else {
             return Ok(());

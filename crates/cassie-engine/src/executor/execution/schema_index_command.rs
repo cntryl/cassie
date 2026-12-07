@@ -1,4 +1,5 @@
 //! Index lifecycle commands keep their admitted output ahead of mutation.
+use super::super::schema_creation::copy_jsonb_index_generation;
 use super::{
     catalog, empty_command, refresh_table_cardinality_stats, schema_constraint_helpers,
     schema_foreign_keys, Cassie, QueryError, QueryExecutionControls, QueryResult,
@@ -276,7 +277,7 @@ fn reindex_scalar(
             cassie.midge.get_index(&index.collection, &index.name)?,
         ) {
             if rebuilt.storage_id() != index.storage_id() {
-                super::schema_creation::copy_jsonb_index_generation(&mut logical, &rebuilt)?;
+                copy_jsonb_index_generation(&mut logical, &rebuilt)?;
                 cassie.catalog.register_index(logical);
             }
         }

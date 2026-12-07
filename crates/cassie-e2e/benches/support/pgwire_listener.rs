@@ -85,19 +85,16 @@ impl PgwireListener {
         let Some(task) = &mut self.task else {
             return Ok(());
         };
-        match tokio::time::timeout(Duration::from_secs(2), &mut *task).await {
-            Ok(result) => {
-                self.task = None;
-                result.map_err(|error| CassieError::Execution(error.to_string()))?
-            }
-            Err(_) => {
-                task.abort();
-                let _ = task.await;
-                self.task = None;
-                Err(CassieError::Execution(
-                    "pgwire benchmark server shutdown timed out".to_owned(),
-                ))
-            }
+        if let Ok(result) = tokio::time::timeout(Duration::from_secs(2), &mut *task).await {
+            self.task = None;
+            result.map_err(|error| CassieError::Execution(error.to_string()))?
+        } else {
+            task.abort();
+            let _ = task.await;
+            self.task = None;
+            Err(CassieError::Execution(
+                "pgwire benchmark server shutdown timed out".to_owned(),
+            ))
         }
     }
 }

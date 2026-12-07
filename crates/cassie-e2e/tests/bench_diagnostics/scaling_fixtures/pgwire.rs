@@ -7,6 +7,7 @@ use cassie_test_support::support_sql::with_test_root_password;
 use tokio::net::{TcpListener, TcpStream};
 
 use super::pgwire_listener::PgwireListener;
+use super::workloads::PgwireTransportBenchContext;
 
 fn fixture() -> (Arc<Cassie>, CassieRuntimeConfig) {
     let config = with_test_root_password(CassieRuntimeConfig::default());
@@ -129,5 +130,51 @@ fn should_release_owned_pgwire_socket_when_post_handshake_setup_fails() {
         replacement
             .bind(address)
             .expect("bind immediately after failed setup");
+    });
+}
+
+#[test]
+fn should_release_owned_pgwire_socket_when_the_driver_is_cancelled() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (cassie, config) = fixture();
+        cassie
+            .execute_sql(
+                &cassie.create_session("root", None),
+                "CREATE TABLE bench_documents (id INT, title TEXT, score INT)",
+                vec![],
+            )
+            .expect("create the transport fixture schema");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let context =
+            PgwireTransportBenchContext::start_with_cancelled_driver(listener, cassie, &config)
+                .await
+                .expect("start the fixture and cancel its driver");
+
+        // Act
+        let error = context
+            .shutdown()
+            .await
+            .expect_err("shutdown should report the driver cancellation");
+
+        // Assert
+        assert!(
+            error.to_string().contains("was cancelled"),
+            "shutdown should retain the PostgreSQL driver error: {error}"
+        );
+        // A synchronous bind cannot let a detached listener task poll on
+        // this runtime between the shutdown result and the assertion.
+        let replacement = tokio::net::TcpSocket::new_v4().expect("create replacement socket");
+        replacement
+            .set_reuseaddr(true)
+            .expect("reuse closed connection address");
+        replacement
+            .bind(address)
+            .expect("bind immediately after shutdown with a cancelled driver");
     });
 }

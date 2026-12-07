@@ -127,6 +127,17 @@ impl Drop for PgwireTransportBenchContext {
 }
 
 impl PgwireTransportBenchContext {
+    #[cfg(test)]
+    pub async fn start_with_cancelled_driver(
+        listener: tokio::net::TcpListener,
+        cassie: Arc<Cassie>,
+        config: &CassieRuntimeConfig,
+    ) -> Result<Self, CassieError> {
+        let context = start_pgwire_transport(listener, cassie, config).await?;
+        context.connection.as_ref().expect("pgwire driver").abort();
+        Ok(context)
+    }
+
     pub fn cassie(&self) -> Arc<Cassie> {
         self.cassie.clone()
     }
@@ -188,11 +199,19 @@ pub async fn pgwire_transport_for_context(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|error| CassieError::Execution(error.to_string()))?;
+    start_pgwire_transport(listener, ctx.cassie.clone(), &client_config).await
+}
+
+async fn start_pgwire_transport(
+    listener: tokio::net::TcpListener,
+    cassie: Arc<Cassie>,
+    client_config: &CassieRuntimeConfig,
+) -> Result<PgwireTransportBenchContext, CassieError> {
     let (server, client, connection, (extended_statement, portal_statement, binary_client)) =
         PgwireListener::start_with_setup(
             listener,
-            ctx.cassie.clone(),
-            &client_config,
+            Arc::clone(&cassie),
+            client_config,
             async |client, port| {
                 let extended_statement = client
                     .prepare(PGWIRE_EXTENDED_QUERY)
@@ -214,7 +233,7 @@ pub async fn pgwire_transport_for_context(
         )
         .await?;
     Ok(PgwireTransportBenchContext {
-        cassie: ctx.cassie.clone(),
+        cassie,
         client: Some(Mutex::new(client)),
         extended_statement,
         portal_statement,

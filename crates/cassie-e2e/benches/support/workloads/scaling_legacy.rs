@@ -18,7 +18,7 @@ use super::scaling::{
 
 pub const SIMPLE_SCALING_SQL: &str = "SELECT id, title FROM bench_documents WHERE _id = $1";
 pub const MIXED_DIRECTION_SCALING_SQL: &str =
-    "SELECT id FROM bench_documents ORDER BY score DESC, id ASC LIMIT 50";
+    "SELECT _id AS id FROM bench_documents ORDER BY score DESC, _id ASC LIMIT 50";
 pub const EXPRESSION_INDEX_SCALING_SQL: &str =
     "SELECT id FROM bench_documents WHERE lower(title) = $1 LIMIT 50";
 pub const EXPRESSION_INDEX_RANGE_SCALING_SQL: &str =

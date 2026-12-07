@@ -55,6 +55,8 @@ pub struct StorageValueHooks {
         fn(&Schema, &serde_json::Map<String, serde_json::Value>) -> Result<(), StorageError>,
     pub(crate) evaluate_scalar_expression: ScalarExpressionEvaluator,
     pub(crate) evaluate_scalar_predicate: ScalarPredicateEvaluator,
+    pub(crate) scalar_expression_is_jsonb:
+        fn(&str, &super::RowSchema) -> Result<bool, StorageError>,
 }
 
 impl Default for StorageValueHooks {
@@ -79,6 +81,7 @@ impl Default for StorageValueHooks {
                     "scalar index evaluation requires engine policy hooks".to_owned(),
                 ))
             },
+            scalar_expression_is_jsonb: |_, _| Ok(false),
             evaluate_scalar_predicate: |_, _, _| {
                 Err(StorageError::Unsupported(
                     "scalar predicate evaluation requires engine policy hooks".to_owned(),
@@ -89,6 +92,16 @@ impl Default for StorageValueHooks {
 }
 
 impl StorageValueHooks {
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_scalar_expression_jsonb_type(
+        mut self,
+        check: fn(&str, &super::RowSchema) -> Result<bool, StorageError>,
+    ) -> Self {
+        self.scalar_expression_is_jsonb = check;
+        self
+    }
+
     #[doc(hidden)]
     pub const fn new(
         decode_json: fn(&[u8]) -> Result<serde_json::Value, StorageError>,
@@ -106,6 +119,7 @@ impl StorageValueHooks {
             validate_graph_fields,
             evaluate_scalar_expression,
             evaluate_scalar_predicate,
+            scalar_expression_is_jsonb: |_, _| Ok(false),
         }
     }
 }

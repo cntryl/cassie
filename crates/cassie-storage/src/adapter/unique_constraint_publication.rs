@@ -91,7 +91,7 @@ impl Midge {
     ) -> Result<(), CassieError> {
         let previous =
             cassie_sql::attachment::rebind_attachment::<A, _>(self.load_constraints(collection)?);
-        let fields = constraints
+        let mut fields = constraints
             .iter()
             .filter(|constraint| {
                 crate::catalog::enforces_single_column_uniqueness(constraint, constraints)
@@ -105,6 +105,23 @@ impl Midge {
             })
             .cloned()
             .collect::<Vec<_>>();
+        if !fields.is_empty() {
+            let row_schema = self.row_schema(collection)?;
+            let is_jsonb = |constraint: &FieldConstraint<A>| {
+                super::scalar_indexes::is_jsonb_field(&row_schema, &constraint.field)
+            };
+            if fields.iter().any(is_jsonb) {
+                let indexes = self.list_indexes()?;
+                fields.retain(|constraint| {
+                    !is_jsonb(constraint) || !indexes.iter().any(|index| {
+                        index.collection == collection && index.backs_exact_jsonb_field(
+                            &constraint.field,
+                            constraint.unique_null_policy == cassie_core::catalog::declarations::UniqueNullPolicy::NotDistinct,
+                        )
+                    })
+                });
+            }
+        }
         if fields.is_empty() {
             return self.save_constraints_metadata(collection, constraints);
         }

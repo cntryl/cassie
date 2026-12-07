@@ -764,3 +764,93 @@ fn should_run_recursive_cte_with_tokio_postgres() {
         server.shutdown(connection).await;
     });
 }
+
+#[test]
+fn should_reject_boolean_arguments_during_int_routine_binding() {
+    // Arrange
+    use tokio_postgres::types::Type;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("typed-int-routine").await;
+        let (client, connection) = server.connect().await;
+        for sql in [
+            r#"CREATE FUNCTION compat_double(x INT) RETURNS INT IMMUTABLE AS "x * 2""#,
+            "CREATE TABLE routine_bool_input (flag BOOLEAN)",
+            "INSERT INTO routine_bool_input VALUES (TRUE)",
+        ] {
+            client
+                .batch_execute(sql)
+                .await
+                .expect("create a typed function and column input");
+        }
+
+        // Act
+        let literal = client
+            .simple_query("SELECT compat_double(TRUE)")
+            .await
+            .expect_err("simple-query binding rejects a Boolean literal");
+        let declared = client
+            .prepare_typed("SELECT compat_double($1)", &[Type::BOOL])
+            .await
+            .expect_err("Parse rejects a Boolean OID before any bind value");
+        let nested_column = client
+            .prepare("SELECT 1 + compat_double(flag) FROM routine_bool_input")
+            .await
+            .expect_err("nested expression binding rejects a Boolean column");
+        let controls = client
+            .prepare(
+                "SELECT compat_double(5), compat_double(TRUE::INT), compat_double(4::SMALLINT), \
+             compat_double(NULL), compat_double('3')",
+            )
+            .await
+            .expect("same session still describes allowed calls");
+        let row = client
+            .query_one(&controls, &[])
+            .await
+            .expect("read typed call controls");
+        let inferred = client
+            .prepare("SELECT compat_double($1)")
+            .await
+            .expect("infer the unknown parameter from the routine signature");
+        let inferred_result = client
+            .query_one(&inferred, &[&9_i32])
+            .await
+            .expect("bind inferred INT");
+        let explicit = client
+            .prepare_typed("SELECT compat_double($1::INT)", &[Type::BOOL])
+            .await
+            .expect("an explicit cast admits the Boolean parameter");
+        let cast_result = client
+            .query_one(&explicit, &[&true])
+            .await
+            .expect("bind cast Boolean");
+
+        // Assert
+        for error in [literal, declared, nested_column] {
+            assert_eq!(db_error(&error).code().code(), "42883");
+        }
+        for column in controls
+            .columns()
+            .iter()
+            .chain(inferred.columns())
+            .chain(explicit.columns())
+        {
+            assert_eq!(*column.type_(), Type::INT4);
+        }
+        assert_eq!(
+            (0..controls.columns().len())
+                .map(|index| row.get::<_, Option<i32>>(index))
+                .collect::<Vec<_>>(),
+            vec![Some(10), Some(2), Some(8), None, Some(6)],
+        );
+        assert_eq!(inferred.params(), [Type::INT4]);
+        assert_eq!(explicit.params(), [Type::BOOL]);
+        assert_eq!(inferred_result.get::<_, i32>(0), 18);
+        assert_eq!(cast_result.get::<_, i32>(0), 2);
+        drop(client);
+        server.shutdown(connection).await;
+    });
+}

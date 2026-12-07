@@ -17,6 +17,7 @@ use super::{Catalog, CatalogRevisions};
 mod heap;
 use heap::HeapBytes;
 mod database_scope;
+mod ddl_rebase;
 mod delta;
 mod exact_eq;
 mod projection_staleness;

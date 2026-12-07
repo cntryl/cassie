@@ -186,9 +186,9 @@
     ],
     "files": 1929,
     "rust_files": 1890,
-    "rust_test_declarations": 12092,
+    "rust_test_declarations": 12107,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12119,
+    "registered_rust_instances": 12134,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -32529,6 +32529,37 @@
       }
     },
     {
+      "id": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs::should_reject_boolean_arguments_during_int_routine_binding",
+      "name": "should_reject_boolean_arguments_during_int_routine_binding",
+      "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
+      "line": 769,
+      "end_line": 856,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility_matrix::should_reject_boolean_arguments_during_int_routine_binding"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "clients/tokio_postgres/matrix",
+        "directory": "tests/compatibility/clients/tokio_postgres/matrix",
+        "file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/compatibility/lifecycle/casts/catalog_identity_lookups.rs::should_report_missing_regclass_cast_with_undefined_table_sqlstate",
       "name": "should_report_missing_regclass_cast_with_undefined_table_sqlstate",
       "current_file": "tests/compatibility/lifecycle/casts/catalog_identity_lookups.rs",
@@ -36417,6 +36448,223 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_hide_uncommitted_table_drop_from_other_sessions_until_rollback"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_recover_both_disjoint_schema_rebuilds_after_reopen",
+      "name": "should_recover_both_disjoint_schema_rebuilds_after_reopen",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 322,
+      "end_line": 402,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_recover_both_disjoint_schema_rebuilds_after_reopen"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_discard_staged_catalog_changes_after_overlapping_commit",
+      "name": "should_discard_staged_catalog_changes_after_overlapping_commit",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 405,
+      "end_line": 458,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_discard_staged_catalog_changes_after_overlapping_commit"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_conflict_with_a_rebuilt_foreign_key_target_in_another_schema",
+      "name": "should_conflict_with_a_rebuilt_foreign_key_target_in_another_schema",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 461,
+      "end_line": 510,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_conflict_with_a_rebuilt_foreign_key_target_in_another_schema"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_conflict_when_ctas_source_changes_after_staging_the_output",
+      "name": "should_conflict_when_ctas_source_changes_after_staging_the_output",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 513,
+      "end_line": 560,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_conflict_when_ctas_source_changes_after_staging_the_output"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_preserve_revocation_during_disjoint_catalog_publication",
+      "name": "should_preserve_revocation_during_disjoint_catalog_publication",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 563,
+      "end_line": 637,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_preserve_revocation_during_disjoint_catalog_publication"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_publish_staged_table_membership_after_an_independent_create",
+      "name": "should_publish_staged_table_membership_after_an_independent_create",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 640,
+      "end_line": 710,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_publish_staged_table_membership_after_an_independent_create"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_preserve_disjoint_namespace_membership_during_concurrent_create",
+      "name": "should_preserve_disjoint_namespace_membership_during_concurrent_create",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 713,
+      "end_line": 738,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_preserve_disjoint_namespace_membership_during_concurrent_create"
         }
       ],
       "attributes": [
@@ -40664,6 +40912,192 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::ddl_extensions::index_contracts::reindex_options::should_reject_reindex_inside_an_explicit_transaction"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/indexes",
+        "directory": "tests/compatibility/lifecycle/indexes",
+        "file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_enforce_exact_jsonb_uniqueness_at_publication",
+      "name": "should_enforce_exact_jsonb_uniqueness_at_publication",
+      "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+      "line": 218,
+      "end_line": 271,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::index_contracts::reindex_options::should_enforce_exact_jsonb_uniqueness_at_publication"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/indexes",
+        "directory": "tests/compatibility/lifecycle/indexes",
+        "file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_serialize_concurrent_writes_to_equivalent_jsonb_keys",
+      "name": "should_serialize_concurrent_writes_to_equivalent_jsonb_keys",
+      "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+      "line": 274,
+      "end_line": 346,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::index_contracts::reindex_options::should_serialize_concurrent_writes_to_equivalent_jsonb_keys"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/indexes",
+        "directory": "tests/compatibility/lifecycle/indexes",
+        "file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows",
+      "name": "should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows",
+      "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+      "line": 444,
+      "end_line": 542,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::index_contracts::reindex_options::should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/indexes",
+        "directory": "tests/compatibility/lifecycle/indexes",
+        "file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_attach_exact_jsonb_uniqueness_to_existing_rows",
+      "name": "should_attach_exact_jsonb_uniqueness_to_existing_rows",
+      "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+      "line": 545,
+      "end_line": 573,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::index_contracts::reindex_options::should_attach_exact_jsonb_uniqueness_to_existing_rows"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/indexes",
+        "directory": "tests/compatibility/lifecycle/indexes",
+        "file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_enforce_exact_jsonb_uniqueness_for_expression_keys",
+      "name": "should_enforce_exact_jsonb_uniqueness_for_expression_keys",
+      "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+      "line": 576,
+      "end_line": 626,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::index_contracts::reindex_options::should_enforce_exact_jsonb_uniqueness_for_expression_keys"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/indexes",
+        "directory": "tests/compatibility/lifecycle/indexes",
+        "file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/indexes/reindex_options.rs::should_resolve_nullable_jsonb_conflict_targets_inside_a_transaction",
+      "name": "should_resolve_nullable_jsonb_conflict_targets_inside_a_transaction",
+      "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
+      "line": 629,
+      "end_line": 666,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::index_contracts::reindex_options::should_resolve_nullable_jsonb_conflict_targets_inside_a_transaction"
         }
       ],
       "attributes": [
@@ -47453,6 +47887,37 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::session_transaction::unique_conflict_commit::should_rollback_modifying_cte_side_effect_when_resumed_insert_conflicts"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/unique_conflict_commit.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/transactions/unique_conflict_commit.rs::should_wait_for_the_owner_of_an_equivalent_jsonb_constraint_key",
+      "name": "should_wait_for_the_owner_of_an_equivalent_jsonb_constraint_key",
+      "current_file": "tests/compatibility/lifecycle/transactions/unique_conflict_commit.rs",
+      "line": 515,
+      "end_line": 581,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::session_transaction::unique_conflict_commit::should_wait_for_the_owner_of_an_equivalent_jsonb_constraint_key"
         }
       ],
       "attributes": [
@@ -378522,9 +378987,9 @@
       "current_file": "tests/compatibility/clients/tokio_postgres/matrix/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 766,
-      "sha256": "3a6fb7e319f606ef312bf2e387d5cdb469ce95f362bf50f12b0c62364b3854f8",
-      "test_declarations": 14,
+      "lines": 856,
+      "sha256": "eb37429e6ac7a064f08be67524e18ebc897c59e3e58f789cf4c5658d57cd5f47",
+      "test_declarations": 15,
       "registered_suites": [
         "compatibility"
       ],
@@ -379150,9 +379615,9 @@
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 287,
-      "sha256": "d25084c96d0614e16b67b6c54db8a0384995f16a60b2fc9fd47006f12fcde7c4",
-      "test_declarations": 3,
+      "lines": 738,
+      "sha256": "041fc9aba16739e07f587940a3639ed2ac8f686ee1314d6b0c7876e0105212d1",
+      "test_declarations": 10,
       "registered_suites": [
         "compatibility"
       ],
@@ -379675,9 +380140,9 @@
       "current_file": "tests/compatibility/lifecycle/indexes/reindex_options.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 215,
-      "sha256": "19f3ddb71554b6eb77d393e0686198ffdf8fd808ee6834c88ef9141751198891",
-      "test_declarations": 3,
+      "lines": 666,
+      "sha256": "5dab6f5fa7ef8804a7c046c7d5d90d002db3a0e2e3642e9b0716977659466185",
+      "test_declarations": 9,
       "registered_suites": [
         "compatibility"
       ],
@@ -380631,9 +381096,9 @@
       "current_file": "tests/compatibility/lifecycle/transactions/unique_conflict_commit.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 512,
-      "sha256": "fe8c08bc628ee3fc136b01b8b6ca2885950101f81890e07ab5d4fabc453c73e4",
-      "test_declarations": 4,
+      "lines": 581,
+      "sha256": "0783e46f4cb5ee6eae6a2c85059dbf79181c9ed98bbfd24f73016c7af67dcd49",
+      "test_declarations": 5,
       "registered_suites": [
         "compatibility"
       ],

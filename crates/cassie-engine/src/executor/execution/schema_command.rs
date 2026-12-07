@@ -649,6 +649,7 @@ fn alter_table_add_constraint(
                         .midge
                         .put_index_with_held_collection_gate(index)
                         .map_err(QueryError::from)?;
+                    super::schema_creation::refresh_jsonb_index_generation(cassie, index)?;
                 }
                 cassie
                     .midge

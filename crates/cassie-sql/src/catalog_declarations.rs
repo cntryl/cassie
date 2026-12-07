@@ -47,6 +47,7 @@ pub struct IndexMeta {
 }
 
 impl IndexMeta {
+    const JSONB_KEY_VERSION_OPTION: &'static str = "__cassie_jsonb_key_version";
     const STORAGE_ID_OPTION: &'static str = "__cassie_storage_id";
     const RELATION_ID_OPTION: &'static str = "__cassie_relation_id";
     const CATALOG_OID_OPTION: &'static str = "__cassie_catalog_oid";
@@ -159,6 +160,30 @@ impl IndexMeta {
                     .key_option(position, "nulls")
                     .is_none_or(|value| value.eq_ignore_ascii_case("last"))
         })
+    }
+
+    #[must_use]
+    pub fn jsonb_key_version(&self) -> Option<&str> {
+        self.options
+            .get(Self::JSONB_KEY_VERSION_OPTION)
+            .map(String::as_str)
+    }
+
+    /// A direct unique index can own a matching column constraint reservation.
+    #[must_use]
+    pub fn backs_exact_jsonb_field(&self, field: &str, nulls_not_distinct: bool) -> bool {
+        self.jsonb_key_version() == Some("1")
+            && self.unique
+            && self.kind == IndexKind::Scalar
+            && self.predicate.is_none()
+            && self.expressions.is_empty()
+            && (!nulls_not_distinct || self.nulls_not_distinct())
+            && self.normalized_fields().as_slice() == [field]
+    }
+
+    pub fn use_exact_jsonb_keys(&mut self) {
+        self.options
+            .insert(Self::JSONB_KEY_VERSION_OPTION.into(), "1".into());
     }
 
     #[must_use]

@@ -231,7 +231,7 @@ fn scalar_index_read_spec(
         return Ok(None);
     }
 
-    let indexes = cassie.catalog.list_indexes(&projected.collection);
+    let indexes = cassie.catalog.list_query_indexes(&projected.collection);
     let not_null_fields = cassie.catalog.not_null_fields(&projected.collection);
     let physical = physical.filter(|physical| physical.collection == projected.collection);
     let (index_name, covered_index) = if let Some(physical) = physical {

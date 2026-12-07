@@ -159,7 +159,8 @@ fn should_fail_current_owner_after_savepoint_restoration_error() {
         &collection,
         "id",
         &[serde_json::json!({"id": 7})],
-    );
+    )
+    .expect("collect unique keys");
     assert!(!keys.is_empty());
     let owner = session.transaction_unique_owner_id();
     assert!(matches!(
@@ -301,7 +302,8 @@ fn should_preserve_later_recovery_after_old_savepoint_restoration_error() {
         &collection,
         "id",
         &[serde_json::json!({"id": 7})],
-    );
+    )
+    .expect("collect unique keys");
     assert!(!keys.is_empty());
     let owner = session.transaction_unique_owner_id();
     assert!(matches!(

@@ -657,6 +657,9 @@ impl Midge {
             })
             .cloned()
             .collect::<Vec<_>>();
+        for index in &unique_scalar_indexes {
+            self.require_current_jsonb_unique_index(index, &row_schema)?;
+        }
         let time_series_indexes = indexes
             .iter()
             .filter(|index| index.collection == collection && index.kind == IndexKind::TimeSeries)

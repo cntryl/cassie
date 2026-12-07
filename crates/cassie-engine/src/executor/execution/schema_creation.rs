@@ -176,6 +176,40 @@ pub(super) fn preserve_or_assign_index_catalog_oid(
     assign_index_catalog_oid(cassie, index)
 }
 
+/// Preserves planner-visible names and annotations while copying the new
+/// JSONB generation identity from the owning storage record.
+pub(super) fn copy_jsonb_index_generation(
+    index: &mut IndexMeta,
+    stored: &IndexMeta,
+) -> Result<(), cassie_storage::StorageError> {
+    if stored.jsonb_key_version() == Some("1") {
+        let (Some(relation), Some(generation)) = (stored.relation_id(), stored.storage_id()) else {
+            return Err(cassie_storage::StorageError::Parse(format!(
+                "JSONB index '{}' has no published physical identity",
+                stored.name,
+            )));
+        };
+        index.set_storage_ids(relation, generation);
+        index
+            .set_reservation_generation(generation)
+            .map_err(cassie_storage::StorageError::Parse)?;
+        index.use_exact_jsonb_keys();
+    }
+    Ok(())
+}
+
+pub(super) fn refresh_jsonb_index_generation(
+    cassie: &Cassie,
+    index: &mut IndexMeta,
+) -> Result<(), QueryError> {
+    if index.unique && cassie.catalog.index_has_jsonb_keys(index) {
+        if let Some(stored) = cassie.midge.get_index(&index.collection, &index.name)? {
+            copy_jsonb_index_generation(index, &stored)?;
+        }
+    }
+    Ok(())
+}
+
 /// Persists the indexes of a new table. A retry after a failed publication
 /// completes the journal the earlier attempt prepared rather than reusing its
 /// index name.
@@ -189,13 +223,12 @@ fn persist_initial_indexes(
             .recover_prepared_index_with_held_collection_gate(&index.collection, &index.name)
             .map_err(|error| QueryError::General(error.to_string()))?;
         preserve_or_assign_index_catalog_oid(cassie, index)?;
-        if recovered {
-            continue;
+        if !recovered {
+            cassie
+                .midge
+                .put_index_with_held_collection_gate(index)
+                .map_err(QueryError::from)?;
         }
-        cassie
-            .midge
-            .put_index_with_held_collection_gate(index)
-            .map_err(|error| QueryError::General(error.to_string()))?;
     }
     Ok(())
 }
@@ -290,7 +323,8 @@ fn create_table_gated(
             .collect(),
         constraints,
     );
-    for index in initial_indexes {
+    for mut index in initial_indexes {
+        refresh_jsonb_index_generation(cassie, &mut index)?;
         cassie.catalog.register_index(index);
     }
     for comment in published_comments {
@@ -865,6 +899,7 @@ pub(super) fn create_index(
         cassie.put_vector_index_with_backfill(&vector, Some(&metadata))?;
     } else {
         cassie.midge.put_index(&metadata)?;
+        refresh_jsonb_index_generation(cassie, &mut metadata)?;
         cassie.catalog.register_index(metadata);
     }
     if logical_table != storage_table {

@@ -7,6 +7,17 @@ pub trait ScalarExpressionEvaluator {
     /// The evaluator's owning-layer error type.
     type Error;
 
+    /// Identifies the declared type before an evaluated SQL NULL is erased.
+    /// # Errors
+    /// Returns the owning-layer type-inference error.
+    fn is_jsonb(
+        &self,
+        _raw: &str,
+        _schema: &crate::row_blob::RowSchema,
+    ) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+
     /// Evaluates the serialized expression without exposing its syntax here.
     /// # Errors
     /// Returns the evaluator error or reports that a value cannot be represented as a scalar index key.
@@ -38,6 +49,31 @@ pub fn evaluate_expression_index_values<Evaluator>(
 where
     Evaluator: ScalarExpressionEvaluator,
 {
+    evaluate_expression_index_values_with(
+        expressions,
+        row,
+        nulls_not_distinct,
+        evaluator,
+        |_, value| value_to_json(value).map_err(ScalarExpressionEvaluationError::UnsupportedValue),
+    )
+}
+
+pub(crate) fn evaluate_expression_index_values_with<Evaluator>(
+    expressions: &[String],
+    row: &[(String, Value)],
+    nulls_not_distinct: bool,
+    evaluator: &Evaluator,
+    mut convert: impl FnMut(
+        &str,
+        Value,
+    ) -> Result<
+        serde_json::Value,
+        ScalarExpressionEvaluationError<Evaluator::Error>,
+    >,
+) -> Result<Option<Vec<serde_json::Value>>, ScalarExpressionEvaluationError<Evaluator::Error>>
+where
+    Evaluator: ScalarExpressionEvaluator,
+{
     let mut values = Vec::with_capacity(expressions.len());
     for expression in expressions {
         let value = evaluator
@@ -46,13 +82,12 @@ where
         if matches!(value, Value::Null) && !nulls_not_distinct {
             return Ok(None);
         }
-        values
-            .push(value_to_json(value).map_err(ScalarExpressionEvaluationError::UnsupportedValue)?);
+        values.push(convert(expression, value)?);
     }
     Ok(Some(values))
 }
 
-fn value_to_json(value: Value) -> Result<serde_json::Value, String> {
+pub(crate) fn value_to_json(value: Value) -> Result<serde_json::Value, String> {
     match value {
         Value::Null => Ok(serde_json::Value::Null),
         Value::Bool(value) => Ok(serde_json::Value::Bool(value)),

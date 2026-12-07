@@ -11,6 +11,25 @@ impl Midge {
         values: &[serde_json::Value],
     ) -> Result<Option<String>, CassieError> {
         let collection = self.canonical_collection_name(collection);
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let schema = Self::row_schema_from_descriptor_tx(&tx, &collection)?;
+        let stored;
+        let index =
+            if index.jsonb_key_version().is_some() || self.has_jsonb_scalar_key(index, &schema)? {
+                stored = Self::lookup_index_from_tx(&tx, &collection, &index.name)?;
+                let resolved = stored.as_ref().unwrap_or(index);
+                self.require_current_jsonb_unique_index(resolved, &schema)?;
+                if index.jsonb_key_version() != resolved.jsonb_key_version()
+                    || index
+                        .storage_id()
+                        .is_some_and(|id| resolved.storage_id() != Some(id))
+                {
+                    return Err(CassieError::LegacyJsonbIndex(index.name.clone()));
+                }
+                resolved
+            } else {
+                index
+            };
         let key = key_encoding::unique_index_reservation_key_for(
             &collection,
             index
@@ -18,7 +37,6 @@ impl Midge {
                 .map_err(CassieError::Parse)?,
             values,
         )?;
-        let tx = self.begin_data_readonly_tx_for(&collection)?;
         let Some(owner) = tx.get(&key).map_err(CassieError::from)? else {
             return Ok(None);
         };

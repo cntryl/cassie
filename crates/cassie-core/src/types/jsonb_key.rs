@@ -103,6 +103,19 @@ impl Number {
         })
     }
 
+    /// Sparse decimal text, with exactly one spelling per JSONB number.
+    #[must_use]
+    pub fn canonical_json(&self) -> String {
+        if self.sign == 0 {
+            return "0".into();
+        }
+        let prefix = if self.sign < 0 { "-" } else { "" };
+        let NumericKey::Finite { exponent, .. } = &self.native else {
+            unreachable!("JSON numbers are finite");
+        };
+        format!("{prefix}{}e{exponent}", self.digits)
+    }
+
     /// Backing retained by this coefficient key.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {

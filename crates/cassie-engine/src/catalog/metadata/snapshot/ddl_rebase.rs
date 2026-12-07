@@ -1,0 +1,324 @@
+//! Conflict scopes for ordinary transactional table and schema publication.
+
+use std::collections::{BTreeSet, HashMap};
+
+use super::database_scope::{matches_map, name_may_belong_to};
+use super::{sequence_definition_exact_eq, Catalog, CatalogReadGuards, ExactMetadataEq};
+use crate::app::CassieError;
+use crate::catalog::scope::{RelationId, SchemaId};
+use crate::catalog::{DatabaseMeta, FieldConstraint};
+use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+
+impl Catalog {
+    /// The scoped base and both candidate catalogs are stable while the caller
+    /// owns the publication gates. Cases with untracked dependencies keep the
+    /// original database-wide conflict boundary.
+    pub(crate) fn can_rebase_table_publication(
+        &self,
+        base: &Self,
+        staged: &Self,
+        owner: &DatabaseMeta,
+        row_collections: &[String],
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, CassieError> {
+        let (live, base, staged) = loop {
+            controls.check_interruption()?;
+            if let (Some(live), Some(base), Some(staged)) = (
+                CatalogReadGuards::try_from(self),
+                CatalogReadGuards::try_from(base),
+                CatalogReadGuards::try_from(staged),
+            ) {
+                break (live, base, staged);
+            }
+            std::thread::yield_now();
+        };
+        let mut pending = PublicationScope::new(controls)?;
+        let mut published = PublicationScope::new(controls)?;
+        if !base.collect_table_changes(&staged, owner, controls, &mut pending)?
+            || !base.collect_table_changes(&live, owner, controls, &mut published)?
+            || pending.changed.is_empty()
+        {
+            return Ok(false);
+        }
+        for collection in row_collections {
+            controls.check_interruption()?;
+            if !pending.record_relation(collection, false)? {
+                return Ok(false);
+            }
+        }
+        Ok(pending.changed.is_disjoint(&published.dependencies)
+            && published.changed.is_disjoint(&pending.dependencies))
+    }
+}
+
+struct PublicationScope {
+    changed: BTreeSet<String>,
+    dependencies: BTreeSet<String>,
+    memory: QueryMemoryReservation,
+}
+
+impl PublicationScope {
+    fn new(controls: &QueryExecutionControls) -> Result<Self, CassieError> {
+        Ok(Self {
+            changed: BTreeSet::new(),
+            dependencies: BTreeSet::new(),
+            memory: controls.reserve_query_memory(0)?,
+        })
+    }
+
+    fn record(&mut self, schema: &SchemaId, changed: bool) -> Result<bool, CassieError> {
+        let schema = schema.canonical_name();
+        Self::insert(&mut self.dependencies, &schema, &mut self.memory)?;
+        if changed {
+            Self::insert(&mut self.changed, &schema, &mut self.memory)?;
+        }
+        Ok(true)
+    }
+
+    fn insert(
+        set: &mut BTreeSet<String>,
+        schema: &str,
+        memory: &mut QueryMemoryReservation,
+    ) -> Result<(), CassieError> {
+        if !set.contains(schema) {
+            memory.try_grow(
+                crate::runtime::accounted::json::JSON_MAP_ENTRY_BYTES.saturating_add(schema.len()),
+            )?;
+            set.insert(schema.to_owned());
+        }
+        Ok(())
+    }
+
+    fn record_relation(&mut self, name: &str, changed: bool) -> Result<bool, CassieError> {
+        match RelationId::parse_canonical(name) {
+            Some(relation) => self.record(&relation.schema_id(), changed),
+            // Embedded catalog keys without a canonical scope cannot be
+            // classified as independent SQL changes.
+            None => Ok(false),
+        }
+    }
+
+    fn record_constraints(&mut self, constraints: &[FieldConstraint]) -> Result<bool, CassieError> {
+        for constraint in constraints {
+            // Unbound expressions can refer to objects outside their schema.
+            if constraint.check.is_some() || constraint.default_expression.is_some() {
+                return Ok(false);
+            }
+            for relation in [&constraint.references_table, &constraint.default_sequence]
+                .into_iter()
+                .flatten()
+            {
+                if !self.record_relation(relation, false)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn visit_changed<V>(
+    before: &HashMap<String, V>,
+    after: &HashMap<String, V>,
+    include: impl Fn(&str, &V) -> bool,
+    equal: impl Fn(&V, &V, &QueryExecutionControls) -> Result<bool, CassieError>,
+    controls: &QueryExecutionControls,
+    mut visit: impl FnMut(&str, &V) -> Result<bool, CassieError>,
+) -> Result<bool, CassieError> {
+    for (key, old) in before {
+        controls.check_interruption()?;
+        if !include(key, old) {
+            continue;
+        }
+        if let Some(new) = after.get(key) {
+            if equal(old, new, controls)? {
+                continue;
+            }
+            if !visit(key, new)? {
+                return Ok(false);
+            }
+        }
+        if !visit(key, old)? {
+            return Ok(false);
+        }
+    }
+    for (key, new) in after {
+        controls.check_interruption()?;
+        if !before.contains_key(key) && include(key, new) && !visit(key, new)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+impl CatalogReadGuards<'_> {
+    fn collect_table_changes(
+        &self,
+        after: &Self,
+        owner: &DatabaseMeta,
+        controls: &QueryExecutionControls,
+        scope: &mut PublicationScope,
+    ) -> Result<bool, CassieError> {
+        if !self.matches_untracked_dependencies(after, owner, controls)? {
+            return Ok(false);
+        }
+        let database = owner.name.as_str();
+        let relation = |name: &str| name_may_belong_to(name, database, false);
+        macro_rules! collect {
+            ($field:ident) => {
+                collect!($field, |key, _| relation(key), |key, _| scope
+                    .record_relation(key, true));
+            };
+            ($field:ident, $include:expr, $visit:expr) => {
+                collect!($field, $include, $visit, ExactMetadataEq::exact_eq);
+            };
+            ($field:ident, $include:expr, $visit:expr, $equal:path) => {
+                if !visit_changed(
+                    &self.$field,
+                    &after.$field,
+                    $include,
+                    $equal,
+                    controls,
+                    $visit,
+                )? {
+                    return Ok(false);
+                }
+            };
+        }
+        collect!(collections);
+        collect!(cardinality);
+        collect!(projections, |key, _| relation(key), |key, projection| {
+            Ok(
+                projection.kind == crate::catalog::ProjectionKind::Collection
+                    && projection.materialized.is_none()
+                    && scope.record_relation(key, true)?,
+            )
+        });
+        collect!(schemas, |key, _| relation(key), |key, schema| {
+            // Table row types can depend on another table's declaration.
+            for field in &schema.fields {
+                controls.check_interruption()?;
+                let mut kind = &field.data_type;
+                while let crate::types::DataType::Array(inner) = kind {
+                    controls.check_interruption()?;
+                    kind = inner;
+                }
+                if matches!(kind, crate::types::DataType::Composite(_)) {
+                    return Ok(false);
+                }
+            }
+            scope.record_relation(key, true)
+        });
+        collect!(
+            namespaces,
+            |key, _| name_may_belong_to(key, database, true),
+            |key, _| {
+                match SchemaId::parse_canonical(key) {
+                    Some(schema) => scope.record(&schema, true),
+                    None => Ok(false),
+                }
+            }
+        );
+        collect!(
+            indexes,
+            |_, value| relation(&value.collection),
+            |_, index| {
+                if !index.expressions.is_empty() || index.predicate.is_some() {
+                    return Ok(false);
+                }
+                scope.record_relation(&index.collection, true)
+            }
+        );
+        collect!(
+            sequences,
+            |key, _| relation(key),
+            |key, sequence| {
+                if let Some(owned) = &sequence.owned_by {
+                    if !scope.record_relation(&owned.table, false)? {
+                        return Ok(false);
+                    }
+                }
+                scope.record_relation(key, true)
+            },
+            sequence_definition_exact_eq
+        );
+        collect!(constraints, |key, _| relation(key), |key, constraints| {
+            Ok(scope.record_relation(key, true)? && scope.record_constraints(constraints)?)
+        });
+        self.collect_stable_constraint_dependencies(after, database, controls, scope)
+    }
+
+    fn matches_untracked_dependencies(
+        &self,
+        after: &Self,
+        owner: &DatabaseMeta,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, CassieError> {
+        let database = owner.name.as_str();
+        if after.databases.get(database) != Some(owner)
+            || !self.roles.exact_eq(&after.roles, controls)?
+        {
+            return Ok(false);
+        }
+        let relation = |name: &str| name_may_belong_to(name, database, false);
+        macro_rules! unchanged {
+            ($field:ident, $include:expr) => {
+                if !matches_map(
+                    &self.$field,
+                    &after.$field,
+                    $include,
+                    ExactMetadataEq::exact_eq,
+                    controls,
+                )? {
+                    return Ok(false);
+                }
+            };
+        }
+        // These maps can have incoming dependencies, including targets in
+        // another schema, that cannot be represented by table ownership alone.
+        unchanged!(views, |_, value| relation(&value.name));
+        unchanged!(functions, |_, value| relation(&value.name));
+        unchanged!(procedures, |_, value| relation(&value.name));
+        unchanged!(composite_types, |_, value| relation(&value.name));
+        unchanged!(domain_types, |_, value| relation(&value.name));
+        unchanged!(enum_types, |_, value| relation(&value.name));
+        unchanged!(property_graphs, |_, value| relation(&value.name));
+        unchanged!(rollups, |_, value| relation(&value.name));
+        unchanged!(retention_policies, |_, value| relation(&value.name));
+        unchanged!(vector_indexes, |_, value| relation(&value.collection));
+        unchanged!(extensions, |_, value| value.database == database);
+        unchanged!(object_comments, |_, value| value
+            .address
+            .database
+            .eq_ignore_ascii_case(database));
+        unchanged!(role_object_grants, |_, value| value.database_family
+            == owner.physical_family);
+
+        Ok(true)
+    }
+
+    fn collect_stable_constraint_dependencies(
+        &self,
+        after: &Self,
+        database: &str,
+        controls: &QueryExecutionControls,
+        scope: &mut PublicationScope,
+    ) -> Result<bool, CassieError> {
+        for (name, constraints) in &*after.constraints {
+            controls.check_interruption()?;
+            if !name_may_belong_to(name, database, false) || !self.constraints.contains_key(name) {
+                continue;
+            }
+            if let Some(relation) = RelationId::parse_canonical(name) {
+                if scope
+                    .changed
+                    .contains(&relation.schema_id().canonical_name())
+                    && !scope.record_constraints(constraints)?
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+}

@@ -191,6 +191,11 @@ impl From<cassie_storage::StorageError> for crate::app::CassieError {
             StorageError::Execution(message) => Self::Execution(message),
             StorageError::InvalidQuery(message) => Self::InvalidQuery(message),
             StorageError::InvalidParameterValue(message) => Self::InvalidParameterValue(message),
+            StorageError::LegacyJsonbIndex(name) => crate::app::DiagnosticError::new(
+                "55000",
+                format!("JSONB index '{name}' uses legacy keys; REINDEX it before writing"),
+            )
+            .into(),
             StorageError::Unsupported(message) => Self::Unsupported(message),
             StorageError::InvalidVector(message) => Self::InvalidVector(message),
             StorageError::ResourceLimit(message) => Self::ResourceLimit(message),
@@ -344,6 +349,7 @@ pub(crate) fn engine_storage_value_hooks() -> cassie_storage::adapter::StorageVa
         crate::midge::scalar_expression::evaluate_stored_expression,
         crate::midge::scalar_expression::evaluate_stored_predicate,
     )
+    .with_scalar_expression_jsonb_type(crate::midge::scalar_expression::storage_expression_is_jsonb)
 }
 
 fn decode_storage_json(bytes: &[u8]) -> Result<serde_json::Value, cassie_storage::StorageError> {

@@ -486,6 +486,8 @@ pub use query_scan_control::{
 };
 mod repair;
 mod scalar_indexes;
+#[doc(hidden)]
+pub use scalar_indexes::exact_jsonb_index_key;
 pub use scalar_indexes::{canonical_field_value, index_key_field_value};
 mod storage_config;
 pub use scalar_indexes::{ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest};

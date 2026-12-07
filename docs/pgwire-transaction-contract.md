@@ -75,7 +75,9 @@ tracks non-null values from single-column PRIMARY KEY and UNIQUE constraints
 staged by plain SQL `INSERT`, `UPDATE`, `DELETE`, and `MERGE` in an explicit READ
 COMMITTED transaction. A competing plain SQL `INSERT` for the same key waits
 until its owner commits, rolls back, disconnects, or rolls back to a savepoint
-that removed the staged value. `UPDATE` and `MERGE` claim both pre-write and
+that removed the staged value. JSONB keys use exact JSONB equality when claiming
+ownership and checking for duplicates, including equivalent numeric spellings
+within nested documents. `UPDATE` and `MERGE` claim both pre-write and
 staged post-write unique values; `DELETE` and `MERGE`-delete retain the
 pre-write values until the transaction resolves. The claim is made after the
 statement batch is prepared and before it is published. The waiter releases
@@ -438,9 +440,19 @@ unrelated metadata. For genuine transactional DDL, catalog publication checks
 the metadata of the database that owns the staged writes, its physical family
 identity, and shared authorization dependencies. If another database publishes
 first, Cassie checks those dependencies before writing durable changes and
-installs only the owning catalog records after commit. Changes to the owning
-database's dependencies still fail with `40001`. Writable `REPEATABLE READ`
-DDL uses the same database boundary for definition checks before binding.
+installs only the owning catalog records after commit. For ordinary schema and
+table creation and drop, a concurrent change can also commit within the same
+database when each change is independent of the other's schema and recorded
+collection dependencies. Cassie validates both changes under the publication
+gate, composes the transaction's catalog changes over the latest committed
+catalog, and installs the result only after the staged storage changes commit.
+Collection and namespace directory updates retain other committed memberships.
+The durable transaction asserts the latest directory preimages and the original
+preimages for individual staged objects.
+Changes to overlapping schemas, dependent objects, authorization metadata, or
+DDL with additional untracked dependencies retain the retryable `40001`
+behavior. Writable `REPEATABLE READ` DDL uses the database boundary for
+definition checks before binding.
 Standalone implicit `CREATE TABLE` without `LIKE` or `AS` stages the owning
 database's catalog records so setup avoids copying unrelated table metadata.
 Cassie does not replay explicit user transactions. The concurrent

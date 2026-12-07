@@ -27,7 +27,7 @@ pub(super) fn probe_scalar_equality(
     }
     let Some(index) = cassie
         .catalog
-        .list_indexes(collection)
+        .list_query_indexes(collection)
         .into_iter()
         .find(|index| {
             index.kind == crate::catalog::IndexKind::Scalar

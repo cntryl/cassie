@@ -11,6 +11,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 mod codec;
+mod jsonb_keys;
+pub use jsonb_keys::exact_jsonb_index_key;
+pub(super) use jsonb_keys::is_jsonb_field;
 mod reservation_owner;
 mod scan;
 
@@ -42,10 +45,15 @@ type EvaluateScalarExpression = fn(&str, &str, &[(String, Value)]) -> Result<Val
 struct ScalarExpressionHook<'a> {
     index_name: &'a str,
     evaluate: EvaluateScalarExpression,
+    is_jsonb: fn(&str, &RowSchema) -> Result<bool, CassieError>,
 }
 
 impl ScalarExpressionEvaluator for ScalarExpressionHook<'_> {
     type Error = CassieError;
+
+    fn is_jsonb(&self, raw: &str, schema: &RowSchema) -> Result<bool, CassieError> {
+        (self.is_jsonb)(raw, schema)
+    }
 
     fn evaluate(
         &self,
@@ -63,6 +71,7 @@ pub(super) fn scalar_expression_evaluator<'a>(
     ScalarExpressionHook {
         index_name,
         evaluate: hooks.evaluate_scalar_expression,
+        is_jsonb: hooks.scalar_expression_is_jsonb,
     }
 }
 
@@ -178,11 +187,32 @@ impl Midge {
     ///
     /// Returns an error when the current scalar index cannot be read or rebuilt.
     pub fn rebuild_scalar_index_for_index(&self, index: &IndexMeta) -> Result<(), CassieError> {
+        self.rebuild_scalar_generation(index, false)
+    }
+
+    /// Rebuilds the installed index and upgrades a legacy JSONB generation.
+    /// # Errors
+    /// Returns a conflict, key conversion, resource, or storage error.
+    pub fn reindex_scalar_index_for_index(&self, index: &IndexMeta) -> Result<(), CassieError> {
+        self.rebuild_scalar_generation(index, true)
+    }
+
+    fn rebuild_scalar_generation(
+        &self,
+        index: &IndexMeta,
+        upgrade_jsonb: bool,
+    ) -> Result<(), CassieError> {
         let write_gate = self.collection_write_gate(&index.collection);
         let _write_guard = write_gate.lock();
         let Some(current_index) = self.get_index(&index.collection, &index.name)? else {
             return Ok(());
         };
+        if upgrade_jsonb {
+            let row_schema = self.row_schema(&current_index.collection)?;
+            if self.legacy_jsonb_unique_index(&current_index, &row_schema)? {
+                return self.rebuild_legacy_jsonb_index(&current_index, &row_schema);
+            }
+        }
         self.rebuild_scalar_index_for_index_locked(&current_index)
     }
 
@@ -192,8 +222,8 @@ impl Midge {
             return Ok(());
         }
 
-        let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
         let row_schema = self.row_schema(&index.collection)?;
+        let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
         let (relation_id, index_id) = Self::scalar_index_storage_ids(index)?;
         let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
         Self::delete_keys_with_prefix(
@@ -251,45 +281,58 @@ impl Midge {
         for (batch_index, range) in scalar_index_build_ranges(rows.len()).enumerate() {
             let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
             for row in &rows[range] {
-                let canonical = scalar_index_canonical_payload(&row_schema, &row.payload);
-                let reservation_values = if index.unique
-                    && Self::payload_matches_scalar_index_predicate(
-                        index,
-                        &canonical,
-                        &row_schema,
-                        self.value_hooks().evaluate_scalar_predicate,
-                    )? {
-                    let evaluator = scalar_expression_evaluator(&index.name, &self.value_hooks());
-                    Self::scalar_index_key_values(index, &canonical, &row_schema, &evaluator)?
-                } else {
-                    None
-                };
-                if let Some(values) = reservation_values {
-                    let reservation = key_encoding::unique_index_reservation_key_for(
-                        &index.collection,
-                        index
-                            .reservation_identity_details()
-                            .map_err(CassieError::Parse)?,
-                        &values,
-                    )?;
-                    tx.put(reservation, row.id.as_bytes().to_vec(), None)
-                        .map_err(CassieError::from)?;
-                }
-                if let Some((key, value)) = Self::scalar_index_entry(
+                Self::write_prepared_scalar_index_row(
+                    &mut tx,
                     index,
-                    &row.id,
-                    &canonical,
+                    row,
                     &row_schema,
                     &self.value_hooks(),
-                )? {
-                    tx.put(key, value, None).map_err(CassieError::from)?;
-                }
+                )?;
             }
             tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
             if should_flush_scalar_index_batch(batch_index + 1, batch_count) {
                 self.flush_data_family_for_collection(&index.collection)?;
             }
+        }
+        Ok(())
+    }
+
+    fn write_prepared_scalar_index_row(
+        tx: &mut super::AdapterTransaction,
+        index: &IndexMeta,
+        row: &super::DocumentRef,
+        row_schema: &RowSchema,
+        hooks: &StorageValueHooks,
+    ) -> Result<(), CassieError> {
+        let canonical = scalar_index_canonical_payload(row_schema, &row.payload);
+        if index.unique
+            && Self::payload_matches_scalar_index_predicate(
+                index,
+                &canonical,
+                row_schema,
+                hooks.evaluate_scalar_predicate,
+            )?
+        {
+            let evaluator = scalar_expression_evaluator(&index.name, hooks);
+            if let Some(values) =
+                Self::scalar_index_key_values(index, &canonical, row_schema, &evaluator)?
+            {
+                let reservation = key_encoding::unique_index_reservation_key_for(
+                    &index.collection,
+                    index
+                        .reservation_identity_details()
+                        .map_err(CassieError::Parse)?,
+                    &values,
+                )?;
+                tx.put(reservation, row.id.as_bytes().to_vec(), None)
+                    .map_err(CassieError::from)?;
+            }
+        }
+        if let Some((key, value)) =
+            Self::scalar_index_entry(index, &row.id, &canonical, row_schema, hooks)?
+        {
+            tx.put(key, value, None).map_err(CassieError::from)?;
         }
         Ok(())
     }
@@ -445,7 +488,7 @@ impl Midge {
     /// # Errors
     ///
     /// Returns a typed expression-evaluation or persisted key-conversion error.
-    pub fn scalar_index_key_values<E>(
+    pub fn scalar_index_key_values<E: From<CassieError>>(
         index: &IndexMeta,
         payload: &serde_json::Value,
         row_schema: &RowSchema,
@@ -453,19 +496,33 @@ impl Midge {
     ) -> Result<Option<Vec<serde_json::Value>>, ScalarExpressionEvaluationError<E>> {
         let mut values = Vec::new();
         for field in index.normalized_fields() {
+            let exact_jsonb = index.jsonb_key_version() == Some("1")
+                && jsonb_keys::is_jsonb_field(row_schema, &field);
             let Some(value) = payload.get(&field) else {
+                if exact_jsonb && index.nulls_not_distinct() {
+                    values.push(serde_json::Value::Null);
+                    continue;
+                }
                 return Ok(None);
             };
             if value.is_null()
                 && !index.nulls_not_distinct()
                 && !row_schema.fields.iter().any(|field_meta| {
                     field_meta.name == field
-                        && matches!(field_meta.data_type, DataType::Json | DataType::Jsonb)
+                        && matches!(
+                            field_meta.data_type.flattened(),
+                            DataType::Json | DataType::Jsonb
+                        )
                 })
             {
                 return Ok(None);
             }
-            values.push(index_key_field_value(row_schema, &field, value));
+            values.push(if exact_jsonb {
+                jsonb_keys::jsonb_component(value)
+                    .map_err(|error| ScalarExpressionEvaluationError::Evaluation(E::from(error)))?
+            } else {
+                index_key_field_value(row_schema, &field, value)
+            });
         }
 
         let expressions = index.normalized_expressions();
@@ -474,11 +531,26 @@ impl Midge {
         }
 
         let row = payload_to_row(payload, row_schema);
-        let expression_values = crate::evaluate_expression_index_values(
+        let expression_values = crate::scalar_index::evaluate_expression_index_values_with(
             &expressions,
             &row,
             index.nulls_not_distinct(),
             evaluator,
+            |expression, value| {
+                if index.jsonb_key_version() == Some("1")
+                    && !matches!(value, Value::Null)
+                    && evaluator
+                        .is_jsonb(expression, row_schema)
+                        .map_err(ScalarExpressionEvaluationError::Evaluation)?
+                {
+                    jsonb_keys::jsonb_expression_component(value).map_err(|error| {
+                        ScalarExpressionEvaluationError::Evaluation(E::from(error))
+                    })
+                } else {
+                    crate::scalar_index::value_to_json(value)
+                        .map_err(ScalarExpressionEvaluationError::UnsupportedValue)
+                }
+            },
         )?;
         let Some(expression_values) = expression_values else {
             return Ok(None);
@@ -649,7 +721,7 @@ fn payload_to_row(payload: &serde_json::Value, row_schema: &RowSchema) -> Vec<(S
                 .fields
                 .iter()
                 .find(|field_meta| field_meta.name == *field)
-                .map(|field_meta| &field_meta.data_type);
+                .map(|field_meta| field_meta.data_type.flattened());
             (field.clone(), json_to_query_value(value, data_type))
         })
         .collect()

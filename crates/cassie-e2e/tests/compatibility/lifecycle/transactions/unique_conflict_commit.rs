@@ -510,3 +510,72 @@ fn should_rollback_modifying_cte_side_effect_when_resumed_insert_conflicts() {
         );
     });
 }
+
+#[test]
+fn should_wait_for_the_owner_of_an_equivalent_jsonb_constraint_key() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let crate::support_unique_conflict::Fixture {
+            cassie,
+            owner,
+            contender,
+            owner_connection,
+            contender_connection,
+            server,
+        } = crate::support_unique_conflict::start().await;
+        execute_statements(
+            &owner,
+            &[
+                "CREATE TABLE jsonb_wait_rows (id INT PRIMARY KEY, key_value JSONB UNIQUE)",
+                "INSERT INTO jsonb_wait_rows VALUES (1, '0')",
+                "BEGIN",
+                "UPDATE jsonb_wait_rows SET key_value = '[2.0]' WHERE id = 1",
+            ],
+        )
+        .await
+        .expect("claim the column constraint key in an open transaction");
+        let insert = tokio::spawn(async move {
+            contender
+                .query_one(
+                    "INSERT INTO jsonb_wait_rows VALUES (2, '[2]') RETURNING id",
+                    &[],
+                )
+                .await
+        });
+
+        // Act
+        let waited = observe_unique_waiter(&cassie, &insert).await;
+        let owner_commit = owner.batch_execute("COMMIT").await;
+        let contender_insert = tokio::time::timeout(std::time::Duration::from_secs(5), insert)
+            .await
+            .expect("competing insert completes after the owner releases its key")
+            .expect("competing insert task");
+        let rows = owner
+            .query(
+                "SELECT id, key_value = '[2]'::JSONB FROM jsonb_wait_rows ORDER BY id",
+                &[],
+            )
+            .await
+            .expect("read the acknowledged constraint owner");
+        drop(owner);
+        for task in [owner_connection, contender_connection, server] {
+            task.abort();
+            let _ = task.await;
+        }
+
+        // Assert
+        assert!(
+            waited,
+            "the SQL-equal JSONB spelling must reach the unique wait registry"
+        );
+        owner_commit.expect("the original owner commits the JSONB key");
+        let error = contender_insert.expect_err("the insert rechecks the committed equivalent key");
+        assert_eq!(db_error(&error).code().code(), "23505");
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.get::<_, i32>(0), row.get::<_, bool>(1)))
+                .collect::<Vec<_>>(),
+            [(1, true)]
+        );
+    });
+}

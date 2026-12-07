@@ -385,6 +385,9 @@ pub(super) fn pg_index(catalog: &Catalog, current_database: Option<&str>) -> Vec
         })
         .map(|index| {
             let primary = index_is_primary(catalog, &index);
+            let ready = !index.unique
+                || index.jsonb_key_version() == Some("1")
+                || !catalog.index_has_jsonb_keys(&index);
             vec![
                 int_value("indexrelid", index_oid(&index)),
                 int_value("indrelid", relation_oid(catalog, &index.collection)),
@@ -397,8 +400,8 @@ pub(super) fn pg_index(catalog: &Catalog, current_database: Option<&str>) -> Vec
                 int_value("indnatts", index_attribute_count(catalog, &index)),
                 int_value("indnkeyatts", index_key_count(catalog, &index)),
                 string("indoption", index_options(&index)),
-                bool_value("indisvalid", true),
-                bool_value("indisready", true),
+                bool_value("indisvalid", ready),
+                bool_value("indisready", ready),
                 (
                     "indpred".to_string(),
                     index

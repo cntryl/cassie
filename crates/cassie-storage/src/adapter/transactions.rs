@@ -49,6 +49,8 @@ use native_commit::commit_native_transaction;
 
 #[path = "transactions/copy_snapshot.rs"]
 mod copy_snapshot;
+#[path = "transactions/ddl_directories.rs"]
+mod ddl_directories;
 pub use copy_snapshot::{CheckpointStorageSnapshot, CopyStorageSnapshot, StagedCheckpointChange};
 
 #[path = "transactions/index_cleanup_guard.rs"]

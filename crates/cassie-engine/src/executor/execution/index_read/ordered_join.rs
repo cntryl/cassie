@@ -194,7 +194,7 @@ fn join_shape(
         }
         let index = cassie
             .catalog
-            .list_indexes(dimension)
+            .list_query_indexes(dimension)
             .into_iter()
             .find(|i| {
                 i.kind == IndexKind::Scalar

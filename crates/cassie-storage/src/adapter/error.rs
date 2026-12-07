@@ -18,6 +18,8 @@ pub enum StorageError {
     InvalidQuery(String),
     #[error("invalid parameter value: {0}")]
     InvalidParameterValue(String),
+    #[error("JSONB index '{0}' uses legacy keys; REINDEX it before writing")]
+    LegacyJsonbIndex(String),
     #[error("unsupported feature: {0}")]
     Unsupported(String),
     #[error("invalid vector: {0}")]

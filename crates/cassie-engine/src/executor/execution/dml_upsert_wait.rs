@@ -145,6 +145,25 @@ pub(super) struct UpsertRequest<'a> {
     pub(super) arbiter: &'a [String],
 }
 
+impl UpsertRequest<'_> {
+    fn collect_arbiter_keys(
+        &self,
+        payloads: &[serde_json::Value],
+    ) -> Result<BTreeSet<UniqueTransactionKey>, crate::app::CassieError> {
+        let catalog = &self.cassie.catalog;
+        let midge = &self.cassie.midge;
+        let table = &self.statement.table;
+        match self.arbiter {
+            [field] => {
+                crate::app::collect_upsert_unique_keys(catalog, midge, table, field, payloads)
+            }
+            fields => Ok(crate::app::collect_composite_upsert_unique_keys(
+                catalog, midge, table, fields, payloads,
+            )),
+        }
+    }
+}
+
 #[derive(Default)]
 struct PendingUpsert {
     prepared: Option<super::dml::WaitingInsert>,
@@ -199,7 +218,7 @@ impl PendingUpsert {
             params,
             functions,
             controls,
-            arbiter,
+            ..
         } = request;
         let Self {
             prepared,
@@ -235,25 +254,13 @@ impl PendingUpsert {
         )?;
         let controls = &statement_controls;
         let working_cassie = cassie.with_statement_metadata_writer(batch.session())?;
-        let keys = keys.get_or_insert_with(|| {
-            let payloads = prepared.as_ref().expect("prepared candidates").payloads();
-            match arbiter {
-                [field] => crate::app::collect_upsert_unique_keys(
-                    &cassie.catalog,
-                    &cassie.midge,
-                    &statement.table,
-                    field,
-                    payloads,
-                ),
-                fields => crate::app::collect_composite_upsert_unique_keys(
-                    &cassie.catalog,
-                    &cassie.midge,
-                    &statement.table,
-                    fields,
-                    payloads,
-                ),
+        let keys = match keys {
+            Some(keys) => keys,
+            slot @ None => {
+                let payloads = prepared.as_ref().expect("prepared candidates").payloads();
+                slot.insert(request.collect_arbiter_keys(payloads)?)
             }
-        });
+        };
         let previous = previous.get_or_insert_with(|| {
             cassie
                 .transaction_unique_waits
@@ -339,7 +346,7 @@ fn publish_prepared_upsert(
         prepared.take().expect("prepared candidates"),
     )?;
     let mut actual =
-        crate::app::collect_unique_keys(&cassie.catalog, &cassie.midge, batch.session());
+        crate::app::collect_unique_keys(&cassie.catalog, &cassie.midge, batch.session())?;
     if arbiter.len() > 1 {
         actual.extend(crate::app::collect_written_composite_unique_keys(
             &cassie.catalog,

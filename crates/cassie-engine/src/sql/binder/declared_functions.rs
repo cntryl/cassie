@@ -2,6 +2,41 @@
 use super::super::coalesce_results::ResultTypes;
 use crate::sql::ast::{Expr, FunctionCall, SelectItem, SelectStatement};
 use crate::sql::functions::{self, FunctionInputSignature};
+use crate::types::DataType;
+
+pub(super) fn validate_argument_types(
+    function: &FunctionCall,
+    types: &ResultTypes,
+) -> Result<(), crate::app::CassieError> {
+    let Some(declaration) = types
+        .declared_function(&function.name)
+        .filter(|declaration| {
+            declaration.args.len() == function.args.len()
+                && !functions::has_distinct_builtin_arity(
+                    &function.name,
+                    function.args.len(),
+                    declaration.args.len(),
+                )
+        })
+    else {
+        return Ok(());
+    };
+    for (argument, parameter) in function.args.iter().zip(&declaration.args) {
+        if parameter.data_type.flattened() == &DataType::Int
+            && types
+                .expression_type(argument)
+                .is_some_and(|kind| kind.flattened() == &DataType::Boolean)
+        {
+            // BOOLEAN -> INT is an explicit scalar cast. It is not a call-site
+            // coercion for an INT routine argument.
+            return Err(super::boolean_aggregates::undefined_function(
+                function, types,
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn needs_qualification(select: &SelectStatement) -> bool {
     let contains = |expression: &Expr| {
         expression.any_descendant_or_self(&mut |expression| {

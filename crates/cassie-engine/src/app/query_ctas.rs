@@ -73,6 +73,10 @@ impl Cassie {
             session.create_savepoint(CTAS_SAVEPOINT_NAME)?;
         }
 
+        // The nested CREATE TABLE has no AS clause, but its descriptor and
+        // input were read from the surrounding catalog. Savepoint rollback
+        // must discard this dependency marker together with the output.
+        session.mark_untracked_ddl_dependencies();
         let result = scoped.execute_create_table_as_in_transaction(
             session,
             statement,

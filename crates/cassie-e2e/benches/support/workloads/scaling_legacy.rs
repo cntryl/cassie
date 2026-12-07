@@ -304,24 +304,10 @@ fn assert_legacy_join_variant(
             );
         }
         "vectorized_indexed_inner_join" => {
-            assert!(
-                index_seeks > 0,
-                "indexed-left join must seek the left index"
-            );
-            assert!(
-                last_index_collection.ends_with("bench_join_users"),
-                "indexed-left join selected the wrong index source: {last_index_collection}"
-            );
+            assert_join_index_source(index_seeks, last_index_collection, "bench_join_users");
         }
         "vectorized_right_indexed_inner_join" => {
-            assert!(
-                index_seeks > 0,
-                "indexed-right join must seek the right index"
-            );
-            assert!(
-                last_index_collection.ends_with("bench_join_orders"),
-                "indexed-right join selected the wrong index source: {last_index_collection}"
-            );
+            assert_join_index_source(index_seeks, last_index_collection, "bench_join_orders");
         }
         "vectorized_late_match_inner_join" => {
             assert_eq!(
@@ -359,6 +345,17 @@ fn assert_legacy_join_variant(
         }
         other => panic!("unsupported legacy join scaling workload '{other}'"),
     }
+}
+
+fn assert_join_index_source(index_seeks: u64, actual_collection: &str, expected_collection: &str) {
+    assert!(
+        index_seeks > 0,
+        "join must seek the index on {expected_collection}"
+    );
+    assert!(
+        actual_collection.ends_with(expected_collection),
+        "join sought an index on {actual_collection}, expected {expected_collection}"
+    );
 }
 
 // The final fifty order IDs are consecutive in native traversal order at 100k.

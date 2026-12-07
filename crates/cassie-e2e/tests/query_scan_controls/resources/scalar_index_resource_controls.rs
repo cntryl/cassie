@@ -3,6 +3,7 @@ use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::midge::adapter::{
     query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
 };
+use cassie::runtime::QueryCancellationHandle;
 use cassie::types::Value;
 fn configured_cassie(memory_budget: usize) -> Cassie {
     let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
@@ -93,23 +94,41 @@ fn should_apply_limit_while_iterating_scalar_index_entries() {
 fn should_reject_scalar_index_hit_before_retaining_it_given_low_memory() {
     // Arrange
     let _hook_guard = query_scan_control_test_guard();
+    let table = "controlled_scalar_memory";
+    let sql = "SELECT score FROM controlled_scalar_memory WHERE score >= 0 ORDER BY score LIMIT 1";
+    let short_key_peak = {
+        let cassie = configured_cassie(64 * 1_024);
+        let session = cassie.create_session("tester", None);
+        seed_indexed_rows(&cassie, &session, table);
+        let before = cassie.midge.query_scan_entries_for_diagnostics();
+        let (result, peak) = cassie
+            .execute_sql_with_cancellation_converted(
+                &session,
+                sql,
+                vec![],
+                &QueryCancellationHandle::new(),
+                |result, controls| Ok((result, controls.peak_query_memory_bytes())),
+            )
+            .expect("the same query must fit with an ordinary first index key");
+        assert_eq!(result.rows(), [[Value::Int64(0)]]);
+        assert_eq!(
+            cassie.midge.query_scan_entries_for_diagnostics() - before,
+            1
+        );
+        peak
+    };
+    // The encoded first hit retains this full identity in addition to the
+    // index key framing and hit slot, so it cannot fit in the short-key budget.
+    let long_id_prefix = "x".repeat(short_key_peak.max(4_096));
+
     // Act
-    let observations = [1_024, 2 * 1_024].map(|memory_budget| {
+    let observations = [1_024, short_key_peak].map(|memory_budget| {
         let cassie = configured_cassie(memory_budget);
         let session = cassie.create_session("tester", None);
-        seed_indexed_rows_with_first_id_prefix(
-            &cassie,
-            &session,
-            "controlled_scalar_memory",
-            &"x".repeat(4_096),
-        );
+        seed_indexed_rows_with_first_id_prefix(&cassie, &session, table, &long_id_prefix);
         let before_entries = cassie.midge.query_scan_entries_for_diagnostics();
         let before = cassie.metrics();
-        let outcome = cassie.execute_sql(
-            &session,
-            "SELECT score FROM controlled_scalar_memory WHERE score >= 0 ORDER BY score LIMIT 1",
-            vec![],
-        );
+        let outcome = cassie.execute_sql(&session, sql, vec![]);
         let visited = cassie
             .midge
             .query_scan_entries_for_diagnostics()
@@ -121,6 +140,7 @@ fn should_reject_scalar_index_hit_before_retaining_it_given_low_memory() {
         drop(cassie);
         (memory_budget, error, visited, before, after)
     });
+
     // Assert
     for ((memory_budget, error, visited, before, after), expected_entries) in
         observations.into_iter().zip([0, 1])
@@ -129,7 +149,7 @@ fn should_reject_scalar_index_hit_before_retaining_it_given_low_memory() {
         assert!(matches!(error, CassieError::ResourceLimit(_)));
         assert_eq!(
             visited, expected_entries,
-            "budget{memory_budget} must reject at its source-backed frontier: {error}"
+            "budget {memory_budget} must reject at its source-backed frontier: {error}"
         );
         assert_eq!(after["query"]["current_accounted_memory_bytes"], 0);
         assert_eq!(after["runtime"]["running_queries"], 0);

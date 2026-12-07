@@ -105,17 +105,15 @@ fn supported_window(
 }
 
 fn direct_order_and_projection(plan: &crate::planner::logical::LogicalPlan) -> bool {
-    plan.projection.iter().all(|item| {
-        matches!(item, SelectItem::Column { name, .. } if unqualified_column(name))
-    }) && plan.order.iter().all(|ordering| {
-        let Expr::Column(name) = &ordering.expr else {
-            return false;
-        };
-        unqualified_column(name)
-            && !plan.projection.iter().any(
-                |item| matches!(item, SelectItem::Column { alias: Some(alias), .. } if alias == name),
-            )
-    })
+    plan.projection
+        .iter()
+        .all(|item| matches!(item, SelectItem::Column { name, .. } if unqualified_column(name)))
+        && plan.order.iter().all(|ordering| {
+            let Expr::Column(name) = &ordering.expr else {
+                return false;
+            };
+            unqualified_column(name) && sort::alias_expr(&ordering.expr, &plan.projection).is_none()
+        })
 }
 
 fn unqualified_column(name: &str) -> bool {

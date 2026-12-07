@@ -453,8 +453,16 @@ fn prepare_named_join_collections(
     put_join_documents_in_batches(ctx, orders_collection, shape.order_rows(), |range| {
         join_order_documents(shape, range)
     })?;
-    hydrate_join_row_count(ctx, users_collection, shape.user_rows(dataset_rows));
-    hydrate_join_row_count(ctx, orders_collection, shape.order_rows());
+    if matches!(variant, LegacyJoinVariant::LateMatch) {
+        // This case measures the bounded count probe with unhydrated inputs.
+        ctx.cassie.catalog.clear_cardinality_stats(users_collection);
+        ctx.cassie
+            .catalog
+            .clear_cardinality_stats(orders_collection);
+    } else {
+        hydrate_join_row_count(ctx, users_collection, shape.user_rows(dataset_rows));
+        hydrate_join_row_count(ctx, orders_collection, shape.order_rows());
+    }
     Ok(())
 }
 

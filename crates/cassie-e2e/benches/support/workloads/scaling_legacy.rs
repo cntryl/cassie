@@ -6,7 +6,7 @@ use cassie::midge::adapter::{RowHashRecord, StorageFamily, StoredHashState};
 use cassie::types::Value;
 
 use super::context::{
-    reopen_scaling_query_context_now, scaling_query_disk_context_now, BenchContext,
+    reopen_scaling_query_context_now, scaling_query_disk_context_now, usize_mod_i64, BenchContext,
 };
 use super::document_batches::bench_document_write_batch_ranges;
 use super::join_context::{
@@ -139,6 +139,16 @@ pub fn execute_legacy_query(
     params: Vec<Value>,
     expected_rows: usize,
 ) -> usize {
+    execute_legacy_query_with(context, sql, params, expected_rows, |_| {})
+}
+
+fn execute_legacy_query_with(
+    context: &BenchContext,
+    sql: &str,
+    params: Vec<Value>,
+    expected_rows: usize,
+    check_rows: impl FnOnce(&[Vec<Value>]),
+) -> usize {
     let result = context
         .cassie
         .execute_sql(&context.session, sql, params)
@@ -148,6 +158,7 @@ pub fn execute_legacy_query(
         expected_rows,
         "legacy scaling query cardinality"
     );
+    check_rows(result.rows());
     assert_scaling_resource_bounds(context);
     std::hint::black_box(result.rows().len())
 }
@@ -183,7 +194,11 @@ pub fn execute_legacy_join_query(
     expected_rows: usize,
 ) -> usize {
     let before = context.cassie.metrics();
-    let rows = execute_legacy_query(context, sql, vec![], expected_rows);
+    let rows = execute_legacy_query_with(context, sql, vec![], expected_rows, |rows| {
+        if workload == "vectorized_late_match_inner_join" {
+            assert_late_match_rows(rows);
+        }
+    });
     let after = context.cassie.metrics();
     assert!(
         metric_delta(&before, &after, "joins", "vectorized_joins") > 0,
@@ -280,9 +295,13 @@ fn assert_legacy_join_variant(
                 selection_reason, "left_build_bounded_row_count_probe",
                 "late-match join must use the bounded row-count probe"
             );
-            assert!(
-                build_rows <= 50,
-                "late-match join must build the bounded left side"
+            assert_eq!(build_rows, 50, "late-match join must build the left side");
+            assert_eq!(probe_rows, 100_000, "the final right row is a match");
+            assert_eq!(index_seeks, 0, "late-match join must scan its sources");
+            assert_eq!(
+                metric_delta(before, after, "read_paths", "collection_scan_rows"),
+                100_500,
+                "late-match source work includes bounded count and sample passes"
             );
         }
         "vectorized_fanout_inner_join" => {
@@ -296,6 +315,20 @@ fn assert_legacy_join_variant(
             );
         }
         other => panic!("unsupported legacy join scaling workload '{other}'"),
+    }
+}
+
+// The final fifty order IDs are consecutive in native traversal order at 100k.
+fn assert_late_match_rows(rows: &[Vec<Value>]) {
+    for (user, row) in rows.iter().enumerate() {
+        assert_eq!(
+            row.as_slice(),
+            [
+                Value::String(format!("user-{user}")),
+                Value::Int64(usize_mod_i64(99_950 + user, 100)),
+            ],
+            "late-match join selected the wrong row"
+        );
     }
 }
 

@@ -143,10 +143,13 @@ mod tests {
     use std::collections::HashMap;
     use std::time::Instant;
 
-    use super::{direct_order_and_projection, sort, Expr};
+    use super::{
+        direct_order_and_projection, scan, sort, supported_window, try_execute, Expr,
+        ProjectedReadFinalization, ScalarIndexPlanPath,
+    };
     use crate::app::{Cassie, CassieError};
     use crate::config::CassieRuntimeConfig;
-    use crate::executor::execution::build_logical_plan;
+    use crate::executor::execution::build_logical_plan_in_session;
     use crate::executor::QueryError;
     use crate::runtime::QueryExecutionControls;
 
@@ -196,36 +199,71 @@ mod tests {
             r#"SELECT _id AS id FROM prefix_scratch ORDER BY "{field}" DESC, _id ASC LIMIT 1"#
         );
         let parsed = crate::sql::parse_statement(&sql).expect("query");
-        let plan = build_logical_plan(&cassie.catalog, &parsed).expect("logical plan");
+        let plan = build_logical_plan_in_session(&cassie, Some(&session), &parsed)
+            .expect("bind the fixture's catalog-scoped collection");
+        let spec =
+            super::super::scalar_index_read_spec(&cassie, Some(&session), None, &plan, &[], false)
+                .expect("plan the scalar read")
+                .expect("select the fixture's score index");
+        assert_eq!(spec.path, ScalarIndexPlanPath::PrefixScan);
+        assert_eq!(spec.collection, spec.index.collection);
+        let Expr::Column(order_field) = &plan.order[0].expr else {
+            panic!("expected a direct column order");
+        };
+        let schema = cassie.catalog.get_schema(&spec.collection).expect("schema");
+        let scratch = scan::identifier_scratch_bytes(order_field.len(), Some(&schema))
+            .expect("identifier scratch size");
+        let functions = HashMap::new();
 
         // Act
-        let outcomes = [16 * 1_024, 64 * 1_024].map(|budget| {
+        let execute = |budget| {
             let mut limits = config.limits.clone();
             limits.query_memory_budget_bytes = budget;
             let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
-            let outcome = super::super::execute_scalar_index_read(
-                &cassie,
-                Some(&session),
-                None,
-                &plan,
-                &HashMap::new(),
-                &[],
-                &controls,
-            )
-            .map(|rows| rows.map(|rows| rows.len()));
-            (outcome, controls.current_query_memory_bytes())
-        });
+            let finalization = ProjectedReadFinalization {
+                cassie: &cassie,
+                session: Some(&session),
+                plan: &plan,
+                user_functions: &functions,
+                params: &[],
+                controls: &controls,
+                apply_filter: false,
+                apply_sort: true,
+                index_usage: None,
+            };
+            assert!(supported_window(finalization, &spec).is_some());
+            let outcome = try_execute(finalization, &spec).map(|rows| rows.map(|rows| rows.len()));
+            assert_eq!(controls.current_query_memory_bytes(), 0);
+            (outcome, controls.peak_query_memory_bytes())
+        };
+        let (scratch_denied, decoded_bytes) = execute(scratch - 1);
+        let (calibrated, peak) = execute(64 * 1_024);
+        let (limited, _) = execute(
+            peak.checked_sub(1)
+                .expect("the selected read reserves memory"),
+        );
+        let (at_peak, _) = execute(peak);
 
         // Assert
-        let [(denied, denied_memory), (admitted, admitted_memory)] = outcomes;
-        assert!(matches!(
-            denied,
-            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
-        ));
+        assert!(
+            matches!(
+                &scratch_denied,
+                Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+            ),
+            "insufficient scratch must fail: {scratch_denied:?}"
+        );
+        assert!(decoded_bytes > 0 && peak >= scratch + decoded_bytes);
+        assert_eq!(calibrated.expect("measure the selected prefix"), Some(1));
+        assert!(
+            matches!(
+                &limited,
+                Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+            ),
+            "one byte below the measured peak must fail: {limited:?}"
+        );
         assert_eq!(
-            admitted.expect("the larger budget admits the same prefix"),
+            at_peak.expect("the measured budget admits the same prefix"),
             Some(1)
         );
-        assert_eq!([denied_memory, admitted_memory], [0, 0]);
     }
 }

@@ -1,4 +1,4 @@
-//! Validate a single decoded RawValue carrier before interpreting its contents.
+//! Validate a single decoded `RawValue` carrier before interpreting its contents.
 use std::fmt;
 use std::iter;
 

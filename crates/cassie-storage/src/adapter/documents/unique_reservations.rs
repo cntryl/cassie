@@ -121,7 +121,14 @@ impl Midge {
         for constraint in constraints {
             // JSONB constraints are backed by a versioned scalar unique index.
             // The historical field reservation has no generation boundary.
-            if super::super::scalar_indexes::is_jsonb_field(row_schema, &constraint.field) {
+            if super::super::scalar_indexes::is_jsonb_field(row_schema, &constraint.field)
+                && unique_indexes.iter().any(|index| {
+                    index.backs_exact_jsonb_field(
+                        &constraint.field,
+                        constraint.unique_null_policy == UniqueNullPolicy::NotDistinct,
+                    )
+                })
+            {
                 continue;
             }
             let Some(value) = payload.get(&constraint.field) else {

@@ -13,7 +13,7 @@ fn find_target_field_conflict_row_id(
     session: Option<&CassieSession>,
     table: &str,
     target_fields: &[String],
-    object: &serde_json::Map<String, serde_json::Value>,
+    payload: &serde_json::Value,
     schema: &CollectionSchema,
 ) -> Result<Option<String>, QueryError> {
     if target_fields.iter().any(|field| {
@@ -34,6 +34,7 @@ fn find_target_field_conflict_row_id(
             TargetIndexLookup::NoIndex => Ok(None),
         };
     }
+    let object = conflict_payload_fields(payload)?;
     let constraints = cassie.catalog.get_constraints(table);
     let mut indexes = crate::catalog::composite_primary_key_indexes(table, &constraints)
         .into_iter()
@@ -79,8 +80,14 @@ fn find_target_field_conflict_row_id(
         };
         values.push((field.as_str(), value));
     }
-    match find_target_fields_by_unique_index(cassie, session, table, target_fields, object, schema)?
-    {
+    match find_target_fields_by_unique_index(
+        cassie,
+        session,
+        table,
+        target_fields,
+        payload,
+        schema,
+    )? {
         TargetIndexLookup::Resolved(id) => return Ok(id),
         TargetIndexLookup::NoIndex => {}
     }
@@ -94,7 +101,7 @@ fn find_target_fields_by_unique_index(
     session: Option<&CassieSession>,
     table: &str,
     target_fields: &[String],
-    object: &serde_json::Map<String, serde_json::Value>,
+    payload: &serde_json::Value,
     schema: &CollectionSchema,
 ) -> Result<TargetIndexLookup, QueryError> {
     let row_schema = cassie.midge.row_schema(table).map_err(QueryError::from)?;
@@ -124,12 +131,13 @@ fn find_target_fields_by_unique_index(
             session,
             table,
             &index,
-            &serde_json::Value::Object(object.clone()),
+            payload,
             &row_schema,
         )
         .map(TargetIndexLookup::Resolved);
     }
 
+    let object = conflict_payload_fields(payload)?;
     let mut key = Vec::with_capacity(index.normalized_fields().len());
     for field in &index.normalized_fields() {
         let stored = crate::sql::ColumnIdentifierPath::stored_field_key(field);
@@ -314,10 +322,7 @@ pub(super) fn find_insert_conflict_row_id(
         .map_err(QueryError::from)?;
     let canonical_payload =
         canonical_conflict_probe_payload(cassie, &statement.table, payload, controls)?;
-    let object = canonical_payload
-        .get()
-        .as_object()
-        .ok_or_else(|| QueryError::General("document payload must be an object".to_string()))?;
+    let canonical = canonical_payload.get();
 
     if let Some(name) = on_conflict.constraint.as_deref() {
         let arbiter = cassie
@@ -344,7 +349,7 @@ pub(super) fn find_insert_conflict_row_id(
             session,
             &statement.table,
             &on_conflict.target_fields,
-            object,
+            canonical,
             schema,
         );
     }
@@ -353,10 +358,18 @@ pub(super) fn find_insert_conflict_row_id(
         cassie,
         session,
         &statement.table,
-        (object, payload),
+        (canonical, payload),
         schema,
         &row_schema,
     )
+}
+
+fn conflict_payload_fields(
+    payload: &serde_json::Value,
+) -> Result<&serde_json::Map<String, serde_json::Value>, QueryError> {
+    payload
+        .as_object()
+        .ok_or_else(|| QueryError::General("document payload must be an object".to_string()))
 }
 
 pub(super) struct ExcludedArgs {
@@ -577,13 +590,11 @@ fn find_any_unique_conflict(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     table: &str,
-    (object, payload): (
-        &serde_json::Map<String, serde_json::Value>,
-        &serde_json::Value,
-    ),
+    (canonical, payload): (&serde_json::Value, &serde_json::Value),
     schema: &CollectionSchema,
     row_schema: &crate::midge::row_blob::RowSchema,
 ) -> Result<Option<String>, QueryError> {
+    let object = conflict_payload_fields(canonical)?;
     let constraints = cassie.catalog.get_constraints(table);
     for constraint in &constraints {
         if !crate::catalog::enforces_single_column_uniqueness(constraint, &constraints) {
@@ -602,7 +613,7 @@ fn find_any_unique_conflict(
             session,
             table,
             std::slice::from_ref(&constraint.field),
-            object,
+            canonical,
             schema,
         )? {
             TargetIndexLookup::Resolved(Some(id)) => return Ok(Some(id)),
@@ -615,7 +626,7 @@ fn find_any_unique_conflict(
             continue;
         }
         let fields = index.normalized_fields();
-        if fields.is_empty() {
+        if fields.is_empty() || cassie.catalog.index_has_jsonb_keys(&index) {
             if let Some(id) =
                 find_expression_index_conflict(cassie, session, table, &index, payload, row_schema)?
             {
@@ -639,7 +650,9 @@ fn find_any_unique_conflict(
         if !complete {
             continue;
         }
-        match find_target_fields_by_unique_index(cassie, session, table, &fields, object, schema)? {
+        match find_target_fields_by_unique_index(
+            cassie, session, table, &fields, canonical, schema,
+        )? {
             TargetIndexLookup::Resolved(Some(id)) => return Ok(Some(id)),
             TargetIndexLookup::Resolved(None) | TargetIndexLookup::NoIndex => {}
         }

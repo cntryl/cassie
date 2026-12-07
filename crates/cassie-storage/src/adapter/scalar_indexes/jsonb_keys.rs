@@ -7,7 +7,8 @@ use cassie_core::types::DataType;
 use cassie_sql::catalog_declarations::IndexMeta;
 use serde_json::Value;
 
-use super::{CassieError, Midge, RowSchema};
+use super::{CassieError, Midge, RowDecode, RowSchema};
+use crate::adapter::key_encoding;
 use crate::adapter::NativePublicationControlScope;
 
 fn conversion_error(error: impl std::fmt::Display) -> CassieError {
@@ -48,7 +49,7 @@ fn append_document(output: &mut Vec<u8>, value: &Value) -> Result<(), CassieErro
             let mut ordered = fields.iter().collect::<Vec<_>>();
             // Equality requires consistent name ordering. Scalar index query
             // ordering is intentionally independent of this equality encoding.
-            ordered.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+            ordered.sort_unstable_by_key(|(name, _)| *name);
             output.push(b'{');
             for (index, (name, value)) in ordered.into_iter().enumerate() {
                 if index != 0 {
@@ -86,25 +87,66 @@ pub(crate) fn is_jsonb_field(schema: &RowSchema, name: &str) -> bool {
 }
 
 impl Midge {
-    pub(super) fn has_jsonb_scalar_query_key(
+    pub(super) fn rebuild_legacy_jsonb_index(
         &self,
         index: &IndexMeta,
-    ) -> Result<bool, CassieError> {
-        // Ordinary scalar seeks do not load the row schema when the cached SQL
-        // schema and key shape rule out JSONB.
-        if index.expressions.is_empty()
-            && !self
-                .collection_schema(&index.collection)
-                .is_some_and(|schema| {
-                    schema
-                        .fields
-                        .iter()
-                        .any(|field| field.data_type.flattened() == &DataType::Jsonb)
-                })
-        {
-            return Ok(false);
+        row_schema: &RowSchema,
+    ) -> Result<(), CassieError> {
+        let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
+        let (relation_id, old_generation) = Self::scalar_index_storage_ids(index)?;
+        let mut replacement = index.clone();
+        replacement.use_exact_jsonb_keys();
+        self.validate_unique_index_rows(&replacement, &rows)?;
+        self.require_jsonb_index_key_layout()?;
+        let generation = self.allocate_object_id()?;
+        replacement.set_storage_ids(relation_id, generation);
+        replacement
+            .set_reservation_generation(generation)
+            .map_err(CassieError::Parse)?;
+        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
+        for row in &rows {
+            Self::write_prepared_scalar_index_row(
+                &mut tx,
+                &replacement,
+                row,
+                row_schema,
+                &self.value_hooks(),
+            )?;
         }
-        self.has_jsonb_scalar_key(index, &self.row_schema(&index.collection)?)
+        Self::delete_keys_with_prefix(
+            &mut tx,
+            Self::scalar_index_data_prefix(relation_id, old_generation),
+        )?;
+        Self::delete_keys_with_prefix(
+            &mut tx,
+            key_encoding::unique_index_reservation_prefix_for(
+                &index.collection,
+                index
+                    .reservation_identity_details()
+                    .map_err(CassieError::Parse)?,
+            ),
+        )?;
+        tx.put(
+            Midge::index_key(&index.collection, &index.name),
+            serde_json::to_vec(&replacement)
+                .map_err(|error| CassieError::Parse(error.to_string()))?,
+            None,
+        )
+        .map_err(CassieError::from)?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)
+    }
+
+    pub(in crate::adapter) fn prepare_exact_jsonb_index_layout(
+        &self,
+        index: &IndexMeta,
+    ) -> Result<(), CassieError> {
+        if index.jsonb_key_version() == Some("1") {
+            let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
+            self.validate_unique_index_rows(index, &rows)?;
+            self.require_jsonb_index_key_layout()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn has_jsonb_scalar_key(

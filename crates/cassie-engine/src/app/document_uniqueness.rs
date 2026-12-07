@@ -23,6 +23,11 @@ impl Cassie {
                     field.name == constraint.field
                         && field.data_type.flattened() == &crate::types::DataType::Jsonb
                 })
+            }) && self.catalog.list_indexes(collection).iter().any(|index| {
+                index.backs_exact_jsonb_field(
+                    &constraint.field,
+                    constraint.unique_null_policy == crate::catalog::UniqueNullPolicy::NotDistinct,
+                )
             }) {
                 continue;
             }

@@ -169,6 +169,18 @@ impl IndexMeta {
             .map(String::as_str)
     }
 
+    /// A direct unique index can own a matching column constraint reservation.
+    #[must_use]
+    pub fn backs_exact_jsonb_field(&self, field: &str, nulls_not_distinct: bool) -> bool {
+        self.jsonb_key_version() == Some("1")
+            && self.unique
+            && self.kind == IndexKind::Scalar
+            && self.predicate.is_none()
+            && self.expressions.is_empty()
+            && (!nulls_not_distinct || self.nulls_not_distinct())
+            && self.normalized_fields().as_slice() == [field]
+    }
+
     pub fn use_exact_jsonb_keys(&mut self) {
         self.options
             .insert(Self::JSONB_KEY_VERSION_OPTION.into(), "1".into());

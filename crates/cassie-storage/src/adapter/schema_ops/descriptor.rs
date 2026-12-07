@@ -42,14 +42,20 @@ impl Midge {
             } else {
                 statement_read
             };
-        if let Some(row_schema) = Self::load_row_schema_from_tx(&tx, &collection)? {
+        Self::row_schema_from_descriptor_tx(&tx, &collection)
+    }
+
+    pub(in crate::adapter) fn row_schema_from_descriptor_tx(
+        tx: &crate::adapter::AdapterTransaction,
+        collection: &str,
+    ) -> Result<RowSchema, CassieError> {
+        if let Some(row_schema) = Self::load_row_schema_from_tx(tx, collection)? {
             return Ok(row_schema);
         }
-
         let raw = tx
-            .get(&Self::collection_schema_key(&collection))
+            .get(&Self::collection_schema_key(collection))
             .map_err(CassieError::from)?
-            .ok_or_else(|| CassieError::CollectionNotFound(collection.clone()))?;
+            .ok_or_else(|| CassieError::CollectionNotFound(collection.to_string()))?;
         let schema: Schema = serde_json::from_slice(&raw).map_err(|error| {
             CassieError::Parse(format!("invalid schema for '{collection}': {error}"))
         })?;

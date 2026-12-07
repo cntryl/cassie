@@ -247,68 +247,6 @@ impl Midge {
         Ok(())
     }
 
-    fn rebuild_legacy_jsonb_index(
-        &self,
-        index: &IndexMeta,
-        row_schema: &RowSchema,
-    ) -> Result<(), CassieError> {
-        let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
-        let (relation_id, old_generation) = Self::scalar_index_storage_ids(index)?;
-        let mut replacement = index.clone();
-        replacement.use_exact_jsonb_keys();
-        self.validate_unique_index_rows(&replacement, &rows)?;
-        self.require_jsonb_index_key_layout()?;
-        let generation = self.allocate_object_id()?;
-        replacement.set_storage_ids(relation_id, generation);
-        replacement
-            .set_reservation_generation(generation)
-            .map_err(CassieError::Parse)?;
-        let mut tx = self.begin_data_rw_tx_for(&index.collection)?;
-        for row in &rows {
-            Self::write_prepared_scalar_index_row(
-                &mut tx,
-                &replacement,
-                row,
-                row_schema,
-                &self.value_hooks(),
-            )?;
-        }
-        Self::delete_keys_with_prefix(
-            &mut tx,
-            Self::scalar_index_data_prefix(relation_id, old_generation),
-        )?;
-        Self::delete_keys_with_prefix(
-            &mut tx,
-            key_encoding::unique_index_reservation_prefix_for(
-                &index.collection,
-                index
-                    .reservation_identity_details()
-                    .map_err(CassieError::Parse)?,
-            ),
-        )?;
-        tx.put(
-            Midge::index_key(&index.collection, &index.name),
-            serde_json::to_vec(&replacement)
-                .map_err(|error| CassieError::Parse(error.to_string()))?,
-            None,
-        )
-        .map_err(CassieError::from)?;
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)
-    }
-
-    pub(in crate::adapter) fn prepare_exact_jsonb_index_layout(
-        &self,
-        index: &IndexMeta,
-    ) -> Result<(), CassieError> {
-        if index.jsonb_key_version() == Some("1") {
-            let rows = self.scan_rows_for_rebuild(&index.collection, RowDecode::Full)?;
-            self.validate_unique_index_rows(index, &rows)?;
-            self.require_jsonb_index_key_layout()?;
-        }
-        Ok(())
-    }
-
     pub(super) fn rebuild_prepared_scalar_index_for_index(
         &self,
         index: &IndexMeta,

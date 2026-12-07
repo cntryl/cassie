@@ -37,8 +37,16 @@ impl Midge {
     ) -> Result<Option<IndexMeta>, CassieError> {
         let collection = self.canonical_collection_name(collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
+        Self::lookup_index_from_tx(&tx, &collection, name)
+    }
+
+    pub(in crate::adapter) fn lookup_index_from_tx(
+        tx: &crate::adapter::AdapterTransaction,
+        collection: &str,
+        name: &str,
+    ) -> Result<Option<IndexMeta>, CassieError> {
         let raw = tx
-            .get(&Self::index_key(&collection, name))
+            .get(&Self::index_key(collection, name))
             .map_err(CassieError::from)?;
         if let Some(raw) = raw {
             let record: IndexMeta = serde_json::from_slice(&raw)
@@ -60,7 +68,7 @@ impl Midge {
             let Ok(record) = serde_json::from_slice::<IndexMeta>(&raw_value) else {
                 continue;
             };
-            if name_matches(&record.collection, &collection) && name_matches(&record.name, name) {
+            if name_matches(&record.collection, collection) && name_matches(&record.name, name) {
                 cassie_sql::definition_guard::version(record.definition_semantics_version)?;
                 cassie_sql::definition_guard::index(
                     record.definition_semantics_version,

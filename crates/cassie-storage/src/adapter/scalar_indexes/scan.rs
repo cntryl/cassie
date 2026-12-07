@@ -58,13 +58,14 @@ impl Midge {
         mut visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
     ) -> Result<(), E> {
         check_controls(controls)?;
-        let index = self.resolve_scalar_scan_index(index)?;
+        let collection = self.canonical_collection_name(&index.collection);
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let index = self.resolve_scalar_scan_index(index, &collection, &tx)?;
         if request.limit == Some(0) {
             return Ok(());
         }
 
         let query = Self::scalar_index_query(&index, request)?;
-        let tx = self.begin_data_readonly_tx_for(&index.collection)?;
         let mut scan = tx.scan(&query).map_err(CassieError::from)?;
         loop {
             check_controls(controls)?;
@@ -85,23 +86,21 @@ impl Midge {
         Ok(())
     }
 
-    fn resolve_scalar_scan_index(&self, index: &IndexMeta) -> Result<IndexMeta, CassieError> {
-        let mut index = index.clone();
-        index.collection = self.canonical_collection_name(&index.collection);
-        if index.storage_id().is_none() || index.relation_id().is_none() {
-            let stored = self
-                .get_index(&index.collection, &index.name)?
-                .ok_or_else(|| CassieError::Parse(format!("index '{}' not found", index.name)))?;
-            index.set_storage_ids(
-                stored.relation_id().ok_or_else(|| {
-                    CassieError::Parse(format!("index '{}' is missing its relation id", index.name))
-                })?,
-                stored.storage_id().ok_or_else(|| {
-                    CassieError::Parse(format!("index '{}' is missing its storage id", index.name))
-                })?,
-            );
-        }
-        if index.jsonb_key_version().is_some() || self.has_jsonb_scalar_query_key(&index)? {
+    fn resolve_scalar_scan_index(
+        &self,
+        index: &IndexMeta,
+        collection: &str,
+        tx: &crate::adapter::AdapterTransaction,
+    ) -> Result<IndexMeta, CassieError> {
+        let mut index = if index.storage_id().is_none() || index.relation_id().is_none() {
+            Self::lookup_index_from_tx(tx, collection, &index.name)?
+                .ok_or_else(|| CassieError::Parse(format!("index '{}' not found", index.name)))?
+        } else {
+            index.clone()
+        };
+        index.collection = collection.to_string();
+        let schema = Self::row_schema_from_descriptor_tx(tx, collection)?;
+        if index.jsonb_key_version().is_some() || self.has_jsonb_scalar_key(&index, &schema)? {
             return Err(CassieError::Unsupported(format!(
                 "index '{}' has no supported JSONB scalar query path",
                 index.name

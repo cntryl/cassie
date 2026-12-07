@@ -649,6 +649,11 @@ fn alter_table_add_constraint(
                         .midge
                         .put_index_with_held_collection_gate(index)
                         .map_err(QueryError::from)?;
+                    if cassie.catalog.index_has_jsonb_keys(index) {
+                        if let Some(stored) = cassie.midge.get_index(table, &index.name)? {
+                            *index = stored;
+                        }
+                    }
                 }
                 cassie
                     .midge

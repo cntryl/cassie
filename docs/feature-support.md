@@ -523,6 +523,18 @@ deterministic baselines and remaining evidence owners for the query families
 above. Each evidence row is limited to its recorded behavior, revision and
 environment.
 
+## Admin UI WebMCP preview
+
+The signed-in query workspace exposes `cassie_get_catalog` to WebMCP-capable
+browsers. It accepts a `database` name from the schema browser and returns the
+namespace and object metadata from the Admin REST catalog. The tool is
+read-only and uses the current Admin UI session.
+
+To try it, open the Admin UI over HTTPS or on loopback with [WebMCP enabled in
+Chromium](https://developer.chrome.com/docs/ai/webmcp/updates). Sign in, then use
+the **Application → WebMCP** panel in DevTools to find the tool. Leaving the
+query workspace removes it from the browser's tool list.
+
 ## Intentional Limits
 
 Cassie does not claim full PostgreSQL syntax or catalog parity, distributed execution or cluster management, trigger-based application logic, or general OLTP behavior. Unsupported syntax and resource exhaustion return deterministic query-visible errors instead of silently changing semantics.

@@ -187,6 +187,13 @@ impl CatalogReadGuards<'_> {
         }
         collect!(collections);
         collect!(cardinality);
+        collect!(projections, |key, _| relation(key), |key, projection| {
+            Ok(
+                projection.kind == crate::catalog::ProjectionKind::Collection
+                    && projection.materialized.is_none()
+                    && scope.record_relation(key, true)?,
+            )
+        });
         collect!(schemas, |key, _| relation(key), |key, schema| {
             // Table row types can depend on another table's declaration.
             for field in &schema.fields {
@@ -269,7 +276,6 @@ impl CatalogReadGuards<'_> {
         }
         // These maps can have incoming dependencies, including targets in
         // another schema, that cannot be represented by table ownership alone.
-        unchanged!(projections, |key, _| relation(key));
         unchanged!(views, |_, value| relation(&value.name));
         unchanged!(functions, |_, value| relation(&value.name));
         unchanged!(procedures, |_, value| relation(&value.name));

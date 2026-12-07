@@ -7,27 +7,9 @@ export const catalogWebMcpLaunchOptions = {
 const catalogToolName = "cassie_get_catalog";
 const catalogPath = "/api/v1/admin/catalog";
 
-type BrowserTool = {
-  name: string;
-  source?: Window | null;
-  window?: Window | null;
-  annotations?: { readOnlyHint?: boolean };
-};
-
-type WebMcpDocument = Document & {
-  modelContext?: {
-    getTools(): Promise<BrowserTool[]>;
-    executeTool(
-      tool: BrowserTool,
-      input: object,
-      options: { signal: AbortSignal },
-    ): Promise<string | null>;
-  };
-};
-
 function localTools(page: Page) {
   return page.evaluate(async () => {
-    const modelContext = (document as WebMcpDocument).modelContext;
+    const modelContext = document.modelContext;
     if (!modelContext) throw new Error("Expected native WebMCP in Chromium");
     return (await modelContext.getTools())
       .filter((tool) => (tool.source ?? tool.window) === window)
@@ -38,7 +20,7 @@ function localTools(page: Page) {
 function invokeCatalog(page: Page, input: object) {
   return page.evaluate(
     async ({ input, name }) => {
-      const modelContext = (document as WebMcpDocument).modelContext;
+      const modelContext = document.modelContext;
       if (!modelContext) throw new Error("Expected native WebMCP in Chromium");
       const tool = (await modelContext.getTools()).find(
         (entry) => entry.name === name && (entry.source ?? entry.window) === window,
@@ -69,9 +51,14 @@ export async function verifyCatalogWebMcp(
   await page.getByLabel("Username").fill("root");
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect.poll(() => localTools(page)).toEqual([
-    { name: catalogToolName, annotations: expect.objectContaining({ readOnlyHint: true }) },
-  ]);
+  await expect
+    .poll(() => localTools(page))
+    .toEqual([
+      {
+        name: catalogToolName,
+        annotations: expect.objectContaining({ readOnlyHint: true, untrustedContentHint: true }),
+      },
+    ]);
 
   // Act
   const schema = await invokeCatalog(page, { database });
@@ -88,8 +75,7 @@ export async function verifyCatalogWebMcp(
   await expect(invokeCatalog(page, { database: unknownDatabase })).rejects.toThrow();
   expect((await missingResponse).status()).toBe(404);
 
-  const isCatalog = (request: { url(): string }) =>
-    new URL(request.url()).pathname === catalogPath;
+  const isCatalog = (request: { url(): string }) => new URL(request.url()).pathname === catalogPath;
   await page.route(isCatalogUrl, () => {
     // Leave the catalog request pending until the workspace cancels its fetch.
   });

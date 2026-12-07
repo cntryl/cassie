@@ -23,6 +23,7 @@ import { NewQueryDialog } from "@/components/query/new-query-dialog";
 import { SidebarPortalContent } from "@/components/shell/sidebar-portal-host";
 import { DatabaseCatalogController } from "@/features/query/database-catalog-controller";
 import { databaseListQuery } from "@/features/query/admin-query";
+import { registerCatalogWebMcp } from "@/features/query/catalog-webmcp";
 import { queryService } from "@/features/query/query-service";
 import { type DatabaseAvailability, QueryWorkspace } from "@/features/query/query-workspace";
 import { loadQueryWorkspace, type PersistedQueryTab } from "@/features/query/query-tabs";
@@ -64,6 +65,7 @@ export default function QueryPage() {
   const databaseCatalogs = catalogController();
   const databaseQuery = createQuery(databaseListQuery, {});
   catalogRevision();
+  task(() => registerCatalogWebMcp(document));
   task(() => {
     const initialActiveDatabase = restored.tabs.find(
       (tab) => tab.id === restored.activeTabId,

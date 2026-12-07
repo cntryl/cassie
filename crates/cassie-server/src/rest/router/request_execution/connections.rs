@@ -62,6 +62,11 @@ impl AcceptedConnections {
             runtime.record_rest_admission("handshake_saturated");
         }
         let (Ok(permit), Ok(handshake)) = (permit, handshake) else {
+            tracing::trace!(
+                target: "cassie::http_diagnostics",
+                peer = %context.peer, listener = %context.listener,
+                "REST TCP connection rejected by admission"
+            );
             self.spawn_rejection(stream, tls_config, context);
             return;
         };

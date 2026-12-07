@@ -750,6 +750,7 @@ fn should_preserve_the_limited_left_window_given_larger_right_input() {
         .midge
         .put_fresh_documents(&canonical_collection("window_orders"), orders)
         .expect("seed right rows");
+    hydrate_row_count_only(&cassie, "window_orders", 24);
     let before = cassie.metrics();
 
     // Act
@@ -930,7 +931,10 @@ fn should_release_bounded_integer_join_state_when_probe_is_canceled() {
     };
 
     let _guard = query_scan_control_test_guard();
-    for join in ["LEFT JOIN", "JOIN"] {
+    for (join, right_keys) in [
+        ("LEFT JOIN", [0, 1, 2, 3, 4, 5, 6, 7, 8].as_slice()),
+        ("JOIN", [0, 1].as_slice()),
+    ] {
         // Arrange
         let cassie = Cassie::new_in_memory_with_config(join_retention_config())
             .expect("low-budget join fixture");
@@ -938,9 +942,13 @@ fn should_release_bounded_integer_join_state_when_probe_is_canceled() {
         let session = cassie.create_session("tester", None);
         create_join_tables(&cassie, &session, "cancel_users", "cancel_orders");
         put_users(&cassie, "cancel_users", 2);
-        put_orders(&cassie, "cancel_orders", &[0, 1]);
+        put_orders(&cassie, "cancel_orders", right_keys);
         hydrate_row_count_only(&cassie, "cancel_users", 2);
-        hydrate_row_count_only(&cassie, "cancel_orders", 2);
+        hydrate_row_count_only(
+            &cassie,
+            "cancel_orders",
+            u64::try_from(right_keys.len()).expect("small cancellation fixture"),
+        );
         let before = cassie.metrics();
         let entries = cassie.midge.query_scan_entries_for_diagnostics();
 

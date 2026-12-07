@@ -14,6 +14,8 @@ mod direct_aggregate;
 mod filters;
 mod incremental;
 mod output;
+#[cfg(test)]
+mod rebuild_tests;
 mod storage_v1;
 mod summary;
 mod typed_source;

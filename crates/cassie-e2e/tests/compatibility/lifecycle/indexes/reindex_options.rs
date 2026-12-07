@@ -410,6 +410,7 @@ fn index_fixture_rows(
         )
         .expect("read authoritative JSONB keys")
         .rows()
+        .to_vec()
 }
 
 fn jsonb_index_state(
@@ -417,9 +418,15 @@ fn jsonb_index_state(
     session: &cassie::app::CassieSession,
     name: &str,
 ) -> Vec<Vec<cassie::types::Value>> {
-    cassie.execute_sql(session, &format!(
-        "SELECT pi.indisvalid, pi.indisready FROM pg_catalog.pg_index pi          JOIN pg_catalog.pg_class pc ON pc.oid = pi.indexrelid_oid WHERE pc.relname = '{name}'"
-    ), vec![]).expect("read JSONB index validity").rows()
+    let sql = format!(
+        "SELECT pi.indisvalid, pi.indisready FROM pg_catalog.pg_index pi \
+         JOIN pg_catalog.pg_class pc ON pc.oid = pi.indexrelid_oid WHERE pc.relname = '{name}'"
+    );
+    cassie
+        .execute_sql(session, &sql, vec![])
+        .expect("read JSONB index validity")
+        .rows()
+        .to_vec()
 }
 
 fn storage_layout_marker(cassie: &Cassie) -> Option<Vec<u8>> {

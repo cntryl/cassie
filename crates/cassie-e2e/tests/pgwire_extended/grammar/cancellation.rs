@@ -12,10 +12,37 @@ async fn read_tablesample_phase(
     .unwrap_or_else(|error| panic!("TABLESAMPLE {phase} timed out before ReadyForQuery: {error}"))
 }
 
-#[test]
-fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
+async fn cancel_tablesample_query(addr: std::net::SocketAddr, process_id: i32, secret_key: i32) {
     use tokio::io::AsyncReadExt as _;
 
+    tokio::time::timeout(TABLESAMPLE_PHASE_LIMIT, async {
+        let mut socket = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("connect to send TABLESAMPLE CancelRequest");
+        socket
+            .write_all(&wire::cancel_request_frame(process_id, secret_key))
+            .await
+            .expect("write TABLESAMPLE CancelRequest");
+        socket
+            .shutdown()
+            .await
+            .expect("half-close the TABLESAMPLE CancelRequest connection");
+        let mut response = [0; 1];
+        assert_eq!(
+            socket
+                .read(&mut response)
+                .await
+                .expect("read CancelRequest EOF"),
+            0,
+            "TABLESAMPLE CancelRequest must return no response bytes"
+        );
+    })
+    .await
+    .expect("TABLESAMPLE CancelRequest did not finish");
+}
+
+#[test]
+fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -83,30 +110,7 @@ fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
             .await
             .expect("TABLESAMPLE sleep-entry observer task")
             .expect("TABLESAMPLE cancellation query did not enter its sleep filter");
-        tokio::time::timeout(TABLESAMPLE_PHASE_LIMIT, async {
-            let mut socket = tokio::net::TcpStream::connect(server.addr)
-                .await
-                .expect("connect to send TABLESAMPLE CancelRequest");
-            socket
-                .write_all(&wire::cancel_request_frame(process_id, secret_key))
-                .await
-                .expect("write TABLESAMPLE CancelRequest");
-            socket
-                .shutdown()
-                .await
-                .expect("half-close the TABLESAMPLE CancelRequest connection");
-            let mut response = [0; 1];
-            assert_eq!(
-                socket
-                    .read(&mut response)
-                    .await
-                    .expect("read CancelRequest EOF"),
-                0,
-                "TABLESAMPLE CancelRequest must return no response bytes"
-            );
-        })
-        .await
-        .expect("TABLESAMPLE CancelRequest did not finish");
+        cancel_tablesample_query(server.addr, process_id, secret_key).await;
         resume
             .send(())
             .expect("resume the canceled TABLESAMPLE filter");

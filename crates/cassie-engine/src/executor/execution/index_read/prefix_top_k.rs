@@ -122,7 +122,15 @@ fn unqualified_column(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::time::Instant;
+
     use super::{direct_order_and_projection, sort, Expr};
+    use crate::app::{Cassie, CassieError};
+    use crate::config::CassieRuntimeConfig;
+    use crate::executor::execution::build_logical_plan;
+    use crate::executor::QueryError;
+    use crate::runtime::QueryExecutionControls;
 
     #[test]
     fn should_decline_direct_order_given_a_shadowing_quoted_projection() {
@@ -147,5 +155,59 @@ mod tests {
         // Assert
         assert!(matches!(alias, Some(Expr::Column(name)) if name == "_id"));
         assert_eq!(eligibility, [false, true]);
+    }
+
+    #[test]
+    fn should_admit_prefix_identifier_scratch_before_converting_a_row() {
+        // Arrange
+        let config = CassieRuntimeConfig::default();
+        let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("memory fixture");
+        cassie.startup().expect("start fixture");
+        let session = cassie.create_session("tester", None);
+        let field = format!("Score_{}", "x".repeat(512));
+        for sql in [
+            format!(r#"CREATE TABLE prefix_scratch (id TEXT, "{field}" BIGINT NOT NULL)"#),
+            format!(r#"INSERT INTO prefix_scratch ("{field}") VALUES (1)"#),
+            format!(
+                r#"CREATE INDEX prefix_scratch_score_idx ON prefix_scratch USING btree ("{field}")"#
+            ),
+        ] {
+            cassie.execute_sql(&session, &sql, vec![]).expect("fixture");
+        }
+        let sql = format!(
+            r#"SELECT _id AS id FROM prefix_scratch ORDER BY "{field}" DESC, _id ASC LIMIT 1"#
+        );
+        let parsed = crate::sql::parse_statement(&sql).expect("query");
+        let plan = build_logical_plan(&cassie.catalog, &parsed).expect("logical plan");
+
+        // Act
+        let outcomes = [16 * 1_024, 64 * 1_024].map(|budget| {
+            let mut limits = config.limits.clone();
+            limits.query_memory_budget_bytes = budget;
+            let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+            let outcome = super::super::execute_scalar_index_read(
+                &cassie,
+                Some(&session),
+                None,
+                &plan,
+                &HashMap::new(),
+                &[],
+                &controls,
+            )
+            .map(|rows| rows.map(|rows| rows.len()));
+            (outcome, controls.current_query_memory_bytes())
+        });
+
+        // Assert
+        let [(denied, denied_memory), (admitted, admitted_memory)] = outcomes;
+        assert!(matches!(
+            denied,
+            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+        ));
+        assert_eq!(
+            admitted.expect("the larger budget admits the same prefix"),
+            Some(1)
+        );
+        assert_eq!([denied_memory, admitted_memory], [0, 0]);
     }
 }

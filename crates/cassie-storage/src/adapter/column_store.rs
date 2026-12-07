@@ -260,6 +260,18 @@ impl Midge {
             .transpose()?;
         let storage_id = new_ids.map(|[storage_id, _, _]| storage_id);
         let row_type_ids = new_ids.map(|[_, row_type, row_array]| (row_type, row_array));
+        let mut row_schema = RowSchema::from_schema(schema);
+        let mut normalized_indexes = None;
+        if let Some(indexes) = initial.indexes {
+            let mut prepared = indexes.to_vec();
+            for index in &mut prepared {
+                self.configure_jsonb_unique_index(index, &row_schema)?;
+                if index.jsonb_key_version() == Some("1") {
+                    self.require_jsonb_index_key_layout()?;
+                }
+            }
+            normalized_indexes = Some(prepared);
+        }
         let mut tx = self.begin_data_rw_tx_for(&name)?;
 
         let schema_key = Self::collection_schema_key(&name);
@@ -290,7 +302,6 @@ impl Midge {
         };
         metadata.storage_id = storage_id;
         assign_row_type_ids(&mut metadata, existing_metadata.as_ref(), row_type_ids);
-        let mut row_schema = RowSchema::from_schema(schema);
         row_schema.relation_id = storage_id;
         Self::save_missing_collection_state(&mut tx, &name, &row_schema)?;
         if existing_metadata.is_none() {
@@ -305,7 +316,7 @@ impl Midge {
         if let Some(sequences) = initial.sequences {
             self.save_initial_sequences_to_tx(&mut tx, sequences)?;
         }
-        if let Some(indexes) = initial.indexes {
+        if let Some(indexes) = normalized_indexes.as_deref() {
             Self::save_initial_indexes_to_tx(&mut tx, &name, storage_id, indexes)?;
         }
 
@@ -412,7 +423,13 @@ impl Midge {
             &index_name,
         ));
         if index.unique {
-            index.set_unique_reservation_name_if_missing(&index_name);
+            if index.jsonb_key_version() == Some("1") {
+                index
+                    .set_reservation_generation(index_storage_id)
+                    .map_err(CassieError::Parse)?;
+            } else {
+                index.set_unique_reservation_name_if_missing(&index_name);
+            }
         }
         tx.put(
             index_key.to_vec(),

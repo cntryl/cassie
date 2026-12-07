@@ -189,13 +189,15 @@ fn persist_initial_indexes(
             .recover_prepared_index_with_held_collection_gate(&index.collection, &index.name)
             .map_err(|error| QueryError::General(error.to_string()))?;
         preserve_or_assign_index_catalog_oid(cassie, index)?;
-        if recovered {
-            continue;
+        if !recovered {
+            cassie
+                .midge
+                .put_index_with_held_collection_gate(index)
+                .map_err(QueryError::from)?;
         }
-        cassie
-            .midge
-            .put_index_with_held_collection_gate(index)
-            .map_err(|error| QueryError::General(error.to_string()))?;
+        if let Some(stored) = cassie.midge.get_index(&index.collection, &index.name)? {
+            *index = stored;
+        }
     }
     Ok(())
 }
@@ -291,6 +293,14 @@ fn create_table_gated(
         constraints,
     );
     for index in initial_indexes {
+        let index = if statement.like.is_some() {
+            cassie
+                .midge
+                .get_index(&index.collection, &index.name)?
+                .unwrap_or(index)
+        } else {
+            index
+        };
         cassie.catalog.register_index(index);
     }
     for comment in published_comments {
@@ -865,6 +875,10 @@ pub(super) fn create_index(
         cassie.put_vector_index_with_backfill(&vector, Some(&metadata))?;
     } else {
         cassie.midge.put_index(&metadata)?;
+        let metadata = cassie
+            .midge
+            .get_index(&metadata.collection, &metadata.name)?
+            .unwrap_or(metadata);
         cassie.catalog.register_index(metadata);
     }
     if logical_table != storage_table {

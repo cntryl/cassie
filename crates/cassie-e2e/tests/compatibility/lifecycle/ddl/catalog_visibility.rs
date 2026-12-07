@@ -319,7 +319,7 @@ async fn read_disjoint_ddl_rows(client: &tokio_postgres::Client) -> (i32, i32, i
 }
 
 #[test]
-fn should_publish_disjoint_schema_rebuilds_and_recover_both_after_reopen() {
+fn should_recover_both_disjoint_schema_rebuilds_after_reopen() {
     // Arrange
     let runtime = current_thread_runtime();
     let directory = cassie_test_support::support_temp_dirs::IsolatedDataDir::new("disjoint-ddl");
@@ -402,7 +402,7 @@ fn should_publish_disjoint_schema_rebuilds_and_recover_both_after_reopen() {
 }
 
 #[test]
-fn should_fail_overlapping_catalog_publication_and_discard_other_staged_changes() {
+fn should_discard_staged_catalog_changes_after_overlapping_commit() {
     // Arrange
     let runtime = current_thread_runtime();
     runtime.block_on(async {

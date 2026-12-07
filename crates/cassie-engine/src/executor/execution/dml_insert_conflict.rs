@@ -16,6 +16,24 @@ fn find_target_field_conflict_row_id(
     object: &serde_json::Map<String, serde_json::Value>,
     schema: &CollectionSchema,
 ) -> Result<Option<String>, QueryError> {
+    if target_fields.iter().any(|field| {
+        cassie
+            .catalog
+            .field_type(table, field)
+            .is_some_and(|kind| kind.flattened() == &crate::types::DataType::Jsonb)
+    }) {
+        return match find_target_fields_by_unique_index(
+            cassie,
+            session,
+            table,
+            target_fields,
+            object,
+            schema,
+        )? {
+            TargetIndexLookup::Resolved(id) => Ok(id),
+            TargetIndexLookup::NoIndex => Ok(None),
+        };
+    }
     let constraints = cassie.catalog.get_constraints(table);
     let mut indexes = crate::catalog::composite_primary_key_indexes(table, &constraints)
         .into_iter()
@@ -100,6 +118,17 @@ fn find_target_fields_by_unique_index(
     let Some(index) = index else {
         return Ok(TargetIndexLookup::NoIndex);
     };
+    if cassie.catalog.index_has_jsonb_keys(&index) {
+        return find_expression_index_conflict(
+            cassie,
+            session,
+            table,
+            &index,
+            &serde_json::Value::Object(object.clone()),
+            &row_schema,
+        )
+        .map(TargetIndexLookup::Resolved);
+    }
 
     let mut key = Vec::with_capacity(index.normalized_fields().len());
     for field in &index.normalized_fields() {
@@ -478,6 +507,19 @@ pub(super) fn find_expression_index_conflict(
     payload: &serde_json::Value,
     row_schema: &crate::midge::row_blob::RowSchema,
 ) -> Result<Option<String>, QueryError> {
+    let stored;
+    let index = if cassie.catalog.index_has_jsonb_keys(index) {
+        stored = cassie.midge.get_index(table, &index.name)?;
+        let index = stored.as_ref().unwrap_or(index);
+        if cassie.midge.legacy_jsonb_unique_index(index, row_schema)? {
+            return Err(QueryError::from(
+                cassie_storage::StorageError::LegacyJsonbIndex(index.name.clone()),
+            ));
+        }
+        index
+    } else {
+        index
+    };
     if !scalar_expression::matches_predicate(index, payload, row_schema)? {
         return Ok(None);
     }

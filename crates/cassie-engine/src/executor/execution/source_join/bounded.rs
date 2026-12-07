@@ -454,7 +454,7 @@ fn scalar_join_index(
 ) -> Option<catalog::IndexMeta> {
     env.cassie
         .catalog
-        .list_indexes(collection)
+        .list_query_indexes(collection)
         .into_iter()
         .find(|index| {
             index.kind == catalog::IndexKind::Scalar

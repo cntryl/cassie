@@ -18,6 +18,14 @@ impl Cassie {
             if !crate::catalog::enforces_single_column_uniqueness(constraint, constraints) {
                 continue;
             }
+            if schema.as_ref().is_some_and(|schema| {
+                schema.fields.iter().any(|field| {
+                    field.name == constraint.field
+                        && field.data_type.flattened() == &crate::types::DataType::Jsonb
+                })
+            }) {
+                continue;
+            }
             let Some(value) = payload.get(&constraint.field) else {
                 continue;
             };
@@ -102,9 +110,22 @@ impl Cassie {
             if !index.unique || index.kind != IndexKind::Scalar {
                 continue;
             }
+            let stored;
+            let index = if self.catalog.index_has_jsonb_keys(&index) {
+                stored = self.midge.get_index(collection, &index.name)?;
+                let index = stored.as_ref().unwrap_or(&index);
+                if self.midge.legacy_jsonb_unique_index(index, &row_schema)? {
+                    return Err(
+                        cassie_storage::StorageError::LegacyJsonbIndex(index.name.clone()).into(),
+                    );
+                }
+                index
+            } else {
+                &index
+            };
             let fields = index.normalized_fields();
             let key_matches = |candidate: &serde_json::Value| -> Result<Option<Vec<serde_json::Value>>, CassieError> {
-                if !scalar_expression::matches_predicate(&index, candidate, &row_schema)?
+                if !scalar_expression::matches_predicate(index, candidate, &row_schema)?
                     || (!index.nulls_not_distinct()
                         && fields.iter().any(|field| {
                             super::field_value_is_sql_null(
@@ -116,12 +137,12 @@ impl Cassie {
                 {
                     return Ok(None);
                 }
-                scalar_expression::key_values(&index, candidate, &row_schema)
+                scalar_expression::key_values(index, candidate, &row_schema)
             };
             let Some(key) = key_matches(payload)? else {
                 continue;
             };
-            let owner = published_owner(self, collection, &index, &key)?;
+            let owner = published_owner(self, collection, index, &key)?;
             let conflict =
                 has_conflicting_owner(self, session, collection, owner, exclude_id, |candidate| {
                     Ok(key_matches(candidate)?.as_deref() == Some(key.as_slice()))

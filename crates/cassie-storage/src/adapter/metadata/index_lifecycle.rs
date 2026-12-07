@@ -195,6 +195,7 @@ impl Midge {
         metadata: &IndexMeta,
     ) -> Result<PendingIndexPublication, CassieError> {
         let metadata = self.prepare_index_metadata(metadata)?;
+        self.prepare_exact_jsonb_index_layout(&metadata)?;
         self.prepare_index_publication(&metadata)
     }
 
@@ -212,15 +213,27 @@ impl Midge {
         self.ensure_no_pending_index_cleanup(&metadata.collection, &metadata.name)?;
         self.require_definition_version(metadata.definition_semantics_version)?;
         let relation_id = self.index_publication_relation_id(&metadata.collection)?;
-        let storage_id =
-            if let Some(existing) = self.get_index(&metadata.collection, &metadata.name)? {
-                existing.storage_id().ok_or_else(|| {
-                    CassieError::Parse("index metadata is missing its storage id".to_string())
-                })?
-            } else {
-                self.allocate_object_id()?
-            };
+        let existing = self.get_index(&metadata.collection, &metadata.name)?;
+        if metadata.kind == crate::catalog::IndexKind::Scalar && metadata.unique {
+            let schema = self.row_schema(&metadata.collection)?;
+            if let Some(existing) = existing.as_ref() {
+                self.require_current_jsonb_unique_index(existing, &schema)?;
+            }
+            self.configure_jsonb_unique_index(&mut metadata, &schema)?;
+        }
+        let storage_id = if let Some(existing) = existing.as_ref() {
+            existing.storage_id().ok_or_else(|| {
+                CassieError::Parse("index metadata is missing its storage id".to_string())
+            })?
+        } else {
+            self.allocate_object_id()?
+        };
         metadata.set_storage_ids(relation_id, storage_id);
+        if metadata.jsonb_key_version() == Some("1") {
+            metadata
+                .set_reservation_generation(storage_id)
+                .map_err(CassieError::Parse)?;
+        }
         Ok(metadata)
     }
 

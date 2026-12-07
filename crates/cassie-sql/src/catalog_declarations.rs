@@ -47,6 +47,7 @@ pub struct IndexMeta {
 }
 
 impl IndexMeta {
+    const JSONB_KEY_VERSION_OPTION: &'static str = "__cassie_jsonb_key_version";
     const STORAGE_ID_OPTION: &'static str = "__cassie_storage_id";
     const RELATION_ID_OPTION: &'static str = "__cassie_relation_id";
     const CATALOG_OID_OPTION: &'static str = "__cassie_catalog_oid";
@@ -159,6 +160,18 @@ impl IndexMeta {
                     .key_option(position, "nulls")
                     .is_none_or(|value| value.eq_ignore_ascii_case("last"))
         })
+    }
+
+    #[must_use]
+    pub fn jsonb_key_version(&self) -> Option<&str> {
+        self.options
+            .get(Self::JSONB_KEY_VERSION_OPTION)
+            .map(String::as_str)
+    }
+
+    pub fn use_exact_jsonb_keys(&mut self) {
+        self.options
+            .insert(Self::JSONB_KEY_VERSION_OPTION.into(), "1".into());
     }
 
     #[must_use]

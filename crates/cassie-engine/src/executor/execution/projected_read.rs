@@ -511,7 +511,7 @@ fn sort_projected_batches(
 
 fn covering_index_for_plan(cassie: &Cassie, plan: &LogicalPlan) -> Option<catalog::IndexMeta> {
     let collection = crate::sql::physical_collection(&plan.source)?;
-    let indexes = cassie.catalog.list_indexes(collection);
+    let indexes = cassie.catalog.list_query_indexes(collection);
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
     let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
@@ -533,7 +533,7 @@ fn selected_scalar_index_for_plan(
     plan: &LogicalPlan,
 ) -> Option<catalog::IndexMeta> {
     let collection = crate::sql::physical_collection(&plan.source)?;
-    let indexes = cassie.catalog.list_indexes(collection);
+    let indexes = cassie.catalog.list_query_indexes(collection);
     if indexes.is_empty() {
         return None;
     }

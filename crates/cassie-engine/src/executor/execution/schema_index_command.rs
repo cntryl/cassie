@@ -215,10 +215,7 @@ pub(in crate::executor::execution) fn reindex(
                     "REINDEX INDEX currently supports scalar indexes only".to_string(),
                 ));
             }
-            cassie
-                .midge
-                .rebuild_scalar_index_for_index(&index)
-                .map_err(|error| QueryError::General(error.to_string()))?;
+            reindex_scalar(cassie, &index)?;
         }
         ReindexTarget::Table { name } => {
             cassie
@@ -243,12 +240,27 @@ pub(in crate::executor::execution) fn reindex(
                             "REINDEX TABLE currently supports scalar indexes only".to_string(),
                         ));
                     }
-                    cassie
-                        .midge
-                        .rebuild_scalar_indexes_for_collection(&collection)
+                    for index in cassie.midge.list_indexes()? {
+                        if index.collection == collection
+                            && index.kind == catalog::IndexKind::Scalar
+                        {
+                            reindex_scalar(cassie, &index)?;
+                        }
+                    }
+                    Ok::<_, StorageError>(())
                 })
-                .map_err(|error| QueryError::General(error.to_string()))?;
+                .map_err(QueryError::from)?;
         }
     }
     Ok(output)
+}
+
+fn reindex_scalar(cassie: &Cassie, index: &catalog::IndexMeta) -> Result<(), StorageError> {
+    cassie.midge.reindex_scalar_index_for_index(index)?;
+    if let Some(rebuilt) = cassie.midge.get_index(&index.collection, &index.name)? {
+        if rebuilt.storage_id() != index.storage_id() {
+            cassie.catalog.register_index(rebuilt);
+        }
+    }
+    Ok(())
 }

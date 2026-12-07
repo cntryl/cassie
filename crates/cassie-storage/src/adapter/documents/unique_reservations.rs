@@ -119,6 +119,11 @@ impl Midge {
 
         let mut targets = Vec::new();
         for constraint in constraints {
+            // JSONB constraints are backed by a versioned scalar unique index.
+            // The historical field reservation has no generation boundary.
+            if super::super::scalar_indexes::is_jsonb_field(row_schema, &constraint.field) {
+                continue;
+            }
             let Some(value) = payload.get(&constraint.field) else {
                 continue;
             };

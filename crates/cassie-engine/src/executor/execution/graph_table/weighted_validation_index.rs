@@ -54,7 +54,7 @@ impl InvalidWeights {
         let Some(candidate) = env
             .cassie
             .catalog
-            .list_indexes(table)
+            .list_query_indexes(table)
             .into_iter()
             .find(|index| covers_invalid_weights(index, column))
         else {

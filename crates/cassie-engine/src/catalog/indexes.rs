@@ -35,3 +35,46 @@ impl EngineIndexMetaExt for IndexMeta {
         }
     }
 }
+
+impl super::Catalog {
+    pub(crate) fn index_has_jsonb_keys(&self, index: &IndexMeta) -> bool {
+        if index.kind != IndexKind::Scalar {
+            return false;
+        }
+        if index.jsonb_key_version().is_some()
+            || index.normalized_fields().iter().any(|field| {
+                self.field_type(&index.collection, field)
+                    .is_some_and(|kind| kind.flattened() == &crate::types::DataType::Jsonb)
+            })
+        {
+            return true;
+        }
+        if index.expressions.is_empty() {
+            return false;
+        }
+        let Some(schema) = self.get_schema(&index.collection) else {
+            return true;
+        };
+        let schema = crate::types::Schema {
+            fields: schema
+                .fields
+                .into_iter()
+                .map(|field| crate::types::FieldSchema {
+                    name: field.name,
+                    data_type: field.data_type,
+                    nullable: true,
+                })
+                .collect(),
+        };
+        index.expressions.iter().any(|raw| {
+            crate::midge::scalar_expression::catalog_expression_is_jsonb(raw, &schema)
+                .unwrap_or(true)
+        })
+    }
+
+    pub(crate) fn list_query_indexes(&self, collection: &str) -> Vec<IndexMeta> {
+        let mut indexes = self.list_indexes(collection);
+        indexes.retain(|index| !self.index_has_jsonb_keys(index));
+        indexes
+    }
+}

@@ -330,7 +330,7 @@ fn bound_indexes(
     let Some(collection) = bound_statement_collection(statement) else {
         return Ok(Vec::new());
     };
-    let indexes = catalog.list_indexes(&collection);
+    let indexes = catalog.list_query_indexes(&collection);
     for index in &indexes {
         crate::sql::definition_guard::index(index)?;
     }

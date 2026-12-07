@@ -245,7 +245,7 @@ fn execute_plan_with_physical(
             let (resolved, reservation) =
                 crate::sql::pagination::resolve_plan(plan, env.params, env.controls)
                     .map_err(QueryError::from)?;
-            let indexes = env.cassie.catalog.list_indexes(&resolved.collection);
+            let indexes = env.cassie.catalog.list_query_indexes(&resolved.collection);
             let not_null = env.cassie.catalog.not_null_fields(&resolved.collection);
             resolved_physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
                 resolved,

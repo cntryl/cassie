@@ -876,7 +876,7 @@ fn selected_time_series_index(cassie: &Cassie, plan: &LogicalPlan) -> Option<cat
     let QuerySource::Collection(collection) = &plan.source else {
         return None;
     };
-    let indexes = cassie.catalog.list_indexes(collection);
+    let indexes = cassie.catalog.list_query_indexes(collection);
     let cardinality_stats =
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
     let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(

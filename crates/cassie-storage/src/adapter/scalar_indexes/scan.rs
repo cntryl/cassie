@@ -101,6 +101,12 @@ impl Midge {
                 })?,
             );
         }
+        if index.jsonb_key_version().is_some() || self.has_jsonb_scalar_query_key(&index)? {
+            return Err(CassieError::Unsupported(format!(
+                "index '{}' has no supported JSONB scalar query path",
+                index.name
+            )));
+        }
         if !Self::scalar_index_supports_storage(&index) {
             return Err(CassieError::Unsupported(format!(
                 "scalar index '{}' is not storage-backed",

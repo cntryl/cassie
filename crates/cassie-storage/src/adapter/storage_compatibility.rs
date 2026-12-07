@@ -13,6 +13,8 @@ const V020_INDEX_GENERATION_LAYOUT_VERSION: &str = "cassie-midge-layout-v3-0.2.0
 
 const V050_COLUMNAR_LAYOUT_VERSION: &str = "cassie-midge-layout-v4-0.5.0-columnar";
 
+const JSONB_INDEX_KEY_LAYOUT_VERSION: &str = "cassie-midge-layout-v5-jsonb-index-keys";
+
 /// Ordered minimum-reader levels; a marker never moves to a lower level.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Compatibility {
@@ -20,6 +22,7 @@ pub(super) enum Compatibility {
     V020,
     V020IndexGeneration,
     V050Columnar,
+    JsonbIndexKeys,
 }
 
 impl Compatibility {
@@ -31,6 +34,9 @@ impl Compatibility {
                 Some(Self::V020IndexGeneration)
             }
             value if value == V050_COLUMNAR_LAYOUT_VERSION.as_bytes() => Some(Self::V050Columnar),
+            value if value == JSONB_INDEX_KEY_LAYOUT_VERSION.as_bytes() => {
+                Some(Self::JsonbIndexKeys)
+            }
             _ => None,
         }
     }
@@ -41,6 +47,7 @@ impl Compatibility {
             Self::V020 => V020_LAYOUT_VERSION,
             Self::V020IndexGeneration => V020_INDEX_GENERATION_LAYOUT_VERSION,
             Self::V050Columnar => V050_COLUMNAR_LAYOUT_VERSION,
+            Self::JsonbIndexKeys => JSONB_INDEX_KEY_LAYOUT_VERSION,
         }
     }
 }
@@ -117,6 +124,10 @@ impl Midge {
     /// Raises the minimum reader to the column-authoritative layout.
     pub(crate) fn require_columnar_storage_layout(&self) -> Result<(), CassieError> {
         self.require_storage_layout_version(V050_COLUMNAR_LAYOUT_VERSION)
+    }
+
+    pub(in crate::adapter) fn require_jsonb_index_key_layout(&self) -> Result<(), CassieError> {
+        self.require_storage_layout_version(JSONB_INDEX_KEY_LAYOUT_VERSION)
     }
 
     pub(in crate::adapter) fn require_constraint_definitions<A>(

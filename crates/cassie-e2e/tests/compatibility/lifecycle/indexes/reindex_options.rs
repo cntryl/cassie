@@ -215,7 +215,7 @@ fn should_reject_reindex_inside_an_explicit_transaction() {
 }
 
 #[test]
-fn should_enforce_exact_jsonb_unique_keys_in_build_and_writes() {
+fn should_enforce_exact_jsonb_uniqueness_at_publication() {
     // Arrange
     current_thread_runtime().block_on(async {
         let server = CompatibilityServer::start("jsonb-unique-index").await;
@@ -271,7 +271,7 @@ fn should_enforce_exact_jsonb_unique_keys_in_build_and_writes() {
 }
 
 #[test]
-fn should_serialize_overlapping_jsonb_index_updates_and_inserts() {
+fn should_serialize_concurrent_writes_to_equivalent_jsonb_keys() {
     // Arrange
     current_thread_runtime().block_on(async {
         let crate::support_unique_conflict::Fixture {
@@ -398,7 +398,7 @@ fn index_fixture_rows(
 }
 
 #[test]
-fn should_fence_and_rebuild_legacy_jsonb_indexes_from_authoritative_rows() {
+fn should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows() {
     // Arrange
     use cassie::types::Value;
     let directory =

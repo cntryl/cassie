@@ -10,7 +10,7 @@ use crate::catalog::IndexMeta;
 use crate::executor::filter;
 use crate::midge::Midge;
 use crate::sql::ast::Expr;
-use crate::types::Value;
+use crate::types::{DataType, FieldSchema, Schema, Value};
 
 struct EngineScalarExpressionEvaluator<'a> {
     index_name: &'a str,
@@ -18,6 +18,10 @@ struct EngineScalarExpressionEvaluator<'a> {
 
 impl ScalarExpressionEvaluator for EngineScalarExpressionEvaluator<'_> {
     type Error = CassieError;
+
+    fn is_jsonb(&self, expression: &str, schema: &RowSchema) -> Result<bool, CassieError> {
+        expression_is_jsonb(expression, schema)
+    }
 
     fn evaluate(
         &self,
@@ -52,6 +56,38 @@ pub(crate) fn matches_predicate(
     row_schema: &RowSchema,
 ) -> Result<bool, CassieError> {
     Midge::payload_matches_scalar_index_predicate(index, payload, row_schema, evaluate_predicate)
+}
+
+pub(crate) fn storage_expression_is_jsonb(
+    raw: &str,
+    schema: &RowSchema,
+) -> Result<bool, StorageError> {
+    expression_is_jsonb(raw, schema).map_err(|error| StorageError::EngineCallback(Box::new(error)))
+}
+
+fn expression_is_jsonb(raw: &str, schema: &RowSchema) -> Result<bool, CassieError> {
+    let schema = Schema {
+        fields: schema
+            .fields
+            .iter()
+            .filter(|field| !field.retired)
+            .map(|field| FieldSchema {
+                name: field.name.clone(),
+                data_type: field.data_type.clone(),
+                nullable: field.nullable,
+            })
+            .collect(),
+    };
+    catalog_expression_is_jsonb(raw, &schema)
+}
+
+pub(crate) fn catalog_expression_is_jsonb(raw: &str, schema: &Schema) -> Result<bool, CassieError> {
+    let expression: Expr = serde_json::from_str(raw)
+        .map_err(|error| CassieError::Parse(format!("invalid scalar index expression: {error}")))?;
+    Ok(
+        crate::sql::binder::infer_expr_type(&expression, schema, &HashMap::new(), &[])
+            .is_some_and(|kind| kind.flattened() == &DataType::Jsonb),
+    )
 }
 
 pub(crate) fn evaluate_stored_expression(

@@ -4,11 +4,11 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 1929 |
-| Rust files | 1890 |
-| Rust test declarations | 12107 |
+| Files under `tests/` | 1934 |
+| Rust files | 1895 |
+| Rust test declarations | 12118 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12134 |
+| Static Rust registration instances | 12145 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -28,7 +28,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | Owner | Source declarations | Review required |
 | --- | ---: | ---: |
 | [analytics](inventory/analytics.md) | 195 | 0 |
-| [bench_diagnostics](inventory/bench_diagnostics.md) | 34 | 1 |
+| [bench_diagnostics](inventory/bench_diagnostics.md) | 44 | 1 |
 | [bench_operations](inventory/bench_operations.md) | 16 | 0 |
 | [catalog_security](inventory/catalog_security.md) | 663 | 0 |
 | [columnar_surface](inventory/columnar_surface.md) | 100 | 0 |
@@ -57,7 +57,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [pgwire_grammar](inventory/pgwire_grammar.md) | 1243 | 8 |
 | [pgwire_types](inventory/pgwire_types.md) | 1256 | 0 |
 | [planner_controls](inventory/planner_controls.md) | 143 | 0 |
-| [query_scan_controls](inventory/query_scan_controls.md) | 62 | 3 |
+| [query_scan_controls](inventory/query_scan_controls.md) | 63 | 3 |
 | [relational_qualification](inventory/relational_qualification.md) | 77 | 0 |
 | [rest](inventory/rest.md) | 110 | 0 |
 | [search](inventory/search.md) | 191 | 0 |

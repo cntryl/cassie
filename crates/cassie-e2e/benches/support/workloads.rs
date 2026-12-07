@@ -24,6 +24,8 @@ mod mock_tei;
 mod mock_tei_context;
 #[path = "workloads/pgwire.rs"]
 mod pgwire;
+#[path = "pgwire_listener.rs"]
+pub(crate) mod pgwire_listener;
 #[path = "workloads/qualified_operator_parser.rs"]
 mod qualified_operator_parser;
 #[path = "workloads/scaling.rs"]
@@ -47,7 +49,8 @@ pub use bound_sql::{
 };
 pub use column_codec_context::*;
 pub use context::{
-    column_batch_context, column_batch_context_with_limits, context, disk_context_with_temp_budget,
+    benchmark_data_dir, column_batch_context, column_batch_context_in_dir,
+    column_batch_context_with_limits, context, disk_context_with_temp_budget,
     execution_result_cache_context, lifecycle_disk_context_with_temp_budget, recursive_cte_context,
     replay_context, runtime, scalar_context, scalar_context_with_query_timeout,
     time_series_context, time_series_disk_context_with_temp_budget, unindexed_context,

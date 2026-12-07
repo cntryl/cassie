@@ -173,3 +173,79 @@ fn should_cancel_at_a_deterministic_scalar_index_entry_without_leaking_reservati
         Some(0)
     );
 }
+
+#[test]
+fn should_bound_mixed_direction_index_queries_given_a_finite_window() {
+    // Arrange
+    let _hook_guard = query_scan_control_test_guard();
+    let cassie = configured_cassie(64 * 1_024);
+    let session = cassie.create_session("tester", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE mixed_scalar_budget (id TEXT, score BIGINT NOT NULL)",
+            vec![],
+        )
+        .expect("create the covered scalar fixture");
+    // The identities alone exceed the budget when the cursor retains all
+    // candidates. A three-row window and one temporary row fit easily.
+    let prefix = "x".repeat(1_024);
+    let row_id = |rank| format!("{prefix}-row-{rank:03}");
+    for rank in 0..80 {
+        cassie
+            .midge
+            .put_document(
+                "mixed_scalar_budget",
+                Some(row_id(rank)),
+                serde_json::json!({"id": "ordinary stored value", "score": rank % 4}),
+            )
+            .expect("seed the indexed score and independent row identity");
+    }
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE INDEX mixed_scalar_budget_score_idx ON mixed_scalar_budget USING btree (score)",
+            vec![],
+        )
+        .expect("create the covered score index");
+    let ordered = "SELECT _id AS id FROM mixed_scalar_budget ORDER BY score DESC, _id ASC";
+    let query = format!("{ordered} LIMIT 2 OFFSET 1");
+    let before = cassie.metrics();
+    let first_entry = cassie.midge.query_scan_entries_for_diagnostics();
+
+    // Act
+    set_query_scan_cancellation_after_entries(Some(6));
+    let canceled = cassie.execute_sql(&session, &query, vec![]);
+    set_query_scan_cancellation_after_entries(None);
+    let canceled_entries = cassie.midge.query_scan_entries_for_diagnostics() - first_entry;
+    let canceled_memory = cassie.metrics()["query"]["current_accounted_memory_bytes"].clone();
+    let result = cassie
+        .execute_sql(&session, &query, vec![])
+        .expect("the covered three-row window fits in 64 KiB");
+    let after = cassie.metrics();
+    let refused = cassie.execute_sql(&session, &format!("{ordered} LIMIT 80"), vec![]);
+
+    // Assert
+    assert!(matches!(canceled, Err(CassieError::QueryCanceled)));
+    assert_eq!(canceled_entries, 6);
+    assert_eq!(canceled_memory, 0);
+    assert_eq!(after["read_paths"]["last_index_scan_mode"], "prefix_scan");
+    assert_eq!(after["read_paths"]["last_index_scan_rows"], 80);
+    assert_eq!(
+        after["read_paths"]["prefix_scans"].as_u64().unwrap(),
+        before["read_paths"]["prefix_scans"].as_u64().unwrap() + 1
+    );
+    assert_eq!(result.columns().len(), 1);
+    assert_eq!(result.columns()[0].name, "id");
+    assert_eq!(result.columns()[0].type_oid, 25);
+    assert_eq!(
+        result.rows(),
+        [[Value::String(row_id(7))], [Value::String(row_id(11))]]
+    );
+    assert!(matches!(refused, Err(CassieError::ResourceLimit(_))));
+    drop(result);
+    assert_eq!(
+        cassie.metrics()["query"]["current_accounted_memory_bytes"],
+        0
+    );
+}

@@ -51,10 +51,20 @@ pub(super) fn identifier_scratch(
             }
         }
     }
+    mul(
+        identifier_scratch_bytes(longest, request.schema)?,
+        workers.max(1),
+    )
+}
+
+pub(crate) fn identifier_scratch_bytes(
+    longest: usize,
+    schema: Option<&CollectionSchema>,
+) -> Result<usize, CassieError> {
     if longest == 0 {
         return Ok(0);
     }
-    let catalog_name = request.schema.map_or(0, |schema| {
+    let catalog_name = schema.map_or(0, |schema| {
         schema
             .fields
             .iter()
@@ -64,10 +74,7 @@ pub(super) fn identifier_scratch(
     });
     // At most four parsed components, temporary lookup candidates, escaped canonical names,
     // and one matching catalog component coexist. This allowance is reused per worker.
-    mul(
-        add(512, add(mul(longest, 32)?, mul(catalog_name, 8)?)?)?,
-        workers.max(1),
-    )
+    add(512, add(mul(longest, 32)?, mul(catalog_name, 8)?)?)
 }
 
 pub(super) fn conversion_bytes(

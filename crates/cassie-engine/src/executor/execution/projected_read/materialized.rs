@@ -24,7 +24,7 @@ pub(super) fn finish_projected_batches(
     )
 }
 
-pub(super) fn finish_projected_top_k(
+pub(in crate::executor::execution) fn finish_projected_top_k(
     finalization: ProjectedReadFinalization<'_>,
     batches: Vec<batch::Batch>,
     input_slots: QueryMemoryReservation,

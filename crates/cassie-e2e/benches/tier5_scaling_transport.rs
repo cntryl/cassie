@@ -115,7 +115,7 @@ fn measure_scale(
         return;
     }
     let requirements = cases.requirements();
-    let fixture = prepare_transport_fixture(runtime, scale, rows, &requirements);
+    let mut fixture = prepare_transport_fixture(runtime, scale, rows, &requirements);
     let TransportCases {
         pgwire,
         http,
@@ -143,7 +143,7 @@ fn measure_scale(
             runner,
             http.0,
             &fixture.context,
-            fixture.http.as_ref().expect("enabled HTTP listener"),
+            fixture.http.as_mut().expect("enabled HTTP listener"),
             fixture
                 .http_preflight
                 .as_ref()
@@ -174,7 +174,7 @@ fn measure_scale(
     }
     measure_legacy_pgwire(runtime, runner, legacy_pgwire, &fixture);
     if let Some((legacy_http_case, true)) = legacy_http {
-        measure_legacy_http(runtime, runner, legacy_http_case, &fixture);
+        measure_legacy_http(runtime, runner, legacy_http_case, &mut fixture);
     }
 
     shutdown_transport_fixture(
@@ -412,11 +412,20 @@ fn measure_http_query(
     runner: &mut stress::CassieStressRunner,
     case: stress::StressCase,
     context: &workloads::BenchContext,
-    http: &workloads::HttpBenchContext,
+    http: &mut workloads::HttpBenchContext,
     preflight: &(workloads::QueryPreflightEvidence, Duration),
 ) {
+    let phase_setup = Instant::now();
+    http.begin_request_phase()
+        .expect("prepare HTTP query connection pool");
     runner.measure_batch(
-        evidenced(case, preflight.1, 20, context, Some(preflight.0.clone())),
+        evidenced(
+            case,
+            preflight.1 + phase_setup.elapsed(),
+            20,
+            context,
+            Some(preflight.0.clone()),
+        ),
         1,
         || runtime.block_on(workloads::http_transport_query(http)),
     );
@@ -547,16 +556,22 @@ fn measure_legacy_http(
     runtime: &tokio::runtime::Runtime,
     runner: &mut stress::CassieStressRunner,
     case: stress::StressCase,
-    fixture: &TransportFixture,
+    fixture: &mut TransportFixture,
 ) {
+    let phase_setup = Instant::now();
+    let http = fixture.http.as_mut().expect("enabled legacy HTTP listener");
+    http.begin_request_phase()
+        .expect("prepare HTTP document connection pool");
     runner.measure_batch(
-        evidenced(case, fixture.setup_time, 3, &fixture.context, None),
+        evidenced(
+            case,
+            fixture.setup_time + phase_setup.elapsed(),
+            3,
+            &fixture.context,
+            None,
+        ),
         1,
-        || {
-            runtime.block_on(workloads::http_transport_document_create_get(
-                fixture.http.as_ref().expect("enabled legacy HTTP listener"),
-            ))
-        },
+        || runtime.block_on(workloads::http_transport_document_create_get(http)),
     );
 }
 

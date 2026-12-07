@@ -51,7 +51,12 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/bench_diagnostics/replay_index_metadata.rs` | test_module | 152 | 4 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/indexes/replay_index_metadata.rs` |
 | `tests/bench_diagnostics/replay_mode.rs` | test_module | 192 | 11 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/replay_mode.rs` |
 | `tests/bench_diagnostics/replay_read_ownership.rs` | test_module | 311 | 9 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/security/replay_read_ownership.rs` |
-| `tests/bench_diagnostics.rs` | cargo_target | 38 | 1 | bench_diagnostics | keep_harness_and_extract_tests | `tests/bench_diagnostics.rs`; `tests/bench_diagnostics/semantics/semantics.rs` |
+| `tests/bench_diagnostics/scaling_fixtures/column.rs` | test_module | 95 | 3 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/column.rs` |
+| `tests/bench_diagnostics/scaling_fixtures/http.rs` | test_module | 98 | 1 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/http.rs` |
+| `tests/bench_diagnostics/scaling_fixtures/pgwire.rs` | test_module | 179 | 4 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/pgwire.rs` |
+| `tests/bench_diagnostics/scaling_fixtures/scalar.rs` | test_module | 126 | 2 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/scalar.rs` |
+| `tests/bench_diagnostics/scaling_fixtures.rs` | module_registration | 15 | 0 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures.rs` |
+| `tests/bench_diagnostics.rs` | cargo_target | 41 | 1 | bench_diagnostics | keep_harness_and_extract_tests | `tests/bench_diagnostics.rs`; `tests/bench_diagnostics/semantics/semantics.rs` |
 | `tests/bench_operations/artifacts/ann_recall.rs` | test_module | 258 | 5 | bench_operations | keep | `tests/bench_operations/artifacts/ann_recall.rs` |
 | `tests/bench_operations/artifacts/host_identity.rs` | test_module | 252 | 11 | bench_operations | keep | `tests/bench_operations/artifacts/host_identity.rs` |
 | `tests/bench_operations.rs` | cargo_target | 6 | 0 | bench_operations | keep | `tests/bench_operations.rs` |
@@ -1274,7 +1279,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/query_scan_controls/column_store/vector_waves.rs` | test_module | 92 | 3 | query_scan_controls | split_by_contract | `tests/query_scan_controls/aggregates/core/vector_waves/cancellation.rs`; `tests/query_scan_controls/cancellation/vector_waves/cancellation.rs` |
 | `tests/query_scan_controls/predicates/fulltext_filtered_controls.rs` | test_module | 209 | 2 | query_scan_controls | keep | `tests/query_scan_controls/predicates/fulltext_filtered_controls.rs` |
 | `tests/query_scan_controls/resources/query_resource_controls.rs` | test_module | 834 | 14 | query_scan_controls | keep | `tests/query_scan_controls/resources/query_resource_controls.rs` |
-| `tests/query_scan_controls/resources/scalar_index_resource_controls.rs` | test_module | 175 | 3 | query_scan_controls | keep | `tests/query_scan_controls/resources/scalar_index_resource_controls.rs` |
+| `tests/query_scan_controls/resources/scalar_index_resource_controls.rs` | test_module | 251 | 4 | query_scan_controls | keep | `tests/query_scan_controls/resources/scalar_index_resource_controls.rs` |
 | `tests/query_scan_controls/scans/column_batch_controls.rs` | test_module | 138 | 2 | query_scan_controls | keep | `tests/query_scan_controls/scans/column_batch_controls.rs` |
 | `tests/query_scan_controls/scans/column_store_query_controls.rs` | test_module | 352 | 7 | query_scan_controls | keep | `tests/query_scan_controls/scans/column_store_query_controls.rs` |
 | `tests/query_scan_controls/scans/normalized_query_controls.rs` | test_module | 80 | 1 | query_scan_controls | keep | `tests/query_scan_controls/scans/normalized_query_controls.rs` |

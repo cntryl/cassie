@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::path::PathBuf;
 
 use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
@@ -35,20 +35,21 @@ pub(super) fn context_with_index_options_and_runtime(
     }
     let dir = benchmark_data_dir_for_mode(label, storage_mode);
 
+    context_with_index_options_in_dir(dir, dataset_rows, index_options, configure)
+}
+
+pub(super) fn context_with_index_options_in_dir(
+    dir: PathBuf,
+    dataset_rows: usize,
+    index_options: BenchIndexOptions,
+    configure: impl FnOnce(&mut CassieRuntimeConfig),
+) -> Result<BenchContext, CassieError> {
     let mut config = CassieRuntimeConfig::from_env()
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
     configure(&mut config);
 
-    let cassie = Arc::new(Cassie::new_with_data_dir_and_config(dir.clone(), config)?);
-    cassie.startup()?;
-    let session = cassie.create_session("benchmark", None);
-    let ctx = BenchContext {
-        cassie,
-        session,
-        collection: "bench_documents".to_string(),
-        data_dir: dir,
-        _embedding_server: None,
-    };
+    let cassie = Cassie::new_with_data_dir_and_config(&dir, config)?;
+    let ctx = BenchContext::start(cassie, dir)?;
     prepare_collection(&ctx, dataset_rows, index_options)?;
     Ok(ctx)
 }

@@ -12,6 +12,7 @@ mod breakdown;
 mod materialized;
 mod ordered_filter;
 use materialized::finish_projected_batches;
+pub(super) use materialized::finish_projected_top_k;
 #[path = "projected_read/specialized.rs"]
 mod specialized;
 #[path = "projected_read/typed.rs"]
@@ -549,7 +550,7 @@ fn selected_scalar_index_for_plan(
     indexes.into_iter().find(|index| index.name == selected)
 }
 
-fn projected_scan_limit(limit: Option<i64>, offset: Option<i64>) -> Option<usize> {
+pub(super) fn projected_scan_limit(limit: Option<i64>, offset: Option<i64>) -> Option<usize> {
     let limit = limit?;
     let limit = usize::try_from(limit.max(0)).ok()?;
     let offset = usize::try_from(offset.unwrap_or(0).max(0)).ok()?;

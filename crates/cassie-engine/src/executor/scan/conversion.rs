@@ -9,6 +9,7 @@ use crate::midge::adapter::{AccountedDocument, DocumentRef};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 
 mod accounting;
+pub(crate) use accounting::identifier_scratch_bytes;
 
 pub(super) enum InputBatch {
     Accounted(Vec<AccountedDocument>),

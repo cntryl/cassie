@@ -40,6 +40,7 @@ pub(super) fn validate_boolean_aggregate(
     function: &mut crate::sql::ast::FunctionCall,
     types: &ResultTypes,
 ) -> Result<(), CassieError> {
+    declared_functions::validate_argument_types(function, types)?;
     if let Some(target) = crate::sql::functions::function(&function.name)
         .and_then(|m| crate::sql::functions::catalog_oid_input(m.id))
     {

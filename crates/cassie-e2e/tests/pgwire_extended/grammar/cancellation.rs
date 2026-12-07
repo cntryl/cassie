@@ -105,7 +105,11 @@ fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
         Vec::<Vec<Option<String>>>::new()
     );
     assert_eq!(canceled.iter().filter(|(tag, _)| *tag == b'C').count(), 0);
-    assert_eq!(canceled.last().map(|frame| frame.0), Some(b'Z'));
+    assert_eq!(
+        canceled.last(),
+        Some(&(b'Z', vec![b'I'])),
+        "canceled TABLESAMPLE statement must return an idle ReadyForQuery"
+    );
     assert_eq!(wire::error_code(&recovery), None);
     assert_eq!(
         wire::data_rows(&recovery),

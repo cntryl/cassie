@@ -28,9 +28,7 @@ use tokio_postgres::NoTls;
 use uuid::Uuid;
 
 use super::context::{BenchContext, QueryBreakdownMicros, ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES};
-#[path = "../pgwire_listener.rs"]
-mod pgwire_listener;
-use pgwire_listener::PgwireListener;
+use super::pgwire_listener::{self, PgwireListener};
 
 pub const PGWIRE_SIMPLE_QUERY: &str =
     "SELECT id, title FROM bench_documents ORDER BY id ASC LIMIT 20";

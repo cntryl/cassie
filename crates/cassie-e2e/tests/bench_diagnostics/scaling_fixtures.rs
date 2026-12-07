@@ -2,8 +2,6 @@
 mod column_fixture;
 #[path = "../../benches/support/fixture_dir.rs"]
 mod fixture_dir;
-#[path = "../../benches/support/pgwire_listener.rs"]
-mod pgwire_listener;
 #[path = "../../benches/support/workloads.rs"]
 mod workloads;
 

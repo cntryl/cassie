@@ -24,6 +24,8 @@ mod mock_tei;
 mod mock_tei_context;
 #[path = "workloads/pgwire.rs"]
 mod pgwire;
+#[path = "pgwire_listener.rs"]
+pub(crate) mod pgwire_listener;
 #[path = "workloads/qualified_operator_parser.rs"]
 mod qualified_operator_parser;
 #[path = "workloads/scaling.rs"]

@@ -6,8 +6,7 @@ use cassie::config::CassieRuntimeConfig;
 use cassie_test_support::support_sql::with_test_root_password;
 use tokio::net::{TcpListener, TcpStream};
 
-use super::pgwire_listener::PgwireListener;
-use super::workloads::PgwireTransportBenchContext;
+use super::workloads::{pgwire_listener::PgwireListener, PgwireTransportBenchContext};
 
 fn fixture() -> (Arc<Cassie>, CassieRuntimeConfig) {
     let config = with_test_root_password(CassieRuntimeConfig::default());

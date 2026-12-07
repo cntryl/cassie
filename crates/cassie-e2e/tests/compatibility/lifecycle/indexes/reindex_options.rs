@@ -274,14 +274,9 @@ fn should_enforce_exact_jsonb_uniqueness_at_publication() {
 fn should_serialize_concurrent_writes_to_equivalent_jsonb_keys() {
     // Arrange
     current_thread_runtime().block_on(async {
-        let crate::support_unique_conflict::Fixture {
-            cassie,
-            owner,
-            contender,
-            owner_connection,
-            contender_connection,
-            server,
-        } = crate::support_unique_conflict::start().await;
+        let server = CompatibilityServer::start("jsonb-unique-commit").await;
+        let (owner, owner_connection) = server.connect().await;
+        let (contender, contender_connection) = server.connect().await;
         execute_statements(
             &owner,
             &[
@@ -293,54 +288,60 @@ fn should_serialize_concurrent_writes_to_equivalent_jsonb_keys() {
             ],
         )
         .await
-        .expect("hold an updated JSONB key in the first transaction");
+        .expect("stage a changed JSONB key in the update transaction");
+        execute_statements(
+            &contender,
+            &[
+                "BEGIN",
+                "INSERT INTO jsonb_concurrent_rows VALUES (2, '[2]')",
+            ],
+        )
+        .await
+        .expect("stage the equivalent key in the insert transaction");
 
         // Act
-        let mut conflict = tokio::spawn(async move {
-            contender
-                .execute("INSERT INTO jsonb_concurrent_rows VALUES (2, '[2]')", &[])
-                .await
-        });
-        let observed = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if conflict.is_finished()
-                    || cassie.metrics()["runtime"]["running_queries"]
-                        .as_u64()
-                        .is_some_and(|count| count > 0)
-                {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
+        let (updated, inserted) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                owner.batch_execute("COMMIT"),
+                contender.batch_execute("COMMIT")
+            )
         })
-        .await;
-        assert!(
-            observed.is_ok(),
-            "competing request reached the engine before owner commit"
-        );
-        owner
-            .batch_execute("COMMIT")
-            .await
-            .expect("commit the shared key's first owner");
-        let result = tokio::time::timeout(Duration::from_secs(5), &mut conflict)
-            .await
-            .expect("competing insert completion deadline")
-            .expect("competing insert task");
+        .await
+        .expect("both publications finish before the deadline");
         let rows = owner
-            .query("SELECT id FROM jsonb_concurrent_rows ORDER BY id", &[])
+            .query(
+                "SELECT id, key_value = '[2]'::JSONB, key_value = '0'::JSONB \
+                 FROM jsonb_concurrent_rows ORDER BY id",
+                &[],
+            )
             .await
-            .expect("read committed owners");
+            .expect("read the committed rows after both attempts");
 
         // Assert
-        let error = result.expect_err("the equivalent key belongs to the first writer");
-        assert_eq!(db_error(&error).code().code(), "23505");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].get::<_, i32>(0), 1);
-        drop(owner);
-        for task in [owner_connection, contender_connection, server] {
-            task.abort();
-            let _ = task.await;
-        }
+        // A standalone UNIQUE index arbitrates on publication. Both writes
+        // staged successfully, but only one can commit the equivalent key.
+        let (violation, expected) = match (updated, inserted) {
+            (Ok(()), Err(error)) => (error, vec![(1, true, false)]),
+            (Err(error), Ok(())) => (error, vec![(1, false, true), (2, true, false)]),
+            (updated, inserted) => {
+                panic!("one competing write must commit: update={updated:?}, insert={inserted:?}")
+            }
+        };
+        assert_eq!(db_error(&violation).code().code(), "23505");
+        let actual = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.get::<_, i32>(0),
+                    row.get::<_, bool>(1),
+                    row.get::<_, bool>(2),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+        drop((owner, contender));
+        owner_connection.await.expect("close the update connection");
+        server.shutdown(contender_connection).await;
     });
 }
 

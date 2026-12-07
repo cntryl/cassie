@@ -635,3 +635,86 @@ fn should_preserve_revocation_during_disjoint_catalog_publication() {
         server.shutdown(right_connection).await;
     });
 }
+
+#[test]
+fn should_publish_staged_table_membership_after_an_independent_create() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("concurrent-pure-create").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA ddl_create_left",
+                "CREATE SCHEMA ddl_create_right",
+                "BEGIN",
+                "CREATE TABLE ddl_create_left.t1 (id INT PRIMARY KEY)",
+            ],
+        )
+        .await
+        .expect("stage the first table and its collection membership");
+        execute_statements(
+            &right,
+            &[
+                "BEGIN",
+                "CREATE TABLE ddl_create_right.t1 (id INT PRIMARY KEY)",
+                "COMMIT",
+            ],
+        )
+        .await
+        .expect("commit the other schema's table before the left transaction");
+
+        // Act
+        execute_statements(
+            &left,
+            &[
+                "CREATE TABLE ddl_create_left.t2 (id INT PRIMARY KEY)",
+                "COMMIT",
+            ],
+        )
+        .await
+        .expect("publish left table membership against the now-current directory");
+        let entries = right
+            .query(
+                "SELECT table_schema, table_name FROM information_schema.tables \
+             WHERE table_schema IN ('ddl_create_left', 'ddl_create_right') \
+             ORDER BY table_schema, table_name",
+                &[],
+            )
+            .await
+            .expect("read all three independently published tables");
+
+        // Assert
+        let names = entries
+            .iter()
+            .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            vec![
+                ("ddl_create_left".to_owned(), "t1".to_owned()),
+                ("ddl_create_left".to_owned(), "t2".to_owned()),
+                ("ddl_create_right".to_owned(), "t1".to_owned()),
+            ]
+        );
+        let stored = server
+            .cassie
+            .midge
+            .list_collections()
+            .expect("durable collection directory");
+        for table in [
+            "postgres.ddl_create_left.t1",
+            "postgres.ddl_create_left.t2",
+            "postgres.ddl_create_right.t1",
+        ] {
+            assert!(
+                stored.iter().any(|name| name == table),
+                "missing {table} from storage"
+            );
+        }
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}

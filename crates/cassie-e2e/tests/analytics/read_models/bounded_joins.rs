@@ -487,7 +487,23 @@ fn should_use_bounded_row_count_probe_when_cardinality_stats_are_missing() {
                 vec![Value::String("user-001".to_string()), Value::Int64(1)],
             ]
         );
-        assert!(metric_delta(&after, &before, &["joins", "vectorized_build_rows_total"]) <= 2);
+        assert_eq!(
+            metric_delta(&after, &before, &["joins", "vectorized_build_rows_total"]),
+            2
+        );
+        assert_eq!(
+            metric_delta(&after, &before, &["joins", "vectorized_probe_rows_total"]),
+            200
+        );
+        // Count each of the bounded count/sample passes as well as the join's input rows.
+        assert_eq!(
+            metric_delta(&after, &before, &["read_paths", "collection_scan_rows"]),
+            220
+        );
+        assert_eq!(
+            metric_delta(&after, &before, &["read_paths", "index_seek_scans"]),
+            0
+        );
         let expected_orders = canonical_collection("missing_probe_orders");
         assert_eq!(
             after["read_paths"]["last_collection_scan_collection"].as_str(),

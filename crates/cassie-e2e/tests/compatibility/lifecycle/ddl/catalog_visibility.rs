@@ -654,16 +654,10 @@ fn should_publish_staged_table_membership_after_an_independent_create() {
         )
         .await
         .expect("stage the first table and its collection membership");
-        execute_statements(
-            &right,
-            &[
-                "BEGIN",
-                "CREATE TABLE ddl_create_right.t1 (id INT PRIMARY KEY)",
-                "COMMIT",
-            ],
-        )
-        .await
-        .expect("commit the other schema's table before the left transaction");
+        right
+            .batch_execute("CREATE TABLE ddl_create_right.t1 (id INT PRIMARY KEY)")
+            .await
+            .expect("autocommit the other schema's table before the left transaction");
 
         // Act
         execute_statements(
@@ -698,11 +692,7 @@ fn should_publish_staged_table_membership_after_an_independent_create() {
                 ("ddl_create_right".to_owned(), "t1".to_owned()),
             ]
         );
-        let stored = server
-            .cassie
-            .midge
-            .list_collections()
-            .expect("durable collection directory");
+        let stored = server.cassie.midge.list_collections();
         for table in [
             "postgres.ddl_create_left.t1",
             "postgres.ddl_create_left.t2",
@@ -713,6 +703,34 @@ fn should_publish_staged_table_membership_after_an_independent_create() {
                 "missing {table} from storage"
             );
         }
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}
+
+#[test]
+fn should_preserve_disjoint_namespace_membership_during_concurrent_create() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("concurrent-namespace-create").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(&left, &["BEGIN", "CREATE SCHEMA ddl_namespace_left"])
+            .await.expect("stage the first namespace");
+        right.batch_execute("CREATE SCHEMA ddl_namespace_right").await
+            .expect("autocommit the independent namespace");
+
+        // Act
+        left.batch_execute("COMMIT").await.expect("commit the first namespace");
+        let rows = right.query(
+            "SELECT schema_name FROM information_schema.schemata \
+             WHERE schema_name IN ('ddl_namespace_left', 'ddl_namespace_right') ORDER BY schema_name", &[],
+        ).await.expect("read both namespace entries");
+
+        // Assert
+        let names = rows.iter().map(|row| row.get::<_, String>(0)).collect::<Vec<_>>();
+        assert_eq!(names, ["ddl_namespace_left", "ddl_namespace_right"]);
         drop((left, right));
         left_connection.await.expect("close first connection");
         server.shutdown(right_connection).await;

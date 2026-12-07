@@ -301,16 +301,31 @@ fn should_serialize_concurrent_writes_to_equivalent_jsonb_keys() {
                 .execute("INSERT INTO jsonb_concurrent_rows VALUES (2, '[2]')", &[])
                 .await
         });
-        let wait = crate::support_unique_conflict::observe_owner_wait(&cassie, &mut conflict).await;
+        let observed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if conflict.is_finished()
+                    || cassie.metrics()["runtime"]["running_queries"]
+                        .as_u64()
+                        .is_some_and(|count| count > 0)
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(
+            observed.is_ok(),
+            "competing request reached the engine before owner commit"
+        );
         owner
             .batch_execute("COMMIT")
             .await
             .expect("commit the shared key's first owner");
-        let result = match wait.early_completion {
-            Some(result) => result,
-            None => conflict.await,
-        }
-        .expect("competing insert task");
+        let result = tokio::time::timeout(Duration::from_secs(5), &mut conflict)
+            .await
+            .expect("competing insert completion deadline")
+            .expect("competing insert task");
         let rows = owner
             .query("SELECT id FROM jsonb_concurrent_rows ORDER BY id", &[])
             .await
@@ -397,6 +412,26 @@ fn index_fixture_rows(
         .rows()
 }
 
+fn jsonb_index_state(
+    cassie: &Cassie,
+    session: &cassie::app::CassieSession,
+    name: &str,
+) -> Vec<Vec<cassie::types::Value>> {
+    cassie.execute_sql(session, &format!(
+        "SELECT pi.indisvalid, pi.indisready FROM pg_catalog.pg_index pi          JOIN pg_catalog.pg_class pc ON pc.oid = pi.indexrelid_oid WHERE pc.relname = '{name}'"
+    ), vec![]).expect("read JSONB index validity").rows()
+}
+
+fn storage_layout_marker(cassie: &Cassie) -> Option<Vec<u8>> {
+    cassie
+        .midge
+        .raw_get(
+            cassie_storage::adapter::StorageFamily::Schema,
+            &cassie_storage::key_codec::encode_key(b"layout", &[b"version"]),
+        )
+        .expect("read minimum storage reader marker")
+}
+
 #[test]
 fn should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows() {
     // Arrange
@@ -425,6 +460,8 @@ fn should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows() {
     let upgraded = open_jsonb_index_fixture(directory.path());
     let session = upgraded.create_session("tester", None);
     let legacy_rows = index_fixture_rows(&upgraded, &session, "legacy_jsonb_good");
+    let legacy_index_state = jsonb_index_state(&upgraded, &session, "legacy_jsonb_good_uq");
+    let marker_before = storage_layout_marker(&upgraded);
     let write_error = upgraded
         .execute_sql(
             &session,
@@ -435,9 +472,11 @@ fn should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows() {
     let rebuild_error = upgraded
         .execute_sql(&session, "REINDEX INDEX legacy_jsonb_bad_uq", vec![])
         .expect_err("the authoritative rows have equal JSONB keys");
+    let marker_after_duplicate = storage_layout_marker(&upgraded);
     upgraded
         .execute_sql(&session, "REINDEX INDEX legacy_jsonb_good_uq", vec![])
         .expect("rebuild valid legacy index");
+    let rebuilt_index_state = jsonb_index_state(&upgraded, &session, "legacy_jsonb_good_uq");
     drop(session);
     upgraded.shutdown();
     drop(upgraded);
@@ -462,6 +501,19 @@ fn should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows() {
         .expect("failed rebuild leaves old index metadata for repair");
 
     // Assert
+    assert_eq!(
+        legacy_index_state,
+        vec![vec![Value::Bool(false), Value::Bool(false)]]
+    );
+    assert_eq!(
+        rebuilt_index_state,
+        vec![vec![Value::Bool(true), Value::Bool(true)]]
+    );
+    assert_eq!(marker_after_duplicate, marker_before);
+    assert_eq!(
+        storage_layout_marker(&reopened).as_deref(),
+        Some(b"cassie-midge-layout-v5-jsonb-index-keys".as_slice())
+    );
     assert_eq!(write_error.sql_state(), "55000");
     assert_eq!(rebuild_error.sql_state(), "23505");
     assert_eq!(duplicate.sql_state(), "23505");
@@ -479,4 +531,69 @@ fn should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows() {
     );
     drop(session);
     reopened.shutdown();
+}
+
+#[test]
+fn should_attach_exact_jsonb_uniqueness_to_existing_rows() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("jsonb-column-constraint").await;
+        let (client, connection) = server.connect().await;
+        client.batch_execute(
+            "CREATE TABLE jsonb_constraint_rows (id INT PRIMARY KEY, key_value JSONB);              INSERT INTO jsonb_constraint_rows VALUES (1, '9007199254740992.0'), (2, '9007199254740993.0')"
+        ).await.expect("seed distinct JSONB numbers beyond float precision");
+
+        // Act
+        client.batch_execute(
+            "ALTER TABLE jsonb_constraint_rows ADD CONSTRAINT jsonb_constraint_uniq UNIQUE (key_value)"
+        ).await.expect("anchor the new constraint in the exact unique generation");
+        let duplicate = client.execute(
+            "INSERT INTO jsonb_constraint_rows VALUES (3, '9007199254740993')", &[]
+        ).await.expect_err("exact numeric equivalence remains enforced");
+        let status = client.query_one(
+            "SELECT pi.indisvalid, pi.indisready FROM pg_catalog.pg_index pi              JOIN pg_catalog.pg_class pc ON pc.oid = pi.indexrelid_oid WHERE pc.relname = 'jsonb_constraint_uniq'", &[]
+        ).await.expect("read the attached index validity without restart");
+
+        // Assert
+        assert_eq!(db_error(&duplicate).code().code(), "23505");
+        assert!(status.get::<_, bool>(0));
+        assert!(status.get::<_, bool>(1));
+        drop(client);
+        server.shutdown(connection).await;
+    });
+}
+
+#[test]
+fn should_enforce_exact_jsonb_uniqueness_for_expression_keys() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("jsonb-expression-index").await;
+        let (client, connection) = server.connect().await;
+        execute_statements(
+            &client,
+            &[
+                "CREATE TABLE jsonb_expr_rows (id INT PRIMARY KEY, raw_key TEXT)",
+                "CREATE UNIQUE INDEX jsonb_expr_uniq ON jsonb_expr_rows ((raw_key::JSONB))",
+                "INSERT INTO jsonb_expr_rows VALUES (1, '[2.00]'), (2, NULL), (3, 'null')",
+            ],
+        )
+        .await
+        .expect("publish a typed expression key generation");
+
+        // Act
+        let duplicate = client
+            .execute("INSERT INTO jsonb_expr_rows VALUES (4, '[2]')", &[])
+            .await
+            .expect_err("canonicalize a JSONB-valued expression");
+        let distinct = client
+            .execute("INSERT INTO jsonb_expr_rows VALUES (4, NULL)", &[])
+            .await
+            .expect("SQL NULL remains distinct");
+
+        // Assert
+        assert_eq!(db_error(&duplicate).code().code(), "23505");
+        assert_eq!(distinct, 1);
+        drop(client);
+        server.shutdown(connection).await;
+    });
 }

@@ -20,6 +20,7 @@ interface CreateDatabaseDialogProps {
 }
 
 type CreateDatabaseResult = { database: string } | { error: string };
+type Submission = "manual" | "reviewed";
 type ReviewedSubmitEvent = SubmitEvent & {
   agentInvoked?: boolean;
   respondWith?: (result: Promise<CreateDatabaseResult>) => void;
@@ -34,6 +35,8 @@ export function CreateDatabaseDialog({ onClose, onCreated }: CreateDatabaseDialo
   const createDatabase = createDatabaseMutation();
   const [name, setName] = state("");
   const [error, setError] = state<string | null>(null);
+  const [submission, setSubmission] = state<Submission | null>(null);
+  const pending = submission() !== null;
 
   async function create(databaseName: string): Promise<CreateDatabaseResult> {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(databaseName)) {
@@ -42,8 +45,6 @@ export function CreateDatabaseDialog({ onClose, onCreated }: CreateDatabaseDialo
       setError(error);
       return { error };
     }
-    if (createDatabase.pending) return { error: "A database creation is already in progress." };
-
     setError(null);
     try {
       const database = await createDatabase.execute(databaseName);
@@ -58,21 +59,23 @@ export function CreateDatabaseDialog({ onClose, onCreated }: CreateDatabaseDialo
 
   function handleSubmit(event: ReviewedSubmitEvent) {
     event.preventDefault();
+    if (submission() !== null) return;
     const form = event.target instanceof HTMLFormElement ? event.target : null;
     const input = form ? new FormData(form).get("database") : name();
+    const reviewed =
+      form !== null && event.agentInvoked === true && typeof event.respondWith === "function";
+    setSubmission(reviewed ? "reviewed" : "manual");
     const result = create(typeof input === "string" ? input.trim() : "");
-    const reviewed = event.agentInvoked === true && typeof event.respondWith === "function";
     if (reviewed) event.respondWith?.(result);
     void result.then((response) => {
-      if (!("database" in response)) return;
-      if (reviewed && form) {
-        // Native WebMCP must receive the promise result before removing its form.
-        scheduleTimeout(0, () => {
-          if (form.isConnected) onClose();
-        });
-      } else {
-        onClose();
-      }
+      const finish = () => {
+        if (form && !form.isConnected) return;
+        if ("database" in response) onClose();
+        else setSubmission(null);
+      };
+      // Native WebMCP must receive the promise result before removing or changing its form.
+      if (reviewed) scheduleTimeout(0, finish);
+      else finish();
     });
   }
 
@@ -91,7 +94,8 @@ export function CreateDatabaseDialog({ onClose, onCreated }: CreateDatabaseDialo
                 name="database"
                 autocomplete="off"
                 required
-                disabled={createDatabase.pending}
+                // A disabled or read-only input changes the native tool's schema.
+                disabled={submission() === "manual"}
                 value={name()}
                 onInput={(event) => setName((event.target as HTMLInputElement).value)}
               />
@@ -99,17 +103,12 @@ export function CreateDatabaseDialog({ onClose, onCreated }: CreateDatabaseDialo
             </Field>
             <Block direction="row" gap="md" justify="end">
               <DialogClose asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={createDatabase.pending}
-                  onPress={onClose}
-                >
+                <Button type="button" variant="ghost" disabled={pending} onPress={onClose}>
                   Cancel
                 </Button>
               </DialogClose>
-              <Button type="submit" variant="primary" disabled={createDatabase.pending}>
-                {createDatabase.pending ? "Creating…" : "Create database"}
+              <Button type="submit" variant="primary" disabled={pending}>
+                {pending ? "Creating…" : "Create database"}
               </Button>
             </Block>
           </Form>

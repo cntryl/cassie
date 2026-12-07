@@ -1,7 +1,7 @@
 #![allow(unused_imports, dead_code)]
 
 use cassie::app::Cassie;
-use cassie::catalog::{canonical_relation_name, CollectionCardinalityStats};
+use cassie::catalog::{CollectionCardinalityStats, canonical_relation_name};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
 
@@ -711,4 +711,205 @@ fn should_not_apply_bounded_side_selection_to_left_join_or_ordered_join() {
 
         let _ = std::fs::remove_dir_all(path);
     });
+}
+
+#[test]
+fn should_preserve_the_limited_left_window_given_larger_right_input() {
+    // Arrange
+    let cassie = Cassie::new_in_memory_with_config(vectorized_join_budget_config(64 * 1024))
+        .expect("low-budget join fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    create_join_tables(&cassie, &session, "window_users", "window_orders");
+    put_users(&cassie, "window_users", 4);
+    cassie
+        .execute_sql(
+            &session,
+            "ALTER TABLE window_orders ADD COLUMN padding TEXT",
+            vec![],
+        )
+        .expect("wide right relation");
+    let right = |id: String, key, total, bytes| {
+        (
+            Some(id),
+            serde_json::json!({"order_user_key": key, "total": total, "padding": "x".repeat(bytes)}),
+        )
+    };
+    let mut orders = vec![right("a".to_string(), 2, 99, 0)];
+    orders.extend((0..20).map(|row| right(format!("m-{row:02}"), 99, row, 4_096)));
+    orders.extend((0..3).map(|row| right(format!("z-{row}"), 0, row, 0)));
+    cassie
+        .midge
+        .put_fresh_documents(&canonical_collection("window_orders"), orders)
+        .expect("seed right rows");
+    let before = cassie.metrics();
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            "SELECT window_users.name, window_orders.total FROM window_users LEFT JOIN window_orders ON window_users.user_key = window_orders.order_user_key LIMIT 4",
+            vec![],
+        )
+        .expect("left window fits without retaining the unrelated right payload");
+    let after = cassie.metrics();
+
+    // Assert
+    let user = |idx| Value::String(format!("user-{idx:03}"));
+    assert_eq!(
+        result.rows(),
+        [
+            vec![user(0), Value::Int64(0)],
+            vec![user(0), Value::Int64(1)],
+            vec![user(0), Value::Int64(2)],
+            vec![user(1), Value::Null],
+        ]
+    );
+    assert_eq!(
+        metric_delta(&after, &before, &["joins", "vectorized_joins"]),
+        1
+    );
+    assert_eq!(
+        metric_delta(&after, &before, &["read_paths", "collection_scan_rows"]),
+        28
+    );
+    drop(result);
+    assert_eq!(
+        cassie.metrics()["query"]["current_accounted_memory_bytes"],
+        0
+    );
+}
+
+#[test]
+fn should_bound_retained_fanout_groups_given_a_small_output_window() {
+    // Arrange
+    let cassie = Cassie::new_in_memory_with_config(vectorized_join_budget_config(64 * 1024))
+        .expect("low-budget join fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    create_join_tables(&cassie, &session, "fanout_users", "fanout_orders");
+    let labels = |row| format!("{row:02}-{}", "wide".repeat(1024));
+    cassie
+        .midge
+        .put_fresh_documents(
+            &canonical_collection("fanout_users"),
+            (0..20)
+                .map(|row| {
+                    (
+                        Some(format!("u-{row:02}")),
+                        serde_json::json!({"user_key": 0, "name": labels(row)}),
+                    )
+                })
+                .collect(),
+        )
+        .expect("seed repeated build key");
+    put_orders(&cassie, "fanout_orders", &[0; 60]);
+    hydrate_cardinality(&cassie, "fanout_users");
+    hydrate_cardinality(&cassie, "fanout_orders");
+    let before = cassie.metrics();
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            &select_inner_sql("fanout_users", "fanout_orders", 2),
+            vec![],
+        )
+        .expect("retain only the first two equal build rows");
+    let after = cassie.metrics();
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        [
+            vec![Value::String(labels(0)), Value::Int64(0)],
+            vec![Value::String(labels(1)), Value::Int64(0)],
+        ]
+    );
+    assert_eq!(
+        after["joins"]["last_bounded_side_selection_reason"],
+        "left_build_fanout_stats"
+    );
+    assert_eq!(
+        metric_delta(&after, &before, &["joins", "vectorized_build_rows_total"]),
+        20
+    );
+    assert_eq!(
+        metric_delta(&after, &before, &["joins", "vectorized_probe_rows_total"]),
+        1
+    );
+    drop(result);
+    assert_eq!(
+        cassie.metrics()["query"]["current_accounted_memory_bytes"],
+        0
+    );
+}
+
+#[test]
+fn should_keep_sparse_build_admitted_during_a_late_probe() {
+    // Arrange
+    let cassie = Cassie::new_in_memory_with_config(vectorized_join_budget_config(64 * 1024))
+        .expect("low-budget join fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    create_join_tables(&cassie, &session, "sparse_users", "sparse_orders");
+    cassie
+        .midge
+        .put_fresh_documents(
+            &canonical_collection("sparse_users"),
+            (0..24)
+                .map(|row| {
+                    let name = if row < 22 {
+                        "x".repeat(4_096)
+                    } else {
+                        format!("user-{row}")
+                    };
+                    (
+                        Some(format!("u-{row:02}")),
+                        serde_json::json!({"user_key": row, "name": name}),
+                    )
+                })
+                .collect(),
+        )
+        .expect("seed probe source");
+    put_orders(&cassie, "sparse_orders", &[22, 23]);
+    hydrate_row_count_only(&cassie, "sparse_users", 24);
+    hydrate_row_count_only(&cassie, "sparse_orders", 2);
+    let before = cassie.metrics();
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            &select_inner_sql("sparse_users", "sparse_orders", 2),
+            vec![],
+        )
+        .expect("stream wide nonmatching probe rows");
+    let after = cassie.metrics();
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        [
+            vec![Value::String("user-22".to_string()), Value::Int64(22)],
+            vec![Value::String("user-23".to_string()), Value::Int64(23)],
+        ]
+    );
+    assert_eq!(
+        metric_delta(&after, &before, &["joins", "vectorized_build_rows_total"]),
+        2
+    );
+    assert_eq!(
+        metric_delta(&after, &before, &["joins", "vectorized_probe_rows_total"]),
+        24
+    );
+    assert_eq!(
+        metric_delta(&after, &before, &["read_paths", "collection_scan_rows"]),
+        26
+    );
+    drop(result);
+    assert_eq!(
+        cassie.metrics()["query"]["current_accounted_memory_bytes"],
+        0
+    );
 }

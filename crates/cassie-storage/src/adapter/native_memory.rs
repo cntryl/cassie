@@ -38,6 +38,12 @@ impl NativeMemoryConfiguration {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct NativeMemoryRuntime {
     pub total_memtable_bytes: usize,
+    /// Bytes in flushed or dropped generations still pinned by native readers.
+    pub retired_memtable_bytes: usize,
+    /// Native reservation ledger with a limit, current use, peak, and pool breakdown.
+    /// An unavailable ledger is represented by `None`. These are engine
+    /// reservations, distinct from Cassie query reservations and process memory.
+    pub memory_budget: Option<cntryl_midge::EngineMemorySnapshot>,
     pub active_memtables: usize,
     pub immutable_memtables: usize,
     pub write_stalled: bool,
@@ -119,6 +125,8 @@ impl Midge {
             configuration: self.native_memory_configuration.clone(),
             runtime: NativeMemoryRuntime {
                 total_memtable_bytes: runtime.total_memtable_bytes,
+                retired_memtable_bytes: runtime.retired_memtable_bytes,
+                memory_budget: runtime.memory_budget,
                 active_memtables: runtime.active_memtables,
                 immutable_memtables: runtime.immutable_memtables,
                 write_stalled: runtime.write_stalled,

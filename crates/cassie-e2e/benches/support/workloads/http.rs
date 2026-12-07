@@ -36,6 +36,7 @@ pub const TIER4_TRANSPORT_QUERY: &str =
 
 pub struct HttpBenchContext {
     base_url: String,
+    secure: bool,
     collection: String,
     database: String,
     client: reqwest::Client,
@@ -139,6 +140,8 @@ impl Drop for HttpBenchContext {
 }
 
 pub async fn http_transport_context(ctx: &BenchContext) -> Result<HttpBenchContext, CassieError> {
+    let config = CassieRuntimeConfig::from_env()
+        .map_err(|error| CassieError::Configuration(error.to_string()))?;
     let addr = reserve_local_addr().map_err(|error| CassieError::Execution(error.to_string()))?;
     let shutdown = Arc::new(Shutdown::new());
     let server = tokio::spawn(cassie::rest::router::run_with_shutdown(
@@ -146,26 +149,47 @@ pub async fn http_transport_context(ctx: &BenchContext) -> Result<HttpBenchConte
         ctx.cassie.as_ref().clone(),
         shutdown.clone(),
     ));
-    let config = CassieRuntimeConfig::from_env()
-        .map_err(|error| CassieError::Configuration(error.to_string()))?;
-    let secure = ctx.cassie.rest_tls_enabled();
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(secure)
-        .build()
+    authenticate_http_transport(ctx, &config, &addr, shutdown, server).await
+}
+
+#[cfg(test)]
+pub async fn http_transport_for_listener(
+    ctx: &BenchContext,
+    listener: tokio::net::TcpListener,
+    config: &CassieRuntimeConfig,
+) -> Result<HttpBenchContext, CassieError> {
+    let address = listener
+        .local_addr()
         .map_err(|error| CassieError::Execution(error.to_string()))?;
+    let shutdown = Arc::new(Shutdown::new());
+    let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
+        listener,
+        ctx.cassie.as_ref().clone(),
+        Arc::clone(&shutdown),
+    ));
+    authenticate_http_transport(ctx, config, &address.to_string(), shutdown, server).await
+}
+
+async fn authenticate_http_transport(
+    ctx: &BenchContext,
+    config: &CassieRuntimeConfig,
+    addr: &str,
+    shutdown: Arc<Shutdown>,
+    server: tokio::task::JoinHandle<Result<(), CassieError>>,
+) -> Result<HttpBenchContext, CassieError> {
+    let secure = ctx.cassie.rest_tls_enabled();
     let scheme = if secure { "https" } else { "http" };
     let base_url = format!("{scheme}://{addr}");
+    let client = build_http_client(secure)?;
     wait_for_http_server(&client, &base_url).await?;
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(secure)
-        .build()
-        .map_err(|error| CassieError::Execution(error.to_string()))?;
+    let client = build_http_client(secure)?;
     let session_cookie = login_http_session(&client, &base_url, "root", &config.password).await?;
     verify_authenticated_http_contract(&client, &base_url, &session_cookie).await?;
     Ok(HttpBenchContext {
         base_url,
+        secure,
         collection: ctx.collection.clone(),
-        database: config.database,
+        database: config.database.clone(),
         client,
         session_cookie,
         shutdown,
@@ -173,9 +197,26 @@ pub async fn http_transport_context(ctx: &BenchContext) -> Result<HttpBenchConte
     })
 }
 
+fn build_http_client(secure: bool) -> Result<reqwest::Client, CassieError> {
+    reqwest::Client::builder()
+        .danger_accept_invalid_certs(secure)
+        .build()
+        .map_err(|error| CassieError::Execution(error.to_string()))
+}
+
 impl HttpBenchContext {
     fn authorize(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         builder.header(reqwest::header::COOKIE, &self.session_cookie)
+    }
+
+    /// Give a new benchmark phase its own connection pool and keep its authenticated session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the HTTP client cannot be built.
+    pub fn begin_request_phase(&mut self) -> Result<(), CassieError> {
+        self.client = build_http_client(self.secure)?;
+        Ok(())
     }
 
     pub async fn shutdown(mut self) -> Result<(), CassieError> {

@@ -147462,8 +147462,8 @@
       "id": "tests/pgwire_extended/grammar/cancellation.rs::should_cancel_tablesample_filter_without_partial_rows_or_stale_state",
       "name": "should_cancel_tablesample_filter_without_partial_rows_or_stale_state",
       "current_file": "tests/pgwire_extended/grammar/cancellation.rs",
-      "line": 16,
-      "end_line": 152,
+      "line": 45,
+      "end_line": 156,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -389284,8 +389284,8 @@
       "current_file": "tests/pgwire_extended/grammar/cancellation.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 152,
-      "sha256": "3f8b19cf8d7010751cbaa0be46ee6860628084d7861bb87c9e5c0f54c302d21e",
+      "lines": 156,
+      "sha256": "051dad8cfb4d1a385b34ca9b4d3775eff9653e5a6590fce1de73f4e4cbb4853f",
       "test_declarations": 1,
       "registered_suites": [
         "pgwire_grammar"

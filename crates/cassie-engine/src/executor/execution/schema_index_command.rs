@@ -215,7 +215,7 @@ pub(in crate::executor::execution) fn reindex(
                     "REINDEX INDEX currently supports scalar indexes only".to_string(),
                 ));
             }
-            reindex_scalar(cassie, &index)?;
+            reindex_scalar(cassie, collection, &index)?;
         }
         ReindexTarget::Table { name } => {
             cassie
@@ -240,11 +240,12 @@ pub(in crate::executor::execution) fn reindex(
                             "REINDEX TABLE currently supports scalar indexes only".to_string(),
                         ));
                     }
+                    let storage_collection = cassie.midge.canonical_collection_name(&collection);
                     for index in cassie.midge.list_indexes()? {
-                        if index.collection == collection
+                        if index.collection == storage_collection
                             && index.kind == catalog::IndexKind::Scalar
                         {
-                            reindex_scalar(cassie, &index)?;
+                            reindex_scalar(cassie, &collection, &index)?;
                         }
                     }
                     Ok::<_, StorageError>(())
@@ -255,11 +256,29 @@ pub(in crate::executor::execution) fn reindex(
     Ok(output)
 }
 
-fn reindex_scalar(cassie: &Cassie, index: &catalog::IndexMeta) -> Result<(), StorageError> {
+fn reindex_scalar(
+    cassie: &Cassie,
+    logical_collection: &str,
+    index: &catalog::IndexMeta,
+) -> Result<(), StorageError> {
     cassie.midge.reindex_scalar_index_for_index(index)?;
-    if let Some(rebuilt) = cassie.midge.get_index(&index.collection, &index.name)? {
-        if rebuilt.storage_id() != index.storage_id() {
-            cassie.catalog.register_index(rebuilt);
+    if index.unique
+        && index.jsonb_key_version().is_none()
+        && cassie.catalog.index_has_jsonb_keys(index)
+    {
+        let logical = cassie
+            .catalog
+            .list_indexes(logical_collection)
+            .into_iter()
+            .find(|candidate| candidate.name == index.name);
+        if let (Some(mut logical), Some(rebuilt)) = (
+            logical,
+            cassie.midge.get_index(&index.collection, &index.name)?,
+        ) {
+            if rebuilt.storage_id() != index.storage_id() {
+                super::schema_creation::copy_jsonb_index_generation(&mut logical, &rebuilt)?;
+                cassie.catalog.register_index(logical);
+            }
         }
     }
     Ok(())

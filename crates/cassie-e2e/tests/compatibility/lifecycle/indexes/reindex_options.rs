@@ -481,7 +481,7 @@ fn should_rebuild_fenced_legacy_jsonb_indexes_from_authoritative_rows() {
         .expect_err("the authoritative rows have equal JSONB keys");
     let marker_after_duplicate = storage_layout_marker(&upgraded);
     upgraded
-        .execute_sql(&session, "REINDEX INDEX legacy_jsonb_good_uq", vec![])
+        .execute_sql(&session, "REINDEX TABLE legacy_jsonb_good", vec![])
         .expect("rebuild valid legacy index");
     let rebuilt_index_state = jsonb_index_state(&upgraded, &session, "legacy_jsonb_good_uq");
     drop(session);
@@ -546,9 +546,10 @@ fn should_attach_exact_jsonb_uniqueness_to_existing_rows() {
     current_thread_runtime().block_on(async {
         let server = CompatibilityServer::start("jsonb-column-constraint").await;
         let (client, connection) = server.connect().await;
-        client.batch_execute(
-            "CREATE TABLE jsonb_constraint_rows (id INT PRIMARY KEY, key_value JSONB);              INSERT INTO jsonb_constraint_rows VALUES (1, '9007199254740992.0'), (2, '9007199254740993.0')"
-        ).await.expect("seed distinct JSONB numbers beyond float precision");
+        execute_statements(&client, &[
+            "CREATE TABLE jsonb_constraint_rows (id INT PRIMARY KEY, key_value JSONB)",
+            "INSERT INTO jsonb_constraint_rows VALUES (1, '9007199254740992.0'), (2, '9007199254740993.0')",
+        ]).await.expect("seed distinct JSONB numbers beyond float precision");
 
         // Act
         client.batch_execute(
@@ -579,6 +580,8 @@ fn should_enforce_exact_jsonb_uniqueness_for_expression_keys() {
         execute_statements(
             &client,
             &[
+                "CREATE TABLE jsonb_expr_build (id INT PRIMARY KEY, raw_key TEXT)",
+                "INSERT INTO jsonb_expr_build VALUES (1, '[2.00]'), (2, '[2]')",
                 "CREATE TABLE jsonb_expr_rows (id INT PRIMARY KEY, raw_key TEXT)",
                 "CREATE UNIQUE INDEX jsonb_expr_uniq ON jsonb_expr_rows ((raw_key::JSONB))",
                 "INSERT INTO jsonb_expr_rows VALUES (1, '[2.00]'), (2, NULL), (3, 'null')",
@@ -588,6 +591,12 @@ fn should_enforce_exact_jsonb_uniqueness_for_expression_keys() {
         .expect("publish a typed expression key generation");
 
         // Act
+        let build = client
+            .batch_execute(
+                "CREATE UNIQUE INDEX jsonb_expr_build_uq ON jsonb_expr_build ((raw_key::JSONB))",
+            )
+            .await
+            .expect_err("build must reject equal expression keys");
         let duplicate = client
             .execute("INSERT INTO jsonb_expr_rows VALUES (4, '[2]')", &[])
             .await
@@ -597,8 +606,18 @@ fn should_enforce_exact_jsonb_uniqueness_for_expression_keys() {
             .await
             .expect("SQL NULL remains distinct");
 
+        let strings = client
+            .execute(
+                r#"INSERT INTO jsonb_expr_rows VALUES (5, '"[2.00]"'), (6, '"[2]"')"#,
+                &[],
+            )
+            .await
+            .expect("JSON strings retain their text and stay distinct from arrays");
+
         // Assert
+        assert_eq!(db_error(&build).code().code(), "23505");
         assert_eq!(db_error(&duplicate).code().code(), "23505");
+        assert_eq!(strings, 2);
         assert_eq!(distinct, 1);
         drop(client);
         server.shutdown(connection).await;

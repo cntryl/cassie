@@ -776,14 +776,16 @@ fn should_reject_boolean_arguments_during_int_routine_binding() {
     runtime.block_on(async {
         let server = CompatibilityServer::start("typed-int-routine").await;
         let (client, connection) = server.connect().await;
-        client
-            .batch_execute(
-                r#"CREATE FUNCTION compat_double(x INT) RETURNS INT IMMUTABLE AS "x * 2";
-               CREATE TABLE routine_bool_input (flag BOOLEAN);
-               INSERT INTO routine_bool_input VALUES (TRUE)"#,
-            )
-            .await
-            .expect("create a typed function and column input");
+        for sql in [
+            r#"CREATE FUNCTION compat_double(x INT) RETURNS INT IMMUTABLE AS "x * 2""#,
+            "CREATE TABLE routine_bool_input (flag BOOLEAN)",
+            "INSERT INTO routine_bool_input VALUES (TRUE)",
+        ] {
+            client
+                .batch_execute(sql)
+                .await
+                .expect("create a typed function and column input");
+        }
 
         // Act
         let literal = client

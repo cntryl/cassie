@@ -348,6 +348,28 @@ fn try_execute_streaming_bounded_inner_join_with_context(
     execute_right_build_streaming_bounded_inner_join(env, &spec, retention).map(Some)
 }
 
+/// Prefer the bounded window when a known right build exceeds both one
+/// vectorized batch and the left output window. An unknown or small build
+/// can use the loaded typed kernel and its actual memory admission first.
+pub(super) fn has_large_left_join_build(
+    env: &SourceExecutionEnv<'_>,
+    join: &JoinExecutionSpec<'_>,
+) -> bool {
+    let (JoinKind::Left, Some(limit), QuerySource::Collection(right)) =
+        (join.kind, join.row_budget, join.right)
+    else {
+        return false;
+    };
+    if join.traversal != crate::midge::adapter::RowTraversal::VisitedRows
+        || limit >= env.controls.max_result_rows.saturating_add(1)
+    {
+        return false;
+    }
+    let threshold = limit.max(env.cassie.runtime.limits().vectorized_join_batch_size);
+    hydrated_row_count(env, right)
+        .is_some_and(|rows| rows > u64::try_from(threshold).unwrap_or(u64::MAX))
+}
+
 pub(super) fn try_execute_limited_integer_left_join(
     env: &SourceExecutionEnv<'_>,
     join: &JoinExecutionSpec<'_>,
@@ -620,7 +642,7 @@ fn bounded_batch_fits_memory(env: &SourceExecutionEnv<'_>, output_budget: usize)
     estimate_vectorized_join_bytes(batch_size, batch_size) <= env.controls.query_memory_budget_bytes
 }
 
-fn is_temp_budget_error(error: &QueryError) -> bool {
+pub(super) fn is_temp_budget_error(error: &QueryError) -> bool {
     matches!(
         error,
         QueryError::General(message)

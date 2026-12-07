@@ -1,4 +1,4 @@
-import { apiv1 } from "@/adapters";
+import { apiv1, type DatabaseSummary } from "@/adapters";
 import { unwrapResponse, type ServiceRequestOptions } from "@/shared/errors/api";
 import {
   mapQueryExplain,
@@ -7,6 +7,10 @@ import {
   mapSchemaResponse,
 } from "./query-mappers";
 import type { QueryExecutionResult, QuerySchema, QueryValidationResult } from "./query-models";
+
+async function listDatabases(options: ServiceRequestOptions = {}): Promise<DatabaseSummary[]> {
+  return unwrapResponse(await apiv1.listAdminDatabases(options), "Unable to load databases");
+}
 
 async function getSchema(
   database: string,
@@ -59,6 +63,7 @@ async function explain(
 }
 
 export const queryService = {
+  listDatabases,
   getSchema,
   validate,
   execute,

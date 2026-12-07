@@ -65,8 +65,9 @@ export async function verifyCatalogWebMcp(page: Page, { database, password }: Fi
     if (path.startsWith("/api/v1/admin/")) adminRequests.push({ path, method: request.method() });
   });
   await openWorkspace(page, password);
-  expect((await localTools(page)).find(({ name }) => name === catalogToolName)?.annotations)
-    .toMatchObject({ readOnlyHint: true, untrustedContentHint: true });
+  expect(
+    (await localTools(page)).find(({ name }) => name === catalogToolName)?.annotations,
+  ).toMatchObject({ readOnlyHint: true, untrustedContentHint: true });
 
   // Act
   const schema = await invokeTool(page, catalogToolName, { database });
@@ -121,10 +122,19 @@ export async function verifyCatalogWebMcp(page: Page, { database, password }: Fi
 
 export async function verifyWorkspaceQueryTools(page: Page, { database, password }: Fixture) {
   // Arrange
-  const existing = { id: "operator-query", ordinal: 1, title: "Operator Query", database, sql: "SELECT 5;" };
-  await page.addInitScript(({ key, tab }) => {
-    sessionStorage.setItem(key, JSON.stringify({ version: 1, tabs: [tab], activeTabId: tab.id }));
-  }, { key: queryWorkspaceKey, tab: existing });
+  const existing = {
+    id: "operator-query",
+    ordinal: 1,
+    title: "Operator Query",
+    database,
+    sql: "SELECT 5;",
+  };
+  await page.addInitScript(
+    ({ key, tab }) => {
+      sessionStorage.setItem(key, JSON.stringify({ version: 1, tabs: [tab], activeTabId: tab.id }));
+    },
+    { key: queryWorkspaceKey, tab: existing },
+  );
   const writes: string[] = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
@@ -138,7 +148,9 @@ export async function verifyWorkspaceQueryTools(page: Page, { database, password
   await expect(invokeTool(page, validateToolName, { database, sql: " " })).rejects.toThrow();
   expect(writes).toEqual([]);
   const checked = await invokeTool(page, validateToolName, { database, sql });
-  await expect(invokeTool(page, draftToolName, { database: "webmcp_missing_database", sql })).rejects.toThrow();
+  await expect(
+    invokeTool(page, draftToolName, { database: "webmcp_missing_database", sql }),
+  ).rejects.toThrow();
   const draft = await invokeTool(page, draftToolName, { database, sql });
 
   // Assert
@@ -148,17 +160,25 @@ export async function verifyWorkspaceQueryTools(page: Page, { database, password
   const { id } = draft as { id: string };
   expect(id).not.toBe(existing.id);
   await expect
-    .poll(() => page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? "null") as unknown, queryWorkspaceKey))
+    .poll(() =>
+      page.evaluate(
+        (key) => JSON.parse(sessionStorage.getItem(key) ?? "null") as unknown,
+        queryWorkspaceKey,
+      ),
+    )
     .toMatchObject({
       activeTabId: id,
       tabs: [existing, { id, ordinal: 2, database, title: "Query 2", sql }],
     });
+  await expect(
+    page.locator('[data-query-page]:visible [data-query-editor="monaco"]'),
+  ).toContainText("draft_value");
   expect(writes).toEqual([validatePath]);
 }
 
 export async function verifyReviewedDatabaseForm(page: Page, { password }: Fixture) {
   // Arrange
-  const name = `webmcp_review_${crypto.randomUUID().replaceAll("-", "")}`;
+  const name = `webmcp_review_${crypto.randomUUID().replace(/-/g, "")}`;
   const writes: unknown[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === databasePath && request.method() === "POST") {
@@ -176,7 +196,9 @@ export async function verifyReviewedDatabaseForm(page: Page, { password }: Fixtu
   await expect(dialog).toBeVisible();
   await expect(dialog.locator("form[toolname]")).toHaveAttribute("toolname", createToolName);
   await expect(dialog.locator("form[toolautosubmit]")).toHaveCount(0);
-  await expect.poll(async () => (await localTools(page)).map(({ name }) => name)).toContain(createToolName);
+  await expect
+    .poll(async () => (await localTools(page)).map(({ name }) => name))
+    .toContain(createToolName);
 
   // Act
   const pending = invokeTool(page, createToolName, { database: name });
@@ -184,16 +206,19 @@ export async function verifyReviewedDatabaseForm(page: Page, { password }: Fixtu
   await expect(field).toHaveValue(name);
   expect(writes).toEqual([]);
   const created = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === databasePath && response.request().method() === "POST",
+    (response) =>
+      new URL(response.url()).pathname === databasePath && response.request().method() === "POST",
   );
-  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await dialog.getByRole("button", { name: "Create database", exact: true }).click();
 
   // Assert
   expect((await created).status()).toBe(201);
   expect(await pending).toMatchObject({ database: name });
   expect(writes).toEqual([{ name }]);
   await expect(dialog).not.toBeVisible();
-  await expect.poll(async () => (await localTools(page)).map(({ name }) => name)).not.toContain(createToolName);
+  await expect
+    .poll(async () => (await localTools(page)).map(({ name }) => name))
+    .not.toContain(createToolName);
 }
 
 function isCatalogUrl(url: URL) {

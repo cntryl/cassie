@@ -18,28 +18,52 @@ interface CreateDatabaseDialogProps {
   onCreated: (name: string) => Promise<void>;
 }
 
+type CreateDatabaseResult = { database: string } | { error: string };
+type ReviewedSubmitEvent = SubmitEvent & {
+  agentInvoked?: boolean;
+  respondWith?: (result: Promise<CreateDatabaseResult>) => void;
+};
+
+const databaseFormTool = {
+  toolname: "cassie_prepare_create_database",
+  tooldescription: "Prefill a database name for the operator to review and submit.",
+};
+
 export function CreateDatabaseDialog({ onClose, onCreated }: CreateDatabaseDialogProps) {
   const createDatabase = createDatabaseMutation();
   const [name, setName] = state("");
   const [error, setError] = state<string | null>(null);
 
-  async function handleSubmit(event?: { preventDefault?: () => void }) {
-    event?.preventDefault?.();
-    const databaseName = name().trim();
+  async function create(databaseName: string): Promise<CreateDatabaseResult> {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(databaseName)) {
-      setError("Use a letter or underscore first, followed by letters, numbers, or underscores.");
-      return;
+      const error =
+        "Use a letter or underscore first, followed by letters, numbers, or underscores.";
+      setError(error);
+      return { error };
     }
-    if (createDatabase.pending) return;
+    if (createDatabase.pending) return { error: "A database creation is already in progress." };
 
     setError(null);
     try {
       const database = await createDatabase.execute(databaseName);
       await onCreated(database.name);
-      onClose();
+      return { database: database.name };
     } catch (caught) {
-      setError(apiErrorMessage(caught));
+      const error = apiErrorMessage(caught);
+      setError(error);
+      return { error };
     }
+  }
+
+  function handleSubmit(event: ReviewedSubmitEvent) {
+    event.preventDefault();
+    const input =
+      event.target instanceof HTMLFormElement ? new FormData(event.target).get("database") : name();
+    const result = create(typeof input === "string" ? input.trim() : "");
+    if (event.agentInvoked) event.respondWith?.(result);
+    void result.then((response) => {
+      if ("database" in response) onClose();
+    });
   }
 
   return (
@@ -49,7 +73,7 @@ export function CreateDatabaseDialog({ onClose, onCreated }: CreateDatabaseDialo
         <DialogContent>
           <DialogTitle>Create database</DialogTitle>
           <DialogDescription>Create a database and open its first query tab.</DialogDescription>
-          <Form class="cassie-query-dialog-form" onSubmit={handleSubmit}>
+          <Form {...databaseFormTool} class="cassie-query-dialog-form" onSubmit={handleSubmit}>
             <Field invalid={error() !== null}>
               <Label for="create-database-name">Database name</Label>
               <Input

@@ -3,7 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cassie::app::{Cassie, CassieError};
-use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig};
+use cassie::config::{
+    CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
+};
 use cassie::embeddings::{DistanceMetric, HnswIndexOptions, NormalizedVectorRecord};
 use cassie::runtime::{QueryCancellationHandle, QueryScoringTestBoundary};
 use cassie::types::{Value, Vector};
@@ -29,6 +31,7 @@ fn vector_cassie_with_memory_budget(data_dir: &str, query_memory_budget_bytes: u
         dimensions: 3,
     });
     config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
+    config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
     Cassie::new_with_data_dir_and_config(data_dir, config).expect("create local Cassie")
 }
 
@@ -421,34 +424,63 @@ fn should_use_explicit_exact_fallback_for_filtered_hnsw_after_delete() {
     let _ = std::fs::remove_dir_all(path);
 }
 
+fn seed_local_vector_budget_fixture(path: &str, collection: &str, first_id: &str) {
+    let cassie = vector_cassie_with_memory_budget(path, 64 * 1_024);
+    cassie.startup().expect("start vector fixture");
+    // A tiny query budget would reject the extension installation itself.
+    crate::support_sql::install_vector_extension(&cassie);
+    seed_vector_collection_with_first_id(&cassie, collection, 20, first_id);
+}
+
+fn exact_vector_short_key_peak(collection: &str, sql: &str) -> usize {
+    let path = data_dir("vector_exact_memory_short_key");
+    seed_local_vector_budget_fixture(&path, collection, "row-0000");
+    let peak = {
+        let cassie = vector_cassie_with_memory_budget(&path, 64 * 1_024);
+        cassie.startup().expect("reopen short-key vector fixture");
+        let session = cassie.create_session("tester", None);
+        let before = cassie.midge.query_scan_entries_for_diagnostics();
+        let (result, peak) = cassie
+            .execute_sql_with_cancellation_converted(
+                &session,
+                sql,
+                query_params(true, false),
+                &QueryCancellationHandle::new(),
+                |result, controls| Ok((result, controls.peak_query_memory_bytes())),
+            )
+            .expect("the same exact vector query must fit with ordinary row keys");
+        assert_eq!(result.rows().len(), 10);
+        assert_eq!(
+            cassie.midge.query_scan_entries_for_diagnostics() - before,
+            20
+        );
+        peak
+    };
+    std::fs::remove_dir_all(path).expect("retire short-key vector fixture");
+    peak
+}
+
 #[test]
 fn should_enforce_query_memory_budget_during_exact_vector_top_k() {
     // Arrange
-    std::env::set_var("CASSIE_EXECUTION_RESULT_CACHE_ENABLED", "false");
-    let path = data_dir("vector_exact_memory_budget");
-    let cassie = vector_cassie_with_memory_budget(&path, 64 * 1_024);
-    cassie.startup().expect("start seeded vector collection");
-    // A tiny budget would reject the install itself, so install under the larger first budget.
-    crate::support_sql::install_vector_extension(&cassie);
     let collection = "vector_exact_memory_budget";
-    // Only the first storage identity changes; the twenty payloads and scores remain.
-    // Its lexically first raw key alone exceeds the deeper target admission budget.
-    seed_vector_collection_with_first_id(&cassie, collection, 20, &"0".repeat(4_096));
-    drop(cassie);
+    let sql = vector_query(collection, false);
+    let admitted_budget = exact_vector_short_key_peak(collection, &sql);
+    let path = data_dir("vector_exact_memory_budget");
+    // Keep the payloads and scores identical. The first raw row key still
+    // includes this entire identity when the exact cursor charges for it.
+    let first_id = "0".repeat(admitted_budget.max(4_096));
+    seed_local_vector_budget_fixture(&path, collection, &first_id);
     let mut observations = Vec::new();
 
     // Act
-    for (budget, expected_visited) in [(32, 0), (2 * 1_024, 1)] {
+    for (budget, expected_visited) in [(32, 0), (admitted_budget, 1)] {
         let cassie = vector_cassie_with_memory_budget(&path, budget);
         cassie.startup().expect("reopen seeded vector collection");
         let session = cassie.create_session("tester", None);
         let before_entries = cassie.midge.query_scan_entries_for_diagnostics();
         let before = cassie.metrics();
-        let outcome = cassie.execute_sql(
-            &session,
-            &vector_query(collection, false),
-            query_params(true, false),
-        );
+        let outcome = cassie.execute_sql(&session, &sql, query_params(true, false));
         let visited = cassie
             .midge
             .query_scan_entries_for_diagnostics()

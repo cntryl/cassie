@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1929,
-    "rust_files": 1890,
-    "rust_test_declarations": 12107,
+    "files": 1932,
+    "rust_files": 1893,
+    "rust_test_declarations": 12113,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12134,
+    "registered_rust_instances": 12140,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -7372,6 +7372,192 @@
         "category": "security",
         "directory": "tests/bench_diagnostics/security",
         "file": "tests/bench_diagnostics/security/replay_read_ownership.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/column.rs::should_keep_the_mixed_column_fixture_through_measurement",
+      "name": "should_keep_the_mixed_column_fixture_through_measurement",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
+      "line": 39,
+      "end_line": 51,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::column::should_keep_the_mixed_column_fixture_through_measurement"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/column.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/column.rs::should_clean_the_mixed_column_fixture_after_a_measurement_panics",
+      "name": "should_clean_the_mixed_column_fixture_after_a_measurement_panics",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
+      "line": 54,
+      "end_line": 73,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::column::should_clean_the_mixed_column_fixture_after_a_measurement_panics"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/column.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/column.rs::should_clean_the_mixed_column_fixture_after_setup_fails",
+      "name": "should_clean_the_mixed_column_fixture_after_setup_fails",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
+      "line": 76,
+      "end_line": 95,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::column::should_clean_the_mixed_column_fixture_after_setup_fails"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/column.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_owned_pgwire_listeners_after_concurrent_startup",
+      "name": "should_release_owned_pgwire_listeners_after_concurrent_startup",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "line": 19,
+      "end_line": 67,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::pgwire::should_release_owned_pgwire_listeners_after_concurrent_startup"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/pgwire.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_the_pgwire_socket_after_an_early_server_error",
+      "name": "should_release_the_pgwire_socket_after_an_early_server_error",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "line": 70,
+      "end_line": 95,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::pgwire::should_release_the_pgwire_socket_after_an_early_server_error"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/pgwire.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_owned_pgwire_socket_when_post_handshake_setup_fails",
+      "name": "should_release_owned_pgwire_socket_when_post_handshake_setup_fails",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "line": 98,
+      "end_line": 133,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::pgwire::should_release_owned_pgwire_socket_when_post_handshake_setup_fails"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/pgwire.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -377030,11 +377216,56 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 95,
+      "sha256": "0b91c6bccc5434d7ee936cdf4b034cbd6179f772aa44e6ecdfb91973d2b52186",
+      "test_declarations": 3,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/column.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 133,
+      "sha256": "c5576d7ae9910b11efd7f762795ee31eeb8eaf17d21dcc9b88f9460ffbfa6407",
+      "test_declarations": 3,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/pgwire.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
+      "role": "module_registration",
+      "action": "keep",
+      "lines": 13,
+      "sha256": "d7835d2584f5051263bc3a3e5093c6e295d958746d7d2a6404fd70ea2097199c",
+      "test_declarations": 0,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/scaling_fixtures.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics.rs",
       "role": "cargo_target",
       "action": "keep_harness_and_extract_tests",
-      "lines": 38,
-      "sha256": "2bbee9e590c91682ac76597a8eb15706587e649620af619ec342ad6f9d0b4da4",
+      "lines": 41,
+      "sha256": "dd8734934f5c8410f505d66278b92e1849b0f01bfa9b218893b1975597b72f4e",
       "test_declarations": 1,
       "registered_suites": [
         "bench_diagnostics"

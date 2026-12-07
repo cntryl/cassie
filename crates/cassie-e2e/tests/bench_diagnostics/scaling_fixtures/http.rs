@@ -1,4 +1,6 @@
+use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cassie::app::Cassie;
@@ -8,6 +10,61 @@ use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 use serde_json::json;
 
 use super::workloads::{http_transport_for_listener, http_transport_query, BenchContext};
+
+struct TraceWriter(Arc<Mutex<Vec<u8>>>);
+
+impl Write for TraceWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().expect("HTTP trace buffer").write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn trace_field<'a>(line: &'a str, name: &str) -> &'a str {
+    line.split_ascii_whitespace()
+        .filter_map(|word| word.split_once('='))
+        .find_map(|(field, value)| (field == name).then_some(value))
+        .unwrap_or_else(|| panic!("HTTP trace field {name} missing from {line}"))
+}
+
+fn assert_correlated_http_trace(trace: &str) {
+    let requests: Vec<_> = trace
+        .lines()
+        .filter(|line| line.contains("REST received benchmark HTTP request"))
+        .collect();
+    assert_eq!(requests.len(), 4, "{trace}");
+    for request in requests {
+        let attempt = trace_field(request, "attempt");
+        let peer = trace_field(request, "peer");
+        let listener = trace_field(request, "listener");
+        for event in [
+            "benchmark HTTP request started",
+            "benchmark HTTP response received",
+        ] {
+            assert!(
+                trace
+                    .lines()
+                    .filter(|line| line.contains(event))
+                    .any(|line| {
+                        trace_field(line, "attempt") == attempt
+                            && trace_field(line, "listener") == listener
+                    }),
+                "{event} missing for attempt {attempt}: {trace}"
+            );
+        }
+        assert!(
+            trace
+                .lines()
+                .filter(|line| line.contains("REST HTTP connection closed"))
+                .any(|line| trace_field(line, "peer") == peer
+                    && trace_field(line, "listener") == listener),
+            "closure missing for {peer} on {listener}: {trace}"
+        );
+    }
+}
 
 fn admitted_connections(cassie: &Cassie) -> u64 {
     cassie
@@ -63,6 +120,17 @@ fn should_reopen_the_https_pool_at_each_transport_phase_boundary() {
         .enable_all()
         .build()
         .expect("current-thread runtime");
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&trace);
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_env_filter(tracing_subscriber::EnvFilter::new(
+            "cassie::http_diagnostics=trace",
+        ))
+        .with_writer(move || TraceWriter(Arc::clone(&sink)))
+        .finish();
+    let _trace_guard = tracing::subscriber::set_default(subscriber);
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -95,4 +163,6 @@ fn should_reopen_the_https_pool_at_each_transport_phase_boundary() {
         .await
         .expect("finish authenticated HTTPS queries and cleanup");
     });
+    let trace = trace.lock().expect("read HTTP trace buffer");
+    assert_correlated_http_trace(std::str::from_utf8(&trace).expect("HTTP trace UTF-8"));
 }

@@ -104,7 +104,7 @@ The administrative username is always `root`; set its password with `CASSIE_ROOT
 
 - **Midge** is the only storage layer. No second abstraction.
 - **PostgreSQL wire protocol** is the primary query interface. REST is secondary and administrative.
-- `cntryl-midge` is an external dependency published on crates.io; this workspace uses published version 0.8.0.
+- `cntryl-midge` is an external dependency published on crates.io. This workspace uses published version 0.9.0.
 - Midge engine source changes remain off the table. Use its published API through Cassie-side adapters; do not edit upstream engine source or introduce another storage layer. Include this boundary in Jev decisions and record exact API blockers instead of inventing capabilities or weakening contracts.
 
 ## Benchmarks

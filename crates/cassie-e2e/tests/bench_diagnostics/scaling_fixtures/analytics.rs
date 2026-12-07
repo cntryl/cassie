@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
+use cassie::app::Cassie;
+use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie::runtime::ParallelAggregationSnapshot;
-use cassie_test_support::support_sql::new_in_memory_cassie;
+use cassie_test_support::support_sql::with_test_root_password;
 use serde_json::json;
 
 use super::workloads::{
@@ -11,7 +13,13 @@ use super::workloads::{
 const ROWS: usize = 12;
 
 fn analytical_fixture() -> BenchContext {
-    let cassie = new_in_memory_cassie().expect("create an in-memory benchmark fixture");
+    let mut config =
+        with_test_root_password(CassieRuntimeConfig::from_env().expect("runtime config"));
+    config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    config.limits.parallel_aggregation_workers = 1;
+    config.limits.max_query_workers = 1;
+    let cassie =
+        Cassie::new_in_memory_with_config(config).expect("create an in-memory benchmark fixture");
     let context = BenchContext::start(cassie, PathBuf::new()).expect("start the benchmark fixture");
     context
         .cassie

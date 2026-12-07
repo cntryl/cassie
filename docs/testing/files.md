@@ -51,7 +51,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/bench_diagnostics/replay_index_metadata.rs` | test_module | 152 | 4 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/indexes/replay_index_metadata.rs` |
 | `tests/bench_diagnostics/replay_mode.rs` | test_module | 192 | 11 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/replay_mode.rs` |
 | `tests/bench_diagnostics/replay_read_ownership.rs` | test_module | 311 | 9 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/security/replay_read_ownership.rs` |
-| `tests/bench_diagnostics/scaling_fixtures/analytics.rs` | test_module | 82 | 3 | bench_diagnostics | split_by_contract | `tests/bench_diagnostics/aggregates/core/analytics.rs`; `tests/bench_diagnostics/semantics/analytics.rs` |
+| `tests/bench_diagnostics/scaling_fixtures/analytics.rs` | test_module | 90 | 3 | bench_diagnostics | split_by_contract | `tests/bench_diagnostics/aggregates/core/analytics.rs`; `tests/bench_diagnostics/semantics/analytics.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/column.rs` | test_module | 95 | 3 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/column.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/http.rs` | test_module | 168 | 1 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/http.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/pgwire.rs` | test_module | 179 | 4 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/pgwire.rs` |

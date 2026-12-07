@@ -27,6 +27,18 @@ pub(super) fn try_execute(
     let controls = finalization.controls;
     let cassie = finalization.cassie;
     let schema = cassie.catalog.get_schema(&spec.collection);
+    let longest_reference = spec
+        .scan_fields
+        .iter()
+        .map(String::len)
+        .chain(plan.order.iter().filter_map(|order| match &order.expr {
+            Expr::Column(name) => Some(name.len()),
+            _ => None,
+        }))
+        .max()
+        .unwrap_or_default();
+    let identifier_bytes = scan::identifier_scratch_bytes(longest_reference, schema.as_ref())?;
+    let mut identifier_scratch = None;
     let owner_bytes = size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>();
     let lookup_bytes = scan::projected_lookup_bytes(&spec.scan_fields, schema.as_ref())?;
     let row_overhead = add(lookup_bytes, owner_bytes)?;
@@ -47,6 +59,11 @@ pub(super) fn try_execute(
         &spec.request,
         &controls.storage_request(),
         |document| -> Result<bool, QueryError> {
+            // Sizing, conversion and sorting resolve identifiers. Once a hit
+            // arrives, reuse one scratch allowance across all candidates.
+            if identifier_scratch.is_none() {
+                identifier_scratch = Some(controls.reserve_query_memory(identifier_bytes)?);
+            }
             let row_bytes =
                 scan::projected_row_bytes(&document, &spec.scan_fields, schema.as_ref())?;
             let memory = controls.reserve_query_memory(add(row_bytes, row_overhead)?)?;
@@ -59,6 +76,7 @@ pub(super) fn try_execute(
             Ok(true)
         },
     )?;
+    drop(identifier_scratch);
 
     let header = controls.reserve_query_memory(size_of::<Batch>())?;
     let (rows, mut slots) = top.into_rows()?;

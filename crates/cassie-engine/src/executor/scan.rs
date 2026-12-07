@@ -32,7 +32,9 @@ pub(crate) use character_arrays::{
 };
 mod conversion;
 use conversion::FallbackReport;
-pub(crate) use conversion::{full_row_bytes, projected_lookup_bytes, projected_row_bytes};
+pub(crate) use conversion::{
+    full_row_bytes, identifier_scratch_bytes, projected_lookup_bytes, projected_row_bytes,
+};
 mod ordered_projection_accounting;
 mod stream_open;
 mod typed;

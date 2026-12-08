@@ -5,7 +5,7 @@ qualified baseline is Cassie `1dc1f7b0452b715e69074a463ba513d4fd5624ac` on
 macOS ARM64 with Midge 0.9.0 and local APFS storage. PostgreSQL 18.6 provided the
 wire and SQL oracle. SQLite 3.54.0 checked the five portable result sets.
 Both databases used disposable stores. Cassie and PostgreSQL were restarted
-for the persisted JSONB reads. [Matrix evidence and commands](https://github.com/cntryl/cassie/issues/1742#issuecomment-7521464392)
+for the persisted JSONB reads. [Matrix evidence and commands](https://github.com/cntryl/cassie/issues/1742#issuecomment-7521820430)
 
 The compared fields were decoded values, multiplicity, ordered rows, NULLs,
 SQLSTATE, result labels, OIDs, typmods and explicit parameter descriptions.
@@ -36,8 +36,10 @@ remained OID 1043 with typmod 9. NUMERIC(8,2) assignment returned `3.00` as
 OID 1700 with typmod 524294. Invalid numeric input, over-length VARCHAR and
 ragged arrays returned `22P02`, `22001` and `2202E` respectively.
 
-The two-dimensional INT4 array kept lower bounds `[0:1][-2:-1]`, including its
-NULL element and direct text and binary bound inputs. ARRAY(SELECT) returned
+The stored two-dimensional INT4 array kept lower bounds `[0:1][-2:-1]` and
+its NULL element. Direct text and binary bindings of a two-dimensional array
+preserved the default `[1:2][1:2]` bounds and its NULL element. The locked wire
+suite separately verified custom-bound text and binary inputs. ARRAY(SELECT) returned
 `{40,40,NULL}` and the array parameter and result identity was OID 1007.
 Cassie declares this type with `INT[]`. Repeated `INT[][]` spelling returns
 `0A000` across all three query modes. Same-type SMALLINT NTH_VALUE and LAG
@@ -45,6 +47,8 @@ returned OID 21 and SUM returned OID 20. A concrete BIGINT default paired with
 a SMALLINT LAG input returned `42883` across all three modes.
 
 [Native type contract](type-contract.md)
+· [Custom-bound text input](../crates/cassie-e2e/tests/pgwire_extended/types/arrays/multidimensional_slices.rs)
+· [Custom-bound binary input and restart](../crates/cassie-e2e/tests/pgwire_extended/types/arrays/index_queries/restart.rs)
 · [Owner #1745](https://github.com/cntryl/cassie/issues/1745)
 
 ## JSONB ordering, recursion and indexes

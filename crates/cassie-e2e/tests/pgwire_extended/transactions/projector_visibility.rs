@@ -223,3 +223,144 @@ fn should_reopen_the_pair_committed_after_savepoint_recovery() {
         server.stop().await;
     });
 }
+
+const REBUILD_CATALOG: &str = "SELECT count(*) FROM pg_catalog.pg_class \
+    WHERE relname IN ('rebuild_items', 'rebuild_items_counts')";
+const REBUILD_TABLE: &str = "CREATE TABLE repro.rebuild_items \
+    (scope TEXT NOT NULL, item_id UUID NOT NULL, is_active BOOLEAN NOT NULL, \
+     PRIMARY KEY (scope, item_id))";
+const REBUILD_INDEX: &str =
+    "CREATE INDEX rebuild_items_counts ON repro.rebuild_items USING column (scope, is_active)";
+const REBUILD_COUNT: &str =
+    "SELECT count(*) FROM repro.rebuild_items WHERE scope = 'east' AND is_active = true";
+
+async fn scalar(socket: &mut TcpStream, sql: &str, state: u8) -> String {
+    let frames = query(socket, sql).await;
+    assert_eq!(wire::error_code(&frames), None, "{sql}: {frames:?}");
+    assert_eq!(ready_status(&frames), Some(state), "{sql}");
+    let rows = wire::data_rows(&frames);
+    let [row] = rows.as_slice() else {
+        panic!("{sql}: expected one row, got {rows:?}");
+    };
+    let [Some(value)] = row.as_slice() else {
+        panic!("{sql}: expected one non-NULL value, got {row:?}");
+    };
+    value.clone()
+}
+
+async fn start_rebuild(cassie: &Cassie) -> (wire::PgwireServer, TcpStream, TcpStream) {
+    cassie.startup().expect("start Cassie");
+    let server = wire::spawn_server(cassie.clone()).await;
+    let mut writer = connect(&server).await;
+    let reader = connect(&server).await;
+    command(&mut writer, "CREATE SCHEMA repro", "CREATE SCHEMA", b'I').await;
+    (server, writer, reader)
+}
+
+async fn stage_rebuild(writer: &mut TcpStream) {
+    command(writer, "BEGIN", "BEGIN", b'T').await;
+    command(writer, REBUILD_TABLE, "CREATE TABLE", b'T').await;
+    command(writer, REBUILD_INDEX, "CREATE INDEX", b'T').await;
+    command(
+        writer,
+        "INSERT INTO repro.rebuild_items VALUES \
+            ('east', '10000000-0000-0000-0000-000000000001', true), \
+            ('east', '10000000-0000-0000-0000-000000000002', false), \
+            ('west', '10000000-0000-0000-0000-000000000003', true)",
+        "INSERT 0 3",
+        b'T',
+    )
+    .await;
+}
+
+#[test]
+fn should_publish_a_new_projection_table_and_column_index_together() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+
+        // Act
+        stage_rebuild(&mut writer).await;
+        let owned_catalog = scalar(&mut writer, REBUILD_CATALOG, b'T').await;
+        let before_catalog = scalar(&mut reader, REBUILD_CATALOG, b'I').await;
+        let owned_count = scalar(&mut writer, REBUILD_COUNT, b'T').await;
+        command(&mut writer, "COMMIT", "COMMIT", b'I').await;
+        let committed_catalog = scalar(&mut reader, REBUILD_CATALOG, b'I').await;
+        let committed_count = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+        let before = cassie.metrics();
+        let covered = query(
+            &mut reader,
+            "SELECT scope, is_active FROM repro.rebuild_items \
+             WHERE scope = 'east' AND is_active = true",
+        )
+        .await;
+        let after = cassie.metrics();
+
+        // Assert
+        assert_eq!(owned_catalog, "2");
+        assert_eq!(before_catalog, "0");
+        assert_eq!(owned_count, "1");
+        assert_eq!(committed_catalog, "2");
+        assert_eq!(committed_count, "1");
+        assert_eq!(wire::error_code(&covered), None, "{covered:?}");
+        assert_eq!(wire::data_rows(&covered), expected("east", "t"));
+        let scans_before = before["column_batches"]["scans"]
+            .as_u64()
+            .expect("scan metric");
+        let scans_after = after["column_batches"]["scans"]
+            .as_u64()
+            .expect("scan metric");
+        assert!(scans_after > scans_before, "expected a column index scan");
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_discard_a_new_projection_table_and_column_index_on_rollback() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+
+        // Act
+        stage_rebuild(&mut writer).await;
+        command(&mut writer, "ROLLBACK", "ROLLBACK", b'I').await;
+        let owned_catalog = scalar(&mut writer, REBUILD_CATALOG, b'I').await;
+        let reader_catalog = scalar(&mut reader, REBUILD_CATALOG, b'I').await;
+        let absent_table = query(&mut reader, REBUILD_COUNT).await;
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        command(&mut writer, REBUILD_TABLE, "CREATE TABLE", b'T').await;
+        command(&mut writer, REBUILD_INDEX, "CREATE INDEX", b'T').await;
+        command(&mut writer, "COMMIT", "COMMIT", b'I').await;
+        let recreated_count = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+
+        // Assert
+        assert_eq!(owned_catalog, "0");
+        assert_eq!(reader_catalog, "0");
+        assert_eq!(wire::error_code(&absent_table).as_deref(), Some("42P01"));
+        assert_eq!(recreated_count, "0");
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_refuse_a_transactional_column_index_on_a_preexisting_table() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+        command(&mut writer, REBUILD_TABLE, "CREATE TABLE", b'I').await;
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+
+        // Act
+        let refused = query(&mut writer, REBUILD_INDEX).await;
+        command(&mut writer, "ROLLBACK", "ROLLBACK", b'I').await;
+
+        // Assert
+        assert_eq!(wire::error_code(&refused).as_deref(), Some("0A000"));
+        assert_eq!(ready_status(&refused), Some(b'E'));
+        assert_eq!(scalar(&mut reader, REBUILD_CATALOG, b'I').await, "1");
+        server.stop().await;
+    });
+}

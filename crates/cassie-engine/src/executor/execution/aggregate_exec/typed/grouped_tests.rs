@@ -10,8 +10,13 @@ const SUMMARY: &str = "SELECT g, COUNT(*) AS c, COUNT(v) AS cv, SUM(v) AS s, MIN
     MAX(v) AS hi, AVG(v) AS a FROM facts GROUP BY g";
 
 fn fixture() -> (Cassie, CassieSession) {
-    let cassie =
-        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory Cassie");
+    fixture_with_workers(1)
+}
+
+fn fixture_with_workers(workers: usize) -> (Cassie, CassieSession) {
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.parallel_aggregation_workers = workers;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory Cassie");
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
     cassie
@@ -298,4 +303,127 @@ fn should_report_aggregate_overflow_like_the_row_path() {
         vec![],
     );
     assert!(overflow.is_err());
+}
+
+#[test]
+fn should_sort_nullable_groups_in_the_requested_order_and_decline_alias_collisions() {
+    // Arrange
+    let (cassie, session) = fixture();
+    cassie
+        .midge
+        .put_fresh_documents(
+            "facts",
+            [Some(1), None, Some(2), Some(1)]
+                .into_iter()
+                .enumerate()
+                .map(|(index, group)| (Some(format!("{index}")), serde_json::json!({"g": group})))
+                .collect(),
+        )
+        .expect("nullable groups");
+    let ordered = plan(
+        &cassie,
+        &session,
+        "SELECT g, COUNT(*) AS c FROM facts GROUP BY g ORDER BY g DESC NULLS FIRST",
+    );
+    let ambiguous = plan(
+        &cassie,
+        &session,
+        "SELECT g, COUNT(*) AS g FROM facts GROUP BY g ORDER BY g",
+    );
+    let controls = controls(&cassie);
+
+    // Act
+    let rows = try_execute(&cassie, Some(&session), &ordered, &[], &controls)
+        .expect("ordered query")
+        .expect("typed grouped output");
+    let declined = try_execute(&cassie, Some(&session), &ambiguous, &[], &controls);
+
+    // Assert
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.entries()[0].1.clone(), row.entries()[1].1.clone()))
+            .collect::<Vec<_>>(),
+        [
+            (Value::Null, Value::Int64(1)),
+            (Value::Int64(2), Value::Int64(1)),
+            (Value::Int64(1), Value::Int64(2)),
+        ]
+    );
+    assert!(declined.expect("ambiguous query").is_none());
+    drop(rows);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_fold_the_ordered_row_groups_serially_when_worker_permits_are_held() {
+    // Arrange
+    let (cassie, session) = fixture_with_workers(4);
+    insert_rows(&cassie, &session, 0..257);
+    let ordered = plan(
+        &cassie,
+        &session,
+        "SELECT g, COUNT(*) FROM facts GROUP BY g ORDER BY g",
+    );
+    let held = cassie
+        .runtime
+        .try_acquire_operator_workers(4)
+        .expect("all permits");
+    let before = cassie.runtime.snapshot().parallel_aggregation;
+    let controls = controls(&cassie);
+
+    // Act
+    let rows = try_execute(&cassie, Some(&session), &ordered, &[], &controls)
+        .expect("serial query")
+        .expect("typed grouped output");
+    let after = cassie.runtime.snapshot().parallel_aggregation;
+    drop(held);
+
+    // Assert
+    assert_eq!(rows.len(), GROUPS);
+    assert_eq!(rows[0].entries()[1].1, Value::Int64(33));
+    assert!(rows
+        .iter()
+        .skip(1)
+        .all(|row| row.entries()[1].1 == Value::Int64(32)));
+    assert_eq!(after.aggregations, before.aggregations);
+    assert_eq!(after.workers, before.workers);
+    assert_eq!(after.last_fallback_reason, "typed-worker-budget");
+    drop(rows);
+    assert_eq!(cassie.runtime.snapshot().runtime.active_operator_workers, 0);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_release_ordered_row_group_workers_when_canceled_after_a_wave() {
+    // Arrange
+    let (cassie, session) = fixture_with_workers(2);
+    insert_rows(&cassie, &session, 0..257);
+    let ordered = plan(
+        &cassie,
+        &session,
+        "SELECT g, SUM(v) FROM facts GROUP BY g ORDER BY g",
+    );
+    let cancellation = crate::runtime::QueryCancellationHandle::new();
+    let controls = QueryExecutionControls::with_cancellation(
+        &cassie.runtime.limits(),
+        Instant::now(),
+        cancellation.clone(),
+    );
+    let _probe = workers::WaveCancellationProbe::arm(cancellation);
+    let before = cassie.runtime.snapshot().parallel_aggregation;
+
+    // Act
+    let failure = try_execute(&cassie, Some(&session), &ordered, &[], &controls)
+        .expect_err("cancellation after the first wave");
+
+    // Assert
+    let after = cassie.runtime.snapshot();
+    assert!(failure.to_string().contains("cancel"));
+    assert_eq!(after.parallel_aggregation.aggregations, before.aggregations);
+    assert_eq!(
+        after.parallel_aggregation.fallback_aggregations,
+        before.fallback_aggregations
+    );
+    assert_eq!(after.runtime.active_operator_workers, 0);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }

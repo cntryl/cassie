@@ -54,6 +54,92 @@ fn values_for_column(result: &cassie::executor::QueryResult, index: usize) -> Ve
 }
 
 #[test]
+fn should_admit_framed_value_windows_without_retaining_unselected_payloads() {
+    // Arrange
+    let mut config =
+        support::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
+    config.limits.query_memory_budget_bytes = 64 * 1024;
+    let fixture = super::support_sql_fixture::sql_fixture_with_config(
+        "framed_value_window_compact_source",
+        &["CREATE TABLE frame_reads (id TEXT, category TEXT, score INT, payload TEXT)"],
+        config,
+    );
+    let collection = support::canonical_test_collection(&fixture.cassie, "frame_reads");
+    let payload = "x".repeat(2048);
+    fixture
+        .cassie
+        .midge
+        .put_documents(
+            &collection,
+            (0_i64..48)
+                .map(|index| {
+                    (
+                        Some(format!("row-{index:02}")),
+                        serde_json::json!({
+                            "id": format!("result-{:02}", 47 - index),
+                            "category": if index < 24 { "a" } else { "b" },
+                            "score": (index % 24) / 2,
+                            "payload": &payload,
+                        }),
+                    )
+                })
+                .collect(),
+        )
+        .expect("seed window fixture");
+
+    // Act
+    let result = fixture
+        .execute(
+            "SELECT category, score,
+            first_value(score) OVER (
+                PARTITION BY category ORDER BY score ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+            ) AS first_score,
+            last_value(score) OVER (
+                PARTITION BY category ORDER BY score ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+            ) AS last_score
+         FROM frame_reads ORDER BY category, score, id",
+        )
+        .expect("execute framed query within its memory allowance");
+
+    // Assert
+    assert_eq!(
+        result
+            .columns()
+            .iter()
+            .map(|column| (column.name.as_str(), column.type_oid))
+            .collect::<Vec<_>>(),
+        [
+            ("category", 25),
+            ("score", 23),
+            ("first_score", 23),
+            ("last_score", 23),
+        ]
+    );
+    let expected = ["a", "b"]
+        .into_iter()
+        .flat_map(|category| {
+            (0_i64..12).flat_map(move |score| {
+                [
+                    vec![
+                        Value::String(category.to_owned()),
+                        Value::Int64(score),
+                        Value::Int64(score),
+                        Value::Int64((score + 1).min(11)),
+                    ],
+                    vec![
+                        Value::String(category.to_owned()),
+                        Value::Int64(score),
+                        Value::Int64((score - 1).max(0)),
+                        Value::Int64(score),
+                    ],
+                ]
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(result.rows(), expected);
+}
+
+#[test]
 fn should_parse_explicit_rows_frame_bounds() {
     // Arrange
     let sql = "SELECT first_value(value) OVER (PARTITION BY category ORDER BY ordinal ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM window_frame_values";

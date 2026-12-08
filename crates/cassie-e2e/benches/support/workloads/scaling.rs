@@ -3,6 +3,7 @@ use std::future::{ready, Ready};
 
 use cassie::app::{Cassie, CassieError, ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie::catalog::ProjectionMeta;
+use cassie::runtime::ParallelAggregationSnapshot;
 use cassie::types::{Value, Vector};
 use serde_json::json;
 
@@ -157,37 +158,62 @@ pub fn column_dml(ctx: &BenchContext, nonce: usize, dataset_rows: usize) -> Read
     ready(std::hint::black_box(1))
 }
 
-pub fn worker_query(ctx: &BenchContext, expected_workers: usize) -> Ready<usize> {
-    let before = ctx.cassie.metrics();
+pub fn worker_query(
+    ctx: &BenchContext,
+    expected_workers: usize,
+    fixture_rows: usize,
+) -> Ready<usize> {
+    let before = ctx.cassie.runtime().snapshot().parallel_aggregation;
     let result = ctx
         .cassie
         .execute_sql(&ctx.session, WORKER_SCALING_SQL, vec![])
         .expect("worker saturation query");
-    assert_eq!(result.rows().len(), 2, "worker query result cardinality");
-    let after = ctx.cassie.metrics();
-    if expected_workers > 1 {
-        assert!(
-            metric_delta(&before, &after, "parallel_aggregation", "aggregations") > 0,
-            "worker scaling query must use parallel aggregation"
-        );
-        assert!(
-            metric_delta(&before, &after, "parallel_aggregation", "workers")
-                >= u64::try_from(expected_workers).expect("worker count should fit u64"),
-            "worker scaling query must record the configured workers"
-        );
-        assert_eq!(
-            metric_delta(
-                &before,
-                &after,
-                "parallel_aggregation",
-                "fallback_aggregations"
-            ),
-            0,
-            "worker scaling query must not fall back"
-        );
-    }
+    let after = ctx.cassie.runtime().snapshot().parallel_aggregation;
+    assert_worker_execution(&before, &after, expected_workers);
+    let expected = [(0, "approved"), (1, "pending")].map(|(parity, status)| {
+        let full_cycles = fixture_rows / 100;
+        let tail = fixture_rows % 100;
+        let count = full_cycles * 50 + (parity..tail).step_by(2).count();
+        let sum = full_cycles * (2450 + 50 * parity) + (parity..tail).step_by(2).sum::<usize>();
+        [
+            Value::String(status.to_owned()),
+            Value::Int64(i64::try_from(count).expect("fixture row count should fit i64")),
+            Value::Int64(i64::try_from(sum).expect("fixture score sum should fit i64")),
+        ]
+    });
+    assert_eq!(result.rows(), expected, "worker query grouped results");
     assert_scaling_resource_bounds(ctx);
     ready(std::hint::black_box(result.rows().len()))
+}
+
+pub fn assert_worker_execution(
+    before: &ParallelAggregationSnapshot,
+    after: &ParallelAggregationSnapshot,
+    expected_workers: usize,
+) {
+    let runs = after.aggregations - before.aggregations;
+    let workers = after.workers - before.workers;
+    if expected_workers == 1 {
+        assert_eq!(
+            (runs, workers),
+            (0, 0),
+            "one-worker control must not run parallel aggregation"
+        );
+        return;
+    }
+    assert_eq!(
+        runs, 1,
+        "worker scaling query must use parallel aggregation"
+    );
+    assert_eq!(
+        workers,
+        u64::try_from(expected_workers).expect("worker count should fit u64"),
+        "worker scaling query must use the configured worker count"
+    );
+    assert_eq!(
+        after.fallback_aggregations, before.fallback_aggregations,
+        "worker scaling query must not fall back"
+    );
 }
 
 fn metric_delta(

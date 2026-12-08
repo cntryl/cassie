@@ -558,17 +558,13 @@ fn measure_worker_on_context(
     workers: usize,
     setup: Duration,
 ) {
-    let expected_plan = if workers > 1 {
-        "aggregate_parallel=true"
-    } else {
-        "aggregate_parallel=false"
-    };
+    const FIXTURE_ROWS: usize = 100_000;
     let preflight_started = Instant::now();
     let preflight = workloads::assert_explain_contains(
         context,
         workloads::WORKER_SCALING_SQL,
         vec![],
-        expected_plan,
+        "aggregate_parallel=true",
     );
     let case = evidenced(
         case,
@@ -578,7 +574,7 @@ fn measure_worker_on_context(
     )
     .metadata("worker_count", workers.to_string());
     runner.measure_batch(case, 1, || {
-        runtime.block_on(workloads::worker_query(context, workers))
+        runtime.block_on(workloads::worker_query(context, workers, FIXTURE_ROWS))
     });
 }
 
@@ -722,12 +718,7 @@ fn measure_window_frame(
         return;
     };
     let preflight_started = Instant::now();
-    let preflight = workloads::assert_explain_contains(
-        context,
-        workloads::WINDOW_FRAME_SCALING_SQL,
-        vec![],
-        "window_frame=",
-    );
+    let preflight = workloads::assert_window_frame_preflight(context, EXPECTED_ROWS);
     let case = evidenced(
         case,
         fixture_setup + preflight_started.elapsed(),
@@ -759,6 +750,7 @@ fn measure_legacy_join(
         .expect("activate legacy join access path");
     let preflight =
         workloads::assert_explain_contains(context, sql, vec![], "vectorized_join_candidate=true");
+    workloads::assert_legacy_join_preflight(context, workload, sql, expected_rows);
     let case = evidenced(
         case,
         fixture_setup + preflight_started.elapsed(),

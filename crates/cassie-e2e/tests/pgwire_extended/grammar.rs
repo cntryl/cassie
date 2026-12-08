@@ -15,14 +15,6 @@ mod unsupported_type_lookup;
 #[path = "grammar/values_typed_source_descriptors.rs"]
 mod values_typed_source_descriptors;
 
-struct GrammarFixtureDirectory(String);
-
-impl Drop for GrammarFixtureDirectory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 include!("grammar/parameters.rs");
 
 include!("grammar/returning_arithmetic.rs");

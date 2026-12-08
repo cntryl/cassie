@@ -191,6 +191,7 @@ fn write_document(error: &DocumentError, out: &mut impl Write) -> Result<(), Dia
         }
         DocumentError::NumberSentinel(error) => error.write_message(out).map_err(overflow)?,
         DocumentError::SentinelType(error) => error.write_message(out).map_err(overflow)?,
+        DocumentError::RawValidation(error) => write!(out, "{error}").map_err(overflow)?,
         DocumentError::Wrapped(cause) => match cause {
             WrappedCause::Syntax(kind, position) => {
                 write_syntax(*kind, *position, out).map_err(overflow)?;

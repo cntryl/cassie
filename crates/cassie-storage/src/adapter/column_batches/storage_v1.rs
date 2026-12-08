@@ -233,32 +233,31 @@ pub(super) fn write_segment(
     index_id: u64,
     segment: &EncodedSegment,
 ) -> Result<(), CassieError> {
-    tx.put(
-        Midge::column_batch_row_ids_key(
-            relation_id,
-            index_id,
-            segment.metadata.segment_id,
-            segment.metadata.revision,
-        ),
-        segment.row_ids.clone(),
-        None,
-    )
-    .map_err(CassieError::from)?;
-    for (field, bytes) in &segment.fields {
-        tx.put(
-            Midge::column_batch_field_key(
-                relation_id,
-                index_id,
-                segment.metadata.segment_id,
-                segment.metadata.revision,
-                field,
-            ),
-            bytes.clone(),
-            None,
-        )
-        .map_err(CassieError::from)?;
+    for (key, bytes) in segment_records(relation_id, index_id, segment) {
+        tx.put(key, bytes.to_vec(), None)
+            .map_err(CassieError::from)?;
     }
     Ok(())
+}
+
+pub(super) fn segment_records(
+    relation_id: u64,
+    index_id: u64,
+    segment: &EncodedSegment,
+) -> impl Iterator<Item = (Vec<u8>, &[u8])> {
+    let segment_id = segment.metadata.segment_id;
+    let revision = segment.metadata.revision;
+    let row_ids = (
+        Midge::column_batch_row_ids_key(relation_id, index_id, segment_id, revision),
+        segment.row_ids.as_slice(),
+    );
+    let fields = segment.fields.iter().map(move |(field, bytes)| {
+        (
+            Midge::column_batch_field_key(relation_id, index_id, segment_id, revision, field),
+            bytes.as_slice(),
+        )
+    });
+    std::iter::once(row_ids).chain(fields)
 }
 
 pub(super) fn load_segment(

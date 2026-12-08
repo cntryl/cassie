@@ -66,6 +66,14 @@ impl TransportRequirements {
 }
 
 fn main() {
+    if std::env::var_os("CASSIE_BENCH_HTTP_TRACE").is_some_and(|value| value == "1") {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(
+                "cassie::http_diagnostics=trace",
+            ))
+            .with_writer(std::io::stderr)
+            .init();
+    }
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier5, OWNER);
     let selected = ["10k", "100k", "250k"].into_iter().any(|scale| {
         let scale_selected = ["pgwire_query", "http_query"]

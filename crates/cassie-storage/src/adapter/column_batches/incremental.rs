@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    column_values, encode_manifest, storage_v1, CassieError, ColumnBatchMetadata, ColumnBatchRow,
+    column_values, storage_v1, CassieError, ColumnBatchMetadata, ColumnBatchRow,
     ColumnBatchSegmentMeta, IndexKind, IndexMeta, Midge,
     CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION, CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
 };
+use crate::column_batch_format_v1::encode_manifest;
 
 struct WorkingSegment {
     metadata: ColumnBatchSegmentMeta,

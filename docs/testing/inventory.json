@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1934,
-    "rust_files": 1895,
-    "rust_test_declarations": 12118,
+    "files": 1935,
+    "rust_files": 1896,
+    "rust_test_declarations": 12126,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12145,
+    "registered_rust_instances": 12153,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -197,6 +197,11 @@
     "oversized_files": [],
     "destination_name_conflicts": [],
     "large_projected_destinations": [
+      {
+        "file": "tests/analytics/read_models/bounded_joins.rs",
+        "test_body_lines": 804,
+        "test_declarations": 13
+      },
       {
         "file": "tests/catalog_security/catalogs/types/catalog_discovery/semantics.rs",
         "test_body_lines": 824,
@@ -5519,8 +5524,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_sample_row_count_stats_to_reduce_larger_bounded_join_without_field_stats",
       "name": "should_sample_row_count_stats_to_reduce_larger_bounded_join_without_field_stats",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 147,
-      "end_line": 206,
+      "line": 155,
+      "end_line": 214,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5550,8 +5555,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_use_fanout_stats_to_reduce_larger_bounded_join_build_side",
       "name": "should_use_fanout_stats_to_reduce_larger_bounded_join_build_side",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 209,
-      "end_line": 268,
+      "line": 217,
+      "end_line": 276,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5581,8 +5586,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_probe_indexed_right_source_for_bounded_inner_join",
       "name": "should_probe_indexed_right_source_for_bounded_inner_join",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 271,
-      "end_line": 336,
+      "line": 279,
+      "end_line": 344,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5612,8 +5617,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_keep_existing_left_index_probe_when_estimates_tie",
       "name": "should_keep_existing_left_index_probe_when_estimates_tie",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 339,
-      "end_line": 390,
+      "line": 347,
+      "end_line": 398,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5643,8 +5648,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_select_smaller_build_side_for_late_match_bounded_inner_join",
       "name": "should_select_smaller_build_side_for_late_match_bounded_inner_join",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 393,
-      "end_line": 442,
+      "line": 401,
+      "end_line": 450,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5674,8 +5679,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_use_bounded_row_count_probe_when_cardinality_stats_are_missing",
       "name": "should_use_bounded_row_count_probe_when_cardinality_stats_are_missing",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 445,
-      "end_line": 503,
+      "line": 453,
+      "end_line": 527,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5705,8 +5710,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_keep_existing_streaming_join_when_missing_stats_do_not_prove_smaller_left",
       "name": "should_keep_existing_streaming_join_when_missing_stats_do_not_prove_smaller_left",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 506,
-      "end_line": 566,
+      "line": 530,
+      "end_line": 590,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5736,8 +5741,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_keep_existing_streaming_join_when_left_probe_exceeds_temp_budget",
       "name": "should_keep_existing_streaming_join_when_left_probe_exceeds_temp_budget",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 569,
-      "end_line": 634,
+      "line": 593,
+      "end_line": 658,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5767,8 +5772,8 @@
       "id": "tests/analytics/read_models/bounded_joins.rs::should_not_apply_bounded_side_selection_to_left_join_or_ordered_join",
       "name": "should_not_apply_bounded_side_selection_to_left_join_or_ordered_join",
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
-      "line": 637,
-      "end_line": 698,
+      "line": 661,
+      "end_line": 722,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5777,6 +5782,130 @@
         {
           "suite": "analytics",
           "name": "read_model_bounded_join_selection::should_not_apply_bounded_side_selection_to_left_join_or_ordered_join"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "analytics",
+        "category": "read_models",
+        "directory": "tests/analytics/read_models",
+        "file": "tests/analytics/read_models/bounded_joins.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/analytics/read_models/bounded_joins.rs::should_preserve_the_limited_left_window_given_larger_right_input",
+      "name": "should_preserve_the_limited_left_window_given_larger_right_input",
+      "current_file": "tests/analytics/read_models/bounded_joins.rs",
+      "line": 725,
+      "end_line": 790,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "analytics",
+          "name": "read_model_bounded_join_selection::should_preserve_the_limited_left_window_given_larger_right_input"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "analytics",
+        "category": "read_models",
+        "directory": "tests/analytics/read_models",
+        "file": "tests/analytics/read_models/bounded_joins.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/analytics/read_models/bounded_joins.rs::should_bound_retained_fanout_groups_given_a_small_output_window",
+      "name": "should_bound_retained_fanout_groups_given_a_small_output_window",
+      "current_file": "tests/analytics/read_models/bounded_joins.rs",
+      "line": 793,
+      "end_line": 855,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "analytics",
+          "name": "read_model_bounded_join_selection::should_bound_retained_fanout_groups_given_a_small_output_window"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "analytics",
+        "category": "read_models",
+        "directory": "tests/analytics/read_models",
+        "file": "tests/analytics/read_models/bounded_joins.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/analytics/read_models/bounded_joins.rs::should_keep_sparse_build_admitted_during_a_late_probe",
+      "name": "should_keep_sparse_build_admitted_during_a_late_probe",
+      "current_file": "tests/analytics/read_models/bounded_joins.rs",
+      "line": 858,
+      "end_line": 924,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "analytics",
+          "name": "read_model_bounded_join_selection::should_keep_sparse_build_admitted_during_a_late_probe"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "analytics",
+        "category": "read_models",
+        "directory": "tests/analytics/read_models",
+        "file": "tests/analytics/read_models/bounded_joins.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/analytics/read_models/bounded_joins.rs::should_release_bounded_integer_join_state_when_probe_is_canceled",
+      "name": "should_release_bounded_integer_join_state_when_probe_is_canceled",
+      "current_file": "tests/analytics/read_models/bounded_joins.rs",
+      "line": 927,
+      "end_line": 982,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "analytics",
+          "name": "read_model_bounded_join_selection::should_release_bounded_integer_join_state_when_probe_is_canceled"
         }
       ],
       "attributes": [
@@ -7378,6 +7507,100 @@
       }
     },
     {
+      "id": "tests/bench_diagnostics/scaling_fixtures/analytics.rs::should_validate_window_frames_with_the_registered_ordering",
+      "name": "should_validate_window_frames_with_the_registered_ordering",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
+      "line": 53,
+      "end_line": 62,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::analytics::should_validate_window_frames_with_the_registered_ordering"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/analytics.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/analytics.rs::should_verify_exact_aggregate_groups_in_the_single_worker_control",
+      "name": "should_verify_exact_aggregate_groups_in_the_single_worker_control",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
+      "line": 65,
+      "end_line": 74,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::analytics::should_verify_exact_aggregate_groups_in_the_single_worker_control"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "aggregates/core",
+        "directory": "tests/bench_diagnostics/aggregates/core",
+        "file": "tests/bench_diagnostics/aggregates/core/analytics.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/analytics.rs::should_reject_parallel_work_in_the_single_worker_control",
+      "name": "should_reject_parallel_work_in_the_single_worker_control",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
+      "line": 78,
+      "end_line": 90,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::analytics::should_reject_parallel_work_in_the_single_worker_control"
+        }
+      ],
+      "attributes": [
+        "#[test]",
+        "#[should_panic(expected = \"one-worker control must not run parallel aggregation\")]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/analytics.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/bench_diagnostics/scaling_fixtures/column.rs::should_keep_the_mixed_column_fixture_through_measurement",
       "name": "should_keep_the_mixed_column_fixture_through_measurement",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
@@ -7474,8 +7697,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/http.rs::should_reopen_the_https_pool_at_each_transport_phase_boundary",
       "name": "should_reopen_the_https_pool_at_each_transport_phase_boundary",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
-      "line": 24,
-      "end_line": 98,
+      "line": 81,
+      "end_line": 168,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -147244,8 +147467,8 @@
       "id": "tests/pgwire_extended/grammar/cancellation.rs::should_cancel_tablesample_filter_without_partial_rows_or_stale_state",
       "name": "should_cancel_tablesample_filter_without_partial_rows_or_stale_state",
       "current_file": "tests/pgwire_extended/grammar/cancellation.rs",
-      "line": 2,
-      "end_line": 114,
+      "line": 45,
+      "end_line": 156,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -227338,11 +227561,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/types/json/mutation_native.rs::should_keep_literal_json_member_names_when_stripping_nulls_and_formatting",
+      "name": "should_keep_literal_json_member_names_when_stripping_nulls_and_formatting",
+      "current_file": "tests/pgwire_extended/types/json/mutation_native.rs",
+      "line": 86,
+      "end_line": 123,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_type_json_scalar_documents::mutation_native::should_keep_literal_json_member_names_when_stripping_nulls_and_formatting"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/json",
+        "directory": "tests/pgwire_extended/types/json",
+        "file": "tests/pgwire_extended/types/json/mutation_native.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/types/json/mutation_native.rs::should_preserve_exact_jsonb_pretty_output_given_wide_numbers_when_document_nulls_are_formatted",
       "name": "should_preserve_exact_jsonb_pretty_output_given_wide_numbers_when_document_nulls_are_formatted",
       "current_file": "tests/pgwire_extended/types/json/mutation_native.rs",
-      "line": 86,
-      "end_line": 106,
+      "line": 126,
+      "end_line": 146,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -227372,8 +227626,8 @@
       "id": "tests/pgwire_extended/types/json/mutation_native.rs::should_preserve_reserved_looking_objects_through_jsonb_mutations",
       "name": "should_preserve_reserved_looking_objects_through_jsonb_mutations",
       "current_file": "tests/pgwire_extended/types/json/mutation_native.rs",
-      "line": 109,
-      "end_line": 131,
+      "line": 149,
+      "end_line": 171,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -248111,8 +248365,8 @@
       "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_apply_limit_while_iterating_scalar_index_entries",
       "name": "should_apply_limit_while_iterating_scalar_index_entries",
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
-      "line": 58,
-      "end_line": 90,
+      "line": 59,
+      "end_line": 91,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -248142,8 +248396,8 @@
       "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_reject_scalar_index_hit_before_retaining_it_given_low_memory",
       "name": "should_reject_scalar_index_hit_before_retaining_it_given_low_memory",
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
-      "line": 93,
-      "end_line": 142,
+      "line": 94,
+      "end_line": 162,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -248173,8 +248427,8 @@
       "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_cancel_at_a_deterministic_scalar_index_entry_without_leaking_reservations",
       "name": "should_cancel_at_a_deterministic_scalar_index_entry_without_leaking_reservations",
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
-      "line": 145,
-      "end_line": 175,
+      "line": 165,
+      "end_line": 195,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -248204,8 +248458,8 @@
       "id": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs::should_bound_mixed_direction_index_queries_given_a_finite_window",
       "name": "should_bound_mixed_direction_index_queries_given_a_finite_window",
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
-      "line": 178,
-      "end_line": 251,
+      "line": 198,
+      "end_line": 271,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375179,8 +375433,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_reconstruct_ivfflat_vectors_when_magnitude_exceeds_f32_max",
       "name": "should_reconstruct_ivfflat_vectors_when_magnitude_exceeds_f32_max",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 184,
-      "end_line": 208,
+      "line": 187,
+      "end_line": 211,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375210,8 +375464,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_reconstruct_f32_max_components_after_normalized_rounding",
       "name": "should_reconstruct_f32_max_components_after_normalized_rounding",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 211,
-      "end_line": 226,
+      "line": 214,
+      "end_line": 229,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375241,8 +375495,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_reject_out_of_range_normalized_vector_components",
       "name": "should_reject_out_of_range_normalized_vector_components",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 229,
-      "end_line": 240,
+      "line": 232,
+      "end_line": 243,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375272,8 +375526,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_reject_non_finite_normalized_vector_magnitude",
       "name": "should_reject_non_finite_normalized_vector_magnitude",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 243,
-      "end_line": 254,
+      "line": 246,
+      "end_line": 257,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375303,8 +375557,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_return_finite_hnsw_self_distance_when_magnitude_exceeds_f32_max",
       "name": "should_return_finite_hnsw_self_distance_when_magnitude_exceeds_f32_max",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 257,
-      "end_line": 277,
+      "line": 260,
+      "end_line": 280,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375334,8 +375588,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_return_finite_hnsw_distance_for_f32_max_after_normalized_rounding",
       "name": "should_return_finite_hnsw_distance_for_f32_max_after_normalized_rounding",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 280,
-      "end_line": 298,
+      "line": 283,
+      "end_line": 301,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375365,8 +375619,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_match_exact_top_k_with_hnsw_for_bound_vector_parameters",
       "name": "should_match_exact_top_k_with_hnsw_for_bound_vector_parameters",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 301,
-      "end_line": 335,
+      "line": 304,
+      "end_line": 338,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375396,8 +375650,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_reach_ivfflat_recall_threshold_against_exact_top_k",
       "name": "should_reach_ivfflat_recall_threshold_against_exact_top_k",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 338,
-      "end_line": 374,
+      "line": 341,
+      "end_line": 377,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375427,8 +375681,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_use_explicit_exact_fallback_for_filtered_hnsw_after_delete",
       "name": "should_use_explicit_exact_fallback_for_filtered_hnsw_after_delete",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 377,
-      "end_line": 422,
+      "line": 380,
+      "end_line": 425,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375458,8 +375712,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_enforce_query_memory_budget_during_exact_vector_top_k",
       "name": "should_enforce_query_memory_budget_during_exact_vector_top_k",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 425,
-      "end_line": 489,
+      "line": 464,
+      "end_line": 521,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375489,8 +375743,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_cancel_during_exact_vector_scoring",
       "name": "should_cancel_during_exact_vector_scoring",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 492,
-      "end_line": 548,
+      "line": 524,
+      "end_line": 580,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375520,8 +375774,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_release_scoring_pause_when_a_diagnostic_endpoint_disconnects",
       "name": "should_release_scoring_pause_when_a_diagnostic_endpoint_disconnects",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 551,
-      "end_line": 600,
+      "line": 583,
+      "end_line": 632,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375551,8 +375805,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_preserve_finite_l2_distances_for_ivfflat_magnitudes_above_f32_max",
       "name": "should_preserve_finite_l2_distances_for_ivfflat_magnitudes_above_f32_max",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 603,
-      "end_line": 642,
+      "line": 635,
+      "end_line": 674,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375582,8 +375836,8 @@
       "id": "tests/vector_embeddings/vectors/vector_query_stability.rs::should_preserve_finite_l2_distances_for_hnsw_magnitudes_above_f32_max",
       "name": "should_preserve_finite_l2_distances_for_hnsw_magnitudes_above_f32_max",
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
-      "line": 645,
-      "end_line": 684,
+      "line": 677,
+      "end_line": 716,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -377149,9 +377403,9 @@
       "current_file": "tests/analytics/read_models/bounded_joins.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 698,
-      "sha256": "98285998e3e1c507d08a6e6720ec986d59a1e4aa4ef61d2409c6ea2fc8503b3e",
-      "test_declarations": 9,
+      "lines": 982,
+      "sha256": "1b588937cf3dc61d5262abded97e1037a039a03ebebc855feadad709a3d17f34",
+      "test_declarations": 13,
       "registered_suites": [
         "analytics"
       ],
@@ -377371,6 +377625,22 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/analytics.rs",
+      "role": "test_module",
+      "action": "split_by_contract",
+      "lines": 90,
+      "sha256": "fdbb9361f0ae86ba20f1eeb55971eccd288c9165a728206bda163f7856a2e2e8",
+      "test_declarations": 3,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/aggregates/core/analytics.rs",
+        "tests/bench_diagnostics/semantics/analytics.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
@@ -377389,8 +377659,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 98,
-      "sha256": "366604dbb804ab83900430a0a914cbc1aaf8d96cc9c569f4d17070f574e53b8f",
+      "lines": 168,
+      "sha256": "5a1c7e637928b7c365935d9098cb511b981e1ac9bde6279a7bedcf9aa1398d15",
       "test_declarations": 1,
       "registered_suites": [
         "bench_diagnostics"
@@ -377434,8 +377704,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 15,
-      "sha256": "ce79f2d0386d4c35db5b3c5e30016a14871d38daa70cd5936c19aec4f2f550ff",
+      "lines": 17,
+      "sha256": "15de9679b9a503240259d36b8d1ee91314be8aa83db3b57f63d2fa7b84db0b3c",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"
@@ -389050,8 +389320,8 @@
       "current_file": "tests/pgwire_extended/grammar/cancellation.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 114,
-      "sha256": "3ad991159e18f3cff2570def17ba168c656528672004bd3128f347abeaa66df4",
+      "lines": 156,
+      "sha256": "051dad8cfb4d1a385b34ca9b4d3775eff9653e5a6590fce1de73f4e4cbb4853f",
       "test_declarations": 1,
       "registered_suites": [
         "pgwire_grammar"
@@ -390385,8 +390655,8 @@
       "current_file": "tests/pgwire_extended/grammar.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 40,
-      "sha256": "a3896a55dacf10010cb16a6e5e94d27fca790facd83753d06b6959f3ff08c997",
+      "lines": 32,
+      "sha256": "12a4315af589b0d134ab1024a0e9f548c05bf163b7f94f234e6df258ab923942",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire_grammar"
@@ -393944,9 +394214,9 @@
       "current_file": "tests/pgwire_extended/types/json/mutation_native.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 131,
-      "sha256": "29606f0aa45c6fe71bb677dc5b1d62275f9f5c2da32f5c1d035b0776128b467f",
-      "test_declarations": 5,
+      "lines": 171,
+      "sha256": "9c7a5c566af98d6ee2ed3a757f092094c359a0ec70c42a46d1fddbb553ffa298",
+      "test_declarations": 6,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -395720,8 +395990,8 @@
       "current_file": "tests/query_scan_controls/resources/scalar_index_resource_controls.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 251,
-      "sha256": "6227ea0a8f8e2188b065a277016ed8e3ee1bd85149bd33517ab86acd246d525c",
+      "lines": 271,
+      "sha256": "4e991b62bb5ce35394723e3ffe01dda4ae271388ca6676f2c050a27362b1c52c",
       "test_declarations": 4,
       "registered_suites": [
         "query_scan_controls"
@@ -405549,8 +405819,8 @@
       "current_file": "tests/vector_embeddings/vectors/vector_query_stability.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 684,
-      "sha256": "7def941d458fd60d7ffd32b0c5d6c08103d520aea6cfffdcfea4abacea93e7e0",
+      "lines": 716,
+      "sha256": "01cacb70cae25db32a2ada0b5083c6900f2640a0b3ddc37d0708f2bfa0f26447",
       "test_declarations": 14,
       "registered_suites": [
         "vector_embeddings"

@@ -36,6 +36,7 @@ pub const TIER4_TRANSPORT_QUERY: &str =
 
 pub struct HttpBenchContext {
     base_url: String,
+    listener: String,
     secure: bool,
     collection: String,
     database: String,
@@ -187,6 +188,7 @@ async fn authenticate_http_transport(
     verify_authenticated_http_contract(&client, &base_url, &session_cookie).await?;
     Ok(HttpBenchContext {
         base_url,
+        listener: addr.to_owned(),
         secure,
         collection: ctx.collection.clone(),
         database: config.database.clone(),
@@ -216,6 +218,11 @@ impl HttpBenchContext {
     /// Returns an error if the HTTP client cannot be built.
     pub fn begin_request_phase(&mut self) -> Result<(), CassieError> {
         self.client = build_http_client(self.secure)?;
+        tracing::trace!(
+            target: "cassie::http_diagnostics",
+            listener = %self.listener,
+            "benchmark HTTP phase pool opened"
+        );
         Ok(())
     }
 
@@ -414,13 +421,13 @@ pub async fn http_transport_tier4_query(ctx: &HttpBenchContext) -> usize {
 }
 
 async fn http_transport_query_sql(ctx: &HttpBenchContext, sql: &str) -> usize {
-    let response = ctx
+    let request = ctx
         .authorize(
             ctx.client
                 .post(format!("{}/api/v1/admin/query/execute", ctx.base_url)),
         )
-        .json(&http_admin_query_body_with_sql(&ctx.database, sql))
-        .send()
+        .json(&http_admin_query_body_with_sql(&ctx.database, sql));
+    let response = send_http_query(request, &ctx.listener)
         .await
         .expect("send HTTP query request")
         .error_for_status()
@@ -434,6 +441,41 @@ async fn http_transport_query_sql(ctx: &HttpBenchContext, sql: &str) -> usize {
         "HTTP query result cardinality"
     );
     std::hint::black_box(1)
+}
+
+async fn send_http_query(
+    request: reqwest::RequestBuilder,
+    listener: &str,
+) -> Result<reqwest::Response, reqwest::Error> {
+    if !tracing::event_enabled!(target: "cassie::http_diagnostics", tracing::Level::TRACE) {
+        return request.send().await;
+    }
+
+    let attempt = Uuid::new_v4();
+    tracing::trace!(
+        target: "cassie::http_diagnostics",
+        %attempt, %listener,
+        "benchmark HTTP request started"
+    );
+    let started = Instant::now();
+    let response = request
+        .header("x-cassie-benchmark-attempt", attempt.to_string())
+        .send()
+        .await;
+    let elapsed = started.elapsed();
+    match &response {
+        Ok(response) => tracing::trace!(
+            target: "cassie::http_diagnostics",
+            %attempt, %listener, ?elapsed, status = response.status().as_u16(),
+            "benchmark HTTP response received"
+        ),
+        Err(error) => tracing::trace!(
+            target: "cassie::http_diagnostics",
+            %attempt, %listener, ?elapsed, ?error,
+            "benchmark HTTP request failed"
+        ),
+    }
+    response
 }
 
 pub fn http_admin_query_body(database: &str) -> serde_json::Value {

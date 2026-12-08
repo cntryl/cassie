@@ -39,7 +39,7 @@ cassie-sql = { path = "crates/cassie-sql" }
 cassie-storage = { path = "crates/cassie-storage" }
 cassie-vector = { path = "crates/cassie-vector" }
 chrono = "0.4"
-cntryl-midge = "0.8.0"
+cntryl-midge = "0.9.0"
 cntryl-stress = "0.5.1"
 cntryl_lexkey = { package = "cntryl-lexkey", version = "0.1.1" }
 fancy-regex = { version = "=0.21.0", default-features = false, features = ["std", "unicode"] }
@@ -61,7 +61,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 rust-stemmers = "1.2.0"
 rustls = "0.23"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = "1.0.157"
 sha2 = "0.11"
 sql-json-path = "0.2.0"
 thiserror = "2.0"

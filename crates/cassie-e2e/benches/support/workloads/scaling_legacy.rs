@@ -6,7 +6,7 @@ use cassie::midge::adapter::{RowHashRecord, StorageFamily, StoredHashState};
 use cassie::types::Value;
 
 use super::context::{
-    reopen_scaling_query_context_now, scaling_query_disk_context_now, BenchContext,
+    reopen_scaling_query_context_now, scaling_query_disk_context_now, usize_mod_i64, BenchContext,
 };
 use super::document_batches::bench_document_write_batch_ranges;
 use super::join_context::{
@@ -139,6 +139,16 @@ pub fn execute_legacy_query(
     params: Vec<Value>,
     expected_rows: usize,
 ) -> usize {
+    execute_legacy_query_with(context, sql, params, expected_rows, |_| {})
+}
+
+fn execute_legacy_query_with(
+    context: &BenchContext,
+    sql: &str,
+    params: Vec<Value>,
+    expected_rows: usize,
+    check_rows: impl FnOnce(&[Vec<Value>]),
+) -> usize {
     let result = context
         .cassie
         .execute_sql(&context.session, sql, params)
@@ -148,6 +158,7 @@ pub fn execute_legacy_query(
         expected_rows,
         "legacy scaling query cardinality"
     );
+    check_rows(result.rows());
     assert_scaling_resource_bounds(context);
     std::hint::black_box(result.rows().len())
 }
@@ -183,7 +194,11 @@ pub fn execute_legacy_join_query(
     expected_rows: usize,
 ) -> usize {
     let before = context.cassie.metrics();
-    let rows = execute_legacy_query(context, sql, vec![], expected_rows);
+    let rows = execute_legacy_query_with(context, sql, vec![], expected_rows, |rows| {
+        if workload == "vectorized_late_match_inner_join" {
+            assert_late_match_rows(rows);
+        }
+    });
     let after = context.cassie.metrics();
     assert!(
         metric_delta(&before, &after, "joins", "vectorized_joins") > 0,
@@ -196,6 +211,38 @@ pub fn execute_legacy_join_query(
     );
     assert_legacy_join_variant(&before, &after, workload);
     rows
+}
+
+pub fn assert_legacy_join_preflight(
+    context: &BenchContext,
+    workload: &str,
+    sql: &str,
+    expected_rows: usize,
+) {
+    let (user_range, key_stride, one_order) = match workload {
+        "vectorized_left_join_limited" => (100_000, 1, false),
+        "vectorized_streaming_inner_join" => (50, 1, false),
+        "vectorized_fanout_inner_join" => (100_000 / 3, 10, true),
+        _ => return,
+    };
+    // The fixtures have decimal row IDs. These queries expose the native
+    // traversal prefix, which orders those IDs as text.
+    let mut users = (0..user_range)
+        .step_by(key_stride)
+        .map(|user| (format!("user-{user}"), user))
+        .collect::<Vec<_>>();
+    users.sort_unstable();
+    let expected = users
+        .into_iter()
+        .take(expected_rows)
+        .map(|(name, user)| {
+            let order = if one_order { 0 } else { user };
+            vec![Value::String(name), Value::Int64(usize_mod_i64(order, 100))]
+        })
+        .collect::<Vec<_>>();
+    execute_legacy_query_with(context, sql, vec![], expected_rows, |rows| {
+        assert_eq!(rows, expected, "exact result rows for {workload}");
+    });
 }
 
 fn assert_legacy_join_variant(
@@ -224,10 +271,11 @@ fn assert_legacy_join_variant(
             assert_eq!(index_seeks, 0, "bounded left join must scan its sources");
         }
         "vectorized_streaming_inner_join" => {
-            assert!(
-                build_rows <= 50,
+            assert_eq!(
+                build_rows, 50,
                 "streaming join must build the sparse source"
             );
+            assert_eq!(index_seeks, 0, "streaming join must scan its sources");
             assert!(
                 last_collection.ends_with("bench_sparse_users"),
                 "streaming join must scan the large left source: {last_collection}"
@@ -256,46 +304,71 @@ fn assert_legacy_join_variant(
             );
         }
         "vectorized_indexed_inner_join" => {
-            assert!(
-                index_seeks > 0,
-                "indexed-left join must seek the left index"
-            );
-            assert!(
-                last_index_collection.ends_with("bench_join_users"),
-                "indexed-left join selected the wrong index source: {last_index_collection}"
-            );
+            assert_join_index_source(index_seeks, last_index_collection, "bench_join_users");
         }
         "vectorized_right_indexed_inner_join" => {
-            assert!(
-                index_seeks > 0,
-                "indexed-right join must seek the right index"
-            );
-            assert!(
-                last_index_collection.ends_with("bench_join_orders"),
-                "indexed-right join selected the wrong index source: {last_index_collection}"
-            );
+            assert_join_index_source(index_seeks, last_index_collection, "bench_join_orders");
         }
         "vectorized_late_match_inner_join" => {
             assert_eq!(
                 selection_reason, "left_build_bounded_row_count_probe",
                 "late-match join must use the bounded row-count probe"
             );
-            assert!(
-                build_rows <= 50,
-                "late-match join must build the bounded left side"
+            assert_eq!(build_rows, 50, "late-match join must build the left side");
+            assert_eq!(probe_rows, 100_000, "the final right row is a match");
+            assert_eq!(index_seeks, 0, "late-match join must scan its sources");
+            assert_eq!(
+                metric_delta(before, after, "read_paths", "collection_scan_rows"),
+                100_500,
+                "late-match source work includes bounded count and sample passes"
             );
         }
         "vectorized_fanout_inner_join" => {
-            assert!(
-                build_rows <= 100_000 / 3,
+            assert_eq!(
+                selection_reason, "left_build_fanout_stats",
+                "fanout join must use the fixture's exact join-key cardinalities"
+            );
+            assert_eq!(
+                build_rows,
+                100_000 / 3,
                 "fanout join must build the smaller left side"
             );
+            assert_eq!(
+                probe_rows, 1,
+                "the first right row supplies the output window"
+            );
+            assert_eq!(index_seeks, 0, "fanout join must scan its sources");
             assert!(
                 last_collection.ends_with("bench_fanout_orders"),
                 "fanout join must stream the right source: {last_collection}"
             );
         }
         other => panic!("unsupported legacy join scaling workload '{other}'"),
+    }
+}
+
+fn assert_join_index_source(index_seeks: u64, actual_collection: &str, expected_collection: &str) {
+    assert!(
+        index_seeks > 0,
+        "join must seek the index on {expected_collection}"
+    );
+    assert!(
+        actual_collection.ends_with(expected_collection),
+        "join sought an index on {actual_collection}, expected {expected_collection}"
+    );
+}
+
+// The final fifty order IDs are consecutive in native traversal order at 100k.
+fn assert_late_match_rows(rows: &[Vec<Value>]) {
+    for (user, row) in rows.iter().enumerate() {
+        assert_eq!(
+            row.as_slice(),
+            [
+                Value::String(format!("user-{user}")),
+                Value::Int64(usize_mod_i64(99_950 + user, 100)),
+            ],
+            "late-match join selected the wrong row"
+        );
     }
 }
 

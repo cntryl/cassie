@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::future::{ready, Ready};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -27,6 +27,8 @@ use uuid::Uuid;
 
 use super::bound_sql;
 use super::context::{BenchContext, QueryBreakdownMicros};
+use super::scaling_legacy::WINDOW_FRAME_SCALING_SQL;
+use super::tier3::{assert_explain_contains, QueryPreflightEvidence};
 
 pub fn sql_binding(ctx: &BenchContext) -> Ready<usize> {
     let parsed =
@@ -148,15 +150,96 @@ fn window_frame_context_now(
 pub fn window_frame_query(ctx: &BenchContext, expected_rows: usize) -> Ready<usize> {
     let result = ctx
         .cassie
-        .execute_sql(
-            &ctx.session,
-            "SELECT status, score, first_value(score) OVER (PARTITION BY status ORDER BY score ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING) AS first_score, last_value(score) OVER (PARTITION BY status ORDER BY score ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING) AS last_score FROM bench_documents ORDER BY status, score, id",
-            vec![],
-        )
+        .execute_sql(&ctx.session, WINDOW_FRAME_SCALING_SQL, vec![])
         .expect("execute window frame benchmark");
     assert_eq!(result.rows().len(), expected_rows);
     assert!(result.rows().iter().all(|row| row.len() == 4));
     ready(std::hint::black_box(result.rows().len()))
+}
+
+pub fn assert_window_frame_preflight(
+    ctx: &BenchContext,
+    expected_rows: usize,
+) -> QueryPreflightEvidence {
+    let plan = assert_explain_contains(
+        ctx,
+        WINDOW_FRAME_SCALING_SQL,
+        vec![],
+        "join_required_ordering=status:asc,score:asc,id:asc",
+    );
+    let result = ctx
+        .cassie
+        .execute_sql(&ctx.session, WINDOW_FRAME_SCALING_SQL, vec![])
+        .expect("execute the framed-window preflight");
+    let columns = result
+        .columns()
+        .iter()
+        .map(|column| (column.name.as_str(), column.type_oid))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        columns,
+        [
+            ("status", 25),
+            ("score", 23),
+            ("first_score", 23),
+            ("last_score", 23)
+        ]
+    );
+    assert_eq!(result.rows().len(), expected_rows);
+
+    let mut rows = result.rows().iter();
+    for (parity, partition) in [(0, "approved"), (1, "pending")] {
+        let mut scores = (parity..expected_rows)
+            .step_by(2)
+            .map(|row| i64::try_from(row % 100).expect("fixture score fits i64"))
+            .collect::<Vec<_>>();
+        scores.sort_unstable();
+        assert_window_partition(
+            partition,
+            &scores,
+            rows.by_ref().take(scores.len()).map(Vec::as_slice),
+        );
+    }
+    plan
+}
+
+fn assert_window_partition<'a>(
+    partition: &str,
+    scores: &[i64],
+    rows: impl Iterator<Item = &'a [Value]>,
+) {
+    // The frame's ORDER BY score leaves peer order unspecified. Compare
+    // complete frame tuples with multiplicity within each score and partition.
+    let mut expected = BTreeMap::new();
+    for (index, &score) in scores.iter().enumerate() {
+        let first = scores[index.saturating_sub(3)];
+        let last = scores[(index + 3).min(scores.len() - 1)];
+        *expected.entry([score, first, last]).or_insert(0usize) += 1;
+    }
+    let mut last_score = None;
+    for row in rows {
+        let [Value::String(status), Value::Int64(score), Value::Int64(first), Value::Int64(last)] =
+            row
+        else {
+            panic!("invalid window frame result: {row:?}");
+        };
+        assert_eq!(status, partition, "window partition output order");
+        assert!(
+            last_score.is_none_or(|previous| previous <= *score),
+            "window score output order"
+        );
+        last_score = Some(*score);
+        let values = [*score, *first, *last];
+        let count = expected
+            .get_mut(&values)
+            .unwrap_or_else(|| panic!("unexpected frame in {partition}: {values:?}"));
+        assert!(*count > 0, "duplicate frame in {partition}: {values:?}");
+        *count -= 1;
+    }
+    assert!(
+        expected.into_values().all(|count| count == 0),
+        "missing frames in {partition}"
+    );
 }
 
 pub fn simple_10k_query_breakdown(ctx: &BenchContext) -> Ready<QueryBreakdownMicros> {

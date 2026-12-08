@@ -1,5 +1,5 @@
 use std::convert::Infallible;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -137,11 +137,17 @@ async fn serve(
                 match accepted {
                     Ok((stream, peer)) => {
                         accept_backoff = Duration::from_millis(10);
+                        tracing::trace!(
+                            target: "cassie::http_diagnostics",
+                            %peer, listener = %actual_addr,
+                            "REST TCP connection accepted"
+                        );
                         connections.spawn(stream, tls_config.clone(), AcceptedConnection {
                             cassie: Arc::clone(&cassie),
                             admin_ui: Arc::clone(&admin_ui),
                             shutdown: Arc::clone(&shutdown),
-                            peer_ip: peer.ip(),
+                            peer,
+                            listener: actual_addr,
                             oidc: oidc.clone(),
                         });
                     }
@@ -173,7 +179,8 @@ struct AcceptedConnection {
     cassie: Arc<Cassie>,
     admin_ui: Arc<AdminUiStaticFiles>,
     shutdown: Arc<Shutdown>,
-    peer_ip: IpAddr,
+    peer: SocketAddr,
+    listener: SocketAddr,
     oidc: Option<Arc<super::Oidc>>,
 }
 
@@ -200,6 +207,11 @@ async fn serve_tls_application(
     match outcome {
         Some(Ok(Ok(stream))) => serve_application(stream, context, true).await,
         Some(Ok(Err(error))) => {
+            tracing::trace!(
+                target: "cassie::http_diagnostics",
+                peer = %context.peer, listener = %context.listener, %error,
+                "REST TLS handshake rejected"
+            );
             tracing::debug!(%error, "rest TLS handshake rejected");
         }
         Some(Err(_)) => {
@@ -207,9 +219,18 @@ async fn serve_tls_application(
                 .cassie
                 .runtime()
                 .record_rest_admission("handshake_timeout");
+            tracing::trace!(
+                target: "cassie::http_diagnostics",
+                peer = %context.peer, listener = %context.listener,
+                "REST TLS handshake timed out"
+            );
             tracing::debug!("rest TLS handshake timed out");
         }
-        None => {}
+        None => tracing::trace!(
+            target: "cassie::http_diagnostics",
+            peer = %context.peer, listener = %context.listener,
+            "REST TLS handshake stopped for shutdown"
+        ),
     }
 }
 
@@ -285,13 +306,28 @@ where
         cassie,
         admin_ui,
         shutdown,
-        peer_ip,
+        peer,
+        listener,
         oidc,
     } = context;
     let write_timeout = Duration::from_millis(cassie.runtime().limits().rest_write_timeout_ms);
     let dispatch_shutdown = Arc::clone(&shutdown);
     let (connection_work, mut workers_finished) = tokio::sync::mpsc::channel(1);
     let service = service_fn(move |request: Request<hyper::body::Incoming>| {
+        if tracing::event_enabled!(target: "cassie::http_diagnostics", tracing::Level::TRACE) {
+            let attempt = request
+                .headers()
+                .get("x-cassie-benchmark-attempt")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| uuid::Uuid::try_parse(value).ok());
+            if let Some(attempt) = attempt {
+                tracing::trace!(
+                    target: "cassie::http_diagnostics",
+                    %attempt, %peer, %listener,
+                    "REST received benchmark HTTP request"
+                );
+            }
+        }
         let cassie = Arc::clone(&cassie);
         let admin_ui = Arc::clone(&admin_ui);
         let oidc = oidc.clone();
@@ -313,13 +349,13 @@ where
                 cassie,
                 admin_ui,
                 secure_transport,
-                peer_ip,
+                peer.ip(),
                 oidc.as_deref(),
             )
             .await
         })
     });
-    let result = {
+    let (result, shutdown_requested) = {
         let connection = http1::Builder::new()
             .timer(TokioTimer::new())
             .header_read_timeout(REST_HEADER_READ_TIMEOUT)
@@ -336,11 +372,16 @@ where
             biased;
             () = shutdown.wait() => {
                 connection.as_mut().graceful_shutdown();
-                connection.await
+                (connection.await, true)
             }
-            result = &mut connection => result,
+            result = &mut connection => (result, false),
         }
     };
+    tracing::trace!(
+        target: "cassie::http_diagnostics",
+        %peer, %listener, shutdown_requested, ?result,
+        "REST HTTP connection closed"
+    );
     #[cfg(test)]
     lifecycle_test_hooks::connection_closed();
     if let Err(error) = result {

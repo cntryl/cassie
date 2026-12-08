@@ -326,7 +326,14 @@ pub fn column_batch_context_in_dir(
                 config.limits.query_timeout_ms = query_timeout_ms;
             },
         )
-        .and_then(index_column_benchmark_context),
+        .inspect_err(|error| {
+            eprintln!("column fixture ({dataset_rows} rows) failed during source-row setup: {error}");
+        })
+        .and_then(|context| {
+            index_column_benchmark_context(context).inspect_err(|error| {
+                eprintln!("column fixture ({dataset_rows} rows) failed while publishing the column index: {error}");
+            })
+        }),
     )
 }
 

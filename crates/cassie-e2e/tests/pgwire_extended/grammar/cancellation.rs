@@ -1,8 +1,49 @@
+const TABLESAMPLE_PHASE_LIMIT: Duration = Duration::from_secs(5);
+
+async fn read_tablesample_phase(
+    reader: &mut (impl tokio::io::AsyncRead + Unpin),
+    phase: &str,
+) -> Vec<(u8, Vec<u8>)> {
+    tokio::time::timeout(
+        TABLESAMPLE_PHASE_LIMIT,
+        wire::read_frames_until_ready(reader),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("TABLESAMPLE {phase} timed out before ReadyForQuery: {error}"))
+}
+
+async fn cancel_tablesample_query(addr: std::net::SocketAddr, process_id: i32, secret_key: i32) {
+    use tokio::io::AsyncReadExt as _;
+
+    tokio::time::timeout(TABLESAMPLE_PHASE_LIMIT, async {
+        let mut socket = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("connect to send TABLESAMPLE CancelRequest");
+        socket
+            .write_all(&wire::cancel_request_frame(process_id, secret_key))
+            .await
+            .expect("write TABLESAMPLE CancelRequest");
+        socket
+            .shutdown()
+            .await
+            .expect("half-close the TABLESAMPLE CancelRequest connection");
+        let mut response = [0; 1];
+        assert_eq!(
+            socket
+                .read(&mut response)
+                .await
+                .expect("read CancelRequest EOF"),
+            0,
+            "TABLESAMPLE CancelRequest must return no response bytes"
+        );
+    })
+    .await
+    .expect("TABLESAMPLE CancelRequest did not finish");
+}
+
 #[test]
 fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
     // Arrange
-    let path = wire::data_dir("issue-800-tablesample-cancel");
-    let _directory = GrammarFixtureDirectory(path.clone());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -19,8 +60,12 @@ fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
             .await
             .expect("query connection");
         let (mut reader, mut writer) = socket.into_split();
-        let (process_id, secret_key) =
-            wire::complete_startup_with_backend_key(&mut reader, &mut writer).await;
+        let (process_id, secret_key) = tokio::time::timeout(
+            TABLESAMPLE_PHASE_LIMIT,
+            wire::complete_startup_with_backend_key(&mut reader, &mut writer),
+        )
+        .await
+        .expect("TABLESAMPLE startup did not return a backend key and ReadyForQuery");
 
         wire::write_frames(
             &mut writer,
@@ -29,7 +74,7 @@ fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
             )],
         )
         .await;
-        let setup = wire::read_frames_until_ready_within(&mut reader, Duration::from_secs(5)).await;
+        let setup = read_tablesample_phase(&mut reader, "table setup").await;
 
         wire::write_frames(
             &mut writer,
@@ -38,8 +83,7 @@ fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
             )],
         )
         .await;
-        let inserted =
-            wire::read_frames_until_ready_within(&mut reader, Duration::from_secs(5)).await;
+        let inserted = read_tablesample_phase(&mut reader, "row setup").await;
 
         wire::write_frames(
             &mut writer,
@@ -50,9 +94,9 @@ fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
             )],
         )
         .await;
-        let baseline =
-            wire::read_frames_until_ready_within(&mut reader, Duration::from_secs(5)).await;
+        let baseline = read_tablesample_phase(&mut reader, "baseline query").await;
 
+        let (_pause, entered, resume) = cassie::runtime::pause_next_query_at_sleep_entry();
         wire::write_frames(
             &mut writer,
             vec![wire::simple_query_frame(
@@ -62,24 +106,18 @@ fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
             )],
         )
         .await;
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        let mut cancel_socket = tokio::net::TcpStream::connect(server.addr)
+        tokio::task::spawn_blocking(move || entered.recv_timeout(TABLESAMPLE_PHASE_LIMIT))
             .await
-            .expect("cancel connection");
-        cancel_socket
-            .write_all(&wire::cancel_request_frame(process_id, secret_key))
-            .await
-            .expect("write cancel request");
-        cancel_socket
-            .shutdown()
-            .await
-            .expect("close cancel request");
-        let canceled =
-            wire::read_frames_until_ready_within(&mut reader, Duration::from_secs(5)).await;
+            .expect("TABLESAMPLE sleep-entry observer task")
+            .expect("TABLESAMPLE cancellation query did not enter its sleep filter");
+        cancel_tablesample_query(server.addr, process_id, secret_key).await;
+        resume
+            .send(())
+            .expect("resume the canceled TABLESAMPLE filter");
+        let canceled = read_tablesample_phase(&mut reader, "canceled query").await;
 
         wire::write_frames(&mut writer, vec![wire::simple_query_frame("SELECT 45")]).await;
-        let recovery =
-            wire::read_frames_until_ready_within(&mut reader, Duration::from_secs(5)).await;
+        let recovery = read_tablesample_phase(&mut reader, "recovery query").await;
 
         drop(reader);
         drop(writer);
@@ -105,7 +143,11 @@ fn should_cancel_tablesample_filter_without_partial_rows_or_stale_state() {
         Vec::<Vec<Option<String>>>::new()
     );
     assert_eq!(canceled.iter().filter(|(tag, _)| *tag == b'C').count(), 0);
-    assert_eq!(canceled.last().map(|frame| frame.0), Some(b'Z'));
+    assert_eq!(
+        canceled.last(),
+        Some(&(b'Z', vec![b'I'])),
+        "canceled TABLESAMPLE statement must return an idle ReadyForQuery"
+    );
     assert_eq!(wire::error_code(&recovery), None);
     assert_eq!(
         wire::data_rows(&recovery),

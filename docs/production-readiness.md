@@ -274,15 +274,27 @@ workload and frozen revision.
 
 | Owner | Pending deliverable |
 | --- | --- |
-| [#1749](https://github.com/cntryl/cassie/issues/1749) | Keep the isolated Tier 5 column fixture alive through shutdown. |
-| [#1750](https://github.com/cntryl/cassie/issues/1750) | Bind an owned Tier 5 pgwire listener and surface early startup errors. |
+| [#1749](https://github.com/cntryl/cassie/issues/1749) | Validate the complete Tier 5 standard query artifact after the window, join, worker, and column preparation fixes. |
 | [#1751](https://github.com/cntryl/cassie/issues/1751) | Prove relational read efficiency across scale and skew after semantic qualification and the query fixture repair. |
 | [#1752](https://github.com/cntryl/cassie/issues/1752) | Retain complete native Tier 1–6 capacity and soak evidence after both Tier 5 fixture repairs. |
 | [#1753](https://github.com/cntryl/cassie/issues/1753) | Retain separate recovery rehearsals for native Linux amd64 and arm64. |
 
-[#1689](https://github.com/cntryl/cassie/issues/1689) covers the ARM64 Fargate/S3 task profiles. [#1652](https://github.com/cntryl/cassie/issues/1652) tracks the
-broader process memory and cloud replay qualification, which depends on a future
-published Midge API. AWS IAM qualification [#1567](https://github.com/cntryl/cassie/issues/1567), pgwire TLS rotation
+[#1689](https://github.com/cntryl/cassie/issues/1689) covers the ARM64 Fargate/S3 task profiles. [#1652](https://github.com/cntryl/cassie/issues/1652) tracks
+process memory and cloud replay qualification. Midge 0.9.0 adds bounded WAL
+streaming recovery and native reservation metrics. Run both reported and
+default 512 MiB, half-CPU Linux arm64/Sqrzl profiles and verify the fresh-cache
+readback under a higher native writer epoch. Measure Linux cgroup memory
+separately from Cassie and Midge reservations. Replay working limits still
+derive from the native engine memory budget. Follow the Midge
+recovery and orderly shutdown procedure before rolling back to 0.8.0.
+[#1771](https://github.com/cntryl/cassie/issues/1771) · [Midge migration guide](https://github.com/cntryl/midge/blob/53a9853bded3877c4ddecc2262d2465c0d4fa869/docs/operations/migration-guide.md#080-to-090)
+
+The owned pgwire listener and the complete Tier 5 standard transport artifact
+qualified under [#1750](https://github.com/cntryl/cassie/issues/1750).
+[#1761](https://github.com/cntryl/cassie/issues/1761) tracks evidence to collect
+if the HTTPS reset recurs.
+
+AWS IAM qualification [#1567](https://github.com/cntryl/cassie/issues/1567), pgwire TLS rotation
 [#1599](https://github.com/cntryl/cassie/issues/1599) and statement observability [#1614](https://github.com/cntryl/cassie/issues/1614) have separate acceptance
 records.
 

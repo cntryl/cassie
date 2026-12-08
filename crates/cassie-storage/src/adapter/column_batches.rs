@@ -14,6 +14,9 @@ mod direct_aggregate;
 mod filters;
 mod incremental;
 mod output;
+mod rebuild;
+#[cfg(test)]
+mod rebuild_tests;
 mod storage_v1;
 mod summary;
 mod typed_source;
@@ -30,8 +33,7 @@ use self::summary::{column_batch_summaries, column_values, compare_summary_to_js
 pub use self::validation::ControlledColumnBatchSummaryDecision;
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext};
 use crate::column_batch_format_v1::{
-    decode_manifest, encode_manifest, summary_checksum, MANIFEST_FORMAT_VERSION,
-    MANIFEST_SUMMARY_VERSION,
+    decode_manifest, summary_checksum, MANIFEST_FORMAT_VERSION, MANIFEST_SUMMARY_VERSION,
 };
 use cassie_core::types::row_identity::is_row_identity_column;
 use cassie_core::types::DataType;
@@ -307,149 +309,6 @@ impl Midge {
             None,
             filter,
         )
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
-    pub fn rebuild_column_batches_for_collection(
-        &self,
-        collection: &str,
-    ) -> Result<usize, CassieError> {
-        let collection = self.canonical_collection_name(collection);
-        let mut rebuilt = 0usize;
-        for index in self.list_indexes()? {
-            if index.collection == collection && index.kind == IndexKind::Column {
-                self.rebuild_column_batches_for_index(&index)?;
-                rebuilt += 1;
-            }
-        }
-        Ok(rebuilt)
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
-    pub fn rebuild_column_batches_for_index(
-        &self,
-        index: &IndexMeta,
-    ) -> Result<ColumnBatchMetadata, CassieError> {
-        self.rebuild_column_batches_for_index_with_policy(index, false)
-    }
-
-    #[doc(hidden)]
-    pub fn rebuild_column_batches_plain_for_benchmark(
-        &self,
-        collection: &str,
-        index_name: &str,
-    ) -> Result<ColumnBatchMetadata, CassieError> {
-        let index = self
-            .get_index(collection, index_name)?
-            .ok_or_else(|| CassieError::Execution(format!("index not found: {index_name}")))?;
-        self.rebuild_column_batches_for_index_with_policy(&index, true)
-    }
-
-    fn rebuild_column_batches_for_index_with_policy(
-        &self,
-        index: &IndexMeta,
-        force_plain: bool,
-    ) -> Result<ColumnBatchMetadata, CassieError> {
-        if index.kind != IndexKind::Column {
-            return Err(CassieError::Unsupported(
-                "column batch rebuild requires a column index".to_string(),
-            ));
-        }
-
-        let mut index = index.clone();
-        index.collection = self.canonical_collection_name(&index.collection);
-        let fields = index.normalized_fields();
-        let segment_size = column_index_segment_size(&index)?;
-        let mut documents = self.scan_documents(&index.collection)?;
-        documents.sort_by(|left, right| left.id.cmp(&right.id));
-
-        let row_schema = self.row_schema(&index.collection)?;
-        let schema_version = row_schema.schema_version;
-        let built_generation = self.collection_generation(&index.collection)?;
-        let source_row_count = documents.len();
-        let mut encoded_segments = Vec::new();
-        for (position, chunk) in documents.chunks(segment_size).enumerate() {
-            let segment_id = u64::try_from(position)
-                .map_err(|_| CassieError::ResourceLimit("too many column segments".to_string()))?;
-            let rows = storage_v1::rows_for_segment(chunk, fields.as_slice());
-            let next_position = position
-                .checked_add(1)
-                .and_then(|position| position.checked_mul(segment_size))
-                .ok_or_else(|| {
-                    CassieError::ResourceLimit("column segment range overflow".to_string())
-                })?;
-            let row_id_end = documents
-                .get(next_position)
-                .map(|document| document.id.clone());
-            let encoded = if force_plain {
-                storage_v1::encode_plain_segment_for_benchmark(
-                    segment_id,
-                    1,
-                    rows.as_slice(),
-                    fields.as_slice(),
-                    &row_schema,
-                    row_id_end,
-                )?
-            } else {
-                storage_v1::encode_segment(
-                    segment_id,
-                    1,
-                    rows.as_slice(),
-                    fields.as_slice(),
-                    &row_schema,
-                    row_id_end,
-                )?
-            };
-            encoded_segments.push(encoded);
-        }
-
-        let segments = encoded_segments
-            .iter()
-            .map(|segment| segment.metadata.clone())
-            .collect::<Vec<_>>();
-        let next_segment_id = u64::try_from(segments.len())
-            .map_err(|_| CassieError::ResourceLimit("too many column segments".to_string()))?;
-        let metadata = ColumnBatchMetadata {
-            metadata_format_version: CURRENT_COLUMN_BATCH_METADATA_FORMAT_VERSION,
-            summary_format_version: CURRENT_COLUMN_BATCH_SUMMARY_FORMAT_VERSION,
-            manifest_revision: 1,
-            next_segment_id,
-            collection: index.collection.clone(),
-            index_name: index.name.clone(),
-            schema_version,
-            built_generation,
-            source_row_count,
-            fields,
-            segment_size,
-            segments,
-        };
-        let (relation_id, index_id) = Self::column_batch_storage_ids(&index)?;
-
-        let mut data_tx = self.begin_data_rw_tx_for(&index.collection)?;
-        Self::delete_keys_with_prefix(
-            &mut data_tx,
-            Self::column_batch_index_prefix(relation_id, index_id),
-        )?;
-        for segment in &encoded_segments {
-            storage_v1::write_segment(&mut data_tx, relation_id, index_id, segment)?;
-        }
-        data_tx
-            .put(
-                Self::column_batch_metadata_key(relation_id, index_id),
-                encode_manifest(&metadata)?,
-                None,
-            )
-            .map_err(CassieError::from)?;
-        data_tx
-            .commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        self.record_column_batch_build(encoded_segments.as_slice(), true, 0, source_row_count);
-
-        Ok(metadata)
     }
 
     /// # Errors

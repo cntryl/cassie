@@ -19,6 +19,9 @@ use source_retention::{
 #[path = "bounded/side_selection.rs"]
 mod side_selection;
 
+#[path = "bounded/exact_integer.rs"]
+mod exact_integer;
+
 #[path = "bounded/ordered.rs"]
 mod ordered;
 
@@ -277,6 +280,9 @@ fn try_execute_streaming_bounded_inner_join_with_context(
     _cte_context: &mut CteContext,
     retention: &JoinRetentionContext<'_>,
 ) -> Result<Option<JoinResult>, QueryError> {
+    if !matches!(join.kind, JoinKind::Inner) {
+        return Ok(None);
+    }
     if env
         .cassie
         .runtime
@@ -319,11 +325,103 @@ fn try_execute_streaming_bounded_inner_join_with_context(
     env.cassie
         .runtime
         .record_bounded_join_side_selection(side_selection.reason);
+    let right_is_sparse = hydrated_row_count(env, spec.right_collection)
+        .is_some_and(|rows| usize::try_from(rows).is_ok_and(|rows| rows <= spec.output_budget));
+    if side_selection.build_left || right_is_sparse {
+        if let Some(columns) = bounded_integer_columns(env, &spec)? {
+            let side = if side_selection.build_left {
+                JoinSide::Left
+            } else {
+                JoinSide::Right
+            };
+            if let Some(joined) =
+                exact_integer::execute_inner(env, &spec, &columns, side, retention)?
+            {
+                return Ok(Some(joined));
+            }
+        }
+    }
     if side_selection.build_left {
         return execute_left_build_streaming_bounded_inner_join(env, &spec, retention).map(Some);
     }
 
     execute_right_build_streaming_bounded_inner_join(env, &spec, retention).map(Some)
+}
+
+/// Prefer the bounded window when a known right build exceeds both one
+/// vectorized batch and the left output window. An unknown or small build
+/// can use the loaded typed kernel and its actual memory admission first.
+pub(super) fn has_large_left_join_build(
+    env: &SourceExecutionEnv<'_>,
+    join: &JoinExecutionSpec<'_>,
+) -> bool {
+    let (JoinKind::Left, Some(limit), QuerySource::Collection(right)) =
+        (join.kind, join.row_budget, join.right)
+    else {
+        return false;
+    };
+    if join.traversal != crate::midge::adapter::RowTraversal::VisitedRows
+        || limit >= env.controls.max_result_rows.saturating_add(1)
+    {
+        return false;
+    }
+    let threshold = limit.max(env.cassie.runtime.limits().vectorized_join_batch_size);
+    hydrated_row_count(env, right)
+        .is_some_and(|rows| rows > u64::try_from(threshold).unwrap_or(u64::MAX))
+}
+
+pub(super) fn try_execute_limited_integer_left_join(
+    env: &SourceExecutionEnv<'_>,
+    join: &JoinExecutionSpec<'_>,
+    cte_context: &CteContext,
+) -> Result<Option<JoinResult>, QueryError> {
+    if !matches!(join.kind, JoinKind::Left)
+        || env
+            .cassie
+            .runtime
+            .limits()
+            .operator_switching_enabled
+            .is_enabled()
+    {
+        return Ok(None);
+    }
+    let Some(spec) = streaming_join_spec(
+        env,
+        join.left,
+        join.right,
+        join.kind,
+        join.on,
+        join.row_budget,
+        join.traversal,
+    ) else {
+        return Ok(None);
+    };
+    let Some(columns) = bounded_integer_columns(env, &spec)? else {
+        return Ok(None);
+    };
+    let right_null = super::super::source_shape::null_row(env, join.right, cte_context)?;
+    exact_integer::execute_left(
+        env,
+        &spec,
+        &columns,
+        &right_null,
+        &JoinRetentionContext::default(),
+    )
+}
+
+fn bounded_integer_columns(
+    env: &SourceExecutionEnv<'_>,
+    spec: &StreamingJoinSpec<'_>,
+) -> Result<Option<exact_integer::IntegerColumns>, QueryError> {
+    if spec.output_budget >= env.controls.max_result_rows.saturating_add(1)
+        || spec.traversal != crate::midge::adapter::RowTraversal::VisitedRows
+    {
+        return Ok(None);
+    }
+    let Some(columns) = exact_integer::IntegerColumns::for_spec(env, spec)? else {
+        return Ok(None);
+    };
+    Ok(can_dense_stream(env, spec.left_collection, spec.right_collection)?.then_some(columns))
 }
 
 fn execute_right_build_streaming_bounded_inner_join(
@@ -408,7 +506,7 @@ fn streaming_join_spec<'a>(
     let output_budget = row_budget?;
 
     let limits = env.cassie.runtime.limits();
-    if !limits.vectorized_joins_enabled || !matches!(kind, JoinKind::Inner) {
+    if !limits.vectorized_joins_enabled || !matches!(kind, JoinKind::Inner | JoinKind::Left) {
         return None;
     }
 
@@ -544,7 +642,7 @@ fn bounded_batch_fits_memory(env: &SourceExecutionEnv<'_>, output_budget: usize)
     estimate_vectorized_join_bytes(batch_size, batch_size) <= env.controls.query_memory_budget_bytes
 }
 
-fn is_temp_budget_error(error: &QueryError) -> bool {
+pub(super) fn is_temp_budget_error(error: &QueryError) -> bool {
     matches!(
         error,
         QueryError::General(message)

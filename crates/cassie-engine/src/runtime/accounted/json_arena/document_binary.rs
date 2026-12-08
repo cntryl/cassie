@@ -29,6 +29,7 @@ fn map_document_error(error: DocumentError) -> BinaryJsonError {
         | DocumentError::Syntax(_, _)
         | DocumentError::NumberSentinel(_)
         | DocumentError::SentinelType(_)
+        | DocumentError::RawValidation(_)
         | DocumentError::Wrapped(_) => BinaryJsonError::Invalid,
     }
 }

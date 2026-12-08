@@ -38,6 +38,12 @@ impl NativeMemoryConfiguration {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct NativeMemoryRuntime {
     pub total_memtable_bytes: usize,
+    /// Bytes in flushed or dropped generations still pinned by native readers.
+    pub retired_memtable_bytes: usize,
+    /// Native reservation ledger with a limit, current use, peak, and pool breakdown.
+    /// An unavailable ledger is represented by `None`. These are engine
+    /// reservations, distinct from Cassie query reservations and process memory.
+    pub memory_budget: Option<cntryl_midge::EngineMemorySnapshot>,
     pub active_memtables: usize,
     pub immutable_memtables: usize,
     pub write_stalled: bool,
@@ -119,6 +125,8 @@ impl Midge {
             configuration: self.native_memory_configuration.clone(),
             runtime: NativeMemoryRuntime {
                 total_memtable_bytes: runtime.total_memtable_bytes,
+                retired_memtable_bytes: runtime.retired_memtable_bytes,
+                memory_budget: runtime.memory_budget,
                 active_memtables: runtime.active_memtables,
                 immutable_memtables: runtime.immutable_memtables,
                 write_stalled: runtime.write_stalled,
@@ -130,5 +138,66 @@ impl Midge {
                 health: runtime.health,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MemoryBudget, Midge, OpenOptions};
+    use crate::adapter::storage_config::WritePolicy;
+    use cntryl_midge::{TransactionMode, WriteOptions};
+
+    #[test]
+    fn should_report_native_memory_while_a_dropped_memtable_is_pinned() {
+        // Arrange
+        const BUDGET: usize = 32 * 1024 * 1024;
+        let options = OpenOptions::in_memory()
+            .memory_budget(MemoryBudget::Bytes(BUDGET))
+            .with_memtable_size_limit(512 * 1024)
+            .build()
+            .unwrap();
+        let midge =
+            Midge::open_with_write_policy(options, "postgres", WritePolicy::Local, false).unwrap();
+        let family = midge.engine.create_column_family("diagnostics").unwrap();
+        let mut write = midge
+            .engine
+            .begin_tx(family.id(), TransactionMode::ReadWrite)
+            .unwrap();
+        write.put(b"key".to_vec(), b"value".to_vec(), None).unwrap();
+        write.commit(WriteOptions::buffered()).unwrap();
+        let snapshot = midge
+            .engine
+            .begin_tx(family.id(), TransactionMode::ReadOnly)
+            .unwrap();
+
+        // Act
+        midge
+            .engine
+            .drop_column_family_discarding_unflushed(family.id())
+            .unwrap();
+        let retained = serde_json::to_value(midge.native_memory_diagnostics().unwrap()).unwrap();
+        drop(snapshot);
+        let released = serde_json::to_value(midge.native_memory_diagnostics().unwrap()).unwrap();
+
+        // Assert
+        let runtime = &retained["runtime"];
+        let retired = runtime["retired_memtable_bytes"].as_u64().unwrap();
+        let ledger = &runtime["memory_budget"];
+        let used = ledger["used_bytes"].as_u64().unwrap();
+        let peak = ledger["peak_bytes"].as_u64().unwrap();
+        let limit = ledger["limit_bytes"].as_u64().unwrap();
+        assert_eq!(retained["configuration"]["mode"], "memory");
+        assert_eq!(runtime["total_memtable_bytes"], 0);
+        assert!(retired > 0);
+        assert!(ledger["memtable_bytes"].as_u64().unwrap() >= retired);
+        assert_eq!(ledger["limit_bytes"], BUDGET);
+        assert!(used >= retired && used <= peak && peak <= limit);
+        assert_eq!(released["runtime"]["retired_memtable_bytes"], 0);
+        assert!(
+            released["runtime"]["memory_budget"]["used_bytes"]
+                .as_u64()
+                .unwrap()
+                < used
+        );
     }
 }

@@ -1,12 +1,11 @@
 //! Bounded JSON formatting and finite TEXT[] mutations.
+use super::super::json_delete::{format_ordered_document, DocumentFormat};
 use super::{QueryError, Value};
 use crate::executor::retained_memory::{add, mul};
 use crate::sql::functions::{self, json::JsonFunction, FunctionId};
 use crate::types::{extended::TypeInputError, DataType};
 use crate::{app::CassieError, runtime::QueryExecutionControls};
 
-#[path = "json_nodes.rs"]
-mod nodes;
 #[path = "json_mutation_paths.rs"]
 mod paths;
 
@@ -105,14 +104,17 @@ fn run(
         JsonFunction::Pretty => {
             let source = super::json_functions::json_text(&args[0])?;
             let canonical = crate::types::jsonb::canonical_with_controls(&source, controls)?;
-            let node = nodes::Node::parse(&canonical)?;
-            Ok(Value::String(node.render(true, controls)?))
+            format_ordered_document(&canonical, DocumentFormat::Pretty, controls).map(Value::String)
         }
         JsonFunction::StripNulls(binary) => {
             let source = super::json_functions::json_text(&args[0])?;
-            let mut node = nodes::Node::parse(&source)?;
-            node.strip_nulls(flag(args.get(1), false)?, controls)?;
-            let document = node.render(false, controls)?;
+            let document = format_ordered_document(
+                &source,
+                DocumentFormat::StripNulls {
+                    arrays: flag(args.get(1), false)?,
+                },
+                controls,
+            )?;
             if binary {
                 canonical(&document, controls)
             } else {

@@ -2,7 +2,7 @@ use std::future::{ready, Ready};
 use std::sync::Arc;
 
 use cassie::app::{Cassie, CassieError};
-use cassie::catalog::CollectionCardinalityStats;
+use cassie::catalog::{CollectionCardinalityStats, FieldCardinalityStats};
 use cassie::config::CassieRuntimeConfig;
 use serde_json::json;
 
@@ -152,8 +152,14 @@ fn vectorized_fanout_join_context_now(
         },
         None,
     )?;
-    hydrate_join_row_count(&ctx, "bench_join_users", user_rows);
-    hydrate_join_row_count(&ctx, "bench_join_orders", dataset_rows);
+    hydrate_fanout_key_count(&ctx, "bench_join_users", "user_key", user_rows, 10);
+    hydrate_fanout_key_count(
+        &ctx,
+        "bench_join_orders",
+        "order_user_key",
+        dataset_rows,
+        10,
+    );
     Ok(ctx)
 }
 
@@ -453,8 +459,33 @@ fn prepare_named_join_collections(
     put_join_documents_in_batches(ctx, orders_collection, shape.order_rows(), |range| {
         join_order_documents(shape, range)
     })?;
-    hydrate_join_row_count(ctx, users_collection, shape.user_rows(dataset_rows));
-    hydrate_join_row_count(ctx, orders_collection, shape.order_rows());
+    match shape {
+        JoinLoadShape::LateMatchRight { .. } => {
+            // This case measures the bounded count probe with unhydrated inputs.
+            ctx.cassie.catalog.clear_cardinality_stats(users_collection);
+            ctx.cassie
+                .catalog
+                .clear_cardinality_stats(orders_collection);
+        }
+        JoinLoadShape::FanoutRight {
+            user_rows,
+            order_rows,
+            key_count,
+        } => {
+            hydrate_fanout_key_count(ctx, users_collection, "user_key", user_rows, key_count);
+            hydrate_fanout_key_count(
+                ctx,
+                orders_collection,
+                "order_user_key",
+                order_rows,
+                key_count,
+            );
+        }
+        _ => {
+            hydrate_join_row_count(ctx, users_collection, shape.user_rows(dataset_rows));
+            hydrate_join_row_count(ctx, orders_collection, shape.order_rows());
+        }
+    }
     Ok(())
 }
 
@@ -523,6 +554,35 @@ fn hydrate_join_row_count(ctx: &BenchContext, collection: &str, row_count: usize
         collection,
         CollectionCardinalityStats {
             row_count: u64::try_from(row_count).unwrap_or(u64::MAX),
+            ..CollectionCardinalityStats::default()
+        },
+    );
+}
+
+fn hydrate_fanout_key_count(
+    ctx: &BenchContext,
+    collection: &str,
+    field: &str,
+    row_count: usize,
+    key_count: usize,
+) {
+    // Generation writes one non-NULL key per row and cycles through key_count values.
+    let rows = super::context::usize_to_u64(row_count);
+    ctx.cassie.catalog.hydrate_cardinality_stats(
+        collection,
+        CollectionCardinalityStats {
+            row_count: rows,
+            fields: [(
+                field.to_owned(),
+                FieldCardinalityStats {
+                    non_null_count: rows,
+                    distinct_count: super::context::usize_to_u64(key_count.min(row_count)),
+                    sample_count: rows,
+                    confidence: 100,
+                    ..FieldCardinalityStats::default()
+                },
+            )]
+            .into(),
             ..CollectionCardinalityStats::default()
         },
     );

@@ -137,6 +137,7 @@ pub(super) fn execute_join_source<'a>(
     // an ordinary input even when it is a set-returning source.
     let lateral = source_contains_lateral(spec.right)
         && !matches!(spec.kind, JoinKind::Right | JoinKind::Full);
+    let prefer_left_window = !lateral && bounded::has_large_left_join_build(env, &spec);
     if !lateral {
         if let Some(joined) = bounded::try_execute_indexed_bounded_inner_join(env, &spec)? {
             return finish_retained_join(env, joined);
@@ -145,6 +146,13 @@ pub(super) fn execute_join_source<'a>(
             bounded::try_execute_streaming_bounded_inner_join(env, &spec, cte_context)?
         {
             return finish_retained_join(env, joined);
+        }
+        if prefer_left_window {
+            if let Some(joined) =
+                bounded::try_execute_limited_integer_left_join(env, &spec, cte_context)?
+            {
+                return finish_retained_join(env, joined);
+            }
         }
         if let Some(joined) = typed::try_execute_authoritative_fact_join(
             env,
@@ -156,6 +164,31 @@ pub(super) fn execute_join_source<'a>(
         }
     }
 
+    match execute_materialized_join_source(env, spec, cte_context, lateral) {
+        Err(error)
+            if !lateral
+                && !prefer_left_window
+                && matches!(spec.kind, JoinKind::Left)
+                && bounded::is_temp_budget_error(&error) =>
+        {
+            // The loaded kernel and its reservations have retired before this retry.
+            if let Some(joined) =
+                bounded::try_execute_limited_integer_left_join(env, &spec, cte_context)?
+            {
+                return finish_retained_join(env, joined);
+            }
+            Err(error)
+        }
+        result => result,
+    }
+}
+
+fn execute_materialized_join_source(
+    env: &SourceExecutionEnv<'_>,
+    spec: JoinExecutionSpec<'_>,
+    cte_context: &mut CteContext,
+    lateral: bool,
+) -> SourceExecution {
     let left_row_budget = if matches!(spec.kind, JoinKind::Left | JoinKind::Cross) {
         spec.row_budget
     } else {

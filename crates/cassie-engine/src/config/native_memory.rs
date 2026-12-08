@@ -29,6 +29,7 @@ mod tests {
         // Assert
         assert_eq!(config.storage_memory_budget_bytes, None);
         assert_eq!(config.storage_memtable_size_bytes, None);
+        assert_eq!(config.storage_cloud_wal_recovery_memory_budget_bytes, None);
     }
 
     #[test]
@@ -37,6 +38,10 @@ mod tests {
         let values = HashMap::from([
             ("CASSIE_STORAGE_MEMORY_BUDGET_BYTES", " 67108864 "),
             ("CASSIE_STORAGE_MEMTABLE_SIZE_BYTES", "16777216"),
+            (
+                "CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES",
+                " 33554432 ",
+            ),
         ]);
 
         // Act
@@ -48,6 +53,10 @@ mod tests {
         // Assert
         assert_eq!(config.storage_memory_budget_bytes, Some(64 * 1024 * 1024));
         assert_eq!(config.storage_memtable_size_bytes, Some(16 * 1024 * 1024));
+        assert_eq!(
+            config.storage_cloud_wal_recovery_memory_budget_bytes,
+            Some(32 * 1024 * 1024)
+        );
     }
 
     #[test]
@@ -56,6 +65,7 @@ mod tests {
         let keys = [
             "CASSIE_STORAGE_MEMORY_BUDGET_BYTES",
             "CASSIE_STORAGE_MEMTABLE_SIZE_BYTES",
+            "CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES",
         ];
         let invalid = [
             "0",

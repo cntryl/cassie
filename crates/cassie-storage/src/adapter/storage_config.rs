@@ -533,6 +533,10 @@ fn unsupported(message: String) -> CassieError {
 mod cloud_flush_tests;
 
 #[cfg(test)]
+#[path = "storage_config/cloud_replay_tests.rs"]
+mod cloud_replay_tests;
+
+#[cfg(test)]
 #[path = "storage_config/writer_handoff_tests.rs"]
 mod writer_handoff_tests;
 

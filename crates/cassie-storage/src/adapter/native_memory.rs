@@ -148,6 +148,42 @@ mod tests {
     use cntryl_midge::{TransactionMode, WriteOptions};
 
     #[test]
+    fn should_report_startup_cloud_replay_memory_separately() {
+        // Arrange
+        const MIB: usize = 1024 * 1024;
+        let id = uuid::Uuid::new_v4().to_string();
+        let directory = std::env::temp_dir().join(format!("cassie-replay-memory-{id}"));
+        let options = OpenOptions::cloud_simulated(&directory, "cassie-test", id.as_str())
+            .memory_budget(MemoryBudget::Bytes(192 * MIB))
+            .cloud_wal_recovery_memory_budget(64 * MIB)
+            .build()
+            .expect("independent cloud options");
+        let midge =
+            Midge::open_with_write_policy(options, "postgres", WritePolicy::CloudBackground, false)
+                .expect("open simulated cloud storage");
+
+        // Act
+        let startup = midge
+            .cloud_wal_recovery_memory()
+            .expect("native startup observation");
+        let diagnostics = midge
+            .native_memory_diagnostics()
+            .expect("memory diagnostics");
+        drop(midge);
+        std::fs::remove_dir_all(directory).expect("remove cloud recovery fixture");
+
+        // Assert
+        assert_eq!(startup.allowance_bytes, 64 * MIB);
+        assert!(startup.peak_accounted_bytes <= startup.allowance_bytes);
+        assert_eq!(diagnostics.cloud_wal_recovery_memory, Some(startup));
+        assert_eq!(diagnostics.configuration.total, 192 * MIB);
+        assert_eq!(
+            diagnostics.configuration.cloud_wal_recovery_budget_bytes,
+            Some(64 * MIB)
+        );
+    }
+
+    #[test]
     fn should_report_native_memory_while_a_dropped_memtable_is_pinned() {
         // Arrange
         const BUDGET: usize = 32 * 1024 * 1024;

@@ -6,7 +6,7 @@ const STORAGE_CAP: usize = 192 * MIB;
 const AUTOMATIC_BUDGET: usize = 256 * MIB;
 
 #[test]
-fn should_cap_automatic_cloud_runtime_and_keep_the_original_replay_budget() {
+fn should_cap_automatic_cloud_runtime_with_the_original_replay_budget() {
     // Arrange
     let mut config = CassieRuntimeConfig::default();
 
@@ -152,7 +152,7 @@ fn should_keep_cloud_memory_settings_without_a_finite_cgroup() {
 }
 
 #[test]
-fn should_keep_the_local_and_memory_storage_cap_for_explicit_native_budgets() {
+fn should_keep_the_local_or_memory_storage_cap_for_explicit_native_budgets() {
     // Arrange
     let mut config = CassieRuntimeConfig {
         storage_memory_budget_bytes: Some(AUTOMATIC_BUDGET),

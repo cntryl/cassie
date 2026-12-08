@@ -15,6 +15,7 @@ pub struct NativeMemoryConfiguration {
     pub memtable_limit: usize,
     pub flush_threshold: usize,
     pub transaction_pool: usize,
+    pub cloud_wal_recovery_budget_bytes: Option<usize>,
 }
 
 impl NativeMemoryConfiguration {
@@ -30,6 +31,7 @@ impl NativeMemoryConfiguration {
             memtable_limit: options.memtable_size_limit(),
             flush_threshold: options.memtable_flush_threshold(),
             transaction_pool: options.transaction_memory_pool_size(),
+            cloud_wal_recovery_budget_bytes: options.cloud_wal_recovery_memory_budget_bytes(),
         }
     }
 }
@@ -59,6 +61,8 @@ pub struct NativeMemoryRuntime {
 pub struct NativeMemoryDiagnostics {
     pub configuration: NativeMemoryConfiguration,
     pub runtime: NativeMemoryRuntime,
+    /// Startup observations, separate from live runtime and process memory.
+    pub cloud_wal_recovery_memory: Option<cntryl_midge::CloudWalRecoveryMemorySnapshot>,
 }
 
 pub(super) fn build_options_with_limits(
@@ -109,6 +113,15 @@ impl Midge {
         &self.native_memory_configuration
     }
 
+    /// Returns the native cloud WAL replay observation from the most recent open.
+    /// This does not ask the live Midge runtime for metrics.
+    #[must_use]
+    pub fn cloud_wal_recovery_memory(
+        &self,
+    ) -> Option<cntryl_midge::CloudWalRecoveryMemorySnapshot> {
+        self.engine.metrics().cloud_wal_recovery_memory()
+    }
+
     /// Reads native runtime observations without writing or scanning SQL data.
     /// The published runtime request has a five-second hang guard.
     ///
@@ -123,6 +136,7 @@ impl Midge {
             .map_err(CassieError::from)?;
         Ok(NativeMemoryDiagnostics {
             configuration: self.native_memory_configuration.clone(),
+            cloud_wal_recovery_memory: self.cloud_wal_recovery_memory(),
             runtime: NativeMemoryRuntime {
                 total_memtable_bytes: runtime.total_memtable_bytes,
                 retired_memtable_bytes: runtime.retired_memtable_bytes,

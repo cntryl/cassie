@@ -15,14 +15,17 @@ pub(super) fn configure(
     let memory_limit = detected_cgroup_memory_limit();
     let parallelism = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     let cloud_storage = cassie::midge::adapter::Midge::environment_uses_cloud_storage();
-    if cloud_storage
-        && (config.storage_memory_budget_bytes.is_some()
-            || config.storage_memtable_size_bytes.is_some())
-    {
+    let ignores_cloud_runtime_budget = cloud_storage
+        && config
+            .storage_cloud_wal_recovery_memory_budget_bytes
+            .is_none()
+        && config.storage_memory_budget_bytes.is_some();
+    let ignores_cloud_memtable = cloud_storage && config.storage_memtable_size_bytes.is_some();
+    if ignores_cloud_runtime_budget || ignores_cloud_memtable {
         tracing::warn!(
-            ignored_storage_memory_budget_bytes = config.storage_memory_budget_bytes.is_some(),
-            ignored_storage_memtable_size_bytes = config.storage_memtable_size_bytes.is_some(),
-            "Cloud storage keeps the native automatic memory profile for WAL replay"
+            ignored_storage_memory_budget_bytes = ignores_cloud_runtime_budget,
+            ignored_storage_memtable_size_bytes = ignores_cloud_memtable,
+            "Cloud storage ignored native memory overrides"
         );
     }
     let automatic_native_budget = if !cloud_storage

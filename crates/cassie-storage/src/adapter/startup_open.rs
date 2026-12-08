@@ -81,10 +81,35 @@ impl Midge {
         cloud_flush_cap: Option<NonZeroUsize>,
         on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
     ) -> Result<Self, EnvironmentOpenFailure> {
+        Self::open_environment_storage_with_cloud_recovery_budget(
+            data_dir,
+            database,
+            budget,
+            memtable,
+            None,
+            cloud_flush_cap,
+            on_lease_loss,
+        )
+    }
+
+    /// Opens environment-selected storage with an independent cloud WAL recovery allowance.
+    /// # Errors
+    /// Returns the configuration error or exact native open error.
+    #[doc(hidden)]
+    pub fn open_environment_storage_with_cloud_recovery_budget(
+        data_dir: &Path,
+        database: &str,
+        budget: Option<usize>,
+        memtable: Option<usize>,
+        cloud_wal_recovery: Option<usize>,
+        cloud_flush_cap: Option<NonZeroUsize>,
+        on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> Result<Self, EnvironmentOpenFailure> {
         let config = storage_config::open_config_with_memory_limits(
             data_dir,
             budget,
             memtable,
+            cloud_wal_recovery,
             cloud_flush_cap,
             on_lease_loss,
         )

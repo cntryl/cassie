@@ -150,7 +150,8 @@ names belong in `CASSIE_STORAGE_PROVIDER`, never in `CASSIE_STORAGE_MODE`.
 | --- | --- | --- | --- |
 | `CASSIE_STORAGE_MODE` | `memory`, `local`, or `cloud` | `local` | Selects ephemeral memory, persistent local disk, or cloud-backed storage. |
 | `CASSIE_STORAGE_PATH` | Directory path | `./.cassie` | Persistent data directory when `CASSIE_STORAGE_MODE=local`. |
-| `CASSIE_STORAGE_MEMORY_BUDGET_BYTES` | Positive integer bytes | Unset | Optional native Midge memory budget for memory or local storage. |
+| `CASSIE_STORAGE_MEMORY_BUDGET_BYTES` | Positive integer bytes | Unset | Optional native Midge runtime memory budget. Cloud storage uses it only when the WAL recovery setting is supplied. |
+| `CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES` | Positive integer bytes | Unset | Separate Midge startup WAL recovery allowance for cloud storage. Setting it opts cloud storage into independent startup and runtime limits. |
 | `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` | Positive integer bytes | Unset | Optional native Midge memtable size for memory or local storage. Midge validates it against its memory pools. |
 | `CASSIE_STORAGE_PROVIDER` | Provider identifier listed below | Unset | Required when `CASSIE_STORAGE_MODE=cloud`. |
 | `CASSIE_STORAGE_CLOUD_DURABILITY` | `background` | `background` | Cloud writes acknowledge local visibility and upload asynchronously. `strict` is rejected; Cassie does not offer synchronous cloud acknowledgment. Used only when `CASSIE_STORAGE_MODE=cloud`. |
@@ -185,26 +186,35 @@ progress retains ownership until it returns, and the server closes any engine
 that opened during shutdown before exiting. The retry window limits when
 another attempt may be scheduled.
 
-These two native-memory options apply to memory and local storage, including
-explicit local or in-memory Cassie constructors supplied with runtime
-configuration. Midge validates that its budget has room for two memtable
+The runtime budget and memtable settings apply to memory and local storage,
+including explicit local and in-memory constructors supplied with runtime
+configuration. Midge validates that the budget has room for two memtable
 generations and the transaction and compaction pools. Persistent modes also
-need SST read capacity. The SQL request budget and cloud WAL upload memory are
-separate limits. Effective native options and observed runtime memtable and
-snapshot metrics describe configuration and usage, respectively.
+need SST read capacity. Cassie query and connection limits apply separately.
 
-Cloud storage keeps Midge's automatic memory budget and memtable size limit.
-Midge stages acknowledged WAL during streaming recovery. Cassie leaves
-Midge's separate WAL recovery budget unset, so the default read windows and
-replay working limits derive from the native engine memory budget.
-Keep the established cloud profile through upgrade and use the separate
-Cassie query and connection limits for workload admission.
+Cloud storage uses Midge's default runtime budget and replay limits when
+`CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES` is unset. In this mode
+Cassie ignores the runtime budget and memtable overrides, preserving the
+existing cloud profile. Setting a replay allowance opts into a separate
+startup budget. Cassie then applies the runtime budget when supplied and
+otherwise keeps Midge's automatic runtime sizing. The memtable override
+continues to apply only to memory and local storage. Memory and local storage
+reject an explicit cloud replay allowance.
+
+Midge validates the replay allowance and requires at least 4 MiB. The exact
+size needed to reopen depends on the acknowledged WAL. With an explicit
+allowance, Midge checkpoints replayed data before admitting runtime work.
+Cassie waits for Midge to grant writer authority before serving requests.
+Startup logging and embedded native memory diagnostics expose the effective
+replay allowance and last startup memory observation separately from the
+native runtime counters. These observations measure Midge's accounted
+reservations, while process and cgroup memory require separate measurement.
 
 When the cloud server detects a finite cgroup memory limit, it caps Midge's
 runtime flush threshold at one sixteenth of that limit, bounded by Midge's
 ordinary threshold. A 512 MiB container therefore uses at most a 32 MiB flush
-threshold. Startup logs report the effective threshold. Cloud WAL replay uses
-the original native memory budget and memtable size.
+threshold. Startup logs report the effective threshold. This cap does not
+change the WAL replay allowance.
 
 Midge's automatic native memory budget uses roughly half of the effective
 system memory limit, accounting for cgroups where available. It uses 512 MiB

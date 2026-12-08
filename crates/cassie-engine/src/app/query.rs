@@ -461,7 +461,7 @@ impl Cassie {
         session.authorize_statement(&parsed.statement)?;
         self.authorize_role_object_access(session, &parsed.statement)?;
         super::transaction_semantics::ensure_supported_transaction_semantics(
-            &self.catalog,
+            self,
             session,
             &parsed.statement,
         )?;

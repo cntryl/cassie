@@ -260,6 +260,13 @@ impl Catalog {
             .map(|metadata| metadata.storage_id)
     }
 
+    pub(crate) fn contains_collection_storage_id(&self, storage_id: u64) -> bool {
+        self.collections
+            .read()
+            .values()
+            .any(|metadata| metadata.storage_id == storage_id)
+    }
+
     /// Records the authoritative storage mode after a committed conversion.
     pub(crate) fn set_collection_storage_mode(&self, name: &str, mode: CollectionStorageMode) {
         let mut collections = self.collections.write();

@@ -203946,8 +203946,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_publish_a_new_projection_table_and_column_index_together",
-      "name": "should_publish_a_new_projection_table_and_column_index_together",
+      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_publish_a_new_projection_table_with_its_column_index",
+      "name": "should_publish_a_new_projection_table_with_its_column_index",
       "current_file": "tests/pgwire_extended/transactions/projector_visibility.rs",
       "line": 286,
       "end_line": 326,
@@ -203958,7 +203958,7 @@
       "instances": [
         {
           "suite": "pgwire_extended",
-          "name": "projector_visibility::should_publish_a_new_projection_table_and_column_index_together"
+          "name": "projector_visibility::should_publish_a_new_projection_table_with_its_column_index"
         }
       ],
       "attributes": [
@@ -203977,8 +203977,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_discard_a_new_projection_table_and_column_index_on_rollback",
-      "name": "should_discard_a_new_projection_table_and_column_index_on_rollback",
+      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_discard_the_staged_projection_schema_on_rollback",
+      "name": "should_discard_the_staged_projection_schema_on_rollback",
       "current_file": "tests/pgwire_extended/transactions/projector_visibility.rs",
       "line": 329,
       "end_line": 358,
@@ -203989,7 +203989,7 @@
       "instances": [
         {
           "suite": "pgwire_extended",
-          "name": "projector_visibility::should_discard_a_new_projection_table_and_column_index_on_rollback"
+          "name": "projector_visibility::should_discard_the_staged_projection_schema_on_rollback"
         }
       ],
       "attributes": [
@@ -204039,8 +204039,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_replace_the_old_projection_table_and_column_index_on_rebuild",
-      "name": "should_replace_the_old_projection_table_and_column_index_on_rebuild",
+      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_replace_the_indexed_projection_table_atomically_on_rebuild",
+      "name": "should_replace_the_indexed_projection_table_atomically_on_rebuild",
       "current_file": "tests/pgwire_extended/transactions/projector_visibility.rs",
       "line": 400,
       "end_line": 445,
@@ -204051,7 +204051,7 @@
       "instances": [
         {
           "suite": "pgwire_extended",
-          "name": "projector_visibility::should_replace_the_old_projection_table_and_column_index_on_rebuild"
+          "name": "projector_visibility::should_replace_the_indexed_projection_table_atomically_on_rebuild"
         }
       ],
       "attributes": [
@@ -392598,7 +392598,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 504,
-      "sha256": "f09352c4d63240ea08558fce7ef6d8452abb3882a7836b34102725552684bf6a",
+      "sha256": "664cefff27b602d44951ff7fc18c9fe042b8a489d6a438171e7aa0fe50c08e16",
       "test_declarations": 8,
       "registered_suites": [
         "pgwire_extended"

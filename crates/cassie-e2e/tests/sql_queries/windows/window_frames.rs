@@ -54,6 +54,150 @@ fn values_for_column(result: &cassie::executor::QueryResult, index: usize) -> Ve
 }
 
 #[test]
+fn should_admit_framed_value_windows_without_retaining_unselected_payloads() {
+    // Arrange
+    let mut config =
+        support::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
+    config.limits.query_memory_budget_bytes = 64 * 1024;
+    let fixture = super::support_sql_fixture::sql_fixture_with_config(
+        "framed_value_window_compact_source",
+        &["CREATE TABLE frame_reads (id TEXT, category TEXT, score INT, payload TEXT)"],
+        config,
+    );
+    let collection = support::canonical_test_collection(&fixture.cassie, "frame_reads");
+    let rows_per_category = 20;
+    let payload = "x".repeat(2048);
+    fixture
+        .cassie
+        .midge
+        .put_documents(
+            &collection,
+            (0_i64..2 * rows_per_category)
+                .map(|index| {
+                    (
+                        Some(format!("row-{index:02}")),
+                        serde_json::json!({
+                            "id": format!("result-{:02}", 2 * rows_per_category - 1 - index),
+                            "category": if index < rows_per_category { "a" } else { "b" },
+                            "score": (index % rows_per_category) / 2,
+                            "payload": &payload,
+                        }),
+                    )
+                })
+                .collect(),
+        )
+        .expect("seed window fixture");
+
+    // Act
+    let result = fixture
+        .execute(
+            "SELECT category, score,
+            first_value(score) OVER (
+                PARTITION BY category ORDER BY score ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+            ) AS first_score,
+            last_value(score) OVER (
+                PARTITION BY category ORDER BY score ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+            ) AS last_score
+         FROM frame_reads ORDER BY category, score, id",
+        )
+        .expect("execute framed query within its memory allowance");
+
+    // Assert
+    assert_eq!(
+        result
+            .columns()
+            .iter()
+            .map(|column| (column.name.as_str(), column.type_oid))
+            .collect::<Vec<_>>(),
+        [
+            ("category", 25),
+            ("score", 23),
+            ("first_score", 23),
+            ("last_score", 23),
+        ]
+    );
+    let score_count = rows_per_category / 2;
+    let expected = ["a", "b"]
+        .into_iter()
+        .flat_map(|category| {
+            (0..score_count).flat_map(move |score| {
+                [
+                    vec![
+                        Value::String(category.to_owned()),
+                        Value::Int64(score),
+                        Value::Int64(score),
+                        Value::Int64((score + 1).min(score_count - 1)),
+                    ],
+                    vec![
+                        Value::String(category.to_owned()),
+                        Value::Int64(score),
+                        Value::Int64((score - 1).max(0)),
+                        Value::Int64(score),
+                    ],
+                ]
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(result.rows(), expected);
+}
+
+#[test]
+fn should_preserve_ordinary_frame_order_for_storage_identity_ties() {
+    // Arrange
+    let config = cassie::config::CassieRuntimeConfig::default();
+    let fixture = super::support_sql_fixture::sql_fixture_with_config(
+        "framed_value_window_identity_order",
+        &["CREATE TABLE frame_ties (id TEXT, category TEXT, score INT, payload TEXT)"],
+        support::with_test_root_password(config),
+    );
+    let collection = support::canonical_test_collection(&fixture.cassie, "frame_ties");
+    let put = |identity: &str, score: Option<i32>| {
+        fixture
+            .cassie
+            .midge
+            .put_document(
+                &collection,
+                Some(identity.to_owned()),
+                serde_json::json!({
+                    "id": "same",
+                    "category": "g",
+                    "score": score,
+                    "payload": identity,
+                }),
+            )
+            .expect("seed identity");
+    };
+    put("before", Some(0));
+    put("key", Some(1));
+    put("key!", Some(1));
+    put("after", Some(2));
+    put("unknown", None);
+    let query = "SELECT category, score,
+        last_value(score) OVER (
+            PARTITION BY category ORDER BY score ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+        ) AS last_score,
+        first_value(score) OVER (
+            PARTITION BY category ORDER BY score ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+        ) AS first_score
+        FROM frame_ties ORDER BY category, score, id";
+    let ordinary = format!("{query} LIMIT 10");
+
+    // Act
+    let prefix_rows = fixture.rows(query);
+    let ordinary_prefix_rows = fixture.rows(&ordinary);
+    put("key|remainder", Some(1));
+    let delimiter_rows = fixture.rows(query);
+    let ordinary_delimiter_rows = fixture.rows(&ordinary);
+
+    // Assert
+    assert_eq!(prefix_rows, ordinary_prefix_rows);
+    assert_eq!(delimiter_rows, ordinary_delimiter_rows);
+    assert_eq!(prefix_rows[1][2..], [Value::Int64(1), Value::Int64(0)]);
+    assert_eq!(prefix_rows[2][2..], [Value::Int64(2), Value::Int64(1)]);
+    assert_eq!(prefix_rows[4][1], Value::Null);
+}
+
+#[test]
 fn should_parse_explicit_rows_frame_bounds() {
     // Arrange
     let sql = "SELECT first_value(value) OVER (PARTITION BY category ORDER BY ordinal ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM window_frame_values";

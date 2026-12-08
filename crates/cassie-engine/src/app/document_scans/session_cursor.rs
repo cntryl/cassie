@@ -104,6 +104,24 @@ impl SessionRowCursor {
     ) -> Result<Vec<AccountedDocument>, CassieError> {
         let mut output = Vec::new();
         while output.len() < limit {
+            let Some(document) = self.next_accounted_document(midge, controls)? else {
+                break;
+            };
+            push_accounted_document(&mut output, document)?;
+        }
+        Ok(output)
+    }
+
+    /// Returns the next visible row in identity order. A staged change
+    /// replaces or deletes its persisted counterpart. Skipped deletes do not
+    /// end the stream, and cancellation is checked before advancing either side.
+    /// A row may contain SQL NULL fields. `None` signals cursor exhaustion.
+    pub(crate) fn next_accounted_document(
+        &mut self,
+        midge: &Midge,
+        controls: &QueryExecutionControls,
+    ) -> Result<Option<AccountedDocument>, CassieError> {
+        loop {
             check_controls(controls)?;
             if self.persisted_pending.is_none() {
                 self.persisted_pending = self
@@ -116,45 +134,21 @@ impl SessionRowCursor {
             match (persisted_id, staged_id) {
                 (None, None) => {
                     self.staged_ids.clear();
-                    break;
+                    return Ok(None);
                 }
-                (Some(_), None) => {
-                    push_accounted_document(
-                        &mut output,
-                        self.persisted_pending
-                            .take()
-                            .expect("pending persisted row"),
-                    )?;
-                }
-                (None, Some(_)) => {
-                    if let Some(document) = self.take_staged_document(controls)? {
-                        push_accounted_document(&mut output, document)?;
-                    }
-                }
+                (Some(_), None) => return Ok(self.persisted_pending.take()),
+                (None, Some(_)) => {}
                 (Some(persisted_id), Some(staged_id)) => match persisted_id.cmp(staged_id) {
-                    Ordering::Less => {
-                        push_accounted_document(
-                            &mut output,
-                            self.persisted_pending
-                                .take()
-                                .expect("pending persisted row"),
-                        )?;
-                    }
-                    Ordering::Greater => {
-                        if let Some(document) = self.take_staged_document(controls)? {
-                            push_accounted_document(&mut output, document)?;
-                        }
-                    }
-                    Ordering::Equal => {
-                        drop(self.persisted_pending.take());
-                        if let Some(document) = self.take_staged_document(controls)? {
-                            push_accounted_document(&mut output, document)?;
-                        }
-                    }
+                    Ordering::Less => return Ok(self.persisted_pending.take()),
+                    Ordering::Greater => {}
+                    Ordering::Equal => drop(self.persisted_pending.take()),
                 },
             }
+
+            if let Some(document) = self.take_staged_document(controls)? {
+                return Ok(Some(document));
+            }
         }
-        Ok(output)
     }
 
     fn take_staged_document(

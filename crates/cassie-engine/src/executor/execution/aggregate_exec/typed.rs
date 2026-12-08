@@ -622,12 +622,36 @@ fn eligible(plan: &LogicalPlan) -> bool {
         && plan.ctes.is_empty()
         && !plan.grouping_subtotal
         && (plan.having.is_none() || !plan.group_by.is_empty())
-        && plan.order.is_empty()
+        && (plan.order.is_empty() || projected_group_order(plan))
         && plan.limit.is_none()
         && plan.offset.is_none()
         && !plan.distinct
         && plan.distinct_on.is_empty()
         && plan.set.is_none()
+}
+
+/// Recognizes an ORDER BY that can read the finished key column directly.
+fn projected_group_order(plan: &LogicalPlan) -> bool {
+    let ([Expr::Column(key)], [order]) = (&plan.group_by[..], &plan.order[..]) else {
+        return false;
+    };
+    if plan.having.is_some()
+        || !matches!(&order.expr, Expr::Column(name) if name == key)
+        || !key
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        || crate::executor::sort::alias_expr(&order.expr, &plan.projection).is_some()
+    {
+        return false;
+    }
+    let reference = crate::sql::ColumnIdentifierPath::reference_field_key(key);
+    let mut matching = plan.projection.iter().filter(|item| {
+        crate::sql::ColumnIdentifierPath::stored_field_key(&item.output_name()) == reference
+    });
+    matches!(
+        matching.next(),
+        Some(SelectItem::Column { name, alias: None }) if name == key
+    ) && matching.next().is_none()
 }
 
 #[cfg(test)]

@@ -51,7 +51,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/bench_diagnostics/replay_index_metadata.rs` | test_module | 152 | 4 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/indexes/replay_index_metadata.rs` |
 | `tests/bench_diagnostics/replay_mode.rs` | test_module | 192 | 11 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/replay_mode.rs` |
 | `tests/bench_diagnostics/replay_read_ownership.rs` | test_module | 311 | 9 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/security/replay_read_ownership.rs` |
-| `tests/bench_diagnostics/scaling_fixtures/analytics.rs` | test_module | 90 | 3 | bench_diagnostics | split_by_contract | `tests/bench_diagnostics/aggregates/core/analytics.rs`; `tests/bench_diagnostics/semantics/analytics.rs` |
+| `tests/bench_diagnostics/scaling_fixtures/analytics.rs` | test_module | 178 | 5 | bench_diagnostics | split_by_contract | `tests/bench_diagnostics/aggregates/core/analytics.rs`; `tests/bench_diagnostics/semantics/analytics.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/column.rs` | test_module | 95 | 3 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/column.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/http.rs` | test_module | 168 | 1 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/http.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/pgwire.rs` | test_module | 179 | 4 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/pgwire.rs` |
@@ -1710,7 +1710,7 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/sql_queries/types/uuid_lsn/uuid_hash_lsn.rs` | test_module | 437 | 31 | sql_queries | keep | `tests/sql_queries/types/uuid_lsn/uuid_hash_lsn.rs` |
 | `tests/sql_queries/windows/window_frame_empty_ranges.rs` | test_module | 286 | 16 | sql_queries | split_by_contract | `tests/sql_queries/aggregates/windows/window_frame_empty_ranges.rs`; `tests/sql_queries/types/ranges/window_frame_empty_ranges.rs` |
 | `tests/sql_queries/windows/window_frame_validation.rs` | test_module | 260 | 18 | sql_queries | move_with_module_alias | `tests/sql_queries/aggregates/windows/window_frame_validation.rs` |
-| `tests/sql_queries/windows/window_frames.rs` | test_module | 572 | 19 | sql_queries | keep | `tests/sql_queries/windows/window_frames.rs` |
+| `tests/sql_queries/windows/window_frames.rs` | test_module | 716 | 21 | sql_queries | keep | `tests/sql_queries/windows/window_frames.rs` |
 | `tests/sql_queries.rs` | cargo_target | 342 | 0 | sql_queries | keep | `tests/sql_queries.rs` |
 | `tests/sql_relation_identifiers/contracts/restart.rs` | test_module | 80 | 1 | sql_relation_identifiers | keep | `tests/sql_relation_identifiers/contracts/restart.rs` |
 | `tests/sql_relation_identifiers/contracts/semantics.rs` | test_module | 169 | 7 | sql_relation_identifiers | keep | `tests/sql_relation_identifiers/contracts/semantics.rs` |

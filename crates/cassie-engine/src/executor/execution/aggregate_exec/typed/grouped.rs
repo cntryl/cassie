@@ -2,9 +2,8 @@
 //!
 //! Each batch folds into per-group aggregate states and is released before the
 //! next one is read, so live memory follows the number of groups, not input
-//! rows. Lanes fold serially in row order, so SUM and AVG over floats and
-//! integer overflow behave exactly like the row path, and groups finish in the
-//! row path's semantic key order.
+//! rows. Order-sensitive states fold serially. Independent, merge-safe
+//! batches may fold in a worker wave and merge in source order.
 use super::group_key::{group_bytes, lane_key, supported_count_input, supported_key};
 use super::{float_input, input_supported, predicate, PreparedSpecs, State};
 use crate::app::{Cassie, CassieSession};
@@ -14,6 +13,7 @@ use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
 use crate::executor::execution::aggregate_exec::output_owner;
 use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::scan::{Partitioning, TypedScanStream};
+use crate::executor::sort;
 use crate::executor::typed_batch::{check_controls, Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
@@ -21,7 +21,7 @@ use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::{Entry, KeyedMap};
-use crate::types::Value;
+use crate::types::{DataType, Value};
 use std::mem::size_of;
 
 /// Dispatch label recorded when the grouped kernel serves a query.
@@ -33,6 +33,8 @@ struct Aggregate {
     filter: Option<Expr>,
     /// Partials of this aggregate merge exactly (not float SUM or AVG).
     merge_safe: bool,
+    /// This state does not retain unbounded heap data from an input lane.
+    inline_state: bool,
 }
 
 impl Aggregate {
@@ -41,6 +43,7 @@ impl Aggregate {
         column: Option<usize>,
         template: State,
         float_input: bool,
+        inline_state: bool,
         filter: Option<Expr>,
     ) -> Self {
         let merge_safe = !(matches!(template, State::Avg { .. })
@@ -51,7 +54,22 @@ impl Aggregate {
             template,
             filter,
             merge_safe,
+            inline_state,
         }
+    }
+
+    fn supports_ordered_output(&self, schema: &CollectionSchema) -> bool {
+        // The batch predicate evaluator has no session. A direct Boolean
+        // column needs only the batch's values and NULL selection semantics.
+        self.inline_state
+            && self.filter.as_ref().is_none_or(|filter| {
+                matches!(
+                    filter,
+                    Expr::Column(name)
+                        if resolve(schema, name)
+                            .is_some_and(|field| field.data_type == DataType::Boolean)
+                )
+            })
     }
 }
 
@@ -118,7 +136,7 @@ pub(super) fn execute(
     let requested = cassie.runtime.limits().parallel_aggregation_workers.max(1);
     let mut fallback = DISPATCH;
     let mut parallel = None;
-    match stream.partitioning(requested)? {
+    let row_stream = match stream.partitioning(requested)? {
         Some(Partitioning::Parallel(scan)) => {
             parallel = Some(super::vector_waves::consume_grouped(
                 &scan,
@@ -128,9 +146,28 @@ pub(super) fn execute(
                 params,
                 controls,
             )?);
+            false
         }
-        Some(Partitioning::Serial(label)) if requested > 1 => fallback = label,
-        _ => {}
+        Some(Partitioning::Serial(label)) => {
+            if requested > 1 {
+                fallback = label;
+            }
+            false
+        }
+        None => true,
+    };
+    if row_stream && !plan.order.is_empty() {
+        let waves = super::workers::consume_grouped(
+            cassie,
+            &mut stream,
+            &shape,
+            &mut groups,
+            plan,
+            params,
+            controls,
+        )?;
+        fallback = waves.fallback;
+        parallel = Some(waves);
     }
     if parallel.is_none() {
         while let Some(batch) = stream.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
@@ -142,25 +179,15 @@ pub(super) fn execute(
         }
     }
     check_controls(controls)?;
-    let rows = shape.finish(groups, controls)?;
-    let rows = if let Some(having) = &plan.having {
-        let having = super::super::rewrite_aggregate_expr(having, &plan.group_by);
-        let filtered = crate::executor::filter::filter_batches_with_controls(
-            batch::chunk_rows(rows, DEFAULT_BATCH_SIZE),
-            &having,
-            params,
-            None,
-            &std::collections::HashMap::new(),
-            session,
-            controls,
-        )?;
-        public_rows(
-            filtered.into_iter().flatten().collect(),
-            shape.public_output_count,
-        )
-    } else {
-        rows
-    };
+    let rows = shape.finish(groups, controls, !plan.order.is_empty())?;
+    let rows = finish_outputs(
+        rows,
+        plan,
+        shape.public_output_count,
+        params,
+        session,
+        controls,
+    )?;
     check_controls(controls)?;
     if let Some(waves) = parallel.filter(|waves| waves.workers > 1) {
         cassie.runtime.record_parallel_aggregation(
@@ -180,6 +207,47 @@ pub(super) fn execute(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(rows))
+}
+
+fn finish_outputs(
+    rows: Vec<BatchRow>,
+    plan: &LogicalPlan,
+    public_output_count: usize,
+    params: &[Value],
+    session: Option<&CassieSession>,
+    controls: &QueryExecutionControls,
+) -> Result<Vec<BatchRow>, QueryError> {
+    if let Some(having) = &plan.having {
+        let having = super::super::rewrite_aggregate_expr(having, &plan.group_by);
+        let filtered = crate::executor::filter::filter_batches_with_controls(
+            batch::chunk_rows(rows, DEFAULT_BATCH_SIZE),
+            &having,
+            params,
+            None,
+            &std::collections::HashMap::new(),
+            session,
+            controls,
+        )?;
+        Ok(public_rows(
+            filtered.into_iter().flatten().collect(),
+            public_output_count,
+        ))
+    } else if plan.order.is_empty() {
+        Ok(rows)
+    } else {
+        sort::sort_rows_with_controls(
+            rows,
+            &sort::EvalInput {
+                order: &plan.order,
+                projection: &[],
+                params,
+                search_context: None,
+                user_functions: &std::collections::HashMap::new(),
+                session,
+            },
+            controls,
+        )
+    }
 }
 
 fn public_rows(rows: Vec<BatchRow>, count: usize) -> Vec<BatchRow> {
@@ -251,11 +319,12 @@ impl Shape {
         for lane in 0..batch.len() {
             check_controls(controls)?;
             let (key, values) = lane_key(&self.keys, batch, lane)?;
-            let mut added = 0;
             let group = match groups.map.entry(key)? {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    added = group_bytes(entry.key(), &values, fixed)?;
+                    groups
+                        .memory
+                        .add(group_bytes(entry.key(), &values, fixed)?)?;
                     entry.insert(Group {
                         values,
                         states: self
@@ -286,7 +355,6 @@ impl Shape {
             }
             controls.aggregate_input_retained()?;
             check_controls(controls)?;
-            groups.memory.add(added)?;
         }
         Ok(())
     }
@@ -295,6 +363,14 @@ impl Shape {
     /// fold independently.
     pub(super) fn merge_safe(&self) -> bool {
         self.aggregates.iter().all(|aggregate| aggregate.merge_safe)
+    }
+
+    /// The ordered row-stream worker folds each aggregate's FILTER within
+    /// its own batch. Boolean partials still merge exactly after that filter.
+    pub(super) fn ordered_row_merge_safe(&self) -> bool {
+        self.aggregates.iter().all(|aggregate| {
+            aggregate.merge_safe || matches!(aggregate.template, State::Boolean(_))
+        })
     }
 
     /// Merges a later partition's groups into `groups`. A group seen before
@@ -318,9 +394,10 @@ impl Shape {
                     }
                 }
                 Entry::Vacant(entry) => {
-                    let added = group_bytes(entry.key(), &group.values, fixed)?;
+                    groups
+                        .memory
+                        .add(group_bytes(entry.key(), &group.values, fixed)?)?;
                     entry.insert(group);
-                    groups.memory.add(added)?;
                 }
             }
         }
@@ -332,6 +409,7 @@ impl Shape {
         &self,
         groups: Groups,
         controls: &QueryExecutionControls,
+        ordered_output: bool,
     ) -> Result<Vec<BatchRow>, QueryError> {
         let Groups { map, mut memory } = groups;
         let ordered = map.into_sorted_entries()?.into_iter();
@@ -364,7 +442,11 @@ impl Shape {
                 memory.add(value_clone_bytes(value)?)?;
                 entries.push((name.clone(), value.clone()));
             }
-            rows.push(BatchRow::from_projected_values(entries));
+            let row = BatchRow::from_projected_values(entries);
+            if ordered_output {
+                memory.add(row.pending_lookup_bytes()?)?;
+            }
+            rows.push(row);
         }
         output_owner::retain_outputs(rows, memory, Vec::new(), controls)
     }
@@ -420,6 +502,7 @@ fn add_aggregate(
         return Ok(None);
     };
     let mut requires_order = false;
+    let mut inline_state = true;
     let column = match template {
         State::Boolean(_) => {
             let Some(field) = resolve(schema, argument) else {
@@ -442,6 +525,14 @@ fn add_aggregate(
                 return Ok(None);
             }
             requires_order = float_input(&field.data_type);
+            inline_state = match &template {
+                State::MinMax { .. } => false,
+                State::Sum { .. } | State::Avg { .. } => !matches!(
+                    field.data_type,
+                    DataType::Extended(crate::types::extended::ExtendedType::Numeric(_))
+                ),
+                State::Count(_) | State::Boolean(_) => true,
+            };
             Some(scan_index(prepared, argument)?)
         }
     };
@@ -450,6 +541,7 @@ fn add_aggregate(
         column,
         template,
         requires_order,
+        inline_state,
         function.filter.as_deref().cloned(),
     ));
     Ok(Some(index))
@@ -497,6 +589,14 @@ fn prepare(
         &mut prepared,
         &mut output,
     )? {
+        return Ok(None);
+    }
+    if !plan.order.is_empty()
+        && !output
+            .aggregates
+            .iter()
+            .all(|aggregate| aggregate.supports_ordered_output(schema))
+    {
         return Ok(None);
     }
     let public_output_count = output.outputs.len();

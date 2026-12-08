@@ -123,3 +123,30 @@ fn should_preserve_debt_for_a_different_generation_during_eager_hash_publication
         .projection_manifest_snapshot(&collection, true)
         .is_err());
 }
+
+#[test]
+fn should_leave_malformed_debt_for_recovery_after_eager_hash_publication() {
+    // Arrange
+    let (midge, collection, relation, _) = fixture();
+    let key = Midge::maintenance_debt_key(&collection, PROJECTION_HASH_ARTIFACT);
+    let malformed = b"not a debt record".to_vec();
+    let mut tx = midge
+        .begin_data_rw_tx_for(&collection)
+        .expect("data transaction");
+    tx.put(key.clone(), malformed.clone(), None)
+        .expect("stage malformed debt");
+    tx.commit(midge.write_options_buffered())
+        .expect("publish malformed debt");
+
+    // Act
+    midge
+        .refresh_replayable_sql_maintenance_after_commit(&collection, 0, &[], relation)
+        .expect("publish the hashes without retiring the malformed marker");
+
+    // Assert
+    assert_eq!(read_key(&midge, &collection, &key), Some(malformed));
+    assert!(read_key(&midge, &collection, &Midge::root_hash_key(&collection)).is_some());
+    assert!(midge
+        .projection_manifest_snapshot(&collection, true)
+        .is_err());
+}

@@ -7,11 +7,8 @@ use crate::sql::ast::WindowFrameBound;
 use std::time::Instant;
 
 fn fixture() -> (Cassie, CassieSession, String) {
-    let config = CassieRuntimeConfig {
-        password: "compact-frame-fixture".to_owned(),
-        ..CassieRuntimeConfig::default()
-    };
-    let cassie = Cassie::new_in_memory_with_config(config).expect("memory-backed window fixture");
+    let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default())
+        .expect("memory-backed window fixture");
     let session = cassie.create_session("root", None);
     cassie
         .execute_sql(

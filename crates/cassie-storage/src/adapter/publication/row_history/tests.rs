@@ -9,6 +9,8 @@ use crate::adapter::publication::PublicationCoordinator;
 use crate::adapter::request_test_support::TestRequest;
 use crate::adapter::Midge;
 
+mod aggregate_budget;
+
 thread_local! {
     static RETIRING: RefCell<Option<mpsc::Sender<()>>> = const { RefCell::new(None) };
 }

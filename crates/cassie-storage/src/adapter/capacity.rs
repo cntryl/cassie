@@ -261,9 +261,167 @@ fn usize_to_u64(value: usize) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use bytes::Bytes;
     use cassie_core::types::{DataType, FieldSchema, Schema};
+    use cntryl_midge::{Direction, MidgeError, ScanIterator, TransactionMode};
 
     use super::*;
+
+    fn counts(bucket: &CapacityBucket) -> [u64; 4] {
+        [
+            bucket.entries,
+            bucket.key_bytes,
+            bucket.value_bytes,
+            bucket.total_bytes,
+        ]
+    }
+
+    fn increase(before: Option<&CapacityBucket>, after: &CapacityBucket) -> [u64; 4] {
+        let [entries, keys, values, bytes] = counts(after);
+        let [old_entries, old_keys, old_values, old_bytes] = before.map_or([0; 4], counts);
+        [
+            entries - old_entries,
+            keys - old_keys,
+            values - old_values,
+            bytes - old_bytes,
+        ]
+    }
+
+    #[test]
+    fn should_count_each_physical_family_once_in_capacity_totals() {
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").expect("memory fixture");
+        midge.create_database("peer", None).expect("peer database");
+        midge
+            .create_database("empty", None)
+            .expect("empty database");
+        let before = midge.capacity_report();
+
+        for (family, key, value) in [
+            (StorageFamily::Schema, b"s", b"sche".as_slice()),
+            (StorageFamily::Temp, b"t", b"tmp".as_slice()),
+            (StorageFamily::Data, b"p", b"seed".as_slice()),
+        ] {
+            midge
+                .raw_put(family, key, value)
+                .expect("write logical family");
+        }
+        let mut global = midge
+            .default_tx(TransactionMode::ReadWrite)
+            .expect("global writer");
+        global
+            .put(b"d".to_vec(), b"global".to_vec(), None)
+            .expect("write global");
+        global
+            .commit(midge.write_options_buffered())
+            .expect("commit global");
+        let mut peer = midge
+            .database_tx("peer", TransactionMode::ReadWrite)
+            .expect("peer writer");
+        let hash_key = key_encoding::row_hash_key("peer.public.items", "one");
+        let hash_key_bytes = usize_to_u64(hash_key.len());
+        peer.put(hash_key, b"hash".to_vec(), None)
+            .expect("write peer");
+        peer.commit(midge.write_options_buffered())
+            .expect("commit peer");
+
+        // Act
+        let after = midge.capacity_report();
+
+        // Assert
+        assert!(before.errors.is_empty());
+        assert!(after.errors.is_empty());
+        assert!(!after.families.contains_key("database:empty"));
+        for (family, expected) in [
+            (FAMILY_SCHEMA, [1, 1, 4, 5]),
+            (FAMILY_TEMP, [1, 1, 3, 4]),
+            (FAMILY_DEFAULT, [1, 1, 6, 7]),
+            ("database:postgres", [1, 1, 4, 5]),
+            ("database:peer", [1, hash_key_bytes, 4, 4 + hash_key_bytes]),
+            (FAMILY_DATA, [2, 1 + hash_key_bytes, 8, 9 + hash_key_bytes]),
+        ] {
+            assert!(after.families[family].supported);
+            assert_eq!(
+                increase(before.families.get(family), &after.families[family]),
+                expected
+            );
+        }
+        for &category in CATEGORY_NAMES {
+            let expected = match category {
+                CATEGORY_PROJECTION_METADATA => [1, hash_key_bytes, 4, 4 + hash_key_bytes],
+                CATEGORY_TEMP_ARTIFACTS => [1, 1, 3, 4],
+                CATEGORY_OTHER => [3, 3, 14, 17],
+                _ => [0; 4],
+            };
+            assert!(after.categories[category].supported);
+            assert_eq!(
+                increase(before.categories.get(category), &after.categories[category]),
+                expected
+            );
+        }
+        assert_eq!(after.entries - before.entries, 5);
+        assert_eq!(after.key_bytes - before.key_bytes, 4 + hash_key_bytes);
+        assert_eq!(after.value_bytes - before.value_bytes, 21);
+        assert_eq!(after.total_bytes - before.total_bytes, 25 + hash_key_bytes);
+    }
+
+    #[test]
+    fn should_discard_the_whole_scope_after_a_late_scan_error() {
+        // Arrange
+        let mut report = CapacityReport::empty();
+        let prefixes = key_encoding::capacity_key_prefixes();
+        let row = |key, value| Ok((Bytes::from_static(key), Bytes::from_static(value)));
+        let error = MidgeError::Corruption("late block".to_string());
+        let expected_error = format!("data: {error}");
+        let failed = [
+            Ok((
+                Bytes::from(key_encoding::row_hash_key("data.public.items", "discard")),
+                Bytes::from_static(b"partial"),
+            )),
+            Err(error),
+        ];
+        let scopes = [
+            (
+                "first",
+                ScanIterator::from_iter(std::iter::once(row(b"k", b"v1")), Direction::Forward),
+            ),
+            (
+                "data",
+                ScanIterator::from_iter(failed.into_iter(), Direction::Forward),
+            ),
+            (
+                "last",
+                ScanIterator::from_iter(std::iter::once(row(b"kk", b"v2")), Direction::Forward),
+            ),
+        ];
+
+        // Act
+        for (name, scan) in scopes {
+            report.record_family_scan(&CapacityFamily::Database(name), Ok(scan), &prefixes);
+        }
+
+        // Assert
+        assert_eq!(report.errors, [expected_error]);
+        assert!(!report.families[FAMILY_DATA].supported);
+        assert_eq!(counts(&report.families[FAMILY_DATA]), [2, 3, 4, 7]);
+        assert!(!report.families.contains_key("database:data"));
+        assert_eq!(counts(&report.families["database:first"]), [1, 1, 2, 3]);
+        assert_eq!(counts(&report.families["database:last"]), [1, 2, 2, 4]);
+        assert_eq!(counts(&report.categories[CATEGORY_OTHER]), [2, 3, 4, 7]);
+        assert_eq!(
+            counts(&report.categories[CATEGORY_PROJECTION_METADATA]),
+            [0; 4]
+        );
+        assert_eq!(
+            [
+                report.entries,
+                report.key_bytes,
+                report.value_bytes,
+                report.total_bytes
+            ],
+            [2, 3, 4, 7]
+        );
+    }
 
     #[test]
     fn should_account_for_unique_reservations_as_scalar_index_bytes() {

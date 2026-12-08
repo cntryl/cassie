@@ -83,6 +83,46 @@ fn should_preserve_json_member_order_given_null_stripping_when_duplicate_nonnull
 }
 
 #[test]
+fn should_keep_literal_json_member_names_when_stripping_nulls_and_formatting() {
+    // Arrange
+    let cases = [
+        (
+            r#"SELECT json_strip_nulls('{"$serde_json::private::RawValue":"ok","n":null}'::JSON)"#,
+            r#"{"$serde_json::private::RawValue":"ok"}"#,
+        ),
+        (
+            r#"SELECT json_strip_nulls('{"items":[{"$serde_json::private::RawValue":"ok","n":null},null],"b":1e+02,"b":2}'::JSON, true)"#,
+            r#"{"items":[{"$serde_json::private::RawValue":"ok"}],"b":1e+02,"b":2}"#,
+        ),
+        (
+            r#"SELECT jsonb_strip_nulls('{"$serde_json::private::RawValue":"ok","n":null}'::JSONB)"#,
+            r#"{"$serde_json::private::RawValue": "ok"}"#,
+        ),
+        (
+            r#"SELECT jsonb_pretty('{"$serde_json::private::RawValue":"ok"}'::JSONB)"#,
+            "{\n    \"$serde_json::private::RawValue\": \"ok\"\n}",
+        ),
+    ];
+    let cycles = cases
+        .iter()
+        .map(|(sql, _)| fixture::execute_cycle(sql, None, 0, true))
+        .collect();
+
+    // Act
+    let batches = fixture::run_cycles("json-native-literal-member-names", &[], cycles);
+
+    // Assert
+    for ((sql, expected), frames) in cases.iter().zip(&batches) {
+        assert_eq!(wire::error_code(frames), None, "{sql}: {frames:?}");
+        fixture::assert_success(frames);
+        assert_eq!(
+            wire::data_rows(frames),
+            vec![vec![Some((*expected).into())]]
+        );
+    }
+}
+
+#[test]
 fn should_preserve_exact_jsonb_pretty_output_given_wide_numbers_when_document_nulls_are_formatted()
 {
     // Arrange

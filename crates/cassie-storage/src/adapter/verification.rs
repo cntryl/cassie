@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
@@ -11,6 +11,9 @@ use super::{
 mod encoding;
 #[path = "verification/hash_metadata.rs"]
 mod hash_metadata;
+#[path = "verification/hash_rebuild.rs"]
+mod hash_rebuild;
+pub(super) use hash_rebuild::{BufferedSqlHashFinish, HashDebtCleanup, HashRefreshError};
 #[path = "verification/snapshot.rs"]
 mod snapshot;
 pub use snapshot::ProjectionManifestSnapshot;
@@ -18,9 +21,8 @@ pub use snapshot::ProjectionManifestSnapshot;
 pub(super) mod storage;
 use encoding::{digest_hex, write_json_canonical, write_option_str, write_str, write_u64};
 use storage::{
-    delete_keys_from_tx, retry_storage_write, should_flush_projection_output_batch,
-    write_range_hash_record_to_tx, write_ranges, write_root_hash_record_to_tx,
-    write_row_hash_record_to_tx,
+    retry_storage_write, should_flush_projection_output_batch, write_range_hash_record_to_tx,
+    write_ranges, write_root_hash_record_to_tx, write_row_hash_record_to_tx,
 };
 
 const ROW_HASH_ALGORITHM: &str = "cassie-fnv128";
@@ -30,7 +32,6 @@ const ROW_HASH_VERSION: u16 = 1;
 const RANGE_HASH_VERSION: u16 = 1;
 const ROOT_HASH_VERSION: u16 = 1;
 const RANGE_SEGMENT_SIZE: usize = 256;
-const EAGER_HASH_REBUILD_ROW_LIMIT: u64 = 512;
 pub(super) const PROJECTION_OUTPUT_WRITE_BATCH_SIZE: usize = 1_000;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -232,125 +233,6 @@ impl Midge {
         ))
     }
 
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
-    pub fn rebuild_projection_hashes(
-        &self,
-        collection: &str,
-    ) -> Result<RootHashRecord, CassieError> {
-        self.rebuild_projection_hashes_inner(collection, None)
-    }
-
-    pub(super) fn rebuild_projection_hashes_inner(
-        &self,
-        collection: &str,
-        replayable_relation: Option<u64>,
-    ) -> Result<RootHashRecord, CassieError> {
-        let collection = self.canonical_collection_name(collection);
-        let write_gate = self.collection_write_gate(&collection);
-        let _write_guard = write_gate.lock();
-        let row_schema = self.row_schema(&collection)?;
-        if replayable_relation.is_some_and(|relation| relation != row_schema.relation_id) {
-            return Err(CassieError::Execution(
-                "projection relation changed before hash rebuild".to_owned(),
-            ));
-        }
-        let generation = self.collection_generation(&collection)?;
-        let documents = self.scan_documents(&collection)?;
-        let mut live_ids = BTreeSet::new();
-        let mut records = Vec::with_capacity(documents.len());
-        for document in documents {
-            live_ids.insert(document.id.clone());
-            records.push(compute_row_hash_record(
-                &collection,
-                &collection,
-                None,
-                &row_schema,
-                &document.id,
-                &document.payload,
-            ));
-        }
-        records.sort_by_key(|record| record.row_id.clone());
-
-        let ranges =
-            build_range_hash_records(&collection, None, row_schema.schema_version, &records);
-        let root = build_root_hash_record(
-            &collection,
-            None,
-            row_schema.schema_version,
-            generation,
-            &records,
-            &ranges,
-        );
-
-        let existing =
-            self.raw_scan_prefix_for_collection(&collection, &Self::row_hash_prefix(&collection))?;
-        let mut obsolete_keys = Vec::new();
-        for (key, value) in existing {
-            let Ok(record) = serde_json::from_slice::<RowHashRecord>(&value) else {
-                continue;
-            };
-            if !live_ids.contains(&record.row_id) {
-                obsolete_keys.push(key);
-            }
-        }
-        obsolete_keys.extend(
-            self.raw_scan_prefix_for_collection(
-                &collection,
-                &Self::range_hash_prefix(&collection),
-            )?
-            .into_iter()
-            .map(|(key, _)| key),
-        );
-
-        // These publications are derived and rebuilt from rows. Each uses the
-        // WAL-backed buffered policy; neither root nor metadata publication
-        // promises that an acknowledged write survived a crash.
-        let intermediate = self.write_options_buffered();
-        let mut tx = self.begin_data_rw_tx_for(&collection)?;
-        tx.delete(Self::root_hash_key(&collection))
-            .map_err(CassieError::from)?;
-        tx.commit(intermediate).map_err(CassieError::from)?;
-        for keys in obsolete_keys.chunks(PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
-            let mut tx = self.begin_data_rw_tx_for(&collection)?;
-            delete_keys_from_tx(&mut tx, keys)?;
-            tx.commit(intermediate).map_err(CassieError::from)?;
-        }
-        for range in write_ranges(records.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
-            let mut tx = self.begin_data_rw_tx_for(&collection)?;
-            for record in &records[range] {
-                write_row_hash_record_to_tx(&mut tx, record)?;
-            }
-            tx.commit(intermediate).map_err(CassieError::from)?;
-        }
-        check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterRowBatches)?;
-        for range in write_ranges(ranges.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
-            let mut tx = self.begin_data_rw_tx_for(&collection)?;
-            for record in &ranges[range] {
-                write_range_hash_record_to_tx(&mut tx, record)?;
-            }
-            tx.commit(intermediate).map_err(CassieError::from)?;
-        }
-        // Publish the root and metadata after all derived batches are visible.
-        if let Some(relation) = replayable_relation {
-            self.publish_replayable_root_and_metadata(
-                &collection,
-                relation,
-                &records,
-                &ranges,
-                &root,
-            )?;
-        } else {
-            let mut tx = self.begin_data_rw_tx_for(&collection)?;
-            write_root_hash_record_to_tx(&mut tx, &root)?;
-            tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
-            self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
-        }
-        Ok(root)
-    }
-
     ///
     /// # Errors
     /// Returns an error when rows cannot be encoded or the output transaction cannot be committed.
@@ -446,40 +328,6 @@ impl Midge {
         self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
         check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterHashPublication)?;
         Ok((report, root))
-    }
-
-    /// # Errors
-    ///
-    /// Returns an error when validation, storage, or execution fails.
-    pub fn refresh_projection_hashes_after_write(
-        &self,
-        collection: &str,
-        row_delta: i64,
-    ) -> Result<(), CassieError> {
-        self.refresh_projection_hashes_after_write_inner(collection, row_delta, None)
-    }
-
-    pub(super) fn refresh_projection_hashes_after_write_inner(
-        &self,
-        collection: &str,
-        row_delta: i64,
-        replayable_relation: Option<u64>,
-    ) -> Result<(), CassieError> {
-        let metadata = self.projection_metadata(collection)?;
-        let current_rows = metadata
-            .as_ref()
-            .map_or_default(|metadata| {
-                i64::try_from(metadata.hashes.rows.row_count).unwrap_or(i64::MAX)
-            })
-            .saturating_add(row_delta)
-            .max(0)
-            .unsigned_abs();
-        if current_rows <= EAGER_HASH_REBUILD_ROW_LIMIT {
-            self.rebuild_projection_hashes_inner(collection, replayable_relation)?;
-        } else {
-            self.mark_projection_hashes_stale(collection, current_rows)?;
-        }
-        Ok(())
     }
 
     /// # Errors

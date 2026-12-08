@@ -21,7 +21,7 @@ use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, SelectItem};
 use crate::types::semantic::SemanticKey;
 use crate::types::semantic_index::{Entry, KeyedMap};
-use crate::types::Value;
+use crate::types::{DataType, Value};
 use std::mem::size_of;
 
 /// Dispatch label recorded when the grouped kernel serves a query.
@@ -33,6 +33,8 @@ struct Aggregate {
     filter: Option<Expr>,
     /// Partials of this aggregate merge exactly (not float SUM or AVG).
     merge_safe: bool,
+    /// This state does not retain unbounded heap data from an input lane.
+    inline_state: bool,
 }
 
 impl Aggregate {
@@ -41,6 +43,7 @@ impl Aggregate {
         column: Option<usize>,
         template: State,
         float_input: bool,
+        inline_state: bool,
         filter: Option<Expr>,
     ) -> Self {
         let merge_safe = !(matches!(template, State::Avg { .. })
@@ -51,6 +54,7 @@ impl Aggregate {
             template,
             filter,
             merge_safe,
+            inline_state,
         }
     }
 }
@@ -283,11 +287,12 @@ impl Shape {
         for lane in 0..batch.len() {
             check_controls(controls)?;
             let (key, values) = lane_key(&self.keys, batch, lane)?;
-            let mut added = 0;
             let group = match groups.map.entry(key)? {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    added = group_bytes(entry.key(), &values, fixed)?;
+                    groups
+                        .memory
+                        .add(group_bytes(entry.key(), &values, fixed)?)?;
                     entry.insert(Group {
                         values,
                         states: self
@@ -318,7 +323,6 @@ impl Shape {
             }
             controls.aggregate_input_retained()?;
             check_controls(controls)?;
-            groups.memory.add(added)?;
         }
         Ok(())
     }
@@ -350,9 +354,10 @@ impl Shape {
                     }
                 }
                 Entry::Vacant(entry) => {
-                    let added = group_bytes(entry.key(), &group.values, fixed)?;
+                    groups
+                        .memory
+                        .add(group_bytes(entry.key(), &group.values, fixed)?)?;
                     entry.insert(group);
-                    groups.memory.add(added)?;
                 }
             }
         }
@@ -457,6 +462,7 @@ fn add_aggregate(
         return Ok(None);
     };
     let mut requires_order = false;
+    let mut inline_state = true;
     let column = match template {
         State::Boolean(_) => {
             let Some(field) = resolve(schema, argument) else {
@@ -479,6 +485,14 @@ fn add_aggregate(
                 return Ok(None);
             }
             requires_order = float_input(&field.data_type);
+            inline_state = match &template {
+                State::MinMax { .. } => false,
+                State::Sum { .. } | State::Avg { .. } => !matches!(
+                    field.data_type,
+                    DataType::Extended(crate::types::extended::ExtendedType::Numeric(_))
+                ),
+                State::Count(_) | State::Boolean(_) => true,
+            };
             Some(scan_index(prepared, argument)?)
         }
     };
@@ -487,6 +501,7 @@ fn add_aggregate(
         column,
         template,
         requires_order,
+        inline_state,
         function.filter.as_deref().cloned(),
     ));
     Ok(Some(index))
@@ -534,6 +549,11 @@ fn prepare(
         &mut prepared,
         &mut output,
     )? {
+        return Ok(None);
+    }
+    // The new ordered path accounts inline states at the group boundary.
+    // Heap-owning accumulators retain their existing ordered execution path.
+    if !plan.order.is_empty() && output.aggregates.iter().any(|agg| !agg.inline_state) {
         return Ok(None);
     }
     let public_output_count = output.outputs.len();

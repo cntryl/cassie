@@ -550,8 +550,9 @@ fn late_match_order_user_key(index: usize, order_rows: usize, user_rows: usize) 
 }
 
 fn hydrate_join_row_count(ctx: &BenchContext, collection: &str, row_count: usize) {
+    let collection = ctx.cassie.midge.canonical_collection_name(collection);
     ctx.cassie.catalog.hydrate_cardinality_stats(
-        collection,
+        &collection,
         CollectionCardinalityStats {
             row_count: u64::try_from(row_count).unwrap_or(u64::MAX),
             ..CollectionCardinalityStats::default()
@@ -567,9 +568,10 @@ fn hydrate_fanout_key_count(
     key_count: usize,
 ) {
     // Generation writes one non-NULL key per row and cycles through key_count values.
+    let collection = ctx.cassie.midge.canonical_collection_name(collection);
     let rows = super::context::usize_to_u64(row_count);
     ctx.cassie.catalog.hydrate_cardinality_stats(
-        collection,
+        &collection,
         CollectionCardinalityStats {
             row_count: rows,
             fields: [(

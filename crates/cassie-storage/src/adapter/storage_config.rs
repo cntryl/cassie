@@ -153,7 +153,7 @@ fn open_config_from_with_lease_loss(
         _ => builder,
     };
     let open_options = if write_policy == WritePolicy::CloudBackground {
-        // Lowering Midge 0.7 cloud memory can reject previously acknowledged WAL during replay.
+        // Keep the automatic cloud memory profile and Midge's default WAL replay limits.
         super::native_memory::build_cloud_options_with_flush_cap(builder, cloud_flush_cap)?
     } else {
         super::native_memory::build_options_with_limits(builder, budget, memtable)?

@@ -223,3 +223,282 @@ fn should_reopen_the_pair_committed_after_savepoint_recovery() {
         server.stop().await;
     });
 }
+
+const REBUILD_TABLE_CATALOG: &str =
+    "SELECT count(*) FROM pg_catalog.pg_class WHERE relname = 'rebuild_items'";
+const REBUILD_TABLE: &str = "CREATE TABLE repro.rebuild_items \
+    (scope TEXT NOT NULL, item_id UUID NOT NULL, is_active BOOLEAN NOT NULL, \
+     PRIMARY KEY (scope, item_id))";
+const REBUILD_INDEX: &str =
+    "CREATE INDEX rebuild_items_counts ON repro.rebuild_items USING column (scope, is_active)";
+const REBUILD_COUNT: &str =
+    "SELECT count(*) FROM repro.rebuild_items WHERE scope = 'east' AND is_active = true";
+const REBUILD_COVERED: &str =
+    "SELECT scope, is_active FROM repro.rebuild_items WHERE scope = 'east' AND is_active = true";
+
+fn published_rebuild_index_id(cassie: &Cassie) -> Option<u64> {
+    cassie
+        .midge
+        .get_index("repro.rebuild_items", "rebuild_items_counts")
+        .expect("read published column index")
+        .map(|index| index.storage_id().expect("column index storage identity"))
+}
+
+async fn scalar(socket: &mut TcpStream, sql: &str, state: u8) -> String {
+    let frames = query(socket, sql).await;
+    assert_eq!(wire::error_code(&frames), None, "{sql}: {frames:?}");
+    assert_eq!(ready_status(&frames), Some(state), "{sql}");
+    let rows = wire::data_rows(&frames);
+    let [row] = rows.as_slice() else {
+        panic!("{sql}: expected one row, got {rows:?}");
+    };
+    let [Some(value)] = row.as_slice() else {
+        panic!("{sql}: expected one non-NULL value, got {row:?}");
+    };
+    value.clone()
+}
+
+async fn start_rebuild(cassie: &Cassie) -> (wire::PgwireServer, TcpStream, TcpStream) {
+    cassie.startup().expect("start Cassie");
+    let server = wire::spawn_server(cassie.clone()).await;
+    let mut writer = connect(&server).await;
+    let reader = connect(&server).await;
+    command(&mut writer, "CREATE SCHEMA repro", "CREATE SCHEMA", b'I').await;
+    (server, writer, reader)
+}
+
+async fn stage_rebuild(writer: &mut TcpStream) {
+    command(writer, REBUILD_TABLE, "CREATE TABLE", b'T').await;
+    command(writer, REBUILD_INDEX, "CREATE INDEX", b'T').await;
+    command(
+        writer,
+        "INSERT INTO repro.rebuild_items VALUES \
+            ('east', '10000000-0000-0000-0000-000000000001', true), \
+            ('east', '10000000-0000-0000-0000-000000000002', false), \
+            ('west', '10000000-0000-0000-0000-000000000003', true)",
+        "INSERT 0 3",
+        b'T',
+    )
+    .await;
+}
+
+#[test]
+fn should_publish_a_new_projection_table_with_its_column_index() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+
+        // Act
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        stage_rebuild(&mut writer).await;
+        let owned_catalog = scalar(&mut writer, REBUILD_TABLE_CATALOG, b'T').await;
+        let before_catalog = scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await;
+        let owned_count = scalar(&mut writer, REBUILD_COUNT, b'T').await;
+        let before_index = published_rebuild_index_id(&cassie);
+        command(&mut writer, "COMMIT", "COMMIT", b'I').await;
+        let committed_catalog = scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await;
+        let committed_index = published_rebuild_index_id(&cassie);
+        let committed_count = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+        let before = cassie.metrics();
+        let covered = query(&mut reader, REBUILD_COVERED).await;
+        let after = cassie.metrics();
+
+        // Assert
+        assert_eq!(owned_catalog, "1");
+        assert_eq!(before_catalog, "0");
+        assert_eq!(before_index, None);
+        assert_eq!(owned_count, "1");
+        assert_eq!(committed_catalog, "1");
+        assert!(committed_index.is_some());
+        assert_eq!(committed_count, "1");
+        assert_eq!(wire::error_code(&covered), None, "{covered:?}");
+        assert_eq!(wire::data_rows(&covered), expected("east", "t"));
+        let scans_before = before["column_batches"]["scans"]
+            .as_u64()
+            .expect("scan metric");
+        let scans_after = after["column_batches"]["scans"]
+            .as_u64()
+            .expect("scan metric");
+        assert!(scans_after > scans_before, "expected a column index scan");
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_discard_the_staged_projection_schema_on_rollback() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+
+        // Act
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        stage_rebuild(&mut writer).await;
+        command(&mut writer, "ROLLBACK", "ROLLBACK", b'I').await;
+        let owned_catalog = scalar(&mut writer, REBUILD_TABLE_CATALOG, b'I').await;
+        let reader_catalog = scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await;
+        let absent_table = query(&mut reader, REBUILD_COUNT).await;
+        let absent_index = published_rebuild_index_id(&cassie);
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        command(&mut writer, REBUILD_TABLE, "CREATE TABLE", b'T').await;
+        command(&mut writer, REBUILD_INDEX, "CREATE INDEX", b'T').await;
+        command(&mut writer, "COMMIT", "COMMIT", b'I').await;
+        let recreated_count = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+
+        // Assert
+        assert_eq!(owned_catalog, "0");
+        assert_eq!(reader_catalog, "0");
+        assert_eq!(wire::error_code(&absent_table).as_deref(), Some("42P01"));
+        assert_eq!(absent_index, None);
+        assert_eq!(recreated_count, "0");
+        assert!(published_rebuild_index_id(&cassie).is_some());
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_refuse_a_transactional_column_index_on_a_preexisting_table() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+        command(&mut writer, REBUILD_TABLE, "CREATE TABLE", b'I').await;
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+
+        // Act
+        let refused = query(&mut writer, REBUILD_INDEX).await;
+        command(&mut writer, "ROLLBACK", "ROLLBACK", b'I').await;
+
+        // Assert
+        assert_eq!(wire::error_code(&refused).as_deref(), Some("0A000"));
+        assert_eq!(ready_status(&refused), Some(b'E'));
+        assert_eq!(scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await, "1");
+
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        command(
+            &mut writer,
+            "ALTER TABLE repro.rebuild_items RENAME TO renamed_items",
+            "ALTER TABLE",
+            b'T',
+        )
+        .await;
+        let renamed = query(
+            &mut writer,
+            "CREATE INDEX renamed_counts ON repro.renamed_items USING column (is_active)",
+        )
+        .await;
+        command(&mut writer, "ROLLBACK", "ROLLBACK", b'I').await;
+        assert_eq!(wire::error_code(&renamed).as_deref(), Some("0A000"));
+        assert_eq!(ready_status(&renamed), Some(b'E'));
+        assert_eq!(scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await, "1");
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_replace_the_indexed_projection_table_atomically_on_rebuild() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+        command(&mut writer, REBUILD_TABLE, "CREATE TABLE", b'I').await;
+        command(&mut writer, REBUILD_INDEX, "CREATE INDEX", b'I').await;
+        command(
+            &mut writer,
+            "INSERT INTO repro.rebuild_items VALUES \
+             ('west', '10000000-0000-0000-0000-000000000099', false)",
+            "INSERT 0 1",
+            b'I',
+        )
+        .await;
+        let all_rows = "SELECT count(*) FROM repro.rebuild_items";
+        let old_index = published_rebuild_index_id(&cassie).expect("existing column index");
+
+        // Act
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        command(
+            &mut writer,
+            "DROP TABLE repro.rebuild_items",
+            "DROP TABLE",
+            b'T',
+        )
+        .await;
+        stage_rebuild(&mut writer).await;
+        let before = scalar(&mut reader, all_rows, b'I').await;
+        let before_filtered = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+        let before_index = published_rebuild_index_id(&cassie);
+        command(&mut writer, "COMMIT", "COMMIT", b'I').await;
+        let after = scalar(&mut reader, all_rows, b'I').await;
+        let after_filtered = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+        let after_index = published_rebuild_index_id(&cassie).expect("replacement column index");
+
+        // Assert
+        assert_eq!(before, "1");
+        assert_eq!(before_filtered, "0");
+        assert_eq!(before_index, Some(old_index));
+        assert_eq!(after, "3");
+        assert_eq!(after_filtered, "1");
+        assert_ne!(after_index, old_index);
+        server.stop().await;
+    });
+}
+
+async fn extended_create_rebuild_index(writer: &mut TcpStream) -> Frames {
+    wire::write_frames(
+        writer,
+        vec![
+            wire::parse_frame("", REBUILD_INDEX),
+            wire::bind_frame("", "", &[]),
+            wire::execute_frame(""),
+            wire::sync_frame(),
+        ],
+    )
+    .await;
+    wire::read_frames_until_ready_within(writer, DEADLINE).await
+}
+
+#[test]
+fn should_restore_the_new_table_without_its_extended_column_index_at_savepoint() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        command(&mut writer, REBUILD_TABLE, "CREATE TABLE", b'T').await;
+        command(&mut writer, "SAVEPOINT table_only", "SAVEPOINT", b'T').await;
+
+        // Act
+        let explain = format!("EXPLAIN {REBUILD_COVERED}");
+        let first_index = extended_create_rebuild_index(&mut writer).await;
+        let created_plan = scalar(&mut writer, &explain, b'T').await;
+        command(&mut writer, "ROLLBACK TO table_only", "ROLLBACK", b'T').await;
+        let restored = scalar(&mut writer, REBUILD_TABLE_CATALOG, b'T').await;
+        let restored_plan = scalar(&mut writer, &explain, b'T').await;
+        let recreated_index = extended_create_rebuild_index(&mut writer).await;
+        command(&mut writer, "COMMIT", "COMMIT", b'I').await;
+        let published = scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await;
+
+        // Assert
+        for frames in [first_index, recreated_index] {
+            assert_eq!(wire::error_code(&frames), None, "{frames:?}");
+            assert_eq!(command_tag(&frames).as_deref(), Some("CREATE INDEX"));
+            assert_eq!(ready_status(&frames), Some(b'T'));
+        }
+        let index_field = format!(
+            "column_batch_index={}.repro.rebuild_items_counts",
+            cassie.default_database()
+        );
+        assert!(created_plan
+            .split_ascii_whitespace()
+            .any(|field| field == index_field));
+        assert!(
+            restored_plan.contains("column_batch_index=none"),
+            "{restored_plan}"
+        );
+        assert_eq!(restored, "1");
+        assert_eq!(published, "1");
+        assert!(published_rebuild_index_id(&cassie).is_some());
+        server.stop().await;
+    });
+}

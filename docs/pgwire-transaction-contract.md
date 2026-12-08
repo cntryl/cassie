@@ -240,6 +240,15 @@ qualification remain open:
   restriction.
 - Supported schema, table, and scalar-index CREATE/ALTER/DROP operations stage
   catalog and row changes within the owning Midge database family.
+- [#1782](https://github.com/cntryl/cassie/issues/1782) also allows
+  `CREATE INDEX ... USING column` on a row table created in the same explicit
+  transaction. The table's storage identity must be absent from the transaction's
+  original catalog, so replacing a table under its old name qualifies and
+  renaming a preexisting table does not. The index definition and initial batch
+  manifest stage with the table. Staged row writes commit with the catalog and
+  mark the column batches for the ordinary generation-checked refresh. A reader
+  uses authoritative rows while a column batch is stale. Transaction and
+  savepoint rollback discard the corresponding staged index changes.
 - The owning session sees its staged objects and can read or write through them.
   Other sessions see the previous committed catalog and rows until commit.
 - Commit publishes catalog changes and staged row writes atomically in that

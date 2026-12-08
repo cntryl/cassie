@@ -381,8 +381,8 @@ mod tests {
         let after = midge.capacity_report();
 
         // Assert
-        assert!(before.errors.is_empty());
-        assert!(after.errors.is_empty());
+        assert_eq!(before.errors, [] as [String; 0]);
+        assert_eq!(after.errors, [] as [String; 0]);
         assert!(!after.families.contains_key("database:empty"));
         for (family, expected) in [
             (FAMILY_SCHEMA, [1, 1, 4, 5]),

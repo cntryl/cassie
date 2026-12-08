@@ -57,6 +57,20 @@ impl Aggregate {
             inline_state,
         }
     }
+
+    fn supports_ordered_output(&self, schema: &CollectionSchema) -> bool {
+        // The batch predicate evaluator has no session. A direct Boolean
+        // column needs only the batch's values and NULL selection semantics.
+        self.inline_state
+            && self.filter.as_ref().is_none_or(|filter| {
+                matches!(
+                    filter,
+                    Expr::Column(name)
+                        if resolve(schema, name)
+                            .is_some_and(|field| field.data_type == DataType::Boolean)
+                )
+            })
+    }
 }
 
 enum Output {
@@ -577,9 +591,12 @@ fn prepare(
     )? {
         return Ok(None);
     }
-    // The new ordered path accounts inline states at the group boundary.
-    // Heap-owning accumulators retain their existing ordered execution path.
-    if !plan.order.is_empty() && output.aggregates.iter().any(|agg| !agg.inline_state) {
+    if !plan.order.is_empty()
+        && !output
+            .aggregates
+            .iter()
+            .all(|aggregate| aggregate.supports_ordered_output(schema))
+    {
         return Ok(None);
     }
     let public_output_count = output.outputs.len();

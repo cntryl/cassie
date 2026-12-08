@@ -2,6 +2,8 @@ use std::cell::Cell;
 
 use serde::{Deserialize, Serialize};
 
+use super::verification::{BufferedSqlHashFinish, HashDebtCleanup, HashRefreshError};
+
 use super::{
     check_column_batch_maintenance_failure_point, check_projection_hash_maintenance_failure_point,
     collect_scan, AdapterCommitError, AdapterTransaction, CassieError, Midge, Query,
@@ -234,23 +236,57 @@ impl Midge {
         let _source = super::commit_source::CommitSourceScope::enter(
             super::commit_source::CommitSource::HashMaintenance,
         );
-        let refresh = check_projection_hash_maintenance_failure_point().and_then(|()| {
-            self.refresh_projection_hashes_after_write_inner(
-                collection,
-                row_delta,
-                replayable_relation,
-            )
+        let finish = replayable_relation.map(|relation| BufferedSqlHashFinish {
+            relation,
+            debt_generation: Some(target_generation),
         });
-        if let Err(error) = refresh {
-            self.record_maintenance_failure(
-                collection,
-                PROJECTION_HASH_ARTIFACT,
-                target_generation,
-                &error,
-            )?;
-            return Err(error);
+        let refresh = check_projection_hash_maintenance_failure_point()
+            .map_err(HashRefreshError::from)
+            .and_then(|()| {
+                self.refresh_projection_hashes_after_write_inner(collection, row_delta, finish)
+            });
+        match refresh {
+            Ok(HashDebtCleanup::Separate) => {
+                self.clear_maintenance_debt(collection, PROJECTION_HASH_ARTIFACT, target_generation)
+            }
+            Ok(HashDebtCleanup::Unmatched | HashDebtCleanup::Staged) => Ok(()),
+            Err(HashRefreshError::PreserveDebt(error)) => Err(error),
+            Err(HashRefreshError::RecordFailure(error)) => {
+                self.record_maintenance_failure(
+                    collection,
+                    PROJECTION_HASH_ARTIFACT,
+                    target_generation,
+                    &error,
+                )?;
+                Err(error)
+            }
         }
-        self.clear_maintenance_debt(collection, PROJECTION_HASH_ARTIFACT, target_generation)
+    }
+
+    pub(super) fn stage_eager_hash_debt_retirement(
+        tx: &mut AdapterTransaction,
+        collection: &str,
+        generation: u64,
+    ) -> Result<bool, CassieError> {
+        let key = Self::maintenance_debt_key(collection, PROJECTION_HASH_ARTIFACT);
+        let Some(raw) = tx.get(&key).map_err(CassieError::from)? else {
+            return Ok(false);
+        };
+        let Ok(debt) = serde_json::from_slice::<MaintenanceDebt>(&raw) else {
+            return Ok(false);
+        };
+        if debt.collection != collection
+            || debt.artifact != PROJECTION_HASH_ARTIFACT
+            || debt.target_generation != generation
+        {
+            return Ok(false);
+        }
+        // Midge checks the observed key's sequence at commit as well as its
+        // starting bytes, so replacing the marker with identical bytes conflicts.
+        tx.assert_value(key.clone(), Some(raw.to_vec()))
+            .map_err(CassieError::from)?;
+        tx.delete(key).map_err(CassieError::from)?;
+        Ok(true)
     }
 
     fn clear_maintenance_debt(

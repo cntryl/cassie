@@ -140,6 +140,62 @@ fn should_admit_framed_value_windows_without_retaining_unselected_payloads() {
 }
 
 #[test]
+fn should_match_ordinary_frame_order_for_storage_identity_prefixes_and_delimiters() {
+    // Arrange
+    let config = cassie::config::CassieRuntimeConfig::default();
+    let fixture = super::support_sql_fixture::sql_fixture_with_config(
+        "framed_value_window_identity_order",
+        &["CREATE TABLE frame_ties (id TEXT, category TEXT, score INT, payload TEXT)"],
+        support::with_test_root_password(config),
+    );
+    let collection = support::canonical_test_collection(&fixture.cassie, "frame_ties");
+    let put = |identity: &str, score: Option<i32>| {
+        fixture
+            .cassie
+            .midge
+            .put_document(
+                &collection,
+                Some(identity.to_owned()),
+                serde_json::json!({
+                    "id": "same",
+                    "category": "g",
+                    "score": score,
+                    "payload": identity,
+                }),
+            )
+            .expect("seed identity");
+    };
+    put("before", Some(0));
+    put("key", Some(1));
+    put("key!", Some(1));
+    put("after", Some(2));
+    put("unknown", None);
+    let query = "SELECT category, score,
+        last_value(score) OVER (
+            PARTITION BY category ORDER BY score ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+        ) AS last_score,
+        first_value(score) OVER (
+            PARTITION BY category ORDER BY score ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING
+        ) AS first_score
+        FROM frame_ties ORDER BY category, score, id";
+    let ordinary = format!("{query} LIMIT 10");
+
+    // Act
+    let prefix_rows = fixture.rows(query);
+    let ordinary_prefix_rows = fixture.rows(&ordinary);
+    put("key|remainder", Some(1));
+    let delimiter_rows = fixture.rows(query);
+    let ordinary_delimiter_rows = fixture.rows(&ordinary);
+
+    // Assert
+    assert_eq!(prefix_rows, ordinary_prefix_rows);
+    assert_eq!(delimiter_rows, ordinary_delimiter_rows);
+    assert_eq!(prefix_rows[1][2..], [Value::Int64(1), Value::Int64(0)]);
+    assert_eq!(prefix_rows[2][2..], [Value::Int64(2), Value::Int64(1)]);
+    assert_eq!(prefix_rows[4][1], Value::Null);
+}
+
+#[test]
 fn should_parse_explicit_rows_frame_bounds() {
     // Arrange
     let sql = "SELECT first_value(value) OVER (PARTITION BY category ORDER BY ordinal ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM window_frame_values";

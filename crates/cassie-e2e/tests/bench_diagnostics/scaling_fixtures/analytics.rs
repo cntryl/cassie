@@ -75,6 +75,55 @@ fn should_verify_exact_aggregate_groups_in_the_single_worker_control() {
 }
 
 #[test]
+fn should_admit_the_ordered_grouped_query_with_four_actual_workers() {
+    // Arrange
+    let mut config = with_test_root_password(CassieRuntimeConfig::default());
+    config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    config.limits.parallel_aggregation_workers = 4;
+    config.limits.max_query_workers = 4;
+    config.limits.query_memory_budget_bytes = 4 * 1024 * 1024;
+    let cassie = Cassie::new_in_memory_with_config(config).expect("fixture storage");
+    let context = BenchContext::start(cassie, PathBuf::new()).expect("benchmark context");
+    context
+        .cassie
+        .execute_sql(
+            &context.session,
+            "CREATE TABLE bench_documents (id TEXT, status TEXT, score INT, payload TEXT)",
+            vec![],
+        )
+        .expect("declare the fixture columns");
+    // Four lanes at the 256-row RowStore projection boundary.
+    let rows = 3 * 256 + 1;
+    let payload = "x".repeat(6 * 1024);
+    context
+        .cassie
+        .midge
+        .put_documents(
+            "bench_documents",
+            (0..rows)
+                .map(|index| {
+                    let status = if index % 2 == 0 {
+                        "approved"
+                    } else {
+                        "pending"
+                    };
+                    (
+                        Some(format!("doc-{index:04}")),
+                        json!({"status": status, "score": index % 100, "payload": &payload}),
+                    )
+                })
+                .collect(),
+        )
+        .expect("seed independent aggregate lanes");
+
+    // Act
+    let groups = worker_query(&context, 4, rows).into_inner();
+
+    // Assert
+    assert_eq!(groups, 2);
+}
+
+#[test]
 #[should_panic(expected = "one-worker control must not run parallel aggregation")]
 fn should_reject_parallel_work_in_the_single_worker_control() {
     // Arrange

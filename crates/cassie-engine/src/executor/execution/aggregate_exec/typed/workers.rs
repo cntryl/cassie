@@ -106,7 +106,7 @@ pub(super) fn consume_grouped(
     controls: &QueryExecutionControls,
 ) -> Result<Diagnostics, QueryError> {
     let requested = cassie.runtime.limits().parallel_aggregation_workers.max(1);
-    let legal = shape.merge_safe();
+    let legal = shape.ordered_row_merge_safe();
     let guard = (legal && requested > 1)
         .then(|| cassie.runtime.try_acquire_operator_workers(requested))
         .flatten();

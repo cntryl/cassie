@@ -333,6 +333,14 @@ impl Shape {
         self.aggregates.iter().all(|aggregate| aggregate.merge_safe)
     }
 
+    /// The ordered row-stream worker folds each aggregate's FILTER within
+    /// its own batch. Boolean partials still merge exactly after that filter.
+    pub(super) fn ordered_row_merge_safe(&self) -> bool {
+        self.aggregates.iter().all(|aggregate| {
+            aggregate.merge_safe || matches!(aggregate.template, State::Boolean(_))
+        })
+    }
+
     /// Merges a later partition's groups into `groups`. A group seen before
     /// keeps its first-seen key values and absorbs the later partial; a new
     /// group joins as is. Output order does not depend on merge order: groups

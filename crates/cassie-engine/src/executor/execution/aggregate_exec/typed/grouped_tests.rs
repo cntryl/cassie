@@ -427,3 +427,60 @@ fn should_release_ordered_row_group_workers_when_canceled_after_a_wave() {
     assert_eq!(after.runtime.active_operator_workers, 0);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_release_ordered_row_groups_when_a_later_batch_exceeds_the_budget() {
+    // Arrange
+    let (cassie, session) = fixture_with_workers(2);
+    cassie
+        .execute_sql(&session, "CREATE TABLE pressure (g TEXT)", vec![])
+        .expect("text groups");
+    // Complete one two-worker wave before reaching a single oversized key.
+    let oversized_key = "x".repeat(1024 * 1024);
+    cassie
+        .midge
+        .put_fresh_documents(
+            "pressure",
+            (0..512)
+                .map(|index| {
+                    (
+                        Some(format!("{index:04}")),
+                        serde_json::json!({"g": "small"}),
+                    )
+                })
+                .chain([(
+                    Some("zzzz".to_owned()),
+                    serde_json::json!({"g": oversized_key}),
+                )])
+                .collect(),
+        )
+        .expect("seed the tail of the ordered scan");
+    let ordered = plan(
+        &cassie,
+        &session,
+        "SELECT g, COUNT(*) FROM pressure GROUP BY g ORDER BY g",
+    );
+    let controls = controls_with_budget(&cassie, 768 * 1024);
+    let before = cassie.runtime.snapshot().parallel_aggregation;
+    let reads = cassie.metrics()["storage"]["data"]["reads"]
+        .as_u64()
+        .expect("data read count");
+
+    // Act
+    let refused = try_execute(&cassie, Some(&session), &ordered, &[], &controls);
+
+    // Assert
+    let after = cassie.runtime.snapshot();
+    assert!(matches!(
+        refused,
+        Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+    ));
+    assert_eq!(cassie.metrics()["storage"]["data"]["reads"], reads + 2);
+    assert_eq!(after.parallel_aggregation.aggregations, before.aggregations);
+    assert_eq!(
+        after.parallel_aggregation.fallback_aggregations,
+        before.fallback_aggregations
+    );
+    assert_eq!(after.runtime.active_operator_workers, 0);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

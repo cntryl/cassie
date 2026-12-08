@@ -224,8 +224,8 @@ fn should_reopen_the_pair_committed_after_savepoint_recovery() {
     });
 }
 
-const REBUILD_CATALOG: &str = "SELECT count(*) FROM pg_catalog.pg_class \
-    WHERE relname IN ('rebuild_items', 'rebuild_items_counts')";
+const REBUILD_TABLE_CATALOG: &str =
+    "SELECT count(*) FROM pg_catalog.pg_class WHERE relname = 'rebuild_items'";
 const REBUILD_TABLE: &str = "CREATE TABLE repro.rebuild_items \
     (scope TEXT NOT NULL, item_id UUID NOT NULL, is_active BOOLEAN NOT NULL, \
      PRIMARY KEY (scope, item_id))";
@@ -233,6 +233,16 @@ const REBUILD_INDEX: &str =
     "CREATE INDEX rebuild_items_counts ON repro.rebuild_items USING column (scope, is_active)";
 const REBUILD_COUNT: &str =
     "SELECT count(*) FROM repro.rebuild_items WHERE scope = 'east' AND is_active = true";
+const REBUILD_COVERED: &str =
+    "SELECT scope, is_active FROM repro.rebuild_items WHERE scope = 'east' AND is_active = true";
+
+fn published_rebuild_index_id(cassie: &Cassie) -> Option<u64> {
+    cassie
+        .midge
+        .get_index("repro.rebuild_items", "rebuild_items_counts")
+        .expect("read published column index")
+        .map(|index| index.storage_id().expect("column index storage identity"))
+}
 
 async fn scalar(socket: &mut TcpStream, sql: &str, state: u8) -> String {
     let frames = query(socket, sql).await;
@@ -282,26 +292,25 @@ fn should_publish_a_new_projection_table_and_column_index_together() {
         // Act
         command(&mut writer, "BEGIN", "BEGIN", b'T').await;
         stage_rebuild(&mut writer).await;
-        let owned_catalog = scalar(&mut writer, REBUILD_CATALOG, b'T').await;
-        let before_catalog = scalar(&mut reader, REBUILD_CATALOG, b'I').await;
+        let owned_catalog = scalar(&mut writer, REBUILD_TABLE_CATALOG, b'T').await;
+        let before_catalog = scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await;
         let owned_count = scalar(&mut writer, REBUILD_COUNT, b'T').await;
+        let before_index = published_rebuild_index_id(&cassie);
         command(&mut writer, "COMMIT", "COMMIT", b'I').await;
-        let committed_catalog = scalar(&mut reader, REBUILD_CATALOG, b'I').await;
+        let committed_catalog = scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await;
+        let committed_index = published_rebuild_index_id(&cassie);
         let committed_count = scalar(&mut reader, REBUILD_COUNT, b'I').await;
         let before = cassie.metrics();
-        let covered = query(
-            &mut reader,
-            "SELECT scope, is_active FROM repro.rebuild_items \
-             WHERE scope = 'east' AND is_active = true",
-        )
-        .await;
+        let covered = query(&mut reader, REBUILD_COVERED).await;
         let after = cassie.metrics();
 
         // Assert
-        assert_eq!(owned_catalog, "2");
+        assert_eq!(owned_catalog, "1");
         assert_eq!(before_catalog, "0");
+        assert_eq!(before_index, None);
         assert_eq!(owned_count, "1");
-        assert_eq!(committed_catalog, "2");
+        assert_eq!(committed_catalog, "1");
+        assert!(committed_index.is_some());
         assert_eq!(committed_count, "1");
         assert_eq!(wire::error_code(&covered), None, "{covered:?}");
         assert_eq!(wire::data_rows(&covered), expected("east", "t"));
@@ -327,9 +336,10 @@ fn should_discard_a_new_projection_table_and_column_index_on_rollback() {
         command(&mut writer, "BEGIN", "BEGIN", b'T').await;
         stage_rebuild(&mut writer).await;
         command(&mut writer, "ROLLBACK", "ROLLBACK", b'I').await;
-        let owned_catalog = scalar(&mut writer, REBUILD_CATALOG, b'I').await;
-        let reader_catalog = scalar(&mut reader, REBUILD_CATALOG, b'I').await;
+        let owned_catalog = scalar(&mut writer, REBUILD_TABLE_CATALOG, b'I').await;
+        let reader_catalog = scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await;
         let absent_table = query(&mut reader, REBUILD_COUNT).await;
+        let absent_index = published_rebuild_index_id(&cassie);
         command(&mut writer, "BEGIN", "BEGIN", b'T').await;
         command(&mut writer, REBUILD_TABLE, "CREATE TABLE", b'T').await;
         command(&mut writer, REBUILD_INDEX, "CREATE INDEX", b'T').await;
@@ -340,7 +350,9 @@ fn should_discard_a_new_projection_table_and_column_index_on_rollback() {
         assert_eq!(owned_catalog, "0");
         assert_eq!(reader_catalog, "0");
         assert_eq!(wire::error_code(&absent_table).as_deref(), Some("42P01"));
+        assert_eq!(absent_index, None);
         assert_eq!(recreated_count, "0");
+        assert!(published_rebuild_index_id(&cassie).is_some());
         server.stop().await;
     });
 }
@@ -361,7 +373,7 @@ fn should_refuse_a_transactional_column_index_on_a_preexisting_table() {
         // Assert
         assert_eq!(wire::error_code(&refused).as_deref(), Some("0A000"));
         assert_eq!(ready_status(&refused), Some(b'E'));
-        assert_eq!(scalar(&mut reader, REBUILD_CATALOG, b'I').await, "1");
+        assert_eq!(scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await, "1");
 
         command(&mut writer, "BEGIN", "BEGIN", b'T').await;
         command(
@@ -379,7 +391,7 @@ fn should_refuse_a_transactional_column_index_on_a_preexisting_table() {
         command(&mut writer, "ROLLBACK", "ROLLBACK", b'I').await;
         assert_eq!(wire::error_code(&renamed).as_deref(), Some("0A000"));
         assert_eq!(ready_status(&renamed), Some(b'E'));
-        assert_eq!(scalar(&mut reader, REBUILD_CATALOG, b'I').await, "1");
+        assert_eq!(scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await, "1");
         server.stop().await;
     });
 }
@@ -401,6 +413,7 @@ fn should_replace_the_old_projection_table_and_column_index_on_rebuild() {
         )
         .await;
         let all_rows = "SELECT count(*) FROM repro.rebuild_items";
+        let old_index = published_rebuild_index_id(&cassie).expect("existing column index");
 
         // Act
         command(&mut writer, "BEGIN", "BEGIN", b'T').await;
@@ -414,16 +427,19 @@ fn should_replace_the_old_projection_table_and_column_index_on_rebuild() {
         stage_rebuild(&mut writer).await;
         let before = scalar(&mut reader, all_rows, b'I').await;
         let before_filtered = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+        let before_index = published_rebuild_index_id(&cassie);
         command(&mut writer, "COMMIT", "COMMIT", b'I').await;
         let after = scalar(&mut reader, all_rows, b'I').await;
         let after_filtered = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+        let after_index = published_rebuild_index_id(&cassie).expect("replacement column index");
 
         // Assert
         assert_eq!(before, "1");
         assert_eq!(before_filtered, "0");
+        assert_eq!(before_index, Some(old_index));
         assert_eq!(after, "3");
         assert_eq!(after_filtered, "1");
-        assert_eq!(scalar(&mut reader, REBUILD_CATALOG, b'I').await, "2");
+        assert_ne!(after_index, old_index);
         server.stop().await;
     });
 }
@@ -453,13 +469,15 @@ fn should_restore_the_new_table_without_its_extended_column_index_at_savepoint()
         command(&mut writer, "SAVEPOINT table_only", "SAVEPOINT", b'T').await;
 
         // Act
+        let explain = format!("EXPLAIN {REBUILD_COVERED}");
         let first_index = extended_create_rebuild_index(&mut writer).await;
-        let created = scalar(&mut writer, REBUILD_CATALOG, b'T').await;
+        let created_plan = scalar(&mut writer, &explain, b'T').await;
         command(&mut writer, "ROLLBACK TO table_only", "ROLLBACK", b'T').await;
-        let restored = scalar(&mut writer, REBUILD_CATALOG, b'T').await;
+        let restored = scalar(&mut writer, REBUILD_TABLE_CATALOG, b'T').await;
+        let restored_plan = scalar(&mut writer, &explain, b'T').await;
         let recreated_index = extended_create_rebuild_index(&mut writer).await;
         command(&mut writer, "COMMIT", "COMMIT", b'I').await;
-        let published = scalar(&mut reader, REBUILD_CATALOG, b'I').await;
+        let published = scalar(&mut reader, REBUILD_TABLE_CATALOG, b'I').await;
 
         // Assert
         for frames in [first_index, recreated_index] {
@@ -467,9 +485,20 @@ fn should_restore_the_new_table_without_its_extended_column_index_at_savepoint()
             assert_eq!(command_tag(&frames).as_deref(), Some("CREATE INDEX"));
             assert_eq!(ready_status(&frames), Some(b'T'));
         }
-        assert_eq!(created, "2");
+        let index_field = format!(
+            "column_batch_index={}.repro.rebuild_items_counts",
+            cassie.default_database()
+        );
+        assert!(created_plan
+            .split_ascii_whitespace()
+            .any(|field| field == index_field));
+        assert!(
+            restored_plan.contains("column_batch_index=none"),
+            "{restored_plan}"
+        );
         assert_eq!(restored, "1");
-        assert_eq!(published, "2");
+        assert_eq!(published, "1");
+        assert!(published_rebuild_index_id(&cassie).is_some());
         server.stop().await;
     });
 }

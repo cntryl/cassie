@@ -12,7 +12,7 @@ SQLSTATE, result labels, OIDs, typmods and explicit parameter descriptions.
 Cassie and PostgreSQL matched in 136 fresh observations and six observations
 after reopen. The nine intentional boundary observations below account for the
 remaining comparisons across simple, prepared text and prepared binary modes.
-EXPLAIN was captured separately to identify executed workload paths.
+EXPLAIN records the selected plans. The bounded index tests independently verify the work performed.
 
 ## Relational queries and binding
 

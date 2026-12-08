@@ -189,3 +189,65 @@ fn should_read_the_opted_in_runtime_budget_for_a_direct_storage_open() {
         Some(64 * MIB)
     );
 }
+
+fn cloud_environment_with_ambient_memory(key: &str) -> Option<String> {
+    match key {
+        "CASSIE_STORAGE_MODE" => Some("cloud".to_owned()),
+        "CASSIE_STORAGE_PROVIDER" => Some("sqrzl-s3".to_owned()),
+        "CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES" => Some((96 * MIB).to_string()),
+        "CASSIE_STORAGE_MEMORY_BUDGET_BYTES" => Some((192 * MIB).to_string()),
+        _ => None,
+    }
+}
+
+#[test]
+fn should_keep_finalized_automatic_runtime_memory_with_an_ambient_value() {
+    // Arrange
+    let env = cloud_environment_with_ambient_memory;
+
+    // Act
+    let opened = super::open_config_from_with_cloud_wal_recovery(
+        Path::new("./unused"),
+        &env,
+        None,
+        None,
+        Some(64 * MIB),
+        None,
+        None,
+    )
+    .expect("finalized startup-only configuration")
+    .open_options;
+
+    // Assert
+    assert_eq!(opened.memory_budget(), MemoryBudget::Auto);
+    assert_eq!(
+        opened.cloud_wal_recovery_memory_budget_bytes(),
+        Some(64 * MIB)
+    );
+}
+
+#[test]
+fn should_keep_finalized_default_replay_memory_with_an_ambient_value() {
+    // Arrange
+    let env = cloud_environment_with_ambient_memory;
+
+    // Act
+    let opened = super::open_config_from_with_cloud_wal_recovery(
+        Path::new("./unused"),
+        &env,
+        Some(256 * MIB),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("finalized configuration without replay opt-in")
+    .open_options;
+
+    // Assert
+    assert_eq!(opened.memory_budget(), MemoryBudget::Auto);
+    assert_eq!(
+        opened.cloud_wal_recovery_memory_budget_bytes(),
+        Some(opened.memory_budget_bytes())
+    );
+}

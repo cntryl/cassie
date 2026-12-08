@@ -192,18 +192,23 @@ configuration. Midge validates that the budget has room for two memtable
 generations and the transaction and compaction pools. Persistent modes also
 need SST read capacity. Cassie query and connection limits apply separately.
 
-Cloud storage uses Midge's default runtime budget and replay limits when
-`CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES` is unset. In this mode
-Cassie ignores the runtime budget and memtable overrides, preserving the
-existing cloud profile. Setting a replay allowance opts into a separate
-startup budget. Cassie then applies the runtime budget when supplied and
-otherwise keeps Midge's automatic runtime sizing. The memtable override
-continues to apply only to memory and local storage. Memory and local storage
-reject an explicit cloud replay allowance.
+Cloud storage uses automatic runtime sizing unless you set both
+`CASSIE_STORAGE_MEMORY_BUDGET_BYTES` and
+`CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES`. A runtime value on
+its own is ignored. The memtable override applies to memory and local
+storage, which reject an explicit cloud replay allowance.
+
+When the server detects a finite Linux cgroup v2 limit, it caps automatic cloud
+runtime at three times one eighth of that limit. When the cap lowers the
+runtime budget, Cassie preserves Midge's original automatic budget for startup
+replay unless you set a separate recovery allowance. With a 512 MiB cgroup and
+a native automatic budget of 256 MiB, this yields 192 MiB for runtime and
+256 MiB for replay. With no finite cgroup, Midge sizes the automatic runtime
+and default replay budgets.
 
 Midge validates the replay allowance and requires at least 4 MiB. The exact
-size needed to reopen depends on the acknowledged WAL. With an explicit
-allowance, Midge checkpoints replayed data before admitting runtime work.
+size needed to reopen depends on the acknowledged WAL. When Cassie supplies a
+separate allowance, Midge checkpoints replayed data before admitting runtime work.
 Cassie waits for Midge to grant writer authority before serving requests.
 Startup logging and embedded native memory diagnostics expose the effective
 replay allowance and last startup memory observation separately from the
@@ -349,24 +354,24 @@ transaction completions.
 When the server can resolve a finite cgroup v2 memory limit for its own
 process, it uses the smallest finite limit of its visible cgroup ancestors.
 Startup logs the effective storage and query budgets and admission counts.
-The detected cap is an upper bound on configured settings. Lower explicit
-settings are retained. The server uses these effective settings for storage,
-query execution, and both listeners. Embedded constructors use the supplied
-runtime configuration directly.
+The server uses these effective settings for storage, query execution, and
+both listeners. Embedded constructors use the supplied runtime configuration
+directly.
 
-For local and memory storage, the native memory limit is capped at three
-eighths of the detected limit. When the native setting is absent, the lower
-of this ceiling and the native automatic budget applies. Cloud storage uses
-its native automatic profile.
+For local and memory storage, the ceiling is three times one eighth of the
+detected limit, with the eighth rounded down to whole bytes. The server applies
+the ceiling to the configured native budget or to Midge's automatic budget when
+the setting is omitted. It uses the same ceiling for automatic cloud runtime
+and honors an explicit cloud runtime budget when a recovery setting is supplied.
 One eighth is the ceiling for the shared accounted query allowance. A smaller
 explicit value sets the shared limit, and the server uses that limit to size the
 per-query budget and active worker count. The result cache and the
 per-database-family RR history limit are each capped at one thirty-second.
 At 512 MiB and one effective CPU, the resulting maxima are 192 MiB for
-local or in-memory native storage, 64 MiB per active query with one worker,
-16 MiB for the result cache, one password worker, 16 admitted pgwire
-connections, and 8 REST connections. A default query's 10 MiB budget remains
-10 MiB.
+local, in-memory, or automatically sized cloud native runtime, 64 MiB per active
+query with one worker, 16 MiB for the result cache, one password worker,
+16 admitted pgwire connections, and 8 REST connections. A default query's
+10 MiB budget remains 10 MiB.
 
 Runtime-issued requests and each pgwire portal owner keep their individual
 budget and charge the same reservations to the shared budget. Suspended
@@ -379,8 +384,7 @@ usage. Exhaustion returns SQLSTATE `54000`.
 The listener counts use a nominal 2 MiB per connection for sizing ordinary
 session overhead. That overhead, unreserved wire bodies, allocator and
 kernel memory, and native storage buffers have separate lifetimes or limits.
-Measure cgroup memory for process-wide sizing. The native automatic cloud
-profile preserves its WAL replay allowance.
+Measure cgroup memory for process-wide sizing.
 
 Size the sum of physical connection pool maxima across all application
 replicas within the effective pgwire connection count from the startup log.

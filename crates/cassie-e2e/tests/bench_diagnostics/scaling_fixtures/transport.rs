@@ -1,0 +1,270 @@
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use cassie::app::{Cassie, CassieError};
+use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie_test_support::support_sql::with_test_root_password;
+use cassie_test_support::support_temp_dirs::IsolatedDataDir;
+use tokio::net::TcpListener;
+use tokio::runtime::Runtime;
+
+use super::pgwire::{pool_client_config, tracked_pool_connection};
+use super::transport_fixture::TransportFixture;
+use super::workloads::{
+    http_transport_for_listener, pgwire_transport_simple_query, prepare_pgwire_client_pool,
+    runtime, BenchContext, PgwireTransportBenchContext, PGWIRE_SIMPLE_QUERY,
+};
+
+fn config() -> CassieRuntimeConfig {
+    let mut config = with_test_root_password(CassieRuntimeConfig::default());
+    config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    config
+}
+
+fn disk_context(
+    path: PathBuf,
+    config: &CassieRuntimeConfig,
+    observe_open: impl FnOnce(&Cassie),
+) -> Result<BenchContext, CassieError> {
+    let cassie = Cassie::new_local_with_data_dir_and_config(&path, config.clone())?;
+    observe_open(&cassie);
+    let context = BenchContext::start(cassie, path)?;
+    for sql in [
+        "CREATE TABLE bench_documents (id TEXT, title TEXT, score INT)",
+        "INSERT INTO bench_documents VALUES ('one', 'title-1', 1)",
+    ] {
+        context.cassie.execute_sql(&context.session, sql, vec![])?;
+    }
+    Ok(context)
+}
+
+fn listener(runtime: &Runtime) -> (TcpListener, SocketAddr) {
+    let listener = runtime
+        .block_on(TcpListener::bind("127.0.0.1:0"))
+        .expect("bind fixture listener");
+    let address = listener.local_addr().expect("fixture address");
+    (listener, address)
+}
+
+fn run<T>(runtime: &Runtime, operation: impl std::future::Future<Output = T>) -> T {
+    runtime.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), operation)
+            .await
+            .expect("finish the transport fixture operation before the deadline")
+    })
+}
+
+#[test]
+fn should_release_transport_storage_after_the_listeners_close() {
+    // Arrange
+    let runtime = runtime();
+    let directory = IsolatedDataDir::new("tier5-transport-success");
+    let path = directory.path().join("tier5-transport-10k");
+    let config = config();
+    let mut fixture =
+        TransportFixture::prepare(&runtime, path.clone(), None, |path, observe_open| {
+            disk_context(path, &config, observe_open)
+        })
+        .expect("prepare transport storage");
+    let native = Arc::downgrade(&fixture.storage.context().cassie.midge);
+    let metrics = Arc::clone(fixture.storage.context().cassie.runtime());
+    let (pgwire, pgwire_address) = listener(&runtime);
+    let (http, http_address) = listener(&runtime);
+    fixture.pgwire = Some(
+        run(
+            &runtime,
+            PgwireTransportBenchContext::start_for_listener(
+                pgwire,
+                Arc::clone(&fixture.storage.context().cassie),
+                &config,
+            ),
+        )
+        .expect("start the PostgreSQL fixture"),
+    );
+    let pool_config = pool_client_config(pgwire_address.port(), &config);
+    let mut drivers = Vec::new();
+    fixture.client_pool = Some(
+        run(
+            &runtime,
+            prepare_pgwire_client_pool(1, "SELECT 1", async || {
+                Ok(tracked_pool_connection(&pool_config, &mut drivers).await)
+            }),
+        )
+        .expect("start the PostgreSQL client pool"),
+    );
+    fixture.http = Some(
+        run(
+            &runtime,
+            http_transport_for_listener(fixture.storage.context(), http, &config),
+        )
+        .expect("start the HTTP fixture"),
+    );
+
+    // Act
+    let rows = run(
+        &runtime,
+        pgwire_transport_simple_query(
+            fixture.pgwire.as_ref().expect("running PostgreSQL fixture"),
+            PGWIRE_SIMPLE_QUERY,
+        ),
+    );
+    assert!(path.is_dir(), "the last query needs the data directory");
+    fixture.shutdown().expect("shut down the complete fixture");
+
+    // Assert
+    assert_eq!(rows, 1);
+    assert_eq!(metrics.snapshot().runtime.shutdown_total, 1);
+    assert!(native.upgrade().is_none(), "native storage remains owned");
+    assert!(drivers[0].is_finished(), "pool driver remains active");
+    assert!(TcpStream::connect(pgwire_address).is_err());
+    assert!(TcpStream::connect(http_address).is_err());
+    assert!(!path.exists(), "closed transport directory was retained");
+}
+
+#[test]
+fn should_release_partly_started_transport_storage_when_http_login_fails() {
+    // Arrange
+    let runtime = runtime();
+    let directory = IsolatedDataDir::new("tier5-transport-setup");
+    let path = directory.path().join("tier5-transport-100k");
+    let config = config();
+    let (pgwire, pgwire_address) = listener(&runtime);
+    let (http, http_address) = listener(&runtime);
+    let mut fixture =
+        TransportFixture::prepare(&runtime, path.clone(), None, |path, observe_open| {
+            disk_context(path, &config, observe_open)
+        })
+        .expect("prepare transport storage");
+    let native = Arc::downgrade(&fixture.storage.context().cassie.midge);
+    let metrics = Arc::clone(fixture.storage.context().cassie.runtime());
+    let pool_config = pool_client_config(pgwire_address.port(), &config);
+    let mut drivers = Vec::new();
+
+    // Act
+    let failure = (|| -> Result<(), CassieError> {
+        fixture.pgwire = Some(run(
+            &runtime,
+            PgwireTransportBenchContext::start_for_listener(
+                pgwire,
+                Arc::clone(&fixture.storage.context().cassie),
+                &config,
+            ),
+        )?);
+        fixture.client_pool = Some(run(
+            &runtime,
+            prepare_pgwire_client_pool(1, "SELECT 1", async || {
+                Ok(tracked_pool_connection(&pool_config, &mut drivers).await)
+            }),
+        )?);
+        let mut invalid_login = config.clone();
+        invalid_login.password.clear();
+        fixture.http = Some(run(
+            &runtime,
+            http_transport_for_listener(fixture.storage.context(), http, &invalid_login),
+        )?);
+        Ok(())
+    })()
+    .expect_err("HTTP setup should fail at authentication");
+    drop(fixture);
+
+    // Assert
+    assert!(
+        failure.to_string().contains("/api/v1/auth/login"),
+        "{failure}"
+    );
+    assert_eq!(metrics.snapshot().runtime.shutdown_total, 1);
+    assert!(native.upgrade().is_none(), "native storage remains owned");
+    assert!(drivers[0].is_finished(), "pool driver remains active");
+    assert!(TcpStream::connect(pgwire_address).is_err());
+    assert!(TcpStream::connect(http_address).is_err());
+    assert!(
+        !path.exists(),
+        "partly prepared transport directory was retained"
+    );
+}
+
+#[test]
+fn should_remove_transport_storage_when_scalar_setup_fails() {
+    // Arrange
+    let runtime = runtime();
+    let directory = IsolatedDataDir::new("tier5-transport-scalar-setup");
+    let path = directory.path().join("tier5-transport-250k");
+    let config = config();
+
+    // Act
+    let failure = TransportFixture::prepare(&runtime, path.clone(), None, |path, observe_open| {
+        let context = disk_context(path, &config, observe_open)?;
+        assert!(context.data_dir.is_dir());
+        Err(CassieError::Execution(
+            "injected scalar setup failure".to_owned(),
+        ))
+    })
+    .err()
+    .expect("return the scalar setup failure");
+
+    // Assert
+    assert!(matches!(
+        failure,
+        CassieError::Execution(message) if message == "injected scalar setup failure"
+    ));
+    assert!(
+        !path.exists(),
+        "partial scalar fixture directory was retained"
+    );
+}
+
+#[test]
+fn should_keep_transport_files_while_another_native_owner_is_live() {
+    // Arrange
+    let runtime = runtime();
+    let directory = IsolatedDataDir::new("tier5-transport-retained-storage");
+    let path = directory.path().join("tier5-transport-retained");
+    let config = config();
+    let fixture = TransportFixture::prepare(&runtime, path.clone(), None, |path, observe_open| {
+        disk_context(path, &config, observe_open)
+    })
+    .expect("prepare transport storage");
+    let surviving_owner = Arc::clone(&fixture.storage.context().cassie.midge);
+
+    // Act
+    let failure = fixture
+        .shutdown()
+        .expect_err("another owner prevents native storage shutdown");
+
+    // Assert
+    assert!(failure
+        .to_string()
+        .contains("requires exclusive adapter ownership"));
+    assert!(path.is_dir());
+    drop(surviving_owner);
+}
+
+#[test]
+fn should_keep_partial_scalar_files_while_another_native_owner_is_live() {
+    // Arrange
+    let runtime = runtime();
+    let directory = IsolatedDataDir::new("tier5-transport-partial-owner");
+    let path = directory.path().join("tier5-transport-partial");
+    let config = config();
+    let mut surviving_owner = None;
+
+    // Act
+    let failure = TransportFixture::prepare(&runtime, path.clone(), None, |path, observe_open| {
+        let context = disk_context(path, &config, observe_open)?;
+        surviving_owner = Some(Arc::clone(&context.cassie.midge));
+        Err(CassieError::Execution(
+            "injected scalar setup failure".to_owned(),
+        ))
+    })
+    .err()
+    .expect("retain the original scalar setup failure");
+
+    // Assert
+    assert!(matches!(
+        failure,
+        CassieError::Execution(message) if message == "injected scalar setup failure"
+    ));
+    assert!(path.is_dir());
+    drop(surviving_owner.expect("scalar setup opened native storage"));
+}

@@ -17,3 +17,7 @@ mod pgwire;
 mod scalar;
 #[path = "scaling_fixtures/shared_query.rs"]
 mod shared_query;
+#[path = "scaling_fixtures/transport.rs"]
+mod transport;
+#[path = "../../benches/tier5_scaling_transport/fixture.rs"]
+mod transport_fixture;

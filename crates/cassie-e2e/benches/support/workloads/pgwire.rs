@@ -107,12 +107,14 @@ impl PgwireClientPool {
         std::hint::black_box(rows)
     }
 
-    pub async fn shutdown(mut self) {
+    pub async fn shutdown(mut self) -> Result<(), CassieError> {
         self.clients.clear();
-        let connections = std::mem::take(&mut self.connections);
-        for connection in connections {
-            await_pgwire_connection(connection).await;
+        let mut result = Ok(());
+        for connection in &mut self.connections {
+            result = result.and(shutdown_pgwire_driver(connection).await);
         }
+        self.connections.clear();
+        result
     }
 }
 
@@ -126,12 +128,21 @@ impl Drop for PgwireTransportBenchContext {
 
 impl PgwireTransportBenchContext {
     #[cfg(test)]
+    pub async fn start_for_listener(
+        listener: tokio::net::TcpListener,
+        cassie: Arc<Cassie>,
+        config: &CassieRuntimeConfig,
+    ) -> Result<Self, CassieError> {
+        start_pgwire_transport(listener, cassie, config).await
+    }
+
+    #[cfg(test)]
     pub async fn start_with_cancelled_driver(
         listener: tokio::net::TcpListener,
         cassie: Arc<Cassie>,
         config: &CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
-        let context = start_pgwire_transport(listener, cassie, config).await?;
+        let context = Self::start_for_listener(listener, cassie, config).await?;
         context.connection.as_ref().expect("pgwire driver").abort();
         Ok(context)
     }
@@ -157,17 +168,7 @@ impl PgwireTransportBenchContext {
         };
         drop(self.client.take());
         let connection_result = if let Some(connection) = &mut self.connection {
-            let result = if let Ok(result) =
-                tokio::time::timeout(Duration::from_secs(2), &mut *connection).await
-            {
-                result.map_err(|error| CassieError::Execution(error.to_string()))
-            } else {
-                connection.abort();
-                let _ = connection.await;
-                Err(CassieError::Execution(
-                    "pgwire benchmark client shutdown timed out".to_owned(),
-                ))
-            };
+            let result = shutdown_pgwire_driver(connection).await;
             self.connection = None;
             result
         } else {
@@ -175,6 +176,20 @@ impl PgwireTransportBenchContext {
         };
         let server_result = self.server.shutdown().await;
         binary_result.and(connection_result).and(server_result)
+    }
+}
+
+async fn shutdown_pgwire_driver(
+    connection: &mut tokio::task::JoinHandle<()>,
+) -> Result<(), CassieError> {
+    if let Ok(result) = tokio::time::timeout(Duration::from_secs(2), &mut *connection).await {
+        result.map_err(|error| CassieError::Execution(error.to_string()))
+    } else {
+        connection.abort();
+        let _ = connection.await;
+        Err(CassieError::Execution(
+            "pgwire benchmark client shutdown timed out".to_owned(),
+        ))
     }
 }
 
@@ -248,26 +263,51 @@ pub async fn pgwire_transport_client_pool(
     ctx: &PgwireTransportBenchContext,
     client_count: usize,
 ) -> Result<PgwireClientPool, CassieError> {
+    prepare_pgwire_client_pool(
+        client_count,
+        "SELECT id FROM bench_documents WHERE score >= $1 LIMIT 20",
+        async || connect_pgwire_client(ctx.server.port()).await,
+    )
+    .await
+}
+
+pub async fn prepare_pgwire_client_pool(
+    client_count: usize,
+    sql: &str,
+    mut connect: impl AsyncFnMut() -> Result<
+        (tokio_postgres::Client, tokio::task::JoinHandle<()>),
+        CassieError,
+    >,
+) -> Result<PgwireClientPool, CassieError> {
     assert!(client_count > 0, "pgwire client pool must not be empty");
-    let mut clients = Vec::with_capacity(client_count);
-    let mut connections = Vec::with_capacity(client_count);
-    for index in 0..client_count {
-        let (client, connection) = connect_pgwire_client(ctx.server.port()).await?;
-        let statement = client
-            .prepare("SELECT id FROM bench_documents WHERE score >= $1 LIMIT 20")
-            .await
-            .map_err(|error| CassieError::Execution(error.to_string()))?;
-        clients.push(PgwirePoolClient {
-            client: Arc::new(Mutex::new(client)),
-            statement,
-            score: i32::try_from(index % 16).expect("benchmark score should fit i32"),
-        });
-        connections.push(connection);
+    let mut pool = PgwireClientPool {
+        clients: Vec::with_capacity(client_count),
+        connections: Vec::with_capacity(client_count),
+    };
+    let setup = async {
+        for index in 0..client_count {
+            let (client, connection) = connect().await?;
+            pool.connections.push(connection);
+            let statement = client
+                .prepare(sql)
+                .await
+                .map_err(|error| CassieError::Execution(error.to_string()))?;
+            pool.clients.push(PgwirePoolClient {
+                client: Arc::new(Mutex::new(client)),
+                statement,
+                score: i32::try_from(index % 16).expect("benchmark score should fit i32"),
+            });
+        }
+        Ok(())
     }
-    Ok(PgwireClientPool {
-        clients,
-        connections,
-    })
+    .await;
+    match setup {
+        Ok(()) => Ok(pool),
+        Err(error) => {
+            let _ = pool.shutdown().await;
+            Err(error)
+        }
+    }
 }
 
 pub async fn pgwire_transport_simple_query(ctx: &PgwireTransportBenchContext, sql: &str) -> usize {

@@ -1,18 +1,132 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use cassie::app::Cassie;
+use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
 use cassie_test_support::support_sql::with_test_root_password;
 use tokio::net::{TcpListener, TcpStream};
 
-use super::workloads::{pgwire_listener::PgwireListener, PgwireTransportBenchContext};
+use super::workloads::{
+    pgwire_listener::PgwireListener, prepare_pgwire_client_pool, PgwireTransportBenchContext,
+};
 
 fn fixture() -> (Arc<Cassie>, CassieRuntimeConfig) {
     let config = with_test_root_password(CassieRuntimeConfig::default());
     let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("create memory fixture");
     cassie.startup().expect("start memory fixture");
     (Arc::new(cassie), config)
+}
+
+pub(super) fn pool_client_config(
+    port: u16,
+    config: &CassieRuntimeConfig,
+) -> tokio_postgres::Config {
+    let mut client = tokio_postgres::Config::new();
+    client
+        .host("127.0.0.1")
+        .port(port)
+        .user("root")
+        .password(config.password.as_str())
+        .dbname(&config.database);
+    client
+}
+
+pub(super) async fn tracked_pool_connection(
+    config: &tokio_postgres::Config,
+    drivers: &mut Vec<tokio::task::AbortHandle>,
+) -> (tokio_postgres::Client, tokio::task::JoinHandle<()>) {
+    let (client, connection) = config
+        .connect(tokio_postgres::NoTls)
+        .await
+        .expect("connect the pool client");
+    let connection = tokio::spawn(async move {
+        connection.await.expect("pool client driver");
+    });
+    drivers.push(connection.abort_handle());
+    (client, connection)
+}
+
+#[test]
+fn should_join_prepared_pool_drivers_when_a_later_connection_fails() {
+    // Arrange
+    let runtime = super::workloads::runtime();
+    runtime.block_on(async {
+        let (cassie, config) = fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut server, client, driver) = PgwireListener::start(listener, cassie, &config)
+            .await
+            .expect("start the PostgreSQL listener");
+        let client_config = pool_client_config(server.port(), &config);
+        let mut drivers = Vec::new();
+
+        // Act
+        let error = prepare_pgwire_client_pool(2, "SELECT 1", async || {
+            if drivers.is_empty() {
+                Ok(tracked_pool_connection(&client_config, &mut drivers).await)
+            } else {
+                Err(CassieError::Execution(
+                    "injected pool connection failure".to_owned(),
+                ))
+            }
+        })
+        .await
+        .err()
+        .expect("fail after preparing the first client");
+
+        // Assert
+        assert!(matches!(
+            error,
+            CassieError::Execution(message) if message == "injected pool connection failure"
+        ));
+        assert_eq!(drivers.len(), 1);
+        assert!(
+            drivers[0].is_finished(),
+            "the previously prepared driver was detached"
+        );
+        drop(client);
+        driver.await.expect("join the initial client");
+        server
+            .shutdown()
+            .await
+            .expect("join the PostgreSQL listener");
+    });
+}
+
+#[test]
+fn should_join_the_current_pool_driver_when_preparation_fails() {
+    // Arrange
+    let runtime = super::workloads::runtime();
+    runtime.block_on(async {
+        let (cassie, config) = fixture();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (mut server, client, driver) = PgwireListener::start(listener, cassie, &config)
+            .await
+            .expect("start the PostgreSQL listener");
+        let client_config = pool_client_config(server.port(), &config);
+        let mut drivers = Vec::new();
+
+        // Act
+        let error = prepare_pgwire_client_pool(1, "SELECT id FROM missing_pool_rows", async || {
+            Ok(tracked_pool_connection(&client_config, &mut drivers).await)
+        })
+        .await
+        .err()
+        .expect("fail preparation after the client connected");
+
+        // Assert
+        assert!(matches!(error, CassieError::Execution(_)));
+        assert_eq!(drivers.len(), 1);
+        assert!(
+            drivers[0].is_finished(),
+            "the just-connected driver was detached"
+        );
+        drop(client);
+        driver.await.expect("join the initial client");
+        server
+            .shutdown()
+            .await
+            .expect("join the PostgreSQL listener");
+    });
 }
 
 #[test]

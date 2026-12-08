@@ -165,3 +165,27 @@ fn should_preserve_the_native_recovery_allowance_refusal() {
         Err(CassieError::Native(MidgeError::ResourceLimit(_)))
     ));
 }
+
+#[test]
+fn should_read_the_opted_in_runtime_budget_for_a_direct_storage_open() {
+    // Arrange
+    let env = |key: &str| match key {
+        "CASSIE_STORAGE_MODE" => Some("cloud".to_owned()),
+        "CASSIE_STORAGE_PROVIDER" => Some("sqrzl-s3".to_owned()),
+        "CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES" => Some((64 * MIB).to_string()),
+        "CASSIE_STORAGE_MEMORY_BUDGET_BYTES" => Some((192 * MIB).to_string()),
+        _ => None,
+    };
+
+    // Act
+    let opened = super::open_config_from(Path::new("./unused"), &env)
+        .expect("environment-only cloud settings")
+        .open_options;
+
+    // Assert
+    assert_eq!(opened.memory_budget_bytes(), 192 * MIB);
+    assert_eq!(
+        opened.cloud_wal_recovery_memory_budget_bytes(),
+        Some(64 * MIB)
+    );
+}

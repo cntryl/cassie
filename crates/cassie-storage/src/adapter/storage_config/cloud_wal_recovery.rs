@@ -2,7 +2,9 @@ use std::num::NonZeroUsize;
 
 use cntryl_midge::{MemoryBudget, OpenOptionsBuilder};
 
-use super::{optional_env_value, unsupported, CassieError, OpenOptions, WritePolicy};
+use super::{
+    optional_env_value, storage_mode_from, unsupported, CassieError, OpenOptions, WritePolicy,
+};
 use crate::adapter::native_memory::{
     build_cloud_options_with_flush_cap, build_options_with_limits,
 };
@@ -17,9 +19,7 @@ pub(super) fn build_options(
     memtable: Option<usize>,
     recovery: Option<usize>,
     flush_cap: Option<NonZeroUsize>,
-    read_env: &impl Fn(&str) -> Option<String>,
 ) -> Result<OpenOptions, CassieError> {
-    let recovery = configured_bytes(recovery, read_env, ENV_CLOUD_WAL_RECOVERY_MEMORY)?;
     if let Some(bytes) = recovery {
         // Midge validates the mode, minimum recovery size and native pools.
         builder = builder.cloud_wal_recovery_memory_budget(bytes);
@@ -33,20 +33,30 @@ pub(super) fn build_options(
     if recovery.is_none() {
         return build_cloud_options_with_flush_cap(builder, flush_cap);
     }
-    if let Some(bytes) = configured_bytes(runtime, read_env, ENV_RUNTIME_MEMORY)? {
+    if let Some(bytes) = runtime {
         builder = builder.memory_budget(MemoryBudget::Bytes(bytes));
     }
     build_cloud_options_with_flush_cap(builder, flush_cap)
 }
 
-fn configured_bytes(
-    supplied: Option<usize>,
+pub(super) fn environment_limits(
+    read_env: &impl Fn(&str) -> Option<String>,
+    runtime: Option<usize>,
+) -> Result<(Option<usize>, Option<usize>), CassieError> {
+    let recovery = environment_bytes(read_env, ENV_CLOUD_WAL_RECOVERY_MEMORY)?;
+    let runtime =
+        if runtime.is_none() && recovery.is_some() && storage_mode_from(read_env) == "cloud" {
+            environment_bytes(read_env, ENV_RUNTIME_MEMORY)?
+        } else {
+            runtime
+        };
+    Ok((runtime, recovery))
+}
+
+fn environment_bytes(
     read_env: &impl Fn(&str) -> Option<String>,
     key: &str,
 ) -> Result<Option<usize>, CassieError> {
-    if supplied.is_some() {
-        return Ok(supplied);
-    }
     optional_env_value(read_env, key)?
         .map(|value| {
             value

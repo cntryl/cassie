@@ -80,6 +80,23 @@ fn open_config_from(
     open_config_from_with_memory_limits(data_dir, read_env, None, None)
 }
 
+pub(super) fn open_config_with_environment_memory_limits(
+    data_dir: &Path,
+    budget: Option<usize>,
+    memtable: Option<usize>,
+    cloud_flush_cap: Option<NonZeroUsize>,
+    on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
+) -> Result<StorageConfig, CassieError> {
+    open_config_from_with_lease_loss(
+        data_dir,
+        &|key| env::var(key).ok(),
+        budget,
+        memtable,
+        cloud_flush_cap,
+        on_lease_loss,
+    )
+}
+
 pub(super) fn open_config_with_memory_limits(
     data_dir: &Path,
     budget: Option<usize>,
@@ -116,12 +133,13 @@ fn open_config_from_with_lease_loss(
     cloud_flush_cap: Option<NonZeroUsize>,
     on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
 ) -> Result<StorageConfig, CassieError> {
+    let (budget, recovery) = cloud_wal_recovery::environment_limits(read_env, budget)?;
     open_config_from_with_cloud_wal_recovery(
         data_dir,
         read_env,
         budget,
         memtable,
-        None,
+        recovery,
         cloud_flush_cap,
         on_lease_loss,
     )
@@ -183,7 +201,6 @@ fn open_config_from_with_cloud_wal_recovery(
         memtable,
         cloud_wal_recovery,
         cloud_flush_cap,
-        read_env,
     )?;
     Ok(StorageConfig {
         open_options,

@@ -258,7 +258,6 @@ async fn start_rebuild(cassie: &Cassie) -> (wire::PgwireServer, TcpStream, TcpSt
 }
 
 async fn stage_rebuild(writer: &mut TcpStream) {
-    command(writer, "BEGIN", "BEGIN", b'T').await;
     command(writer, REBUILD_TABLE, "CREATE TABLE", b'T').await;
     command(writer, REBUILD_INDEX, "CREATE INDEX", b'T').await;
     command(
@@ -281,6 +280,7 @@ fn should_publish_a_new_projection_table_and_column_index_together() {
         let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
 
         // Act
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
         stage_rebuild(&mut writer).await;
         let owned_catalog = scalar(&mut writer, REBUILD_CATALOG, b'T').await;
         let before_catalog = scalar(&mut reader, REBUILD_CATALOG, b'I').await;
@@ -324,6 +324,7 @@ fn should_discard_a_new_projection_table_and_column_index_on_rollback() {
         let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
 
         // Act
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
         stage_rebuild(&mut writer).await;
         command(&mut writer, "ROLLBACK", "ROLLBACK", b'I').await;
         let owned_catalog = scalar(&mut writer, REBUILD_CATALOG, b'I').await;
@@ -361,6 +362,68 @@ fn should_refuse_a_transactional_column_index_on_a_preexisting_table() {
         assert_eq!(wire::error_code(&refused).as_deref(), Some("0A000"));
         assert_eq!(ready_status(&refused), Some(b'E'));
         assert_eq!(scalar(&mut reader, REBUILD_CATALOG, b'I').await, "1");
+
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        command(
+            &mut writer,
+            "ALTER TABLE repro.rebuild_items RENAME TO renamed_items",
+            "ALTER TABLE",
+            b'T',
+        )
+        .await;
+        let renamed = query(
+            &mut writer,
+            "CREATE INDEX renamed_counts ON repro.renamed_items USING column (is_active)",
+        )
+        .await;
+        command(&mut writer, "ROLLBACK", "ROLLBACK", b'I').await;
+        assert_eq!(wire::error_code(&renamed).as_deref(), Some("0A000"));
+        assert_eq!(ready_status(&renamed), Some(b'E'));
+        assert_eq!(scalar(&mut reader, REBUILD_CATALOG, b'I').await, "1");
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_replace_the_old_projection_table_and_column_index_on_rebuild() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+        command(&mut writer, REBUILD_TABLE, "CREATE TABLE", b'I').await;
+        command(&mut writer, REBUILD_INDEX, "CREATE INDEX", b'I').await;
+        command(
+            &mut writer,
+            "INSERT INTO repro.rebuild_items VALUES \
+             ('west', '10000000-0000-0000-0000-000000000099', false)",
+            "INSERT 0 1",
+            b'I',
+        )
+        .await;
+        let all_rows = "SELECT count(*) FROM repro.rebuild_items";
+
+        // Act
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        command(
+            &mut writer,
+            "DROP TABLE repro.rebuild_items",
+            "DROP TABLE",
+            b'T',
+        )
+        .await;
+        stage_rebuild(&mut writer).await;
+        let before = scalar(&mut reader, all_rows, b'I').await;
+        let before_filtered = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+        command(&mut writer, "COMMIT", "COMMIT", b'I').await;
+        let after = scalar(&mut reader, all_rows, b'I').await;
+        let after_filtered = scalar(&mut reader, REBUILD_COUNT, b'I').await;
+
+        // Assert
+        assert_eq!(before, "1");
+        assert_eq!(before_filtered, "0");
+        assert_eq!(after, "3");
+        assert_eq!(after_filtered, "1");
+        assert_eq!(scalar(&mut reader, REBUILD_CATALOG, b'I').await, "2");
         server.stop().await;
     });
 }

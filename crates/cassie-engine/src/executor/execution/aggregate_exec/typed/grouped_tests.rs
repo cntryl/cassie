@@ -516,3 +516,39 @@ fn should_decline_ordered_aggregates_with_heap_owned_states() {
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }
+
+#[test]
+fn should_preserve_the_session_in_an_ordered_aggregate_filter() {
+    // Arrange
+    let (cassie, session) = fixture_with_workers(2);
+    for sql in [
+        "CREATE TABLE flags (g INT, flag BOOLEAN)",
+        "INSERT INTO flags (g, flag) VALUES (2, true), (1, true), (1, false)",
+        "CREATE SEQUENCE ordered_filter_seq START WITH 7",
+        "SELECT nextval('ordered_filter_seq')",
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("prepare the session-dependent filter fixture");
+    }
+    let sql = "SELECT g, bool_and(flag) FILTER (WHERE currval('ordered_filter_seq') = 7)                FROM flags GROUP BY g ORDER BY g";
+    let ordered = plan(&cassie, &session, sql);
+    let controls = controls(&cassie);
+
+    // Act
+    let typed = try_execute(&cassie, Some(&session), &ordered, &[], &controls);
+    let result = cassie.execute_sql(&session, sql, vec![]);
+
+    // Assert
+    assert!(typed
+        .expect("decline the session-dependent filter")
+        .is_none());
+    assert_eq!(
+        result.expect("evaluate the filter with the session").rows(),
+        [
+            vec![Value::Int64(1), Value::Bool(false)],
+            vec![Value::Int64(2), Value::Bool(true)],
+        ]
+    );
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

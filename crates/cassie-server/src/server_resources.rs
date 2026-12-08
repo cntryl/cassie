@@ -33,7 +33,7 @@ pub(super) fn configure(
         config,
         memory_limit,
         parallelism,
-        Midge::automatic_memory_budget_bytes,
+        || Midge::automatic_memory_budget_bytes().map_err(CassieError::from),
         cloud_storage,
     )?;
     if let Some(memory_limit) = memory_limit {

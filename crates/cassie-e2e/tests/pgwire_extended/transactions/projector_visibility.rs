@@ -427,3 +427,49 @@ fn should_replace_the_old_projection_table_and_column_index_on_rebuild() {
         server.stop().await;
     });
 }
+
+async fn extended_create_rebuild_index(writer: &mut TcpStream) -> Frames {
+    wire::write_frames(
+        writer,
+        vec![
+            wire::parse_frame("", REBUILD_INDEX),
+            wire::bind_frame("", "", &[]),
+            wire::execute_frame(""),
+            wire::sync_frame(),
+        ],
+    )
+    .await;
+    wire::read_frames_until_ready_within(writer, DEADLINE).await
+}
+
+#[test]
+fn should_restore_the_new_table_without_its_extended_column_index_at_savepoint() {
+    // Arrange
+    run(async {
+        let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
+        let (server, mut writer, mut reader) = start_rebuild(&cassie).await;
+        command(&mut writer, "BEGIN", "BEGIN", b'T').await;
+        command(&mut writer, REBUILD_TABLE, "CREATE TABLE", b'T').await;
+        command(&mut writer, "SAVEPOINT table_only", "SAVEPOINT", b'T').await;
+
+        // Act
+        let first_index = extended_create_rebuild_index(&mut writer).await;
+        let created = scalar(&mut writer, REBUILD_CATALOG, b'T').await;
+        command(&mut writer, "ROLLBACK TO table_only", "ROLLBACK", b'T').await;
+        let restored = scalar(&mut writer, REBUILD_CATALOG, b'T').await;
+        let recreated_index = extended_create_rebuild_index(&mut writer).await;
+        command(&mut writer, "COMMIT", "COMMIT", b'I').await;
+        let published = scalar(&mut reader, REBUILD_CATALOG, b'I').await;
+
+        // Assert
+        for frames in [first_index, recreated_index] {
+            assert_eq!(wire::error_code(&frames), None, "{frames:?}");
+            assert_eq!(command_tag(&frames).as_deref(), Some("CREATE INDEX"));
+            assert_eq!(ready_status(&frames), Some(b'T'));
+        }
+        assert_eq!(created, "2");
+        assert_eq!(restored, "1");
+        assert_eq!(published, "2");
+        server.stop().await;
+    });
+}

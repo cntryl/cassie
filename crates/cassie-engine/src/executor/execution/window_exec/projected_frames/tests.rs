@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::CassieError;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::executor::execution::entrypoints::{enter_statement_read, statement_read_controls};
 use crate::runtime::QueryCancellationHandle;

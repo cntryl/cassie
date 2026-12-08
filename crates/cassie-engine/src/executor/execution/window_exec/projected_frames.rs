@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::mem::size_of;
 
-use crate::app::{Cassie, CassieError, CassieSession, SessionRowCursor};
+use crate::app::{Cassie, CassieSession, SessionRowCursor};
 use crate::catalog::{CollectionSchema, CollectionStorageMode, FunctionMeta};
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::typed_batch::relational_diagnostics;

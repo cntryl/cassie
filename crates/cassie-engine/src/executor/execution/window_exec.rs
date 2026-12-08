@@ -24,6 +24,7 @@ mod keys_owner_tests;
 mod partition;
 #[cfg(test)]
 mod partition_tests;
+pub(super) mod projected_frames;
 mod stable_order;
 use admitted::AdmittedWindowBuffer;
 use keys::{

@@ -6,9 +6,9 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 1935 |
 | Rust files | 1896 |
-| Rust test declarations | 12126 |
+| Rust test declarations | 12130 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12153 |
+| Static Rust registration instances | 12157 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -28,7 +28,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | Owner | Source declarations | Review required |
 | --- | ---: | ---: |
 | [analytics](inventory/analytics.md) | 199 | 0 |
-| [bench_diagnostics](inventory/bench_diagnostics.md) | 47 | 1 |
+| [bench_diagnostics](inventory/bench_diagnostics.md) | 49 | 1 |
 | [bench_operations](inventory/bench_operations.md) | 16 | 0 |
 | [catalog_security](inventory/catalog_security.md) | 663 | 0 |
 | [columnar_surface](inventory/columnar_surface.md) | 100 | 0 |
@@ -65,7 +65,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [sql_derived_sources](inventory/sql_derived_sources.md) | 7 | 0 |
 | [sql_exists_subqueries](inventory/sql_exists_subqueries.md) | 68 | 0 |
 | [sql_mutations](inventory/sql_mutations.md) | 824 | 0 |
-| [sql_queries](inventory/sql_queries.md) | 2151 | 0 |
+| [sql_queries](inventory/sql_queries.md) | 2153 | 0 |
 | [sql_relation_identifiers](inventory/sql_relation_identifiers.md) | 8 | 0 |
 | [sql_set_operations](inventory/sql_set_operations.md) | 12 | 0 |
 | [storage_indexes](inventory/storage_indexes.md) | 308 | 0 |

@@ -193,6 +193,15 @@ pub(crate) fn run_with_session_parameter_oids_for_operation(
     let statement_controls = select_read_controls(cassie, session, &plan.logical, controls)?;
     let controls = &statement_controls;
     let (_read_scope, _overlay_scope) = enter_statement_read(controls);
+    if let Some(result) = super::window_exec::projected_frames::try_run(
+        cassie,
+        session,
+        &plan.logical,
+        &user_functions,
+        controls,
+    )? {
+        return Ok(result);
+    }
     let mut cte_context = CteContext::new();
     let env = plan_execution_env_with_parameter_oids(
         cassie,

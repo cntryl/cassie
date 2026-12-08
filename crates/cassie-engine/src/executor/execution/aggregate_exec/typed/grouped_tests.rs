@@ -484,3 +484,35 @@ fn should_release_ordered_row_groups_when_a_later_batch_exceeds_the_budget() {
     assert_eq!(after.runtime.active_operator_workers, 0);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_decline_ordered_aggregates_with_heap_owned_states() {
+    // Arrange
+    let (cassie, session) = fixture_with_workers(2);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE heap_groups (g TEXT, payload TEXT, n NUMERIC)",
+            vec![],
+        )
+        .expect("declare heap-owned aggregate inputs");
+    let controls = controls(&cassie);
+
+    // Act
+    for function in ["MIN(payload)", "MAX(payload)", "SUM(n)", "AVG(n)"] {
+        let ordered = plan(
+            &cassie,
+            &session,
+            &format!("SELECT g, {function} FROM heap_groups GROUP BY g ORDER BY g"),
+        );
+        let result = try_execute(&cassie, Some(&session), &ordered, &[], &controls)
+            .expect("heap-owned aggregate uses the existing path");
+
+        // Assert
+        assert!(
+            result.is_none(),
+            "typed ordered aggregate retained {function}"
+        );
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+}

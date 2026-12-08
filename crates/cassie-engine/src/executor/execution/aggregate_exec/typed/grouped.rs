@@ -2,9 +2,8 @@
 //!
 //! Each batch folds into per-group aggregate states and is released before the
 //! next one is read, so live memory follows the number of groups, not input
-//! rows. Lanes fold serially in row order, so SUM and AVG over floats and
-//! integer overflow behave exactly like the row path, and groups finish in the
-//! row path's semantic key order.
+//! rows. Order-sensitive states fold serially. Independent, merge-safe
+//! batches may fold in a worker wave and merge in source order.
 use super::group_key::{group_bytes, lane_key, supported_count_input, supported_key};
 use super::{float_input, input_supported, predicate, PreparedSpecs, State};
 use crate::app::{Cassie, CassieSession};
@@ -14,6 +13,7 @@ use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
 use crate::executor::execution::aggregate_exec::output_owner;
 use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::scan::{Partitioning, TypedScanStream};
+use crate::executor::sort;
 use crate::executor::typed_batch::{check_controls, Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
@@ -118,7 +118,7 @@ pub(super) fn execute(
     let requested = cassie.runtime.limits().parallel_aggregation_workers.max(1);
     let mut fallback = DISPATCH;
     let mut parallel = None;
-    match stream.partitioning(requested)? {
+    let row_stream = match stream.partitioning(requested)? {
         Some(Partitioning::Parallel(scan)) => {
             parallel = Some(super::vector_waves::consume_grouped(
                 &scan,
@@ -128,9 +128,28 @@ pub(super) fn execute(
                 params,
                 controls,
             )?);
+            false
         }
-        Some(Partitioning::Serial(label)) if requested > 1 => fallback = label,
-        _ => {}
+        Some(Partitioning::Serial(label)) => {
+            if requested > 1 {
+                fallback = label;
+            }
+            false
+        }
+        None => true,
+    };
+    if row_stream && !plan.order.is_empty() {
+        let waves = super::workers::consume_grouped(
+            cassie,
+            &mut stream,
+            &shape,
+            &mut groups,
+            plan,
+            params,
+            controls,
+        )?;
+        fallback = waves.fallback;
+        parallel = Some(waves);
     }
     if parallel.is_none() {
         while let Some(batch) = stream.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
@@ -142,7 +161,7 @@ pub(super) fn execute(
         }
     }
     check_controls(controls)?;
-    let rows = shape.finish(groups, controls)?;
+    let rows = shape.finish(groups, controls, !plan.order.is_empty())?;
     let rows = if let Some(having) = &plan.having {
         let having = super::super::rewrite_aggregate_expr(having, &plan.group_by);
         let filtered = crate::executor::filter::filter_batches_with_controls(
@@ -158,8 +177,21 @@ pub(super) fn execute(
             filtered.into_iter().flatten().collect(),
             shape.public_output_count,
         )
-    } else {
+    } else if plan.order.is_empty() {
         rows
+    } else {
+        sort::sort_rows_with_controls(
+            rows,
+            &sort::EvalInput {
+                order: &plan.order,
+                projection: &[],
+                params,
+                search_context: None,
+                user_functions: &std::collections::HashMap::new(),
+                session,
+            },
+            controls,
+        )?
     };
     check_controls(controls)?;
     if let Some(waves) = parallel.filter(|waves| waves.workers > 1) {
@@ -332,6 +364,7 @@ impl Shape {
         &self,
         groups: Groups,
         controls: &QueryExecutionControls,
+        ordered_output: bool,
     ) -> Result<Vec<BatchRow>, QueryError> {
         let Groups { map, mut memory } = groups;
         let ordered = map.into_sorted_entries()?.into_iter();
@@ -364,7 +397,11 @@ impl Shape {
                 memory.add(value_clone_bytes(value)?)?;
                 entries.push((name.clone(), value.clone()));
             }
-            rows.push(BatchRow::from_projected_values(entries));
+            let row = BatchRow::from_projected_values(entries);
+            if ordered_output {
+                memory.add(row.pending_lookup_bytes()?)?;
+            }
+            rows.push(row);
         }
         output_owner::retain_outputs(rows, memory, Vec::new(), controls)
     }

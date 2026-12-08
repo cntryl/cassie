@@ -19,6 +19,7 @@ impl Cassie {
         super::session_schema::resolved_search_path(&self.catalog, database, session)
     }
 
+    #[must_use]
     pub fn binding_context_for_session(
         &self,
         session: Option<&CassieSession>,

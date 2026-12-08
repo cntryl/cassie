@@ -4,7 +4,7 @@ use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
 
-use super::column_fixture::IsolatedColumnFixture;
+use super::owned_fixture::OwnedQueryFixture;
 use super::workloads::{BenchContext, COLUMN_SCALING_SQL};
 
 fn prepare_local_column_context(path: PathBuf) -> Result<BenchContext, CassieError> {
@@ -41,7 +41,7 @@ fn should_keep_the_mixed_column_fixture_through_measurement() {
     let path = std::env::temp_dir().join(format!("cassie-tier5-column-{}", uuid::Uuid::new_v4()));
 
     // Act
-    let fixture = IsolatedColumnFixture::prepare(path.clone(), prepare_local_column_context)
+    let fixture = OwnedQueryFixture::prepare(path.clone(), prepare_local_column_context)
         .expect("column case shares the scaling owner with a non-column case");
     assert_column_measurement(fixture.context());
     drop(fixture);
@@ -57,7 +57,7 @@ fn should_clean_the_mixed_column_fixture_after_a_measurement_panics() {
 
     // Act
     let error = std::panic::catch_unwind(|| {
-        let fixture = IsolatedColumnFixture::prepare(path.clone(), prepare_local_column_context)
+        let fixture = OwnedQueryFixture::prepare(path.clone(), prepare_local_column_context)
             .expect("mixed owner needs an isolated column fixture");
         assert_column_measurement(fixture.context());
         std::panic::panic_any("injected measurement failure");
@@ -78,7 +78,7 @@ fn should_clean_the_mixed_column_fixture_after_setup_fails() {
     let path = std::env::temp_dir().join(format!("cassie-tier5-setup-{}", uuid::Uuid::new_v4()));
 
     // Act
-    let result = IsolatedColumnFixture::prepare(path.clone(), |dir| {
+    let result = OwnedQueryFixture::prepare(path.clone(), |dir| {
         let context = prepare_local_column_context(dir)?;
         assert_column_measurement(&context);
         Err(CassieError::Execution(

@@ -5,13 +5,13 @@ use cassie::app::CassieError;
 use super::fixture_dir::FixtureDir;
 use super::workloads::BenchContext;
 
-pub(super) struct IsolatedColumnFixture {
+pub(super) struct OwnedQueryFixture {
     context: BenchContext,
     // Field drop order closes the storage owner before removing its files.
     _directory: FixtureDir,
 }
 
-impl IsolatedColumnFixture {
+impl OwnedQueryFixture {
     pub(super) fn prepare(
         path: PathBuf,
         build: impl FnOnce(PathBuf) -> Result<BenchContext, CassieError>,
@@ -29,7 +29,7 @@ impl IsolatedColumnFixture {
     }
 }
 
-impl Drop for IsolatedColumnFixture {
+impl Drop for OwnedQueryFixture {
     fn drop(&mut self) {
         self.context.cassie.shutdown();
     }

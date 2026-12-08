@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::future::{ready, Ready};
+use std::path::PathBuf;
 
 use cassie::app::{Cassie, CassieError, ProjectionReplayBatch, ProjectionReplayEvent};
 use cassie::catalog::ProjectionMeta;
@@ -44,14 +45,14 @@ impl PreparedProjectionReplayBatches {
     }
 }
 
-pub fn query_scaling_context(
-    label: &str,
+pub fn query_scaling_context_in_dir(
+    path: PathBuf,
     dataset_rows: usize,
     aggregation_workers: usize,
     prepare_joins: bool,
 ) -> Ready<Result<BenchContext, CassieError>> {
     let context =
-        super::context::scaling_query_context_now(label, dataset_rows, aggregation_workers)
+        super::context::scaling_query_context_in_dir(path, dataset_rows, aggregation_workers)
             .and_then(|context| {
                 if prepare_joins {
                     super::join_context::prepare_scaling_join_collections(&context, dataset_rows)?;

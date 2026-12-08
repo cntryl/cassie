@@ -174,17 +174,15 @@ fn scalar_context_with_runtime(
     ))
 }
 
-pub(super) fn scaling_query_context_now(
-    label: &str,
+pub(super) fn scaling_query_context_in_dir(
+    path: PathBuf,
     dataset_rows: usize,
     aggregation_workers: usize,
 ) -> Result<BenchContext, CassieError> {
-    scaling_query_context_with_mode_now(
-        label,
-        dataset_rows,
-        aggregation_workers,
-        BenchmarkStorageMode::Default,
-    )
+    configure_benchmark_environment();
+    context_with_index_options_in_dir(path, dataset_rows, BenchIndexOptions::scalar(), |config| {
+        configure_scaling_query_runtime(config, dataset_rows, aggregation_workers);
+    })
 }
 
 pub(super) fn scaling_query_disk_context_now(

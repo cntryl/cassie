@@ -132,11 +132,10 @@ fn frame<'a>(
     else {
         return None;
     };
-    let first = match function.name.as_str() {
-        "first_value" => true,
-        "last_value" => false,
-        _ => return None,
-    };
+    let first = function.name.eq_ignore_ascii_case("first_value");
+    if !first && !function.name.eq_ignore_ascii_case("last_value") {
+        return None;
+    }
     let [Expr::Column(argument)] = function.args.as_slice() else {
         return None;
     };

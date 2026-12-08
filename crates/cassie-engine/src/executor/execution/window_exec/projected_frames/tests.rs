@@ -171,9 +171,9 @@ fn should_refuse_the_projected_window_below_its_peak_and_release_owners() {
     let (cassie, session, _) = fixture();
     let statement = crate::sql::parse_statement(
         "SELECT category, score,
-            first_value(score) OVER (PARTITION BY category ORDER BY score
+            FIRST_VALUE(score) OVER (PARTITION BY category ORDER BY score
                 ROWS BETWEEN CURRENT ROW AND CURRENT ROW) AS first_score,
-            last_value(score) OVER (PARTITION BY category ORDER BY score
+            LAST_VALUE(score) OVER (PARTITION BY category ORDER BY score
                 ROWS BETWEEN CURRENT ROW AND CURRENT ROW) AS last_score
          FROM frame_source ORDER BY category, score, sort_id",
     )

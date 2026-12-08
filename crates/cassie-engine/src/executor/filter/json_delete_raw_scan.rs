@@ -23,6 +23,8 @@ pub(super) mod extract;
 pub(super) mod nested_containment;
 #[path = "json_delete_raw_object.rs"]
 mod object;
+#[path = "json_format_ordered.rs"]
+pub(super) mod ordered_format;
 #[path = "json_delete_raw_render.rs"]
 pub(in crate::executor::filter) mod render;
 

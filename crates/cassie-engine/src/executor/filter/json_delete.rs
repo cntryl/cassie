@@ -16,6 +16,10 @@ mod compatibility_tests;
 #[path = "json_delete_raw_scan.rs"]
 mod raw_scan;
 
+pub(super) use raw_scan::ordered_format::{
+    format as format_ordered_document, Format as DocumentFormat,
+};
+
 #[path = "json_delete_owned_path.rs"]
 pub(super) mod owned_path;
 

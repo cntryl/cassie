@@ -186,9 +186,9 @@
     ],
     "files": 1935,
     "rust_files": 1896,
-    "rust_test_declarations": 12125,
+    "rust_test_declarations": 12126,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12152,
+    "registered_rust_instances": 12153,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -227561,11 +227561,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/types/json/mutation_native.rs::should_keep_literal_json_member_names_when_stripping_nulls_and_formatting",
+      "name": "should_keep_literal_json_member_names_when_stripping_nulls_and_formatting",
+      "current_file": "tests/pgwire_extended/types/json/mutation_native.rs",
+      "line": 86,
+      "end_line": 123,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_type_json_scalar_documents::mutation_native::should_keep_literal_json_member_names_when_stripping_nulls_and_formatting"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "types/json",
+        "directory": "tests/pgwire_extended/types/json",
+        "file": "tests/pgwire_extended/types/json/mutation_native.rs",
+        "basis": "canonical_domain_path",
+        "review": "recommended",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/types/json/mutation_native.rs::should_preserve_exact_jsonb_pretty_output_given_wide_numbers_when_document_nulls_are_formatted",
       "name": "should_preserve_exact_jsonb_pretty_output_given_wide_numbers_when_document_nulls_are_formatted",
       "current_file": "tests/pgwire_extended/types/json/mutation_native.rs",
-      "line": 86,
-      "end_line": 106,
+      "line": 126,
+      "end_line": 146,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -227595,8 +227626,8 @@
       "id": "tests/pgwire_extended/types/json/mutation_native.rs::should_preserve_reserved_looking_objects_through_jsonb_mutations",
       "name": "should_preserve_reserved_looking_objects_through_jsonb_mutations",
       "current_file": "tests/pgwire_extended/types/json/mutation_native.rs",
-      "line": 109,
-      "end_line": 131,
+      "line": 149,
+      "end_line": 171,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -394183,9 +394214,9 @@
       "current_file": "tests/pgwire_extended/types/json/mutation_native.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 131,
-      "sha256": "29606f0aa45c6fe71bb677dc5b1d62275f9f5c2da32f5c1d035b0776128b467f",
-      "test_declarations": 5,
+      "lines": 171,
+      "sha256": "9c7a5c566af98d6ee2ed3a757f092094c359a0ec70c42a46d1fddbb553ffa298",
+      "test_declarations": 6,
       "registered_suites": [
         "pgwire_types"
       ],

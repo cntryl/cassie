@@ -114,7 +114,7 @@ impl TransportStorage {
             context.cassie.shutdown();
             drop(context);
         }
-        if let Some(storage) = self.native.take() {
+        let (removal, phase) = if let Some(storage) = self.native.take() {
             // A timed-out listener can still have a connection dropping its storage owner.
             storage
                 .shutdown_owned_for_test(Duration::from_secs(5))
@@ -124,12 +124,19 @@ impl TransportStorage {
                         path.display()
                     ))
                 })?;
-        }
-        match std::fs::remove_dir_all(&path) {
+            (std::fs::remove_dir_all(&path), "after native shutdown")
+        } else {
+            // A constructor error can leave native files before the observer runs.
+            (
+                std::fs::remove_dir(&path),
+                "before observing native storage",
+            )
+        };
+        match removal {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(CassieError::Execution(format!(
-                "could not remove transport directory {}: {error}",
+                "retained transport directory {} {phase} ({error})",
                 path.display()
             ))),
         }

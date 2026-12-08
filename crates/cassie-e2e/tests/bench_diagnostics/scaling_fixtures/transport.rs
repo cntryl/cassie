@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cassie::app::{Cassie, CassieError};
-use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie::config::{
+    CassieRuntimeConfig, EmbeddingsRuntimeConfig, ExecutionResultCacheEnabled, LocalRuntimeConfig,
+};
 use cassie_test_support::support_sql::with_test_root_password;
 use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 use tokio::net::TcpListener;
@@ -267,4 +269,62 @@ fn should_keep_partial_scalar_files_while_another_native_owner_is_live() {
     ));
     assert!(path.is_dir());
     drop(surviving_owner.expect("scalar setup opened native storage"));
+}
+
+#[test]
+fn should_keep_native_files_when_local_construction_fails_before_observation() {
+    // Arrange
+    let runtime = runtime();
+    let directory = IsolatedDataDir::new("tier5-transport-constructor-failure");
+    let path = directory.path().join("transport");
+    std::fs::create_dir_all(&path).expect("allocate the empty benchmark directory");
+    let mut config = config();
+    config.embeddings = EmbeddingsRuntimeConfig::Local(LocalRuntimeConfig {
+        model: String::new(),
+        dimensions: 2,
+    });
+    let mut observed = false;
+
+    // Act
+    let failure = TransportFixture::prepare(&runtime, path.clone(), None, |path, observe_open| {
+        disk_context(path, &config, |cassie| {
+            observed = true;
+            observe_open(cassie);
+        })
+    })
+    .err()
+    .expect("return the original local constructor error");
+
+    // Assert
+    assert!(matches!(
+        failure,
+        CassieError::InvalidEmbedding(message) if message == "local embedding model is required"
+    ));
+    assert!(!observed, "the constructor returned an opened Cassie");
+    assert!(path.join("FORMAT").is_file(), "native files were removed");
+}
+
+#[test]
+fn should_remove_the_empty_directory_when_local_construction_refuses_configuration() {
+    // Arrange
+    let runtime = runtime();
+    let directory = IsolatedDataDir::new("tier5-transport-preopen-failure");
+    let path = directory.path().join("transport");
+    std::fs::create_dir_all(&path).expect("allocate the empty benchmark directory");
+    let mut config = config();
+    config.limits.pgwire_max_connections = usize::MAX;
+
+    // Act
+    let failure = TransportFixture::prepare(&runtime, path.clone(), None, |path, observe_open| {
+        disk_context(path, &config, observe_open)
+    })
+    .err()
+    .expect("return the original local configuration error");
+
+    // Assert
+    assert!(matches!(
+        failure,
+        CassieError::Configuration(message) if message.contains("CASSIE_PGWIRE_MAX_CONNECTIONS")
+    ));
+    assert!(!path.exists(), "the empty directory was retained");
 }

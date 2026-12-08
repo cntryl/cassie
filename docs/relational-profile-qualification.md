@@ -79,7 +79,7 @@ Boolean result OID 16.
 The same baseline passed the locked native-regex and interpreted-ARE
 cancellation witnesses, bounded argument/cache admission, result-size
 refusal and cleanup. The cancellation witnesses require `57014`, zero
-data rows and command-complete frames, and same-session recovery.
+`DataRow` and zero `CommandComplete` frames, and same-session recovery.
 
 [Pattern admission and cancellation record](testing/pattern-predicate-validation.md)
 · [Owner #1747](https://github.com/cntryl/cassie/issues/1747)

@@ -171,9 +171,9 @@ fn should_refuse_the_projected_window_below_its_peak_and_release_owners() {
     let (cassie, session, _) = fixture();
     let statement = crate::sql::parse_statement(
         "SELECT category, score,
-            FIRST_VALUE(score) OVER (PARTITION BY category ORDER BY score
+            first_value(score) OVER (PARTITION BY category ORDER BY score
                 ROWS BETWEEN CURRENT ROW AND CURRENT ROW) AS first_score,
-            LAST_VALUE(score) OVER (PARTITION BY category ORDER BY score
+            last_value(score) OVER (PARTITION BY category ORDER BY score
                 ROWS BETWEEN CURRENT ROW AND CURRENT ROW) AS last_score
          FROM frame_source ORDER BY category, score, sort_id",
     )
@@ -181,6 +181,7 @@ fn should_refuse_the_projected_window_below_its_peak_and_release_owners() {
     let plan =
         super::super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
             .expect("plan the direct framed window");
+    assert!(Selection::from_plan(&plan).is_some(), "compact window plan");
     let run = |controls: &QueryExecutionControls| {
         let statement = statement_read_controls(&cassie, Some(&session), controls)
             .expect("capture statement read");

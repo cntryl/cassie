@@ -166,37 +166,14 @@ pub(super) fn execute(
     }
     check_controls(controls)?;
     let rows = shape.finish(groups, controls, !plan.order.is_empty())?;
-    let rows = if let Some(having) = &plan.having {
-        let having = super::super::rewrite_aggregate_expr(having, &plan.group_by);
-        let filtered = crate::executor::filter::filter_batches_with_controls(
-            batch::chunk_rows(rows, DEFAULT_BATCH_SIZE),
-            &having,
-            params,
-            None,
-            &std::collections::HashMap::new(),
-            session,
-            controls,
-        )?;
-        public_rows(
-            filtered.into_iter().flatten().collect(),
-            shape.public_output_count,
-        )
-    } else if plan.order.is_empty() {
-        rows
-    } else {
-        sort::sort_rows_with_controls(
-            rows,
-            &sort::EvalInput {
-                order: &plan.order,
-                projection: &[],
-                params,
-                search_context: None,
-                user_functions: &std::collections::HashMap::new(),
-                session,
-            },
-            controls,
-        )?
-    };
+    let rows = finish_outputs(
+        rows,
+        plan,
+        shape.public_output_count,
+        params,
+        session,
+        controls,
+    )?;
     check_controls(controls)?;
     if let Some(waves) = parallel.filter(|waves| waves.workers > 1) {
         cassie.runtime.record_parallel_aggregation(
@@ -216,6 +193,47 @@ pub(super) fn execute(
         peak_admitted_query_bytes = controls.peak_query_memory_bytes(),
     );
     Ok(Some(rows))
+}
+
+fn finish_outputs(
+    rows: Vec<BatchRow>,
+    plan: &LogicalPlan,
+    public_output_count: usize,
+    params: &[Value],
+    session: Option<&CassieSession>,
+    controls: &QueryExecutionControls,
+) -> Result<Vec<BatchRow>, QueryError> {
+    if let Some(having) = &plan.having {
+        let having = super::super::rewrite_aggregate_expr(having, &plan.group_by);
+        let filtered = crate::executor::filter::filter_batches_with_controls(
+            batch::chunk_rows(rows, DEFAULT_BATCH_SIZE),
+            &having,
+            params,
+            None,
+            &std::collections::HashMap::new(),
+            session,
+            controls,
+        )?;
+        Ok(public_rows(
+            filtered.into_iter().flatten().collect(),
+            public_output_count,
+        ))
+    } else if plan.order.is_empty() {
+        Ok(rows)
+    } else {
+        sort::sort_rows_with_controls(
+            rows,
+            &sort::EvalInput {
+                order: &plan.order,
+                projection: &[],
+                params,
+                search_context: None,
+                user_functions: &std::collections::HashMap::new(),
+                session,
+            },
+            controls,
+        )
+    }
 }
 
 fn public_rows(rows: Vec<BatchRow>, count: usize) -> Vec<BatchRow> {

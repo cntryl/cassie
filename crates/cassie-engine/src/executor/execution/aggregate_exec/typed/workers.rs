@@ -122,7 +122,10 @@ pub(super) fn consume_grouped(
     // A single look-ahead batch is the existing typed dispatch floor.
     // If there is no room for that floor per lane, stream serially before
     // advancing the cursor. Each actual batch and local group remains governed.
-    let mut workers = guard.as_ref().map_or(1, |guard| guard.workers());
+    let mut workers = match &guard {
+        Some(guard) => guard.workers(),
+        None => 1,
+    };
     let minimum = add(
         wave_bytes::<Groups>(workers)?,
         mul(

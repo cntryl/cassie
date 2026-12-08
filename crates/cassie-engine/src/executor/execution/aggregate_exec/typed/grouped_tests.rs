@@ -325,11 +325,11 @@ fn should_sort_nullable_groups_in_the_requested_order_and_decline_alias_collisio
         &session,
         "SELECT g, COUNT(*) AS c FROM facts GROUP BY g ORDER BY g DESC NULLS FIRST",
     );
-    let ambiguous = plan(
-        &cassie,
-        &session,
-        "SELECT g, COUNT(*) AS g FROM facts GROUP BY g ORDER BY g",
-    );
+    let mut ambiguous = ordered.clone();
+    let SelectItem::Function { alias, .. } = &mut ambiguous.projection[1] else {
+        panic!("expected a count projection");
+    };
+    *alias = Some("g".to_owned());
     let controls = controls(&cassie);
 
     // Act

@@ -65,20 +65,21 @@ fn should_admit_framed_value_windows_without_retaining_unselected_payloads() {
         config,
     );
     let collection = support::canonical_test_collection(&fixture.cassie, "frame_reads");
+    let rows_per_category = 20;
     let payload = "x".repeat(2048);
     fixture
         .cassie
         .midge
         .put_documents(
             &collection,
-            (0_i64..48)
+            (0_i64..2 * rows_per_category)
                 .map(|index| {
                     (
                         Some(format!("row-{index:02}")),
                         serde_json::json!({
-                            "id": format!("result-{:02}", 47 - index),
-                            "category": if index < 24 { "a" } else { "b" },
-                            "score": (index % 24) / 2,
+                            "id": format!("result-{:02}", 2 * rows_per_category - 1 - index),
+                            "category": if index < rows_per_category { "a" } else { "b" },
+                            "score": (index % rows_per_category) / 2,
                             "payload": &payload,
                         }),
                     )
@@ -115,16 +116,17 @@ fn should_admit_framed_value_windows_without_retaining_unselected_payloads() {
             ("last_score", 23),
         ]
     );
+    let score_count = rows_per_category / 2;
     let expected = ["a", "b"]
         .into_iter()
         .flat_map(|category| {
-            (0_i64..12).flat_map(move |score| {
+            (0..score_count).flat_map(move |score| {
                 [
                     vec![
                         Value::String(category.to_owned()),
                         Value::Int64(score),
                         Value::Int64(score),
-                        Value::Int64((score + 1).min(11)),
+                        Value::Int64((score + 1).min(score_count - 1)),
                     ],
                     vec![
                         Value::String(category.to_owned()),

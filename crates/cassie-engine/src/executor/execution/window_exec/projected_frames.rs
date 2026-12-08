@@ -1,4 +1,4 @@
-//! Compact execution for paired direct ROWS value windows on a RowStore relation.
+//! Compact execution for paired direct ROWS value windows on a `RowStore` relation.
 #[cfg(test)]
 mod tests;
 
@@ -390,6 +390,47 @@ fn build_result(
     Ok(result.finish()?)
 }
 
+fn collect_rows(source: &PageSource<'_>) -> Result<Option<AdmittedWindowBuffer<Row>>, QueryError> {
+    let Some(probe) = source.open()? else {
+        return Ok(None);
+    };
+    // Decline before compact conversion. With an identity containing the tie
+    // delimiter, its raw prefix could overlap another row's full tie text.
+    let Some(count) = source.visit(probe, 0, |count, document| {
+        if document.id.contains('|')
+            || Projected::from_document(document, &source.selection).is_none()
+        {
+            return Ok(false);
+        }
+        *count = add(*count, 1)?;
+        Ok(true)
+    })?
+    else {
+        return Ok(None);
+    };
+    if count > source.controls.max_result_rows {
+        return Err(QueryError::General(format!(
+            "query result row limit exceeded: {count} > {}",
+            source.controls.max_result_rows
+        )));
+    }
+    let cursor = source.open()?.ok_or_else(changed_snapshot)?;
+    let rows = source
+        .visit(
+            cursor,
+            AdmittedWindowBuffer::new(count, source.controls)?,
+            |rows, document| {
+                Row::push(rows, document, &source.selection)?;
+                Ok(true)
+            },
+        )?
+        .ok_or_else(changed_snapshot)?;
+    if rows.values.len() != count {
+        return Err(changed_snapshot());
+    }
+    Ok(Some(rows))
+}
+
 pub(in crate::executor::execution) fn try_run(
     cassie: &Cassie,
     session: Option<&CassieSession>,
@@ -465,43 +506,9 @@ pub(in crate::executor::execution) fn try_run(
         controls,
         selection,
     };
-    let Some(probe) = source.open()? else {
+    let Some(mut rows) = collect_rows(&source)? else {
         return Ok(None);
     };
-    // Decline before compact conversion. With an identity containing the tie
-    // delimiter, its raw prefix could overlap another row's full tie text.
-    let Some(count) = source.visit(probe, 0, |count, document| {
-        if document.id.contains('|')
-            || Projected::from_document(document, &source.selection).is_none()
-        {
-            return Ok(false);
-        }
-        *count = add(*count, 1)?;
-        Ok(true)
-    })?
-    else {
-        return Ok(None);
-    };
-    if count > controls.max_result_rows {
-        return Err(QueryError::General(format!(
-            "query result row limit exceeded: {count} > {}",
-            controls.max_result_rows
-        )));
-    }
-    let cursor = source.open()?.ok_or_else(changed_snapshot)?;
-    let mut rows = source
-        .visit(
-            cursor,
-            AdmittedWindowBuffer::new(count, controls)?,
-            |rows, document| {
-                Row::push(rows, document, &source.selection)?;
-                Ok(true)
-            },
-        )?
-        .ok_or_else(changed_snapshot)?;
-    if rows.values.len() != count {
-        return Err(changed_snapshot());
-    }
     evaluate_frames(&mut rows.values, &source.selection.frames, controls)?;
     let columns = crate::executor::aggregate::columns_from_projection(
         &plan.projection,

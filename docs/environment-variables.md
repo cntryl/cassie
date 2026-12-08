@@ -194,8 +194,9 @@ separate limits. Effective native options and observed runtime memtable and
 snapshot metrics describe configuration and usage, respectively.
 
 Cloud storage keeps Midge's automatic memory budget and memtable size limit.
-Midge 0.9.0 stages acknowledged WAL during streaming recovery. Its read
-windows and replay working limits still derive from the native budget.
+Midge stages acknowledged WAL during streaming recovery. Cassie leaves
+Midge's separate WAL recovery budget unset, so the default read windows and
+replay working limits derive from the native engine memory budget.
 Keep the established cloud profile through upgrade and use the separate
 Cassie query and connection limits for workload admission.
 
@@ -209,7 +210,7 @@ Midge's automatic native memory budget uses roughly half of the effective
 system memory limit, accounting for cgroups where available. It uses 512 MiB
 when it cannot determine that limit.
 
-Cassie uses Midge 0.9.0's automatic flush and compaction worker sizing. On
+Cassie uses Midge's automatic flush and compaction worker sizing. On
 Linux, Midge resolves CPU affinity and cgroup quotas in millicores and
 limits maintenance workers to its memory pools. A half-CPU allocation
 uses one flush worker and one compaction worker. Storage startup logs

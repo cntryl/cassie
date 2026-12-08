@@ -7,7 +7,8 @@ use cassie_test_support::support_sql::with_test_root_password;
 use serde_json::json;
 
 use super::workloads::{
-    assert_window_frame_preflight, assert_worker_execution, worker_query, BenchContext,
+    assert_window_frame_preflight, assert_worker_execution, prepare_legacy_scaling_join_collection,
+    worker_query, BenchContext,
 };
 
 const ROWS: usize = 12;
@@ -87,4 +88,42 @@ fn should_reject_parallel_work_in_the_single_worker_control() {
     // Act
     // Assert
     assert_worker_execution(&before, &after, 1);
+}
+
+#[test]
+fn should_hydrate_scaling_join_cardinalities_at_the_planner_relation_names() {
+    // Arrange
+    let config = with_test_root_password(CassieRuntimeConfig::default());
+    let cassie = Cassie::new_in_memory_with_config(config).expect("fixture storage");
+    let context = BenchContext::start(cassie, PathBuf::new()).expect("benchmark context");
+
+    // Act
+    for workload in [
+        "vectorized_streaming_inner_join",
+        "vectorized_fanout_inner_join",
+    ] {
+        prepare_legacy_scaling_join_collection(&context, 60, workload).expect("seed join variant");
+    }
+    let cardinalities = context.cassie.catalog.cardinality_snapshot();
+
+    // Assert
+    for (collection, rows, field) in [
+        ("bench_sparse_users", 60, None),
+        ("bench_sparse_orders", 50, None),
+        ("bench_fanout_users", 20, Some("user_key")),
+        ("bench_fanout_orders", 60, Some("order_user_key")),
+    ] {
+        let canonical = context.cassie.midge.canonical_collection_name(collection);
+        let stats = cardinalities.get(&canonical).expect("stats at planner key");
+        assert!(stats.hydrated);
+        assert_eq!(stats.row_count, rows);
+        assert!(!cardinalities.contains_key(collection));
+        if let Some(field) = field {
+            let stats = &stats.fields[field];
+            assert_eq!(stats.distinct_count, 10);
+            assert_eq!(stats.non_null_count, rows);
+            assert_eq!(stats.sample_count, rows);
+            assert_eq!(stats.confidence, 100);
+        }
+    }
 }

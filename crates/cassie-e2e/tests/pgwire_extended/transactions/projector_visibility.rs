@@ -283,7 +283,7 @@ async fn stage_rebuild(writer: &mut TcpStream) {
 }
 
 #[test]
-fn should_publish_a_new_projection_table_and_column_index_together() {
+fn should_publish_a_new_projection_table_with_its_column_index() {
     // Arrange
     run(async {
         let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
@@ -326,7 +326,7 @@ fn should_publish_a_new_projection_table_and_column_index_together() {
 }
 
 #[test]
-fn should_discard_a_new_projection_table_and_column_index_on_rollback() {
+fn should_discard_the_staged_projection_schema_on_rollback() {
     // Arrange
     run(async {
         let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");
@@ -397,7 +397,7 @@ fn should_refuse_a_transactional_column_index_on_a_preexisting_table() {
 }
 
 #[test]
-fn should_replace_the_old_projection_table_and_column_index_on_rebuild() {
+fn should_replace_the_indexed_projection_table_atomically_on_rebuild() {
     // Arrange
     run(async {
         let cassie = support_sql::new_in_memory_cassie().expect("memory fixture");

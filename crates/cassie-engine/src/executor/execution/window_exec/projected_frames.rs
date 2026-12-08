@@ -22,8 +22,6 @@ use super::{
     WindowFrameUnit,
 };
 
-const PAGE_ROWS: usize = 64;
-
 struct Frame<'a> {
     bounds: &'a WindowFrame,
     first: bool,
@@ -160,14 +158,14 @@ fn frame<'a>(
     Some((Frame { bounds, first }, alias))
 }
 
-struct PageSource<'a> {
+struct ProjectedSource<'a> {
     cassie: &'a Cassie,
     session: Option<&'a CassieSession>,
     controls: &'a QueryExecutionControls,
     selection: Selection<'a>,
 }
 
-impl PageSource<'_> {
+impl ProjectedSource<'_> {
     fn open(&self) -> Result<Option<SessionRowCursor>, QueryError> {
         let fields = self.selection.fields().map(str::to_owned).to_vec();
         Ok(self.cassie.open_session_row_cursor(
@@ -187,21 +185,16 @@ impl PageSource<'_> {
         let mut visited = 0;
         loop {
             self.controls.check_interruption()?;
-            let page =
-                cursor.next_accounted_documents(&self.cassie.midge, PAGE_ROWS, self.controls)?;
-            if page.is_empty() {
+            let Some(input) = cursor.next_accounted_document(&self.cassie.midge, self.controls)?
+            else {
                 self.record_scan(visited);
                 return Ok(Some(state));
-            }
-            // Account actual storage visits even if the eligibility pass declines
-            // on one of the rows already fetched in the last page.
-            visited = add(visited, page.len())?;
-            for input in &page {
-                self.controls.check_interruption()?;
-                if !visit(&mut state, input.document())? {
-                    self.record_scan(visited);
-                    return Ok(None);
-                }
+            };
+            self.controls.check_interruption()?;
+            visited = add(visited, 1)?;
+            if !visit(&mut state, input.document())? {
+                self.record_scan(visited);
+                return Ok(None);
             }
         }
     }
@@ -389,7 +382,9 @@ fn build_result(
     Ok(result.finish()?)
 }
 
-fn collect_rows(source: &PageSource<'_>) -> Result<Option<AdmittedWindowBuffer<Row>>, QueryError> {
+fn collect_rows(
+    source: &ProjectedSource<'_>,
+) -> Result<Option<AdmittedWindowBuffer<Row>>, QueryError> {
     let Some(probe) = source.open()? else {
         return Ok(None);
     };
@@ -499,7 +494,7 @@ pub(in crate::executor::execution) fn try_run(
         1024 + 4 * size_of::<ColumnMeta>(),
         add(mul(64, names)?, mul(2, output)?)?,
     )?)?;
-    let source = PageSource {
+    let source = ProjectedSource {
         cassie,
         session,
         controls,

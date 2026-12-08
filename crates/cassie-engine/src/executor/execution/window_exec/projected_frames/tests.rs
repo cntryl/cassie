@@ -73,7 +73,7 @@ fn should_use_one_statement_snapshot_for_both_projected_window_passes() {
     let statement = statement_read_controls(&cassie, Some(&session), &controls)
         .expect("capture statement read");
     let bounds = current_row();
-    let source = PageSource {
+    let source = ProjectedSource {
         cassie: &cassie,
         session: Some(&session),
         controls: &statement,
@@ -136,7 +136,7 @@ fn should_release_projected_window_rows_when_canceled_after_retaining_a_row() {
     let statement = statement_read_controls(&cassie, Some(&session), &controls)
         .expect("capture statement read");
     let bounds = current_row();
-    let source = PageSource {
+    let source = ProjectedSource {
         cassie: &cassie,
         session: Some(&session),
         controls: &statement,

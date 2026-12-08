@@ -163,3 +163,52 @@ fn should_release_projected_window_rows_when_canceled_after_retaining_a_row() {
     ));
     assert_eq!(statement.current_query_memory_bytes(), initial);
 }
+
+#[test]
+fn should_refuse_the_projected_window_below_its_peak_and_release_owners() {
+    // Arrange
+    let (cassie, session, _) = fixture();
+    let statement = crate::sql::parse_statement(
+        "SELECT category, score,
+            FIRST_VALUE(score) OVER (PARTITION BY category ORDER BY score
+                ROWS BETWEEN CURRENT ROW AND CURRENT ROW) AS first_score,
+            LAST_VALUE(score) OVER (PARTITION BY category ORDER BY score
+                ROWS BETWEEN CURRENT ROW AND CURRENT ROW) AS last_score
+         FROM frame_source ORDER BY category, score, sort_id",
+    )
+    .expect("parse the direct framed window");
+    let plan =
+        super::super::super::build_logical_plan_in_session(&cassie, Some(&session), &statement)
+            .expect("plan the direct framed window");
+    let run = |controls: &QueryExecutionControls| {
+        let statement = statement_read_controls(&cassie, Some(&session), controls)
+            .expect("capture statement read");
+        let _scope = enter_statement_read(&statement);
+        try_run(&cassie, Some(&session), &plan, &HashMap::new(), &statement)
+    };
+    let ample =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let result = run(&ample)
+        .expect("admit the query")
+        .expect("compact window result");
+    assert_eq!(result.rows().len(), 1);
+    drop(result);
+    let tight = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: ample.peak_query_memory_bytes() - 1,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+
+    // Act
+    let refused = run(&tight);
+
+    // Assert
+    let Err(QueryError::Cassie(error @ CassieError::ResourceLimit(_))) = refused else {
+        panic!("expected a governed memory refusal, got {refused:?}");
+    };
+    assert_eq!(error.descriptor().sql_state, "54000");
+    assert_eq!(ample.current_query_memory_bytes(), 0);
+    assert_eq!(tight.current_query_memory_bytes(), 0);
+}

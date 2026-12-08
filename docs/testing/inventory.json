@@ -186,9 +186,9 @@
     ],
     "files": 1935,
     "rust_files": 1896,
-    "rust_test_declarations": 12135,
+    "rust_test_declarations": 12136,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12162,
+    "registered_rust_instances": 12163,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -253229,6 +253229,37 @@
       }
     },
     {
+      "id": "tests/rest/metrics/semantics.rs::should_report_populated_capacity_through_authenticated_metrics",
+      "name": "should_report_populated_capacity_through_authenticated_metrics",
+      "current_file": "tests/rest/metrics/semantics.rs",
+      "line": 139,
+      "end_line": 199,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "rest",
+          "name": "rest_metrics::should_report_populated_capacity_through_authenticated_metrics"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "rest",
+        "category": "metrics",
+        "directory": "tests/rest/metrics",
+        "file": "tests/rest/metrics/semantics.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/rest/queries/admin_query/cancellation.rs::should_retain_registered_worker_after_rest_client_disconnects",
       "name": "should_retain_registered_worker_after_rest_client_disconnects",
       "current_file": "tests/rest/queries/admin_query/cancellation.rs",
@@ -396764,9 +396795,9 @@
       "current_file": "tests/rest/metrics/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 136,
-      "sha256": "221fe2e5d48d3498cf9366d33ff1293868f64b07388552c836507f58d9a22e74",
-      "test_declarations": 1,
+      "lines": 199,
+      "sha256": "946302ef8c16ca6c15b26136e2b8d1585fc026bcbfe523c870e77cc6f7f3d794",
+      "test_declarations": 2,
       "registered_suites": [
         "rest"
       ],

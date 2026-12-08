@@ -226,3 +226,13 @@ and Jev judgments are interim evidence. The final coherent bundle still needs
 build, locked tests, strict full Clippy, formatting and touched-test policy in
 the required order, together with the deferred native allocation corpus. Neither
 #799 nor the broader #954 is closed by this source batch.
+
+## Merged relational qualification
+
+Cassie `1dc1f7b0452b715e69074a463ba513d4fd5624ac` passed the locked native
+regex and interpreted ARE cancellation witnesses, pattern admission and
+cleanup, and the quantified pattern parameter Describe tests. The fresh
+PostgreSQL 18.6 comparison exercised simple, prepared text and prepared
+binary requests, plus a successful statement on the same session after
+malformed regex and escape errors. The [matching matrix](../relational-profile-qualification.md#finite-pattern-predicates)
+owns the exact selected support boundary.

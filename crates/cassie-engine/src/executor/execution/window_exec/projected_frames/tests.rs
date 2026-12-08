@@ -166,7 +166,7 @@ fn should_release_projected_window_rows_when_canceled_after_retaining_a_row() {
 }
 
 #[test]
-fn should_refuse_the_projected_window_below_its_peak_and_release_owners() {
+fn should_refuse_a_projected_window_below_its_peak_budget() {
     // Arrange
     let (cassie, session, _) = fixture();
     let statement = crate::sql::parse_statement(

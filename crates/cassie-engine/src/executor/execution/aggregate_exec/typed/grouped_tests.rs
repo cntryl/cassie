@@ -305,9 +305,7 @@ fn should_report_aggregate_overflow_like_the_row_path() {
     assert!(overflow.is_err());
 }
 
-#[test]
-fn should_sort_nullable_groups_in_the_requested_order_and_decline_alias_collisions() {
-    // Arrange
+fn nullable_ordered_fixture() -> (Cassie, CassieSession, LogicalPlan) {
     let (cassie, session) = fixture();
     cassie
         .midge
@@ -325,18 +323,19 @@ fn should_sort_nullable_groups_in_the_requested_order_and_decline_alias_collisio
         &session,
         "SELECT g, COUNT(*) AS c FROM facts GROUP BY g ORDER BY g DESC NULLS FIRST",
     );
-    let mut ambiguous = ordered.clone();
-    let SelectItem::Function { alias, .. } = &mut ambiguous.projection[1] else {
-        panic!("expected a count projection");
-    };
-    *alias = Some("g".to_owned());
+    (cassie, session, ordered)
+}
+
+#[test]
+fn should_order_nullable_groups_descending_with_nulls_first() {
+    // Arrange
+    let (cassie, session, ordered) = nullable_ordered_fixture();
     let controls = controls(&cassie);
 
     // Act
     let rows = try_execute(&cassie, Some(&session), &ordered, &[], &controls)
         .expect("ordered query")
         .expect("typed grouped output");
-    let declined = try_execute(&cassie, Some(&session), &ambiguous, &[], &controls);
 
     // Assert
     assert_eq!(
@@ -349,8 +348,25 @@ fn should_sort_nullable_groups_in_the_requested_order_and_decline_alias_collisio
             (Value::Int64(1), Value::Int64(2)),
         ]
     );
-    assert!(declined.expect("ambiguous query").is_none());
     drop(rows);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_decline_ordered_grouping_with_a_shadowed_key() {
+    // Arrange
+    let (cassie, session, mut ambiguous) = nullable_ordered_fixture();
+    let SelectItem::Function { alias, .. } = &mut ambiguous.projection[1] else {
+        panic!("expected a count projection");
+    };
+    *alias = Some("g".to_owned());
+    let controls = controls(&cassie);
+
+    // Act
+    let declined = try_execute(&cassie, Some(&session), &ambiguous, &[], &controls);
+
+    // Assert
+    assert!(declined.expect("ambiguous query").is_none());
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 

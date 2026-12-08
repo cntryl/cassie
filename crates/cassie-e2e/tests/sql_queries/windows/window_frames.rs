@@ -142,7 +142,7 @@ fn should_admit_framed_value_windows_without_retaining_unselected_payloads() {
 }
 
 #[test]
-fn should_match_ordinary_frame_order_for_storage_identity_prefixes_and_delimiters() {
+fn should_preserve_ordinary_frame_order_for_storage_identity_ties() {
     // Arrange
     let config = cassie::config::CassieRuntimeConfig::default();
     let fixture = super::support_sql_fixture::sql_fixture_with_config(

@@ -185,7 +185,7 @@ impl Formatter<'_> {
 fn scan_error(error: ScanError) -> QueryError {
     match error {
         ScanError::Control(error) => error.into(),
-        syntax => invalid_document(&syntax),
+        syntax @ ScanError::Syntax { .. } => invalid_document(&syntax),
     }
 }
 

@@ -1,5 +1,19 @@
 # Selected regex newline and cancellation evidence
 
+## Merged relational qualification
+
+Cassie `1dc1f7b0452b715e69074a463ba513d4fd5624ac` passed the locked native
+regex and interpreted ARE cancellation witnesses, pattern admission and
+cleanup, and the quantified pattern parameter Describe tests. The fresh
+PostgreSQL 18.6 comparison exercised simple, prepared text and prepared
+binary requests, plus a successful statement on the same session after
+malformed regex and escape errors. The [matching matrix](../relational-profile-qualification.md#finite-pattern-predicates)
+owns the exact selected support boundary.
+
+## Original increment evidence
+
+The following entries preserve the status of each increment at the time of its run.
+
 This increment belongs to #799 and the active regex cancellation obligation in
 #954. It preserves the existing finite UTF-8 `regex-automata` profile and adds no
 persistent format, SQL type identity, production pause setting, or full ARE claim.

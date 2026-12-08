@@ -13,7 +13,8 @@ paths and issue rows preserve its dated audit snapshot. The scalar/row/IN/ANY/AL
 subquery implementation is present per [Feature Support](feature-support.md);
 #762 delivered that finite subset, while its wider profile qualification was
 not completed. #761 and #848 were explicitly closed as deferred/not planned.
-Current v0.2 feature-owner qualification is [#1742](https://github.com/cntryl/cassie/issues/1742).
+The [selected v0.2 qualification](relational-profile-qualification.md) links the
+current wire, resource and SQL evidence and its owner [#1742](https://github.com/cntryl/cassie/issues/1742).
 Rows below naming #761/#762 are historical ownership and do not represent active
 issue dependencies or current execution receipts.
 Audit baseline: `5f9bfd807d4e647401fbb8a587429c48425af61e`. Live issue/dependency snapshot: 2026-10-05T15:03:57.780Z;

@@ -122,10 +122,11 @@ claim that every cast, operator, array or client workflow is qualified.
 
 Preserve exact integer and NUMERIC behavior, declared temporal identity, SQL
 NULL versus JSON null, finite f32 vector dimensions and each selected array
-boundary. JSONB remains an alias. Full pgvector type/OID ABI parity remains
+boundary. JSONB has its own SQL type identity. Full pgvector type/OID ABI parity remains
 unclaimed; the selected pgvector client profile is tracked separately by [#844](https://github.com/cntryl/cassie/issues/844).
-Multidimensional/custom-bound arrays are outside the documented profile. Any
-additional type family, wire identity, durable encoding or migration requires a
+The qualified array profile includes rectangular multidimensional arrays
+with custom lower bounds using one `[]` suffix. [Exact wire evidence](relational-profile-qualification.md#types-and-wire-descriptors)
+covers text and binary. Any additional type family, wire identity, durable encoding or migration requires a
 concrete current contract and a selected read-model use case first.
 
 ## Selected client/workflow boundary
@@ -157,8 +158,9 @@ catalog parity remain outside the current named desktop target.
 2. Typed batches/streaming: [#756](https://github.com/cntryl/cassie/issues/756) implements scan/filter/projection only after
    [#753](https://github.com/cntryl/cassie/issues/753)/[#749](https://github.com/cntryl/cassie/issues/749)/[#432](https://github.com/cntryl/cassie/issues/432)/[#755](https://github.com/cntryl/cassie/issues/755); [#757](https://github.com/cntryl/cassie/issues/757) qualifies selected portal ownership after [#755](https://github.com/cntryl/cassie/issues/755)/[#752](https://github.com/cntryl/cassie/issues/752).
 3. Relational kernels: [#758](https://github.com/cntryl/cassie/issues/758) aggregates and [#759](https://github.com/cntryl/cassie/issues/759) joins follow [#756](https://github.com/cntryl/cassie/issues/756); [#760](https://github.com/cntryl/cassie/issues/760)
-   ordering/sets/windows follows both; [#761](https://github.com/cntryl/cassie/issues/761) qualifies completed row/native paths;
-   [#762](https://github.com/cntryl/cassie/issues/762) adds bounded scalar expression subqueries only after [#761](https://github.com/cntryl/cassie/issues/761).
+   ordering/sets/windows followed both. [#762](https://github.com/cntryl/cassie/issues/762)
+   delivered the finite scalar expression subqueries. The [current relational evidence](relational-profile-qualification.md)
+   records the selected paths and support boundaries.
 4. Storage/retrieval composition: complete the dependent [#763](https://github.com/cntryl/cassie/issues/763)–[#776](https://github.com/cntryl/cassie/issues/776) owners listed
    in the ledger. Existing formats and support contracts remain authoritative;
    unproven race/corruption seams get deterministic probes, not defect labels.

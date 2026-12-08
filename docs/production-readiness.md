@@ -284,9 +284,9 @@ process memory and cloud replay qualification. Midge 0.9.0 introduced bounded WA
 streaming recovery and native reservation metrics. Run both reported and
 default 512 MiB, half-CPU Linux arm64/Sqrzl profiles and verify the fresh-cache
 readback under a higher native writer epoch. Measure Linux cgroup memory
-separately from Cassie and Midge reservations. Cassie leaves Midge 0.10.0's
-separate WAL recovery budget unset, so replay working limits derive from the
-native engine memory budget. The linked recovery and orderly shutdown
+separately from Cassie and Midge reservations. Cassie leaves Midge's separate
+WAL recovery budget unset, so replay working limits derive from the native
+engine memory budget. The linked recovery and orderly shutdown
 procedure covers rollback from Midge 0.9.0 to 0.8.0.
 [#1771](https://github.com/cntryl/cassie/issues/1771) · [Midge migration guide](https://github.com/cntryl/midge/blob/53a9853bded3877c4ddecc2262d2465c0d4fa869/docs/operations/migration-guide.md#080-to-090)
 

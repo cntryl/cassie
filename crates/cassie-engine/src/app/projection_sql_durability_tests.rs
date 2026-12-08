@@ -63,42 +63,95 @@ fn should_acknowledge_default_local_row_writes_without_sync_maintenance() {
 }
 
 #[test]
-fn should_combine_eager_hash_publication_for_buffered_sql_modes() {
-    let mut attempts = Vec::new();
+fn should_retire_eager_hash_debt_in_the_buffered_sql_publication() {
     for mode in ["default", "replayable"] {
         // Arrange
         let (cassie, session) = sql_fixture();
-        execute(&cassie, &session, "INSERT INTO replay_sql_data VALUES (1)");
-        execute(&cassie, &session, "BEGIN");
-        execute(
-            &cassie,
-            &session,
+        for sql in [
+            "INSERT INTO replay_sql_data VALUES (1)",
+            "INSERT INTO replay_sql_checkpoint VALUES (0)",
+            "BEGIN",
             &format!("SET LOCAL cassie.projection_write_mode = '{mode}'"),
-        );
-        execute(&cassie, &session, "INSERT INTO replay_sql_data VALUES (2)");
+            "INSERT INTO replay_sql_data VALUES (2)",
+            "UPDATE replay_sql_checkpoint SET position = 1",
+        ] {
+            execute(&cassie, &session, sql);
+        }
 
         // Act
         let (commit, observed) =
             observe_native_commits(|| cassie.execute_sql(&session, "COMMIT", vec![]));
         commit.unwrap();
-        let source = cassie.midge.canonical_collection_name("replay_sql_data");
-        let manifest = cassie
-            .midge
-            .projection_manifest_snapshot(&source, true)
-            .unwrap();
 
         // Assert
-        let root = manifest.root.expect("current root");
-        assert_eq!(root.row_count, 2, "{mode}");
-        assert_eq!(manifest.rows.len(), 2, "{mode}");
-        assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));
-        assert!(!cassie
-            .midge
-            .has_projection_hash_maintenance_debt(&source)
-            .unwrap());
-        attempts.push(observed.hash_maintenance_attempts);
+        assert_eq!(
+            observed.hash_maintenance_attempts, 10,
+            "{mode}: {observed:?}"
+        );
+        assert_eq!(
+            observed.column_maintenance_attempts, 2,
+            "{mode}: {observed:?}"
+        );
+        assert_eq!(
+            observed.primary_buffered_attempts, 1,
+            "{mode}: {observed:?}"
+        );
+        assert_eq!(observed.local_sync_attempts, 0, "{mode}: {observed:?}");
+        for (table, column, expected) in [
+            ("replay_sql_data", "value", vec![1, 2]),
+            ("replay_sql_checkpoint", "position", vec![1]),
+        ] {
+            let rows = cassie
+                .execute_sql(
+                    &session,
+                    &format!("SELECT {column} FROM {table} ORDER BY {column}"),
+                    vec![],
+                )
+                .unwrap();
+            let expected_rows = expected
+                .iter()
+                .map(|&value| vec![crate::types::Value::Int64(value)])
+                .collect::<Vec<_>>();
+            assert_eq!(rows.rows(), expected_rows, "{mode}: {table}");
+            assert_eager_manifest(&cassie, table, expected.len());
+        }
     }
-    assert_eq!(attempts[0], attempts[1]);
+}
+
+fn assert_eager_manifest(cassie: &Cassie, table: &str, expected_rows: usize) {
+    let source = cassie.midge.canonical_collection_name(table);
+    let manifest = cassie
+        .midge
+        .projection_manifest_snapshot(&source, true)
+        .unwrap();
+    let documents = cassie.midge.scan_documents(&source).unwrap();
+    let root = manifest.root.expect("current root");
+
+    assert_eq!(root.row_count, expected_rows as u64, "{table}");
+    assert_eq!(
+        root.built_generation,
+        cassie.midge.collection_generation(&source).unwrap()
+    );
+    assert_eq!(manifest.rows.len(), expected_rows, "{table}");
+    assert_eq!(manifest.ranges.len(), 1, "{table}");
+    assert_eq!(manifest.ranges[0].row_count, root.row_count, "{table}");
+    assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));
+    assert_eq!(manifest.metadata.hashes.rows.row_count, root.row_count);
+    assert_eq!(
+        manifest.metadata.hashes.ranges.range_count,
+        root.range_count
+    );
+    for row in manifest.rows {
+        let document = documents
+            .iter()
+            .find(|document| document.id == row.row_id)
+            .unwrap();
+        let expected = cassie
+            .midge
+            .compute_expected_row_hash(&source, &document.id, &document.payload)
+            .unwrap();
+        assert_eq!(row.digest, expected.digest, "{table}");
+    }
 }
 
 #[test]
@@ -239,9 +292,26 @@ fn should_quarantine_remaining_sql_maintenance_after_unknown_hash_publication() 
             attempted_before_final + u64::from(after_success)
         );
         assert_eq!(observation.empty_rollup_cleanup_skips, 0);
-        assert!(reopened
-            .has_projection_hash_maintenance_debt(&source)
-            .unwrap());
+        assert_eq!(
+            reopened
+                .has_projection_hash_maintenance_debt(&source)
+                .unwrap(),
+            !after_success,
+        );
+        let manifest = reopened.projection_manifest_snapshot(&source, true);
+        if after_success {
+            let manifest = manifest.expect("terminal hash publication committed");
+            let root = manifest.root.expect("current root after reopen");
+            assert_eq!(root.row_count, 1);
+            assert_eq!(manifest.metadata.hashes.root.digest, Some(root.digest));
+        } else {
+            assert!(manifest.is_err(), "unpublished hash still requires repair");
+            reopened.retry_maintenance_debt().unwrap();
+            let manifest = reopened
+                .projection_manifest_snapshot(&source, true)
+                .unwrap();
+            assert_eq!(manifest.root.expect("repaired root").row_count, 1);
+        }
         assert!(reopened.has_rollup_maintenance_debt(&source).unwrap());
     }
 }

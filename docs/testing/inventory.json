@@ -355436,8 +355436,8 @@
       }
     },
     {
-      "id": "tests/sql_queries/windows/window_frames.rs::should_match_ordinary_frame_order_for_storage_identity_prefixes_and_delimiters",
-      "name": "should_match_ordinary_frame_order_for_storage_identity_prefixes_and_delimiters",
+      "id": "tests/sql_queries/windows/window_frames.rs::should_preserve_ordinary_frame_order_for_storage_identity_ties",
+      "name": "should_preserve_ordinary_frame_order_for_storage_identity_ties",
       "current_file": "tests/sql_queries/windows/window_frames.rs",
       "line": 145,
       "end_line": 198,
@@ -355448,7 +355448,7 @@
       "instances": [
         {
           "suite": "sql_queries",
-          "name": "window_frames::should_match_ordinary_frame_order_for_storage_identity_prefixes_and_delimiters"
+          "name": "window_frames::should_preserve_ordinary_frame_order_for_storage_identity_ties"
         }
       ],
       "attributes": [
@@ -402567,7 +402567,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 716,
-      "sha256": "568b8b3d31608a986b625fdc578f604e8dae076abbf3c665056b253ac96e2d56",
+      "sha256": "c6aa6ea2a460207b9a193c31e57395bf6da175d6278f9141a096f8655769c17b",
       "test_declarations": 21,
       "registered_suites": [
         "sql_queries"

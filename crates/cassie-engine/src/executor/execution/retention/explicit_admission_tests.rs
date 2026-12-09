@@ -268,7 +268,7 @@ impl Fixture {
     }
 
     fn snapshot(&self) -> StoredRows {
-        let stored = |collection| {
+        let stored = |collection: &str| {
             self.cassie
                 .midge
                 .scan_documents(collection)

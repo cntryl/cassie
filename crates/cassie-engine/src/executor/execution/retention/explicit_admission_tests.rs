@@ -135,6 +135,40 @@ fn should_refuse_late_retention_id_admission_before_mutation() {
     fixture.assert_retry();
 }
 
+#[test]
+fn should_release_each_consumed_retention_id_payload() {
+    // Arrange
+    let fixture = Fixture::with_referential_action();
+    let controls = query_controls(LOW_BUDGET);
+    let policy = fixture.policy();
+    let cutoff = super::parse_timestamp("2026-01-08T00:00:00Z").unwrap();
+    let eligible =
+        super::explicit_scan::collect_eligible_rows(&fixture.cassie, &policy, cutoff, &controls)
+            .unwrap();
+    let directory = eligible.ids.capacity() * std::mem::size_of::<String>();
+    let first_bytes = eligible.ids[0].capacity();
+    let second_bytes = eligible.ids[1].capacity();
+    let mut observed = Vec::new();
+
+    // Act
+    eligible
+        .consume(|id| {
+            observed.push((id.to_owned(), controls.current_query_memory_bytes()));
+            Ok(())
+        })
+        .unwrap();
+
+    // Assert
+    assert_eq!(
+        observed,
+        [
+            ("row-a".to_owned(), directory + first_bytes + second_bytes),
+            ("row-b".to_owned(), directory + second_bytes),
+        ]
+    );
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
 struct Fixture {
     cassie: Cassie,
     session: CassieSession,

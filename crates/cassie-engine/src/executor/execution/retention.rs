@@ -8,6 +8,10 @@ mod ownership;
 mod scheduled;
 
 #[cfg(test)]
+#[path = "retention/explicit_admission_tests.rs"]
+mod explicit_admission_tests;
+
+#[cfg(test)]
 #[path = "retention/ownership_tests.rs"]
 mod ownership_tests;
 

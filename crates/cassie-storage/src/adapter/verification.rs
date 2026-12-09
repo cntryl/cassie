@@ -485,7 +485,17 @@ impl Midge {
         metadata.hashes.root.state = crate::catalog::ProjectionVerificationState::Stale;
         metadata.hashes.root.row_count = row_count;
         metadata.hashes.root.last_computed_ms = Some(now_ms());
-        self.put_projection_metadata(&metadata)
+        #[cfg(feature = "replay-benchmark-observation")]
+        {
+            self.put_projection_metadata_for_hash_stage(
+                &metadata,
+                super::native_metrics::HashCommitStage::StaleMetadata,
+            )
+        }
+        #[cfg(not(feature = "replay-benchmark-observation"))]
+        {
+            self.put_projection_metadata(&metadata)
+        }
     }
 }
 

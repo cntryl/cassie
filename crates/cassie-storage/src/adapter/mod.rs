@@ -43,7 +43,7 @@ mod iam_role_bindings;
 mod native_metrics;
 #[cfg(feature = "replay-benchmark-observation")]
 pub use native_metrics::{
-    observe_native_commits, observe_pgwire_post_commit, observe_pgwire_worker,
+    observe_native_commits, observe_pgwire_post_commit, observe_pgwire_worker, HashCommitStages,
     NativeCommitObservation, NativeDurabilityMetrics, PgwireWorkerObservation,
 };
 mod object_comments;
@@ -742,7 +742,7 @@ impl Midge {
     }
 
     fn save_projection_metadata_to_tx(
-        tx: &mut crate::adapter::AdapterTransaction,
+        tx: &mut impl transactions::ProjectionPut,
         metadata: &ProjectionMeta,
     ) -> Result<(), CassieError> {
         if let Some(definition) = &metadata.materialized {
@@ -753,7 +753,7 @@ impl Midge {
         }
         let value =
             serde_json::to_vec(metadata).map_err(|error| CassieError::Parse(error.to_string()))?;
-        tx.put(Self::projection_key(&metadata.collection), value, None)
+        tx.put_projection_value(Self::projection_key(&metadata.collection), value)
             .map_err(CassieError::from)?;
         Ok(())
     }

@@ -2,6 +2,8 @@
 use super::WriteOptions;
 #[cfg(any(test, feature = "storage-test-hooks"))]
 use super::{INJECT_NATIVE_ABORT_UNKNOWN, INJECT_NATIVE_COMMIT_UNKNOWN};
+#[cfg(feature = "replay-benchmark-observation")]
+use crate::adapter::native_metrics::HashCommitProbe;
 
 impl super::AdapterTransaction {
     pub(in crate::adapter) fn publishes_natively(&self) -> bool {
@@ -24,14 +26,24 @@ impl super::AdapterTransaction {
         let mut sequence = None;
         if let Some(publication) = self.publication {
             publication.publish_current(|| {
-                let committed = commit_native_transaction_with_sequence(inner, options)?;
+                let committed = commit_native_transaction_with_sequence(
+                    inner,
+                    options,
+                    #[cfg(feature = "replay-benchmark-observation")]
+                    None,
+                )?;
                 sequence = Some(committed);
                 Ok(())
             })?;
         } else {
             sequence = Some(
-                commit_native_transaction_with_sequence(inner, options)
-                    .map_err(super::AdapterCommitError::Native)?,
+                commit_native_transaction_with_sequence(
+                    inner,
+                    options,
+                    #[cfg(feature = "replay-benchmark-observation")]
+                    None,
+                )
+                .map_err(super::AdapterCommitError::Native)?,
             );
         }
         Ok(sequence.expect("successful native commit returns a sequence"))
@@ -58,13 +70,21 @@ pub(super) fn require_buffered_policy(
 pub(super) fn commit_native_transaction(
     transaction: cntryl_midge::Transaction,
     options: WriteOptions,
+    #[cfg(feature = "replay-benchmark-observation")] hash_probe: Option<&HashCommitProbe>,
 ) -> Result<(), cntryl_midge::MidgeError> {
-    commit_native_transaction_with_sequence(transaction, options).map(|_| ())
+    commit_native_transaction_with_sequence(
+        transaction,
+        options,
+        #[cfg(feature = "replay-benchmark-observation")]
+        hash_probe,
+    )
+    .map(|_| ())
 }
 
 fn commit_native_transaction_with_sequence(
     transaction: cntryl_midge::Transaction,
     options: WriteOptions,
+    #[cfg(feature = "replay-benchmark-observation")] hash_probe: Option<&HashCommitProbe>,
 ) -> Result<u64, cntryl_midge::MidgeError> {
     #[cfg(any(test, feature = "storage-test-hooks"))]
     if INJECT_NATIVE_ABORT_UNKNOWN.with(|flag| flag.replace(false)) {
@@ -74,7 +94,7 @@ fn commit_native_transaction_with_sequence(
         ));
     }
     #[cfg(feature = "replay-benchmark-observation")]
-    let result = super::super::native_metrics::observe_native_commit(options, || {
+    let result = super::super::native_metrics::observe_native_commit(options, hash_probe, || {
         transaction.commit_with_sequence(options)
     });
     #[cfg(not(feature = "replay-benchmark-observation"))]

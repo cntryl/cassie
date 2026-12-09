@@ -200,10 +200,10 @@ fn should_distinguish_failed_native_commit_outcomes() {
 
     // Act
     let ((), observation) = observe_native_commits(|| {
-        let _ = observe_native_commit::<()>(cntryl_midge::WriteOptions::sync(), || {
+        let _ = observe_native_commit(cntryl_midge::WriteOptions::sync(), None, || {
             Err(cntryl_midge::MidgeError::Internal("failed".into()))
         });
-        let _ = observe_native_commit::<()>(cntryl_midge::WriteOptions::sync(), || {
+        let _ = observe_native_commit(cntryl_midge::WriteOptions::sync(), None, || {
             Err(cntryl_midge::MidgeError::OutcomeUnknown("unknown".into()))
         });
     });
@@ -231,7 +231,7 @@ fn should_report_native_commit_attempts_by_selected_policy() {
             WriteOptions::cloud_strict(),
             WriteOptions::best_effort(),
         ] {
-            observe_native_commit(options, || Ok::<_, cntryl_midge::MidgeError>(())).unwrap();
+            observe_native_commit(options, None, || Ok(1)).unwrap();
         }
     });
 
@@ -253,7 +253,7 @@ fn should_attribute_native_commits_to_the_outermost_maintenance_scope() {
     use super::observe_native_commit;
     use crate::adapter::commit_source::{CommitSource, CommitSourceScope};
     use cntryl_midge::WriteOptions;
-    let commit = |options| observe_native_commit(options, || Ok::<_, cntryl_midge::MidgeError>(()));
+    let commit = |options| observe_native_commit(options, None, || Ok(1));
 
     // Act
     let ((), observation) = observe_native_commits(|| {
@@ -325,4 +325,154 @@ fn should_buffer_every_hash_rebuild_publication() {
         observed.local_buffered_attempts + observed.local_sync_attempts
     );
     assert_eq!(observed.best_effort_attempts, 0);
+}
+
+#[test]
+fn should_attribute_hash_stage_geometry_only_to_its_native_transaction() {
+    // Arrange
+    use super::hash_stages::HashCommitStage;
+
+    let midge = Midge::new_in_memory("postgres").expect("memory engine");
+    midge.ensure_families_ready().expect("bootstrap families");
+    let collection = midge.canonical_collection_name("hash_geometry");
+
+    // Act
+    let ((), worker) = super::observe_pgwire_worker(|| {
+        let mut staged = midge
+            .begin_hash_stage_tx(&collection, HashCommitStage::RowBatch)
+            .expect("open tagged transaction");
+        staged
+            .put(b"tagged".to_vec(), b"value".to_vec(), None)
+            .expect("stage put");
+        staged.delete(b"old".to_vec()).expect("stage deletion");
+        midge
+            .raw_put(StorageFamily::Schema, b"unrelated", b"other")
+            .expect("commit sibling");
+        staged
+            .commit(midge.write_options_buffered())
+            .expect("commit tagged transaction");
+    });
+
+    // Assert
+    let stages = serde_json::json!(worker.native_hash_stages);
+    assert_eq!(worker.native.attempted, 2);
+    assert_eq!(stages["row_batch"]["attempted"], 1);
+    assert_eq!(stages["row_batch"]["succeeded"], 1);
+    assert_eq!(stages["row_batch"]["staged_operations"], 2);
+    assert_eq!(stages["row_batch"]["staged_key_bytes"], 9);
+    assert_eq!(stages["row_batch"]["staged_value_bytes"], 5);
+    assert_eq!(stages.as_object().expect("stage map").len(), 1);
+}
+
+#[test]
+fn should_discard_hash_stage_geometry_when_its_transaction_is_dropped() {
+    // Arrange
+    use super::hash_stages::HashCommitStage;
+
+    let midge = Midge::new_in_memory("postgres").expect("memory engine");
+    midge.ensure_families_ready().expect("bootstrap families");
+    let collection = midge.canonical_collection_name("dropped_hash_stage");
+
+    // Act
+    let ((), worker) = super::observe_pgwire_worker(|| {
+        let mut abandoned = midge
+            .begin_hash_stage_tx(&collection, HashCommitStage::RowBatch)
+            .unwrap();
+        abandoned
+            .put(b"discard".to_vec(), b"discarded".to_vec(), None)
+            .unwrap();
+        drop(abandoned);
+
+        midge
+            .raw_put(StorageFamily::Schema, b"unrelated", b"other")
+            .unwrap();
+
+        let mut published = midge
+            .begin_hash_stage_tx(&collection, HashCommitStage::Terminal)
+            .unwrap();
+        published.put(b"x".to_vec(), b"y".to_vec(), None).unwrap();
+        published.commit(midge.write_options_buffered()).unwrap();
+    });
+
+    // Assert
+    let stages = serde_json::json!(worker.native_hash_stages);
+    assert_eq!(worker.native.attempted, 2);
+    assert_eq!(stages.as_object().unwrap().len(), 1);
+    assert_eq!(stages["terminal"]["staged_operations"], 1);
+    assert_eq!(stages["terminal"]["staged_key_bytes"], 1);
+    assert_eq!(stages["terminal"]["staged_value_bytes"], 1);
+}
+
+#[test]
+fn should_distinguish_the_combined_hash_commit_from_legacy_publication() {
+    // Arrange
+    use cassie_core::types::{DataType, FieldSchema, Schema};
+
+    let midge = Midge::new_in_memory("postgres").expect("memory engine");
+    let collection = midge.canonical_collection_name("hash_stage_publication");
+    midge
+        .create_collection(
+            &collection,
+            Schema {
+                fields: vec![FieldSchema {
+                    name: "value".to_owned(),
+                    data_type: DataType::Int,
+                    nullable: false,
+                }],
+            },
+        )
+        .expect("create source");
+    midge
+        .put_document(
+            &collection,
+            Some("one".into()),
+            serde_json::json!({"value": 1}),
+        )
+        .expect("seed previous hashes");
+    let relation = midge
+        .row_schema(&collection)
+        .expect("source schema")
+        .relation_id;
+    let generation = midge
+        .collection_generation(&collection)
+        .expect("source generation");
+
+    // Act
+    let (legacy_result, legacy) = super::observe_pgwire_worker(|| {
+        midge.complete_projection_hash_maintenance(&collection, generation, 0)
+    });
+    legacy_result.expect("publish through the legacy path");
+    let mut debt = midge
+        .begin_data_rw_tx_for(&collection)
+        .expect("open debt writer");
+    Midge::record_projection_hash_maintenance_debt_in_tx(&mut debt, &collection, generation)
+        .expect("stage owned debt");
+    debt.commit(midge.write_options_buffered())
+        .expect("publish owned debt");
+    let (combined_result, combined) = super::observe_pgwire_worker(|| {
+        midge.refresh_replayable_sql_maintenance_after_commit(&collection, 0, &[], relation)
+    });
+    combined_result.expect("publish through the combined path");
+
+    // Assert
+    let legacy_stages = serde_json::json!(legacy.native_hash_stages);
+    let combined_stages = serde_json::json!(combined.native_hash_stages);
+    for stage in [
+        "root_invalidation",
+        "obsolete_delete",
+        "row_batch",
+        "range_batch",
+    ] {
+        assert_eq!(legacy_stages[stage]["attempted"], 1);
+        assert_eq!(combined_stages[stage]["attempted"], 1);
+    }
+    for stage in ["legacy_root", "legacy_metadata", "debt_clear"] {
+        assert_eq!(legacy_stages[stage]["attempted"], 1);
+        assert!(combined_stages.get(stage).is_none());
+    }
+    assert!(legacy_stages.get("terminal").is_none());
+    assert_eq!(combined_stages["terminal"]["succeeded"], 1);
+    assert_eq!(combined_stages["terminal"]["staged_operations"], 3);
+    assert_eq!(legacy.native.hash_maintenance_attempts, 7);
+    assert_eq!(combined.native.hash_maintenance_attempts, 5);
 }

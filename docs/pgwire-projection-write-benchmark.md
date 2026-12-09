@@ -78,3 +78,25 @@ workers are quiet.
 Operation totals include native and post-commit time; cleanup is separate.
 Native durations are caller-thread direct commit time and do not count background
 work or establish physical syncs. Workers lost to panic are counted separately.
+
+The optional `native_hash_stages` map groups native calls by fixed hash
+publication stage. Missing stages have zero totals. Each stage reports
+attempts, successes, failures, unknown outcomes, and caller-thread commit
+time. Outcomes describe the native call before Cassie handles its result.
+Direct rebuilds can carry hash stages while the existing aggregate source
+counter counts them as primary. Successful staging contributes counts and
+encoded key/value byte totals for point puts and deletes in those attempts,
+including a staged terminal debt
+delete. These count mutation calls before native admission, which can include
+repeated keys. Reads, point assertions, native framing, and unstaged or aborted
+adapter work are outside that byte accounting.
+
+The two nonblocking local WAL frontier reads bracket each tagged native call.
+`local_frontier_advanced_attempts` and `local_frontier_advanced_elapsed_ns` are
+the subset where the published local durable sequence rose. Subtract those
+from stage totals for the other subset. `commit_sequence_ahead_attempts` counts
+successes whose returned sequence was ahead of the post-call committed
+sequence snapshot. Frontier movement can include concurrent work and
+publication can lag actual I/O. Use engine-wide WAL append, encode, write
+syscall and fsync durations and sync counts from the surrounding window for
+separate corroboration.

@@ -352,10 +352,40 @@ impl Midge {
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn put_projection_metadata(&self, metadata: &ProjectionMeta) -> Result<(), CassieError> {
+        self.put_projection_metadata_inner(
+            metadata,
+            #[cfg(feature = "replay-benchmark-observation")]
+            None,
+        )
+    }
+
+    #[cfg(feature = "replay-benchmark-observation")]
+    pub(super) fn put_projection_metadata_for_hash_stage(
+        &self,
+        metadata: &ProjectionMeta,
+        stage: super::native_metrics::HashCommitStage,
+    ) -> Result<(), CassieError> {
+        self.put_projection_metadata_inner(metadata, Some(stage))
+    }
+
+    fn put_projection_metadata_inner(
+        &self,
+        metadata: &ProjectionMeta,
+        #[cfg(feature = "replay-benchmark-observation")] hash_stage: Option<
+            super::native_metrics::HashCommitStage,
+        >,
+    ) -> Result<(), CassieError> {
         self.require_projection_definition(metadata)?;
         let mut metadata = metadata.clone();
         metadata.collection = self.canonical_collection_name(&metadata.collection);
-        let mut tx = self.begin_data_rw_tx_for(&metadata.collection)?;
+        let mut tx = self
+            .begin_data_rw_tx_for(&metadata.collection)?
+            .with_hash_stage(
+                #[cfg(feature = "replay-benchmark-observation")]
+                self,
+                #[cfg(feature = "replay-benchmark-observation")]
+                hash_stage,
+            );
         Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;
         check_projection_metadata_persistence_failure_point()?;
         tx.commit(self.write_options_buffered())

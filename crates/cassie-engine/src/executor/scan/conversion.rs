@@ -70,6 +70,23 @@ pub(crate) fn full_row_bytes(
     accounting::row_bytes(document, schema, Shape::Full)
 }
 
+pub(super) fn visit_full_document(
+    document: &DocumentRef,
+    schema: Option<&CollectionSchema>,
+    controls: &QueryExecutionControls,
+    visit: &mut impl FnMut(&super::BatchRow) -> Result<(), QueryError>,
+) -> Result<(), QueryError> {
+    check_controls(controls)?;
+    let mut memory = controls.reserve_query_memory(
+        accounting::full_document_identifier_scratch(document, schema)?,
+    )?;
+    memory.try_grow(full_row_bytes(document, schema)?)?;
+    check_controls(controls)?;
+    let row = super::hydrate_character_arrays(document_to_row(document, schema), controls)?;
+    check_controls(controls)?;
+    visit(&row)
+}
+
 pub(super) fn projected_value_heap(
     document: &DocumentRef,
     field: &str,

@@ -59,3 +59,49 @@ pub(crate) fn projected_scan_stream_with_traversal<'a>(
         previous_page_memory: None,
     }))
 }
+
+/// Visits one fully decoded and typed row at a time in the authoritative order.
+pub(crate) fn visit_complete_full_rows(
+    cassie: &Cassie,
+    collection: &str,
+    controls: &QueryExecutionControls,
+    mut visit: impl FnMut(&super::BatchRow) -> Result<(), crate::executor::QueryError>,
+) -> Result<(), crate::executor::QueryError> {
+    let Some(mut cursor) = cassie
+        .open_session_row_cursor_with_traversal(
+            None,
+            collection,
+            RowDecode::Full,
+            RowTraversal::CompleteSource,
+            controls,
+        )
+        .map_err(|error| controlled_storage_error(cassie, error))?
+    else {
+        let (batches, _memory) =
+            super::scan_limit_retained(cassie, None, collection, None, controls)?;
+        return batches.iter().flatten().try_for_each(visit);
+    };
+
+    let schema = cassie.catalog.get_schema(collection);
+    let mut rows = 0usize;
+    while let Some(document) = cursor
+        .next_accounted_document(&cassie.midge, controls)
+        .map_err(|error| controlled_storage_error(cassie, error))?
+    {
+        super::conversion::visit_full_document(
+            document.document(),
+            schema.as_ref(),
+            controls,
+            &mut visit,
+        )?;
+        rows += 1;
+    }
+    super::conversion::check_controls(controls)?;
+    cassie.runtime.record_parallel_scan_fallback();
+    cassie.runtime.record_storage_access("data", false, true);
+    let fields = schema.map_or(0, |schema| schema.fields.len());
+    cassie
+        .runtime
+        .record_read_path_collection_scan(collection, fields, rows);
+    Ok(())
+}

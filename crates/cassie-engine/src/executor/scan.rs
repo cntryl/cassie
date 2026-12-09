@@ -40,7 +40,7 @@ mod stream_open;
 mod typed;
 #[cfg(test)]
 pub(crate) use stream_open::projected_scan_stream;
-pub(crate) use stream_open::projected_scan_stream_with_traversal;
+pub(crate) use stream_open::{projected_scan_stream_with_traversal, visit_complete_full_rows};
 
 pub(crate) use typed::{PartitionBatches, PartitionedScan, Partitioning, TypedScanStream};
 

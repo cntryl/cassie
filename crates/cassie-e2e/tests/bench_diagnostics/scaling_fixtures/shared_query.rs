@@ -170,7 +170,7 @@ fn should_keep_shared_query_files_when_local_construction_fails_before_observati
     // Arrange
     let directory = IsolatedDataDir::new("tier5-shared-query-constructor-failure");
     let path = directory.path().join("tier5-query-250k");
-    std::fs::create_dir(&path).expect("allocate the empty benchmark directory");
+    std::fs::create_dir_all(&path).expect("allocate the empty benchmark directory");
     let config = CassieRuntimeConfig {
         embeddings: EmbeddingsRuntimeConfig::Local(LocalRuntimeConfig {
             model: String::new(),

@@ -366,6 +366,43 @@ fn should_attribute_hash_stage_geometry_only_to_its_native_transaction() {
 }
 
 #[test]
+fn should_discard_hash_stage_geometry_when_its_transaction_is_dropped() {
+    // Arrange
+    use super::hash_stages::HashCommitStage;
+
+    let midge = Midge::new_in_memory("postgres").expect("memory engine");
+    midge.ensure_families_ready().expect("bootstrap families");
+    let collection = midge.canonical_collection_name("dropped_hash_stage");
+
+    // Act
+    let ((), worker) = super::observe_pgwire_worker(|| {
+        let mut abandoned = midge.begin_data_rw_tx_for(&collection).unwrap();
+        abandoned.observe_hash_commit_stage(&midge, HashCommitStage::RowBatch);
+        abandoned
+            .put(b"discard".to_vec(), b"discarded".to_vec(), None)
+            .unwrap();
+        drop(abandoned);
+
+        midge
+            .raw_put(StorageFamily::Schema, b"unrelated", b"other")
+            .unwrap();
+
+        let mut published = midge.begin_data_rw_tx_for(&collection).unwrap();
+        published.observe_hash_commit_stage(&midge, HashCommitStage::Terminal);
+        published.put(b"x".to_vec(), b"y".to_vec(), None).unwrap();
+        published.commit(midge.write_options_buffered()).unwrap();
+    });
+
+    // Assert
+    let stages = serde_json::json!(worker.native_hash_stages);
+    assert_eq!(worker.native.attempted, 2);
+    assert_eq!(stages.as_object().unwrap().len(), 1);
+    assert_eq!(stages["terminal"]["staged_operations"], 1);
+    assert_eq!(stages["terminal"]["staged_key_bytes"], 1);
+    assert_eq!(stages["terminal"]["staged_value_bytes"], 1);
+}
+
+#[test]
 fn should_distinguish_the_combined_hash_commit_from_legacy_publication() {
     // Arrange
     use cassie_core::types::{DataType, FieldSchema, Schema};

@@ -15,13 +15,9 @@ pub(super) struct EligibleRows {
 
 impl EligibleRows {
     fn admit(&mut self, id: &str) -> Result<(), QueryError> {
-        let mut id_memory = self.memory.try_sibling(id.len())?;
-        let mut owned = String::new();
-        owned
-            .try_reserve_exact(id.len())
-            .map_err(|error| owned_memory::allocation_error(&error))?;
-        id_memory.try_grow(owned.capacity() - id.len())?;
-        owned.push_str(id);
+        let (mut bytes, id_memory) = owned_memory::try_reserve_vec(id.len(), &self.memory)?;
+        bytes.extend_from_slice(id.as_bytes());
+        let owned = String::from_utf8(bytes).expect("the retained identity was copied from UTF-8");
 
         owned_memory::grow_vec(&mut self.ids, 1, &mut self.memory)?;
         self.ids.push(owned);

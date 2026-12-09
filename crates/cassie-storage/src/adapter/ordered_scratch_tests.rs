@@ -13,6 +13,9 @@ use serde_json::json;
 use super::storage_config::WritePolicy;
 use super::{DocumentWriteBatchOptions, Midge};
 
+mod cloud;
+mod interruption;
+
 const HANG_GUARD: Duration = Duration::from_secs(30);
 const SORT_LIMITS: OrderedScratchLimits = OrderedScratchLimits {
     memory_bytes: 14 * 1024,

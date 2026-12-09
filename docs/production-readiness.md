@@ -279,32 +279,41 @@ workload and frozen revision.
 | [#1752](https://github.com/cntryl/cassie/issues/1752) | Retain complete native Tier 1–6 capacity and soak evidence after both Tier 5 fixture repairs. |
 | [#1753](https://github.com/cntryl/cassie/issues/1753) | Retain separate recovery rehearsals for native Linux amd64 and arm64. |
 
-[#1689](https://github.com/cntryl/cassie/issues/1689) covers the ARM64 Fargate/S3 task profiles. [#1652](https://github.com/cntryl/cassie/issues/1652) tracks
-process memory and cloud replay qualification. Midge 0.9.0 introduced bounded WAL
-streaming recovery and native reservation metrics. Run both reported and
-default 512 MiB, half-CPU Linux arm64/Sqrzl profiles and verify the fresh-cache
-readback under a higher native writer epoch. Measure Linux cgroup memory
-separately from Cassie and Midge reservations. Cassie uses published Midge
-0.11.0 and can set its independent cloud startup WAL recovery allowance. On a
-finite Linux cgroup, the server caps automatic cloud runtime at the same share
-used for local storage and preserves the original automatic replay budget when
-the cap reduces runtime and the operator leaves replay unset.
-The server also defaults to two GNU libc arenas on supported small cloud
-cgroups. See the eligibility and operator override rules in
-[Environment Variables](environment-variables.md#storage).
+Cassie uses published Midge 0.11.0 and supports separate cloud runtime and
+startup WAL replay allowances. On a finite Linux cgroup, the server caps
+automatic cloud runtime at the same share used for local storage. It preserves
+the original automatic replay allowance when the cap reduces runtime and replay
+is unset. The server also defaults to two GNU libc arenas on eligible small
+cloud cgroups and honors operator overrides. [Environment Variables](environment-variables.md#storage)
 
-In the matched Midge 0.10.0 runs at 512 MiB and half a CPU with Sqrzl, both
-explicit runtime profiles acknowledged 4,080 commits with 256 MiB for replay.
-The 192 MiB runtime run peaked at 469,680,128 bytes, recorded zero cgroup limit
-and OOM events, and verified exact fresh-cache readback. The 256 MiB runtime run
-recorded 43 cgroup limit events and stopped before recovery.
-[Matched profile evidence](https://github.com/cntryl/cassie/issues/1779#issuecomment-7527452298)
+The Linux ARM64/Sqrzl image from #1778 qualified the default and reported
+profiles at 512 MiB and 0.5 vCPU. The default left both storage memory settings
+unset. Both profiles used 192 MiB for runtime storage, 256 MiB for startup WAL
+replay and a 32 MiB runtime flush cap. Each ran 680 clients and acknowledged
+4,080 commits, served live pgwire and REST reads, and shut down cleanly. The
+default primary peaked at 172,584,960 cgroup bytes through shutdown. The reported
+primary peaked at 166,330,368 bytes. Both recorded zero cgroup limit and OOM
+events. For each profile, the replacement opened a distinct fresh cache at
+writer epoch 2, verified all 680 checkpoints and 10,880 row payloads, and shut
+down cleanly. [PR #1778](https://github.com/cntryl/cassie/pull/1778) · [Raw qualification results](https://github.com/cntryl/cassie/issues/1652#issuecomment-7539030619)
 
-Qualify the default server with both storage memory settings unset. Record
-the effective runtime and replay limits and the startup recovery observation
-for each qualified profile. The linked recovery and orderly shutdown
-procedure covers rollback from Midge 0.9.0 to 0.8.0.
-[#1771](https://github.com/cntryl/cassie/issues/1771) · [Midge migration guide](https://github.com/cntryl/midge/blob/53a9853bded3877c4ddecc2262d2465c0d4fa869/docs/operations/migration-guide.md#080-to-090)
+The same image returned native `ResourceLimit` before readiness at writer
+epoch 2 with an 8 MiB replay allowance. A fresh-cache retry with 256 MiB at
+epoch 3 recovered the exact 7,340,032-byte acknowledged payload and checkpoint,
+accepted a new write and shut down cleanly. [Raw replay refusal and retry result](https://github.com/cntryl/cassie/issues/1652#issuecomment-7539030619)
+
+The earlier matched 0.10.0 comparison held replay at 256 MiB. With 192 MiB of
+runtime storage, the primary peaked at 469,680,128 cgroup bytes, recorded zero
+limit and OOM events, and verified exact fresh-cache readback. With 256 MiB of
+runtime storage, the primary recorded 43 limit events and the fixture stopped
+before recovery. [Matched profile evidence](https://github.com/cntryl/cassie/issues/1779#issuecomment-7527452298)
+
+The earlier recovery and orderly shutdown procedure covers rollback from
+Midge 0.9.0 to 0.8.0. [#1771](https://github.com/cntryl/cassie/issues/1771) · [Midge migration guide](https://github.com/cntryl/midge/blob/53a9853bded3877c4ddecc2262d2465c0d4fa869/docs/operations/migration-guide.md#080-to-090)
+
+Broader total-process memory accounting and qualification remain open. Measure
+Linux cgroup memory separately from Cassie and Midge reservations. The ARM64
+Fargate/S3 task profiles have separate acceptance criteria. [Process memory #1652](https://github.com/cntryl/cassie/issues/1652) · [Fargate matrix #1689](https://github.com/cntryl/cassie/issues/1689)
 
 The owned pgwire listener and the complete Tier 5 standard transport artifact
 qualified under [#1750](https://github.com/cntryl/cassie/issues/1750).

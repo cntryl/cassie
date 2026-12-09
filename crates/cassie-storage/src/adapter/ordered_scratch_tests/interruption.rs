@@ -21,7 +21,7 @@ const CHILD_READY: &str = "CASSIE_ORDERED_SCRATCH_TEST_CHILD_READY";
 const TEST: &str = "adapter::ordered_scratch_tests::interruption::should_remove_orphaned_scratch_during_fenced_reopen";
 const SOURCE: &str = "interrupted_scratch_source";
 const ROW_ID: &str = "acknowledged";
-const INTERRUPTION_SIGNAL: [u8; 1] = [b'!'];
+const INTERRUPTION_SIGNAL: [u8; 1] = *b"!";
 const INTERRUPTION_EXIT: i32 = 86;
 
 #[test]

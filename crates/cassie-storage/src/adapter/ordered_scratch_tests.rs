@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cassie_core::types::{DataType, FieldSchema, Schema};
 use cntryl_midge::{
     DurabilityFrontiersSnapshot, MidgeError, OpenOptions, OrderedScratchLimits,
-    OrderedScratchReader, OrderedScratchWriter, WriteOptions,
+    OrderedScratchReader, OrderedScratchWriter,
 };
 use serde_json::json;
 
@@ -134,12 +134,26 @@ fn seed_durable_row(store: &Midge, collection: &str, id: &str, payload: serde_js
             },
         )
         .expect("create source collection");
-    let mut options = DocumentWriteBatchOptions::buffered(WriteOptions::sync());
+    let mut options = DocumentWriteBatchOptions::buffered(store.write_options_replayable());
     // Keep later buffered derived writes out of the durability baseline.
     options.refresh_after_commit = false;
     store
         .put_document_with_stats_and_options(collection, Some(id.to_owned()), payload, &options)
-        .expect("acknowledge a durable Cassie row");
+        .expect("acknowledge a buffered Cassie row");
+
+    let metrics = store.engine.metrics();
+    let seed_sequence = metrics
+        .get_runtime_metrics_with_timeout(HANG_GUARD)
+        .expect("read committed seed sequence")
+        .current_sequence;
+    let deadline = Instant::now() + HANG_GUARD;
+    while metrics.get_durability_frontiers().wal_local_durable_seq < seed_sequence {
+        assert!(
+            Instant::now() < deadline,
+            "normal buffered WAL sync did not cover seed sequence {seed_sequence}"
+        );
+        std::thread::park_timeout(Duration::from_millis(2));
+    }
 }
 
 #[test]
@@ -213,6 +227,7 @@ fn should_read_independent_spilled_sorts_without_publishing_storage() {
     assert!(second_bytes > 0);
     assert!(before.0.current_sequence > 0);
     assert!(before.0.wal_local_durable_seq >= before.0.current_sequence);
+    assert!(before.1 > 0);
     assert_eq!(during, before);
     assert_eq!(after, before);
     assert_eq!(families_after, original_families);

@@ -69,11 +69,12 @@ the exit status rather than treating missing results as successful samples.
 This serial driver does not by itself establish concurrent-client throughput,
 restart recovery, exact per-request syncs, or Docker host-forwarding overhead.
 
-Worker-observation runs snapshot global pgwire worker counters immediately before
-and after each of the five exchanges. They require `replay-benchmark-observation`,
-an in-process server, and the transaction workload. The snapshots substantially
-perturb the transaction timer and must not be mixed with acceptance measurements.
-Deltas can isolate exchange-associated work only when other workers are quiet.
+Worker-observation runs copy and serialize only the process-wide pgwire worker
+totals at the six boundaries around the five exchanges. They require
+`replay-benchmark-observation`, an in-process server, and the transaction workload.
+Collect these separately from acceptance measurements because sampling adds work
+between exchanges. Deltas can isolate exchange-associated work only when other
+workers are quiet.
 Operation totals include native and post-commit time; cleanup is separate.
 Native durations are caller-thread direct commit time and do not count background
 work or establish physical syncs. Workers lost to panic are counted separately.

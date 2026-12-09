@@ -1,5 +1,6 @@
 //! Feature-gated, process-wide pgwire worker attribution for benchmark runs.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -49,6 +50,21 @@ pub struct PgwireWorkerTotals {
 }
 
 impl RuntimeState {
+    /// Copy the cumulative worker totals for exchange attribution.
+    ///
+    /// # Panics
+    /// Panics if the runtime metrics lock is poisoned.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pgwire_worker_observations(&self) -> BTreeMap<String, PgwireWorkerTotals> {
+        self.metrics
+            .lock()
+            .expect("runtime metrics")
+            .pgwire
+            .worker_observations
+            .clone()
+    }
+
     /// Record a completed worker. These counters are independent of engine-wide
     /// WAL and ledger counters, and their native timings are not physical I/O.
     ///

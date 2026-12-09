@@ -220,6 +220,9 @@ fn absolute_cgroup_path(value: &str) -> Option<&Path> {
 }
 
 #[cfg(test)]
+mod allocator_tests;
+
+#[cfg(test)]
 #[path = "server_resources/storage_memory_tests.rs"]
 mod storage_memory_tests;
 

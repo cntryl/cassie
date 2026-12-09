@@ -89,7 +89,6 @@ fn collect_between_where_fields(
     memory: &mut crate::runtime::QueryMemoryReservation,
 ) -> Result<bool, QueryError> {
     let kind = |expr: &Expr| simple_operand(expr, schema, params);
-    let comparison_kind = |expr: &Expr| simple_comparison_operand(expr, schema, params);
     match expression {
         Expr::Between {
             expr, low, high, ..
@@ -118,12 +117,23 @@ fn collect_between_where_fields(
         Expr::IsNull { expr, .. } | Expr::TruthTest { expr, .. } | Expr::Not { expr } => {
             collect_between_where_fields(expr, schema, params, fields, memory)
         }
-        Expr::Binary { left, right, .. }
-            if comparison_kind(left)
-                .zip(comparison_kind(right))
-                .is_some_and(|(left, right)| left.comparable(right)) =>
-        {
-            collect_fields(expression, schema, fields, memory)
+        Expr::Binary { left, op, right } => {
+            let comparison = is_comparison(op);
+            let operand = |expr: &Expr| {
+                if comparison {
+                    simple_comparison_operand(expr, schema, params)
+                } else {
+                    kind(expr)
+                }
+            };
+            if operand(left)
+                .zip(operand(right))
+                .is_some_and(|(left, right)| left.comparable(right))
+            {
+                collect_fields(expression, schema, fields, memory)
+            } else {
+                Ok(false)
+            }
         }
         _ if kind(expression).is_some() => collect_fields(expression, schema, fields, memory),
         _ => Ok(false),
@@ -221,6 +231,20 @@ fn simple_comparison_operand(
     }
 }
 
+const fn is_comparison(op: &BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Eq
+            | BinaryOp::NotEq
+            | BinaryOp::IsDistinctFrom
+            | BinaryOp::IsNotDistinctFrom
+            | BinaryOp::Lt
+            | BinaryOp::Lte
+            | BinaryOp::Gt
+            | BinaryOp::Gte
+    )
+}
+
 pub(super) fn collect_fields(
     expression: &Expr,
     schema: &CollectionSchema,
@@ -302,22 +326,12 @@ pub(super) fn collect_fields(
         Expr::IsNull { expr, .. } | Expr::TruthTest { expr, .. } | Expr::Not { expr } => {
             collect_fields(expr, schema, fields, memory)
         }
-        Expr::Binary {
-            left,
-            op:
-                BinaryOp::Eq
-                | BinaryOp::NotEq
-                | BinaryOp::IsDistinctFrom
-                | BinaryOp::IsNotDistinctFrom
-                | BinaryOp::Lt
-                | BinaryOp::Lte
-                | BinaryOp::Gt
-                | BinaryOp::Gte
-                | BinaryOp::And
-                | BinaryOp::Or,
-            right,
-        } => Ok(collect_fields(left, schema, fields, memory)?
-            && collect_fields(right, schema, fields, memory)?),
+        Expr::Binary { left, op, right }
+            if is_comparison(op) || matches!(op, BinaryOp::And | BinaryOp::Or) =>
+        {
+            Ok(collect_fields(left, schema, fields, memory)?
+                && collect_fields(right, schema, fields, memory)?)
+        }
         _ => Ok(false),
     }
 }

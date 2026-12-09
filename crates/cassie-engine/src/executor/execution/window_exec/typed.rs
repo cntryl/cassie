@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use super::{
     apply_scalar_window_functions, batch, check_timeout, collect_window_functions,
-    compare_window_sort_keys, frame_row_bounds, Batch, BatchRow, CmpOrdering, QueryError,
-    QueryExecutionControls, SelectItem, SemanticValue, Value, WindowExecutionContext,
+    compare_window_sort_keys, frame_row_bounds, Batch, BatchRow, CmpOrdering, DirectWindowSource,
+    QueryError, QueryExecutionControls, SelectItem, SemanticValue, Value, WindowExecutionContext,
     WindowFrameExclusion, WindowFrameUnit, WindowFunctionCall, WindowSortKey, WindowSortPart,
 };
 #[cfg(test)]
@@ -40,6 +40,7 @@ enum Target {
 pub(super) fn apply(
     batches: Vec<Batch>,
     projection: &[SelectItem],
+    source: Option<DirectWindowSource<'_>>,
     context: &WindowExecutionContext<'_>,
 ) -> Result<Vec<Batch>, QueryError> {
     check_timeout(context.controls)?;
@@ -50,7 +51,7 @@ pub(super) fn apply(
         return Ok(batches);
     }
     if let Some(boundary) = boundary(projection, context.controls) {
-        return scalar(batches, projection, context, boundary);
+        return scalar(batches, projection, source, context, boundary);
     }
     if batches.iter().all(Vec::is_empty) {
         relational_diagnostics::publish("window", "empty_relation");
@@ -62,7 +63,13 @@ pub(super) fn apply(
     let mut selections = Vec::with_capacity(windows.len());
     for (_, function, _) in &windows {
         let Some(selection) = select(&rows, function, context.controls)? else {
-            return scalar(vec![rows], projection, context, "scalar_expression_window");
+            return scalar(
+                vec![rows],
+                projection,
+                source,
+                context,
+                "scalar_expression_window",
+            );
         };
         selections.push(selection);
     }
@@ -102,10 +109,11 @@ pub(super) fn apply(
 fn scalar(
     batches: Vec<Batch>,
     projection: &[SelectItem],
+    source: Option<DirectWindowSource<'_>>,
     context: &WindowExecutionContext<'_>,
     path: &'static str,
 ) -> Result<Vec<Batch>, QueryError> {
-    let output = apply_scalar_window_functions(batches, projection, context)?;
+    let output = apply_scalar_window_functions(batches, projection, source, context)?;
     relational_diagnostics::publish("window", path);
     Ok(output)
 }

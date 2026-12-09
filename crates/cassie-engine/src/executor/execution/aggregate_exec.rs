@@ -65,6 +65,7 @@ mod tests;
 pub(super) mod typed;
 #[path = "aggregate_exec/window.rs"]
 mod window;
+pub(super) use window::WindowFold;
 #[cfg(test)]
 pub(super) use window::{observe_window_work, WindowWork};
 

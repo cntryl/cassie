@@ -21,6 +21,7 @@ mod exists;
 mod keys;
 #[cfg(test)]
 mod keys_owner_tests;
+mod linear_fold;
 mod partition;
 #[cfg(test)]
 mod partition_tests;
@@ -38,8 +39,35 @@ mod typed;
 mod value_functions;
 pub(super) use exists::apply_resolving;
 
+#[derive(Clone, Copy)]
+pub(super) struct DirectWindowSource<'a> {
+    pub(super) catalog: &'a crate::catalog::Catalog,
+    pub(super) collection: &'a str,
+}
+
+#[cfg(test)]
 pub(super) fn apply_window_functions(
     batches: Vec<Batch>,
+    projection: &[SelectItem],
+    params: &[Value],
+    search_context: Option<&filter::SearchContext>,
+    user_functions: &HashMap<String, FunctionMeta>,
+    session: Option<&CassieSession>,
+    controls: &QueryExecutionControls,
+) -> Result<Vec<Batch>, QueryError> {
+    apply_window_functions_with_source(
+        (batches, None),
+        projection,
+        params,
+        search_context,
+        user_functions,
+        session,
+        controls,
+    )
+}
+
+pub(super) fn apply_window_functions_with_source(
+    (batches, source): (Vec<Batch>, Option<DirectWindowSource<'_>>),
     projection: &[SelectItem],
     params: &[Value],
     search_context: Option<&filter::SearchContext>,
@@ -50,6 +78,7 @@ pub(super) fn apply_window_functions(
     typed::apply(
         batches,
         projection,
+        source,
         &WindowExecutionContext {
             params,
             search_context,
@@ -65,6 +94,7 @@ pub(super) fn apply_window_functions(
 fn apply_scalar_window_functions(
     batches: Vec<Batch>,
     projection: &[SelectItem],
+    source: Option<DirectWindowSource<'_>>,
     context: &WindowExecutionContext<'_>,
 ) -> Result<Vec<Batch>, QueryError> {
     check_timeout(context.controls)?;
@@ -84,6 +114,7 @@ fn apply_scalar_window_functions(
             function,
             &output_name,
             alias.as_deref().unwrap_or(function.name.as_str()),
+            source,
             context,
         )?;
     }
@@ -134,12 +165,20 @@ fn apply_single_window(
     function: &WindowFunctionCall,
     output_name: &str,
     output_alias: &str,
+    source: Option<DirectWindowSource<'_>>,
     context: &WindowExecutionContext<'_>,
 ) -> Result<(), QueryError> {
     let function_name = validated_window_function_name(function)?;
     let mut partitions = partition_window_rows(rows, function, context)?;
-    let (values, mut values_memory) =
-        evaluate_window_values(rows, function, &function_name, &mut partitions, context)?;
+    let linear = linear_fold::select(rows, function, source, context)?;
+    let (values, mut values_memory) = evaluate_window_values(
+        rows,
+        function,
+        &function_name,
+        &mut partitions,
+        linear,
+        context,
+    )?;
     drop(partitions);
     values_memory.try_grow(
         values.len().saturating_mul(
@@ -241,6 +280,7 @@ fn evaluate_window_values(
     function: &WindowFunctionCall,
     function_name: &str,
     partitions: &mut WindowPartitions,
+    linear: Option<linear_fold::Plan>,
     context: &WindowExecutionContext<'_>,
 ) -> Result<(Vec<Value>, crate::runtime::QueryMemoryReservation), QueryError> {
     let memory = filter::EvaluationMemory::new(context.controls)?;
@@ -261,6 +301,7 @@ fn evaluate_window_values(
             function_name,
             &mut partition.indices,
             &mut values,
+            linear,
             &context,
         )?;
     }

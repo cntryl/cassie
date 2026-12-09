@@ -326,3 +326,41 @@ fn should_buffer_every_hash_rebuild_publication() {
     );
     assert_eq!(observed.best_effort_attempts, 0);
 }
+
+#[test]
+fn should_attribute_hash_stage_geometry_only_to_its_native_transaction() {
+    // Arrange
+    use super::hash_stages::HashCommitStage;
+
+    let midge = Midge::new_in_memory("postgres").expect("memory engine");
+    midge.ensure_families_ready().expect("bootstrap families");
+    let collection = midge.canonical_collection_name("hash_geometry");
+
+    // Act
+    let ((), worker) = super::observe_pgwire_worker(|| {
+        let mut staged = midge
+            .begin_data_rw_tx_for(&collection)
+            .expect("open tagged transaction");
+        staged.observe_hash_commit_stage(&midge, HashCommitStage::RowBatch);
+        staged
+            .put(b"tagged".to_vec(), b"value".to_vec(), None)
+            .expect("stage put");
+        staged.delete(b"old".to_vec()).expect("stage deletion");
+        midge
+            .raw_put(StorageFamily::Schema, b"unrelated", b"other")
+            .expect("commit sibling");
+        staged
+            .commit(midge.write_options_buffered())
+            .expect("commit tagged transaction");
+    });
+
+    // Assert
+    let stages = serde_json::json!(worker.native_hash_stages);
+    assert_eq!(worker.native.attempted, 2);
+    assert_eq!(stages["row_batch"]["attempted"], 1);
+    assert_eq!(stages["row_batch"]["succeeded"], 1);
+    assert_eq!(stages["row_batch"]["staged_operations"], 2);
+    assert_eq!(stages["row_batch"]["staged_key_bytes"], 9);
+    assert_eq!(stages["row_batch"]["staged_value_bytes"], 5);
+    assert_eq!(stages.as_object().expect("stage map").len(), 1);
+}

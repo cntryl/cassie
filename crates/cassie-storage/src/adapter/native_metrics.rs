@@ -337,5 +337,7 @@ pub(super) fn observe_native_commit<T>(
     result
 }
 
+mod hash_stages;
+
 #[cfg(test)]
 mod tests;

@@ -4,11 +4,15 @@ use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
 
-use super::owned_fixture::OwnedQueryFixture;
+use super::owned_benchmark_storage::OwnedBenchmarkStorage;
 use super::workloads::{BenchContext, COLUMN_SCALING_SQL};
 
-fn prepare_local_column_context(path: PathBuf) -> Result<BenchContext, CassieError> {
+fn prepare_local_column_context(
+    path: PathBuf,
+    observe_open: &mut dyn FnMut(&Cassie),
+) -> Result<BenchContext, CassieError> {
     let cassie = Cassie::new_local_with_data_dir_and_config(&path, CassieRuntimeConfig::default())?;
+    observe_open(&cassie);
     let context = BenchContext::start(cassie, path)?;
     for sql in [
         "CREATE TABLE bench_documents (title TEXT, body TEXT, status TEXT, score BIGINT)",
@@ -41,10 +45,12 @@ fn should_keep_the_mixed_column_fixture_through_measurement() {
     let path = std::env::temp_dir().join(format!("cassie-tier5-column-{}", uuid::Uuid::new_v4()));
 
     // Act
-    let fixture = OwnedQueryFixture::prepare(path.clone(), prepare_local_column_context)
+    let mut fixture = OwnedBenchmarkStorage::prepare(path.clone(), prepare_local_column_context)
         .expect("column case shares the scaling owner with a non-column case");
     assert_column_measurement(fixture.context());
-    drop(fixture);
+    fixture
+        .close()
+        .expect("shut down the isolated column fixture");
 
     // Assert
     assert!(!path.exists(), "closed fixture was not removed");
@@ -57,7 +63,7 @@ fn should_clean_the_mixed_column_fixture_after_a_measurement_panics() {
 
     // Act
     let error = std::panic::catch_unwind(|| {
-        let fixture = OwnedQueryFixture::prepare(path.clone(), prepare_local_column_context)
+        let fixture = OwnedBenchmarkStorage::prepare(path.clone(), prepare_local_column_context)
             .expect("mixed owner needs an isolated column fixture");
         assert_column_measurement(fixture.context());
         std::panic::panic_any("injected measurement failure");
@@ -78,8 +84,8 @@ fn should_clean_the_mixed_column_fixture_after_setup_fails() {
     let path = std::env::temp_dir().join(format!("cassie-tier5-setup-{}", uuid::Uuid::new_v4()));
 
     // Act
-    let result = OwnedQueryFixture::prepare(path.clone(), |dir| {
-        let context = prepare_local_column_context(dir)?;
+    let result = OwnedBenchmarkStorage::prepare(path.clone(), |dir, observe_open| {
+        let context = prepare_local_column_context(dir, observe_open)?;
         assert_column_measurement(&context);
         Err(CassieError::Execution(
             "injected fixture setup failure".to_owned(),

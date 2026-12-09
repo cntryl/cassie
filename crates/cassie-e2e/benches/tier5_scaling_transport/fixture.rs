@@ -1,11 +1,9 @@
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 
 use cassie::app::{Cassie, CassieError};
-use cassie::midge::adapter::Midge;
 use tokio::runtime::Runtime;
 
+use super::owned_benchmark_storage::OwnedBenchmarkStorage;
 use super::workloads::{
     assert_scaling_resource_bounds, wait_for_pgwire_session_cleanup, BenchContext,
     GeneratedHttpTlsMaterial, HttpBenchContext, PgwireClientPool, PgwireTransportBenchContext,
@@ -17,7 +15,7 @@ pub(super) struct TransportFixture<'runtime> {
     pub(super) pgwire: Option<PgwireTransportBenchContext>,
     pub(super) client_pool: Option<PgwireClientPool>,
     pub(super) http: Option<HttpBenchContext>,
-    pub(super) storage: TransportStorage,
+    pub(super) storage: OwnedBenchmarkStorage,
 }
 
 impl<'runtime> TransportFixture<'runtime> {
@@ -27,16 +25,7 @@ impl<'runtime> TransportFixture<'runtime> {
         generated_http_tls: Option<GeneratedHttpTlsMaterial>,
         build: impl FnOnce(PathBuf, &mut dyn FnMut(&Cassie)) -> Result<BenchContext, CassieError>,
     ) -> Result<Self, CassieError> {
-        let mut storage = TransportStorage {
-            path: Some(path.clone()),
-            context: None,
-            native: None,
-        };
-        // Keep native storage reachable if scalar startup or index preparation fails.
-        let context = build(path, &mut |cassie| {
-            storage.native = Some(Arc::clone(&cassie.midge));
-        })?;
-        storage.context = Some(context);
+        let storage = OwnedBenchmarkStorage::prepare(path, build)?;
         Ok(Self {
             runtime,
             generated_http_tls,
@@ -91,62 +80,6 @@ impl Drop for TransportFixture<'_> {
         // The synchronous benchmark owns this fixture outside block_on.
         if let Err(error) = self.shutdown_transports() {
             tracing::warn!(%error, "Transport fixture listeners did not shut down cleanly");
-        }
-    }
-}
-
-pub(super) struct TransportStorage {
-    path: Option<PathBuf>,
-    context: Option<BenchContext>,
-    native: Option<Arc<Midge>>,
-}
-
-impl TransportStorage {
-    pub(super) fn context(&self) -> &BenchContext {
-        self.context.as_ref().expect("prepared transport storage")
-    }
-
-    fn close(&mut self) -> Result<(), CassieError> {
-        let Some(path) = self.path.take() else {
-            return Ok(());
-        };
-        if let Some(context) = self.context.take() {
-            context.cassie.shutdown();
-            drop(context);
-        }
-        let (removal, phase) = if let Some(storage) = self.native.take() {
-            // A timed-out listener can still have a connection dropping its storage owner.
-            storage
-                .shutdown_owned_for_test(Duration::from_secs(5))
-                .map_err(|error| {
-                    CassieError::Execution(format!(
-                        "could not shut down native transport storage at {}: {error}",
-                        path.display()
-                    ))
-                })?;
-            (std::fs::remove_dir_all(&path), "after native shutdown")
-        } else {
-            // A constructor error can leave native files before the observer runs.
-            (
-                std::fs::remove_dir(&path),
-                "before observing native storage",
-            )
-        };
-        match removal {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(CassieError::Execution(format!(
-                "retained transport directory {} {phase} ({error})",
-                path.display()
-            ))),
-        }
-    }
-}
-
-impl Drop for TransportStorage {
-    fn drop(&mut self) {
-        if let Err(error) = self.close() {
-            tracing::warn!(%error, "Transport fixture storage cleanup failed");
         }
     }
 }

@@ -32,7 +32,7 @@ mod recursive_cte;
 
 use construction::{
     context_with_index_options, context_with_index_options_and_runtime,
-    context_with_index_options_in_dir, context_with_index_options_in_dir_observing_open,
+    context_with_index_options_in_dir_observing_open,
 };
 pub use recursive_cte::{
     recursive_cte_context, LARGE_RECURSIVE_CTE_BENCHMARK_QUERY_MEMORY_BYTES,
@@ -198,11 +198,16 @@ pub(super) fn scaling_query_context_in_dir(
     path: PathBuf,
     dataset_rows: usize,
     aggregation_workers: usize,
+    observe_open: impl FnOnce(&Cassie),
 ) -> Result<BenchContext, CassieError> {
     configure_benchmark_environment();
-    context_with_index_options_in_dir(path, dataset_rows, BenchIndexOptions::scalar(), |config| {
-        configure_scaling_query_runtime(config, dataset_rows, aggregation_workers);
-    })
+    context_with_index_options_in_dir_observing_open(
+        path,
+        dataset_rows,
+        BenchIndexOptions::scalar(),
+        |config| configure_scaling_query_runtime(config, dataset_rows, aggregation_workers),
+        observe_open,
+    )
 }
 
 pub(super) fn scaling_query_disk_context_now(
@@ -324,6 +329,7 @@ pub fn column_batch_context_with_limits(
         dataset_rows,
         query_memory_budget_bytes,
         query_timeout_ms,
+        |_| {},
     )
 }
 
@@ -332,10 +338,11 @@ pub fn column_batch_context_in_dir(
     dataset_rows: usize,
     query_memory_budget_bytes: usize,
     query_timeout_ms: u64,
+    observe_open: impl FnOnce(&Cassie),
 ) -> Ready<Result<BenchContext, CassieError>> {
     configure_benchmark_environment();
     ready(
-        context_with_index_options_in_dir(
+        context_with_index_options_in_dir_observing_open(
             path,
             dataset_rows,
             BenchIndexOptions::none(),
@@ -343,6 +350,7 @@ pub fn column_batch_context_in_dir(
                 config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
                 config.limits.query_timeout_ms = query_timeout_ms;
             },
+            observe_open,
         )
         .inspect_err(|error| {
             eprintln!("column fixture ({dataset_rows} rows) failed during source-row setup: {error}");

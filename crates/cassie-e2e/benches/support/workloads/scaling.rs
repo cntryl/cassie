@@ -50,15 +50,20 @@ pub fn query_scaling_context_in_dir(
     dataset_rows: usize,
     aggregation_workers: usize,
     prepare_joins: bool,
+    observe_open: impl FnOnce(&Cassie),
 ) -> Ready<Result<BenchContext, CassieError>> {
-    let context =
-        super::context::scaling_query_context_in_dir(path, dataset_rows, aggregation_workers)
-            .and_then(|context| {
-                if prepare_joins {
-                    super::join_context::prepare_scaling_join_collections(&context, dataset_rows)?;
-                }
-                Ok(context)
-            });
+    let context = super::context::scaling_query_context_in_dir(
+        path,
+        dataset_rows,
+        aggregation_workers,
+        observe_open,
+    )
+    .and_then(|context| {
+        if prepare_joins {
+            super::join_context::prepare_scaling_join_collections(&context, dataset_rows)?;
+        }
+        Ok(context)
+    });
     ready(context)
 }
 

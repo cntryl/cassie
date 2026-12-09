@@ -1,18 +1,23 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use cassie::app::{Cassie, CassieError};
 use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig};
 use cassie::types::Value;
 use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 
-use super::owned_fixture::OwnedQueryFixture;
+use super::owned_benchmark_storage::OwnedBenchmarkStorage;
 use super::workloads::{BenchContext, RELATIONAL_SCALING_SQL};
 
 const SHARED_SCALES: [&str; 2] = ["10k", "250k"];
 
-fn prepare_local_query_context(path: PathBuf) -> Result<BenchContext, CassieError> {
+fn prepare_local_query_context(
+    path: PathBuf,
+    observe_open: &mut dyn FnMut(&Cassie),
+) -> Result<BenchContext, CassieError> {
     let cassie = Cassie::new_local_with_data_dir_and_config(&path, CassieRuntimeConfig::default())?;
+    observe_open(&cassie);
     let context = BenchContext::start(cassie, path)?;
     for sql in [
         "CREATE TABLE bench_documents (id TEXT, title TEXT, score BIGINT)",
@@ -53,12 +58,12 @@ fn should_remove_each_shared_query_fixture_after_storage_shutdown() {
     // Act
     for scale in SHARED_SCALES {
         let path = directory.path().join(format!("tier5-query-{scale}"));
-        let fixture = OwnedQueryFixture::prepare(path.clone(), prepare_local_query_context)
+        let mut fixture = OwnedBenchmarkStorage::prepare(path.clone(), prepare_local_query_context)
             .expect("prepare the shared query fixture");
         let runtime = Arc::clone(fixture.context().cassie.runtime());
         let storage = Arc::downgrade(&fixture.context().cassie.midge);
         assert_final_query(fixture.context());
-        drop(fixture);
+        fixture.close().expect("shut down the shared query fixture");
 
         // Assert
         assert_eq!(runtime.snapshot().runtime.shutdown_total, 1, "{scale}");
@@ -76,7 +81,7 @@ fn should_remove_each_shared_query_fixture_when_measurement_panics() {
     for scale in SHARED_SCALES {
         let path = directory.path().join(format!("tier5-query-{scale}"));
         let failure = std::panic::catch_unwind(|| {
-            let fixture = OwnedQueryFixture::prepare(path.clone(), prepare_local_query_context)
+            let fixture = OwnedBenchmarkStorage::prepare(path.clone(), prepare_local_query_context)
                 .expect("prepare the shared query fixture");
             assert_final_query(fixture.context());
             std::panic::panic_any("injected shared query measurement failure");
@@ -101,8 +106,8 @@ fn should_remove_each_shared_query_fixture_when_setup_fails() {
     for scale in SHARED_SCALES {
         let path = directory.path().join(format!("tier5-query-{scale}"));
         let mut storage = None;
-        let result = OwnedQueryFixture::prepare(path.clone(), |path| {
-            let context = prepare_local_query_context(path)?;
+        let result = OwnedBenchmarkStorage::prepare(path.clone(), |path, observe_open| {
+            let context = prepare_local_query_context(path, observe_open)?;
             storage = Some(Arc::downgrade(&context.cassie.midge));
             assert!(
                 context.data_dir.is_dir(),
@@ -137,17 +142,27 @@ fn should_keep_shared_query_files_until_the_last_native_owner_releases_them() {
     // Arrange
     let directory = IsolatedDataDir::new("tier5-shared-query-retained-storage");
     let path = directory.path().join("tier5-query-10k");
-    let fixture = OwnedQueryFixture::prepare(path.clone(), prepare_local_query_context)
+    let mut fixture = OwnedBenchmarkStorage::prepare(path.clone(), prepare_local_query_context)
         .expect("prepare the shared query fixture");
     let surviving_owner = Arc::clone(&fixture.context().cassie.midge);
     assert_final_query(fixture.context());
 
     // Act
-    drop(fixture);
+    let failure = fixture
+        .close()
+        .expect_err("a remaining native owner prevents shutdown");
 
     // Assert
-    assert!(path.join("FORMAT").is_file(), "live native files were removed");
-    drop(surviving_owner);
+    assert!(failure
+        .to_string()
+        .contains("requires exclusive adapter ownership"));
+    assert!(
+        path.join("FORMAT").is_file(),
+        "live native files were removed"
+    );
+    surviving_owner
+        .shutdown_owned_for_test(Duration::from_secs(5))
+        .expect("shut down the last native owner before temporary directory cleanup");
 }
 
 #[test]
@@ -165,8 +180,11 @@ fn should_keep_shared_query_files_when_local_construction_fails_before_observati
     };
 
     // Act
-    let result = OwnedQueryFixture::prepare(path.clone(), |path| {
+    let mut observed = false;
+    let result = OwnedBenchmarkStorage::prepare(path.clone(), |path, observe_open| {
         let cassie = Cassie::new_local_with_data_dir_and_config(&path, config)?;
+        observed = true;
+        observe_open(&cassie);
         BenchContext::start(cassie, path)
     });
 
@@ -175,5 +193,9 @@ fn should_keep_shared_query_files_when_local_construction_fails_before_observati
         result,
         Err(CassieError::InvalidEmbedding(message)) if message == "local embedding model is required"
     ));
-    assert!(path.join("FORMAT").is_file(), "unobserved native files were removed");
+    assert!(!observed, "the failing constructor returned an open Cassie");
+    assert!(
+        path.join("FORMAT").is_file(),
+        "unobserved native files were removed"
+    );
 }

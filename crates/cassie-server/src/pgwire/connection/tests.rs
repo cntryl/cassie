@@ -7,6 +7,106 @@ use std::task::{Context, Poll};
 use tokio::io::AsyncWrite;
 
 #[test]
+fn should_release_startup_packet_storage_when_the_session_is_ready() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        for password in ["", "test password"] {
+            let config = CassieRuntimeConfig {
+                password: password.to_owned(),
+                ..CassieRuntimeConfig::default()
+            };
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(config).expect("Cassie"));
+            cassie.startup().expect("startup");
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind startup listener");
+            let mut client = TcpStream::connect(listener.local_addr().expect("startup address"))
+                .await
+                .expect("connect startup client");
+            let (socket, peer) = listener.accept().await.expect("accept startup client");
+            let mut packet = (PROTOCOL_MAJOR_3 << 16).to_be_bytes().to_vec();
+            packet.extend_from_slice(
+                b"user\0root\0database\0postgres\0application_name\0startup-fixture\0fixture_client_tag\0opaque-metadata\0\0",
+            );
+            client
+                .write_u32(u32::try_from(packet.len() + 4).expect("startup length"))
+                .await
+                .expect("send startup length");
+            client.write_all(&packet).await.expect("send startup packet");
+            let transport = PgwireTransport::negotiate(socket, None)
+                .await
+                .expect("read startup transport");
+            let (read_half, _) = split(TimedWriteTransport::new(transport, Duration::from_secs(5)));
+            let mut reader = BufReader::new(read_half);
+            let mut state = SessionState::for_runtime(cassie.runtime());
+            let mut response = Vec::new();
+
+            // Act
+            let mut step = handle_startup(
+                Arc::clone(&cassie),
+                cassie.runtime(),
+                &mut reader,
+                &mut response,
+                &mut state,
+                None,
+            )
+            .await;
+            if !password.is_empty() {
+                let ConnectionStep::Continue(HandshakeState::AwaitPassword { user, database }) =
+                    step
+                else {
+                    panic!("startup did not challenge for a password");
+                };
+                assert_eq!(response, b"R\0\0\0\x08\0\0\0\x03");
+                assert_eq!(
+                    state.startup_parameters.get("fixture_client_tag").map(String::as_str),
+                    Some("opaque-metadata")
+                );
+                response.clear();
+                client.write_u8(PASSWORD_MESSAGE_TAG).await.expect("password tag");
+                client
+                    .write_u32(u32::try_from(password.len() + 5).expect("password length"))
+                    .await
+                    .expect("send password length");
+                client.write_all(password.as_bytes()).await.expect("send password");
+                client.write_u8(0).await.expect("password terminator");
+                step = handle_password(
+                    Arc::clone(&cassie),
+                    cassie.runtime(),
+                    &mut reader,
+                    &mut response,
+                    &mut state,
+                    PasswordAuthContext {
+                        user,
+                        database,
+                        peer_ip: peer.ip(),
+                        iam: None,
+                    },
+                    std::future::pending(),
+                )
+                .await;
+            }
+
+            // Assert
+            assert!(matches!(step, ConnectionStep::Continue(HandshakeState::Ready)));
+            assert!(response.starts_with(b"R\0\0\0\x08\0\0\0\0"));
+            assert!(response.ends_with(b"Z\0\0\0\x05I"));
+            let session = state.session.as_ref().expect("authenticated session");
+            assert_eq!(session.user, "root");
+            assert_eq!(session.current_database(), Some("postgres"));
+            assert_eq!(session.setting("application_name").expect("setting"), "startup-fixture");
+            assert!(state.startup_user.is_none());
+            assert!(state.startup_database.is_none());
+            assert_eq!(state.startup_parameters.capacity(), 0);
+        }
+    });
+}
+
+#[test]
 fn should_leave_authentication_tokens_untouched_when_password_workers_are_full() {
     // Arrange
     tokio::runtime::Builder::new_current_thread()

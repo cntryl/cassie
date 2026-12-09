@@ -224,10 +224,10 @@ pub(super) async fn run_connection_with_iam(
                     )
                     .await
                 }
-                HandshakeState::AwaitPassword {
-                    ref user,
-                    ref database,
-                } => {
+                HandshakeState::AwaitPassword { user, database } => {
+                    let iam = iam
+                        .as_deref()
+                        .filter(|_| cassie.is_workload_pgwire_selector(&user));
                     handshake_with_timeout(
                         &runtime,
                         handle_password(
@@ -237,12 +237,10 @@ pub(super) async fn run_connection_with_iam(
                             &mut write_half,
                             &mut state,
                             PasswordAuthContext {
-                                user: user.clone(),
-                                database: database.clone(),
+                                user,
+                                database,
                                 peer_ip,
-                                iam: iam
-                                    .as_deref()
-                                    .filter(|_| cassie.is_workload_pgwire_selector(user)),
+                                iam,
                             },
                             transport_close.wait(),
                         ),
@@ -425,9 +423,9 @@ async fn handle_startup(
             }
             let startup_user = state
                 .startup_user
-                .clone()
+                .take()
                 .unwrap_or_else(|| "root".to_string());
-            let startup_database = state.startup_database.clone();
+            let startup_database = state.startup_database.take();
             if cassie.is_workload_pgwire_selector(&startup_user) && iam_tls == Some(false) {
                 runtime.record_pgwire_auth_failed();
                 let _ = write_error_response(
@@ -446,7 +444,7 @@ async fn handle_startup(
                     database: startup_database,
                 })
             } else {
-                let session = cassie.create_session(&startup_user, startup_database.clone());
+                let session = cassie.create_session(&startup_user, startup_database);
                 if let Err(error) = apply_startup_parameters(&session, &state.startup_parameters) {
                     let _ = write_error_response(
                         write_half,
@@ -501,7 +499,11 @@ async fn finish_startup(
     state.ready = ReadyState::Idle;
     runtime.record_pgwire_auth_ok();
     let _ = write_auth_ok(write_half).await;
-    if replication_mode(&state.startup_parameters) == Ok(ReplicationMode::Requested) {
+    // Settings have been applied, and the replication check is the last reader
+    // of the startup packet. Release the map's allocation before ReadyForQuery.
+    let replication_requested = replication_mode(&std::mem::take(&mut state.startup_parameters))
+        == Ok(ReplicationMode::Requested);
+    if replication_requested {
         // Cassie has no replication-capable role, so a walsender request is
         // refused after authentication exactly as for a role without the
         // REPLICATION attribute.

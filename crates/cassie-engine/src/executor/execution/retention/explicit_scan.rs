@@ -24,6 +24,20 @@ impl EligibleRows {
         self.memory.absorb(id_memory);
         Ok(())
     }
+
+    pub(super) fn consume(
+        mut self,
+        mut visit: impl FnMut(&str) -> Result<(), QueryError>,
+    ) -> Result<(), QueryError> {
+        for id in self.ids {
+            visit(&id)?;
+            let capacity = id.capacity();
+            drop(id);
+            // The iterator still owns the directory and all later IDs.
+            self.memory.shrink_to(self.memory.bytes() - capacity);
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn collect_eligible_rows(

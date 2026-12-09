@@ -308,13 +308,13 @@ fn enforce_with_held_referential_gates(
     let mut deleted = 0u64;
     let mut skipped = eligible.skipped;
 
-    for row_id in &eligible.ids {
+    eligible.consume(|row_id| {
         check_timeout(controls)?;
         let Some(current) = cassie
             .get_document_for_session(None, &metadata.collection, row_id)
             .map_err(QueryError::from)?
         else {
-            continue;
+            return Ok(());
         };
         match super::dml_referential_actions::delete_existing_row(
             cassie,
@@ -328,9 +328,8 @@ fn enforce_with_held_referential_gates(
             super::dml_referential_actions::DeleteOutcome::Restricted(_) => skipped += 1,
             super::dml_referential_actions::DeleteOutcome::Deleted(false) => {}
         }
-    }
-
-    drop(eligible);
+        Ok(())
+    })?;
 
     super::rollups::refresh_rollups_for_source(
         cassie,

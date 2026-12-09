@@ -550,6 +550,38 @@ mod tests {
     }
 
     #[test]
+    fn should_cap_aggregate_history_independently_of_the_family_limit() {
+        // Arrange
+        let profiles = [
+            (24 * MIB, None, 16 * MIB, 16 * MIB),
+            (4 * MIB, Some(24 * MIB), 4 * MIB, 16 * MIB),
+            (8 * MIB, Some(2 * MIB), 8 * MIB, 2 * MIB),
+            (8 * MIB, Some(0), 8 * MIB, 0),
+        ];
+
+        // Act
+        let limits = profiles.map(|(family, aggregate, _, _)| {
+            let mut config = CassieRuntimeConfig::default();
+            config.limits.repeatable_read_history_memory_budget_bytes = family;
+            config
+                .limits
+                .repeatable_read_history_aggregate_memory_budget_bytes = aggregate;
+            apply_container_limits(&mut config, Some(512 * MIB), 8, || Ok(256 * MIB), true)
+                .expect("finite cloud profile");
+            config.limits
+        });
+
+        // Assert
+        for (limits, (_, _, family, aggregate)) in limits.iter().zip(profiles) {
+            assert_eq!(limits.repeatable_read_history_memory_budget_bytes, family);
+            assert_eq!(
+                limits.effective_repeatable_read_history_aggregate_memory_budget_bytes(),
+                aggregate
+            );
+        }
+    }
+
+    #[test]
     fn should_preserve_stricter_explicit_container_limits() {
         // Arrange
         let mut config = CassieRuntimeConfig {

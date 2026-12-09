@@ -369,3 +369,94 @@ mod shared_memory_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod history_memory_tests {
+    use crate::app::Cassie;
+    use crate::config::CassieRuntimeConfig;
+
+    const FAMILY: &str = "CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES";
+    const AGGREGATE: &str = "CASSIE_REPEATABLE_READ_HISTORY_AGGREGATE_MEMORY_BUDGET_BYTES";
+
+    #[test]
+    fn should_report_inherited_and_explicit_aggregate_history_limits() {
+        // Arrange
+        let profiles = [(None, 4096), (Some("8192"), 8192), (Some("2048"), 2048)];
+
+        // Act
+        let metrics = profiles.map(|(requested, _)| {
+            let config = CassieRuntimeConfig::from_env_reader(&|key| match key {
+                FAMILY => Some("4096".to_owned()),
+                AGGREGATE => requested.map(str::to_owned),
+                _ => None,
+            })
+            .expect("history settings");
+            let cassie = Cassie::new_in_memory_with_config(config).expect("configured engine");
+            cassie.startup().expect("start configured engine");
+            cassie.metrics()
+        });
+
+        // Assert
+        for (readback, (_, expected)) in metrics.iter().zip(profiles) {
+            let history = &readback["storage"]["repeatable_read_history"];
+            assert_eq!(history["per_family_limit_bytes"], 4096);
+            assert_eq!(history["aggregate_limit_bytes"], expected);
+        }
+    }
+
+    #[test]
+    fn should_reject_an_invalid_explicit_aggregate_history_limit() {
+        // Arrange
+        let invalid = ["", "not-a-number", "-1", "999999999999999999999999999"];
+
+        // Act
+        let outcomes = invalid.map(|value| {
+            CassieRuntimeConfig::from_env_reader(&|key| {
+                (key == AGGREGATE).then(|| value.to_owned())
+            })
+        });
+
+        // Assert
+        for result in outcomes {
+            assert!(result
+                .expect_err("invalid explicit history limit must be refused")
+                .to_string()
+                .contains(AGGREGATE));
+        }
+    }
+
+    #[test]
+    fn should_report_live_and_retired_history_charges_in_memory_status() {
+        // Arrange
+        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default())
+            .expect("configured engine");
+        cassie.startup().expect("start configured engine");
+        let owner = cassie.create_session("root", Some("postgres".to_owned()));
+        let execute = |sql| {
+            cassie
+                .execute_sql(&owner, sql, vec![])
+                .expect("history query")
+        };
+        let readback = || {
+            let metrics = cassie.metrics();
+            let history = &metrics["storage"]["repeatable_read_history"];
+            ["aggregate_current_bytes", "aggregate_peak_bytes"]
+                .map(|key| history[key].as_u64().expect("accounted history bytes"))
+        };
+        execute("CREATE TABLE history_status_rows (id INT)");
+
+        // Act
+        let [before, _] = readback();
+        execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ WRITE");
+        execute("SELECT COUNT(*) FROM history_status_rows");
+        let [captured, peak] = readback();
+        execute("ROLLBACK");
+        let [retired, retained_peak] = readback();
+
+        // Assert
+        assert!(captured > before);
+        assert!(retired < captured);
+        assert!(peak >= captured);
+        assert_eq!(retained_peak, peak);
+    }
+}

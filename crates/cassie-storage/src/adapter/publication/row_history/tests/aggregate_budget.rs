@@ -283,21 +283,48 @@ fn should_restore_joint_history_capacity_after_snapshot_retirement() {
         Err(AdapterCommitError::Cassie(CassieError::ResourceLimit(_)))
     ));
     families.assert_shared_key_conflict(&first);
+    let staged = families.first_writer();
+    let first_with_staged = used(&families.first);
+    let staged_bytes = first_with_staged - first_before;
+    let before_retirement = families.midge.repeatable_history_memory_status();
 
     // Act
     drop(first);
     let after_retirement = used(&families.first);
     let peer_after_retirement = used(&families.peer);
+    let retired_status = families.midge.repeatable_history_memory_status();
+    drop(staged);
+    let after_staged = used(&families.first);
+    let unstaged_status = families.midge.repeatable_history_memory_status();
     let retried = families.commit(families.peer_writer());
 
     // Assert
-    assert_eq!(first_before - after_retirement, retires);
+    assert!(staged_bytes > 0);
+    assert_eq!(first_with_staged - after_retirement, retires);
+    assert_eq!(after_retirement - after_staged, staged_bytes);
     assert_eq!(peer_after_retirement, peer_before);
+    assert_eq!(
+        before_retirement.aggregate_current_bytes,
+        first_with_staged + peer_before
+    );
+    assert_eq!(
+        retired_status.aggregate_current_bytes,
+        after_retirement + peer_before
+    );
+    assert_eq!(
+        unstaged_status.aggregate_current_bytes,
+        after_staged + peer_before
+    );
+    assert_eq!(
+        unstaged_status.aggregate_peak_bytes,
+        before_retirement.aggregate_peak_bytes
+    );
+    assert!(unstaged_status.aggregate_peak_bytes <= unstaged_status.aggregate_limit_bytes);
     let state = families.first.row_history.state.lock();
     assert_eq!(state.entries.capacity(), 0);
     assert_eq!(state.active.capacity(), 0);
     assert_eq!(
-        after_retirement,
+        after_staged,
         state
             .admission
             .as_ref()
@@ -322,7 +349,7 @@ fn should_restore_joint_history_capacity_after_snapshot_retirement() {
             .1
     ));
     retried.expect("retired capacity fits the exact retried native mutation");
-    assert_eq!(used(&families.first), after_retirement);
+    assert_eq!(used(&families.first), after_staged);
     assert_eq!(families.rows(FIRST), [Some(FIRST_VALUE.to_vec()), None]);
     assert_eq!(
         families.rows(PEER),

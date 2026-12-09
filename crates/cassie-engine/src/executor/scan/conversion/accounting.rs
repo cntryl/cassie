@@ -32,22 +32,10 @@ pub(super) fn identifier_scratch(
             .unwrap_or(0),
     };
     if has_semantic_metadata(request.schema) {
-        longest = longest.max(ROW_IDENTITY_COLUMN.len());
-        if let Some(schema) = request.schema {
-            longest = longest.max(
-                schema
-                    .fields
-                    .iter()
-                    .map(|field| field.name.len())
-                    .max()
-                    .unwrap_or(0),
-            );
-        }
+        longest = longest.max(schema_identifier_width(request.schema));
         for input in inputs {
             for index in 0..input.len() {
-                if let Some(object) = input.document(index).payload.as_object() {
-                    longest = longest.max(object.keys().map(String::len).max().unwrap_or(0));
-                }
+                longest = longest.max(document_identifier_width(input.document(index)));
             }
         }
     }
@@ -55,6 +43,35 @@ pub(super) fn identifier_scratch(
         identifier_scratch_bytes(longest, request.schema)?,
         workers.max(1),
     )
+}
+
+pub(super) fn full_document_identifier_scratch(
+    document: &DocumentRef,
+    schema: Option<&CollectionSchema>,
+) -> Result<usize, CassieError> {
+    if !has_semantic_metadata(schema) {
+        return Ok(0);
+    }
+    let longest = schema_identifier_width(schema).max(document_identifier_width(document));
+    identifier_scratch_bytes(longest, schema)
+}
+
+fn schema_identifier_width(schema: Option<&CollectionSchema>) -> usize {
+    schema
+        .into_iter()
+        .flat_map(|schema| &schema.fields)
+        .map(|field| field.name.len())
+        .max()
+        .unwrap_or(0)
+        .max(ROW_IDENTITY_COLUMN.len())
+}
+
+fn document_identifier_width(document: &DocumentRef) -> usize {
+    document
+        .payload
+        .as_object()
+        .and_then(|object| object.keys().map(String::len).max())
+        .unwrap_or(0)
 }
 
 pub(crate) fn identifier_scratch_bytes(

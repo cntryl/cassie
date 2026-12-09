@@ -51,6 +51,8 @@ fn should_enforce_retention_within_the_budget_for_unexpired_rows() {
             fixture.rows("SELECT id FROM retention_probe ORDER BY id"),
             expected_ids(0..64)
         );
+        // This comparison observes stored rollup rows. The existing refresh
+        // phase has its own policy for recording maintenance debt.
         assert_eq!(before, after);
         assert_eq!(fixture.policy().last_skipped_rows, 0);
     }
@@ -255,6 +257,11 @@ impl Fixture {
 
     fn assert_failure_preserved(&self, before: &StoredRows, prior: &RetentionPolicyMeta) {
         assert_eq!(&self.snapshot(), before);
+        assert!(!self
+            .cassie
+            .midge
+            .has_rollup_maintenance_debt(TABLE)
+            .unwrap());
         let failed = self.policy();
         assert_eq!(failed.state, RetentionPolicyState::Error);
         assert!(failed.last_error.is_some());
@@ -278,6 +285,11 @@ impl Fixture {
         assert_eq!(rollup.len(), 1);
         assert_eq!(rollup[0].1["total"], 1);
         assert_eq!(rollup[0].1["amount_sum"], 7);
+        assert!(!self
+            .cassie
+            .midge
+            .has_rollup_maintenance_debt(TABLE)
+            .unwrap());
         let policy = self.policy();
         assert_eq!(policy.state, RetentionPolicyState::Ready);
         assert_eq!((policy.last_deleted_rows, policy.last_skipped_rows), (2, 0));

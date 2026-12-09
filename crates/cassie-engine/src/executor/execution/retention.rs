@@ -2,6 +2,8 @@ use super::command_output::empty as empty_result;
 use ownership::{missing_policy, RetentionOwner};
 use time::OffsetDateTime;
 
+#[path = "retention/explicit_scan.rs"]
+mod explicit_scan;
 #[path = "retention/ownership.rs"]
 mod ownership;
 #[path = "retention/scheduled.rs"]
@@ -16,8 +18,8 @@ mod explicit_admission_tests;
 mod ownership_tests;
 
 use super::{
-    batch, check_timeout, scan, BatchRow, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
-    QueryExecutionControls, QueryResult, Value,
+    check_timeout, Cassie, CassieSession, FunctionMeta, HashMap, QueryError,
+    QueryExecutionControls, QueryResult,
 };
 use crate::app::CassieError;
 use crate::catalog::RetentionPolicyMeta;
@@ -302,30 +304,14 @@ fn enforce_with_held_referential_gates(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<(u64, u64, u64), QueryError> {
-    let rows = batch::flatten_batches(scan::scan(cassie, None, &metadata.collection, controls)?);
+    let eligible = explicit_scan::collect_eligible_rows(cassie, metadata, cutoff, controls)?;
     let mut deleted = 0u64;
-    let mut skipped = 0u64;
+    let mut skipped = eligible.skipped;
 
-    for row in rows {
+    for row_id in &eligible.ids {
         check_timeout(controls)?;
-        let row_id = row_id(&row)?;
-        let Some(value) = row.get(&metadata.timestamp_field) else {
-            skipped += 1;
-            continue;
-        };
-        let raw = match value {
-            Value::Typed(typed) => crate::types::extended::temporal_legacy_text(typed),
-            other => other.as_str().map(str::to_owned),
-        };
-        let Some(timestamp) = raw.and_then(|raw| parse_timestamp(&raw).ok()) else {
-            skipped += 1;
-            continue;
-        };
-        if timestamp >= cutoff {
-            continue;
-        }
         let Some(current) = cassie
-            .get_document_for_session(None, &metadata.collection, &row_id)
+            .get_document_for_session(None, &metadata.collection, row_id)
             .map_err(QueryError::from)?
         else {
             continue;
@@ -334,7 +320,7 @@ fn enforce_with_held_referential_gates(
             cassie,
             None,
             &metadata.collection,
-            &row_id,
+            row_id,
             &current.payload,
             controls,
         )? {
@@ -343,6 +329,8 @@ fn enforce_with_held_referential_gates(
             super::dml_referential_actions::DeleteOutcome::Deleted(false) => {}
         }
     }
+
+    drop(eligible);
 
     super::rollups::refresh_rollups_for_source(
         cassie,
@@ -400,15 +388,6 @@ fn retention_delete_before(
 pub(super) fn parse_timestamp(raw: &str) -> Result<OffsetDateTime, QueryError> {
     crate::types::temporal::parse_timestamp_utc(raw)
         .map_err(|_| QueryError::General("retention timestamp must be RFC3339".into()))
-}
-
-pub(super) fn row_id(row: &BatchRow) -> Result<String, QueryError> {
-    match row.get(crate::types::row_identity::ROW_IDENTITY_COLUMN) {
-        Some(Value::String(value)) if !value.is_empty() => Ok(value.clone()),
-        _ => Err(QueryError::General(
-            "scanned row is missing internal row id".to_string(),
-        )),
-    }
 }
 
 pub(super) fn timestamp_millis(timestamp: OffsetDateTime) -> u64 {

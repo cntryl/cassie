@@ -54,7 +54,7 @@ pub(super) fn apply_policy(
     set_arena_limit: impl FnOnce(c_int) -> bool,
 ) -> ArenaOutcome {
     if !profile.cloud_storage
-        || !profile.parallelism.is_some_and(|cpus| cpus.get() == 1)
+        || profile.parallelism.is_none_or(|cpus| cpus.get() != 1)
         || !profile
             .memory_limit
             .is_some_and(|bytes| (1..=CONSTRAINED_MEMORY_LIMIT).contains(&bytes))

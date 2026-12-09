@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1935,
-    "rust_files": 1896,
-    "rust_test_declarations": 12136,
+    "files": 1937,
+    "rust_files": 1898,
+    "rust_test_declarations": 12148,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12163,
+    "registered_rust_instances": 12175,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -7787,11 +7787,73 @@
       }
     },
     {
+      "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_join_prepared_pool_drivers_when_a_later_connection_fails",
+      "name": "should_join_prepared_pool_drivers_when_a_later_connection_fails",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "line": 50,
+      "end_line": 93,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::pgwire::should_join_prepared_pool_drivers_when_a_later_connection_fails"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/pgwire.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_join_the_current_pool_driver_when_preparation_fails",
+      "name": "should_join_the_current_pool_driver_when_preparation_fails",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
+      "line": 96,
+      "end_line": 130,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::pgwire::should_join_the_current_pool_driver_when_preparation_fails"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/pgwire.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_owned_pgwire_listeners_after_concurrent_startup",
       "name": "should_release_owned_pgwire_listeners_after_concurrent_startup",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
-      "line": 19,
-      "end_line": 67,
+      "line": 133,
+      "end_line": 181,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7821,8 +7883,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_the_pgwire_socket_after_an_early_server_error",
       "name": "should_release_the_pgwire_socket_after_an_early_server_error",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
-      "line": 70,
-      "end_line": 95,
+      "line": 184,
+      "end_line": 209,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7852,8 +7914,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_owned_pgwire_socket_when_post_handshake_setup_fails",
       "name": "should_release_owned_pgwire_socket_when_post_handshake_setup_fails",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
-      "line": 98,
-      "end_line": 133,
+      "line": 212,
+      "end_line": 247,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7883,8 +7945,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs::should_release_owned_pgwire_socket_when_the_driver_is_cancelled",
       "name": "should_release_owned_pgwire_socket_when_the_driver_is_cancelled",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
-      "line": 136,
-      "end_line": 179,
+      "line": 250,
+      "end_line": 293,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7967,6 +8029,316 @@
         "category": "semantics",
         "directory": "tests/bench_diagnostics/semantics",
         "file": "tests/bench_diagnostics/semantics/scalar.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs::should_remove_each_shared_query_fixture_after_storage_shutdown",
+      "name": "should_remove_each_shared_query_fixture_after_storage_shutdown",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
+      "line": 49,
+      "end_line": 68,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::shared_query::should_remove_each_shared_query_fixture_after_storage_shutdown"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/shared_query.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs::should_remove_each_shared_query_fixture_when_measurement_panics",
+      "name": "should_remove_each_shared_query_fixture_when_measurement_panics",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
+      "line": 71,
+      "end_line": 93,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::shared_query::should_remove_each_shared_query_fixture_when_measurement_panics"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/shared_query.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs::should_remove_each_shared_query_fixture_when_setup_fails",
+      "name": "should_remove_each_shared_query_fixture_when_setup_fails",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
+      "line": 96,
+      "end_line": 133,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::shared_query::should_remove_each_shared_query_fixture_when_setup_fails"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/shared_query.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_release_transport_storage_after_the_listeners_close",
+      "name": "should_release_transport_storage_after_the_listeners_close",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "line": 61,
+      "end_line": 125,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::transport::should_release_transport_storage_after_the_listeners_close"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/transport.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_release_partly_started_transport_storage_when_http_login_fails",
+      "name": "should_release_partly_started_transport_storage_when_http_login_fails",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "line": 128,
+      "end_line": 187,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::transport::should_release_partly_started_transport_storage_when_http_login_fails"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/transport.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_remove_transport_storage_when_scalar_setup_fails",
+      "name": "should_remove_transport_storage_when_scalar_setup_fails",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "line": 190,
+      "end_line": 217,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::transport::should_remove_transport_storage_when_scalar_setup_fails"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/transport.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_keep_transport_files_while_another_native_owner_is_live",
+      "name": "should_keep_transport_files_while_another_native_owner_is_live",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "line": 220,
+      "end_line": 243,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::transport::should_keep_transport_files_while_another_native_owner_is_live"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/transport.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_keep_partial_scalar_files_while_another_native_owner_is_live",
+      "name": "should_keep_partial_scalar_files_while_another_native_owner_is_live",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "line": 246,
+      "end_line": 272,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::transport::should_keep_partial_scalar_files_while_another_native_owner_is_live"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/transport.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_keep_native_files_when_local_construction_fails_before_observation",
+      "name": "should_keep_native_files_when_local_construction_fails_before_observation",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "line": 275,
+      "end_line": 305,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::transport::should_keep_native_files_when_local_construction_fails_before_observation"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/transport.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_remove_the_empty_directory_when_local_construction_refuses_configuration",
+      "name": "should_remove_the_empty_directory_when_local_construction_refuses_configuration",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "line": 308,
+      "end_line": 330,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::transport::should_remove_the_empty_directory_when_local_construction_refuses_configuration"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/transport.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -377955,7 +378327,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 95,
-      "sha256": "0b91c6bccc5434d7ee936cdf4b034cbd6179f772aa44e6ecdfb91973d2b52186",
+      "sha256": "e05b44782aa60557d1902d9f54d968f2b32c1b3c96a966c9ed909e89775eb7b5",
       "test_declarations": 3,
       "registered_suites": [
         "bench_diagnostics"
@@ -377984,9 +378356,9 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/pgwire.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 179,
-      "sha256": "6b5dbd3f42216de27736e194729a79228dcc91cd8dcf3c32dbc70210d06d73a8",
-      "test_declarations": 4,
+      "lines": 293,
+      "sha256": "8c292a4678808b62af1d762ca5c76517d4ac7b70d6b1ce00eab76e8d77b0acd9",
+      "test_declarations": 6,
       "registered_suites": [
         "bench_diagnostics"
       ],
@@ -378011,11 +378383,41 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 133,
+      "sha256": "c153c59c6d8c1f57a1ad045760ea7fadd0263237cbbfe7fed699d8ad789df2ad",
+      "test_declarations": 3,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/shared_query.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 330,
+      "sha256": "ad96cba208f0a603522fe115284de9058d7e807f2d407b1e90e9f28a4a6e1251",
+      "test_declarations": 7,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/transport.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 17,
-      "sha256": "15de9679b9a503240259d36b8d1ee91314be8aa83db3b57f63d2fa7b84db0b3c",
+      "lines": 23,
+      "sha256": "a41ab691107ad8c2f7351ada9aa5e534cc3a3a987fd31cc10c4fc76f9e663ca4",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"

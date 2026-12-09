@@ -47,6 +47,8 @@ pub use native_metrics::{
     NativeCommitObservation, NativeDurabilityMetrics, PgwireWorkerObservation,
 };
 mod object_comments;
+#[cfg(test)]
+mod ordered_scratch_tests;
 mod publication;
 mod role_object_grants;
 pub use publication::{AdapterCommitError, RepeatableHistoryMemoryStatus, RetainedRowHistory};

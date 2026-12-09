@@ -359,7 +359,7 @@ fn should_reclaim_shared_scratch_capacity_when_an_owner_retires() {
     assert_eq!(original.len(), 1);
     assert!(original
         .values()
-        .all(|&bytes| bytes >= 8 * 1024 && bytes <= ONE_LARGE_RUN_BYTES));
+        .all(|bytes| (8 * 1024..=ONE_LARGE_RUN_BYTES).contains(bytes)));
     assert!(
         matches!(refusal, Err(MidgeError::NoSpace(_))),
         "{refusal:?}"

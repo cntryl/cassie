@@ -89,6 +89,7 @@ fn collect_between_where_fields(
     memory: &mut crate::runtime::QueryMemoryReservation,
 ) -> Result<bool, QueryError> {
     let kind = |expr: &Expr| simple_operand(expr, schema, params);
+    let comparison_kind = |expr: &Expr| simple_comparison_operand(expr, schema, params);
     match expression {
         Expr::Between {
             expr, low, high, ..
@@ -118,8 +119,8 @@ fn collect_between_where_fields(
             collect_between_where_fields(expr, schema, params, fields, memory)
         }
         Expr::Binary { left, right, .. }
-            if kind(left)
-                .zip(kind(right))
+            if comparison_kind(left)
+                .zip(comparison_kind(right))
                 .is_some_and(|(left, right)| left.comparable(right)) =>
         {
             collect_fields(expression, schema, fields, memory)
@@ -195,6 +196,28 @@ fn simple_operand(
             Some(Date)
         }
         _ => None,
+    }
+}
+
+fn simple_comparison_operand(
+    expression: &Expr,
+    schema: &CollectionSchema,
+    params: &[Value],
+) -> Option<SimpleOperand> {
+    // This exception is for a comparison beside BETWEEN. Its bounds and
+    // subject still use the same simple operands as before.
+    match expression {
+        Expr::Cast {
+            expr,
+            data_type: DataType::Uuid,
+            source_type: None,
+            identity: CastIdentity::Scalar,
+        } if matches!(expr.as_ref(), Expr::StringLiteral(text)
+            if crate::types::uuid_text::parse(text).is_some()) =>
+        {
+            Some(SimpleOperand::Scalar)
+        }
+        _ => simple_operand(expression, schema, params),
     }
 }
 

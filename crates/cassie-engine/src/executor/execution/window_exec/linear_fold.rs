@@ -38,6 +38,8 @@ pub(super) fn select(
     {
         return Ok(Some(Plan::FullCount));
     }
+    // The existing partition builder evaluates its keys before this fold.
+    // Leave computed ORDER keys on the frame evaluator, which can revisit them.
     if !matches!(
         function.frame.as_ref(),
         Some(WindowFrame {
@@ -47,13 +49,9 @@ pub(super) fn select(
             exclusion: WindowFrameExclusion::NoOthers,
         })
     ) || function
-        .partition_by
+        .order_by
         .iter()
-        .any(|expr| !matches!(expr, Expr::Column(_)))
-        || function
-            .order_by
-            .iter()
-            .any(|order| !matches!(order.expr, Expr::Column(_)))
+        .any(|order| !matches!(order.expr, Expr::Column(_)))
     {
         return Ok(None);
     }

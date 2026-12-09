@@ -7,25 +7,26 @@ const PGWIRE_QUERY_SQL: &str =
 const HTTP_QUERY_SQL: &str = "SELECT id, title FROM bench_documents ORDER BY id ASC LIMIT 20";
 const CLIENT_QUERY_SQL: &str = "SELECT id FROM bench_documents WHERE score >= $1 LIMIT 20";
 
+#[path = "support/owned_benchmark_storage.rs"]
+mod owned_benchmark_storage;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 #[path = "support/stress.rs"]
 pub mod stress;
+#[path = "tier5_scaling_transport/fixture.rs"]
+mod transport_fixture;
 #[path = "support/workloads.rs"]
 mod workloads;
 
+use transport_fixture::TransportFixture;
+
 const OWNER: &str = "tier5_scaling_transport";
 
-struct TransportFixture {
-    context: workloads::BenchContext,
-    generated_http_tls: Option<workloads::GeneratedHttpTlsMaterial>,
-    pgwire: Option<workloads::PgwireTransportBenchContext>,
-    client_pool: Option<workloads::PgwireClientPool>,
-    http: Option<workloads::HttpBenchContext>,
+struct TransportPreflight {
     setup_time: Duration,
-    pgwire_preflight: Option<(workloads::QueryPreflightEvidence, Duration)>,
-    http_preflight: Option<(workloads::QueryPreflightEvidence, Duration)>,
-    client_preflight: Option<(workloads::QueryPreflightEvidence, Duration)>,
+    pgwire: Option<(workloads::QueryPreflightEvidence, Duration)>,
+    http: Option<(workloads::QueryPreflightEvidence, Duration)>,
+    clients: Option<(workloads::QueryPreflightEvidence, Duration)>,
 }
 
 struct TransportCases {
@@ -123,7 +124,7 @@ fn measure_scale(
         return;
     }
     let requirements = cases.requirements();
-    let mut fixture = prepare_transport_fixture(runtime, scale, rows, &requirements);
+    let (mut fixture, preflight) = prepare_transport_fixture(runtime, scale, rows, &requirements);
     let TransportCases {
         pgwire,
         http,
@@ -132,17 +133,15 @@ fn measure_scale(
         legacy_pgwire,
         legacy_http,
     } = cases;
+    let context = fixture.storage.context();
     if pgwire.1 {
         measure_pgwire_query(
             runtime,
             runner,
             pgwire.0,
-            &fixture.context,
+            context,
             fixture.pgwire.as_ref().expect("enabled pgwire listener"),
-            fixture
-                .pgwire_preflight
-                .as_ref()
-                .expect("pgwire query preflight"),
+            preflight.pgwire.as_ref().expect("pgwire query preflight"),
         );
     }
     if http.1 {
@@ -150,22 +149,18 @@ fn measure_scale(
             runtime,
             runner,
             http.0,
-            &fixture.context,
+            context,
             fixture.http.as_mut().expect("enabled HTTP listener"),
-            fixture
-                .http_preflight
-                .as_ref()
-                .expect("HTTP query preflight"),
+            preflight.http.as_ref().expect("HTTP query preflight"),
         );
     }
-    if let (Some(client_pool), Some(client_preflight)) =
-        (&fixture.client_pool, &fixture.client_preflight)
+    if let (Some(client_pool), Some(client_preflight)) = (&fixture.client_pool, &preflight.clients)
     {
         measure_client_sweep(
             runtime,
             runner,
             clients,
-            &fixture.context,
+            context,
             client_pool,
             client_preflight,
         );
@@ -175,24 +170,29 @@ fn measure_scale(
             runtime,
             runner,
             churn_case,
-            fixture.setup_time,
-            &fixture.context,
+            preflight.setup_time,
+            context,
             fixture.pgwire.as_ref().expect("enabled pgwire listener"),
         );
     }
-    measure_legacy_pgwire(runtime, runner, legacy_pgwire, &fixture);
+    measure_legacy_pgwire(
+        runtime,
+        runner,
+        legacy_pgwire,
+        &fixture,
+        preflight.setup_time,
+    );
     if let Some((legacy_http_case, true)) = legacy_http {
-        measure_legacy_http(runtime, runner, legacy_http_case, &mut fixture);
+        measure_legacy_http(
+            runtime,
+            runner,
+            legacy_http_case,
+            &mut fixture,
+            preflight.setup_time,
+        );
     }
 
-    shutdown_transport_fixture(
-        runtime,
-        &fixture.context,
-        fixture.http,
-        fixture.client_pool,
-        fixture.pgwire,
-        fixture.generated_http_tls,
-    );
+    fixture.shutdown().expect("shut down the transport fixture");
 }
 
 impl TransportCases {
@@ -325,79 +325,80 @@ fn declared_case(
     )
 }
 
-fn prepare_transport_fixture(
-    runtime: &tokio::runtime::Runtime,
+fn prepare_transport_fixture<'runtime>(
+    runtime: &'runtime tokio::runtime::Runtime,
     scale: &str,
     rows: usize,
     requirements: &TransportRequirements,
-) -> TransportFixture {
+) -> (TransportFixture<'runtime>, TransportPreflight) {
     let setup_started = Instant::now();
     let generated_http_tls = if requirements.http() || requirements.legacy_http() {
         workloads::configure_http_tls().expect("configure benchmark REST TLS identity")
     } else {
         None
     };
-    let context = runtime
-        .block_on(workloads::scalar_context(
-            &format!("tier5-transport-{scale}"),
-            rows,
-            workloads::ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
-            rows.max(1),
-        ))
+    let path = workloads::benchmark_data_dir(&format!("tier5-transport-{scale}"));
+    let mut fixture =
+        TransportFixture::prepare(runtime, path, generated_http_tls, |path, observe_open| {
+            runtime.block_on(workloads::scalar_context_in_dir(
+                path,
+                rows,
+                workloads::ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
+                rows.max(1),
+                observe_open,
+            ))
+        })
         .expect("transport scaling fixture");
+    let context = fixture.storage.context();
     let pgwire_needed = requirements.pgwire()
         || requirements.churn()
         || requirements.legacy_pgwire()
         || requirements.max_clients.is_some();
-    let pgwire = pgwire_needed.then(|| {
+    fixture.pgwire = pgwire_needed.then(|| {
         runtime
-            .block_on(workloads::pgwire_transport_for_context(&context))
+            .block_on(workloads::pgwire_transport_for_context(context))
             .expect("pgwire scaling listener")
     });
-    let client_pool = requirements.max_clients.map(|clients| {
+    fixture.client_pool = requirements.max_clients.map(|clients| {
         runtime
             .block_on(workloads::pgwire_transport_client_pool(
-                pgwire.as_ref().expect("client sweep pgwire listener"),
+                fixture
+                    .pgwire
+                    .as_ref()
+                    .expect("client sweep pgwire listener"),
                 clients,
             ))
             .expect("prepare persistent pgwire client pool")
     });
-    let http = (requirements.http() || requirements.legacy_http()).then(|| {
+    fixture.http = (requirements.http() || requirements.legacy_http()).then(|| {
         runtime
-            .block_on(workloads::http_transport_context(&context))
+            .block_on(workloads::http_transport_context(context))
             .expect("HTTP scaling listener")
     });
     let setup_time = setup_started.elapsed();
-    let pgwire_preflight = requirements.pgwire().then(|| {
+    let pgwire = requirements.pgwire().then(|| {
         query_preflight(
-            &context,
+            context,
             PGWIRE_QUERY_SQL,
             vec![Value::String("title-1".to_string())],
             setup_time,
         )
     });
-    let http_preflight = requirements
+    let http = requirements
         .http()
-        .then(|| query_preflight(&context, HTTP_QUERY_SQL, vec![], setup_time));
-    let client_preflight = requirements.max_clients.map(|_| {
-        query_preflight(
-            &context,
-            CLIENT_QUERY_SQL,
-            vec![Value::Int64(0)],
+        .then(|| query_preflight(context, HTTP_QUERY_SQL, vec![], setup_time));
+    let clients = requirements
+        .max_clients
+        .map(|_| query_preflight(context, CLIENT_QUERY_SQL, vec![Value::Int64(0)], setup_time));
+    (
+        fixture,
+        TransportPreflight {
             setup_time,
-        )
-    });
-    TransportFixture {
-        context,
-        generated_http_tls,
-        pgwire,
-        client_pool,
-        http,
-        setup_time,
-        pgwire_preflight,
-        http_preflight,
-        client_preflight,
-    }
+            pgwire,
+            http,
+            clients,
+        },
+    )
 }
 
 fn measure_pgwire_query(
@@ -484,7 +485,8 @@ fn measure_legacy_pgwire(
     runtime: &tokio::runtime::Runtime,
     runner: &mut stress::CassieStressRunner,
     cases: Vec<(stress::StressCase, &'static str, bool)>,
-    fixture: &TransportFixture,
+    fixture: &TransportFixture<'_>,
+    setup_time: Duration,
 ) {
     let pgwire = fixture
         .pgwire
@@ -493,20 +495,17 @@ fn measure_legacy_pgwire(
     let Some(pgwire) = pgwire else {
         return;
     };
+    let context = fixture.storage.context();
     for (case, workload, enabled) in cases {
         if !enabled {
             continue;
         }
         match workload {
             "pgwire_simple_query" => {
-                let preflight = query_preflight(
-                    &fixture.context,
-                    workloads::PGWIRE_SIMPLE_QUERY,
-                    vec![],
-                    fixture.setup_time,
-                );
+                let preflight =
+                    query_preflight(context, workloads::PGWIRE_SIMPLE_QUERY, vec![], setup_time);
                 runner.measure_batch(
-                    evidenced(case, preflight.1, 20, &fixture.context, Some(preflight.0)),
+                    evidenced(case, preflight.1, 20, context, Some(preflight.0)),
                     1,
                     || {
                         runtime.block_on(workloads::pgwire_transport_simple_query(
@@ -518,39 +517,39 @@ fn measure_legacy_pgwire(
             }
             "pgwire_multi_statement_query" => {
                 let preflight = query_preflight(
-                    &fixture.context,
+                    context,
                     workloads::PGWIRE_MULTI_STATEMENT_COMPONENT_QUERY,
                     vec![],
-                    fixture.setup_time,
+                    setup_time,
                 );
                 runner.measure_batch(
-                    evidenced(case, preflight.1, 2, &fixture.context, Some(preflight.0)),
+                    evidenced(case, preflight.1, 2, context, Some(preflight.0)),
                     1,
                     || runtime.block_on(workloads::pgwire_transport_multi_statement(pgwire)),
                 );
             }
             "pgwire_binary_query" => {
                 let preflight = query_preflight(
-                    &fixture.context,
+                    context,
                     workloads::PGWIRE_BINARY_QUERY,
                     vec![Value::Int64(1)],
-                    fixture.setup_time,
+                    setup_time,
                 );
                 runner.measure_batch(
-                    evidenced(case, preflight.1, 20, &fixture.context, Some(preflight.0)),
+                    evidenced(case, preflight.1, 20, context, Some(preflight.0)),
                     1,
                     || runtime.block_on(workloads::pgwire_transport_binary_query(pgwire)),
                 );
             }
             "pgwire_prepared_query" => {
                 let preflight = query_preflight(
-                    &fixture.context,
+                    context,
                     workloads::PGWIRE_EXTENDED_QUERY,
                     vec![Value::String("title-1".to_string())],
-                    fixture.setup_time,
+                    setup_time,
                 );
                 runner.measure_batch(
-                    evidenced(case, preflight.1, 20, &fixture.context, Some(preflight.0)),
+                    evidenced(case, preflight.1, 20, context, Some(preflight.0)),
                     1,
                     || runtime.block_on(workloads::pgwire_transport_extended_query(pgwire)),
                 );
@@ -564,7 +563,8 @@ fn measure_legacy_http(
     runtime: &tokio::runtime::Runtime,
     runner: &mut stress::CassieStressRunner,
     case: stress::StressCase,
-    fixture: &mut TransportFixture,
+    fixture: &mut TransportFixture<'_>,
+    setup_time: Duration,
 ) {
     let phase_setup = Instant::now();
     let http = fixture.http.as_mut().expect("enabled legacy HTTP listener");
@@ -573,51 +573,14 @@ fn measure_legacy_http(
     runner.measure_batch(
         evidenced(
             case,
-            fixture.setup_time + phase_setup.elapsed(),
+            setup_time + phase_setup.elapsed(),
             3,
-            &fixture.context,
+            fixture.storage.context(),
             None,
         ),
         1,
         || runtime.block_on(workloads::http_transport_document_create_get(http)),
     );
-}
-
-fn shutdown_transport_fixture(
-    runtime: &tokio::runtime::Runtime,
-    context: &workloads::BenchContext,
-    http: Option<workloads::HttpBenchContext>,
-    client_pool: Option<workloads::PgwireClientPool>,
-    pgwire: Option<workloads::PgwireTransportBenchContext>,
-    generated_http_tls: Option<workloads::GeneratedHttpTlsMaterial>,
-) {
-    if let Some(http) = http {
-        runtime
-            .block_on(http.shutdown())
-            .expect("shutdown HTTP scaling listener");
-    }
-    if let Some(client_pool) = client_pool {
-        runtime.block_on(client_pool.shutdown());
-    }
-    if let Some(pgwire) = pgwire {
-        runtime
-            .block_on(pgwire.shutdown())
-            .expect("shutdown pgwire scaling listener");
-    }
-    runtime.block_on(workloads::wait_for_pgwire_session_cleanup(context));
-    workloads::assert_scaling_resource_bounds(context);
-    let metrics = context.cassie.metrics();
-    assert_eq!(metrics["runtime"]["running_queries"].as_u64(), Some(0));
-    assert_eq!(
-        metrics["runtime"]["active_operator_workers"].as_u64(),
-        Some(0)
-    );
-    assert_eq!(metrics["pgwire"]["active_sessions"].as_u64(), Some(0));
-    if let Some(material) = generated_http_tls {
-        material
-            .cleanup()
-            .expect("clean up generated REST TLS identity");
-    }
 }
 
 fn evidenced(

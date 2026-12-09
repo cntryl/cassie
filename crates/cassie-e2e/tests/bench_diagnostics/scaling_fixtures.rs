@@ -1,7 +1,5 @@
-#[path = "../../benches/tier5_scaling_query/column_fixture.rs"]
-mod column_fixture;
-#[path = "../../benches/support/fixture_dir.rs"]
-mod fixture_dir;
+#[path = "../../benches/support/owned_benchmark_storage.rs"]
+mod owned_benchmark_storage;
 #[path = "../../benches/support/workloads.rs"]
 mod workloads;
 
@@ -15,3 +13,9 @@ mod http;
 mod pgwire;
 #[path = "scaling_fixtures/scalar.rs"]
 mod scalar;
+#[path = "scaling_fixtures/shared_query.rs"]
+mod shared_query;
+#[path = "scaling_fixtures/transport.rs"]
+mod transport;
+#[path = "../../benches/tier5_scaling_transport/fixture.rs"]
+mod transport_fixture;

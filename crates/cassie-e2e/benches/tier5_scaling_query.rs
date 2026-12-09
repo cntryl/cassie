@@ -2,18 +2,18 @@ use std::time::{Duration, Instant};
 
 use cassie::types::Value;
 
-#[path = "tier5_scaling_query/column_fixture.rs"]
-mod column_fixture;
-use column_fixture::IsolatedColumnFixture;
-
 #[path = "support/fixture_dir.rs"]
 mod fixture_dir;
+#[path = "support/owned_benchmark_storage.rs"]
+mod owned_benchmark_storage;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 #[path = "support/stress.rs"]
 pub mod stress;
 #[path = "support/workloads.rs"]
 mod workloads;
+
+use owned_benchmark_storage::OwnedBenchmarkStorage;
 
 const OWNER: &str = "tier5_scaling_query";
 const SCALE_ROWS: [(&str, usize); 3] = [("10k", 10_000), ("100k", 100_000), ("250k", 250_000)];
@@ -234,9 +234,15 @@ fn measure_scale(
         return;
     }
 
+    let only_column = cases.only_column_enabled();
+    if !only_column && scale != "100k" {
+        measure_shared_query_scale(runtime, runner, scale, rows, &cases);
+        return;
+    }
+
     let setup_started = Instant::now();
     let prepare_joins = cases.join.is_some() || !cases.legacy_joins.is_empty();
-    let context = if cases.only_column_enabled() {
+    let context = if only_column {
         let (memory, timeout) = column_curve_limits(rows);
         runtime
             .block_on(workloads::column_batch_context_with_limits(
@@ -246,7 +252,7 @@ fn measure_scale(
                 timeout,
             ))
             .expect("column-only scaling fixture")
-    } else if scale == "100k" {
+    } else {
         runtime
             .block_on(workloads::query_scaling_disk_context(
                 "tier5-query-100k",
@@ -255,15 +261,6 @@ fn measure_scale(
                 prepare_joins,
             ))
             .expect("persisted 100k query scaling fixture")
-    } else {
-        runtime
-            .block_on(workloads::query_scaling_context(
-                &format!("tier5-query-{scale}"),
-                rows,
-                1,
-                prepare_joins,
-            ))
-            .expect("query scaling fixture")
     };
     for (_, workload, _, _) in &cases.legacy_joins {
         workloads::prepare_legacy_scaling_join_collection(&context, rows, workload)
@@ -302,6 +299,39 @@ fn measure_scale(
     }
 }
 
+fn measure_shared_query_scale(
+    runtime: &tokio::runtime::Runtime,
+    runner: &mut stress::CassieStressRunner,
+    scale: &str,
+    rows: usize,
+    cases: &ScaleCases,
+) {
+    let setup_started = Instant::now();
+    let path = workloads::benchmark_data_dir(&format!("tier5-query-{scale}"));
+    let mut fixture = OwnedBenchmarkStorage::prepare(path, |path, observe_open| {
+        runtime.block_on(workloads::query_scaling_context_in_dir(
+            path,
+            rows,
+            1,
+            cases.join.is_some(),
+            observe_open,
+        ))
+    })
+    .expect("query scaling fixture");
+    let context = fixture.context();
+    measure_primary_cases(
+        runtime,
+        runner,
+        context,
+        setup_started.elapsed(),
+        scale,
+        rows,
+        cases,
+    );
+    workloads::assert_scaling_resource_bounds(context);
+    fixture.close().expect("shut down the shared query fixture");
+}
+
 fn column_curve_limits(rows: usize) -> (usize, u64) {
     if rows > 100_000 {
         (
@@ -318,16 +348,20 @@ fn prepare_isolated_column_context(
     cases: &ScaleCases,
     scale: &str,
     rows: usize,
-) -> Option<(IsolatedColumnFixture, Duration)> {
+) -> Option<(OwnedBenchmarkStorage, Duration)> {
     if cases.only_column_enabled() || (cases.column.is_none() && cases.column_dml.is_none()) {
         return None;
     }
     let started = Instant::now();
     let (memory, timeout) = column_curve_limits(rows);
     let path = workloads::benchmark_data_dir(&format!("tier5-column-isolated-{scale}"));
-    let fixture = IsolatedColumnFixture::prepare(path, |path| {
+    let fixture = OwnedBenchmarkStorage::prepare(path, |path, observe_open| {
         runtime.block_on(workloads::column_batch_context_in_dir(
-            path, rows, memory, timeout,
+            path,
+            rows,
+            memory,
+            timeout,
+            observe_open,
         ))
     })
     .expect("isolated column scaling fixture");
@@ -409,8 +443,11 @@ fn measure_primary_cases(
             runtime.block_on(workloads::column_dml(column_context, current, fixture_rows))
         });
     }
-    if let Some((fixture, _)) = isolated_column_context {
+    if let Some((mut fixture, _)) = isolated_column_context {
         workloads::assert_scaling_resource_bounds(fixture.context());
+        fixture
+            .close()
+            .expect("shut down the isolated column fixture");
     }
     measure_legacy_scalar_cases(runner, context, fixture_setup, cases);
     measure_window_frame(

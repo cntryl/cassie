@@ -44,11 +44,28 @@ pub(super) fn context_with_index_options_in_dir(
     index_options: BenchIndexOptions,
     configure: impl FnOnce(&mut CassieRuntimeConfig),
 ) -> Result<BenchContext, CassieError> {
+    context_with_index_options_in_dir_observing_open(
+        dir,
+        dataset_rows,
+        index_options,
+        configure,
+        |_| {},
+    )
+}
+
+pub(super) fn context_with_index_options_in_dir_observing_open(
+    dir: PathBuf,
+    dataset_rows: usize,
+    index_options: BenchIndexOptions,
+    configure: impl FnOnce(&mut CassieRuntimeConfig),
+    observe_open: impl FnOnce(&Cassie),
+) -> Result<BenchContext, CassieError> {
     let mut config = CassieRuntimeConfig::from_env()
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
     configure(&mut config);
 
     let cassie = Cassie::new_with_data_dir_and_config(&dir, config)?;
+    observe_open(&cassie);
     let ctx = BenchContext::start(cassie, dir)?;
     prepare_collection(&ctx, dataset_rows, index_options)?;
     Ok(ctx)

@@ -32,7 +32,7 @@ mod recursive_cte;
 
 use construction::{
     context_with_index_options, context_with_index_options_and_runtime,
-    context_with_index_options_in_dir,
+    context_with_index_options_in_dir_observing_open,
 };
 pub use recursive_cte::{
     recursive_cte_context, LARGE_RECURSIVE_CTE_BENCHMARK_QUERY_MEMORY_BYTES,
@@ -127,12 +127,29 @@ pub fn scalar_context(
     query_memory_budget_bytes: usize,
     max_result_rows: usize,
 ) -> Ready<Result<BenchContext, CassieError>> {
+    scalar_context_in_dir(
+        benchmark_data_dir(label),
+        dataset_rows,
+        query_memory_budget_bytes,
+        max_result_rows,
+        |_| {},
+    )
+}
+
+pub fn scalar_context_in_dir(
+    path: PathBuf,
+    dataset_rows: usize,
+    query_memory_budget_bytes: usize,
+    max_result_rows: usize,
+    observe_open: impl FnOnce(&Cassie),
+) -> Ready<Result<BenchContext, CassieError>> {
     scalar_context_with_runtime(
-        label,
+        path,
         dataset_rows,
         query_memory_budget_bytes,
         max_result_rows,
         None,
+        observe_open,
     )
 }
 
@@ -144,26 +161,28 @@ pub fn scalar_context_with_query_timeout(
     query_timeout_ms: u64,
 ) -> Ready<Result<BenchContext, CassieError>> {
     scalar_context_with_runtime(
-        label,
+        benchmark_data_dir(label),
         dataset_rows,
         query_memory_budget_bytes,
         max_result_rows,
         Some(query_timeout_ms),
+        |_| {},
     )
 }
 
 fn scalar_context_with_runtime(
-    label: &str,
+    path: PathBuf,
     dataset_rows: usize,
     query_memory_budget_bytes: usize,
     max_result_rows: usize,
     query_timeout_ms: Option<u64>,
+    observe_open: impl FnOnce(&Cassie),
 ) -> Ready<Result<BenchContext, CassieError>> {
-    ready(context_with_index_options_and_runtime(
-        label,
+    configure_benchmark_environment();
+    ready(context_with_index_options_in_dir_observing_open(
+        path,
         dataset_rows,
         BenchIndexOptions::scalar(),
-        BenchmarkStorageMode::Default,
         |config| {
             config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
             config.limits.max_result_rows = max_result_rows;
@@ -171,19 +190,23 @@ fn scalar_context_with_runtime(
                 config.limits.query_timeout_ms = query_timeout_ms;
             }
         },
+        observe_open,
     ))
 }
 
-pub(super) fn scaling_query_context_now(
-    label: &str,
+pub(super) fn scaling_query_context_in_dir(
+    path: PathBuf,
     dataset_rows: usize,
     aggregation_workers: usize,
+    observe_open: impl FnOnce(&Cassie),
 ) -> Result<BenchContext, CassieError> {
-    scaling_query_context_with_mode_now(
-        label,
+    configure_benchmark_environment();
+    context_with_index_options_in_dir_observing_open(
+        path,
         dataset_rows,
-        aggregation_workers,
-        BenchmarkStorageMode::Default,
+        BenchIndexOptions::scalar(),
+        |config| configure_scaling_query_runtime(config, dataset_rows, aggregation_workers),
+        observe_open,
     )
 }
 
@@ -306,6 +329,7 @@ pub fn column_batch_context_with_limits(
         dataset_rows,
         query_memory_budget_bytes,
         query_timeout_ms,
+        |_| {},
     )
 }
 
@@ -314,10 +338,11 @@ pub fn column_batch_context_in_dir(
     dataset_rows: usize,
     query_memory_budget_bytes: usize,
     query_timeout_ms: u64,
+    observe_open: impl FnOnce(&Cassie),
 ) -> Ready<Result<BenchContext, CassieError>> {
     configure_benchmark_environment();
     ready(
-        context_with_index_options_in_dir(
+        context_with_index_options_in_dir_observing_open(
             path,
             dataset_rows,
             BenchIndexOptions::none(),
@@ -325,6 +350,7 @@ pub fn column_batch_context_in_dir(
                 config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
                 config.limits.query_timeout_ms = query_timeout_ms;
             },
+            observe_open,
         )
         .inspect_err(|error| {
             eprintln!("column fixture ({dataset_rows} rows) failed during source-row setup: {error}");

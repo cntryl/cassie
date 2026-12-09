@@ -42,8 +42,12 @@ pub struct HttpBenchContext {
     database: String,
     client: reqwest::Client,
     session_cookie: String,
+    server: HttpBenchServer,
+}
+
+struct HttpBenchServer {
     shutdown: Arc<Shutdown>,
-    server: Option<tokio::task::JoinHandle<Result<(), CassieError>>>,
+    task: Option<tokio::task::JoinHandle<Result<(), CassieError>>>,
 }
 
 #[derive(Debug)]
@@ -131,12 +135,34 @@ fn remove_env_if_matches(key: &str, generated_path: &Path) {
     }
 }
 
-impl Drop for HttpBenchContext {
+impl Drop for HttpBenchServer {
     fn drop(&mut self) {
         self.shutdown.request();
-        if let Some(server) = self.server.take() {
-            server.abort();
+        if let Some(task) = &self.task {
+            task.abort();
         }
+    }
+}
+
+impl HttpBenchServer {
+    async fn shutdown(&mut self) -> Result<(), CassieError> {
+        self.shutdown.request();
+        let Some(task) = &mut self.task else {
+            return Ok(());
+        };
+        let result = match tokio::time::timeout(Duration::from_secs(2), &mut *task).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => Err(CassieError::Execution(error.to_string())),
+            Err(_) => {
+                task.abort();
+                let _ = task.await;
+                Err(CassieError::Execution(
+                    "HTTP benchmark server shutdown timed out".to_string(),
+                ))
+            }
+        };
+        self.task = None;
+        result
     }
 }
 
@@ -145,12 +171,16 @@ pub async fn http_transport_context(ctx: &BenchContext) -> Result<HttpBenchConte
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
     let addr = reserve_local_addr().map_err(|error| CassieError::Execution(error.to_string()))?;
     let shutdown = Arc::new(Shutdown::new());
-    let server = tokio::spawn(cassie::rest::router::run_with_shutdown(
+    let task = tokio::spawn(cassie::rest::router::run_with_shutdown(
         addr.clone(),
         ctx.cassie.as_ref().clone(),
         shutdown.clone(),
     ));
-    authenticate_http_transport(ctx, &config, &addr, shutdown, server).await
+    let server = HttpBenchServer {
+        shutdown,
+        task: Some(task),
+    };
+    authenticate_http_transport(ctx, &config, &addr, server).await
 }
 
 #[cfg(test)]
@@ -163,29 +193,44 @@ pub async fn http_transport_for_listener(
         .local_addr()
         .map_err(|error| CassieError::Execution(error.to_string()))?;
     let shutdown = Arc::new(Shutdown::new());
-    let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
+    let task = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
         listener,
         ctx.cassie.as_ref().clone(),
         Arc::clone(&shutdown),
     ));
-    authenticate_http_transport(ctx, config, &address.to_string(), shutdown, server).await
+    let server = HttpBenchServer {
+        shutdown,
+        task: Some(task),
+    };
+    authenticate_http_transport(ctx, config, &address.to_string(), server).await
 }
 
 async fn authenticate_http_transport(
     ctx: &BenchContext,
     config: &CassieRuntimeConfig,
     addr: &str,
-    shutdown: Arc<Shutdown>,
-    server: tokio::task::JoinHandle<Result<(), CassieError>>,
+    mut server: HttpBenchServer,
 ) -> Result<HttpBenchContext, CassieError> {
     let secure = ctx.cassie.rest_tls_enabled();
     let scheme = if secure { "https" } else { "http" };
     let base_url = format!("{scheme}://{addr}");
-    let client = build_http_client(secure)?;
-    wait_for_http_server(&client, &base_url).await?;
-    let client = build_http_client(secure)?;
-    let session_cookie = login_http_session(&client, &base_url, "root", &config.password).await?;
-    verify_authenticated_http_contract(&client, &base_url, &session_cookie).await?;
+    let setup = async {
+        let client = build_http_client(secure)?;
+        wait_for_http_server(&client, &base_url).await?;
+        let client = build_http_client(secure)?;
+        let session_cookie =
+            login_http_session(&client, &base_url, "root", &config.password).await?;
+        verify_authenticated_http_contract(&client, &base_url, &session_cookie).await?;
+        Ok((client, session_cookie))
+    }
+    .await;
+    let (client, session_cookie) = match setup {
+        Ok(authenticated) => authenticated,
+        Err(error) => {
+            let _ = server.shutdown().await;
+            return Err(error);
+        }
+    };
     Ok(HttpBenchContext {
         base_url,
         listener: addr.to_owned(),
@@ -194,8 +239,7 @@ async fn authenticate_http_transport(
         database: config.database.clone(),
         client,
         session_cookie,
-        shutdown,
-        server: Some(server),
+        server,
     })
 }
 
@@ -227,19 +271,7 @@ impl HttpBenchContext {
     }
 
     pub async fn shutdown(mut self) -> Result<(), CassieError> {
-        self.shutdown.request();
-        let Some(mut server) = self.server.take() else {
-            return Ok(());
-        };
-        if let Ok(result) = tokio::time::timeout(Duration::from_secs(2), &mut server).await {
-            result.map_err(|error| CassieError::Execution(error.to_string()))?
-        } else {
-            server.abort();
-            let _ = server.await;
-            Err(CassieError::Execution(
-                "HTTP benchmark server shutdown timed out".to_string(),
-            ))
-        }
+        self.server.shutdown().await
     }
 }
 

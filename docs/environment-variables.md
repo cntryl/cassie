@@ -310,7 +310,8 @@ later durability frontier.
 | `CASSIE_CTE_RECURSION_DEPTH` | Unsigned integer | `64` | Recursive CTE depth limit. |
 | `CASSIE_QUERY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted memory budget for one query. |
 | `CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES` | Positive bytes | A finite cgroup's query allowance, otherwise unset | Shared budget for accounted request and retained pgwire memory across one Cassie runtime. |
-| `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Independent accounted stage-key and retained mutation-history budget per physical database family; exhaustion rejects before publication. |
+| `CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES` | Unsigned bytes | `10485760` | Accounted staging and retained mutation-history limit per physical database family. |
+| `CASSIE_REPEATABLE_READ_HISTORY_AGGREGATE_MEMORY_BUDGET_BYTES` | Unsigned bytes | Effective per-family limit | Combined allowance for the same reservations across all database families. |
 | `CASSIE_MAX_QUERY_WORKERS` | Integer, minimum `1` | `64` | Global concurrent query-worker budget. |
 | `CASSIE_PARALLEL_SCAN_WORKERS` | Unsigned integer | `1` | Scan worker setting used by eligible plans. |
 | `CASSIE_PARALLEL_SCORING_WORKERS` | Unsigned integer | `1` | Vector/full-text scoring worker setting used by eligible plans. |
@@ -374,8 +375,9 @@ the setting is omitted. It uses the same ceiling for automatic cloud runtime
 and honors an explicit cloud runtime budget when a recovery setting is supplied.
 One eighth is the ceiling for the shared accounted query allowance. A smaller
 explicit value sets the shared limit, and the server uses that limit to size the
-per-query budget and active worker count. The result cache and the
-per-database-family RR history limit are each capped at one thirty-second.
+per-query budget and active worker count. The result cache, per-family
+repeatable-read history limit, and aggregate history limit are each capped at
+one thirty-second.
 At 512 MiB and one effective CPU, the resulting maxima are 192 MiB for
 local, in-memory, or automatically sized cloud native runtime, 64 MiB per active
 query with one worker, 16 MiB for the result cache, one password worker,
@@ -389,6 +391,16 @@ their final owner releases them. The query metrics report the effective
 `shared_memory_budget_bytes`, `shared_current_accounted_memory_bytes`, and
 `shared_peak_accounted_memory_bytes` separately from the last query's budget
 usage. Exhaustion returns SQLSTATE `54000`.
+
+The per-family and aggregate repeatable-read history limits both apply to
+family headers, staged row keys, active captures, and retained changes.
+Exhaustion of either limit rejects the affected allocation before native
+publication. An explicit aggregate value can be smaller or larger than the
+family limit, subject to the container ceiling. Zero leaves no capacity for
+history reservations. In `/metrics`, `storage.repeatable_read_history` reports
+`per_family_limit_bytes`, `aggregate_limit_bytes`, `aggregate_current_bytes`,
+and `aggregate_peak_bytes`. The last two fields measure Cassie's history ledger
+separately from native Midge reservations and process memory.
 
 The listener counts use a nominal 2 MiB per connection for sizing ordinary
 session overhead. That overhead, unreserved wire bodies, allocator and

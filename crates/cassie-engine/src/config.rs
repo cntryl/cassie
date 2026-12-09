@@ -44,6 +44,9 @@ pub enum CassieRuntimeConfigError {
     #[error("CASSIE_SHARED_QUERY_MEMORY_BUDGET_BYTES must be a positive integer byte count")]
     InvalidSharedQueryMemoryBudget,
 
+    #[error("CASSIE_REPEATABLE_READ_HISTORY_AGGREGATE_MEMORY_BUDGET_BYTES must be an unsigned integer byte count")]
+    InvalidAggregateHistoryMemoryBudget,
+
     #[error("{key} must be a positive unsigned millisecond count")]
     InvalidTlsRefreshInterval { key: &'static str },
 
@@ -192,6 +195,7 @@ pub struct CassieRuntimeLimits {
     pub query_memory_budget_bytes: usize,
     pub shared_query_memory_budget_bytes: Option<NonZeroUsize>,
     pub repeatable_read_history_memory_budget_bytes: usize,
+    pub repeatable_read_history_aggregate_memory_budget_bytes: Option<usize>,
     pub execution_result_cache_enabled: ExecutionResultCacheEnabled,
     pub execution_result_cache_max_entries: usize,
     pub execution_result_cache_max_bytes: usize,
@@ -345,6 +349,7 @@ impl Default for CassieRuntimeLimits {
             query_memory_budget_bytes: cassie_core::request::DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
             shared_query_memory_budget_bytes: None,
             repeatable_read_history_memory_budget_bytes: 10 * 1024 * 1024,
+            repeatable_read_history_aggregate_memory_budget_bytes: None,
             execution_result_cache_enabled: ExecutionResultCacheEnabled::enabled(),
             execution_result_cache_max_entries: 64,
             execution_result_cache_max_bytes: 64 * 1024 * 1024,

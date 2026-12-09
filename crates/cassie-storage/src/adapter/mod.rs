@@ -49,7 +49,7 @@ pub use native_metrics::{
 mod object_comments;
 mod publication;
 mod role_object_grants;
-pub use publication::{AdapterCommitError, RetainedRowHistory};
+pub use publication::{AdapterCommitError, RepeatableHistoryMemoryStatus, RetainedRowHistory};
 mod raw_ops;
 #[doc(hidden)]
 pub use publication::NativePublicationControlScope;

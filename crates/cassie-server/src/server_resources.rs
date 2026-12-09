@@ -73,6 +73,8 @@ pub(super) fn configure(
             execution_result_cache_max_bytes = limits.execution_result_cache_max_bytes,
             repeatable_read_history_memory_budget_bytes =
                 limits.repeatable_read_history_memory_budget_bytes,
+            repeatable_read_history_aggregate_memory_budget_bytes =
+                limits.effective_repeatable_read_history_aggregate_memory_budget_bytes(),
             query_workers = limits.max_query_workers,
             parallel_scan_workers = limits.parallel_scan_workers,
             parallel_scoring_workers = limits.parallel_scoring_workers,
@@ -143,6 +145,9 @@ fn apply_container_limits(
     limits.repeatable_read_history_memory_budget_bytes = limits
         .repeatable_read_history_memory_budget_bytes
         .min(auxiliary_cap);
+    if let Some(requested) = &mut limits.repeatable_read_history_aggregate_memory_budget_bytes {
+        *requested = (*requested).min(auxiliary_cap);
+    }
     let shared_query_budget = limits
         .shared_query_memory_budget_bytes
         .map_or(query_allowance, |requested| requested.min(query_allowance));
@@ -546,6 +551,38 @@ mod tests {
             );
             assert!(limits.query_memory_budget_bytes <= expected);
             assert!(limits.max_query_workers >= 1);
+        }
+    }
+
+    #[test]
+    fn should_cap_aggregate_history_independently_of_the_family_limit() {
+        // Arrange
+        let profiles = [
+            (24 * MIB, None, 16 * MIB, 16 * MIB),
+            (4 * MIB, Some(24 * MIB), 4 * MIB, 16 * MIB),
+            (8 * MIB, Some(2 * MIB), 8 * MIB, 2 * MIB),
+            (8 * MIB, Some(0), 8 * MIB, 0),
+        ];
+
+        // Act
+        let limits = profiles.map(|(family, aggregate, _, _)| {
+            let mut config = CassieRuntimeConfig::default();
+            config.limits.repeatable_read_history_memory_budget_bytes = family;
+            config
+                .limits
+                .repeatable_read_history_aggregate_memory_budget_bytes = aggregate;
+            apply_container_limits(&mut config, Some(512 * MIB), 8, || Ok(256 * MIB), true)
+                .expect("finite cloud profile");
+            config.limits
+        });
+
+        // Assert
+        for (limits, (_, _, family, aggregate)) in limits.iter().zip(profiles) {
+            assert_eq!(limits.repeatable_read_history_memory_budget_bytes, family);
+            assert_eq!(
+                limits.effective_repeatable_read_history_aggregate_memory_budget_bytes(),
+                aggregate
+            );
         }
     }
 

@@ -33,6 +33,9 @@ impl Cassie {
     #[must_use]
     pub fn metrics(&self) -> serde_json::Value {
         let snapshot = self.runtime.snapshot();
+        let mut storage = serde_json::to_value(snapshot.storage).unwrap_or_default();
+        storage["repeatable_read_history"] =
+            serde_json::json!(self.midge.repeatable_history_memory_status());
         let mut column_batches = serde_json::to_value(snapshot.column_batches).unwrap_or_default();
         let column_batch_operational = self.midge.column_batch_operational_metrics();
         if let (Some(column_batches), Some(operational)) = (
@@ -70,7 +73,7 @@ impl Cassie {
             "vector": vector,
             "vector_filtered": snapshot.vector_filtered,
             "hybrid": snapshot.hybrid,
-            "storage": snapshot.storage,
+            "storage": storage,
             "plan_cache": snapshot.plan_cache,
             "query_cache": snapshot.query_cache,
             "execution_result_cache": snapshot.execution_result_cache,

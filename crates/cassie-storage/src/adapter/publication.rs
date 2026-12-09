@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard};
 
 use super::{CassieError, Midge, NativeRequestControls, StorageRequestContext};
-use cassie_core::request::{Interruption, InterruptionError, RequestCancellation};
+use cassie_core::request::{
+    Interruption, InterruptionError, RequestCancellation, RequestMemory,
+    DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
+};
 
 #[cfg(any(test, feature = "storage-test-hooks"))]
 mod confirmation_test_hook;
@@ -21,6 +24,29 @@ pub use row_history::RetainedRowHistory;
 pub(super) use row_history::{MutationKeys, PreparedKey};
 
 const RECOVERY_REQUIRED: &str = "storage recovery required after an earlier unconfirmed write; this operation was not submitted; recover and reconcile before retrying";
+
+/// Effective Cassie reservations for repeatable-read write history across database families.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct RepeatableHistoryMemoryStatus {
+    pub per_family_limit_bytes: usize,
+    pub aggregate_limit_bytes: usize,
+    pub aggregate_current_bytes: usize,
+    pub aggregate_peak_bytes: usize,
+}
+
+struct HistoryBudgets {
+    per_family: usize,
+    aggregate: RequestMemory,
+}
+
+impl Default for HistoryBudgets {
+    fn default() -> Self {
+        Self {
+            per_family: DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
+            aggregate: RequestMemory::new(DEFAULT_QUERY_MEMORY_BUDGET_BYTES),
+        }
+    }
+}
 
 #[derive(Debug)]
 pub enum AdapterCommitError {
@@ -49,7 +75,7 @@ pub(super) struct PublicationCoordinator {
     // keep its gate alive so late openers cannot obtain a new authority.
     incomplete_retirements: Mutex<Vec<Arc<DatabasePublication>>>,
     native_access: native_access::NativeAccess,
-    history_budget: OnceLock<usize>,
+    history_budgets: OnceLock<HistoryBudgets>,
 }
 
 impl PublicationCoordinator {
@@ -59,17 +85,13 @@ impl PublicationCoordinator {
         if let Some(existing) = families.get(&family).and_then(Weak::upgrade) {
             return existing;
         }
+        let history = self.history_budgets.get_or_init(HistoryBudgets::default);
         let gate = Arc::new(DatabasePublication {
             mutex: ReentrantMutex::new(()),
             data_epoch_write: ReentrantMutex::new(()),
             recovery_required: Arc::clone(&self.recovery_required),
             retiring: AtomicBool::new(false),
-            row_history: row_history::RowHistory::new(
-                self.history_budget
-                    .get()
-                    .copied()
-                    .unwrap_or(cassie_core::request::DEFAULT_QUERY_MEMORY_BUDGET_BYTES),
-            ),
+            row_history: row_history::RowHistory::new(history.per_family, &history.aggregate),
         });
         families.insert(family, Arc::downgrade(&gate));
         gate
@@ -118,18 +140,48 @@ impl PublicationCoordinator {
     }
 
     pub(super) fn configure_history_budget(&self, bytes: usize) -> Result<(), CassieError> {
-        if self
-            .history_budget
-            .get()
-            .is_some_and(|current| *current != bytes)
-            || !self.families.lock().is_empty()
+        self.configure_history_budgets(bytes, bytes)
+    }
+
+    fn configure_history_budgets(
+        &self,
+        per_family: usize,
+        aggregate: usize,
+    ) -> Result<(), CassieError> {
+        // Freeze the limits under the same registry lock used by the first family.
+        let families = self.families.lock();
+        if !families.is_empty()
+            || self.history_budgets.get().is_some_and(|current| {
+                current.per_family != per_family || current.aggregate.budget() != aggregate
+            })
         {
             return Err(CassieError::Unsupported(
                 "row-history budget must be configured before storage admission".to_owned(),
             ));
         }
-        let _ = self.history_budget.set(bytes);
+        self.history_budgets.get_or_init(|| HistoryBudgets {
+            per_family,
+            aggregate: RequestMemory::new(aggregate),
+        });
         Ok(())
+    }
+
+    fn history_memory_status(&self) -> RepeatableHistoryMemoryStatus {
+        let Some(history) = self.history_budgets.get() else {
+            return RepeatableHistoryMemoryStatus {
+                per_family_limit_bytes: DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
+                aggregate_limit_bytes: DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
+                aggregate_current_bytes: 0,
+                aggregate_peak_bytes: 0,
+            };
+        };
+        let current = history.aggregate.current_bytes();
+        RepeatableHistoryMemoryStatus {
+            per_family_limit_bytes: history.per_family,
+            aggregate_limit_bytes: history.aggregate.budget(),
+            aggregate_current_bytes: current,
+            aggregate_peak_bytes: history.aggregate.peak_bytes().max(current),
+        }
     }
 
     pub(super) fn ensure_recovered(&self) -> Result<(), CassieError> {
@@ -525,6 +577,33 @@ impl Drop for NativePublicationControlScope {
 }
 
 impl Midge {
+    /// Sets both the per-family limit and the aggregate history limit.
+    ///
+    /// # Errors
+    /// Returns an error if the requested limit cannot be installed before storage admission.
+    pub fn configure_repeatable_history_budget(&self, bytes: usize) -> Result<(), CassieError> {
+        self.publication.configure_history_budget(bytes)
+    }
+
+    /// Sets independent per-family and aggregate history limits.
+    ///
+    /// # Errors
+    /// Returns an error if the requested limits cannot be installed before storage admission.
+    pub fn configure_repeatable_history_budgets(
+        &self,
+        per_family: usize,
+        aggregate: usize,
+    ) -> Result<(), CassieError> {
+        self.publication
+            .configure_history_budgets(per_family, aggregate)
+    }
+
+    /// Reads the Cassie history ledger without requesting native Midge metrics.
+    #[must_use]
+    pub fn repeatable_history_memory_status(&self) -> RepeatableHistoryMemoryStatus {
+        self.publication.history_memory_status()
+    }
+
     ///
     /// # Errors
     /// Returns the recovery-required error when the publication coordinator is quarantined.

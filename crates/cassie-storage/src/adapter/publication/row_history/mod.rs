@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 use super::{AdapterCommitError, CassieError, DatabasePublication};
 use crate::adapter::QueryMemoryReservation;
 use cassie_core::request::accounted::allocation::{grow_vec, try_reserve_vec};
+use cassie_core::request::{MemoryBudgetError, RequestMemory};
 
 pub(in crate::adapter) struct RowHistory {
     state: Mutex<HistoryState>,
@@ -19,6 +20,7 @@ struct HistoryState {
     active: Vec<Capture>,
     entries: Vec<Entry>,
     budget: usize,
+    aggregate: RequestMemory,
     admission: Option<QueryMemoryReservation>,
     active_memory: Option<QueryMemoryReservation>,
     entries_memory: Option<QueryMemoryReservation>,
@@ -65,7 +67,7 @@ impl std::fmt::Debug for RetainedRowHistory {
 }
 
 impl RowHistory {
-    pub(in crate::adapter) fn new(budget: usize) -> Self {
+    pub(in crate::adapter) fn new(budget: usize, aggregate: &RequestMemory) -> Self {
         Self {
             state: Mutex::new(HistoryState {
                 sequence: 0,
@@ -73,6 +75,7 @@ impl RowHistory {
                 active: Vec::new(),
                 entries: Vec::new(),
                 budget,
+                aggregate: aggregate.clone(),
                 admission: None,
                 active_memory: None,
                 entries_memory: None,
@@ -187,12 +190,17 @@ impl RowHistory {
 impl HistoryState {
     fn admit_header(&mut self) -> Result<(), CassieError> {
         if self.admission.is_none() {
-            // Check before creating even the independent tracker's Arc. No
-            // request control scope or cancellation authority is constructed.
-            let admission = QueryMemoryReservation::independent_budget(
-                self.budget,
-                size_of::<RowHistory>() + size_of::<[usize; 8]>(),
-            )?;
+            let header_bytes = size_of::<RowHistory>() + size_of::<[usize; 8]>();
+            if header_bytes > self.budget {
+                return Err(MemoryBudgetError {
+                    budget: self.budget,
+                    requested: header_bytes,
+                }
+                .into());
+            }
+            // The child and every sibling lease charge the coordinator's aggregate.
+            let admission = RequestMemory::with_shared_budget(self.budget, &self.aggregate)
+                .reserve(header_bytes)?;
             self.active_memory = Some(admission.try_sibling(0)?);
             self.entries_memory = Some(admission.try_sibling(0)?);
             self.admission = Some(admission);

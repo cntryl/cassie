@@ -113,6 +113,21 @@ fn shared_query_memory_budget_from_env(
         .or(fallback))
 }
 
+fn aggregate_history_budget_from_env(
+    env_reader: &impl Fn(&str) -> Option<String>,
+    fallback: Option<usize>,
+) -> Result<Option<usize>, CassieRuntimeConfigError> {
+    Ok(env_reader(AGGREGATE_HISTORY_MEMORY_BUDGET)
+        .map(|value| {
+            value
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| CassieRuntimeConfigError::InvalidAggregateHistoryMemoryBudget)
+        })
+        .transpose()?
+        .or(fallback))
+}
+
 pub(super) fn limits_from_env(
     env_reader: &impl Fn(&str) -> Option<String>,
     defaults: &CassieRuntimeLimits,
@@ -147,17 +162,10 @@ pub(super) fn limits_from_env(
             "CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES",
             defaults.repeatable_read_history_memory_budget_bytes,
         ),
-        repeatable_read_history_aggregate_memory_budget_bytes: env_reader(
-            AGGREGATE_HISTORY_MEMORY_BUDGET,
-        )
-        .map(|value| {
-            value
-                .trim()
-                .parse::<usize>()
-                .map_err(|_| CassieRuntimeConfigError::InvalidAggregateHistoryMemoryBudget)
-        })
-        .transpose()?
-        .or(defaults.repeatable_read_history_aggregate_memory_budget_bytes),
+        repeatable_read_history_aggregate_memory_budget_bytes: aggregate_history_budget_from_env(
+            env_reader,
+            defaults.repeatable_read_history_aggregate_memory_budget_bytes,
+        )?,
         execution_result_cache_enabled: if parse_bool_from(
             env_reader,
             "CASSIE_EXECUTION_RESULT_CACHE_ENABLED",

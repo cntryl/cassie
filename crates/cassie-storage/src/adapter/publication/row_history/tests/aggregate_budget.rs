@@ -1,3 +1,4 @@
+use std::mem::size_of;
 use std::sync::Arc;
 
 use cntryl_midge::{ConflictPolicy, TransactionMode};
@@ -54,13 +55,13 @@ impl Families {
             .expect("capture the native family's row history")
     }
 
-    fn writer(&self, database: &str, writes: &[(&[u8], &[u8])]) -> AdapterTransaction {
+    fn writer(&self, database: &str, mutations: &[(&[u8], &[u8])]) -> AdapterTransaction {
         let mut writer = self
             .midge
             .begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)
             .expect("native adapter writer");
         writer.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
-        for &(key, value) in writes {
+        for &(key, value) in mutations {
             writer
                 .put(key.to_vec(), value.to_vec(), None)
                 .expect("stage the locally fitting tracked row");
@@ -246,7 +247,7 @@ fn should_refuse_a_joint_history_allocation_one_byte_below_native_publication() 
     );
 }
 
-fn retirement_bytes(capture: &RetainedRowHistory, family: &DatabasePublication) -> usize {
+fn retirement_bytes(family: &DatabasePublication) -> usize {
     let state = family.row_history.state.lock();
     let active = state
         .active_memory
@@ -261,9 +262,10 @@ fn retirement_bytes(capture: &RetainedRowHistory, family: &DatabasePublication) 
     let changed_keys: usize = state
         .entries
         .iter()
-        .map(|entry| entry.key._memory.bytes())
+        .map(|entry| entry.key.value.capacity())
         .sum();
-    capture._memory.bytes() + active + entries + changed_keys
+    let capture = size_of::<RetainedRowHistory>() + 2 * size_of::<usize>();
+    capture + active + entries + changed_keys
 }
 
 #[test]
@@ -276,7 +278,7 @@ fn should_restore_joint_history_capacity_after_snapshot_retirement() {
     } = BothCaptured::new(exact_joint_commit_allowance() - 1);
     let first_before = used(&families.first);
     let peer_before = used(&families.peer);
-    let retires = retirement_bytes(&first, &families.first);
+    let retires = retirement_bytes(&families.first);
     let rejected = families.commit(families.peer_writer());
     assert!(matches!(
         rejected,

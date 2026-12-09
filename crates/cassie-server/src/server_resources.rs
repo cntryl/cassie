@@ -10,12 +10,37 @@ use std::path::{Component, Path};
 const NOMINAL_CONNECTION_BYTES: usize = 2 * 1024 * 1024;
 const AUTH_WORKER_MEMORY_SHARE: usize = 128 * 1024 * 1024;
 
+#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
+mod allocator;
+
+pub(super) struct ServerResourceProfile {
+    memory_limit: Option<usize>,
+    parallelism: Option<NonZeroUsize>,
+    cloud_storage: bool,
+}
+
+impl ServerResourceProfile {
+    pub(super) fn detect() -> Self {
+        Self {
+            memory_limit: detected_cgroup_memory_limit(),
+            parallelism: std::thread::available_parallelism().ok(),
+            cloud_storage: Midge::environment_uses_cloud_storage(),
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    pub(super) fn apply_allocator_policy(&self) -> allocator::ArenaOutcome {
+        allocator::ArenaOutcome::apply(self)
+    }
+}
+
 pub(super) fn configure(
     config: &mut CassieRuntimeConfig,
+    profile: &ServerResourceProfile,
 ) -> Result<Option<NonZeroUsize>, CassieError> {
-    let memory_limit = detected_cgroup_memory_limit();
-    let parallelism = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let cloud_storage = Midge::environment_uses_cloud_storage();
+    let memory_limit = profile.memory_limit;
+    let parallelism = profile.parallelism.map_or(1, NonZeroUsize::get);
+    let cloud_storage = profile.cloud_storage;
     let ignores_cloud_runtime_budget = cloud_storage
         && config
             .storage_cloud_wal_recovery_memory_budget_bytes

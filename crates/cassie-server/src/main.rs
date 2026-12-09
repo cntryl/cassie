@@ -41,6 +41,10 @@ fn process_status(result: Result<(), ServerFailure>) -> ExitCode {
 }
 
 fn run_process() -> Result<(), ServerFailure> {
+    let resource_profile = server_resources::ServerResourceProfile::detect();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let allocator_outcome = resource_profile.apply_allocator_policy();
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -49,11 +53,13 @@ fn run_process() -> Result<(), ServerFailure> {
         let _runtime = runtime.enter();
         observability::init()
     };
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    allocator_outcome.log();
     let mut metrics = None;
 
     let result = runtime.block_on(async {
         let mut config = CassieRuntimeConfig::from_server_env().map_err(CassieError::from)?;
-        let cloud_flush_cap = server_resources::configure(&mut config)?;
+        let cloud_flush_cap = server_resources::configure(&mut config, &resource_profile)?;
         let data_dir =
             std::env::var("CASSIE_STORAGE_PATH").unwrap_or_else(|_| "./.cassie".to_string());
         let storage_config = config.clone();

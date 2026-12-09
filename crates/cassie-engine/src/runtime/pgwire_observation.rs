@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use super::RuntimeState;
-use crate::midge::adapter::PgwireWorkerObservation;
+use crate::midge::adapter::{HashCommitStages, PgwireWorkerObservation};
 
 /// Totals for completed blocking workers of one operation label. Operation
 /// time includes native commit and post-commit time; those fields overlap and
@@ -46,6 +46,8 @@ pub struct PgwireWorkerTotals {
     pub native_primary_elapsed_ns: u64,
     pub native_column_elapsed_ns: u64,
     pub native_hash_elapsed_ns: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_hash_stages: Option<Box<HashCommitStages>>,
     pub native_time_series_elapsed_ns: u64,
 }
 
@@ -157,6 +159,12 @@ impl RuntimeState {
         totals.native_time_series_elapsed_ns = totals
             .native_time_series_elapsed_ns
             .saturating_add(observed.native_time_series_elapsed_ns);
+        if let Some(stages) = observed.native_hash_stages {
+            totals
+                .native_hash_stages
+                .get_or_insert_with(Box::default)
+                .merge(&stages);
+        }
     }
 }
 

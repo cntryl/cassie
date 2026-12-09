@@ -2,6 +2,9 @@
 
 use std::collections::BTreeSet;
 
+#[cfg(feature = "replay-benchmark-observation")]
+use crate::adapter::native_metrics::HashCommitStage;
+
 use super::storage::{
     delete_keys_from_tx, write_range_hash_record_to_tx, write_ranges, write_root_hash_record_to_tx,
     write_row_hash_record_to_tx,
@@ -141,17 +144,25 @@ impl Midge {
         // WAL-backed buffered policy; neither root nor metadata publication
         // promises that an acknowledged write survived a crash.
         let intermediate = self.write_options_buffered();
-        let mut tx = self.begin_data_rw_tx_for(&collection)?;
-        tx.delete(Self::root_hash_key(&collection))
-            .map_err(CassieError::from)?;
-        tx.commit(intermediate).map_err(CassieError::from)?;
+        {
+            let mut tx = self.begin_data_rw_tx_for(&collection)?;
+            #[cfg(feature = "replay-benchmark-observation")]
+            tx.observe_hash_commit_stage(self, HashCommitStage::RootInvalidation);
+            tx.delete(Self::root_hash_key(&collection))
+                .map_err(CassieError::from)?;
+            tx.commit(intermediate).map_err(CassieError::from)?;
+        }
         for keys in obsolete_keys.chunks(PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
             let mut tx = self.begin_data_rw_tx_for(&collection)?;
+            #[cfg(feature = "replay-benchmark-observation")]
+            tx.observe_hash_commit_stage(self, HashCommitStage::ObsoleteDelete);
             delete_keys_from_tx(&mut tx, keys)?;
             tx.commit(intermediate).map_err(CassieError::from)?;
         }
         for range in write_ranges(records.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
             let mut tx = self.begin_data_rw_tx_for(&collection)?;
+            #[cfg(feature = "replay-benchmark-observation")]
+            tx.observe_hash_commit_stage(self, HashCommitStage::RowBatch);
             for record in &records[range] {
                 write_row_hash_record_to_tx(&mut tx, record)?;
             }
@@ -160,6 +171,8 @@ impl Midge {
         check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterRowBatches)?;
         for range in write_ranges(ranges.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
             let mut tx = self.begin_data_rw_tx_for(&collection)?;
+            #[cfg(feature = "replay-benchmark-observation")]
+            tx.observe_hash_commit_stage(self, HashCommitStage::RangeBatch);
             for record in &ranges[range] {
                 write_range_hash_record_to_tx(&mut tx, record)?;
             }
@@ -176,6 +189,8 @@ impl Midge {
             )?
         } else {
             let mut tx = self.begin_data_rw_tx_for(&collection)?;
+            #[cfg(feature = "replay-benchmark-observation")]
+            tx.observe_hash_commit_stage(self, HashCommitStage::LegacyRoot);
             write_root_hash_record_to_tx(&mut tx, &root)?;
             tx.commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;

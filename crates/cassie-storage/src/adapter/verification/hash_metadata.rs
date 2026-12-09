@@ -1,5 +1,8 @@
 //! Hash metadata shared by eager publication paths.
 
+#[cfg(feature = "replay-benchmark-observation")]
+use crate::adapter::native_metrics::HashCommitStage;
+
 use super::{
     hash_algorithm_metadata, BufferedSqlHashFinish, CassieError, HashDebtCleanup, HashRefreshError,
     Midge, ProjectionMeta, RangeHashRecord, RootHashRecord, RowHashRecord,
@@ -32,7 +35,14 @@ impl Midge {
             )
         });
         Self::populate_projection_hash_metadata(&mut metadata, rows, ranges, root);
-        self.put_projection_metadata(&metadata)
+        #[cfg(feature = "replay-benchmark-observation")]
+        {
+            self.put_projection_metadata_for_hash_stage(&metadata, HashCommitStage::LegacyMetadata)
+        }
+        #[cfg(not(feature = "replay-benchmark-observation"))]
+        {
+            self.put_projection_metadata(&metadata)
+        }
     }
 
     fn populate_projection_hash_metadata(
@@ -98,6 +108,8 @@ impl Midge {
         if !tx.publishes_natively() {
             drop(tx);
             let mut root_tx = self.begin_data_rw_tx_for(collection)?;
+            #[cfg(feature = "replay-benchmark-observation")]
+            root_tx.observe_hash_commit_stage(self, HashCommitStage::LegacyRoot);
             super::storage::write_root_hash_record_to_tx(&mut root_tx, root)?;
             root_tx
                 .commit(self.write_options_buffered())
@@ -105,6 +117,8 @@ impl Midge {
             self.update_projection_hash_metadata(collection, rows, ranges, root)?;
             return Ok(HashDebtCleanup::Separate);
         }
+        #[cfg(feature = "replay-benchmark-observation")]
+        tx.observe_hash_commit_stage(self, HashCommitStage::Terminal);
         let schema_key = Self::row_schema_key(collection);
         let schema_bytes = tx.get(&schema_key).map_err(CassieError::from)?;
         let row_schema = Self::load_row_schema_from_tx(&tx, collection)?.ok_or_else(|| {

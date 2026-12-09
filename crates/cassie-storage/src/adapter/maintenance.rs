@@ -320,6 +320,10 @@ impl Midge {
         }
         #[cfg(test)]
         tests::pause_after_debt_read();
+        #[cfg(feature = "replay-benchmark-observation")]
+        if artifact == PROJECTION_HASH_ARTIFACT {
+            tx.observe_hash_commit_stage(self, super::native_metrics::HashCommitStage::DebtClear);
+        }
         tx.delete(debt_key).map_err(CassieError::from)?;
         self.commit_maintenance_debt_change(tx, &collection, target_generation)
     }
@@ -352,6 +356,10 @@ impl Midge {
         };
         #[cfg(test)]
         tests::pause_after_debt_read();
+        #[cfg(feature = "replay-benchmark-observation")]
+        if artifact == PROJECTION_HASH_ARTIFACT {
+            tx.observe_hash_commit_stage(self, super::native_metrics::HashCommitStage::DebtFailure);
+        }
         tx.put(
             key,
             serde_json::to_vec(&debt)

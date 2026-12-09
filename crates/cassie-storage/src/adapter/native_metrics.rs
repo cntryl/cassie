@@ -3,14 +3,21 @@
 use super::commit_source::{current_commit_source, CommitSource};
 use super::{CassieError, Midge};
 #[cfg(feature = "replay-benchmark-observation")]
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
+
+pub use hash_stages::HashCommitStages;
+pub(super) use hash_stages::{HashCommitProbe, HashCommitStage};
 
 /// Engine-wide counters; these do not attribute I/O to an individual replay.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct NativeDurabilityMetrics {
     pub wal_append_count: u64,
     pub wal_fsync_count: u64,
+    pub wal_encode_ns_total: u64,
+    pub wal_write_syscall_ns_total: u64,
+    pub wal_fsync_ns_total: u64,
+    pub wal_append_ns_total: u64,
     pub wal_ledger_file_sync_attempts: u64,
     pub wal_ledger_file_syncs: u64,
     pub wal_ledger_directory_sync_attempts: u64,
@@ -36,6 +43,10 @@ impl Midge {
         Ok(NativeDurabilityMetrics {
             wal_append_count: runtime.wal_append_count,
             wal_fsync_count: runtime.wal_fsync_count,
+            wal_encode_ns_total: runtime.wal_encode_ns_total,
+            wal_write_syscall_ns_total: runtime.wal_write_syscall_ns_total,
+            wal_fsync_ns_total: runtime.wal_fsync_ns_total,
+            wal_append_ns_total: runtime.wal_append_ns_total,
             wal_ledger_file_sync_attempts: runtime.wal_ledger_file_sync_attempts,
             wal_ledger_file_syncs: runtime.wal_ledger_file_syncs,
             wal_ledger_directory_sync_attempts: runtime.wal_ledger_directory_sync_attempts,
@@ -80,7 +91,7 @@ pub struct NativeCommitObservation {
 #[cfg(feature = "replay-benchmark-observation")]
 thread_local! {
     static COMMITS: Cell<Option<NativeCommitObservation>> = const { Cell::new(None) };
-    static PGWIRE_WORKER: Cell<Option<PgwireWorkerObservation>> = const { Cell::new(None) };
+    static PGWIRE_WORKER: RefCell<Option<PgwireWorkerObservation>> = const { RefCell::new(None) };
     static POST_COMMIT_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -100,13 +111,15 @@ impl Midge {
 /// Caller-thread observations for one pgwire worker operation. Native commit
 /// times overlap the enclosing operation and may overlap post-commit time.
 #[cfg(feature = "replay-benchmark-observation")]
-#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct PgwireWorkerObservation {
     pub native: NativeCommitObservation,
     pub native_elapsed_ns: u64,
     pub native_primary_elapsed_ns: u64,
     pub native_column_elapsed_ns: u64,
     pub native_hash_elapsed_ns: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_hash_stages: Option<Box<HashCommitStages>>,
     pub native_time_series_elapsed_ns: u64,
     pub post_commit_calls: u64,
     pub post_commit_elapsed_ns: u64,
@@ -129,19 +142,23 @@ impl Drop for PgwireWorkerGuard {
 #[cfg(feature = "replay-benchmark-observation")]
 #[doc(hidden)]
 pub fn observe_pgwire_worker<T>(operation: impl FnOnce() -> T) -> (T, PgwireWorkerObservation) {
-    PGWIRE_WORKER.with(|worker| {
+    PGWIRE_WORKER.with_borrow_mut(|worker| {
         assert!(
-            worker.get().is_none(),
+            worker.is_none(),
             "pgwire worker observation cannot be nested"
         );
-        worker.set(Some(PgwireWorkerObservation::default()));
+        *worker = Some(PgwireWorkerObservation::default());
     });
     let _guard = PgwireWorkerGuard;
     let result = operation();
     let observed = PGWIRE_WORKER
-        .get()
+        .take()
         .expect("active pgwire worker observation");
     (result, observed)
+}
+
+pub(super) fn is_pgwire_worker_observed() -> bool {
+    PGWIRE_WORKER.with_borrow(Option::is_some)
 }
 
 #[cfg(feature = "replay-benchmark-observation")]
@@ -157,12 +174,11 @@ impl Drop for PostCommitTimer {
             POST_COMMIT_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
         }
         if let Some(started) = self.started {
-            PGWIRE_WORKER.with(|slot| {
-                if let Some(mut observed) = slot.get() {
+            PGWIRE_WORKER.with_borrow_mut(|slot| {
+                if let Some(observed) = slot.as_mut() {
                     observed.post_commit_elapsed_ns = observed
                         .post_commit_elapsed_ns
                         .saturating_add(elapsed_ns(started.elapsed()));
-                    slot.set(Some(observed));
                 }
             });
         }
@@ -173,7 +189,7 @@ impl Drop for PostCommitTimer {
 #[cfg(feature = "replay-benchmark-observation")]
 #[doc(hidden)]
 pub fn observe_pgwire_post_commit<T>(operation: impl FnOnce() -> T) -> T {
-    let active = PGWIRE_WORKER.get().is_some();
+    let active = is_pgwire_worker_observed();
     let outermost = active
         && POST_COMMIT_DEPTH.with(|depth| {
             let before = depth.get();
@@ -181,10 +197,9 @@ pub fn observe_pgwire_post_commit<T>(operation: impl FnOnce() -> T) -> T {
             before == 0
         });
     if outermost {
-        PGWIRE_WORKER.with(|slot| {
-            let mut observed = slot.get().expect("active pgwire worker observation");
+        PGWIRE_WORKER.with_borrow_mut(|slot| {
+            let observed = slot.as_mut().expect("active pgwire worker observation");
             observed.post_commit_calls = observed.post_commit_calls.saturating_add(1);
-            slot.set(Some(observed));
         });
     }
     let _timer = PostCommitTimer {
@@ -207,10 +222,9 @@ fn update_observations(mut update: impl FnMut(&mut NativeCommitObservation)) {
             slot.set(Some(observed));
         }
     });
-    PGWIRE_WORKER.with(|slot| {
-        if let Some(mut observed) = slot.get() {
+    PGWIRE_WORKER.with_borrow_mut(|slot| {
+        if let Some(observed) = slot.as_mut() {
             update(&mut observed.native);
-            slot.set(Some(observed));
         }
     });
 }
@@ -256,10 +270,11 @@ pub fn observe_native_commits<T>(operation: impl FnOnce() -> T) -> (T, NativeCom
 }
 
 #[cfg(feature = "replay-benchmark-observation")]
-pub(super) fn observe_native_commit<T>(
+pub(super) fn observe_native_commit(
     options: cntryl_midge::WriteOptions,
-    operation: impl FnOnce() -> Result<T, cntryl_midge::MidgeError>,
-) -> Result<T, cntryl_midge::MidgeError> {
+    hash_probe: Option<&HashCommitProbe>,
+    operation: impl FnOnce() -> Result<u64, cntryl_midge::MidgeError>,
+) -> Result<u64, cntryl_midge::MidgeError> {
     let source = current_commit_source();
     update_observations(|observed| {
         observed.attempted = observed.attempted.saturating_add(1);
@@ -307,12 +322,18 @@ pub(super) fn observe_native_commit<T>(
             observed.first_policy = Some(name);
         }
     });
-    let started = PGWIRE_WORKER.get().is_some().then(std::time::Instant::now);
+    let observe_worker = is_pgwire_worker_observed();
+    let hash_probe = hash_probe.filter(|_| observe_worker);
+    let local_frontier_before = hash_probe.map(HashCommitProbe::local_frontier);
+    let started = observe_worker.then(std::time::Instant::now);
     let result = operation();
     if let Some(started) = started {
         let elapsed = elapsed_ns(started.elapsed());
-        PGWIRE_WORKER.with(|slot| {
-            if let Some(mut observed) = slot.get() {
+        let hash_stage = hash_probe
+            .zip(local_frontier_before)
+            .map(|(probe, before)| probe.sample(before, elapsed));
+        PGWIRE_WORKER.with_borrow_mut(|slot| {
+            if let Some(observed) = slot.as_mut() {
                 observed.native_elapsed_ns = observed.native_elapsed_ns.saturating_add(elapsed);
                 let source_elapsed = match source {
                     CommitSource::Primary => &mut observed.native_primary_elapsed_ns,
@@ -323,7 +344,12 @@ pub(super) fn observe_native_commit<T>(
                     }
                 };
                 *source_elapsed = source_elapsed.saturating_add(elapsed);
-                slot.set(Some(observed));
+                if let Some((stage, sample)) = hash_stage {
+                    observed
+                        .native_hash_stages
+                        .get_or_insert_with(Box::default)
+                        .record(stage, sample, &result);
+                }
             }
         });
     }

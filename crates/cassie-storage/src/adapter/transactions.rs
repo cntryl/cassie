@@ -230,6 +230,8 @@ pub struct AdapterTransaction {
     publication: Option<Arc<DatabasePublication>>,
     row_keys: Option<super::publication::MutationKeys>,
     value_hooks: super::StorageValueHooks,
+    #[cfg(feature = "replay-benchmark-observation")]
+    hash_commit_probe: Option<super::native_metrics::HashCommitProbe>,
 }
 
 impl AdapterTransaction {
@@ -246,6 +248,8 @@ impl AdapterTransaction {
             publication: None,
             row_keys: None,
             value_hooks,
+            #[cfg(feature = "replay-benchmark-observation")]
+            hash_commit_probe: None,
         }
     }
 
@@ -265,6 +269,8 @@ impl AdapterTransaction {
             publication: None,
             row_keys: None,
             value_hooks,
+            #[cfg(feature = "replay-benchmark-observation")]
+            hash_commit_probe: None,
         }
     }
 
@@ -366,6 +372,10 @@ impl AdapterTransaction {
         };
         self.inner_mut()
             .put(key.clone(), value.clone(), ttl_seconds)?;
+        #[cfg(feature = "replay-benchmark-observation")]
+        if let Some(probe) = self.hash_commit_probe.as_mut() {
+            probe.record_staged(key.len(), value.len());
+        }
         self.install_row_mutation(row_key);
         if self.stage_writes {
             self.record_change(key, Some(value), ttl_seconds, expected);
@@ -384,6 +394,10 @@ impl AdapterTransaction {
             ExpectedStorageValue::Untracked
         };
         self.inner_mut().delete(key.clone())?;
+        #[cfg(feature = "replay-benchmark-observation")]
+        if let Some(probe) = self.hash_commit_probe.as_mut() {
+            probe.record_staged(key.len(), 0);
+        }
         self.install_row_mutation(row_key);
         if self.stage_writes {
             self.record_change(key, None, None, expected);
@@ -484,6 +498,16 @@ impl AdapterTransaction {
             drop(inner);
             return Ok(());
         }
+        #[cfg(feature = "replay-benchmark-observation")]
+        let hash_probe = self.hash_commit_probe;
+        let submit = || {
+            commit_native_transaction(
+                inner,
+                options,
+                #[cfg(feature = "replay-benchmark-observation")]
+                hash_probe.as_ref(),
+            )
+        };
         if let Some(publication) = self.publication {
             if let Some(keys) = self.row_keys {
                 publication.publish_rows_current(keys, || {
@@ -492,9 +516,7 @@ impl AdapterTransaction {
                         any(test, feature = "storage-test-hooks")
                     ))]
                     {
-                        data_policy_test_observer::observe_data_submission(options, || {
-                            commit_native_transaction(inner, options)
-                        })
+                        data_policy_test_observer::observe_data_submission(options, submit)
                     }
 
                     #[cfg(not(all(
@@ -502,14 +524,14 @@ impl AdapterTransaction {
                         any(test, feature = "storage-test-hooks")
                     )))]
                     {
-                        commit_native_transaction(inner, options)
+                        submit()
                     }
                 })
             } else {
-                publication.publish_current(|| commit_native_transaction(inner, options))
+                publication.publish_current(submit)
             }
         } else {
-            commit_native_transaction(inner, options).map_err(AdapterCommitError::Native)
+            submit().map_err(AdapterCommitError::Native)
         }
     }
 

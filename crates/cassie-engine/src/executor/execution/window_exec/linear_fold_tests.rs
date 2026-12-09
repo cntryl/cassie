@@ -93,6 +93,43 @@ fn should_fold_each_typed_cumulative_input_once_per_partition() {
 }
 
 #[test]
+fn should_fold_cumulative_windows_with_a_computed_partition_key() {
+    // Arrange
+    let cassie = fixture();
+    let frame = format!("PARTITION BY id % 2 ORDER BY id {PREFIX}");
+    let statement = format!(
+        "SELECT id, COUNT(*) OVER ({frame}) AS seen, SUM(n) OVER ({frame}) AS total \
+         FROM window_rows WHERE id <= 4 ORDER BY id"
+    );
+
+    // Act
+    let (result, work) = observe_window_work(None, || sql(&cassie, &statement));
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        [
+            (1, 1, None),
+            (2, 1, Some(-4)),
+            (3, 2, Some(0)),
+            (4, 2, Some(3))
+        ]
+        .map(|(id, count, sum)| vec![
+            Value::Int64(id),
+            Value::Int64(count),
+            sum.map_or(Value::Null, Value::Int64),
+        ])
+    );
+    assert_eq!(
+        work,
+        WindowWork {
+            scalar: 0,
+            linear: 8
+        }
+    );
+}
+
+#[test]
 fn should_keep_noneligible_window_shapes_on_the_scalar_fold() {
     // Arrange
     let cassie = fixture();
@@ -102,6 +139,10 @@ fn should_keep_noneligible_window_shapes_on_the_scalar_fold() {
             vec![0, 0, 0, 1],
         ),
         ("COUNT(*) OVER (ORDER BY g)".into(), vec![4, 4, 4, 4]),
+        (
+            format!("COUNT(*) OVER (ORDER BY id + 0 {PREFIX})"),
+            vec![1, 2, 3, 4],
+        ),
         (
             format!("COUNT(*) OVER (ORDER BY id {PREFIX} EXCLUDE CURRENT ROW)"),
             vec![0, 1, 2, 3],

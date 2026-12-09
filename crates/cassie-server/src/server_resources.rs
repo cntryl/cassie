@@ -73,6 +73,8 @@ pub(super) fn configure(
             execution_result_cache_max_bytes = limits.execution_result_cache_max_bytes,
             repeatable_read_history_memory_budget_bytes =
                 limits.repeatable_read_history_memory_budget_bytes,
+            repeatable_read_history_aggregate_memory_budget_bytes =
+                limits.effective_repeatable_read_history_aggregate_memory_budget_bytes(),
             query_workers = limits.max_query_workers,
             parallel_scan_workers = limits.parallel_scan_workers,
             parallel_scoring_workers = limits.parallel_scoring_workers,
@@ -143,6 +145,9 @@ fn apply_container_limits(
     limits.repeatable_read_history_memory_budget_bytes = limits
         .repeatable_read_history_memory_budget_bytes
         .min(auxiliary_cap);
+    if let Some(requested) = &mut limits.repeatable_read_history_aggregate_memory_budget_bytes {
+        *requested = (*requested).min(auxiliary_cap);
+    }
     let shared_query_budget = limits
         .shared_query_memory_budget_bytes
         .map_or(query_allowance, |requested| requested.min(query_allowance));

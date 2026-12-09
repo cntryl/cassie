@@ -235,12 +235,6 @@ impl Midge {
     }
 
     /// # Errors
-    /// Returns an error if the requested budget cannot be installed.
-    pub fn configure_repeatable_history_budget(&self, bytes: usize) -> Result<(), CassieError> {
-        self.publication.configure_history_budget(bytes)
-    }
-
-    /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
     pub fn new() -> Result<Self, CassieError> {

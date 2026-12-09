@@ -220,8 +220,9 @@ impl Cassie {
             ..
         } = runtime_config;
         midge.install_value_hooks(crate::midge::adapter::engine_storage_value_hooks())?;
-        midge.configure_repeatable_history_budget(
+        midge.configure_repeatable_history_budgets(
             limits.repeatable_read_history_memory_budget_bytes,
+            limits.effective_repeatable_read_history_aggregate_memory_budget_bytes(),
         )?;
         let runtime = Arc::new(RuntimeState::new(limits)?);
         let vector_search_result_cache = Arc::new(Mutex::new(

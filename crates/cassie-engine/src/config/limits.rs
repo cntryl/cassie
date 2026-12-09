@@ -14,9 +14,17 @@ const PGWIRE_MAX_OVERFLOW_CONNECTIONS: &str = "CASSIE_PGWIRE_MAX_OVERFLOW_CONNEC
 const REST_MAX_OVERFLOW_CONNECTIONS: &str = "CASSIE_REST_MAX_OVERFLOW_CONNECTIONS";
 const MAX_PASSWORD_AUTH_WORKERS: &str = "CASSIE_MAX_PASSWORD_AUTH_WORKERS";
 const REST_MAX_BLOCKING_WORKERS: &str = "CASSIE_REST_MAX_BLOCKING_WORKERS";
+const AGGREGATE_HISTORY_MEMORY_BUDGET: &str =
+    "CASSIE_REPEATABLE_READ_HISTORY_AGGREGATE_MEMORY_BUDGET_BYTES";
 const MAX_ADMISSION_PERMITS: usize = tokio::sync::Semaphore::MAX_PERMITS;
 
 impl CassieRuntimeLimits {
+    #[must_use]
+    pub fn effective_repeatable_read_history_aggregate_memory_budget_bytes(&self) -> usize {
+        self.repeatable_read_history_aggregate_memory_budget_bytes
+            .unwrap_or(self.repeatable_read_history_memory_budget_bytes)
+    }
+
     /// # Errors
     /// Returns an error when a semaphore-backed admission limit exceeds the supported range.
     #[doc(hidden)]
@@ -139,6 +147,17 @@ pub(super) fn limits_from_env(
             "CASSIE_REPEATABLE_READ_HISTORY_MEMORY_BUDGET_BYTES",
             defaults.repeatable_read_history_memory_budget_bytes,
         ),
+        repeatable_read_history_aggregate_memory_budget_bytes: env_reader(
+            AGGREGATE_HISTORY_MEMORY_BUDGET,
+        )
+        .map(|value| {
+            value
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| CassieRuntimeConfigError::InvalidAggregateHistoryMemoryBudget)
+        })
+        .transpose()?
+        .or(defaults.repeatable_read_history_aggregate_memory_budget_bytes),
         execution_result_cache_enabled: if parse_bool_from(
             env_reader,
             "CASSIE_EXECUTION_RESULT_CACHE_ENABLED",
@@ -385,7 +404,7 @@ mod history_memory_tests {
 
         // Act
         let metrics = profiles.map(|(requested, _)| {
-            let config = CassieRuntimeConfig::from_env_reader(&|key| match key {
+            let config = CassieRuntimeConfig::from_env_reader(|key| match key {
                 FAMILY => Some("4096".to_owned()),
                 AGGREGATE => requested.map(str::to_owned),
                 _ => None,
@@ -411,9 +430,7 @@ mod history_memory_tests {
 
         // Act
         let outcomes = invalid.map(|value| {
-            CassieRuntimeConfig::from_env_reader(&|key| {
-                (key == AGGREGATE).then(|| value.to_owned())
-            })
+            CassieRuntimeConfig::from_env_reader(|key| (key == AGGREGATE).then(|| value.to_owned()))
         });
 
         // Assert

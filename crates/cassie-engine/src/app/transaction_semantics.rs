@@ -1,10 +1,10 @@
-use crate::catalog::Catalog;
-use crate::sql::ast::{QueryStatement, StatementFamily};
+use crate::catalog::{Catalog, IndexKind};
+use crate::sql::ast::{CreateIndexStatement, QueryStatement, StatementFamily};
 
-use super::{CassieError, CassieSession, TransactionErrorKind};
+use super::{Cassie, CassieError, CassieSession, TransactionErrorKind};
 
 pub(crate) fn ensure_supported_transaction_semantics(
-    catalog: &Catalog,
+    cassie: &Cassie,
     session: &CassieSession,
     statement: &QueryStatement,
 ) -> Result<(), CassieError> {
@@ -34,7 +34,9 @@ pub(crate) fn ensure_supported_transaction_semantics(
     }
 
     if statement.family() != StatementFamily::Runtime
-        && !transactional_ddl_supported(catalog, statement)
+        && !transactional_ddl_supported(&cassie.catalog, statement)
+        && !matches!(statement, QueryStatement::CreateIndex(index)
+            if index.kind == IndexKind::Column && supports_column_index(cassie, session, index))
     {
         return reject_active_transaction_statement(
             session,
@@ -43,6 +45,35 @@ pub(crate) fn ensure_supported_transaction_semantics(
     }
 
     Ok(())
+}
+
+fn supports_column_index(
+    cassie: &Cassie,
+    session: &CassieSession,
+    index: &CreateIndexStatement,
+) -> bool {
+    if session.is_implicit_transaction() {
+        return false;
+    }
+    let Some(catalog) = session.transaction_catalog_overlay() else {
+        return false;
+    };
+    let context = cassie.binding_context_using_catalog(Some(session), &catalog);
+    let Ok(table) = crate::sql::binder::resolve_relation_path(&index.table, &catalog, &context)
+    else {
+        return false;
+    };
+    let Some(table) = catalog.get_collection(&table) else {
+        return false;
+    };
+    if table.storage_mode.uses_column_store_storage() || table.storage_id == 0 {
+        return false;
+    }
+    // Compare identities across the owning catalog, since a rebuild can reuse
+    // the old name and RENAME can hide an existing identity under a new name.
+    session.with_catalog_publication_base(|base, _, _| {
+        base.is_some_and(|base| !base.contains_collection_storage_id(table.storage_id))
+    })
 }
 
 pub(crate) fn transactional_ddl_supported(catalog: &Catalog, statement: &QueryStatement) -> bool {

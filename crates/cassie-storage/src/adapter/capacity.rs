@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 
+use bytes::Bytes;
+use cntryl_midge::{MidgeResult, Query, ScanIterator};
 use serde::Serialize;
 
 use crate::catalog::{IndexKind, IndexMeta};
 
 use super::key_encoding::{self, CapacityKeyKind, CapacityKeyPrefix};
-use super::{Midge, RawStorageEntry, StorageFamily, DEFAULT_FAMILY_NAME};
+use super::{CassieError, DataReadTransaction, Midge, StorageFamily, DEFAULT_FAMILY_NAME};
 
 const FAMILY_SCHEMA: &str = "schema";
 const FAMILY_DATA: &str = "data";
@@ -31,8 +33,6 @@ const CATEGORY_NAMES: &[&str] = &[
     CATEGORY_TEMP_ARTIFACTS,
     CATEGORY_OTHER,
 ];
-
-type CapacityScanEntries = Vec<RawStorageEntry>;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CapacityReport {
@@ -72,7 +72,16 @@ impl CapacityBucket {
         self.entries = self.entries.saturating_add(1);
         self.key_bytes = self.key_bytes.saturating_add(key_bytes);
         self.value_bytes = self.value_bytes.saturating_add(value_bytes);
-        self.total_bytes = self.total_bytes.saturating_add(key_bytes + value_bytes);
+        self.total_bytes = self
+            .total_bytes
+            .saturating_add(key_bytes.saturating_add(value_bytes));
+    }
+
+    fn add(&mut self, contribution: &Self) {
+        self.entries = self.entries.saturating_add(contribution.entries);
+        self.key_bytes = self.key_bytes.saturating_add(contribution.key_bytes);
+        self.value_bytes = self.value_bytes.saturating_add(contribution.value_bytes);
+        self.total_bytes = self.total_bytes.saturating_add(contribution.total_bytes);
     }
 }
 
@@ -101,22 +110,6 @@ impl CapacityReport {
         }
     }
 
-    fn record(&mut self, family: &str, category: &str, key_bytes: u64, value_bytes: u64) {
-        self.entries = self.entries.saturating_add(1);
-        self.key_bytes = self.key_bytes.saturating_add(key_bytes);
-        self.value_bytes = self.value_bytes.saturating_add(value_bytes);
-        self.total_bytes = self.total_bytes.saturating_add(key_bytes + value_bytes);
-
-        self.families
-            .entry(family.to_string())
-            .or_insert_with(CapacityBucket::supported)
-            .record(key_bytes, value_bytes);
-        self.categories
-            .entry(category.to_string())
-            .or_insert_with(CapacityBucket::supported)
-            .record(key_bytes, value_bytes);
-    }
-
     fn record_family_error(&mut self, family: &str, error: &impl ToString) {
         self.families
             .entry(family.to_string())
@@ -125,11 +118,92 @@ impl CapacityReport {
         self.errors.push(format!("{family}: {}", error.to_string()));
     }
 
-    fn record_family_only(&mut self, family: &str, key_bytes: u64, value_bytes: u64) {
+    fn scan_family(
+        &mut self,
+        midge: &Midge,
+        family: &CapacityFamily<'_>,
+        prefixes: &[CapacityKeyPrefix],
+    ) {
+        let tx = match family.begin_read(midge) {
+            Ok(tx) => tx,
+            Err(error) => {
+                self.record_family_error(family.error_name(), &error);
+                return;
+            }
+        };
+        let scan = tx.scan(&Query::new().prefix(Bytes::new()));
+        self.record_family_scan(family, scan, prefixes);
+    }
+
+    fn record_family_scan(
+        &mut self,
+        family: &CapacityFamily<'_>,
+        scan: MidgeResult<ScanIterator<'_>>,
+        prefixes: &[CapacityKeyPrefix],
+    ) {
+        let family_name = family.logical_name();
+        // A lazy scan can fail after yielding entries. Publish the scope's
+        // counters only once the iterator has reached the end successfully.
+        let contribution =
+            match scan.and_then(|scan| CapacityContribution::read(family_name, scan, prefixes)) {
+                Ok(contribution) => contribution,
+                Err(error) => {
+                    self.record_family_error(family.error_name(), &error);
+                    return;
+                }
+            };
+
+        let total = &contribution.total;
+        self.entries = self.entries.saturating_add(total.entries);
+        self.key_bytes = self.key_bytes.saturating_add(total.key_bytes);
+        self.value_bytes = self.value_bytes.saturating_add(total.value_bytes);
+        self.total_bytes = self.total_bytes.saturating_add(total.total_bytes);
         self.families
-            .entry(family.to_string())
-            .or_insert_with(CapacityBucket::supported)
-            .record(key_bytes, value_bytes);
+            .get_mut(family_name)
+            .expect("fixed capacity family")
+            .add(total);
+        if total.entries != 0 {
+            if let CapacityFamily::Database(name) = family {
+                self.families
+                    .entry(format!("database:{name}"))
+                    .or_insert_with(CapacityBucket::supported)
+                    .add(total);
+            }
+        }
+        for (category, bucket) in contribution.categories {
+            self.categories
+                .get_mut(category)
+                .expect("fixed capacity category")
+                .add(&bucket);
+        }
+    }
+}
+
+struct CapacityContribution {
+    total: CapacityBucket,
+    categories: BTreeMap<&'static str, CapacityBucket>,
+}
+
+impl CapacityContribution {
+    fn read(
+        family: &str,
+        scan: ScanIterator<'_>,
+        prefixes: &[CapacityKeyPrefix],
+    ) -> MidgeResult<Self> {
+        let mut total = CapacityBucket::supported();
+        let mut categories = BTreeMap::new();
+        for entry in scan {
+            let (key, value) = entry?;
+            let category = capacity_category_for_entry(family, &key, &value, prefixes);
+            let key_bytes = usize_to_u64(key.len());
+            let value_bytes = usize_to_u64(value.len());
+            total.record(key_bytes, value_bytes);
+            categories
+                .entry(category)
+                .or_insert_with(CapacityBucket::supported)
+                .record(key_bytes, value_bytes);
+        }
+        Ok(Self { total, categories })
     }
 }
 
@@ -143,24 +217,7 @@ impl Midge {
             CapacityFamily::Storage(FAMILY_TEMP, StorageFamily::Temp),
             CapacityFamily::Named(FAMILY_DEFAULT, DEFAULT_FAMILY_NAME),
         ] {
-            let logical_name = family.logical_name();
-            let entries = match family.scan(self) {
-                Ok(entries) => entries,
-                Err(error) => {
-                    report.record_family_error(logical_name, &error);
-                    continue;
-                }
-            };
-
-            for (key, value) in entries {
-                let category = capacity_category_for_entry(logical_name, &key, &value, &prefixes);
-                report.record(
-                    logical_name,
-                    category,
-                    usize_to_u64(key.len()),
-                    usize_to_u64(value.len()),
-                );
-            }
+            report.scan_family(self, &family, &prefixes);
         }
 
         let databases = match self.list_databases() {
@@ -171,21 +228,7 @@ impl Midge {
             }
         };
         for database in databases {
-            let entries = match self.raw_scan_prefix_database(&database.name, b"") {
-                Ok(entries) => entries,
-                Err(error) => {
-                    report.record_family_error(&database.name, &error);
-                    continue;
-                }
-            };
-            let family_name = format!("database:{}", database.name);
-            for (key, value) in entries {
-                let category = capacity_category_for_entry(FAMILY_DATA, &key, &value, &prefixes);
-                let key_bytes = usize_to_u64(key.len());
-                let value_bytes = usize_to_u64(value.len());
-                report.record(FAMILY_DATA, category, key_bytes, value_bytes);
-                report.record_family_only(&family_name, key_bytes, value_bytes);
-            }
+            report.scan_family(self, &CapacityFamily::Database(&database.name), &prefixes);
         }
 
         report
@@ -195,19 +238,29 @@ impl Midge {
 enum CapacityFamily<'a> {
     Storage(&'a str, StorageFamily),
     Named(&'a str, &'a str),
+    Database(&'a str),
 }
 
 impl<'a> CapacityFamily<'a> {
     fn logical_name(&self) -> &'a str {
         match self {
             Self::Storage(name, _) | Self::Named(name, _) => name,
+            Self::Database(_) => FAMILY_DATA,
         }
     }
 
-    fn scan(&self, midge: &Midge) -> Result<CapacityScanEntries, crate::adapter::CassieError> {
+    fn error_name(&self) -> &'a str {
         match self {
-            Self::Storage(_, family) => midge.raw_scan_prefix(*family, b""),
-            Self::Named(_, family) => midge.raw_scan_prefix_named(family, b""),
+            Self::Database(name) => name,
+            _ => self.logical_name(),
+        }
+    }
+
+    fn begin_read(&self, midge: &Midge) -> Result<DataReadTransaction, CassieError> {
+        match self {
+            Self::Storage(_, family) => midge.begin_family_readonly_tx(*family),
+            Self::Named(_, family) => midge.begin_named_readonly_tx(family),
+            Self::Database(name) => midge.begin_database_readonly_tx(name),
         }
     }
 }
@@ -262,8 +315,165 @@ fn usize_to_u64(value: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use cassie_core::types::{DataType, FieldSchema, Schema};
+    use cntryl_midge::{Direction, MidgeError, TransactionMode};
 
     use super::*;
+
+    fn counts(bucket: &CapacityBucket) -> [u64; 4] {
+        [
+            bucket.entries,
+            bucket.key_bytes,
+            bucket.value_bytes,
+            bucket.total_bytes,
+        ]
+    }
+
+    fn increase(before: Option<&CapacityBucket>, after: &CapacityBucket) -> [u64; 4] {
+        let [entries, keys, values, bytes] = counts(after);
+        let [old_entries, old_keys, old_values, old_bytes] = before.map_or([0; 4], counts);
+        [
+            entries - old_entries,
+            keys - old_keys,
+            values - old_values,
+            bytes - old_bytes,
+        ]
+    }
+
+    #[test]
+    fn should_count_each_physical_family_once_in_capacity_totals() {
+        // Arrange
+        let midge = Midge::new_in_memory("postgres").expect("memory fixture");
+        midge.create_database("peer", None).expect("peer database");
+        midge
+            .create_database("empty", None)
+            .expect("empty database");
+        let before = midge.capacity_report();
+
+        for (family, key, value) in [
+            (StorageFamily::Schema, b"s", b"sche".as_slice()),
+            (StorageFamily::Temp, b"t", b"tmp".as_slice()),
+            (StorageFamily::Data, b"p", b"seed".as_slice()),
+        ] {
+            midge
+                .raw_put(family, key, value)
+                .expect("write logical family");
+        }
+        let mut global = midge
+            .default_tx(TransactionMode::ReadWrite)
+            .expect("global writer");
+        global
+            .put(b"d".to_vec(), b"global".to_vec(), None)
+            .expect("write global");
+        global
+            .commit(midge.write_options_buffered())
+            .expect("commit global");
+        let mut peer = midge
+            .database_tx("peer", TransactionMode::ReadWrite)
+            .expect("peer writer");
+        let hash_key = key_encoding::row_hash_key("peer.public.items", "one");
+        let hash_key_bytes = usize_to_u64(hash_key.len());
+        peer.put(hash_key, b"hash".to_vec(), None)
+            .expect("write peer");
+        peer.commit(midge.write_options_buffered())
+            .expect("commit peer");
+
+        // Act
+        let after = midge.capacity_report();
+
+        // Assert
+        assert_eq!(before.errors, [] as [String; 0]);
+        assert_eq!(after.errors, [] as [String; 0]);
+        assert!(!after.families.contains_key("database:empty"));
+        for (family, expected) in [
+            (FAMILY_SCHEMA, [1, 1, 4, 5]),
+            (FAMILY_TEMP, [1, 1, 3, 4]),
+            (FAMILY_DEFAULT, [1, 1, 6, 7]),
+            ("database:postgres", [1, 1, 4, 5]),
+            ("database:peer", [1, hash_key_bytes, 4, 4 + hash_key_bytes]),
+            (FAMILY_DATA, [2, 1 + hash_key_bytes, 8, 9 + hash_key_bytes]),
+        ] {
+            assert!(after.families[family].supported);
+            assert_eq!(
+                increase(before.families.get(family), &after.families[family]),
+                expected
+            );
+        }
+        for &category in CATEGORY_NAMES {
+            let expected = match category {
+                CATEGORY_PROJECTION_METADATA => [1, hash_key_bytes, 4, 4 + hash_key_bytes],
+                CATEGORY_TEMP_ARTIFACTS => [1, 1, 3, 4],
+                CATEGORY_OTHER => [3, 3, 14, 17],
+                _ => [0; 4],
+            };
+            assert!(after.categories[category].supported);
+            assert_eq!(
+                increase(before.categories.get(category), &after.categories[category]),
+                expected
+            );
+        }
+        assert_eq!(after.entries - before.entries, 5);
+        assert_eq!(after.key_bytes - before.key_bytes, 4 + hash_key_bytes);
+        assert_eq!(after.value_bytes - before.value_bytes, 21);
+        assert_eq!(after.total_bytes - before.total_bytes, 25 + hash_key_bytes);
+    }
+
+    #[test]
+    fn should_discard_the_whole_scope_after_a_late_scan_error() {
+        // Arrange
+        let mut report = CapacityReport::empty();
+        let prefixes = key_encoding::capacity_key_prefixes();
+        let row = |key, value| Ok((Bytes::from_static(key), Bytes::from_static(value)));
+        let error = MidgeError::Corruption("late block".to_string());
+        let expected_error = format!("data: {error}");
+        let failed = [
+            Ok((
+                Bytes::from(key_encoding::row_hash_key("data.public.items", "discard")),
+                Bytes::from_static(b"partial"),
+            )),
+            Err(error),
+        ];
+        let scopes = [
+            (
+                "first",
+                ScanIterator::from_iter(std::iter::once(row(b"k", b"v1")), Direction::Forward),
+            ),
+            (
+                "data",
+                ScanIterator::from_iter(failed.into_iter(), Direction::Forward),
+            ),
+            (
+                "last",
+                ScanIterator::from_iter(std::iter::once(row(b"kk", b"v2")), Direction::Forward),
+            ),
+        ];
+
+        // Act
+        for (name, scan) in scopes {
+            report.record_family_scan(&CapacityFamily::Database(name), Ok(scan), &prefixes);
+        }
+
+        // Assert
+        assert_eq!(report.errors, [expected_error]);
+        assert!(!report.families[FAMILY_DATA].supported);
+        assert_eq!(counts(&report.families[FAMILY_DATA]), [2, 3, 4, 7]);
+        assert!(!report.families.contains_key("database:data"));
+        assert_eq!(counts(&report.families["database:first"]), [1, 1, 2, 3]);
+        assert_eq!(counts(&report.families["database:last"]), [1, 2, 2, 4]);
+        assert_eq!(counts(&report.categories[CATEGORY_OTHER]), [2, 3, 4, 7]);
+        assert_eq!(
+            counts(&report.categories[CATEGORY_PROJECTION_METADATA]),
+            [0; 4]
+        );
+        assert_eq!(
+            [
+                report.entries,
+                report.key_bytes,
+                report.value_bytes,
+                report.total_bytes
+            ],
+            [2, 3, 4, 7]
+        );
+    }
 
     #[test]
     fn should_account_for_unique_reservations_as_scalar_index_bytes() {

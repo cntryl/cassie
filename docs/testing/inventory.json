@@ -186,9 +186,9 @@
     ],
     "files": 1935,
     "rust_files": 1896,
-    "rust_test_declarations": 12130,
+    "rust_test_declarations": 12136,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12157,
+    "registered_rust_instances": 12163,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -203946,6 +203946,161 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_publish_a_new_projection_table_with_its_column_index",
+      "name": "should_publish_a_new_projection_table_with_its_column_index",
+      "current_file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+      "line": 286,
+      "end_line": 326,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "projector_visibility::should_publish_a_new_projection_table_with_its_column_index"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_discard_the_staged_projection_schema_on_rollback",
+      "name": "should_discard_the_staged_projection_schema_on_rollback",
+      "current_file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+      "line": 329,
+      "end_line": 358,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "projector_visibility::should_discard_the_staged_projection_schema_on_rollback"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_refuse_a_transactional_column_index_on_a_preexisting_table",
+      "name": "should_refuse_a_transactional_column_index_on_a_preexisting_table",
+      "current_file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+      "line": 361,
+      "end_line": 397,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "projector_visibility::should_refuse_a_transactional_column_index_on_a_preexisting_table"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_replace_the_indexed_projection_table_atomically_on_rebuild",
+      "name": "should_replace_the_indexed_projection_table_atomically_on_rebuild",
+      "current_file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+      "line": 400,
+      "end_line": 445,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "projector_visibility::should_replace_the_indexed_projection_table_atomically_on_rebuild"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/transactions/projector_visibility.rs::should_restore_the_new_table_without_its_extended_column_index_at_savepoint",
+      "name": "should_restore_the_new_table_without_its_extended_column_index_at_savepoint",
+      "current_file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+      "line": 462,
+      "end_line": 504,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "projector_visibility::should_restore_the_new_table_without_its_extended_column_index_at_savepoint"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "transactions",
+        "directory": "tests/pgwire_extended/transactions",
+        "file": "tests/pgwire_extended/transactions/projector_visibility.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/transactions/repeatable_cancellation.rs::should_recover_to_savepoint_with_the_retained_view_after_canceled_repeatable_read",
       "name": "should_recover_to_savepoint_with_the_retained_view_after_canceled_repeatable_read",
       "current_file": "tests/pgwire_extended/transactions/repeatable_cancellation.rs",
@@ -253056,6 +253211,37 @@
         {
           "suite": "rest",
           "name": "rest_metrics::should_record_rest_request_metrics_for_http_routes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "rest",
+        "category": "metrics",
+        "directory": "tests/rest/metrics",
+        "file": "tests/rest/metrics/semantics.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/rest/metrics/semantics.rs::should_report_populated_capacity_through_authenticated_metrics",
+      "name": "should_report_populated_capacity_through_authenticated_metrics",
+      "current_file": "tests/rest/metrics/semantics.rs",
+      "line": 139,
+      "end_line": 199,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "rest",
+          "name": "rest_metrics::should_report_populated_capacity_through_authenticated_metrics"
         }
       ],
       "attributes": [
@@ -392442,9 +392628,9 @@
       "current_file": "tests/pgwire_extended/transactions/projector_visibility.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 225,
-      "sha256": "19af326dd7abbdfd36fa85ef5c879e2b81439c182ed13d4a8cdf5f8626b8bbca",
-      "test_declarations": 3,
+      "lines": 504,
+      "sha256": "664cefff27b602d44951ff7fc18c9fe042b8a489d6a438171e7aa0fe50c08e16",
+      "test_declarations": 8,
       "registered_suites": [
         "pgwire_extended"
       ],
@@ -396609,9 +396795,9 @@
       "current_file": "tests/rest/metrics/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 136,
-      "sha256": "221fe2e5d48d3498cf9366d33ff1293868f64b07388552c836507f58d9a22e74",
-      "test_declarations": 1,
+      "lines": 199,
+      "sha256": "946302ef8c16ca6c15b26136e2b8d1585fc026bcbfe523c870e77cc6f7f3d794",
+      "test_declarations": 2,
       "registered_suites": [
         "rest"
       ],

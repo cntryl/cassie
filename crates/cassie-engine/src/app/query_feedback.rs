@@ -19,16 +19,25 @@ impl Cassie {
         super::session_schema::resolved_search_path(&self.catalog, database, session)
     }
 
+    #[must_use]
     pub fn binding_context_for_session(
         &self,
         session: Option<&CassieSession>,
+    ) -> binder::BindingContext {
+        self.binding_context_using_catalog(session, &self.catalog)
+    }
+
+    pub(super) fn binding_context_using_catalog(
+        &self,
+        session: Option<&CassieSession>,
+        catalog: &crate::catalog::Catalog,
     ) -> binder::BindingContext {
         let database = session
             .and_then(CassieSession::current_database)
             .unwrap_or(self.default_database.as_str());
         let search_path = session.map_or_else(
             || vec![crate::catalog::DEFAULT_SCHEMA.to_string()],
-            |session| self.binding_search_path(session),
+            |session| super::session_schema::resolved_search_path(catalog, database, session),
         );
         let context = if self.database_catalog_enforced() {
             binder::BindingContext::scoped(database.to_string(), search_path)

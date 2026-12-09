@@ -1,8 +1,8 @@
 //! Hash metadata shared by eager publication paths.
 
 use super::{
-    hash_algorithm_metadata, CassieError, Midge, ProjectionMeta, RangeHashRecord, RootHashRecord,
-    RowHashRecord,
+    hash_algorithm_metadata, BufferedSqlHashFinish, CassieError, HashDebtCleanup, HashRefreshError,
+    Midge, ProjectionMeta, RangeHashRecord, RootHashRecord, RowHashRecord,
 };
 
 #[cfg(feature = "storage-test-hooks")]
@@ -89,11 +89,11 @@ impl Midge {
     pub(super) fn publish_replayable_root_and_metadata(
         &self,
         collection: &str,
-        relation: u64,
+        finish: BufferedSqlHashFinish,
         rows: &[RowHashRecord],
         ranges: &[RangeHashRecord],
         root: &RootHashRecord,
-    ) -> Result<(), CassieError> {
+    ) -> Result<HashDebtCleanup, HashRefreshError> {
         let mut tx = self.begin_data_rw_tx_for(collection)?;
         if !tx.publishes_natively() {
             drop(tx);
@@ -102,19 +102,21 @@ impl Midge {
             root_tx
                 .commit(self.write_options_buffered())
                 .map_err(CassieError::from)?;
-            return self.update_projection_hash_metadata(collection, rows, ranges, root);
+            self.update_projection_hash_metadata(collection, rows, ranges, root)?;
+            return Ok(HashDebtCleanup::Separate);
         }
         let schema_key = Self::row_schema_key(collection);
         let schema_bytes = tx.get(&schema_key).map_err(CassieError::from)?;
         let row_schema = Self::load_row_schema_from_tx(&tx, collection)?.ok_or_else(|| {
             CassieError::Execution("projection row schema disappeared".to_owned())
         })?;
-        if row_schema.relation_id != relation
+        if row_schema.relation_id != finish.relation
             || u64::from(row_schema.schema_version) != root.schema_epoch
         {
             return Err(CassieError::Execution(
                 "projection relation changed before hash publication".to_owned(),
-            ));
+            )
+            .into());
         }
         tx.assert_value(schema_key, schema_bytes.map(|raw| raw.to_vec()))
             .map_err(CassieError::from)?;
@@ -124,7 +126,8 @@ impl Midge {
         if generation.as_deref() != Some(expected_generation.as_slice()) {
             return Err(CassieError::Execution(
                 "projection generation changed before hash publication".to_owned(),
-            ));
+            )
+            .into());
         }
         tx.assert_value(generation_key, generation.map(|raw| raw.to_vec()))
             .map_err(CassieError::from)?;
@@ -140,20 +143,48 @@ impl Midge {
         self.require_projection_definition(&metadata)?;
         tx.assert_value(metadata_key, raw_metadata.map(|raw| raw.to_vec()))
             .map_err(CassieError::from)?;
-        Self::populate_projection_hash_metadata(&mut metadata, rows, ranges, root);
-        super::storage::write_root_hash_record_to_tx(&mut tx, root)?;
-        Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;
-        super::super::check_projection_metadata_persistence_failure_point()?;
-        #[cfg(test)]
-        super::super::verification_tests::pause_before_replayable_root_commit();
-        #[cfg(feature = "storage-test-hooks")]
-        REPLAYABLE_PUBLICATION_HOOK.with(|slot| {
-            if let Some(hook) = slot.borrow_mut().take() {
-                hook();
+        let cleanup = match finish.debt_generation {
+            None => HashDebtCleanup::Separate,
+            Some(generation)
+                if generation == root.built_generation
+                    && Self::stage_eager_hash_debt_retirement(&mut tx, collection, generation)
+                        .map_err(HashRefreshError::PreserveDebt)? =>
+            {
+                HashDebtCleanup::Staged
             }
-        });
-        tx.commit(self.write_options_buffered())
-            .map_err(CassieError::from)?;
-        Ok(())
+            Some(_) => HashDebtCleanup::Unmatched,
+        };
+        let publish = || -> Result<(), CassieError> {
+            Self::populate_projection_hash_metadata(&mut metadata, rows, ranges, root);
+            super::storage::write_root_hash_record_to_tx(&mut tx, root)?;
+            Self::save_projection_metadata_to_tx(&mut tx, &metadata)?;
+            super::super::check_projection_metadata_persistence_failure_point()?;
+            #[cfg(test)]
+            super::super::verification_tests::pause_before_replayable_root_commit();
+            #[cfg(feature = "storage-test-hooks")]
+            REPLAYABLE_PUBLICATION_HOOK.with(|slot| {
+                if let Some(hook) = slot.borrow_mut().take() {
+                    hook();
+                }
+            });
+            tx.commit(self.write_options_buffered())
+                .map_err(CassieError::from)
+        };
+        publish().map_err(|error| match cleanup {
+            HashDebtCleanup::Unmatched => HashRefreshError::PreserveDebt(error),
+            HashDebtCleanup::Staged
+                if matches!(
+                    error,
+                    CassieError::Native(
+                        cntryl_midge::MidgeError::WriteConflict(_)
+                            | cntryl_midge::MidgeError::OutcomeUnknown(_)
+                    ) | CassieError::RecoveryRequired(_)
+                ) =>
+            {
+                HashRefreshError::PreserveDebt(error)
+            }
+            HashDebtCleanup::Separate | HashDebtCleanup::Staged => error.into(),
+        })?;
+        Ok(cleanup)
     }
 }

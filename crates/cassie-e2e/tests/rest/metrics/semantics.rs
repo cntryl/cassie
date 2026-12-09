@@ -134,3 +134,66 @@ fn should_record_rest_request_metrics_for_http_routes() {
         let _ = std::fs::remove_dir_all(path);
     });
 }
+
+#[test]
+fn should_report_populated_capacity_through_authenticated_metrics() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let cassie = support::new_in_memory_cassie().expect("memory fixture");
+        cassie.startup().expect("start Cassie");
+        let session = cassie.create_session("tester", None);
+        cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE capacity_rows (id INT PRIMARY KEY)",
+                vec![],
+            )
+            .expect("create capacity table");
+        cassie
+            .execute_sql(&session, "INSERT INTO capacity_rows VALUES (1)", vec![])
+            .expect("write capacity row");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind listener");
+        let addr = listener.local_addr().expect("listener address");
+        let shutdown = std::sync::Arc::new(cassie::shutdown::Shutdown::new());
+        let server = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
+            listener,
+            cassie.clone(),
+            shutdown.clone(),
+        ));
+        let client = reqwest::Client::new();
+        let cookie = login_cookie(&client, addr).await;
+        let expected = serde_json::to_value(cassie.midge.capacity_report()).expect("capacity");
+
+        // Act
+        let response: serde_json::Value = client
+            .get(format!("http://{addr}/metrics"))
+            .header("cookie", cookie)
+            .send()
+            .await
+            .expect("authenticated metrics request")
+            .error_for_status()
+            .expect("successful metrics status")
+            .json()
+            .await
+            .expect("metrics JSON");
+
+        // Assert
+        assert_eq!(response["capacity"], expected);
+        assert_eq!(
+            response["capacity"]["categories"]["row_blobs"]["entries"],
+            1
+        );
+
+        shutdown.request();
+        server
+            .await
+            .expect("join listener")
+            .expect("listener drain");
+    });
+}

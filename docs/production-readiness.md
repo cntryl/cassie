@@ -284,16 +284,18 @@ process memory and cloud replay qualification. Midge 0.9.0 introduced bounded WA
 streaming recovery and native reservation metrics. Run both reported and
 default 512 MiB, half-CPU Linux arm64/Sqrzl profiles and verify the fresh-cache
 readback under a higher native writer epoch. Measure Linux cgroup memory
-separately from Cassie and Midge reservations. With Midge 0.10.0, Cassie can
-set an independent cloud startup WAL recovery allowance. On a finite Linux
-cgroup, the server caps automatic cloud runtime at the same share used for
-local storage and preserves the original automatic replay budget when the cap
-reduces runtime and the operator leaves replay unset. In the matched 512 MiB,
-half-CPU Sqrzl runs, both explicit runtime profiles acknowledged 4,080 commits
-with 256 MiB for replay. The 192 MiB runtime run peaked at 469,680,128 bytes,
-recorded zero cgroup limit and OOM events, and verified exact fresh-cache
-readback. The 256 MiB runtime run recorded 43 cgroup limit events and stopped
-before recovery. [Matched profile evidence](https://github.com/cntryl/cassie/issues/1779#issuecomment-7527452298)
+separately from Cassie and Midge reservations. Cassie uses published Midge
+0.11.0 and can set its independent cloud startup WAL recovery allowance. On a
+finite Linux cgroup, the server caps automatic cloud runtime at the same share
+used for local storage and preserves the original automatic replay budget when
+the cap reduces runtime and the operator leaves replay unset.
+
+In the matched Midge 0.10.0 runs at 512 MiB and half a CPU with Sqrzl, both
+explicit runtime profiles acknowledged 4,080 commits with 256 MiB for replay.
+The 192 MiB runtime run peaked at 469,680,128 bytes, recorded zero cgroup limit
+and OOM events, and verified exact fresh-cache readback. The 256 MiB runtime run
+recorded 43 cgroup limit events and stopped before recovery.
+[Matched profile evidence](https://github.com/cntryl/cassie/issues/1779#issuecomment-7527452298)
 
 Qualify the default server with both storage memory settings unset. Record
 the effective runtime and replay limits and the startup recovery observation

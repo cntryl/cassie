@@ -169,6 +169,26 @@ observations, strict/direct controls and actual native sync counts. Authored
 tests are not execution evidence; the full source review and ordered gate
 remain required.
 
+#### Retire eager SQL hash debt in the publication transaction
+
+[#1630](https://github.com/cntryl/cassie/issues/1630) extends terminal eager
+hash publication for known-successful native buffered SQL commits in both
+default and replayable mode. In the same owning-family transaction, publish
+the root and projection metadata and retire the matching projection-hash
+debt. The finish generation, built generation and persisted debt generation
+must agree, and the debt must name the collection and hash artifact. Keep
+the relation, generation and metadata assertions at publication. The Midge
+value assertion uses the exact observed debt bytes and checks the key's
+sequence at commit, including a replacement written with identical bytes.
+
+The eager native path leaves missing, malformed or unmatched debt untouched.
+A conflict returns without another cleanup or a rewrite of the replacement.
+An unknown terminal commit follows the existing quarantine and recovery
+boundary. Reopen can observe the old debt and repair it, or observe the
+published manifest with that debt retired. The primary row and checkpoint
+commit remains the acknowledgement authority. Direct, staged and stale
+coverage paths retain their existing publication and cleanup.
+
 #### Measured pgwire COPY-probe lead
 
 The projector's simple BEGIN, SET LOCAL and COMMIT messages each reach the

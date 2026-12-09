@@ -985,3 +985,6 @@ fn should_keep_interrupted_hash_rebuild_unpublished_across_reopen() {
     drop(reopened);
     let _ = std::fs::remove_dir_all(path);
 }
+
+#[path = "verification_tests/debt_retirement.rs"]
+mod debt_retirement;

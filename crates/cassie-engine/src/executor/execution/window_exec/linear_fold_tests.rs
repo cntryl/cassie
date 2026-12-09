@@ -59,7 +59,7 @@ fn should_fold_each_typed_cumulative_input_once_per_partition() {
             &cassie,
             &format!(
                 "SELECT id, COUNT(*) OVER ({frame}) AS rows_seen, COUNT(n) OVER ({frame}) AS nonnull, \
-                   SUM(n) OVER ({frame}) AS int_total, SUM(s) OVER ({frame}) AS small_total FROM window_rows ORDER BY id"
+                   SUM(window_rows.n) OVER ({frame}) AS int_total, SUM(s) OVER ({frame}) AS small_total FROM window_rows ORDER BY id"
             ),
         )
     });
@@ -152,10 +152,33 @@ fn should_keep_noneligible_window_shapes_on_the_scalar_fold() {
 }
 
 #[test]
+fn should_leave_a_cte_shadowing_a_typed_table_on_the_scalar_fold() {
+    // Arrange
+    let cassie = fixture();
+    let statement = format!(
+        "WITH window_rows(id, n) AS (SELECT id, wide FROM public.window_rows WHERE id <= 4) \
+         SELECT SUM(n) OVER (ORDER BY id {PREFIX}) AS v FROM window_rows ORDER BY id"
+    );
+
+    // Act
+    let (result, work) = observe_window_work(None, || sql(&cassie, &statement));
+
+    // Assert
+    assert_eq!(result.row_count(), 4);
+    assert_eq!(
+        work,
+        WindowWork {
+            scalar: 10,
+            linear: 0
+        }
+    );
+}
+
+#[test]
 fn should_release_linear_window_memory_after_cancellation() {
     // Arrange
     let parsed = crate::sql::parse_statement(&format!(
-        "SELECT SUM(n) OVER (ORDER BY id {PREFIX}) AS total"
+        "SELECT COUNT(*) OVER (ORDER BY id {PREFIX}) AS total"
     ))
     .unwrap();
     let QueryStatement::Select(select) = parsed.statement else {

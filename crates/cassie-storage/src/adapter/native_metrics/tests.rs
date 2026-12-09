@@ -339,9 +339,8 @@ fn should_attribute_hash_stage_geometry_only_to_its_native_transaction() {
     // Act
     let ((), worker) = super::observe_pgwire_worker(|| {
         let mut staged = midge
-            .begin_data_rw_tx_for(&collection)
+            .begin_hash_stage_tx(&collection, HashCommitStage::RowBatch)
             .expect("open tagged transaction");
-        staged.observe_hash_commit_stage(&midge, HashCommitStage::RowBatch);
         staged
             .put(b"tagged".to_vec(), b"value".to_vec(), None)
             .expect("stage put");
@@ -376,8 +375,9 @@ fn should_discard_hash_stage_geometry_when_its_transaction_is_dropped() {
 
     // Act
     let ((), worker) = super::observe_pgwire_worker(|| {
-        let mut abandoned = midge.begin_data_rw_tx_for(&collection).unwrap();
-        abandoned.observe_hash_commit_stage(&midge, HashCommitStage::RowBatch);
+        let mut abandoned = midge
+            .begin_hash_stage_tx(&collection, HashCommitStage::RowBatch)
+            .unwrap();
         abandoned
             .put(b"discard".to_vec(), b"discarded".to_vec(), None)
             .unwrap();
@@ -387,8 +387,9 @@ fn should_discard_hash_stage_geometry_when_its_transaction_is_dropped() {
             .raw_put(StorageFamily::Schema, b"unrelated", b"other")
             .unwrap();
 
-        let mut published = midge.begin_data_rw_tx_for(&collection).unwrap();
-        published.observe_hash_commit_stage(&midge, HashCommitStage::Terminal);
+        let mut published = midge
+            .begin_hash_stage_tx(&collection, HashCommitStage::Terminal)
+            .unwrap();
         published.put(b"x".to_vec(), b"y".to_vec(), None).unwrap();
         published.commit(midge.write_options_buffered()).unwrap();
     });

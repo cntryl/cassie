@@ -1,4 +1,5 @@
 use super::{CassieError, Midge, RangeHashRecord, RootHashRecord, RowHashRecord};
+use crate::adapter::transactions::{HashStageTransaction, ProjectionPut};
 
 const PROJECTION_OUTPUT_FLUSH_INTERVAL_BATCHES: usize = 32;
 
@@ -40,46 +41,43 @@ pub(crate) fn should_flush_projection_output_batch(
 }
 
 pub(super) fn write_row_hash_record_to_tx(
-    tx: &mut crate::adapter::AdapterTransaction,
+    tx: &mut impl ProjectionPut,
     record: &RowHashRecord,
 ) -> Result<(), CassieError> {
-    tx.put(
+    tx.put_projection_value(
         Midge::row_hash_key(&record.collection, &record.row_id),
         serde_json::to_vec(record).map_err(|error| CassieError::Parse(error.to_string()))?,
-        None,
     )
     .map_err(CassieError::from)?;
     Ok(())
 }
 
 pub(super) fn write_range_hash_record_to_tx(
-    tx: &mut crate::adapter::AdapterTransaction,
+    tx: &mut impl ProjectionPut,
     record: &RangeHashRecord,
 ) -> Result<(), CassieError> {
-    tx.put(
+    tx.put_projection_value(
         Midge::range_hash_key(&record.collection, record.range_id),
         serde_json::to_vec(record).map_err(|error| CassieError::Parse(error.to_string()))?,
-        None,
     )
     .map_err(CassieError::from)?;
     Ok(())
 }
 
 pub(super) fn write_root_hash_record_to_tx(
-    tx: &mut crate::adapter::AdapterTransaction,
+    tx: &mut impl ProjectionPut,
     record: &RootHashRecord,
 ) -> Result<(), CassieError> {
-    tx.put(
+    tx.put_projection_value(
         Midge::root_hash_key(&record.collection),
         serde_json::to_vec(record).map_err(|error| CassieError::Parse(error.to_string()))?,
-        None,
     )
     .map_err(CassieError::from)?;
     Ok(())
 }
 
 pub(super) fn delete_keys_from_tx(
-    tx: &mut crate::adapter::AdapterTransaction,
+    tx: &mut HashStageTransaction,
     keys: &[Vec<u8>],
 ) -> Result<(), CassieError> {
     for key in keys {

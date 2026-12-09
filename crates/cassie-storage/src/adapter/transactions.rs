@@ -46,6 +46,9 @@ pub mod data_policy_test_observer;
 #[path = "transactions/native_commit.rs"]
 mod native_commit;
 use native_commit::commit_native_transaction;
+#[path = "transactions/hash_stage.rs"]
+mod hash_stage;
+pub(super) use hash_stage::{HashStageTransaction, ProjectionPut};
 
 #[path = "transactions/copy_snapshot.rs"]
 mod copy_snapshot;
@@ -230,8 +233,6 @@ pub struct AdapterTransaction {
     publication: Option<Arc<DatabasePublication>>,
     row_keys: Option<super::publication::MutationKeys>,
     value_hooks: super::StorageValueHooks,
-    #[cfg(feature = "replay-benchmark-observation")]
-    hash_commit_probe: Option<super::native_metrics::HashCommitProbe>,
 }
 
 impl AdapterTransaction {
@@ -248,8 +249,6 @@ impl AdapterTransaction {
             publication: None,
             row_keys: None,
             value_hooks,
-            #[cfg(feature = "replay-benchmark-observation")]
-            hash_commit_probe: None,
         }
     }
 
@@ -269,8 +268,6 @@ impl AdapterTransaction {
             publication: None,
             row_keys: None,
             value_hooks,
-            #[cfg(feature = "replay-benchmark-observation")]
-            hash_commit_probe: None,
         }
     }
 
@@ -372,10 +369,6 @@ impl AdapterTransaction {
         };
         self.inner_mut()
             .put(key.clone(), value.clone(), ttl_seconds)?;
-        #[cfg(feature = "replay-benchmark-observation")]
-        if let Some(probe) = self.hash_commit_probe.as_mut() {
-            probe.record_staged(key.len(), value.len());
-        }
         self.install_row_mutation(row_key);
         if self.stage_writes {
             self.record_change(key, Some(value), ttl_seconds, expected);
@@ -394,10 +387,6 @@ impl AdapterTransaction {
             ExpectedStorageValue::Untracked
         };
         self.inner_mut().delete(key.clone())?;
-        #[cfg(feature = "replay-benchmark-observation")]
-        if let Some(probe) = self.hash_commit_probe.as_mut() {
-            probe.record_staged(key.len(), 0);
-        }
         self.install_row_mutation(row_key);
         if self.stage_writes {
             self.record_change(key, None, None, expected);
@@ -478,7 +467,21 @@ impl AdapterTransaction {
     /// Returns the native commit outcome, including an unknown outcome when Midge cannot confirm publication.
     /// Cassie accepts only WAL-backed local `buffered()` and cloud `cloud_async()`;
     /// explicit synchronous, cloud-strict and best-effort requests are rejected.
-    pub fn commit(mut self, options: WriteOptions) -> Result<(), AdapterCommitError> {
+    pub fn commit(self, options: WriteOptions) -> Result<(), AdapterCommitError> {
+        self.commit_inner(
+            options,
+            #[cfg(feature = "replay-benchmark-observation")]
+            None,
+        )
+    }
+
+    fn commit_inner(
+        mut self,
+        options: WriteOptions,
+        #[cfg(feature = "replay-benchmark-observation")] hash_probe: Option<
+            &super::native_metrics::HashCommitProbe,
+        >,
+    ) -> Result<(), AdapterCommitError> {
         native_commit::require_buffered_policy(options)?;
         let inner = self.inner.take().expect("commit consumes its transaction");
         if self.suppress_commit {
@@ -498,14 +501,12 @@ impl AdapterTransaction {
             drop(inner);
             return Ok(());
         }
-        #[cfg(feature = "replay-benchmark-observation")]
-        let hash_probe = self.hash_commit_probe;
         let submit = || {
             commit_native_transaction(
                 inner,
                 options,
                 #[cfg(feature = "replay-benchmark-observation")]
-                hash_probe.as_ref(),
+                hash_probe,
             )
         };
         if let Some(publication) = self.publication {

@@ -3,20 +3,9 @@ use super::WriteOptions;
 #[cfg(any(test, feature = "storage-test-hooks"))]
 use super::{INJECT_NATIVE_ABORT_UNKNOWN, INJECT_NATIVE_COMMIT_UNKNOWN};
 #[cfg(feature = "replay-benchmark-observation")]
-use crate::adapter::native_metrics::{is_pgwire_worker_observed, HashCommitProbe, HashCommitStage};
+use crate::adapter::native_metrics::HashCommitProbe;
 
 impl super::AdapterTransaction {
-    #[cfg(feature = "replay-benchmark-observation")]
-    pub(in crate::adapter) fn observe_hash_commit_stage(
-        &mut self,
-        midge: &super::Midge,
-        stage: HashCommitStage,
-    ) {
-        if self.publishes_natively() && is_pgwire_worker_observed() {
-            self.hash_commit_probe = Some(HashCommitProbe::new(stage, midge.engine.metrics()));
-        }
-    }
-
     pub(in crate::adapter) fn publishes_natively(&self) -> bool {
         !self.suppress_commit && self.overlay.is_none()
     }

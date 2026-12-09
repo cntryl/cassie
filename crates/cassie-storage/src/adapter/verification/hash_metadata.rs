@@ -96,6 +96,21 @@ impl Midge {
         };
     }
 
+    pub(super) fn publish_legacy_hash_root(
+        &self,
+        collection: &str,
+        root: &RootHashRecord,
+    ) -> Result<(), CassieError> {
+        let mut tx = self.begin_hash_stage_tx(
+            collection,
+            #[cfg(feature = "replay-benchmark-observation")]
+            HashCommitStage::LegacyRoot,
+        )?;
+        super::storage::write_root_hash_record_to_tx(&mut tx, root)?;
+        tx.commit(self.write_options_buffered())
+            .map_err(CassieError::from)
+    }
+
     pub(super) fn publish_replayable_root_and_metadata(
         &self,
         collection: &str,
@@ -104,21 +119,19 @@ impl Midge {
         ranges: &[RangeHashRecord],
         root: &RootHashRecord,
     ) -> Result<HashDebtCleanup, HashRefreshError> {
-        let mut tx = self.begin_data_rw_tx_for(collection)?;
+        let tx = self.begin_data_rw_tx_for(collection)?;
         if !tx.publishes_natively() {
             drop(tx);
-            let mut root_tx = self.begin_data_rw_tx_for(collection)?;
-            #[cfg(feature = "replay-benchmark-observation")]
-            root_tx.observe_hash_commit_stage(self, HashCommitStage::LegacyRoot);
-            super::storage::write_root_hash_record_to_tx(&mut root_tx, root)?;
-            root_tx
-                .commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
+            self.publish_legacy_hash_root(collection, root)?;
             self.update_projection_hash_metadata(collection, rows, ranges, root)?;
             return Ok(HashDebtCleanup::Separate);
         }
-        #[cfg(feature = "replay-benchmark-observation")]
-        tx.observe_hash_commit_stage(self, HashCommitStage::Terminal);
+        let mut tx = tx.with_hash_stage(
+            #[cfg(feature = "replay-benchmark-observation")]
+            self,
+            #[cfg(feature = "replay-benchmark-observation")]
+            Some(HashCommitStage::Terminal),
+        );
         let schema_key = Self::row_schema_key(collection);
         let schema_bytes = tx.get(&schema_key).map_err(CassieError::from)?;
         let row_schema = Self::load_row_schema_from_tx(&tx, collection)?.ok_or_else(|| {

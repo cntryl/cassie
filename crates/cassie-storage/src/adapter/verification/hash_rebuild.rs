@@ -6,8 +6,7 @@ use std::collections::BTreeSet;
 use crate::adapter::native_metrics::HashCommitStage;
 
 use super::storage::{
-    delete_keys_from_tx, write_range_hash_record_to_tx, write_ranges, write_root_hash_record_to_tx,
-    write_row_hash_record_to_tx,
+    delete_keys_from_tx, write_range_hash_record_to_tx, write_ranges, write_row_hash_record_to_tx,
 };
 use super::{
     build_range_hash_records, build_root_hash_record, check_projection_output_failure_point,
@@ -146,9 +145,11 @@ impl Midge {
         let intermediate = self.write_options_buffered();
         self.delete_root_and_obsolete_hashes(&collection, &obsolete_keys, intermediate)?;
         for range in write_ranges(records.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
-            let mut tx = self.begin_data_rw_tx_for(&collection)?;
-            #[cfg(feature = "replay-benchmark-observation")]
-            tx.observe_hash_commit_stage(self, HashCommitStage::RowBatch);
+            let mut tx = self.begin_hash_stage_tx(
+                &collection,
+                #[cfg(feature = "replay-benchmark-observation")]
+                HashCommitStage::RowBatch,
+            )?;
             for record in &records[range] {
                 write_row_hash_record_to_tx(&mut tx, record)?;
             }
@@ -156,9 +157,11 @@ impl Midge {
         }
         check_projection_output_failure_point(ProjectionOutputFailurePoint::AfterRowBatches)?;
         for range in write_ranges(ranges.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
-            let mut tx = self.begin_data_rw_tx_for(&collection)?;
-            #[cfg(feature = "replay-benchmark-observation")]
-            tx.observe_hash_commit_stage(self, HashCommitStage::RangeBatch);
+            let mut tx = self.begin_hash_stage_tx(
+                &collection,
+                #[cfg(feature = "replay-benchmark-observation")]
+                HashCommitStage::RangeBatch,
+            )?;
             for record in &ranges[range] {
                 write_range_hash_record_to_tx(&mut tx, record)?;
             }
@@ -174,12 +177,7 @@ impl Midge {
                 &root,
             )?
         } else {
-            let mut tx = self.begin_data_rw_tx_for(&collection)?;
-            #[cfg(feature = "replay-benchmark-observation")]
-            tx.observe_hash_commit_stage(self, HashCommitStage::LegacyRoot);
-            write_root_hash_record_to_tx(&mut tx, &root)?;
-            tx.commit(self.write_options_buffered())
-                .map_err(CassieError::from)?;
+            self.publish_legacy_hash_root(&collection, &root)?;
             self.update_projection_hash_metadata(&collection, &records, &ranges, &root)?;
             HashDebtCleanup::Separate
         };
@@ -192,17 +190,21 @@ impl Midge {
         obsolete_keys: &[Vec<u8>],
         options: cntryl_midge::WriteOptions,
     ) -> Result<(), CassieError> {
-        let mut tx = self.begin_data_rw_tx_for(collection)?;
-        #[cfg(feature = "replay-benchmark-observation")]
-        tx.observe_hash_commit_stage(self, HashCommitStage::RootInvalidation);
+        let mut tx = self.begin_hash_stage_tx(
+            collection,
+            #[cfg(feature = "replay-benchmark-observation")]
+            HashCommitStage::RootInvalidation,
+        )?;
         tx.delete(Self::root_hash_key(collection))
             .map_err(CassieError::from)?;
         tx.commit(options).map_err(CassieError::from)?;
 
         for keys in obsolete_keys.chunks(PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
-            let mut tx = self.begin_data_rw_tx_for(collection)?;
-            #[cfg(feature = "replay-benchmark-observation")]
-            tx.observe_hash_commit_stage(self, HashCommitStage::ObsoleteDelete);
+            let mut tx = self.begin_hash_stage_tx(
+                collection,
+                #[cfg(feature = "replay-benchmark-observation")]
+                HashCommitStage::ObsoleteDelete,
+            )?;
             delete_keys_from_tx(&mut tx, keys)?;
             tx.commit(options).map_err(CassieError::from)?;
         }

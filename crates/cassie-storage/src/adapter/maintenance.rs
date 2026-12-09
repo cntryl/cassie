@@ -2,6 +2,9 @@ use std::cell::Cell;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "replay-benchmark-observation")]
+use super::native_metrics::HashCommitStage;
+use super::transactions::HashStageTransaction;
 use super::verification::{BufferedSqlHashFinish, HashDebtCleanup, HashRefreshError};
 
 use super::{
@@ -264,7 +267,7 @@ impl Midge {
     }
 
     pub(super) fn stage_eager_hash_debt_retirement(
-        tx: &mut AdapterTransaction,
+        tx: &mut HashStageTransaction,
         collection: &str,
         generation: u64,
     ) -> Result<bool, CassieError> {
@@ -306,8 +309,7 @@ impl Midge {
         skip_absent: bool,
     ) -> Result<(), CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let Some(mut tx) = self.begin_maintenance_debt_change(&collection, target_generation)?
-        else {
+        let Some(tx) = self.begin_maintenance_debt_change(&collection, target_generation)? else {
             return Ok(());
         };
         let debt_key = Self::maintenance_debt_key(&collection, artifact);
@@ -320,10 +322,12 @@ impl Midge {
         }
         #[cfg(test)]
         tests::pause_after_debt_read();
-        #[cfg(feature = "replay-benchmark-observation")]
-        if artifact == PROJECTION_HASH_ARTIFACT {
-            tx.observe_hash_commit_stage(self, super::native_metrics::HashCommitStage::DebtClear);
-        }
+        let mut tx = tx.with_hash_stage(
+            #[cfg(feature = "replay-benchmark-observation")]
+            self,
+            #[cfg(feature = "replay-benchmark-observation")]
+            (artifact == PROJECTION_HASH_ARTIFACT).then_some(HashCommitStage::DebtClear),
+        );
         tx.delete(debt_key).map_err(CassieError::from)?;
         self.commit_maintenance_debt_change(tx, &collection, target_generation)
     }
@@ -336,8 +340,7 @@ impl Midge {
         _error: &CassieError,
     ) -> Result<(), CassieError> {
         let collection = self.canonical_collection_name(collection);
-        let Some(mut tx) = self.begin_maintenance_debt_change(&collection, target_generation)?
-        else {
+        let Some(tx) = self.begin_maintenance_debt_change(&collection, target_generation)? else {
             return Ok(());
         };
         let key = Self::maintenance_debt_key(&collection, artifact);
@@ -356,10 +359,12 @@ impl Midge {
         };
         #[cfg(test)]
         tests::pause_after_debt_read();
-        #[cfg(feature = "replay-benchmark-observation")]
-        if artifact == PROJECTION_HASH_ARTIFACT {
-            tx.observe_hash_commit_stage(self, super::native_metrics::HashCommitStage::DebtFailure);
-        }
+        let mut tx = tx.with_hash_stage(
+            #[cfg(feature = "replay-benchmark-observation")]
+            self,
+            #[cfg(feature = "replay-benchmark-observation")]
+            (artifact == PROJECTION_HASH_ARTIFACT).then_some(HashCommitStage::DebtFailure),
+        );
         tx.put(
             key,
             serde_json::to_vec(&debt)
@@ -407,7 +412,7 @@ impl Midge {
 
     fn commit_maintenance_debt_change(
         &self,
-        tx: AdapterTransaction,
+        tx: HashStageTransaction,
         collection: &str,
         target_generation: u64,
     ) -> Result<(), CassieError> {

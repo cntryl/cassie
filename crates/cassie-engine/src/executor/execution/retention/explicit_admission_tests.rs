@@ -217,7 +217,7 @@ impl Fixture {
                 )
                 .unwrap();
         }
-        this.sql("CREATE TABLE retention_probe_child (id INT PRIMARY KEY, source_id INT REFERENCES retention_probe(id) ON DELETE CASCADE)");
+        this.sql("CREATE TABLE retention_probe_child (id INT PRIMARY KEY, source_id INT, CONSTRAINT retention_probe_child_fk FOREIGN KEY (source_id) REFERENCES retention_probe(id) ON DELETE CASCADE)");
         this.sql("INSERT INTO retention_probe_child VALUES (1,100), (2,200), (3,300)");
         this.with_children = true;
         this.create_rollup();

@@ -2,10 +2,8 @@ use std::time::{Duration, Instant};
 
 use cassie::types::Value;
 
-#[path = "support/fixture_dir.rs"]
-mod fixture_dir;
-#[path = "tier5_scaling_query/owned_fixture.rs"]
-mod owned_fixture;
+#[path = "support/owned_benchmark_storage.rs"]
+mod owned_benchmark_storage;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 #[path = "support/stress.rs"]

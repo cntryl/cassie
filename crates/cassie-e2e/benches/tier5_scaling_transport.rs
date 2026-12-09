@@ -7,6 +7,8 @@ const PGWIRE_QUERY_SQL: &str =
 const HTTP_QUERY_SQL: &str = "SELECT id, title FROM bench_documents ORDER BY id ASC LIMIT 20";
 const CLIENT_QUERY_SQL: &str = "SELECT id FROM bench_documents WHERE score >= $1 LIMIT 20";
 
+#[path = "support/owned_benchmark_storage.rs"]
+mod owned_benchmark_storage;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 #[path = "support/stress.rs"]

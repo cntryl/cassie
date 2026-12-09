@@ -186,9 +186,9 @@
     ],
     "files": 1937,
     "rust_files": 1898,
-    "rust_test_declarations": 12148,
+    "rust_test_declarations": 12150,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12175,
+    "registered_rust_instances": 12177,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -7666,8 +7666,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/column.rs::should_keep_the_mixed_column_fixture_through_measurement",
       "name": "should_keep_the_mixed_column_fixture_through_measurement",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
-      "line": 39,
-      "end_line": 51,
+      "line": 43,
+      "end_line": 57,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7697,8 +7697,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/column.rs::should_clean_the_mixed_column_fixture_after_a_measurement_panics",
       "name": "should_clean_the_mixed_column_fixture_after_a_measurement_panics",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
-      "line": 54,
-      "end_line": 73,
+      "line": 60,
+      "end_line": 79,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7728,8 +7728,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/column.rs::should_clean_the_mixed_column_fixture_after_setup_fails",
       "name": "should_clean_the_mixed_column_fixture_after_setup_fails",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
-      "line": 76,
-      "end_line": 95,
+      "line": 82,
+      "end_line": 101,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8038,8 +8038,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs::should_remove_each_shared_query_fixture_after_storage_shutdown",
       "name": "should_remove_each_shared_query_fixture_after_storage_shutdown",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
-      "line": 49,
-      "end_line": 68,
+      "line": 54,
+      "end_line": 73,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8069,8 +8069,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs::should_remove_each_shared_query_fixture_when_measurement_panics",
       "name": "should_remove_each_shared_query_fixture_when_measurement_panics",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
-      "line": 71,
-      "end_line": 93,
+      "line": 76,
+      "end_line": 98,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8100,8 +8100,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs::should_remove_each_shared_query_fixture_when_setup_fails",
       "name": "should_remove_each_shared_query_fixture_when_setup_fails",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
-      "line": 96,
-      "end_line": 133,
+      "line": 101,
+      "end_line": 138,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8110,6 +8110,68 @@
         {
           "suite": "bench_diagnostics",
           "name": "scaling_fixtures::shared_query::should_remove_each_shared_query_fixture_when_setup_fails"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/shared_query.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs::should_keep_shared_query_files_until_the_last_native_owner_releases_them",
+      "name": "should_keep_shared_query_files_until_the_last_native_owner_releases_them",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
+      "line": 141,
+      "end_line": 166,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::shared_query::should_keep_shared_query_files_until_the_last_native_owner_releases_them"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/shared_query.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs::should_keep_shared_query_files_when_local_construction_fails_before_observation",
+      "name": "should_keep_shared_query_files_when_local_construction_fails_before_observation",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
+      "line": 169,
+      "end_line": 201,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::shared_query::should_keep_shared_query_files_when_local_construction_fails_before_observation"
         }
       ],
       "attributes": [
@@ -378326,8 +378388,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 95,
-      "sha256": "e05b44782aa60557d1902d9f54d968f2b32c1b3c96a966c9ed909e89775eb7b5",
+      "lines": 101,
+      "sha256": "5d320bb7db06f19b704d5562d988609ce446281af460803d1ce8b5e70e04ae4b",
       "test_declarations": 3,
       "registered_suites": [
         "bench_diagnostics"
@@ -378386,9 +378448,9 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/shared_query.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 133,
-      "sha256": "c153c59c6d8c1f57a1ad045760ea7fadd0263237cbbfe7fed699d8ad789df2ad",
-      "test_declarations": 3,
+      "lines": 201,
+      "sha256": "ef2ea7e14cef4402a1ae896a292f2d9d11a2a7c08b4a7b9614f5f4bc5a802421",
+      "test_declarations": 5,
       "registered_suites": [
         "bench_diagnostics"
       ],
@@ -378416,8 +378478,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 23,
-      "sha256": "a41ab691107ad8c2f7351ada9aa5e534cc3a3a987fd31cc10c4fc76f9e663ca4",
+      "lines": 21,
+      "sha256": "214fc9c623df6e784c5e84e109413c877a63a034f3ffd83fc8392321fe4135af",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"

@@ -1,7 +1,5 @@
-#[path = "../../benches/support/fixture_dir.rs"]
-mod fixture_dir;
-#[path = "../../benches/tier5_scaling_query/owned_fixture.rs"]
-mod owned_fixture;
+#[path = "../../benches/support/owned_benchmark_storage.rs"]
+mod owned_benchmark_storage;
 #[path = "../../benches/support/workloads.rs"]
 mod workloads;
 

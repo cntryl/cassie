@@ -159,10 +159,13 @@ impl<'a> ExchangeTrace<'a> {
     }
 
     fn snapshot(&mut self) {
+        #[cfg(feature = "replay-benchmark-observation")]
         if let Some(cassie) = self.observer {
             self.observations
-                .push(cassie.metrics()["pgwire"]["worker_observations"].clone());
+                .push(json!(cassie.runtime().pgwire_worker_observations()));
         }
+        #[cfg(not(feature = "replay-benchmark-observation"))]
+        let _ = self.observer;
     }
 
     fn finish_exchange(&mut self, index: usize) {

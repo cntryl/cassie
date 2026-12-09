@@ -1,5 +1,6 @@
 //! Feature-gated, process-wide pgwire worker attribution for benchmark runs.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -49,6 +50,21 @@ pub struct PgwireWorkerTotals {
 }
 
 impl RuntimeState {
+    /// Copy the cumulative worker totals for exchange attribution.
+    ///
+    /// # Panics
+    /// Panics if the runtime metrics lock is poisoned.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pgwire_worker_observations(&self) -> BTreeMap<String, PgwireWorkerTotals> {
+        self.metrics
+            .lock()
+            .expect("runtime metrics")
+            .pgwire
+            .worker_observations
+            .clone()
+    }
+
     /// Record a completed worker. These counters are independent of engine-wide
     /// WAL and ledger counters, and their native timings are not physical I/O.
     ///
@@ -146,4 +162,69 @@ impl RuntimeState {
 
 fn ns(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::CassieRuntimeLimits;
+    use crate::midge::adapter::NativeCommitObservation;
+
+    #[test]
+    fn should_preserve_the_worker_totals_snapshot_at_its_exchange_boundary() {
+        // Arrange
+        let runtime = RuntimeState::new(CassieRuntimeLimits::default()).expect("runtime");
+        let initial_observation = PgwireWorkerObservation {
+            native: NativeCommitObservation {
+                attempted: 2,
+                succeeded: 2,
+                primary_attempts: 1,
+                hash_maintenance_attempts: 1,
+                ..NativeCommitObservation::default()
+            },
+            native_primary_elapsed_ns: 5,
+            native_hash_elapsed_ns: 7,
+            ..PgwireWorkerObservation::default()
+        };
+        runtime.record_pgwire_worker_observation(
+            "execute",
+            Duration::from_nanos(3),
+            Duration::from_nanos(20),
+            Duration::from_nanos(2),
+            Some(initial_observation),
+        );
+        let original_metrics = serde_json::json!(runtime.snapshot().pgwire);
+
+        // Act
+        let captured = runtime.pgwire_worker_observations();
+        runtime.record_pgwire_worker_observation(
+            "execute",
+            Duration::ZERO,
+            Duration::from_nanos(10),
+            Duration::ZERO,
+            None,
+        );
+        runtime.record_pgwire_worker_observation(
+            "simple_query",
+            Duration::ZERO,
+            Duration::from_nanos(9),
+            Duration::ZERO,
+            None,
+        );
+        let current = serde_json::json!(runtime.pgwire_worker_observations());
+
+        // Assert
+        let captured = serde_json::json!(captured);
+        assert_eq!(captured, original_metrics["worker_observations"]);
+        assert_eq!(captured["execute"]["workers"], 1);
+        assert_eq!(captured["execute"]["native_primary_elapsed_ns"], 5);
+        assert_eq!(captured["execute"]["native_hash_elapsed_ns"], 7);
+        assert_eq!(
+            current,
+            serde_json::json!(runtime.snapshot().pgwire)["worker_observations"]
+        );
+        assert_eq!(current["execute"]["workers"], 2);
+        assert_eq!(current["execute"]["workers_without_observation"], 1);
+        assert_eq!(current["simple_query"]["workers"], 1);
+    }
 }

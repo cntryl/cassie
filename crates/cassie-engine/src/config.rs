@@ -127,10 +127,13 @@ pub struct CassieRuntimeConfig {
     pub auth_ip_attempts_per_minute: usize,
     pub auth_rate_limit_max_entries: usize,
     pub embeddings_max_response_bytes: usize,
-    /// Optional native Midge memory budget in bytes for local or in-memory storage.
+    /// Optional native Midge runtime memory budget in bytes.
+    /// Cloud storage uses it only with an explicit WAL recovery allowance.
     pub storage_memory_budget_bytes: Option<usize>,
     /// Optional native Midge memtable limit in bytes for local or in-memory storage.
     pub storage_memtable_size_bytes: Option<usize>,
+    /// Optional Midge startup WAL recovery allowance in bytes for cloud storage.
+    pub storage_cloud_wal_recovery_memory_budget_bytes: Option<usize>,
     pub limits: CassieRuntimeLimits,
     pub embeddings: EmbeddingsRuntimeConfig,
 }
@@ -326,6 +329,7 @@ impl Default for CassieRuntimeConfig {
             embeddings_max_response_bytes: 8 * 1024 * 1024,
             storage_memory_budget_bytes: None,
             storage_memtable_size_bytes: None,
+            storage_cloud_wal_recovery_memory_budget_bytes: None,
             limits: CassieRuntimeLimits::default(),
             embeddings: EmbeddingsRuntimeConfig::Disabled,
         }
@@ -530,6 +534,12 @@ impl CassieRuntimeConfig {
             &env_reader,
             "CASSIE_STORAGE_MEMTABLE_SIZE_BYTES",
         )?;
+
+        config.storage_cloud_wal_recovery_memory_budget_bytes =
+            native_memory::optional_positive_bytes(
+                &env_reader,
+                "CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES",
+            )?;
 
         validate_transport_tls_policy(&config)?;
 

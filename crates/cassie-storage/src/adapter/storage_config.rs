@@ -10,6 +10,8 @@ use cntryl_midge::{
 
 use crate::adapter::CassieError;
 
+mod cloud_wal_recovery;
+
 const DEFAULT_CLOUD_CACHE_PATH: &str = "./.cassie-cloud-cache";
 const DEFAULT_SQRZL_ENDPOINT: &str = "http://127.0.0.1:9000";
 const DEFAULT_SQRZL_ACCESS_KEY: &str = "admin";
@@ -78,7 +80,7 @@ fn open_config_from(
     open_config_from_with_memory_limits(data_dir, read_env, None, None)
 }
 
-pub(super) fn open_config_with_memory_limits(
+pub(super) fn open_config_with_environment_memory_limits(
     data_dir: &Path,
     budget: Option<usize>,
     memtable: Option<usize>,
@@ -90,6 +92,25 @@ pub(super) fn open_config_with_memory_limits(
         &|key| env::var(key).ok(),
         budget,
         memtable,
+        cloud_flush_cap,
+        on_lease_loss,
+    )
+}
+
+pub(super) fn open_config_with_memory_limits(
+    data_dir: &Path,
+    budget: Option<usize>,
+    memtable: Option<usize>,
+    cloud_wal_recovery: Option<usize>,
+    cloud_flush_cap: Option<NonZeroUsize>,
+    on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
+) -> Result<StorageConfig, CassieError> {
+    open_config_from_with_cloud_wal_recovery(
+        data_dir,
+        &|key| env::var(key).ok(),
+        budget,
+        memtable,
+        cloud_wal_recovery,
         cloud_flush_cap,
         on_lease_loss,
     )
@@ -109,6 +130,27 @@ fn open_config_from_with_lease_loss(
     read_env: &impl Fn(&str) -> Option<String>,
     budget: Option<usize>,
     memtable: Option<usize>,
+    cloud_flush_cap: Option<NonZeroUsize>,
+    on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
+) -> Result<StorageConfig, CassieError> {
+    let (budget, recovery) = cloud_wal_recovery::environment_limits(read_env, budget)?;
+    open_config_from_with_cloud_wal_recovery(
+        data_dir,
+        read_env,
+        budget,
+        memtable,
+        recovery,
+        cloud_flush_cap,
+        on_lease_loss,
+    )
+}
+
+fn open_config_from_with_cloud_wal_recovery(
+    data_dir: &Path,
+    read_env: &impl Fn(&str) -> Option<String>,
+    budget: Option<usize>,
+    memtable: Option<usize>,
+    cloud_wal_recovery: Option<usize>,
     cloud_flush_cap: Option<NonZeroUsize>,
     on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
 ) -> Result<StorageConfig, CassieError> {
@@ -152,12 +194,14 @@ fn open_config_from_with_lease_loss(
         }
         _ => builder,
     };
-    let open_options = if write_policy == WritePolicy::CloudBackground {
-        // Keep the automatic cloud memory profile and Midge's default WAL replay limits.
-        super::native_memory::build_cloud_options_with_flush_cap(builder, cloud_flush_cap)?
-    } else {
-        super::native_memory::build_options_with_limits(builder, budget, memtable)?
-    };
+    let open_options = cloud_wal_recovery::build_options(
+        builder,
+        write_policy,
+        budget,
+        memtable,
+        cloud_wal_recovery,
+        cloud_flush_cap,
+    )?;
     Ok(StorageConfig {
         open_options,
         write_policy,
@@ -531,6 +575,10 @@ fn unsupported(message: String) -> CassieError {
 #[cfg(test)]
 #[path = "storage_config/cloud_flush_tests.rs"]
 mod cloud_flush_tests;
+
+#[cfg(test)]
+#[path = "storage_config/cloud_replay_tests.rs"]
+mod cloud_replay_tests;
 
 #[cfg(test)]
 #[path = "storage_config/writer_handoff_tests.rs"]

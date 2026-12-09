@@ -13,6 +13,7 @@ fn should_preserve_native_defaults_for_an_unconfigured_memory_instance() {
         memtable_limit: options.memtable_size_limit(),
         flush_threshold: options.memtable_flush_threshold(),
         transaction_pool: options.transaction_memory_pool_size(),
+        cloud_wal_recovery_budget_bytes: None,
     };
 
     // Act
@@ -44,6 +45,7 @@ fn should_forward_explicit_memory_limits_to_the_native_builder() {
         memtable_limit: options.memtable_size_limit(),
         flush_threshold: options.memtable_flush_threshold(),
         transaction_pool: options.transaction_memory_pool_size(),
+        cloud_wal_recovery_budget_bytes: None,
     };
 
     // Act
@@ -59,6 +61,7 @@ fn should_forward_explicit_memory_limits_to_the_native_builder() {
     assert_eq!(actual.configuration.total, 64 * 1024 * 1024);
     assert_eq!(actual.configuration.memtable_limit, 16 * 1024 * 1024);
     assert!(!actual.runtime.write_stalled);
+    assert!(actual.cloud_wal_recovery_memory.is_none());
 }
 
 #[test]
@@ -103,4 +106,21 @@ fn should_apply_explicit_native_memory_limits_to_local_storage() {
     assert_eq!(actual.mode, "local");
     assert_eq!(actual.total, 192 * 1024 * 1024);
     assert_eq!(actual.memtable_limit, 32 * 1024 * 1024);
+}
+
+#[test]
+fn should_reject_a_configured_cloud_replay_allowance_in_explicit_memory_mode() {
+    // Arrange
+    let config = CassieRuntimeConfig {
+        storage_cloud_wal_recovery_memory_budget_bytes: Some(32 * 1024 * 1024),
+        ..CassieRuntimeConfig::default()
+    };
+
+    // Act
+    let refused = Cassie::new_in_memory_with_config(config)
+        .err()
+        .expect("cloud recovery is unavailable for explicit memory storage");
+
+    // Assert
+    assert!(refused.to_string().contains("cloud WAL recovery"));
 }

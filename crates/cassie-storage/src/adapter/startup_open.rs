@@ -81,7 +81,7 @@ impl Midge {
         cloud_flush_cap: Option<NonZeroUsize>,
         on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
     ) -> Result<Self, EnvironmentOpenFailure> {
-        let config = storage_config::open_config_with_memory_limits(
+        let config = storage_config::open_config_with_environment_memory_limits(
             data_dir,
             budget,
             memtable,
@@ -89,6 +89,39 @@ impl Midge {
             on_lease_loss,
         )
         .map_err(EnvironmentOpenFailure::Terminal)?;
+        Self::open_configured_environment_storage(database, config)
+    }
+
+    /// Opens environment-selected storage with finalized native memory settings.
+    /// Missing budgets select the mode defaults.
+    /// # Errors
+    /// Returns the configuration error or exact native open error.
+    #[doc(hidden)]
+    pub fn open_environment_storage_with_cloud_recovery_budget(
+        data_dir: &Path,
+        database: &str,
+        budget: Option<usize>,
+        memtable: Option<usize>,
+        cloud_wal_recovery: Option<usize>,
+        cloud_flush_cap: Option<NonZeroUsize>,
+        on_lease_loss: Option<Box<dyn Fn() + Send + Sync>>,
+    ) -> Result<Self, EnvironmentOpenFailure> {
+        let config = storage_config::open_config_with_memory_limits(
+            data_dir,
+            budget,
+            memtable,
+            cloud_wal_recovery,
+            cloud_flush_cap,
+            on_lease_loss,
+        )
+        .map_err(EnvironmentOpenFailure::Terminal)?;
+        Self::open_configured_environment_storage(database, config)
+    }
+
+    fn open_configured_environment_storage(
+        database: &str,
+        config: storage_config::StorageConfig,
+    ) -> Result<Self, EnvironmentOpenFailure> {
         let handoff = config.writer_handoff.is_some();
         let ordinary_cloud =
             !handoff && matches!(config.open_options.storage(), Storage::Cloud { .. });

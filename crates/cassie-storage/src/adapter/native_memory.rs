@@ -15,6 +15,7 @@ pub struct NativeMemoryConfiguration {
     pub memtable_limit: usize,
     pub flush_threshold: usize,
     pub transaction_pool: usize,
+    pub cloud_wal_recovery_budget_bytes: Option<usize>,
 }
 
 impl NativeMemoryConfiguration {
@@ -30,6 +31,7 @@ impl NativeMemoryConfiguration {
             memtable_limit: options.memtable_size_limit(),
             flush_threshold: options.memtable_flush_threshold(),
             transaction_pool: options.transaction_memory_pool_size(),
+            cloud_wal_recovery_budget_bytes: options.cloud_wal_recovery_memory_budget_bytes(),
         }
     }
 }
@@ -59,6 +61,8 @@ pub struct NativeMemoryRuntime {
 pub struct NativeMemoryDiagnostics {
     pub configuration: NativeMemoryConfiguration,
     pub runtime: NativeMemoryRuntime,
+    /// Startup observations, separate from live runtime and process memory.
+    pub cloud_wal_recovery_memory: Option<cntryl_midge::CloudWalRecoveryMemorySnapshot>,
 }
 
 pub(super) fn build_options_with_limits(
@@ -109,6 +113,15 @@ impl Midge {
         &self.native_memory_configuration
     }
 
+    /// Returns the native cloud WAL replay observation from the most recent open.
+    /// This does not ask the live Midge runtime for metrics.
+    #[must_use]
+    pub fn cloud_wal_recovery_memory(
+        &self,
+    ) -> Option<cntryl_midge::CloudWalRecoveryMemorySnapshot> {
+        self.engine.metrics().cloud_wal_recovery_memory()
+    }
+
     /// Reads native runtime observations without writing or scanning SQL data.
     /// The published runtime request has a five-second hang guard.
     ///
@@ -123,6 +136,7 @@ impl Midge {
             .map_err(CassieError::from)?;
         Ok(NativeMemoryDiagnostics {
             configuration: self.native_memory_configuration.clone(),
+            cloud_wal_recovery_memory: self.cloud_wal_recovery_memory(),
             runtime: NativeMemoryRuntime {
                 total_memtable_bytes: runtime.total_memtable_bytes,
                 retired_memtable_bytes: runtime.retired_memtable_bytes,
@@ -146,6 +160,42 @@ mod tests {
     use super::{MemoryBudget, Midge, OpenOptions};
     use crate::adapter::storage_config::WritePolicy;
     use cntryl_midge::{TransactionMode, WriteOptions};
+
+    #[test]
+    fn should_report_startup_cloud_replay_memory_separately() {
+        // Arrange
+        const MIB: usize = 1024 * 1024;
+        let id = uuid::Uuid::new_v4().to_string();
+        let directory = std::env::temp_dir().join(format!("cassie-replay-memory-{id}"));
+        let options = OpenOptions::cloud_simulated(&directory, "cassie-test", id.as_str())
+            .memory_budget(MemoryBudget::Bytes(192 * MIB))
+            .cloud_wal_recovery_memory_budget(64 * MIB)
+            .build()
+            .expect("independent cloud options");
+        let midge =
+            Midge::open_with_write_policy(options, "postgres", WritePolicy::CloudBackground, false)
+                .expect("open simulated cloud storage");
+
+        // Act
+        let startup = midge
+            .cloud_wal_recovery_memory()
+            .expect("native startup observation");
+        let diagnostics = midge
+            .native_memory_diagnostics()
+            .expect("memory diagnostics");
+        drop(midge);
+        std::fs::remove_dir_all(directory).expect("remove cloud recovery fixture");
+
+        // Assert
+        assert_eq!(startup.allowance_bytes, 64 * MIB);
+        assert!(startup.peak_accounted_bytes <= startup.allowance_bytes);
+        assert_eq!(diagnostics.cloud_wal_recovery_memory, Some(startup));
+        assert_eq!(diagnostics.configuration.total, 192 * MIB);
+        assert_eq!(
+            diagnostics.configuration.cloud_wal_recovery_budget_bytes,
+            Some(64 * MIB)
+        );
+    }
 
     #[test]
     fn should_report_native_memory_while_a_dropped_memtable_is_pinned() {

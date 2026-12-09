@@ -41,6 +41,10 @@ fn process_status(result: Result<(), ServerFailure>) -> ExitCode {
 }
 
 fn run_process() -> Result<(), ServerFailure> {
+    let resource_profile = server_resources::ServerResourceProfile::detect();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let allocator_outcome = resource_profile.apply_allocator_policy();
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -49,11 +53,13 @@ fn run_process() -> Result<(), ServerFailure> {
         let _runtime = runtime.enter();
         observability::init()
     };
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    allocator_outcome.log();
     let mut metrics = None;
 
     let result = runtime.block_on(async {
         let mut config = CassieRuntimeConfig::from_server_env().map_err(CassieError::from)?;
-        let cloud_flush_cap = server_resources::configure(&mut config)?;
+        let cloud_flush_cap = server_resources::configure(&mut config, &resource_profile)?;
         let data_dir =
             std::env::var("CASSIE_STORAGE_PATH").unwrap_or_else(|_| "./.cassie".to_string());
         let storage_config = config.clone();
@@ -74,10 +80,25 @@ fn run_process() -> Result<(), ServerFailure> {
         tracing::info!(
             storage_mode = native_memory.mode,
             storage_memory_budget_bytes = native_memory.total,
+            storage_cloud_wal_recovery_memory_budget_bytes = ?native_memory.cloud_wal_recovery_budget_bytes,
             storage_memtable_size_bytes = native_memory.memtable_limit,
             storage_memtable_flush_threshold_bytes = native_memory.flush_threshold,
             "Opened storage with effective native memory limits"
         );
+        if let Some(recovery) = cassie.midge.cloud_wal_recovery_memory() {
+            tracing::info!(
+                allowance_bytes = recovery.allowance_bytes,
+                read_window_bytes = recovery.read_window_bytes,
+                max_frame_bytes = recovery.max_frame_bytes,
+                max_pending_transaction_bytes = recovery.max_pending_transaction_bytes,
+                pending_transaction_buffer_bytes = recovery.pending_transaction_buffer_bytes,
+                max_memtable_encoded_bytes = recovery.max_memtable_encoded_bytes,
+                target_memtable_encoded_bytes = recovery.target_memtable_encoded_bytes,
+                checkpoint_workspace_bytes = recovery.checkpoint_workspace_bytes,
+                peak_accounted_bytes = recovery.peak_accounted_bytes,
+                "Midge startup cloud WAL recovery memory"
+            );
+        }
         metrics = observability::metrics::init(cassie.runtime());
         run(cassie, config, stop, &lease_lost).await
     });

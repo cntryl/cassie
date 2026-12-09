@@ -24,6 +24,20 @@ impl ServerOpenFailure {
     }
 }
 
+fn reject_explicit_noncloud_replay_allowance(
+    config: &CassieRuntimeConfig,
+) -> Result<(), CassieError> {
+    if config
+        .storage_cloud_wal_recovery_memory_budget_bytes
+        .is_some()
+    {
+        return Err(CassieError::Unsupported(
+            "cloud WAL recovery memory requires cloud-backed storage".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 impl Cassie {
     /// Creates an isolated ephemeral instance using Midge's in-memory storage.
     ///
@@ -38,6 +52,7 @@ impl Cassie {
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
         runtime_config.limits.validate_admission_limits()?;
+        reject_explicit_noncloud_replay_allowance(&runtime_config)?;
         let midge = Arc::new(Midge::new_in_memory_with_limits(
             &runtime_config.database,
             runtime_config.storage_memory_budget_bytes,
@@ -58,6 +73,7 @@ impl Cassie {
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
         runtime_config.limits.validate_admission_limits()?;
+        reject_explicit_noncloud_replay_allowance(&runtime_config)?;
         let midge = Arc::new(Midge::new_local_with_limits(
             data_dir,
             &runtime_config.database,
@@ -149,11 +165,12 @@ impl Cassie {
             .limits
             .validate_admission_limits()
             .map_err(|error| ServerOpenFailure::Terminal(Box::new(error.into())))?;
-        let midge = Midge::open_environment_storage_with_cloud_flush_cap(
+        let midge = Midge::open_environment_storage_with_cloud_recovery_budget(
             data_dir,
             &runtime_config.database,
             runtime_config.storage_memory_budget_bytes,
             runtime_config.storage_memtable_size_bytes,
+            runtime_config.storage_cloud_wal_recovery_memory_budget_bytes,
             cloud_flush_cap,
             on_lease_loss,
         )

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cassie::app::{Cassie, CassieError};
-use cassie::config::CassieRuntimeConfig;
+use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig};
 use cassie::types::Value;
 use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 
@@ -130,4 +130,50 @@ fn should_remove_each_shared_query_fixture_when_setup_fails() {
             "{scale} partially prepared directory was retained"
         );
     }
+}
+
+#[test]
+fn should_keep_shared_query_files_until_the_last_native_owner_releases_them() {
+    // Arrange
+    let directory = IsolatedDataDir::new("tier5-shared-query-retained-storage");
+    let path = directory.path().join("tier5-query-10k");
+    let fixture = OwnedQueryFixture::prepare(path.clone(), prepare_local_query_context)
+        .expect("prepare the shared query fixture");
+    let surviving_owner = Arc::clone(&fixture.context().cassie.midge);
+    assert_final_query(fixture.context());
+
+    // Act
+    drop(fixture);
+
+    // Assert
+    assert!(path.join("FORMAT").is_file(), "live native files were removed");
+    drop(surviving_owner);
+}
+
+#[test]
+fn should_keep_shared_query_files_when_local_construction_fails_before_observation() {
+    // Arrange
+    let directory = IsolatedDataDir::new("tier5-shared-query-constructor-failure");
+    let path = directory.path().join("tier5-query-250k");
+    std::fs::create_dir(&path).expect("allocate the empty benchmark directory");
+    let config = CassieRuntimeConfig {
+        embeddings: EmbeddingsRuntimeConfig::Local(LocalRuntimeConfig {
+            model: String::new(),
+            dimensions: 2,
+        }),
+        ..CassieRuntimeConfig::default()
+    };
+
+    // Act
+    let result = OwnedQueryFixture::prepare(path.clone(), |path| {
+        let cassie = Cassie::new_local_with_data_dir_and_config(&path, config)?;
+        BenchContext::start(cassie, path)
+    });
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(CassieError::InvalidEmbedding(message)) if message == "local embedding model is required"
+    ));
+    assert!(path.join("FORMAT").is_file(), "unobserved native files were removed");
 }

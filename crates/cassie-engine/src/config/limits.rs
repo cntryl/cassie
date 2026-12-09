@@ -406,7 +406,7 @@ mod history_memory_tests {
     const AGGREGATE: &str = "CASSIE_REPEATABLE_READ_HISTORY_AGGREGATE_MEMORY_BUDGET_BYTES";
 
     #[test]
-    fn should_report_inherited_and_explicit_aggregate_history_limits() {
+    fn should_report_the_effective_aggregate_history_limit() {
         // Arrange
         let profiles = [(None, 4096), (Some("8192"), 8192), (Some("2048"), 2048)];
 
@@ -451,7 +451,7 @@ mod history_memory_tests {
     }
 
     #[test]
-    fn should_report_live_and_retired_history_charges_in_memory_status() {
+    fn should_report_aggregate_history_charges_across_snapshot_retirement() {
         // Arrange
         let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default())
             .expect("configured engine");

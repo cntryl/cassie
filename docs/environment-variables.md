@@ -221,6 +221,15 @@ ordinary threshold. A 512 MiB container therefore uses at most a 32 MiB flush
 threshold. Startup logs report the effective threshold. This cap does not
 change the WAL replay allowance.
 
+On Linux with GNU libc, a cloud server with a detected CPU count of one and a
+known cgroup memory limit of 512 MiB or less defaults to at most two glibc
+allocation arenas. It applies this limit before creating runtime threads to
+reduce process memory pressure. Startup logs report whether GNU libc accepted
+the default. `MALLOC_ARENA_MAX` and `MALLOC_ARENA_TEST` take precedence whenever
+set. Assignments to `glibc.malloc.arena_max` or `glibc.malloc.arena_test` in
+`GLIBC_TUNABLES` also take precedence, including empty or malformed values.
+Other glibc tunables on their own leave the default in effect.
+
 Midge's automatic native memory budget uses roughly half of the effective
 system memory limit, accounting for cgroups where available. It uses 512 MiB
 when it cannot determine that limit.

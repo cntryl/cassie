@@ -289,6 +289,9 @@ separately from Cassie and Midge reservations. Cassie uses published Midge
 finite Linux cgroup, the server caps automatic cloud runtime at the same share
 used for local storage and preserves the original automatic replay budget when
 the cap reduces runtime and the operator leaves replay unset.
+The server also defaults to two GNU libc arenas on supported small cloud
+cgroups. See the eligibility and operator override rules in
+[Environment Variables](environment-variables.md#storage).
 
 In the matched Midge 0.10.0 runs at 512 MiB and half a CPU with Sqrzl, both
 explicit runtime profiles acknowledged 4,080 commits with 256 MiB for replay.

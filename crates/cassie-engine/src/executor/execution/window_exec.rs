@@ -695,6 +695,9 @@ mod typed_tests;
 mod frame_resource_tests;
 
 #[cfg(test)]
+mod linear_fold_tests;
+
+#[cfg(test)]
 mod qualification_tests;
 
 #[cfg(test)]

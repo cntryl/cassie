@@ -65,6 +65,8 @@ mod tests;
 pub(super) mod typed;
 #[path = "aggregate_exec/window.rs"]
 mod window;
+#[cfg(test)]
+pub(super) use window::{observe_window_work, WindowWork};
 
 use bitwise::BitwiseState;
 use collection_json::AggregateOutput;

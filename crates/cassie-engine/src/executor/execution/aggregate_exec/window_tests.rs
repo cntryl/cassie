@@ -9,54 +9,100 @@ use crate::sql::ast::{QueryStatement, SelectItem};
 use crate::types::extended::numeric::parse_text;
 use crate::types::typed::TypedValue;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::executor::execution) struct WindowWork {
+    pub(in crate::executor::execution) scalar: usize,
+    pub(in crate::executor::execution) linear: usize,
+}
+
 #[derive(Default)]
 struct Observation {
-    before: Vec<usize>,
-    transitions: usize,
-    cancel: Option<QueryCancellationHandle>,
+    before: Option<Vec<usize>>,
+    work: WindowWork,
+    cancel: Option<(usize, QueryCancellationHandle)>,
 }
-thread_local! { static OBSERVATION: RefCell<Observation> = RefCell::default(); }
+
+thread_local! {
+    static OBSERVATION: RefCell<Option<Observation>> = const { RefCell::new(None) };
+}
 
 pub(super) fn before_transition(controls: &QueryExecutionControls) {
     OBSERVATION.with(|state| {
-        state
+        if let Some(samples) = state
             .borrow_mut()
-            .before
-            .push(controls.current_query_memory_bytes());
-    });
-}
-pub(super) fn after_transition() {
-    OBSERVATION.with(|state| {
-        let mut state = state.borrow_mut();
-        state.transitions += 1;
-        if let Some(cancel) = state.cancel.take() {
-            cancel.cancel();
+            .as_mut()
+            .and_then(|state| state.before.as_mut())
+        {
+            samples.push(controls.current_query_memory_bytes());
         }
     });
 }
+
+pub(super) fn after_transition(linear: bool) {
+    OBSERVATION.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(state) = state.as_mut() else {
+            return;
+        };
+        if linear {
+            state.work.linear += 1;
+        } else {
+            state.work.scalar += 1;
+        }
+        if let Some((remaining, cancel)) = state.cancel.as_mut() {
+            *remaining -= 1;
+            if *remaining == 0 {
+                cancel.cancel();
+                state.cancel = None;
+            }
+        }
+    });
+}
+
+pub(in crate::executor::execution) fn observe_window_work<T>(
+    cancel: Option<(usize, QueryCancellationHandle)>,
+    run: impl FnOnce() -> T,
+) -> (T, WindowWork) {
+    let (result, observation) = observe(
+        Observation {
+            cancel,
+            ..Observation::default()
+        },
+        run,
+    );
+    (result, observation.work)
+}
+
 fn observed<T>(
     cancel: Option<QueryCancellationHandle>,
     run: impl FnOnce() -> T,
 ) -> (T, Vec<usize>, usize) {
+    let (result, observation) = observe(
+        Observation {
+            before: Some(Vec::new()),
+            cancel: cancel.map(|handle| (1, handle)),
+            ..Observation::default()
+        },
+        run,
+    );
+    (result, observation.before.unwrap(), observation.work.scalar)
+}
+
+fn observe<T>(observation: Observation, run: impl FnOnce() -> T) -> (T, Observation) {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            OBSERVATION.with(|state| *state.borrow_mut() = Observation::default());
+            OBSERVATION.with(|state| drop(state.borrow_mut().take()));
         }
     }
-    OBSERVATION.with(|state| {
-        *state.borrow_mut() = Observation {
-            cancel,
-            ..Observation::default()
-        }
-    });
+    OBSERVATION.with(|state| assert!(state.borrow_mut().replace(observation).is_none()));
     let _reset = Reset;
     let result = run();
-    OBSERVATION.with(|state| {
-        let state = state.borrow();
-        (result, state.before.clone(), state.transitions)
-    })
+    let observation =
+        OBSERVATION.with(|state| state.borrow_mut().take().expect("active observation"));
+    (result, observation)
 }
+
 fn function(sql: &str) -> WindowFunctionCall {
     let parsed = crate::sql::parse_statement(sql).expect("window SQL");
     let QueryStatement::Select(select) = parsed.statement else {

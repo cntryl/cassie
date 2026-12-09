@@ -79,7 +79,7 @@ pub(super) fn evaluate<'a>(
         }
         controls.aggregate_input_retained()?;
         #[cfg(test)]
-        tests::after_transition();
+        tests::after_transition(false);
         controls.check_interruption()?;
     }
     controls.check_interruption()?;
@@ -105,3 +105,5 @@ fn working_bytes(
 #[cfg(test)]
 #[path = "window_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(in crate::executor::execution) use tests::{observe_window_work, WindowWork};

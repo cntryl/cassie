@@ -40,7 +40,7 @@ impl HashCommitStages {
     pub(super) fn record(
         &mut self,
         stage: HashCommitStage,
-        sample: HashCommitSample,
+        sample: &HashCommitSample,
         result: &Result<u64, MidgeError>,
     ) {
         self.0[stage as usize].record(sample, result);
@@ -82,7 +82,7 @@ struct HashCommitStageTotals {
 }
 
 impl HashCommitStageTotals {
-    fn record(&mut self, sample: HashCommitSample, result: &Result<u64, MidgeError>) {
+    fn record(&mut self, sample: &HashCommitSample, result: &Result<u64, MidgeError>) {
         self.attempted = self.attempted.saturating_add(1);
         match result {
             Ok(sequence) => {
@@ -129,20 +129,19 @@ impl HashCommitStageTotals {
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 struct HashStageGeometry {
-    staged_operations: u64,
-    staged_key_bytes: u64,
-    staged_value_bytes: u64,
+    #[serde(rename = "staged_operations")]
+    operations: u64,
+    #[serde(rename = "staged_key_bytes")]
+    key_bytes: u64,
+    #[serde(rename = "staged_value_bytes")]
+    value_bytes: u64,
 }
 
 impl HashStageGeometry {
     fn merge(&mut self, other: &Self) {
-        self.staged_operations = self
-            .staged_operations
-            .saturating_add(other.staged_operations);
-        self.staged_key_bytes = self.staged_key_bytes.saturating_add(other.staged_key_bytes);
-        self.staged_value_bytes = self
-            .staged_value_bytes
-            .saturating_add(other.staged_value_bytes);
+        self.operations = self.operations.saturating_add(other.operations);
+        self.key_bytes = self.key_bytes.saturating_add(other.key_bytes);
+        self.value_bytes = self.value_bytes.saturating_add(other.value_bytes);
     }
 }
 
@@ -170,9 +169,9 @@ impl HashCommitProbe {
 
     pub(in crate::adapter) fn record_staged(&mut self, key_bytes: usize, value_bytes: usize) {
         self.geometry.merge(&HashStageGeometry {
-            staged_operations: 1,
-            staged_key_bytes: u64::try_from(key_bytes).unwrap_or(u64::MAX),
-            staged_value_bytes: u64::try_from(value_bytes).unwrap_or(u64::MAX),
+            operations: 1,
+            key_bytes: u64::try_from(key_bytes).unwrap_or(u64::MAX),
+            value_bytes: u64::try_from(value_bytes).unwrap_or(u64::MAX),
         });
     }
 
@@ -219,23 +218,23 @@ mod tests {
                 wal_cloud_durable_seq: 0,
             },
             geometry: HashStageGeometry {
-                staged_operations: 1,
-                staged_key_bytes: 3,
-                staged_value_bytes: 4,
+                operations: 1,
+                key_bytes: 3,
+                value_bytes: 4,
             },
         };
 
         // Act
-        first.record(stage, sample(35, 5, 7, 8), &Ok(8));
-        first.record(stage, sample(13, 7, 7, 8), &Ok(9));
+        first.record(stage, &sample(35, 5, 7, 8), &Ok(8));
+        first.record(stage, &sample(13, 7, 7, 8), &Ok(9));
         later.record(
             stage,
-            sample(5, 7, 7, 9),
+            &sample(5, 7, 7, 9),
             &Err(MidgeError::WriteConflict("conflict".into())),
         );
         later.record(
             stage,
-            sample(11, 7, 10, 10),
+            &sample(11, 7, 10, 10),
             &Err(MidgeError::OutcomeUnknown("uncertain".into())),
         );
         first.merge(&later);
@@ -250,8 +249,8 @@ mod tests {
         assert_eq!(totals.local_frontier_advanced_attempts, 2);
         assert_eq!(totals.local_frontier_advanced_elapsed_ns, 46);
         assert_eq!(totals.commit_sequence_ahead_attempts, 1);
-        assert_eq!(totals.geometry.staged_operations, 4);
-        assert_eq!(totals.geometry.staged_key_bytes, 12);
-        assert_eq!(totals.geometry.staged_value_bytes, 16);
+        assert_eq!(totals.geometry.operations, 4);
+        assert_eq!(totals.geometry.key_bytes, 12);
+        assert_eq!(totals.geometry.value_bytes, 16);
     }
 }

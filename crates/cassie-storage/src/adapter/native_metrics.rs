@@ -348,7 +348,7 @@ pub(super) fn observe_native_commit(
                     observed
                         .native_hash_stages
                         .get_or_insert_with(Box::default)
-                        .record(stage, sample, &result);
+                        .record(stage, &sample, &result);
                 }
             }
         });

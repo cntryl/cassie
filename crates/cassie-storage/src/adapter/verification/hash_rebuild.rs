@@ -144,21 +144,7 @@ impl Midge {
         // WAL-backed buffered policy; neither root nor metadata publication
         // promises that an acknowledged write survived a crash.
         let intermediate = self.write_options_buffered();
-        {
-            let mut tx = self.begin_data_rw_tx_for(&collection)?;
-            #[cfg(feature = "replay-benchmark-observation")]
-            tx.observe_hash_commit_stage(self, HashCommitStage::RootInvalidation);
-            tx.delete(Self::root_hash_key(&collection))
-                .map_err(CassieError::from)?;
-            tx.commit(intermediate).map_err(CassieError::from)?;
-        }
-        for keys in obsolete_keys.chunks(PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
-            let mut tx = self.begin_data_rw_tx_for(&collection)?;
-            #[cfg(feature = "replay-benchmark-observation")]
-            tx.observe_hash_commit_stage(self, HashCommitStage::ObsoleteDelete);
-            delete_keys_from_tx(&mut tx, keys)?;
-            tx.commit(intermediate).map_err(CassieError::from)?;
-        }
+        self.delete_root_and_obsolete_hashes(&collection, &obsolete_keys, intermediate)?;
         for range in write_ranges(records.len(), PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
             let mut tx = self.begin_data_rw_tx_for(&collection)?;
             #[cfg(feature = "replay-benchmark-observation")]
@@ -198,6 +184,29 @@ impl Midge {
             HashDebtCleanup::Separate
         };
         Ok((root, cleanup))
+    }
+
+    fn delete_root_and_obsolete_hashes(
+        &self,
+        collection: &str,
+        obsolete_keys: &[Vec<u8>],
+        options: cntryl_midge::WriteOptions,
+    ) -> Result<(), CassieError> {
+        let mut tx = self.begin_data_rw_tx_for(collection)?;
+        #[cfg(feature = "replay-benchmark-observation")]
+        tx.observe_hash_commit_stage(self, HashCommitStage::RootInvalidation);
+        tx.delete(Self::root_hash_key(collection))
+            .map_err(CassieError::from)?;
+        tx.commit(options).map_err(CassieError::from)?;
+
+        for keys in obsolete_keys.chunks(PROJECTION_OUTPUT_WRITE_BATCH_SIZE) {
+            let mut tx = self.begin_data_rw_tx_for(collection)?;
+            #[cfg(feature = "replay-benchmark-observation")]
+            tx.observe_hash_commit_stage(self, HashCommitStage::ObsoleteDelete);
+            delete_keys_from_tx(&mut tx, keys)?;
+            tx.commit(options).map_err(CassieError::from)?;
+        }
+        Ok(())
     }
 
     /// # Errors

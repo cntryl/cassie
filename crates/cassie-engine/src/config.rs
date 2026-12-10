@@ -31,7 +31,9 @@ pub use tls::{
 pub use workload::{PgwireAwsWorkloadEnv, PgwireAzureWorkloadEnv, PgwireWorkloadEnv};
 #[path = "config/switches.rs"]
 mod switches;
-pub use switches::{ExecutionResultCacheEnabled, OperatorSwitchingEnabled};
+pub use switches::{
+    ExecutionResultCacheEnabled, OperatorSwitchingEnabled, PgwireStatementFailureLogging,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CassieRuntimeConfigError {
@@ -254,7 +256,7 @@ pub struct CassieRuntimeLimits {
     pub rest_max_sessions_per_user: usize,
     pub rest_write_timeout_ms: u64,
     pub pgwire_write_timeout_ms: u64,
-    pub pgwire_log_statement_failures: bool,
+    pub pgwire_log_statement_failures: PgwireStatementFailureLogging,
 }
 
 #[derive(Debug, Clone)]
@@ -410,7 +412,7 @@ impl Default for CassieRuntimeLimits {
             rest_max_sessions_per_user: 16,
             rest_write_timeout_ms: 10_000,
             pgwire_write_timeout_ms: 10_000,
-            pgwire_log_statement_failures: false,
+            pgwire_log_statement_failures: PgwireStatementFailureLogging::Disabled,
         }
     }
 }

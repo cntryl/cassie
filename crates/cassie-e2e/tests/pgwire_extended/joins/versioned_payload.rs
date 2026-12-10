@@ -184,7 +184,7 @@ fn should_skip_unrelated_payloads_given_a_missing_revision_with_default_join_set
         // Assert
         for replies in [&small, &grown] {
             assert_eq!(wire::error_code(replies), None, "{replies:?}");
-            assert!(wire::data_rows(replies).is_empty());
+            assert_eq!(wire::data_rows(replies), Vec::<Vec<Option<String>>>::new());
         }
         assert_eq!(small_work[..2], [0, 0]);
         assert_eq!(grown_work, small_work);

@@ -49,3 +49,27 @@ impl Default for ExecutionResultCacheEnabled {
         Self::enabled()
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PgwireStatementFailureLogging {
+    #[default]
+    Disabled,
+    Enabled,
+}
+
+impl PgwireStatementFailureLogging {
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+}
+
+impl From<bool> for PgwireStatementFailureLogging {
+    fn from(enabled: bool) -> Self {
+        if enabled {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
+}

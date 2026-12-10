@@ -305,7 +305,7 @@ impl RuntimeState {
 
     #[doc(hidden)]
     pub const fn pgwire_log_statement_failures(&self) -> bool {
-        self.limits.pgwire_log_statement_failures
+        self.limits.pgwire_log_statement_failures.is_enabled()
     }
 
     /// Admits a spill owner for this instance. Fitting queries need no permit.

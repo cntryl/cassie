@@ -237,10 +237,8 @@ fn should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol() {
 
     // Assert
     let diagnostics_end = cases.len() * 2;
-    for ((sql, clause), modes) in cases
-        .into_iter()
-        .zip(batches[..diagnostics_end].chunks_exact(2))
-    {
+    let (modes, _) = batches[..diagnostics_end].as_chunks::<2>();
+    for ((sql, clause), modes) in cases.into_iter().zip(modes) {
         for frames in modes {
             assert_eq!(wire::error_code(frames).as_deref(), Some("0A000"));
             let error = frames

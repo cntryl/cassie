@@ -429,8 +429,9 @@ fn transport_limits_from_env(
         pgwire_log_statement_failures: parse_bool_from(
             env_reader,
             "CASSIE_PGWIRE_LOG_STATEMENT_FAILURES",
-            defaults.pgwire_log_statement_failures,
-        ),
+            defaults.pgwire_log_statement_failures.is_enabled(),
+        )
+        .into(),
         pgwire_write_timeout_ms: parse_u64_from(
             env_reader,
             "CASSIE_PGWIRE_WRITE_TIMEOUT_MS",

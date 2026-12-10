@@ -2,7 +2,7 @@ use super::{
     bind_frame, configured_fixture, execute_frame, frontend_frame, handle_frame, parse_frame,
     tagged_frames,
 };
-use crate::config::CassieRuntimeConfig;
+use crate::config::{CassieRuntimeConfig, PgwireStatementFailureLogging};
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
@@ -42,7 +42,7 @@ fn assert_sqlstate(output: &[u8], state: &str) {
 fn should_capture_redacted_pgwire_statement_failures() {
     // Arrange
     let mut config = CassieRuntimeConfig::default();
-    config.limits.pgwire_log_statement_failures = true;
+    config.limits.pgwire_log_statement_failures = PgwireStatementFailureLogging::Enabled;
     config.limits.query_memory_budget_bytes = 256 * 1024;
     let (cassie, session, mut state) = configured_fixture(config);
     session.rollback_transaction();
@@ -122,7 +122,7 @@ fn should_capture_redacted_pgwire_statement_failures() {
 fn should_correlate_execute_failure_with_bound_trace() {
     // Arrange
     let mut config = CassieRuntimeConfig::default();
-    config.limits.pgwire_log_statement_failures = true;
+    config.limits.pgwire_log_statement_failures = PgwireStatementFailureLogging::Enabled;
     config.limits.query_memory_budget_bytes = 256 * 1024;
     let (cassie, session, mut state) = configured_fixture(config);
     session.rollback_transaction();

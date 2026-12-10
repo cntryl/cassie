@@ -28,14 +28,19 @@ fn should_continue_one_spilled_named_portal_after_an_independent_commit() {
         let fitting = fitting_rows(&mut other).await;
         begin_sorted_portal_with_formats(&mut owner, &[1, 0]).await;
         let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let mut retry =
+            crate::app::transport::portal::test_hooks::pause_before_sort_retry(&server.cassie);
 
         // Act
-        let first = execute(&mut owner, 1).await;
-        let runs = server.run_count();
+        send_execute(&mut owner, 1).await;
+        retry.wait().await;
         other
             .simple(b"INSERT INTO event_sort VALUES (999, 'after', 17)\0")
             .await;
         assert_complete(&other.through_ready().await, b"INSERT 0 1\0");
+        retry.release();
+        let first = owner.through_ready().await;
+        let runs = server.run_count();
         let last = execute(&mut owner, i32::try_from(ROWS - 1).unwrap()).await;
         let zero = execute(&mut owner, 0).await;
         let fresh = fitting_rows(&mut other).await;
@@ -288,6 +293,10 @@ async fn begin_sorted_portal(client: &mut Client) {
 async fn begin_sorted_portal_with_formats(client: &mut Client, formats: &[i16]) {
     client.simple(b"BEGIN\0").await;
     assert_complete(&client.through_ready().await, b"BEGIN\0");
+    prepare_sorted_portal(client, formats).await;
+}
+
+async fn prepare_sorted_portal(client: &mut Client, formats: &[i16]) {
     let mut parse = STATEMENT.to_vec();
     parse.extend_from_slice(QUERY.as_bytes());
     parse.extend_from_slice(&[0; 3]);
@@ -472,6 +481,124 @@ fn should_retire_a_resumed_sort_if_recovery_latches_before_the_page_worker() {
             .runtime()
             .try_acquire_pgwire_sort_spill()
             .is_ok());
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_keep_a_shared_sort_workspace_refusal_on_the_fitting_path() {
+    run_test(async {
+        // Arrange
+        let mut config = Server::config(None);
+        config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(2 * 1024 * 1024);
+        config.limits.execution_result_cache_enabled =
+            crate::config::ExecutionResultCacheEnabled::disabled();
+        let server = Server::bind_with(config, |directory, config| {
+            Cassie::new_local_with_data_dir_and_config(directory, config)
+        })
+        .await;
+        let mut owner = server.connect().await;
+        begin_sorted_portal(&mut owner).await;
+        let scans = server
+            .cassie
+            .runtime()
+            .snapshot()
+            .read_paths
+            .collection_scans;
+        let _pressure =
+            crate::app::transport::portal::test_hooks::refuse_next_shared_sort_workspace(
+                &server.cassie,
+            );
+
+        // Act
+        let refused = execute(&mut owner, 1).await;
+
+        // Assert
+        assert_error(&refused, b"C54000");
+        assert_eq!(
+            refused.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"EZ"
+        );
+        assert_eq!(
+            server
+                .cassie
+                .runtime()
+                .snapshot()
+                .read_paths
+                .collection_scans,
+            scans + 1
+        );
+        assert_eq!(server.run_count(), 0);
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_keep_a_declared_result_cap_independent_of_spill_admission() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(Some(ROWS - 1)).await;
+        let mut owner = server.connect().await;
+        begin_sorted_portal(&mut owner).await;
+        let occupied = server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .unwrap()
+            .unwrap();
+
+        // Act
+        let refused = execute(&mut owner, 1).await;
+
+        // Assert
+        assert_error(&refused, b"C54000");
+        assert_error(&refused, b"Mquery result row limit exceeded: 24 > 23");
+        assert_eq!(
+            refused.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"EZ"
+        );
+        assert_eq!(server.run_count(), 0);
+        drop(occupied);
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_keep_a_captured_repeatable_read_outside_the_sort_spill_retry() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(None).await;
+        let mut owner = server.connect().await;
+        owner
+            .simple(b"BEGIN ISOLATION LEVEL REPEATABLE READ\0")
+            .await;
+        assert_complete(&owner.through_ready().await, b"BEGIN\0");
+        owner.simple(b"SELECT COUNT(*) FROM event_sort\0").await;
+        assert_complete(&owner.through_ready().await, b"SELECT 1\0");
+        prepare_sorted_portal(&mut owner, &[]).await;
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let scans = server
+            .cassie
+            .runtime()
+            .snapshot()
+            .read_paths
+            .collection_scans;
+
+        // Act
+        let refused = execute(&mut owner, 1).await;
+
+        // Assert
+        assert_error(&refused, b"C54000");
+        assert_eq!(
+            server
+                .cassie
+                .runtime()
+                .snapshot()
+                .read_paths
+                .collection_scans,
+            scans + 1
+        );
+        assert_eq!(server.run_count(), 0);
         server.stop().await;
     });
 }

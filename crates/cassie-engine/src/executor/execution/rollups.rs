@@ -20,6 +20,9 @@ use crate::midge::adapter::check_rollup_maintenance_failure_point;
 use crate::midge::adapter::documents::RollupSourceChangeReport;
 use crate::midge::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
 
+#[cfg(test)]
+#[path = "rollups/bounded_tests.rs"]
+mod bounded_tests;
 #[path = "rollups/incremental.rs"]
 mod incremental;
 #[path = "rollups/matching.rs"]

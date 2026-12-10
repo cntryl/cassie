@@ -18,6 +18,10 @@ use super::{
 use crate::app::transport::portal::sorted::{SortSpillCancellation, SortSpillOffer};
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 
+#[cfg(test)]
+#[path = "sorted_portal/test_hooks.rs"]
+pub(super) mod test_hooks;
+
 const PAGE_ROWS: usize = 4;
 const PAGE_OPERATION: &str = "pgwire_sorted_portal_page";
 
@@ -29,6 +33,8 @@ pub(super) enum Output {
 pub(super) struct Stage {
     lease: RetirementLease,
     native: oneshot::Receiver<SortSpillCancellation>,
+    #[cfg(all(test, feature = "scratch-held-write-test-hooks"))]
+    probe_key: usize,
 }
 
 pub(super) fn offer(
@@ -53,16 +59,24 @@ pub(super) fn offer(
     let Some(lease) = RetirementLease::capture() else {
         return (None, None);
     };
+    let Some(connection_slots) = state.sorted_portal.permits() else {
+        return (None, None);
+    };
     let (sender, native) = oneshot::channel();
     (
         Some(SortSpillOffer {
             connection_controls: state.portal_memory_controls.clone(),
-            slot_available: !state.sorted_portal.is_occupied(),
+            connection_slots,
             native_cancel: sender,
             binary_id: portal.result_formats.first() == Some(&1),
             frame_limit: super::super::writers::MAX_BACKEND_FRAME_BYTES,
         }),
-        Some(Stage { lease, native }),
+        Some(Stage {
+            lease,
+            native,
+            #[cfg(all(test, feature = "scratch-held-write-test-hooks"))]
+            probe_key: test_hooks::key(cassie),
+        }),
     )
 }
 
@@ -77,11 +91,20 @@ impl Stage {
         cancellation: &QueryCancellationHandle,
     ) -> Result<(Output, QueryExecutionControls), CassieError> {
         tokio::pin!(work);
+        #[cfg(all(test, feature = "scratch-held-write-test-hooks"))]
+        if test_hooks::take_handoff(self.probe_key) {
+            std::future::poll_fn(|context| {
+                let _ = work.as_mut().poll(context);
+                std::task::Poll::Ready(())
+            })
+            .await;
+            std::future::pending::<()>().await;
+        }
         let (result, native) = tokio::select! {
             biased;
             native = &mut self.native => {
                 if let Ok(native) = native {
-                    let guard = CancelWhileRunning::new(native.clone(), self.lease);
+                    let guard = CancelWhileRunning::new(native.clone(), self.lease.clone());
                     let result = guard.wait(work, cancellation, native.deadline()).await;
                     (result, Some(native))
                 } else {
@@ -95,6 +118,17 @@ impl Stage {
             owner.native = native;
         }
         Ok((result, controls))
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        // A successful send must still reach native cancellation if this
+        // future is dropped before its first receive.
+        self.native.close();
+        if let Ok(native) = self.native.try_recv() {
+            drop(self.lease.clone().retire(move || native.cancel()));
+        }
     }
 }
 
@@ -156,6 +190,18 @@ pub(super) async fn write_execute(
             .map_err(|error| ExtendedQueryError::cassie(&error))?;
         return Err(ExtendedQueryError::cassie(&error));
     }
+    #[cfg(test)]
+    let _pressure = test_hooks::resume_pressure(&cassie, controls);
+    let exposure = match owner.reader().expose_request_memory(controls) {
+        Ok(exposure) => exposure,
+        Err(error) => {
+            owner
+                .retire()
+                .await
+                .map_err(|error| ExtendedQueryError::cassie(&error))?;
+            return Err(ExtendedQueryError::cassie(&error));
+        }
+    };
     let mut owner = Some(owner);
     let result = send_pages(
         &cassie,
@@ -165,6 +211,7 @@ pub(super) async fn write_execute(
         (cancellation, controls),
     )
     .await;
+    drop(exposure);
     let result = match result {
         Ok(sent) => {
             let suspended = request.max_rows > 0 && sent == request.max_rows;

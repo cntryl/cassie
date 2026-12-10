@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cassie_storage::native::{
     MidgeError, OrderedScratchCancellation, OrderedScratchLimits, OrderedScratchReader,
 };
-use tokio::sync::{oneshot, OwnedSemaphorePermit};
+use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::catalog::collections::CollectionStorageMode;
@@ -23,11 +23,14 @@ use crate::sql::ast::{
 };
 use crate::types::{DataType, Value};
 
+#[cfg(test)]
+mod accounting_tests;
+
 /// Transport-owned capacity and publication of the native cancellation handle.
 #[doc(hidden)]
 pub struct SortSpillOffer {
     pub connection_controls: QueryExecutionControls,
-    pub slot_available: bool,
+    pub connection_slots: Arc<Semaphore>,
     pub native_cancel: oneshot::Sender<SortSpillCancellation>,
     pub binary_id: bool,
     pub frame_limit: usize,
@@ -56,8 +59,9 @@ impl SortSpillCancellation {
 }
 
 struct Ownership {
-    _allowance: QueryMemoryReservation,
-    _permit: OwnedSemaphorePermit,
+    allowance: QueryMemoryReservation,
+    _instance_permit: OwnedSemaphorePermit,
+    _connection_permit: OwnedSemaphorePermit,
 }
 
 /// Result of the ordinary prepared execution with a selected spill offer.
@@ -91,8 +95,15 @@ pub struct SortedPortal {
     reader: OrderedScratchReader,
     columns: Vec<ColumnMeta>,
     remaining: usize,
-    _ownership: Arc<Ownership>,
+    ownership: Arc<Ownership>,
     _descriptor_memory: QueryMemoryReservation,
+}
+
+/// One active Execute's budget view over the retained native backing.
+#[doc(hidden)]
+pub struct ActiveSortSpillMemory {
+    _exposure: Exposure,
+    _ownership: Arc<Ownership>,
 }
 
 impl SortedPortal {
@@ -100,6 +111,20 @@ impl SortedPortal {
     #[must_use]
     pub const fn remaining(&self) -> usize {
         self.remaining
+    }
+
+    /// Admits the native backing on this Execute's request budget.
+    ///
+    /// # Errors
+    /// Returns a resource error if the page request cannot view this backing.
+    pub fn expose_request_memory(
+        &self,
+        controls: &QueryExecutionControls,
+    ) -> Result<ActiveSortSpillMemory, CassieError> {
+        Ok(ActiveSortSpillMemory {
+            _exposure: Exposure::reserve(controls, &self.ownership.allowance)?,
+            _ownership: Arc::clone(&self.ownership),
+        })
     }
 
     /// Reads a bounded page under the current wire operation admission.
@@ -121,6 +146,7 @@ impl SortedPortal {
             cancellation,
             QueryResult::row_count,
             |_, authority| {
+                cassie.check_storage_recovery_required()?;
                 let operation = session.with_operation_failure_authority(authority);
                 cassie.ensure_session_database_access(&operation)?;
                 self.read_page(rows, active)
@@ -288,12 +314,11 @@ pub(crate) fn stage(
         cassie.runtime().limits().pgwire_sort_spill.ok_or_else(|| {
             CassieError::Execution("ordered scratch policy is unavailable".into())
         })?;
-    if !offer.slot_available {
-        return Err(CassieError::ResourceLimit(
-            "connection already owns a suspended sort spill".into(),
-        ));
-    }
-    let permit = cassie
+    let connection_permit = offer
+        .connection_slots
+        .try_acquire_owned()
+        .map_err(|_| CassieError::ResourceLimit("connection already owns a sorted spill".into()))?;
+    let instance_permit = cassie
         .runtime()
         .try_acquire_pgwire_sort_spill()?
         .ok_or_else(|| CassieError::Execution("ordered scratch admission is unavailable".into()))?;
@@ -315,8 +340,9 @@ pub(crate) fn stage(
         .connection_controls
         .reserve_query_memory(descriptor_bytes)?;
     let owner = Arc::new(Ownership {
-        _allowance: allowance,
-        _permit: permit,
+        allowance,
+        _instance_permit: instance_permit,
+        _connection_permit: connection_permit,
     });
     controls.check_interruption()?;
     let mut writer = cassie
@@ -366,8 +392,9 @@ pub(crate) fn stage(
             )));
         }
         let record = wire.encode(&row, controls, &transfer)?;
+        let (key, value) = record.bytes.split_at(record.key_bytes);
         writer
-            .push(&record.key, &record.value)
+            .push(key, value)
             .map_err(|error| native_error(error, controls))?;
         rows += 1;
     }
@@ -381,7 +408,7 @@ pub(crate) fn stage(
         reader,
         columns,
         remaining: rows,
-        _ownership: owner,
+        ownership: owner,
         _descriptor_memory: descriptor,
     })
 }
@@ -410,13 +437,44 @@ impl Exposure {
     }
 }
 
+struct TransferAdmission {
+    _connection: Exposure,
+    request: QueryMemoryReservation,
+}
+
+impl TransferAdmission {
+    fn reserve(
+        bytes: usize,
+        request: &QueryMemoryReservation,
+        connection: &QueryExecutionControls,
+    ) -> Result<Self, CassieError> {
+        let request = request.try_sibling(bytes)?;
+        let connection = Exposure::reserve(connection, &request)?;
+        Ok(Self {
+            _connection: connection,
+            request,
+        })
+    }
+
+    fn allocate(&self) -> Result<Vec<u8>, CassieError> {
+        let mut buffer = Vec::new();
+        let admitted = self.request.bytes();
+        buffer
+            .try_reserve_exact(admitted)
+            .map_err(|error| owned_memory::allocation_error(&error))?;
+        if buffer.capacity() > admitted {
+            return Err(CassieError::ResourceLimit(
+                "allocator capacity exceeds ordered scratch transfer admission".into(),
+            ));
+        }
+        Ok(buffer)
+    }
+}
+
 struct Encoded {
-    key: Vec<u8>,
-    value: Vec<u8>,
-    _key_exposure: Exposure,
-    _value_exposure: Exposure,
-    _key_memory: QueryMemoryReservation,
-    _value_memory: QueryMemoryReservation,
+    bytes: Vec<u8>,
+    key_bytes: usize,
+    _admission: TransferAdmission,
 }
 
 struct Encoding<'a> {
@@ -464,23 +522,18 @@ impl Encoding<'_> {
             .map_err(CassieError::from)?
             .into_parts();
         let header = key_header(score, self.order);
-        let (mut key, key_memory) =
-            owned_memory::try_reserve_vec(add(header.len(), tie.len())?, transfer)?;
-        let (mut value, value_memory) =
-            owned_memory::try_reserve_vec(add(8, payload.len())?, transfer)?;
-        let key_exposure = Exposure::reserve(self.connection, &key_memory)?;
-        let value_exposure = Exposure::reserve(self.connection, &value_memory)?;
-        key.extend_from_slice(&header);
-        key.extend_from_slice(tie.as_bytes());
-        value.extend_from_slice(&id.to_be_bytes());
-        value.extend_from_slice(payload.as_bytes());
+        let key_bytes = add(header.len(), tie.len())?;
+        let bytes = add(key_bytes, add(8, payload.len())?)?;
+        let admission = TransferAdmission::reserve(bytes, transfer, self.connection)?;
+        let mut buffer = admission.allocate()?;
+        buffer.extend_from_slice(&header);
+        buffer.extend_from_slice(tie.as_bytes());
+        buffer.extend_from_slice(&id.to_be_bytes());
+        buffer.extend_from_slice(payload.as_bytes());
         Ok(Encoded {
-            key,
-            value,
-            _key_memory: key_memory,
-            _value_memory: value_memory,
-            _key_exposure: key_exposure,
-            _value_exposure: value_exposure,
+            bytes: buffer,
+            key_bytes,
+            _admission: admission,
         })
     }
 

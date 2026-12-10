@@ -162,7 +162,10 @@ impl SessionState {
     }
 
     pub(super) fn for_runtime(runtime: &RuntimeState) -> Self {
-        Self::with_portal_memory(runtime.query_controls(std::time::Instant::now()))
+        let mut state = Self::with_portal_memory(runtime.query_controls(std::time::Instant::now()));
+        state.sorted_portal =
+            super::sorted_portal::Slot::configured(runtime.limits().pgwire_sort_spill.is_some());
+        state
     }
 
     fn with_portal_memory(mut portal_memory_controls: QueryExecutionControls) -> Self {

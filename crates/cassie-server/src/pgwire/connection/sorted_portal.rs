@@ -1,6 +1,7 @@
 //! Lifetime of a native sorted portal outside the blocking query worker.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::app::transport::portal::sorted::{SortSpillCancellation, SortedPortal};
@@ -85,7 +86,10 @@ impl Drop for Owner {
 }
 
 #[derive(Default)]
-pub(super) struct Slot(Option<Box<Owner>>);
+pub(super) struct Slot {
+    retained: Option<Box<Owner>>,
+    permits: Option<Arc<tokio::sync::Semaphore>>,
+}
 
 struct PortalName {
     value: String,
@@ -102,28 +106,36 @@ impl std::fmt::Debug for Slot {
 }
 
 impl Slot {
+    pub(super) fn configured(enabled: bool) -> Self {
+        Self {
+            retained: None,
+            permits: enabled.then(|| Arc::new(tokio::sync::Semaphore::new(1))),
+        }
+    }
+
+    pub(super) fn permits(&self) -> Option<Arc<tokio::sync::Semaphore>> {
+        self.permits.clone()
+    }
+
     fn name(&self) -> Option<&str> {
-        self.0
+        self.retained
             .as_ref()?
             .name
             .as_ref()
             .map(|name| name.value.as_str())
     }
 
-    pub(super) fn is_occupied(&self) -> bool {
-        self.0.is_some()
-    }
-
     pub(super) fn take(&mut self, name: &str) -> Option<Owner> {
-        (self.name() == Some(name)).then(|| *self.0.take().expect("matching named sorted portal"))
+        (self.name() == Some(name))
+            .then(|| *self.retained.take().expect("matching named sorted portal"))
     }
 
     pub(super) fn retain(&mut self, owner: Owner) {
         assert!(
-            self.0.is_none() && owner.name.is_some(),
+            self.retained.is_none() && owner.name.is_some(),
             "retaining one admitted named portal"
         );
-        self.0 = Some(Box::new(owner));
+        self.retained = Some(Box::new(owner));
     }
 }
 

@@ -19,7 +19,9 @@ use crate::executor::{scan, QueryError};
 use crate::midge::adapter::StatementRowStoreIndex;
 use crate::planner::physical::{ScalarIndexNullKeys, ScalarIndexPlanPath};
 use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
-use crate::sql::ast::{Expr, QuerySource, TransactionIsolation};
+use crate::sql::ast::{Expr, OrderExpr, QuerySource, TransactionIsolation};
+use crate::sql::ColumnIdentifierPath;
+use crate::types::row_identity::is_identity_reference;
 
 type Finalization<'a> = ProjectedReadFinalization<'a>;
 
@@ -148,6 +150,8 @@ fn collect(
     window: NonZeroUsize,
 ) -> Result<Option<Page>, QueryError> {
     let catalog = &finalization.cassie.catalog;
+    #[cfg(test)]
+    super::range_top_k_tests::before_schema(catalog);
     if catalog.collection_storage_mode(&spec.collection) != Some(CollectionStorageMode::RowStore) {
         return Ok(None);
     }
@@ -163,6 +167,10 @@ fn collect(
     let Some(owner) = ownership(finalization, spec, schema, relation_id)? else {
         return Ok(None);
     };
+    let reader = ProjectedRowReader::new(finalization, spec, schema)?;
+    if !reader.matches_pinned_fields(&owner, &finalization.plan.order) {
+        return Ok(None);
+    }
     let eval = EvalInput {
         order: &finalization.plan.order,
         projection: &finalization.plan.projection,
@@ -172,7 +180,7 @@ fn collect(
         session: finalization.session,
     };
     let top = StreamingTopK::new(window, eval, controls)?;
-    visit_range(finalization, spec, schema, &owner, top)
+    visit_range(finalization, spec, &owner, reader, top)
 }
 
 fn ownership<'a>(
@@ -235,8 +243,8 @@ fn ownership<'a>(
 fn visit_range(
     finalization: Finalization<'_>,
     spec: &ScalarIndexReadSpec,
-    schema: &CollectionSchema,
     owner: &StatementRowStoreIndex<'_>,
+    reader: ProjectedRowReader<'_>,
     mut top: StreamingTopK<'_>,
 ) -> Result<Option<Page>, QueryError> {
     let controls = finalization.controls;
@@ -247,7 +255,6 @@ fn visit_range(
     let mut fetched = 0;
     #[cfg(test)]
     let mut retained_peak = 0;
-    let reader = ProjectedRowReader::new(finalization, spec, schema)?;
     // The verified locator and this cursor both resolve to the active
     // statement's native transaction for this database. The point fetch
     // below uses the same transaction through the explicit owner.
@@ -330,6 +337,30 @@ impl<'a> ProjectedRowReader<'a> {
             controls,
             row_overhead,
             _identifier_scratch: scratch,
+        })
+    }
+
+    fn matches_pinned_fields(
+        &self,
+        owner: &StatementRowStoreIndex<'_>,
+        order: &[OrderExpr],
+    ) -> bool {
+        let order_fields = order.iter().filter_map(|order| match &order.expr {
+            Expr::Column(name) => Some(name),
+            _ => None,
+        });
+        self.fields.iter().chain(order_fields).all(|name| {
+            if is_identity_reference(name, self.schema.declares_id()) {
+                return true;
+            }
+            // Resolve the same lexical reference as projected conversion.
+            ColumnIdentifierPath::parse(name).is_ok_and(|reference| {
+                self.schema
+                    .fields
+                    .iter()
+                    .find(|field| reference.matches_field_name(&field.name))
+                    .is_some_and(|field| owner.matches_row_field(&field.name, &field.data_type))
+            })
         })
     }
 

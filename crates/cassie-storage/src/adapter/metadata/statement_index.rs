@@ -23,6 +23,17 @@ impl StatementRowStoreIndex<'_> {
     pub fn index(&self) -> &IndexMeta {
         &self.index.value
     }
+
+    /// Validate a field used by uncovered conversion against this pinned descriptor.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn matches_row_field(&self, name: &str, data_type: &DataType) -> bool {
+        self.schema
+            .value
+            .fields
+            .iter()
+            .any(|field| !field.retired && field.name == name && &field.data_type == data_type)
+    }
 }
 
 impl Midge {

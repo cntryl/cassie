@@ -24,6 +24,10 @@ mod report;
 mod unique_reservations;
 pub use super::projections::ReplayBatchCommit;
 pub(super) use commit::document_write_retry_delay;
+mod copy_retry;
+#[cfg(any(test, feature = "storage-test-hooks"))]
+#[doc(hidden)]
+pub mod copy_retry_test_hooks;
 pub use options::DocumentWriteBatchOptions;
 pub use ordered_scan::OrderedRowScanRequest;
 pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
@@ -335,7 +339,9 @@ impl Midge {
         writes: &BTreeMap<String, Vec<DocumentWriteOp>>,
         options: &DocumentWriteBatchOptions,
     ) -> Result<BTreeMap<String, DocumentWriteBatchReport>, CassieError> {
-        self.apply_document_write_batches_with_storage_overlay::<(), _>(writes, options, None, None)
+        self.apply_document_write_batches_with_storage_overlay::<(), _>(
+            writes, options, None, None, None,
+        )
     }
 
     ///
@@ -351,6 +357,7 @@ impl Midge {
             writes,
             options,
             Some(overlay),
+            None,
             None,
         )
     }
@@ -369,6 +376,7 @@ impl Midge {
             options,
             Some(overlay),
             Some((schema, row_schema, constraints)),
+            None,
         )
     }
 
@@ -384,7 +392,27 @@ impl Midge {
         overlay: Option<&super::StorageOverlay>,
     ) -> Result<BTreeMap<String, DocumentWriteBatchReport>, CassieError> {
         self.apply_document_write_batches_with_storage_overlay::<(), _>(
-            writes, options, overlay, None,
+            writes, options, overlay, None, None,
+        )
+    }
+
+    /// Publishes one autocommit COPY batch with its originating request controls.
+    ///
+    /// # Errors
+    /// Returns admission, request interruption, indexing, or publication errors.
+    #[doc(hidden)]
+    pub fn apply_borrowed_copy_write_batches(
+        &self,
+        writes: &BTreeMap<String, Vec<DocumentWriteRef<'_>>>,
+        options: &DocumentWriteBatchOptions,
+        controls: &super::StorageRequestContext<'_>,
+    ) -> Result<BTreeMap<String, DocumentWriteBatchReport>, CassieError> {
+        self.apply_document_write_batches_with_storage_overlay::<(), _>(
+            writes,
+            options,
+            None,
+            None,
+            Some(controls),
         )
     }
 
@@ -394,6 +422,7 @@ impl Midge {
         options: &DocumentWriteBatchOptions,
         overlay: Option<&super::StorageOverlay>,
         schema_override: Option<(&Schema, &RowSchema, &[FieldConstraint<A>])>,
+        copy_controls: Option<&super::StorageRequestContext<'_>>,
     ) -> Result<BTreeMap<String, DocumentWriteBatchReport>, CassieError> {
         if writes.is_empty() && options.additional_data_writes.is_empty() {
             if let Some(overlay) = overlay {
@@ -410,8 +439,14 @@ impl Midge {
         collections.sort_by_cached_key(|(collection, _)| collection.to_ascii_lowercase());
 
         let mut attempts = 0u32;
+        let mut copy_retry = copy_retry::CopyRetry::new(copy_controls);
         loop {
+            copy_retry.check_interruption()?;
             attempts = attempts.saturating_add(1);
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            if copy_controls.is_some() {
+                copy_retry_test_hooks::attempt();
+            }
 
             let mut prepared_writes = Vec::new();
             let write_gates = collections
@@ -473,21 +508,21 @@ impl Midge {
             match self.finish_document_write_batches(options, tx, prepared, epoch_write) {
                 Ok(reports) => return Ok(reports),
                 Err(error) if options.replay.is_some() => return Err(error),
-                Err(error) => match commit::document_write_retry_delay(&error, attempts) {
-                    Some(delay) => {
-                        if error.storage_retry_kind() == Some(StorageRetryKind::WriteStall) {
-                            let wait =
-                                std::time::Duration::from_millis(100).saturating_mul(attempts);
-                            let _cleared = self.wait_for_write_stall_clear(&database, wait)?;
-                        }
-                        // Releases only this attempt's own guards. The gates are
-                        // reentrant, so any gates an outer caller already holds
-                        // stay held during the backoff.
-                        drop(write_guards);
-                        std::thread::sleep(delay);
+                Err(error) => {
+                    copy_retry.record_failure(&error)?;
+                    let Some(delay) = commit::document_write_retry_delay(&error, attempts) else {
+                        return Err(error);
+                    };
+                    if error.storage_retry_kind() == Some(StorageRetryKind::WriteStall) {
+                        let wait = std::time::Duration::from_millis(100).saturating_mul(attempts);
+                        copy_retry.wait_for_write_stall(self, &database, wait)?;
                     }
-                    None => return Err(error),
-                },
+                    // Releases only this attempt's own guards. The gates are
+                    // reentrant, so any gates an outer caller already holds
+                    // stay held during the backoff.
+                    drop(write_guards);
+                    copy_retry.back_off(delay)?;
+                }
             }
         }
     }

@@ -910,6 +910,10 @@ async fn finish_simple_copy(
         Arc::clone(&cassie),
         "pgwire_copy_from_stdin",
         move |_cassie| {
+            #[cfg(test)]
+            let _pressure = super::wire_lifecycle_tests::copy_write_pressure::install_on_worker(
+                binding.operation.cassie_for_test(),
+            );
             binding.operation.with_publication_scope(|controls| {
                 execute::execute_decoded_operation(
                     &session_for_copy,
@@ -937,10 +941,19 @@ async fn finish_simple_copy(
                 .is_ok()
                 && write_ready_for_query(write_half, &session).await.is_ok()
         }
-        Err(crate::app::transport::copy::CopyOperationError::Cassie(error)) => matches!(
-            write_copy_error(write_half, &session, &cassie_pg_error(&error)).await,
-            SimpleCopyOutcome::Handled
-        ),
+        Err(crate::app::transport::copy::CopyOperationError::Cassie(error)) => {
+            let mut diagnostic = cassie_pg_error(&error);
+            if matches!(error, CassieError::CopyWritePressureDeadlineExceeded) {
+                diagnostic.detail = Some(
+                    "Storage write pressure exhausted the COPY deadline. This batch was not applied; retry after write pressure clears."
+                        .to_owned(),
+                );
+            }
+            matches!(
+                write_copy_error(write_half, &session, &diagnostic).await,
+                SimpleCopyOutcome::Handled
+            )
+        }
         Err(crate::app::transport::copy::CopyOperationError::Undefined(name, _memory)) => {
             write_copy_unknown_column_with_length(
                 write_half,

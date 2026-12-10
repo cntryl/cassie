@@ -181,6 +181,11 @@ pub enum CassieError {
     #[error("query timeout exceeded")]
     DeadlineExceeded,
 
+    /// COPY's ordinary query deadline after a definitively refused storage write.
+    #[doc(hidden)]
+    #[error("query timeout exceeded")]
+    CopyWritePressureDeadlineExceeded,
+
     /// Independent deadline while rendering a completed REST statement's analyze report.
     #[doc(hidden)]
     #[error("query timeout exceeded")]
@@ -340,7 +345,9 @@ impl CassieError {
                 column: None,
                 constraint: None,
             },
-            Self::DeadlineExceeded | Self::ExplainReportDeadlineExceeded => timeout_descriptor(),
+            Self::DeadlineExceeded
+            | Self::CopyWritePressureDeadlineExceeded
+            | Self::ExplainReportDeadlineExceeded => timeout_descriptor(),
             Self::RestDeadlineExceeded => deadline_descriptor(408, self.to_string()),
             Self::QueryCanceled | Self::RestResponseCanceled => cancellation_descriptor(),
             Self::ResourceLimit(message) => resource_limit_descriptor(message.clone()),

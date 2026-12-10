@@ -32,6 +32,10 @@ pub enum StorageError {
     Sequence(#[from] cassie_core::catalog::SequenceError),
     #[error("query timeout exceeded")]
     DeadlineExceeded,
+    /// The query deadline elapsed during retry of a definitively refused COPY write.
+    #[doc(hidden)]
+    #[error("query timeout exceeded")]
+    CopyWritePressureDeadlineExceeded,
     #[error("REST request timed out")]
     RestDeadlineExceeded,
     #[error("collection not found: {0}")]

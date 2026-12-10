@@ -9,6 +9,9 @@ use crate::types::DataType;
 
 #[path = "bulk_ingest/memory.rs"]
 mod memory;
+#[cfg(test)]
+#[path = "bulk_ingest/pressure_tests.rs"]
+mod pressure_tests;
 #[path = "bulk_ingest/row.rs"]
 mod row;
 use row::{convert_copy_row, CopyInputRow, CopyRowOutcome};
@@ -212,7 +215,11 @@ impl Cassie {
                 },
                 owner.as_ref(),
             )
-            .map(|result| result.count);
+            .map(|result| result.count)
+            .map_err(|error| match error {
+                CassieError::CopyWritePressureDeadlineExceeded => CassieError::DeadlineExceeded,
+                error => error,
+            });
         drop(csv_memory);
         result
     }
@@ -472,9 +479,11 @@ fn apply_autocommit_copy_rows(
     options.refresh_after_commit = false;
     let canonical = cassie.midge.canonical_collection_name(table);
     let writes = std::collections::BTreeMap::from([(table.to_owned(), operations)]);
-    let mut reports = cassie
-        .midge
-        .apply_borrowed_document_write_batches(&writes, &options, None)?;
+    let mut reports = cassie.midge.apply_borrowed_copy_write_batches(
+        &writes,
+        &options,
+        &controls.storage_request(),
+    )?;
     Ok(Some(reports.remove(&canonical).unwrap_or_default()))
 }
 

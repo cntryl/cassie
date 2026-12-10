@@ -440,10 +440,7 @@ impl Midge {
         collection: &str,
         built_generation: u64,
     ) -> Result<(), CassieError> {
-        let query = Query::new().prefix(Self::vector_index_collection_prefix(collection).into());
-        let indexes = Self::decode_vector_index_definitions(collect_scan(
-            tx.scan(&query).map_err(CassieError::from)?,
-        )?);
+        let indexes = Self::collection_vector_index_definitions_in_tx(tx, collection)?;
         if indexes.is_empty() {
             return Ok(());
         }
@@ -556,7 +553,18 @@ impl Midge {
         Ok(Self::decode_vector_index_definitions(entries))
     }
 
-    pub(super) fn decode_vector_index_definitions(
+    pub(super) fn collection_vector_index_definitions_in_tx(
+        tx: &super::AdapterTransaction,
+        collection: &str,
+    ) -> Result<Vec<VectorIndexRecord>, CassieError> {
+        let query = Query::new().prefix(Self::vector_index_collection_prefix(collection).into());
+        let entries = collect_scan(tx.scan(&query).map_err(CassieError::from)?)?;
+        let mut indexes = Self::decode_vector_index_definitions(entries);
+        indexes.retain(|index| index.collection == collection);
+        Ok(indexes)
+    }
+
+    fn decode_vector_index_definitions(
         entries: Vec<super::RawStorageEntry>,
     ) -> Vec<VectorIndexRecord> {
         entries

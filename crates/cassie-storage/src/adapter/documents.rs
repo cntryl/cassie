@@ -671,18 +671,16 @@ impl Midge {
         let target_generation = self.collection_generation(collection)?.saturating_add(1);
         let uses_column_store = self.collection_uses_column_store(collection)?;
         let tx = self.begin_data_readonly_tx_for(collection)?;
-        let vector_indexes = Self::decode_vector_index_definitions(collect_scan(
-            tx.scan(&Query::new().prefix(Self::vector_index_collection_prefix(collection).into()))
-                .map_err(CassieError::from)?,
-        )?);
+        let vector_indexes = Self::collection_vector_index_definitions_in_tx(&tx, collection)?;
         let vector_fields = vector_indexes
             .iter()
             .map(|index| index.field.clone())
             .collect::<Vec<_>>();
-        let indexes = Self::decode_index_definitions(collect_scan(
+        let mut indexes = Self::decode_index_definitions(collect_scan(
             tx.scan(&Query::new().prefix(Self::index_collection_prefix(collection).into()))
                 .map_err(CassieError::from)?,
         )?)?;
+        indexes.retain(|index| index.collection == collection);
         let scalar_indexes = indexes
             .iter()
             .filter(|index| index.kind == IndexKind::Scalar)

@@ -75,16 +75,18 @@ pub(super) fn current_target_rows(
                 .is_some_and(|session| overlay.matches_session(session))
         })
         .cloned();
-    // Target rechecks run on the statement's private mutation fork under the
-    // write gates. Without a command-start overlay, each point read sees that
-    // fork's staged row directly. Pin the fresh committed view without retaining
-    // the entire transaction write set a second time.
-    let read = crate::app::StatementDataRead::capture_with_overlay(
-        &cassie.midge,
-        database,
-        controls,
-        overlay,
-    )?;
+    let read = if overlay.is_some() {
+        crate::app::StatementDataRead::capture_with_overlay(
+            &cassie.midge,
+            database,
+            controls,
+            overlay,
+        )?
+    } else if let Some(session) = request.session {
+        session.capture_statement_read(&cassie.midge, database, controls)?
+    } else {
+        crate::app::StatementDataRead::capture(&cassie.midge, database, controls)?
+    };
     let controls = controls.with_statement_read(Some(read));
     let (_read, _overlay) = super::super::entrypoints::enter_statement_read(&controls);
     Ok(fetch_rows(

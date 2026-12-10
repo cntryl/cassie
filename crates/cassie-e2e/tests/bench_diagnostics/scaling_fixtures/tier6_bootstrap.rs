@@ -68,12 +68,21 @@ fn should_authenticate_the_unset_password_transport_fixture() {
             BenchContext::start(Cassie::new_in_memory_with_config(config)?, PathBuf::new())?;
         context.cassie.execute_sql(
             &context.session,
-            "CREATE TABLE bench_documents (id TEXT, title TEXT, body TEXT, score INT, status TEXT, embedding VECTOR(3))",
+            "CREATE EXTENSION IF NOT EXISTS vector VERSION '0.8.7'",
             vec![],
         )?;
         context.cassie.execute_sql(
             &context.session,
-            "INSERT INTO bench_documents (id, title, score) VALUES ('doc-1', 'title-1', 1)",
+            "CREATE TABLE bench_documents (id TEXT, title TEXT, body TEXT, score INT, status TEXT, embedding VECTOR(3))",
+            vec![],
+        )?;
+        let values = (1..=20)
+            .map(|id| format!("('doc-{id}', 'title-1', 1)"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        context.cassie.execute_sql(
+            &context.session,
+            &format!("INSERT INTO bench_documents (id, title, score) VALUES {values}"),
             vec![],
         )?;
         Ok(context)
@@ -98,7 +107,7 @@ fn should_authenticate_the_unset_password_transport_fixture() {
             fixture.context.cassie.runtime().limits().max_result_rows,
             MAX_RESULT_ROWS
         );
-        assert_eq!((extended, binary, churn, http_operations), (1, 1, 1, 3));
+        assert_eq!((extended, binary, churn, http_operations), (20, 20, 20, 3));
         assert!(TcpStream::connect(pgwire_addr).is_err());
         assert!(TcpStream::connect(http_addr).is_err());
         fixture.context.cassie.shutdown();
@@ -122,10 +131,11 @@ fn should_preserve_the_indexed_fixture_credential_across_reopen() {
             .await
             .unwrap();
         writer
-            .batch_execute(
-                "CREATE TABLE soak_auth_probe (marker TEXT);
-                 INSERT INTO soak_auth_probe VALUES ('retained')",
-            )
+            .batch_execute("CREATE TABLE soak_auth_probe (marker TEXT)")
+            .await
+            .unwrap();
+        writer
+            .batch_execute("INSERT INTO soak_auth_probe VALUES ('retained')")
             .await
             .unwrap();
 

@@ -6,30 +6,10 @@ use cassie_engine::types::DataType;
 
 use super::context::{bench_document_schema, unindexed_context, BenchContext};
 
-/// Queries executed in each slower compressible column-codec acceptance sample.
-pub const COMPRESSIBLE_COLUMN_CODEC_QUERIES_PER_SAMPLE: usize = 256;
-
-/// Queries executed in each fast column-codec acceptance sample.
-///
-/// These sub-millisecond query paths need a multi-second paired window so shared-runner
-/// scheduling noise does not invalidate candidate and baseline together.
-pub const FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE: usize = 8_192;
-
-/// Queries executed in each low-cardinality FSST acceptance sample.
-pub const FSST_COLUMN_CODEC_QUERIES_PER_SAMPLE: usize = 512;
-
 pub const COMPRESSIBLE_AUTO_SQL: &str =
     "SELECT title, body FROM bench_documents WHERE status = 'approved' AND score >= 90";
 pub const COMPRESSIBLE_PLAIN_SQL: &str =
     "SELECT title, body FROM bench_documents_plain WHERE status = 'approved' AND score >= 90";
-pub const INCOMPRESSIBLE_AUTO_SQL: &str =
-    "SELECT title, body FROM bench_documents_incompressible WHERE title >= '000000000000079c-'";
-pub const INCOMPRESSIBLE_PLAIN_SQL: &str =
-    "SELECT title, body FROM bench_documents_incompressible_plain WHERE title >= '000000000000079c-'";
-pub const ALP_AUTO_SQL: &str = "SELECT score FROM bench_documents_alp WHERE score >= 9.24";
-pub const ALP_PLAIN_SQL: &str = "SELECT score FROM bench_documents_alp_plain WHERE score >= 9.24";
-pub const FSST_AUTO_SQL: &str = "SELECT body FROM bench_documents_fsst WHERE score = 1";
-pub const FSST_PLAIN_SQL: &str = "SELECT body FROM bench_documents_fsst_plain WHERE score = 1";
 
 pub fn column_codec_acceptance_context(rows: usize) -> Ready<Result<BenchContext, CassieError>> {
     ready(column_codec_acceptance_context_now(rows))
@@ -38,10 +18,7 @@ pub fn column_codec_acceptance_context(rows: usize) -> Ready<Result<BenchContext
 fn column_codec_acceptance_context_now(rows: usize) -> Result<BenchContext, CassieError> {
     let context = unindexed_context("tier2-column-codec-2k", rows).into_inner()?;
     let compressible = compressible_documents(rows);
-    context
-        .cassie
-        .midge
-        .put_documents("bench_documents", compressible.clone())?;
+    create_bench_collection(&context, "bench_documents", compressible.clone())?;
     create_column_index(
         &context,
         "bench_documents",

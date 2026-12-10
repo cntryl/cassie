@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use cassie::app::{Cassie, CassieError};
 use cassie::catalog::{CollectionCardinalityStats, CollectionMeta, CollectionStorageMode};
 use cassie::runtime::QueryExecutionControls;
-use cassie_storage::adapter::{RowDecode, RowTraversal, StorageRequestContext};
+use cassie_storage::adapter::{
+    NativePublicationControlScope, RowDecode, RowTraversal, StorageRequestContext,
+};
 
 use super::super::context::{
     bench_document_schema, populate_bench_collection, BenchContext, BenchIndexOptions,
@@ -82,7 +84,11 @@ pub fn publish_startup_cardinality(
                 indexes: BTreeMap::new(),
                 fields: BTreeMap::new(),
             };
-            cassie.midge.save_cardinality_stats(&collection, &stats)?;
+            {
+                let _publication = NativePublicationControlScope::enter(Some(&request));
+                controls.check_interruption()?;
+                cassie.midge.save_cardinality_stats(&collection, &stats)?;
+            }
             let persisted = cassie.midge.get_cardinality_stats(&collection)?;
             if persisted.as_ref() != Some(&stats)
                 || original != current_identity(cassie, &collection)?

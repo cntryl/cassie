@@ -122,7 +122,7 @@ fn refresh_rollup_data(
         .collection_generation(&meta.source_collection)
         .map_err(QueryError::from)?;
     let plan = build_rollup_refresh_plan(&meta)?;
-    let (rows, _output_memory) = if let Some(batches) =
+    let (rows, projection_memory) = if let Some(batches) =
         bounded::try_aggregate(cassie, &meta, &plan, user_functions, controls)?
     {
         let (projected, memory) =
@@ -135,6 +135,8 @@ fn refresh_rollup_data(
         )
     };
     let rows = rollup_payload::serialize(rows, controls)?;
+    // Serialized rows carry their own leases through publication.
+    drop(projection_memory);
     ensure_source_generation(cassie, &meta, source_generation)?;
     let current_meta = cassie
         .catalog

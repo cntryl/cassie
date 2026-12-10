@@ -31,13 +31,23 @@ pub(super) fn try_aggregate(
     let mut fold = Ok(Some(aggregate_exec::IntegerRollupGroups::new(
         &context, count, sum,
     )?));
+    let lookup_bytes = scan::identifier_scratch_bytes(amount_column.len(), None)?;
     #[cfg(test)]
     let mut seen = 0;
     scan::visit_complete_full_rows(cassie, &plan.collection, controls, |row| {
         let Ok(Some(groups)) = &mut fold else {
             return Ok(());
         };
-        let amount = match row.get(amount_column) {
+        let lookup_memory = match controls.reserve_query_memory(lookup_bytes) {
+            Ok(memory) => memory,
+            Err(error) => {
+                fold = Err(error.into());
+                return Ok(());
+            }
+        };
+        let value = row.get(amount_column);
+        drop(lookup_memory);
+        let amount = match value {
             Some(Value::Int64(amount)) => Some(*amount),
             Some(Value::Null) | None => None,
             // A historical carrier outside the fixed integer fold still uses

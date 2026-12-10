@@ -4,7 +4,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::app::transport::portal::sorted::{SortSpillCancellation, SortedPortal};
+use crate::app::transport::portal::sorted::{
+    ActiveSortSpillMemory, SortSpillCancellation, SortedPortal,
+};
 use crate::app::CassieError;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 
@@ -14,6 +16,7 @@ pub(super) struct Owner {
     reader: Option<SortedPortal>,
     lease: RetirementLease,
     name: Option<PortalName>,
+    active: Option<ActiveSortSpillMemory>,
     pub(super) native: Option<SortSpillCancellation>,
     pub(super) cancellation: Option<QueryCancellationHandle>,
 }
@@ -24,6 +27,7 @@ impl Owner {
             reader: Some(reader),
             lease,
             name: None,
+            active: None,
             native: None,
             cancellation: None,
         }
@@ -50,10 +54,19 @@ impl Owner {
         self.reader.as_mut().expect("live sorted portal")
     }
 
+    pub(super) fn activate(&mut self, exposure: &ActiveSortSpillMemory) {
+        self.active = Some(exposure.clone());
+    }
+
+    pub(super) fn suspend(&mut self) {
+        self.active = None;
+    }
+
     pub(super) fn cancel_guard(&self) -> Option<CancelWhileRunning> {
         Some(CancelWhileRunning::new(
             self.native.clone()?,
             self.lease.clone(),
+            self.active.clone(),
         ))
     }
 
@@ -72,9 +85,11 @@ impl Owner {
     fn start_retirement(&mut self) -> Option<tokio::task::JoinHandle<()>> {
         let reader = self.reader.take()?;
         let name = self.name.take();
+        let active = self.active.take();
         Some(self.lease.clone().retire(move || {
             drop(reader);
             drop(name);
+            drop(active);
         }))
     }
 }
@@ -142,13 +157,19 @@ impl Slot {
 pub(super) struct CancelWhileRunning {
     native: Option<SortSpillCancellation>,
     lease: RetirementLease,
+    active: Option<ActiveSortSpillMemory>,
 }
 
 impl CancelWhileRunning {
-    pub(super) fn new(native: SortSpillCancellation, lease: RetirementLease) -> Self {
+    pub(super) fn new(
+        native: SortSpillCancellation,
+        lease: RetirementLease,
+        active: Option<ActiveSortSpillMemory>,
+    ) -> Self {
         Self {
             native: Some(native),
             lease,
+            active,
         }
     }
 
@@ -189,7 +210,11 @@ impl CancelWhileRunning {
 
     fn start(&mut self) -> Option<tokio::task::JoinHandle<()>> {
         let native = self.native.take()?;
-        Some(self.lease.clone().retire(move || native.cancel()))
+        let active = self.active.take();
+        Some(self.lease.clone().retire(move || {
+            native.cancel();
+            drop(active);
+        }))
     }
 }
 

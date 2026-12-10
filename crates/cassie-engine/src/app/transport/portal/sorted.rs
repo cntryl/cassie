@@ -100,10 +100,34 @@ pub struct SortedPortal {
 }
 
 /// One active Execute's budget view over the retained native backing.
+#[derive(Clone)]
 #[doc(hidden)]
 pub struct ActiveSortSpillMemory {
+    _lease: Arc<ActiveSortSpillBacking>,
+}
+
+struct ActiveSortSpillBacking {
     _exposure: Exposure,
     _ownership: Arc<Ownership>,
+    _memory: QueryMemoryReservation,
+}
+
+impl ActiveSortSpillMemory {
+    fn reserve(
+        controls: &QueryExecutionControls,
+        ownership: &Arc<Ownership>,
+    ) -> Result<Self, CassieError> {
+        let memory = controls
+            .reserve_query_memory(size_of::<ActiveSortSpillBacking>() + 2 * size_of::<usize>())?;
+        let exposure = Exposure::reserve(controls, &ownership.allowance)?;
+        Ok(Self {
+            _lease: Arc::new(ActiveSortSpillBacking {
+                _exposure: exposure,
+                _ownership: Arc::clone(ownership),
+                _memory: memory,
+            }),
+        })
+    }
 }
 
 impl SortedPortal {
@@ -121,10 +145,7 @@ impl SortedPortal {
         &self,
         controls: &QueryExecutionControls,
     ) -> Result<ActiveSortSpillMemory, CassieError> {
-        Ok(ActiveSortSpillMemory {
-            _exposure: Exposure::reserve(controls, &self.ownership.allowance)?,
-            _ownership: Arc::clone(&self.ownership),
-        })
+        ActiveSortSpillMemory::reserve(controls, &self.ownership)
     }
 
     /// Reads a bounded page under the current wire operation admission.

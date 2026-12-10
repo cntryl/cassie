@@ -104,7 +104,7 @@ impl Stage {
             biased;
             native = &mut self.native => {
                 if let Ok(native) = native {
-                    let guard = CancelWhileRunning::new(native.clone(), self.lease.clone());
+                    let guard = CancelWhileRunning::new(native.clone(), self.lease.clone(), None);
                     let result = guard.wait(work, cancellation, native.deadline()).await;
                     (result, Some(native))
                 } else {
@@ -202,6 +202,7 @@ pub(super) async fn write_execute(
             return Err(ExtendedQueryError::cassie(&error));
         }
     };
+    owner.activate(&exposure);
     let mut owner = Some(owner);
     let result = send_pages(
         &cassie,
@@ -211,7 +212,6 @@ pub(super) async fn write_execute(
         (cancellation, controls),
     )
     .await;
-    drop(exposure);
     let result = match result {
         Ok(sent) => {
             let suspended = request.max_rows > 0 && sent == request.max_rows;
@@ -230,6 +230,7 @@ pub(super) async fn write_execute(
                     .report_trace_suspension(&request.portal.name);
             }
             if let Some(mut owner) = owner {
+                owner.suspend();
                 owner.cancellation = Some(cancellation.clone());
                 request.state.sorted_portal.retain(owner);
             } else if let Some(portal) = request.state.portals.get_mut(&request.portal.name) {

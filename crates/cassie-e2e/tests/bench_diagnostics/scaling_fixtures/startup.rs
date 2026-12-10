@@ -51,7 +51,12 @@ fn should_reopen_startup_cardinality_from_distinct_native_keys() {
         .get_collection(&name)
         .expect("catalog identity");
     let old = raw_stats(&context, &name);
-    let mut rewritten = cassie.midge.get_document(&name, "doc-0").unwrap().unwrap();
+    let mut rewritten = cassie
+        .midge
+        .get_document(&name, "doc-0")
+        .unwrap()
+        .unwrap()
+        .payload;
     rewritten["title"] = serde_json::json!("overwritten");
     cassie
         .midge
@@ -105,7 +110,8 @@ fn should_reopen_startup_cardinality_from_distinct_native_keys() {
             .midge
             .get_document(&name, "doc-0")
             .unwrap()
-            .unwrap()["title"],
+            .unwrap()
+            .payload["title"],
         "overwritten"
     );
     assert!(reopened

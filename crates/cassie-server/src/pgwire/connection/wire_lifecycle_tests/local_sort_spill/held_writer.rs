@@ -274,3 +274,63 @@ fn should_reclaim_a_native_sort_on_statement_deadline_before_the_next_page() {
         phase("server shutdown", server.stop()).await;
     });
 }
+
+#[test]
+fn should_keep_the_initial_execute_charged_through_a_late_stage_cancel() {
+    run_test(async {
+        // Arrange
+        let mut config = Server::config(None);
+        config.limits.shared_query_memory_budget_bytes = NonZeroUsize::new(2 * 1024 * 1024);
+        let io = ScratchIo::default();
+        let server = Server::bind_with(config, |directory, config| {
+            open_local(directory, config, io.clone())
+        })
+        .await;
+        let mut owner = server.connect().await;
+        begin_sorted_portal(&mut owner).await;
+        let runtime = server.cassie.runtime();
+        let mut fs_gate = io.arm();
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let mut handoff = Pause::install(
+            &server.cassie,
+            "pgwire_extended_query",
+            WorkerBoundary::After,
+        );
+
+        // Act
+        send_execute(&mut owner, 1).await;
+        let written = phase("physical writer", fs_gate.write_started()).await;
+        fs_gate.release_write();
+        phase("completed stage before first page", handoff.wait()).await;
+        let staged_bytes = runtime.snapshot().query.current_accounted_memory_bytes;
+
+        let mut native = NativeCancelProbe::install();
+        phase(
+            "authenticated late CancelRequest",
+            owner.cancel(server.address),
+        )
+        .await;
+        phase("native cancellation flag", native.requested()).await;
+        drop(native);
+        let unlink = phase("held native unlink", fs_gate.unlink_started()).await;
+        handoff.release();
+        let retiring_bytes = runtime.snapshot().query.current_accounted_memory_bytes;
+        let capacity_held = runtime.try_acquire_pgwire_sort_spill().is_err();
+        fs_gate.release_unlink();
+        let cancelled = phase("cancel before first page", owner.through_ready()).await;
+
+        // Assert
+        assert_eq!(written.parent(), Some(unlink.as_path()));
+        assert!(staged_bytes >= 14 * 1024);
+        assert!(retiring_bytes >= 14 * 1024);
+        assert!(capacity_held);
+        assert_error(&cancelled, b"C57014");
+        assert_eq!(
+            cancelled.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"EZ"
+        );
+        assert_eq!(server.run_count(), 0);
+        assert!(runtime.try_acquire_pgwire_sort_spill().is_ok());
+        phase("server shutdown", server.stop()).await;
+    });
+}

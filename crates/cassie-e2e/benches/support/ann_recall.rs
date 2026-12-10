@@ -1,4 +1,4 @@
-//! Setup-only recall oracle for the synthetic Tier 5 vector fixture.
+//! Setup-only recall oracle for the shared synthetic vector fixture.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;

@@ -5,7 +5,7 @@ mod workloads;
 
 #[path = "scaling_fixtures/analytics.rs"]
 mod analytics;
-#[path = "../../benches/tier5_scaling_retrieval/ann_recall.rs"]
+#[path = "../../benches/support/ann_recall.rs"]
 mod ann_recall;
 
 #[path = "scaling_fixtures/ann_recall_tests.rs"]
@@ -20,6 +20,8 @@ mod pgwire;
 mod scalar;
 #[path = "scaling_fixtures/shared_query.rs"]
 mod shared_query;
+#[path = "scaling_fixtures/tier2_column_codec.rs"]
+mod tier2_column_codec;
 #[path = "scaling_fixtures/transport.rs"]
 mod transport;
 #[path = "../../benches/tier5_scaling_transport/fixture.rs"]

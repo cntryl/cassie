@@ -4,7 +4,7 @@ use cassie::types::{Value, Vector};
 
 use ann_recall::RecallScore;
 
-#[path = "tier5_scaling_retrieval/ann_recall.rs"]
+#[path = "support/ann_recall.rs"]
 mod ann_recall;
 
 #[path = "support/fulltext_live_ingest.rs"]

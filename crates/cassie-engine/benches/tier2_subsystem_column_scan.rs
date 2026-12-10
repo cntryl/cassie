@@ -16,6 +16,27 @@ const ALP_BASELINE: &str = "perf.column.alp_plain_scan_baseline.2k";
 const FSST_CANDIDATE: &str = "perf.column.fsst_selective_scan.2k";
 const FSST_BASELINE: &str = "perf.column.fsst_plain_scan_baseline.2k";
 
+/// Queries executed in each slower compressible column-codec acceptance sample.
+const COMPRESSIBLE_COLUMN_CODEC_QUERIES_PER_SAMPLE: usize = 256;
+
+/// Queries executed in each fast column-codec acceptance sample.
+///
+/// These sub-millisecond query paths need a multi-second paired window so shared-runner
+/// scheduling noise does not invalidate candidate and baseline together.
+const FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE: usize = 8_192;
+
+/// Queries executed in each low-cardinality FSST acceptance sample.
+const FSST_COLUMN_CODEC_QUERIES_PER_SAMPLE: usize = 512;
+
+const INCOMPRESSIBLE_AUTO_SQL: &str =
+    "SELECT title, body FROM bench_documents_incompressible WHERE title >= '000000000000079c-'";
+const INCOMPRESSIBLE_PLAIN_SQL: &str =
+    "SELECT title, body FROM bench_documents_incompressible_plain WHERE title >= '000000000000079c-'";
+const ALP_AUTO_SQL: &str = "SELECT score FROM bench_documents_alp WHERE score >= 9.24";
+const ALP_PLAIN_SQL: &str = "SELECT score FROM bench_documents_alp_plain WHERE score >= 9.24";
+const FSST_AUTO_SQL: &str = "SELECT body FROM bench_documents_fsst WHERE score = 1";
+const FSST_PLAIN_SQL: &str = "SELECT body FROM bench_documents_fsst_plain WHERE score = 1";
+
 #[derive(Clone, Copy)]
 struct Scenario {
     workload: &'static str,
@@ -28,49 +49,49 @@ const SCENARIOS: [Scenario; 8] = [
     Scenario {
         workload: "selective_encoded_scan",
         sql: workloads::COMPRESSIBLE_AUTO_SQL,
-        queries_per_sample: workloads::COMPRESSIBLE_COLUMN_CODEC_QUERIES_PER_SAMPLE,
+        queries_per_sample: COMPRESSIBLE_COLUMN_CODEC_QUERIES_PER_SAMPLE,
         expected_rows: 100,
     },
     Scenario {
         workload: "selective_plain_scan_baseline",
         sql: workloads::COMPRESSIBLE_PLAIN_SQL,
-        queries_per_sample: workloads::COMPRESSIBLE_COLUMN_CODEC_QUERIES_PER_SAMPLE,
+        queries_per_sample: COMPRESSIBLE_COLUMN_CODEC_QUERIES_PER_SAMPLE,
         expected_rows: 100,
     },
     Scenario {
         workload: "incompressible_adaptive_scan",
-        sql: workloads::INCOMPRESSIBLE_AUTO_SQL,
-        queries_per_sample: workloads::FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
+        sql: INCOMPRESSIBLE_AUTO_SQL,
+        queries_per_sample: FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
         expected_rows: 100,
     },
     Scenario {
         workload: "incompressible_plain_scan_baseline",
-        sql: workloads::INCOMPRESSIBLE_PLAIN_SQL,
-        queries_per_sample: workloads::FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
+        sql: INCOMPRESSIBLE_PLAIN_SQL,
+        queries_per_sample: FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
         expected_rows: 100,
     },
     Scenario {
         workload: "alp_selective_scan",
-        sql: workloads::ALP_AUTO_SQL,
-        queries_per_sample: workloads::FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
+        sql: ALP_AUTO_SQL,
+        queries_per_sample: FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
         expected_rows: 100,
     },
     Scenario {
         workload: "alp_plain_scan_baseline",
-        sql: workloads::ALP_PLAIN_SQL,
-        queries_per_sample: workloads::FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
+        sql: ALP_PLAIN_SQL,
+        queries_per_sample: FAST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
         expected_rows: 100,
     },
     Scenario {
         workload: "fsst_selective_scan",
-        sql: workloads::FSST_AUTO_SQL,
-        queries_per_sample: workloads::FSST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
+        sql: FSST_AUTO_SQL,
+        queries_per_sample: FSST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
         expected_rows: 8,
     },
     Scenario {
         workload: "fsst_plain_scan_baseline",
-        sql: workloads::FSST_PLAIN_SQL,
-        queries_per_sample: workloads::FSST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
+        sql: FSST_PLAIN_SQL,
+        queries_per_sample: FSST_COLUMN_CODEC_QUERIES_PER_SAMPLE,
         expected_rows: 8,
     },
 ];

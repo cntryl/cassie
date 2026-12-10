@@ -20,6 +20,9 @@ impl Cassie {
     }
 
     pub(super) fn run_startup_schema_cleanup(&self) -> Result<(), CassieError> {
+        if self.midge.defers_schema_cleanup() {
+            return Ok(());
+        }
         for cleanup in self.midge.pending_schema_cleanups()? {
             if self
                 .runtime

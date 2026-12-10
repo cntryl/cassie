@@ -84,7 +84,7 @@ fn should_reopen_startup_cardinality_from_distinct_native_keys() {
     assert!(durable.storage_id > 0);
     assert_eq!(original.storage_id, durable.storage_id);
     assert_eq!(physical.relation_id, durable.storage_id);
-    assert!(!old.hydrated);
+    assert!(old.hydrated, "the small fixture's index DDL builds a hint");
     assert!(generation > old.built_generation);
     assert!(stale.is_none());
     assert_eq!(
@@ -159,6 +159,7 @@ fn should_preserve_startup_stats_given_an_incorrect_fixture_count() {
     let cassie = &context.cassie;
     let name = cassie.midge.canonical_collection_name(&context.collection);
     let old = raw_stats(&context, &name);
+    let checked_before = cassie.midge.get_cardinality_stats(&name).unwrap();
     let controls = QueryExecutionControls::from_limits(&cassie.runtime().limits(), Instant::now());
 
     // Act
@@ -167,6 +168,9 @@ fn should_preserve_startup_stats_given_an_incorrect_fixture_count() {
     // Assert
     assert!(matches!(mismatch, Err(CassieError::Execution(_))));
     assert_eq!(raw_stats(&context, &name), old);
-    assert!(cassie.midge.get_cardinality_stats(&name).unwrap().is_none());
+    assert_eq!(
+        cassie.midge.get_cardinality_stats(&name).unwrap(),
+        checked_before
+    );
     cassie.shutdown();
 }

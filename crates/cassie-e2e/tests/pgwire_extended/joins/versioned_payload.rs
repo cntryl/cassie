@@ -1,11 +1,12 @@
 //! A version gate bounds the input work of a payload join.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::support_pgwire as wire;
 use cassie::app::{Cassie, CassieError};
-use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use cassie::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
+use cassie::runtime::{ExecutionMode, QueryExecutionControls};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
 const BUDGET: usize = 384 * 1024;
@@ -113,8 +114,16 @@ impl Fixture {
 
 fn execute_setup(cassie: &Cassie, sql: &str) {
     let session = cassie.create_session("root", None);
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     cassie
-        .execute_sql(&session, sql, Vec::new())
+        .execute_sql_with_controls(
+            &session,
+            sql,
+            Vec::new(),
+            ExecutionMode::SimpleQuery,
+            &controls,
+        )
         .expect("seed SQL");
 }
 

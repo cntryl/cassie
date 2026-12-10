@@ -17,6 +17,8 @@ use super::{aggregate_signature, check_timeout, group_expr_name, QueryError};
 #[path = "aggregate_exec/bitwise.rs"]
 mod bitwise;
 mod boolean;
+mod bounded_rollup;
+pub(super) use bounded_rollup::IntegerRollupGroups;
 mod collection_json;
 mod group_keys;
 #[path = "aggregate_exec/group_memory.rs"]
@@ -246,31 +248,40 @@ fn finish_serial_groups(
     specs: &[AggregateSpec],
     context: &AggregateExecutionContext<'_>,
 ) -> Result<Vec<Batch>, QueryError> {
-    use crate::executor::retained_memory::{add, mul};
-    use std::mem::size_of;
-
-    let count = add(groups.len(), usize::from(grand_total.is_some()))?;
-    let admission = context.controls.reserve_query_memory(0)?;
-    let (out, slots) = crate::runtime::owned_memory::try_reserve_vec(count, &admission)?;
-    let mut output = AggregateInput {
-        rows: out,
-        directory: slots,
-    };
-    for (signature, group) in groups.into_sorted_entries()? {
-        check_timeout(context.controls)?;
-        drop(signature);
+    finish_grouped_output(groups, grand_total, context.controls, |group| {
         let SerialGroup {
             values,
             rows,
             _signature_memory: signature_memory,
         } = group;
         drop(signature_memory);
-        output.rows.push(finish_serial_group(
-            values, &rows.rows, specs, false, context,
-        )?);
+        finish_serial_group(values, &rows.rows, specs, false, context)
+    })
+}
+
+fn finish_grouped_output<G>(
+    groups: KeyedMap<SemanticKey, G>,
+    grand_total: Option<BatchRow>,
+    controls: &QueryExecutionControls,
+    mut finish: impl FnMut(G) -> Result<BatchRow, QueryError>,
+) -> Result<Vec<Batch>, QueryError> {
+    use crate::executor::retained_memory::{add, mul};
+    use std::mem::size_of;
+
+    let count = add(groups.len(), usize::from(grand_total.is_some()))?;
+    let admission = controls.reserve_query_memory(0)?;
+    let (out, slots) = crate::runtime::owned_memory::try_reserve_vec(count, &admission)?;
+    let mut output = AggregateInput {
+        rows: out,
+        directory: slots,
+    };
+    for (signature, group) in groups.into_sorted_entries()? {
+        check_timeout(controls)?;
+        drop(signature);
+        output.rows.push(finish(group)?);
     }
     output.rows.extend(grand_total);
-    let mut memory = GroupMemory::new(context.controls)?;
+    let mut memory = GroupMemory::new(controls)?;
     memory.add(add(
         mul(count, size_of::<BatchRow>())?,
         mul(
@@ -279,7 +290,7 @@ fn finish_serial_groups(
         )?,
     )?)?;
     let AggregateInput { directory, rows } = output;
-    let rows = output_owner::retain_outputs(rows, memory, Vec::new(), context.controls)?;
+    let rows = output_owner::retain_outputs(rows, memory, Vec::new(), controls)?;
     let batches = batch::chunk_rows(rows, batch::DEFAULT_BATCH_SIZE);
     drop(directory);
     Ok(batches)

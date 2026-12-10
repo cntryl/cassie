@@ -19,7 +19,13 @@ use super::{
 use crate::midge::adapter::check_rollup_maintenance_failure_point;
 use crate::midge::adapter::documents::RollupSourceChangeReport;
 use crate::midge::adapter::{DocumentWriteBatchOptions, DocumentWriteOp};
+use crate::runtime::QueryMemoryReservation;
 
+#[path = "rollups/bounded.rs"]
+mod bounded;
+#[cfg(test)]
+#[path = "rollups/bounded_tests.rs"]
+mod bounded_tests;
 #[path = "rollups/incremental.rs"]
 mod incremental;
 #[path = "rollups/matching.rs"]
@@ -115,8 +121,22 @@ fn refresh_rollup_data(
         .midge
         .collection_generation(&meta.source_collection)
         .map_err(QueryError::from)?;
-    let rows = build_rollup_rows(cassie, &meta, user_functions, controls)?;
+    let plan = build_rollup_refresh_plan(&meta)?;
+    let (rows, projection_memory) = if let Some(batches) =
+        bounded::try_aggregate(cassie, &meta, &plan, user_functions, controls)?
+    {
+        let (projected, memory) =
+            project_rollup_batches(batches, &plan, None, user_functions, controls)?;
+        (batch::flatten_batches(projected), Some(memory))
+    } else {
+        (
+            build_rollup_rows_for_plan(cassie, &plan, user_functions, controls)?,
+            None,
+        )
+    };
     let rows = rollup_payload::serialize(rows, controls)?;
+    // Serialized rows carry their own leases through publication.
+    drop(projection_memory);
     ensure_source_generation(cassie, &meta, source_generation)?;
     let current_meta = cassie
         .catalog
@@ -635,12 +655,21 @@ fn build_rollup_rows(
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, QueryError> {
     let plan = build_rollup_refresh_plan(meta)?;
+    build_rollup_rows_for_plan(cassie, &plan, user_functions, controls)
+}
+
+fn build_rollup_rows_for_plan(
+    cassie: &Cassie,
+    plan: &LogicalPlan,
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<Vec<BatchRow>, QueryError> {
     let (batches, search_context) =
-        read_rollup_source_batches(cassie, &plan, user_functions, controls)?;
+        read_rollup_source_batches(cassie, plan, user_functions, controls)?;
     let batches = materialize_rollup_batches(
         cassie,
         batches,
-        &plan,
+        plan,
         search_context.as_ref(),
         user_functions,
         controls,
@@ -797,16 +826,28 @@ fn materialize_rollup_batches(
             after_partition_row: None,
         },
     )?;
-    let _projected_output_memory =
+    project_rollup_batches(batches, plan, search_context, user_functions, controls)
+        .map(|(batches, _memory)| batches)
+}
+
+fn project_rollup_batches(
+    batches: Vec<Batch>,
+    plan: &LogicalPlan,
+    search_context: Option<&filter::SearchContext>,
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<(Vec<Batch>, QueryMemoryReservation), QueryError> {
+    let output_memory =
         reserve_projection_output_before_building(controls, &batches, &plan.projection)?;
-    projection::project_batches(
+    let projected = projection::project_batches(
         batches,
         &plan.projection,
         &[],
         search_context,
         user_functions,
         None,
-    )
+    )?;
+    Ok((projected, output_memory))
 }
 
 fn replace_rollup_rows(

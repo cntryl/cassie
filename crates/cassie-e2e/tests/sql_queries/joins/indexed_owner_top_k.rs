@@ -84,7 +84,7 @@ fn should_read_the_selective_aliased_join_page_within_64_mib() {
 }
 
 fn seed(cassie: &Cassie, session: &CassieSession) {
-    let execute = |sql| {
+    let execute = |sql: &str| {
         cassie.execute_sql(session, sql, vec![]).unwrap();
     };
     execute("CREATE TABLE users (user_key INTEGER PRIMARY KEY, name TEXT NOT NULL)");

@@ -52,6 +52,11 @@ impl<'a> StreamingTopK<'a> {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.candidates.len()
+    }
+
     fn grow_heap(&mut self) -> Result<(), QueryError> {
         let capacity = self
             .candidates

@@ -476,6 +476,8 @@ pub use maintenance::{
     set_materialized_projection_debt_persistence_failure_point,
 };
 mod metadata;
+#[doc(hidden)]
+pub use metadata::StatementRowStoreIndex;
 mod operational;
 mod operator_feedback;
 mod projections;

@@ -51,6 +51,7 @@ struct AccessPathContext<'a> {
     plan: &'a LogicalPlan,
     cte_context: &'a mut CteContext,
     mixed_execution: Option<String>,
+    has_literal_limit: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -239,6 +240,7 @@ fn execute_plan_with_physical(
         ));
     }
 
+    let has_literal_limit = matches!(plan.limit, Some(Expr::IntegerLiteral(_)));
     let resolved_physical;
     let (plan, physical, _bound_memory) =
         if crate::sql::pagination::plan_needs_resolution(plan, env.controls)? {
@@ -315,6 +317,7 @@ fn execute_plan_with_physical(
             plan,
             cte_context,
             mixed_execution: mixed_execution.clone(),
+            has_literal_limit,
         };
         if let Some(rows) = execute_access_path_registry(&mut access_path_context)? {
             return Ok(super::owned_rows::OwnedRows::untracked(rows));
@@ -407,6 +410,11 @@ fn execute_access_path_registry(
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     if super::order_alias_shadow::order_alias_shadows_source(context.env.cassie, context.plan) {
         return Ok(None);
+    }
+    if context.has_literal_limit && context.cte_context.is_empty() {
+        if let Some(rows) = source::try_execute_indexed_owner_top_k(context.env, context.plan)? {
+            return Ok(Some(rows));
+        }
     }
     let preferred_route = preferred_access_path_route(context.physical);
     if let Some(route) = preferred_route {

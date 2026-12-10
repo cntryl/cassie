@@ -654,6 +654,10 @@ pub(super) fn is_temp_budget_error(error: &QueryError) -> bool {
     )
 }
 
+#[path = "bounded/owner_top_k.rs"]
+mod owner_top_k;
+pub(in crate::executor::execution) use owner_top_k::try_execute_indexed_owner_top_k;
+
 #[cfg(test)]
 #[path = "bounded/owner_top_k_tests.rs"]
 mod owner_top_k_tests;

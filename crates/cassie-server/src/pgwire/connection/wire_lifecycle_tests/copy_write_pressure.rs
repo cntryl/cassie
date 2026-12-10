@@ -285,7 +285,7 @@ fn should_return_a_fenced_copy_without_retrying() {
         assert!(fields.contains(&&b"C57P03"[..]));
         assert!(fields
             .iter()
-            .any(|field| field.starts_with(b"Mmidge fenced:")));
+            .any(|field| field.starts_with(b"Mtemporary storage unavailable: midge fenced:")));
         assert_eq!(probe.attempts(), 1);
         assert_rows(&harness, &[1]);
         harness.stop().await;
@@ -309,7 +309,7 @@ fn should_preserve_an_unknown_copy_outcome_without_retrying() {
         assert!(fields.contains(&&b"C58030"[..]));
         assert!(fields
             .iter()
-            .any(|field| field.starts_with(b"Mmidge write outcome unknown:")));
+            .any(|field| field.starts_with(b"Mstorage error: midge write outcome unknown:")));
         assert_eq!(probe.attempts(), 1);
         assert!(harness.cassie.check_storage_recovery_required().is_err());
         harness.stop().await;

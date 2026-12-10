@@ -9,6 +9,9 @@ use crate::types::DataType;
 
 #[path = "bulk_ingest/memory.rs"]
 mod memory;
+#[cfg(test)]
+#[path = "bulk_ingest/pressure_tests.rs"]
+mod pressure_tests;
 #[path = "bulk_ingest/row.rs"]
 mod row;
 use row::{convert_copy_row, CopyInputRow, CopyRowOutcome};

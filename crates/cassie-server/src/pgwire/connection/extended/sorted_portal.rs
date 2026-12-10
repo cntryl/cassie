@@ -368,7 +368,8 @@ async fn send_terminal(
     controls
         .check_interruption()
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
-    let mut frames = QueryResultFrames::try_command(&format!("SELECT {row_count}"), controls)
+    let command = format!("SELECT {row_count}");
+    let mut frames = QueryResultFrames::try_command(&command, controls)
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
     frames
         .completion(suspended)

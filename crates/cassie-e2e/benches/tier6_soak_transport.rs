@@ -95,24 +95,7 @@ fn main() {
         run_transport_sample(&runtime, &context, &pgwire, &http, sample_duration)
     });
 
-    runtime
-        .block_on(http.shutdown())
-        .expect("shutdown transport soak HTTP listener");
-    runtime
-        .block_on(pgwire.shutdown())
-        .expect("shutdown transport soak pgwire listener");
-    runtime.block_on(workloads::wait_for_pgwire_session_cleanup(&context));
-    let metrics = context.cassie.metrics();
-    assert_eq!(metrics["runtime"]["running_queries"].as_u64(), Some(0));
-    assert_eq!(
-        metrics["runtime"]["active_operator_workers"].as_u64(),
-        Some(0)
-    );
-    assert_eq!(metrics["pgwire"]["active_sessions"].as_u64(), Some(0));
-    assert_eq!(
-        metrics["execution_result_cache"]["entries"].as_u64(),
-        Some(0)
-    );
+    runtime.block_on(shutdown_transport_listeners(&context, pgwire, http));
     context.cassie.shutdown();
     let data_dir = context.data_dir.clone();
     drop(context);
@@ -124,6 +107,32 @@ fn main() {
     }
     assert!(!data_dir.exists(), "transport soak fixture cleanup");
     cleanup_generated_http_tls(generated_http_tls, generated_http_tls_directory);
+}
+
+async fn shutdown_transport_listeners(
+    context: &workloads::BenchContext,
+    pgwire: workloads::PgwireTransportBenchContext,
+    http: workloads::HttpBenchContext,
+) {
+    http.shutdown()
+        .await
+        .expect("shutdown transport soak HTTP listener");
+    pgwire
+        .shutdown()
+        .await
+        .expect("shutdown transport soak pgwire listener");
+    workloads::wait_for_pgwire_session_cleanup(context).await;
+    let metrics = context.cassie.metrics();
+    assert_eq!(metrics["runtime"]["running_queries"].as_u64(), Some(0));
+    assert_eq!(
+        metrics["runtime"]["active_operator_workers"].as_u64(),
+        Some(0)
+    );
+    assert_eq!(metrics["pgwire"]["active_sessions"].as_u64(), Some(0));
+    assert_eq!(
+        metrics["execution_result_cache"]["entries"].as_u64(),
+        Some(0)
+    );
 }
 
 fn cleanup_generated_http_tls(

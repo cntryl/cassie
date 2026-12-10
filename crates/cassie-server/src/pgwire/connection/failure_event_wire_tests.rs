@@ -1,4 +1,7 @@
-use super::{configured_fixture, frontend_frame, handle_frame, parse_frame, tagged_frames};
+use super::{
+    bind_frame, configured_fixture, execute_frame, frontend_frame, handle_frame, parse_frame,
+    tagged_frames,
+};
 use crate::config::CassieRuntimeConfig;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
@@ -67,7 +70,7 @@ fn should_capture_redacted_simple_and_extended_statement_failures() {
                 let malformed = handle_frame(
                     &cassie,
                     &mut state,
-                    &frontend_frame(b'Q', b"SELECT FROM 'sql_secret_marker'\0"),
+                    &frontend_frame(b'Q', b"SELECT 'sql_secret_marker\0"),
                     &mut awaiting,
                 )
                 .await;
@@ -115,6 +118,72 @@ fn should_capture_redacted_simple_and_extended_statement_failures() {
     assert_redacted_events(&logs, pid);
 }
 
+#[test]
+fn should_correlate_execute_failure_with_bound_trace() {
+    // Arrange
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.pgwire_log_statement_failures = true;
+    config.limits.query_memory_budget_bytes = 256 * 1024;
+    let (cassie, session, mut state) = configured_fixture(config);
+    session.rollback_transaction();
+    seed_large_row(&cassie);
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&bytes);
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .without_time()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || Capture(Arc::clone(&captured)))
+        .finish();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // Act
+    let execute_failure = tracing::subscriber::with_default(subscriber, || {
+        runtime.block_on(async {
+            let mut awaiting = false;
+            let marker = frontend_frame(
+                b'P',
+                b"_cassie.traceparent\0/*traceparent='00-923456789abcdef0123456789abcdef0-a23456789abcdef0-01'*/\0\0\0",
+            );
+            for (frame, completion) in [
+                (parse_frame("SELECT payload FROM wire_log_private"), b'1'),
+                (marker, b'1'),
+                (bind_frame(), b'2'),
+            ] {
+                let output = handle_frame(&cassie, &mut state, &frame, &mut awaiting).await;
+                assert!(tagged_frames(&output).iter().any(|(tag, _)| *tag == completion));
+            }
+            handle_frame(&cassie, &mut state, &execute_frame(), &mut awaiting).await
+        })
+    });
+
+    // Assert
+    assert_sqlstate(&execute_failure, "54000");
+    let logs = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
+    let events = logs
+        .lines()
+        .filter(|line| line.contains("cassie::pgwire::statement_failure"))
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 1, "{logs}");
+    let event = events[0];
+    assert!(event.contains("sqlstate=\"54000\""));
+    assert!(event.contains("operation=\"execute\""));
+    assert!(event.contains("phase=\"execute\""));
+    assert!(event.contains("trace_id=923456789abcdef0123456789abcdef0"));
+    assert!(event.contains("fingerprint="));
+    for private in [
+        "wire_log_private",
+        "payload",
+        "secret_marker",
+        "a23456789abcdef0",
+    ] {
+        assert!(!event.contains(private), "{logs}");
+    }
+}
+
 fn seed_large_row(cassie: &crate::Cassie) {
     let owner = cassie.create_session("root", None);
     cassie
@@ -125,9 +194,13 @@ fn seed_large_row(cassie: &crate::Cassie) {
         )
         .expect("table");
     cassie
-        .ingest_document(
+        .midge
+        .put_documents(
             "postgres.public.wire_log_private",
-            serde_json::json!({"id": 1, "payload": "row_secret_marker".repeat(32 * 1024)}),
+            vec![(
+                Some("fixture-row".to_owned()),
+                serde_json::json!({"id": 1, "payload": "row_secret_marker".repeat(32 * 1024)}),
+            )],
         )
         .expect("seed");
 }

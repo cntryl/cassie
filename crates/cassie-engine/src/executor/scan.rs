@@ -33,8 +33,8 @@ pub(crate) use character_arrays::{
 mod conversion;
 use conversion::FallbackReport;
 pub(crate) use conversion::{
-    full_row_bytes, identifier_scratch_bytes, own_full_document, projected_lookup_bytes,
-    projected_row_bytes,
+    full_row_bytes, identifier_scratch_bytes, own_full_document, own_projected_document,
+    projected_lookup_bytes, projected_row_bytes,
 };
 mod ordered_projection_accounting;
 mod stream_open;
@@ -711,10 +711,19 @@ pub(crate) fn projected_document_to_row(
     fields: &[String],
     schema: Option<&CollectionSchema>,
 ) -> BatchRow {
+    projected_payload_to_row(&document.id, &document.payload, fields, schema)
+}
+
+fn projected_payload_to_row(
+    id: &str,
+    payload: &serde_json::Value,
+    fields: &[String],
+    schema: Option<&CollectionSchema>,
+) -> BatchRow {
     let schema_has_id = schema.is_some_and(CollectionSchema::declares_id);
     let mut row = Vec::with_capacity(fields.len() + 2);
-    push_row_identity(&mut row, &document.id);
-    let object = document.payload.as_object();
+    push_row_identity(&mut row, id);
+    let object = payload.as_object();
     for field in fields {
         if is_identity_reference(field, schema_has_id) {
             continue;

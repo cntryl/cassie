@@ -458,7 +458,7 @@ fn should_delete_one_owner_within_a_shared_generation_after_staging_changes() {
     );
     assert_eq!(
         fixture.rows("SELECT id FROM grants WHERE id = 9"),
-        Vec::<Vec<Value>>::new()
+        Vec::<Vec<Value>>::new(),
     );
 }
 

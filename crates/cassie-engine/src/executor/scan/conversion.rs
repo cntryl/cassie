@@ -96,6 +96,39 @@ pub(crate) fn own_full_document(
     Ok((memory, row))
 }
 
+/// Own only the selected columns of an existing payload, keeping input bytes borrowed.
+pub(crate) fn own_projected_document(
+    id: &str,
+    payload: &serde_json::Value,
+    fields: &[String],
+    schema: &CollectionSchema,
+    controls: &QueryExecutionControls,
+) -> Result<(QueryMemoryReservation, super::BatchRow), QueryError> {
+    check_controls(controls)?;
+    let identifier_width = fields
+        .iter()
+        .map(String::len)
+        .max()
+        .unwrap_or_default()
+        .max(crate::types::row_identity::ROW_IDENTITY_COLUMN.len());
+    let schema = Some(schema);
+    let mut memory =
+        controls.reserve_query_memory(identifier_scratch_bytes(identifier_width, schema)?)?;
+    memory.try_grow(accounting::borrowed_row_bytes(
+        id,
+        payload,
+        schema,
+        Shape::Projected {
+            fields,
+            filter: None,
+        },
+    )?)?;
+    memory.try_grow(projected_lookup_bytes(fields, schema)?)?;
+    let row = super::projected_payload_to_row(id, payload, fields, schema);
+    check_controls(controls)?;
+    Ok((memory, row))
+}
+
 pub(super) fn projected_value_heap(
     document: &DocumentRef,
     field: &str,

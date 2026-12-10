@@ -134,16 +134,7 @@ fn should_preserve_the_rollup_when_later_group_memory_is_refused() {
     let before = fixture.published();
     let controls = controls(LOW_BUDGET);
     let charged = Rc::new(Cell::new(0));
-    let observed = Rc::clone(&charged);
-    let _probe = RowProbe::install(move |index, controls| {
-        (index == 1).then(|| {
-            let used = controls.current_query_memory_bytes();
-            observed.set(used);
-            controls
-                .reserve_query_memory(controls.request_memory().budget() - used)
-                .unwrap()
-        })
-    });
+    let _probe = hold_memory_during_the_second_fold(&charged);
 
     // Act
     let error = fixture.refresh(&controls).unwrap_err();
@@ -152,6 +143,32 @@ fn should_preserve_the_rollup_when_later_group_memory_is_refused() {
     assert!(matches!(
         error,
         QueryError::Cassie(CassieError::ResourceLimit(_))
+    ));
+    assert!(charged.get() > 0);
+    assert_eq!(fixture.published(), before);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_report_a_late_source_cancellation_after_group_memory_is_refused() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.put_additional_rows();
+    let before = fixture.published();
+    let charged = Rc::new(Cell::new(0));
+    let _probe = hold_memory_during_the_second_fold(&charged);
+    let native = query_scan_control_test_guard();
+    let controls = controls(LOW_BUDGET);
+    set_query_scan_cancellation_after_entries(Some(3));
+
+    // Act
+    let error = fixture.refresh(&controls).unwrap_err();
+    drop(native);
+
+    // Assert
+    assert!(matches!(
+        error,
+        QueryError::Cassie(CassieError::QueryCanceled)
     ));
     assert!(charged.get() > 0);
     assert_eq!(fixture.published(), before);
@@ -315,6 +332,19 @@ fn controls(query_memory_budget_bytes: usize) -> QueryExecutionControls {
         },
         Instant::now(),
     )
+}
+
+fn hold_memory_during_the_second_fold(charged: &Rc<Cell<usize>>) -> RowProbe {
+    let observed = Rc::clone(charged);
+    RowProbe::install(move |index, controls| {
+        (index == 1).then(|| {
+            let used = controls.current_query_memory_bytes();
+            observed.set(used);
+            controls
+                .reserve_query_memory(controls.request_memory().budget() - used)
+                .unwrap()
+        })
+    })
 }
 
 type ObserveRow = Box<dyn FnMut(usize, &QueryExecutionControls) -> Option<QueryMemoryReservation>>;

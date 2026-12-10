@@ -44,7 +44,7 @@ pub(in crate::executor::execution) struct RowClaim {
 
 pub(in crate::executor::execution) struct AdmittedRows {
     pub(super) ids: BTreeSet<String>,
-    pub(super) expression_read: Option<Arc<crate::app::StatementDataRead>>,
+    pub(super) expression_read: Arc<crate::app::StatementDataRead>,
     pub(super) join: Option<AdmittedJoin>,
     _claim: Option<RowClaim>,
     _target_memory: QueryMemoryReservation,
@@ -215,15 +215,9 @@ fn admit(
             },
         )?
     };
-    // A plain DELETE only carries admitted identities across the write gate.
-    // Its fresh target read owns the staged overlay while it rechecks those rows.
-    let retain_expression_read = join.is_some()
-        || matches!(mutation, RowMutation::Delete(statement)
-            if super::super::exists_projection::contains(&statement.returning));
     Ok(Some(AdmittedRows {
         ids,
-        expression_read: retain_expression_read
-            .then(|| Arc::clone(controls.statement_read().expect("DML read owner"))),
+        expression_read: Arc::clone(controls.statement_read().expect("DML read owner")),
         join,
         _claim: claim,
         _target_memory: target_memory,

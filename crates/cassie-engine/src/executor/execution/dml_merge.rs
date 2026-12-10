@@ -61,7 +61,7 @@ pub(in crate::executor::execution) fn execute_merge(
         cassie,
         session,
         controls,
-        admitted.and_then(|rows| rows.expression_read.as_deref()),
+        admitted.map(|rows| rows.expression_read.as_ref()),
     )?;
     let scope = ExecutionScope {
         cassie,

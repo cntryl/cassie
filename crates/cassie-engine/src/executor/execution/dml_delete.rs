@@ -31,7 +31,7 @@ pub(in crate::executor::execution) fn execute_delete(
             cassie,
             session,
             controls,
-            admitted.and_then(|rows| rows.expression_read.as_deref()),
+            admitted.map(|rows| rows.expression_read.as_ref()),
         )?)
     } else {
         None

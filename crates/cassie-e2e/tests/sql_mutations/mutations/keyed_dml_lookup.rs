@@ -443,9 +443,10 @@ fn should_delete_one_owner_within_a_shared_generation_after_staging_changes() {
         fixture.rows("SELECT owner FROM grants WHERE id = 7"),
         vec![vec![Value::Int64(9)]]
     );
-    assert!(fixture
-        .rows("SELECT id FROM grants WHERE id = 9")
-        .is_empty());
+    assert_eq!(
+        fixture.rows("SELECT id FROM grants WHERE id = 9"),
+        Vec::<Vec<Value>>::new()
+    );
 }
 
 #[test]

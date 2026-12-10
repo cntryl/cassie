@@ -211,11 +211,14 @@ fn committed_scalar_rows(
 }
 
 fn has_matching_statement(request: &DmlRowRequest<'_>, controls: &QueryExecutionControls) -> bool {
-    let Some(database) = crate::catalog::relation_database_name(request.table) else {
-        return false;
-    };
+    // Legacy unqualified collections are stored in the instance's default
+    // database, even when the requesting session has a database of its own.
+    let database = crate::catalog::relation_database_name(request.table);
+    let database = database
+        .as_deref()
+        .unwrap_or(&request.cassie.default_database);
     controls.statement_read().is_some_and(|owner| {
-        owner.matches(&request.cassie.midge, &database)
+        owner.matches(&request.cassie.midge, database)
             && request.session.is_none_or(|session| {
                 owner
                     .overlay()

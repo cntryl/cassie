@@ -92,6 +92,52 @@ class BenchmarkWorkflowTests(unittest.TestCase):
         # Assert
         self.assertEqual(run.call_args.kwargs["env"]["STRESS_PROFILE"], "default")
 
+    def test_should_apply_only_the_registered_owner_deployment_profile(self) -> None:
+        # Arrange
+        graph = {
+            "package": "cassie-e2e",
+            "target": "tier5_scaling_graph",
+            "tier": 5,
+            "category": "timed",
+            "required_features": [],
+            "required_deployment_profile_id": "local-dev-graph-topology-memory-64m",
+        }
+        disk = {key: value for key, value in graph.items() if key != "required_deployment_profile_id"}
+        disk["target"] = "tier3_system_graph"
+        disk["tier"] = 3
+        ambient = {
+            "CASSIE_BENCH_DEPLOYMENT_PROFILE_ID": "native-linux-arm64-disk",
+            "CASSIE_BENCH_RUN_ID": "campaign-id",
+            "CASSIE_BENCH_SOURCE_COMMIT": "campaign-head",
+            "CASSIE_BENCH_JOB_ID": "native-job",
+            "RUNNER_ARCH": "ARM64",
+        }
+        output_dir = Path("target/stress")
+
+        # Act
+        with (
+            patch.dict(os.environ, ambient, clear=True),
+            patch.object(workflow.subprocess, "check_output", return_value="source-head\n"),
+            patch.object(workflow.subprocess, "run") as run,
+        ):
+            for target in ("cassie-e2e::tier5_scaling_graph", "tier3_system_graph"):
+                workflow.run_target(target, "timed", "standard", output_dir, [graph, disk])
+            parent_profile = os.environ["CASSIE_BENCH_DEPLOYMENT_PROFILE_ID"]
+
+        # Assert
+        graph_run, disk_run = run.call_args_list
+        self.assertEqual(graph_run.args[0], workflow.cargo_command(graph, "timed", output_dir))
+        self.assertEqual(disk_run.args[0], workflow.cargo_command(disk, "timed", output_dir))
+        disk_env = disk_run.kwargs["env"]
+        self.assertEqual(disk_env, ambient | {
+            "STRESS_OUTPUT_DIR": str(output_dir.resolve()),
+            "STRESS_PROFILE": "default",
+        })
+        self.assertEqual(graph_run.kwargs["env"], disk_env | {
+            "CASSIE_BENCH_DEPLOYMENT_PROFILE_ID": "local-dev-graph-topology-memory-64m",
+        })
+        self.assertEqual(parent_profile, "native-linux-arm64-disk")
+
     def test_should_parse_all_and_selected_tiers(self) -> None:
         # Arrange / Act / Assert
         self.assertEqual(workflow.parse_tiers("all"), set(range(1, 7)))

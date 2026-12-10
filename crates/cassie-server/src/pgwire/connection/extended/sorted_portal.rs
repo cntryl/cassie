@@ -16,7 +16,7 @@ use super::{
     QueryResult, SessionState,
 };
 use crate::app::transport::portal::sorted::{
-    PreparedPortalOutput, SortSpillCancellation, SortSpillOffer,
+    PreparedPortalOutput, SortSpillOffer, SortSpillStageCancellation,
 };
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 
@@ -34,7 +34,7 @@ pub(super) enum Output {
 
 pub(super) struct Stage {
     lease: RetirementLease,
-    native: oneshot::Receiver<SortSpillCancellation>,
+    native: oneshot::Receiver<SortSpillStageCancellation>,
     #[cfg(all(test, feature = "scratch-held-write-test-hooks"))]
     probe_key: usize,
 }
@@ -131,15 +131,15 @@ impl Stage {
         let (result, native) = tokio::select! {
             biased;
             native = &mut self.native => {
-                if let Ok(native) = native {
-                    let guard = CancelWhileRunning::new(native.clone(), self.lease.clone(), None);
-                    let result = guard.wait(work, cancellation, native.deadline()).await;
+                if let Ok(SortSpillStageCancellation { native, active, deadline }) = native {
+                    let guard = CancelWhileRunning::new(native.clone(), self.lease.clone(), Some(active));
+                    let result = guard.wait(work, cancellation, deadline).await;
                     (result, Some(native))
                 } else {
                     (work.await, None)
                 }
             }
-            result = &mut work => (result, self.native.try_recv().ok()),
+            result = &mut work => (result, self.native.try_recv().ok().map(|stage| stage.native)),
         };
         let (mut result, controls) = result?;
         if let Output::Spilled(owner) = &mut result {
@@ -220,7 +220,7 @@ pub(super) async fn write_execute(
     }
     #[cfg(test)]
     let _pressure = test_hooks::resume_pressure(&cassie, controls);
-    let exposure = match owner.reader().expose_request_memory(controls) {
+    let _exposure = match owner.expose_execute_memory(controls) {
         Ok(exposure) => exposure,
         Err(error) => {
             owner
@@ -230,7 +230,6 @@ pub(super) async fn write_execute(
             return Err(ExtendedQueryError::cassie(&error));
         }
     };
-    owner.activate(&exposure);
     let mut owner = Some(owner);
     let result = send_pages(
         &cassie,

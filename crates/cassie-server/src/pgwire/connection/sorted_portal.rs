@@ -22,12 +22,13 @@ pub(super) struct Owner {
 }
 
 impl Owner {
-    pub(super) fn new(reader: SortedPortal, lease: RetirementLease) -> Self {
+    pub(super) fn new(mut reader: SortedPortal, lease: RetirementLease) -> Self {
+        let active = reader.take_initial_request_memory();
         Self {
             reader: Some(reader),
             lease,
             name: None,
-            active: None,
+            active,
             native: None,
             cancellation: None,
         }
@@ -54,8 +55,16 @@ impl Owner {
         self.reader.as_mut().expect("live sorted portal")
     }
 
-    pub(super) fn activate(&mut self, exposure: &ActiveSortSpillMemory) {
+    pub(super) fn expose_execute_memory(
+        &mut self,
+        controls: &QueryExecutionControls,
+    ) -> Result<ActiveSortSpillMemory, CassieError> {
+        if let Some(active) = self.active.as_ref() {
+            return Ok(active.clone());
+        }
+        let exposure = self.reader().expose_request_memory(controls)?;
         self.active = Some(exposure.clone());
+        Ok(exposure)
     }
 
     pub(super) fn suspend(&mut self) {

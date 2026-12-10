@@ -31,9 +31,25 @@ mod accounting_tests;
 pub struct SortSpillOffer {
     pub connection_controls: QueryExecutionControls,
     pub connection_slots: Arc<Semaphore>,
-    pub native_cancel: oneshot::Sender<SortSpillCancellation>,
+    pub native_cancel: oneshot::Sender<SortSpillStageCancellation>,
     pub binary_id: bool,
     pub frame_limit: usize,
+}
+
+/// Publishes cancellation and the original Execute's memory before native staging.
+#[doc(hidden)]
+pub struct SortSpillStageCancellation {
+    pub native: SortSpillCancellation,
+    pub active: ActiveSortSpillMemory,
+    pub deadline: Option<std::time::Instant>,
+}
+
+impl SortSpillStageCancellation {
+    /// Cancels an abandoned stage on a blocking worker with its request memory held.
+    pub fn cancel(self) {
+        self.native.cancel();
+        drop(self.active);
+    }
 }
 
 /// Retains transport capacity until a running native cancellation has completed.
@@ -41,17 +57,10 @@ pub struct SortSpillOffer {
 #[doc(hidden)]
 pub struct SortSpillCancellation {
     native: OrderedScratchCancellation,
-    deadline: Option<std::time::Instant>,
     _owner: Arc<Ownership>,
 }
 
 impl SortSpillCancellation {
-    /// The deadline of the admitted statement that opened this owner.
-    #[must_use]
-    pub const fn deadline(&self) -> Option<std::time::Instant> {
-        self.deadline
-    }
-
     /// Cancels the native operation and waits for its cleanup. Run on a blocking worker.
     pub fn cancel(self) {
         self.native.cancel();
@@ -97,6 +106,7 @@ pub struct SortedPortal {
     remaining: usize,
     ownership: Arc<Ownership>,
     _descriptor_memory: QueryMemoryReservation,
+    initial_memory: Option<ActiveSortSpillMemory>,
 }
 
 /// One active Execute's budget view over the retained native backing.
@@ -135,6 +145,12 @@ impl SortedPortal {
     #[must_use]
     pub const fn remaining(&self) -> usize {
         self.remaining
+    }
+
+    /// Transfers the stage's existing active request exposure to the initial Execute.
+    #[must_use]
+    pub fn take_initial_request_memory(&mut self) -> Option<ActiveSortSpillMemory> {
+        self.initial_memory.take()
     }
 
     /// Admits the native backing on this Execute's request budget.
@@ -348,7 +364,6 @@ pub(crate) fn stage(
         limits.memory_bytes.get(),
         size_of::<Ownership>() + 2 * size_of::<usize>(),
     )?)?;
-    let _query_owner_exposure = Exposure::reserve(controls, &allowance)?;
     let descriptor_bytes = columns.iter().try_fold(
         mul(columns.capacity(), size_of::<ColumnMeta>())?,
         |bytes, column| {
@@ -366,6 +381,7 @@ pub(crate) fn stage(
         _instance_permit: instance_permit,
         _connection_permit: connection_permit,
     });
+    let active = ActiveSortSpillMemory::reserve(controls, &owner)?;
     controls.check_interruption()?;
     let mut writer = cassie
         .midge
@@ -377,10 +393,13 @@ pub(crate) fn stage(
             cassie_storage::StorageError::Native(error) => native_error(error, controls),
             other => CassieError::from(other),
         })?;
-    let cancellation = SortSpillCancellation {
-        native: writer.cancellation_handle(),
+    let cancellation = SortSpillStageCancellation {
+        native: SortSpillCancellation {
+            native: writer.cancellation_handle(),
+            _owner: Arc::clone(&owner),
+        },
+        active: active.clone(),
         deadline: controls.deadline,
-        _owner: Arc::clone(&owner),
     };
     if offer.native_cancel.send(cancellation).is_err() {
         return Err(CassieError::QueryCanceled);
@@ -409,6 +428,7 @@ pub(crate) fn stage(
         remaining: rows,
         ownership: owner,
         _descriptor_memory: descriptor,
+        initial_memory: Some(active),
     })
 }
 

@@ -105,6 +105,25 @@ fn parse_admission_limit(
     Ok(permits.max(1))
 }
 
+pub(super) fn read_runtime_env_value(
+    key: &str,
+    value: Result<String, std::env::VarError>,
+) -> Option<String> {
+    match value {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotUnicode(value))
+            if matches!(
+                key,
+                PGWIRE_SORT_SPILL_MEMORY | PGWIRE_SORT_SPILL_DISK | PGWIRE_SORT_SPILL_OWNERS
+            ) =>
+        {
+            // Keep an explicitly malformed setting present for the numeric parser.
+            Some(value.to_string_lossy().into_owned())
+        }
+        Err(_) => None,
+    }
+}
+
 fn validate_sort_spill(limits: PgwireSortSpillLimits) -> Result<(), CassieRuntimeConfigError> {
     validate_admission_limit(PGWIRE_SORT_SPILL_OWNERS, limits.max_owners.get())?;
     if u64::try_from(limits.max_owners.get())

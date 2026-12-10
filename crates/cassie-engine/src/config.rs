@@ -446,7 +446,7 @@ impl CassieRuntimeConfig {
     ///
     /// Returns an error when an environment-provided setting is invalid.
     pub fn from_env() -> Result<Self, CassieRuntimeConfigError> {
-        Self::from_env_reader(|key| env::var(key).ok())
+        Self::from_env_reader(|key| limits::read_runtime_env_value(key, env::var(key)))
     }
 
     /// Loads configuration for the Cassie server binary and requires a root password.
@@ -457,7 +457,7 @@ impl CassieRuntimeConfig {
     ///
     /// Returns an error when the root password or other server configuration is invalid.
     pub fn from_server_env() -> Result<Self, CassieRuntimeConfigError> {
-        Self::from_server_env_reader(|key| env::var(key).ok())
+        Self::from_server_env_reader(|key| limits::read_runtime_env_value(key, env::var(key)))
     }
 
     fn from_server_env_reader(

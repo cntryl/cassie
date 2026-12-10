@@ -112,7 +112,7 @@ fn should_refuse_non_unicode_pgwire_sort_spill_settings() {
         DISK | OWNERS => Ok("1".to_owned()),
         _ => Err(std::env::VarError::NotPresent),
     };
-    let reader = |key| super::read_runtime_env_value(key, read_raw);
+    let reader = |key: &str| super::read_runtime_env_value(key, read_raw(key));
 
     // Act
     let embedded = CassieRuntimeConfig::from_env_reader(reader);

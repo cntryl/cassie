@@ -324,7 +324,7 @@ impl Cassie {
             data_epoch
                 .map_err(|error| CassieError::Storage(format!("load data epoch: {error}")))?,
         );
-        self.run_deferred_schema_cleanup()
+        self.run_startup_schema_cleanup()
             .map_err(|error| CassieError::Storage(format!("schema cleanup: {error}")))?;
         self.midge
             .replay_pending_schema_operations()

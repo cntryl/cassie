@@ -299,6 +299,17 @@ impl DatabasePublication {
         controls: Option<&PublicationWaitControls>,
         observer: &mut impl FnMut(PublicationBoundary),
     ) -> Result<ReentrantMutexGuard<'a, ()>, AdapterCommitError> {
+        let guard = self.lock_recovery_checked(gate, controls, observer)?;
+        self.ensure_not_retiring()?;
+        Ok(guard)
+    }
+
+    fn lock_recovery_checked<'a>(
+        &self,
+        gate: &'a ReentrantMutex<()>,
+        controls: Option<&PublicationWaitControls>,
+        observer: &mut impl FnMut(PublicationBoundary),
+    ) -> Result<ReentrantMutexGuard<'a, ()>, AdapterCommitError> {
         let guard = if let Some(controls) = controls {
             loop {
                 controls
@@ -320,12 +331,16 @@ impl DatabasePublication {
         if self.recovery_required.load(Ordering::Acquire) {
             return Err(AdapterCommitError::RecoveryRequired);
         }
+        Ok(guard)
+    }
+
+    fn ensure_not_retiring(&self) -> Result<(), AdapterCommitError> {
         if self.retiring.load(Ordering::Acquire) {
             return Err(AdapterCommitError::Cassie(CassieError::Unsupported(
                 "the database family is retiring".to_owned(),
             )));
         }
-        Ok(guard)
+        Ok(())
     }
 
     /// Called after collection gates, before opening an epoch-changing native transaction.
@@ -439,6 +454,27 @@ impl DatabasePublication {
                 &mut observe_publication_boundary,
             )
             .map_err(CassieError::from)?;
+        operation()
+    }
+
+    /// Checks the captured database identity under the same mutex used by DROP.
+    pub(super) fn with_current_cleanup_owner(
+        &self,
+        is_current: impl FnOnce() -> bool,
+        operation: impl FnOnce() -> Result<(), CassieError>,
+    ) -> Result<(), CassieError> {
+        let controls = CURRENT_CONTROLS.with(|slot| slot.borrow().clone());
+        let _guard = self
+            .lock_recovery_checked(
+                &self.mutex,
+                controls.as_ref(),
+                &mut observe_publication_boundary,
+            )
+            .map_err(CassieError::from)?;
+        if !is_current() {
+            return Ok(());
+        }
+        self.ensure_not_retiring().map_err(CassieError::from)?;
         operation()
     }
 

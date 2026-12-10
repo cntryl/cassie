@@ -83,6 +83,8 @@ impl Midge {
             #[cfg(any(test, feature = "storage-test-hooks"))]
             journal_observation::after_journal_check();
             let publication = self.prepare_index_for_publication(metadata)?;
+            #[cfg(test)]
+            isolation_tests::after_index_prepared();
             check_index_publication_failure_point()?;
             self.publish_prepared_index_locked(publication)?;
         }
@@ -309,3 +311,7 @@ impl Midge {
         self.has_prepared_index_publication(collection, index)
     }
 }
+
+#[cfg(test)]
+#[path = "index_isolation_tests.rs"]
+mod isolation_tests;

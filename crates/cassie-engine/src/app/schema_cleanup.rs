@@ -8,6 +8,21 @@ impl Cassie {
             // ones cannot be reclaimed through its private overlay.
             return Ok(());
         }
+        for cleanup in self.midge.pending_live_schema_cleanups()? {
+            if !self
+                .runtime
+                .has_active_schema_epoch_at_or_before(cleanup.blocked_by_epoch())
+            {
+                self.midge.complete_live_pending_schema_cleanup(&cleanup)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn run_startup_schema_cleanup(&self) -> Result<(), CassieError> {
+        if self.midge.defers_schema_cleanup() {
+            return Ok(());
+        }
         for cleanup in self.midge.pending_schema_cleanups()? {
             if self
                 .runtime
@@ -49,5 +64,41 @@ impl Cassie {
         let controls = self.runtime.query_controls(std::time::Instant::now());
         crate::executor::run_with_session_controls(self, Some(session), plan, Vec::new(), &controls)
             .map_err(CassieError::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::Cassie;
+    use crate::config::CassieRuntimeConfig;
+    use crate::midge::adapter::StorageOverlay;
+
+    #[test]
+    fn should_defer_startup_schema_cleanup_inside_an_active_ddl_scope() {
+        // Arrange
+        let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
+        cassie.startup().unwrap();
+        let overlay = Arc::new(parking_lot::Mutex::new(StorageOverlay::default()));
+        let scope = cassie
+            .midge
+            .enter_transactional_ddl_scope("postgres", overlay, true)
+            .unwrap();
+        cassie
+            .midge
+            .defer_drop_view("public.staged_view", 0)
+            .unwrap();
+        let staged = cassie.midge.pending_schema_cleanups().unwrap();
+
+        // Act
+        cassie.run_startup_schema_cleanup().unwrap();
+        let after = cassie.midge.pending_schema_cleanups().unwrap();
+        drop(scope);
+
+        // Assert
+        assert_eq!(staged.len(), 1);
+        assert_eq!(after, staged);
+        assert_eq!(cassie.midge.pending_schema_cleanups().unwrap(), Vec::new());
     }
 }

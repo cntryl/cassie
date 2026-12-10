@@ -119,3 +119,22 @@ and both records, and restore a validated backup or investigate the original
 index owner before any manual repair. Whether a cleanup/journal cycle can prevent
 recovery, and the cross-database scoped-overlay behavior remain open. Failure
 injection, restart, vector and rename witnesses are required before integration.
+
+## Database ownership during live publication and cleanup
+
+A new direct CREATE INDEX checks for observed prepared journals in the physical
+database that owns the target collection. It reads both current durable state
+and the active DDL overlay for that family. An observed journal there refuses
+the new publication with SQLSTATE `55P03`. Retry when the active publication
+finishes. If a durable journal remains, restart for sorted recovery. Startup
+still checks all registered databases and replays their prepared journals in
+the existing deterministic order. The collection gate and recovery quarantine
+remain in effect.
+
+A live deferred schema cleanup pass captures the physical owner of each
+database before scanning. If another command retires or replaces one of those
+owners, the pass skips that owner's remaining work. Before applying a captured
+marker, cleanup verifies the same physical owner under its publication gate.
+A replacement database's markers and objects stay with that replacement. Read
+or cleanup errors for a current owner remain errors. Startup still uses its
+strict cleanup scan and the persisted marker format is unchanged.

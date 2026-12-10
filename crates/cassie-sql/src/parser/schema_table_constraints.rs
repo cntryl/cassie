@@ -316,9 +316,9 @@ fn parse_table_constraint_body(
 
 // The explicit default produces the same constraint declaration as an omitted suffix.
 fn is_immediate_primary_key_timing(raw: &str) -> bool {
-    let start = super::lexical::separator_end(raw, 0);
-    super::lexical::pattern_end(raw, start, "not deferrable")
-        .is_some_and(|end| super::lexical::separator_end(raw, end) == raw.len())
+    let start = crate::parser::lexical::separator_end(raw, 0);
+    crate::parser::lexical::pattern_end(raw, start, "not deferrable")
+        .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len())
 }
 
 fn parse_unique_nulls_policy(raw: &str) -> Result<(bool, &str), SqlError> {

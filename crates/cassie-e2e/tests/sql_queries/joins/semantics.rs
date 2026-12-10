@@ -884,3 +884,6 @@ fn should_execute_from_subquery_query() {
         let _ = std::fs::remove_dir_all(path);
     });
 }
+
+#[path = "indexed_owner_top_k.rs"]
+mod indexed_owner_top_k;

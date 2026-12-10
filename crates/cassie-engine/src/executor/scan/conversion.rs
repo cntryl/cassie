@@ -76,6 +76,15 @@ pub(super) fn visit_full_document(
     controls: &QueryExecutionControls,
     visit: &mut impl FnMut(&super::BatchRow) -> Result<(), QueryError>,
 ) -> Result<(), QueryError> {
+    let (_memory, row) = own_full_document(document, schema, controls)?;
+    visit(&row)
+}
+
+pub(crate) fn own_full_document(
+    document: &DocumentRef,
+    schema: Option<&CollectionSchema>,
+    controls: &QueryExecutionControls,
+) -> Result<(QueryMemoryReservation, super::BatchRow), QueryError> {
     check_controls(controls)?;
     let mut memory = controls.reserve_query_memory(
         accounting::full_document_identifier_scratch(document, schema)?,
@@ -84,7 +93,7 @@ pub(super) fn visit_full_document(
     check_controls(controls)?;
     let row = super::hydrate_character_arrays(document_to_row(document, schema), controls)?;
     check_controls(controls)?;
-    visit(&row)
+    Ok((memory, row))
 }
 
 pub(super) fn projected_value_heap(

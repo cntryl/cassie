@@ -10,7 +10,10 @@ use super::{
 };
 use crate::adapter::column_store::validation as column_validation;
 use crate::adapter::CassieError;
-use crate::adapter::{DocumentRef, Midge, StorageRequestContext};
+use crate::adapter::{
+    AdapterTransaction, DocumentRef, Midge, StatementRowStoreIndex, StorageRequestContext,
+};
+use crate::row_blob::RowSchema;
 use cassie_core::request::accounted::json;
 use cassie_core::request::RequestMemoryReservation;
 use cassie_core::types::DataType;
@@ -582,13 +585,24 @@ impl Midge {
         }
 
         let tx = self.begin_data_readonly_tx_for(&collection)?;
+        self.read_row_store_document(&tx, &collection, &row_schema, id, controls)
+    }
+
+    fn read_row_store_document(
+        &self,
+        tx: &AdapterTransaction,
+        collection: &str,
+        row_schema: &RowSchema,
+        id: &str,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
         let row_key = Self::row_key(row_schema.relation_id, id);
         let mut raw = tx.get(&row_key).map_err(CassieError::from)?;
         record_controlled_read(self, controls)?;
         let raw_key_bytes = if raw.is_some() {
             row_key.len()
         } else {
-            let legacy_key = Self::doc_key(&collection, id);
+            let legacy_key = Self::doc_key(collection, id);
             raw = tx.get(&legacy_key).map_err(CassieError::from)?;
             record_controlled_read(self, controls)?;
             legacy_key.len()
@@ -597,14 +611,14 @@ impl Midge {
             return Ok(None);
         };
         let retained_bytes = super::super::streaming_scans::provisional_controlled_document_bytes(
-            &row_schema,
+            row_schema,
             None,
             false,
             raw_key_bytes,
             raw.len(),
         )?;
         let memory = controls.reserve(retained_bytes)?;
-        let payload = super::decode_row_with_hooks(&row_schema, &raw, tx.value_hooks())?;
+        let payload = super::decode_row_with_hooks(row_schema, &raw, tx.value_hooks())?;
         controls.check_interruption()?;
         Ok(Some(ControlledRetrievalDocument {
             document: DocumentRef {
@@ -613,6 +627,29 @@ impl Midge {
             },
             memory,
         }))
+    }
+}
+
+impl StatementRowStoreIndex<'_> {
+    /// Read one authoritative row using this index's pinned physical owner.
+    ///
+    /// # Errors
+    /// Returns a storage, decode, or request-control error.
+    #[doc(hidden)]
+    pub fn read_document(
+        &self,
+        id: &str,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
+        controls.check_interruption()?;
+        self.midge.publication.ensure_recovered()?;
+        self.midge.read_row_store_document(
+            &self.tx,
+            self.collection,
+            &self.schema.value,
+            id,
+            controls,
+        )
     }
 }
 

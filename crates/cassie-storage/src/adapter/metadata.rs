@@ -22,6 +22,10 @@ mod object_ids;
 #[path = "metadata/retention.rs"]
 mod retention;
 
+#[path = "metadata/statement_index.rs"]
+mod statement_index;
+pub use statement_index::StatementRowStoreIndex;
+
 impl Midge {
     pub(super) fn collection_generation_key(collection: &str) -> Vec<u8> {
         key_encoding::collection_generation_key(collection)

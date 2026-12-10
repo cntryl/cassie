@@ -192,11 +192,69 @@ fn should_fetch_uncovered_child_payload_from_the_cursor_snapshot() {
     let fx = Fixture::selected();
     fx.sql("INSERT INTO users VALUES (0, 'owner')");
     fx.sql("INSERT INTO orders_1 VALUES ('selected', 0, 1)");
-    let (entered, captured) = mpsc::channel();
-    let (release, resumed) = mpsc::channel();
+    // Act
+    let (original, observed) = pause_before_child_fetch(&fx, || {
+        let writer = fx.cassie.create_session("root", None);
+        fx.cassie
+            .execute_sql(
+                &writer,
+                "UPDATE orders_1 SET total = 9 WHERE id = 'selected'",
+                vec![],
+            )
+            .expect("independent write committed before point fetch");
+    });
+    let fresh = fx.sql(QUERY);
+
+    // Assert
+    assert_eq!(original.rows(), [row("selected", "owner", 1)]);
+    assert_eq!(fresh.rows(), [row("selected", "owner", 9)]);
+    assert_eq!(
+        observed.expect("original used owner prefix").child_fetches,
+        1
+    );
+}
+
+#[test]
+fn should_read_the_pinned_row_layout_after_a_published_storage_conversion() {
+    // Arrange
+    let fx = Fixture::selected();
+    fx.sql("INSERT INTO users VALUES (0, 'owner')");
+    fx.sql("INSERT INTO orders_1 VALUES ('selected', 0, 1)");
 
     // Act
-    let (original, observed) = std::thread::scope(|scope| {
+    let (original, observed) = pause_before_child_fetch(&fx, || {
+        // The SQL command owns a catalog publication fence. Convert through
+        // the direct adapter so actual storage metadata changes during it.
+        let mode = crate::catalog::CollectionStorageMode::ColumnStore;
+        let report = fx
+            .cassie
+            .midge
+            .convert_collection_storage_mode("orders_1", mode, &mut |_| Ok(()))
+            .unwrap()
+            .expect("publish a physical layout conversion");
+        assert_eq!(report.rows, 1);
+        assert!(fx
+            .cassie
+            .midge
+            .collection_uses_column_store("orders_1")
+            .unwrap());
+    });
+
+    // Assert
+    assert_eq!(original.rows(), [row("selected", "owner", 1)]);
+    assert_eq!(
+        observed.expect("original used owner prefix").child_fetches,
+        1
+    );
+}
+
+fn pause_before_child_fetch(
+    fx: &Fixture,
+    while_paused: impl FnOnce(),
+) -> (QueryResult, Option<Observation>) {
+    let (entered, captured) = mpsc::channel();
+    let (release, resumed) = mpsc::channel();
+    std::thread::scope(|scope| {
         let read = scope.spawn(|| {
             BEFORE_FETCH.with(|slot| {
                 slot.replace(Some(Box::new(move || {
@@ -210,23 +268,8 @@ fn should_fetch_uncovered_child_payload_from_the_cursor_snapshot() {
         captured
             .recv_timeout(GUARD)
             .expect("real child index entry before point decode");
-        let writer = fx.cassie.create_session("root", None);
-        let update = fx.cassie.execute_sql(
-            &writer,
-            "UPDATE orders_1 SET total = 9 WHERE id = 'selected'",
-            vec![],
-        );
+        while_paused();
         release.send(()).unwrap();
-        update.expect("independent write committed before point fetch");
         read.join().unwrap()
-    });
-    let fresh = fx.sql(QUERY);
-
-    // Assert
-    assert_eq!(original.rows(), [row("selected", "owner", 1)]);
-    assert_eq!(fresh.rows(), [row("selected", "owner", 9)]);
-    assert_eq!(
-        observed.expect("original used owner prefix").child_fetches,
-        1
-    );
+    })
 }

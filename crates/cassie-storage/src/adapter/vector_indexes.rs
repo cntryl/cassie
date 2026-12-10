@@ -440,12 +440,15 @@ impl Midge {
         collection: &str,
         built_generation: u64,
     ) -> Result<(), CassieError> {
+        let query = Query::new().prefix(Self::vector_index_collection_prefix(collection).into());
+        let indexes = Self::decode_vector_index_definitions(collect_scan(
+            tx.scan(&query).map_err(CassieError::from)?,
+        )?);
+        if indexes.is_empty() {
+            return Ok(());
+        }
         let row_schema = self.row_schema(collection)?;
-        for index in self
-            .list_vector_index_definitions_canonical()?
-            .into_iter()
-            .filter(|index| index.collection == collection)
-        {
+        for index in indexes {
             let field_id = vector_field_id(&row_schema, &index.field)?;
             let key = Self::vector_index_state_key(row_schema.relation_id, field_id);
             let Some(raw) = tx.get(&key).map_err(CassieError::from)? else {

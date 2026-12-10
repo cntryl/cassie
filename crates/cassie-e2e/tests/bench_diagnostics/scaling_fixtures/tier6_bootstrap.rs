@@ -12,7 +12,7 @@ use tokio_postgres::NoTls;
 
 use super::tier6_bootstrap_config::resolve_config;
 use super::tier6_indexed_fixture::Fixture;
-use super::tier6_transport_fixture::TransportFixture;
+use super::tier6_transport_fixture::{TransportFixture, MAX_RESULT_ROWS};
 use super::workloads::{
     http_transport_document_create_get_delete, pgwire_transport_binary_query,
     pgwire_transport_connection_churn, pgwire_transport_extended_query, runtime, BenchContext,
@@ -68,7 +68,7 @@ fn should_authenticate_the_unset_password_transport_fixture() {
             BenchContext::start(Cassie::new_in_memory_with_config(config)?, PathBuf::new())?;
         context.cassie.execute_sql(
             &context.session,
-            "CREATE TABLE bench_documents (id TEXT PRIMARY KEY, title TEXT, score INT)",
+            "CREATE TABLE bench_documents (id TEXT, title TEXT, body TEXT, score INT, status TEXT, embedding VECTOR(3))",
             vec![],
         )?;
         context.cassie.execute_sql(
@@ -94,6 +94,10 @@ fn should_authenticate_the_unset_password_transport_fixture() {
 
         // Assert
         assert!(fixture.context.cassie.rest_tls_enabled());
+        assert_eq!(
+            fixture.context.cassie.runtime().limits().max_result_rows,
+            MAX_RESULT_ROWS
+        );
         assert_eq!((extended, binary, churn, http_operations), (1, 1, 1, 3));
         assert!(TcpStream::connect(pgwire_addr).is_err());
         assert!(TcpStream::connect(http_addr).is_err());
@@ -127,7 +131,13 @@ fn should_preserve_the_indexed_fixture_credential_across_reopen() {
 
         // Act
         let primary = authenticate(address, &supplied).await;
-        drop(writer);
+        let right = fixture.connect().await;
+        let first_reader = right
+            .query_one("SELECT marker FROM soak_auth_probe", &[])
+            .await
+            .unwrap()
+            .get::<_, String>(0);
+        drop((writer, right));
         fixture.shutdown().await;
         let (listener, address) = bound_listener().await;
         let (reopened, reader) = Fixture::open(&path, &config, ready(Ok(listener)))
@@ -144,8 +154,13 @@ fn should_preserve_the_indexed_fixture_credential_across_reopen() {
 
         // Assert
         assert_eq!(
-            (primary.as_str(), recovered.as_str(), marker.as_str()),
-            ("retained", "retained", "retained")
+            (
+                primary.as_str(),
+                first_reader.as_str(),
+                recovered.as_str(),
+                marker.as_str()
+            ),
+            ("retained", "retained", "retained", "retained")
         );
     });
 }

@@ -1,17 +1,21 @@
 use std::time::{Duration, Instant};
 
-use cassie::types::Value;
+use cassie::{config::CassieRuntimeConfig, types::Value};
+use fixture::{TransportFixture, MAX_RESULT_ROWS};
 
 const TRANSPORT_QUERY_SQL: &str =
     "SELECT id, title FROM bench_documents WHERE title = $1 ORDER BY id ASC LIMIT 20";
-const TIER6_MAX_RESULT_ROWS: usize = 64;
 
+#[path = "tier6_soak_transport/fixture.rs"]
+mod fixture;
 #[path = "support/fixture_dir.rs"]
 mod fixture_dir;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 #[path = "support/stress.rs"]
 pub mod stress;
+#[path = "support/tier6_bootstrap_config.rs"]
+mod tier6_bootstrap_config;
 #[path = "support/workloads.rs"]
 mod workloads;
 
@@ -40,28 +44,31 @@ fn main() {
         .map(|material| material.directory().to_path_buf());
     let runtime = workloads::runtime();
     let setup_started = Instant::now();
-    let context = runtime
-        .block_on(workloads::scalar_context(
-            "tier6-soak-transport-10k",
+    let path = workloads::benchmark_data_dir("tier6-soak-transport-10k");
+    let _fixture_dir = fixture_dir::FixtureDir::new(&path);
+    workloads::configure_benchmark_environment();
+    let config = CassieRuntimeConfig::from_env().expect("load transport soak configuration");
+    let fixture = TransportFixture::prepare(config, |config| {
+        workloads::scalar_context_in_dir_with_config(
+            path,
             10_000,
             workloads::ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
-            TIER6_MAX_RESULT_ROWS,
-        ))
-        .expect("transport soak fixture");
-    // Removes the fixture even when a later assertion panics.
-    let _fixture_dir = fixture_dir::FixtureDir::new(context.data_dir.clone());
+            MAX_RESULT_ROWS,
+            config,
+            |_| {},
+        )
+    })
+    .expect("transport soak fixture");
     let preflight = workloads::assert_explain_contains(
-        &context,
+        &fixture.context,
         TRANSPORT_QUERY_SQL,
         vec![Value::String("title-1".to_string())],
         "bench_documents_title_idx",
     );
-    let pgwire = runtime
-        .block_on(workloads::pgwire_transport_for_context(&context))
-        .expect("transport soak pgwire listener");
-    let http = runtime
-        .block_on(workloads::http_transport_context(&context))
-        .expect("transport soak HTTP listener");
+    let (pgwire, http) = runtime
+        .block_on(fixture.start_listeners())
+        .expect("transport soak listeners");
+    let context = fixture.context;
     let case = case
         .metadata(
             "setup_time_ns",
@@ -72,10 +79,7 @@ fn main() {
         .metadata("trust_class", "diagnostic")
         .metadata("measurement_shape", "non_stationary_transport_churn")
         .metadata("max_active_sessions", "4")
-        .metadata(
-            "configured_max_result_rows",
-            TIER6_MAX_RESULT_ROWS.to_string(),
-        )
+        .metadata("configured_max_result_rows", MAX_RESULT_ROWS.to_string())
         .metadata(
             "query_memory_budget_bytes",
             workloads::ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES.to_string(),
@@ -173,8 +177,8 @@ fn run_transport_sample(
 
 fn assert_result_cardinality_within_bound(cardinality: usize) -> usize {
     assert!(
-        cardinality <= TIER6_MAX_RESULT_ROWS,
-        "transport soak result cardinality {cardinality} exceeded configured bound {TIER6_MAX_RESULT_ROWS}"
+        cardinality <= MAX_RESULT_ROWS,
+        "transport soak result cardinality {cardinality} exceeded configured bound {MAX_RESULT_ROWS}"
     );
     cardinality
 }

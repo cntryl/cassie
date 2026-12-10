@@ -2,98 +2,27 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cassie::shutdown::Shutdown;
-use cassie::{app::Cassie, config::CassieRuntimeConfig, types::Value};
+use cassie::{config::CassieRuntimeConfig, types::Value};
+use fixture::{Fixture, OPERATION_TIMEOUT};
 use tokio::net::TcpListener;
-use tokio_postgres::{Client, NoTls};
+use tokio_postgres::Client;
 
+#[path = "tier6_soak_indexed_recovery/fixture.rs"]
+mod fixture;
 #[path = "support/fixture_dir.rs"]
 mod fixture_dir;
 #[path = "support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 #[path = "support/stress.rs"]
 pub mod stress;
+#[path = "support/tier6_bootstrap_config.rs"]
+mod tier6_bootstrap_config;
 
 const INSERT: &str = "INSERT INTO soak_events (lane, seq, marker) VALUES ($1, $2, $3)";
 const LOOKUP: &str = "SELECT lane, seq FROM soak_events WHERE marker = $1";
 const FLUSH_INTERVAL: Duration = Duration::from_secs(5);
-const OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 
-struct Fixture {
-    cassie: Arc<Cassie>,
-    address: std::net::SocketAddr,
-    shutdown: Arc<Shutdown>,
-    server: tokio::task::JoinHandle<Result<(), cassie::app::CassieError>>,
-}
-
-impl Fixture {
-    async fn open(path: &Path) -> Self {
-        let config = CassieRuntimeConfig::from_env().expect("load Cassie benchmark configuration");
-        let cassie = Arc::new(
-            Cassie::new_local_with_data_dir_and_config(path, config.clone())
-                .expect("open local indexed soak database"),
-        );
-        cassie.startup().expect("recover indexed soak database");
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind pgwire");
-        let address = listener.local_addr().expect("pgwire address");
-        let shutdown = Arc::new(Shutdown::new());
-        let server = tokio::spawn(cassie::pgwire::server::run_with_listener_and_shutdown(
-            listener,
-            cassie.clone(),
-            config,
-            shutdown.clone(),
-        ));
-        Self {
-            cassie,
-            address,
-            shutdown,
-            server,
-        }
-    }
-
-    async fn connect(&self) -> Client {
-        let config = CassieRuntimeConfig::from_env().expect("load pgwire client configuration");
-        let (client, connection) = tokio_postgres::Config::new()
-            .host("127.0.0.1")
-            .port(self.address.port())
-            .user("root")
-            .dbname(&config.database)
-            .password(&config.password)
-            .connect_timeout(OPERATION_TIMEOUT)
-            .connect(NoTls)
-            .await
-            .expect("connect indexed soak client");
-        tokio::spawn(async move { connection.await.expect("drive indexed soak connection") });
-        client
-    }
-
-    async fn shutdown(self) {
-        self.shutdown.request();
-        tokio::time::timeout(OPERATION_TIMEOUT, self.server)
-            .await
-            .expect("pgwire shutdown deadline")
-            .expect("join pgwire server")
-            .expect("stop pgwire server");
-        tokio::time::timeout(OPERATION_TIMEOUT, async {
-            while Arc::strong_count(&self.cassie) != 1 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("drain pgwire handlers before closing storage");
-        assert_eq!(
-            self.cassie.metrics()["pgwire"]["active_sessions"].as_u64(),
-            Some(0)
-        );
-        self.cassie.shutdown();
-        let storage = self.cassie.midge.clone();
-        drop(self.cassie);
-        tokio::task::spawn_blocking(move || storage.shutdown_owned_for_test(OPERATION_TIMEOUT))
-            .await
-            .expect("join storage shutdown")
-            .expect("shut down storage and release its writer lease");
-    }
-
+impl Fixture<'_> {
     fn assert_index_lookup(&self) {
         let session = self.cassie.create_session("root", None);
         let plan = self
@@ -169,9 +98,8 @@ struct Traffic {
 }
 
 impl Traffic {
-    async fn seed(fixture: &Fixture) -> Self {
-        let (left, right, reader) =
-            tokio::join!(fixture.connect(), fixture.connect(), fixture.connect());
+    async fn seed(fixture: &Fixture<'_>, left: Client) -> Self {
+        let (right, reader) = tokio::join!(fixture.connect(), fixture.connect());
         for statement in [
             "CREATE TABLE soak_events (lane INT NOT NULL, seq BIGINT NOT NULL, marker TEXT NOT NULL, PRIMARY KEY (lane, seq))",
             "CREATE INDEX soak_events_marker_idx ON soak_events (marker)",
@@ -199,7 +127,11 @@ impl Traffic {
         }
     }
 
-    async fn measure(&mut self, fixture: &Fixture, duration: Duration) -> stress::ExternalSample {
+    async fn measure(
+        &mut self,
+        fixture: &Fixture<'_>,
+        duration: Duration,
+    ) -> stress::ExternalSample {
         let started = Instant::now();
         let initial_seq = self.next_seq;
         while started.elapsed() < duration || self.next_seq == initial_seq {
@@ -234,13 +166,15 @@ impl Traffic {
     }
 }
 
-async fn verify_reopen(fixture: Fixture, traffic: Traffic, path: &Path) {
+async fn verify_reopen(fixture: Fixture<'_>, traffic: Traffic, path: &Path) {
+    let config = fixture.config;
     let seq = traffic.next_seq;
     drop(traffic);
     fixture.shutdown().await;
-    let reopened = Fixture::open(path).await;
+    let (reopened, reader) = Fixture::open(path, config, TcpListener::bind("127.0.0.1:0"))
+        .await
+        .expect("reopen the indexed soak fixture");
     reopened.assert_index_lookup();
-    let reader = reopened.connect().await;
     for lane in [1_i32, 2] {
         let row = reader
             .query_one(
@@ -271,11 +205,10 @@ fn main() {
         "CASSIE_QUERY_MEMORY_BUDGET_BYTES",
         (64 * 1024 * 1024).to_string(),
     );
-    std::env::set_var("CASSIE_ROOT_PASSWORD", uuid::Uuid::new_v4().to_string());
-    let memory_limit = CassieRuntimeConfig::from_env()
-        .expect("load benchmark limits")
-        .limits
-        .query_memory_budget_bytes;
+    let config = tier6_bootstrap_config::resolve_config(
+        CassieRuntimeConfig::from_env().expect("load benchmark limits"),
+    );
+    let memory_limit = config.limits.query_memory_budget_bytes;
     let mut runner = stress::runner(
         performance_benchmarks::BenchmarkTier::Tier6,
         "tier6_soak_indexed_recovery",
@@ -301,8 +234,14 @@ fn main() {
         let path =
             std::env::temp_dir().join(format!("cassie-indexed-soak-{}", uuid::Uuid::new_v4()));
         let _directory = fixture_dir::FixtureDir::new(&path);
-        let fixture = runtime.block_on(Fixture::open(&path));
-        let mut traffic = runtime.block_on(Traffic::seed(&fixture));
+        let (fixture, left) = runtime
+            .block_on(Fixture::open(
+                &path,
+                &config,
+                TcpListener::bind("127.0.0.1:0"),
+            ))
+            .expect("open the indexed soak fixture");
+        let mut traffic = runtime.block_on(Traffic::seed(&fixture, left));
         let evidence = Arc::downgrade(&fixture.cassie);
         let case = case
             .preflight_evidence("index_seek", "none")

@@ -186,9 +186,9 @@
     ],
     "files": 1938,
     "rust_files": 1899,
-    "rust_test_declarations": 12152,
+    "rust_test_declarations": 12154,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12179,
+    "registered_rust_instances": 12181,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -8190,11 +8190,73 @@
       }
     },
     {
+      "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_start_the_transport_fixture_with_an_empty_bootstrap_password",
+      "name": "should_start_the_transport_fixture_with_an_empty_bootstrap_password",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "line": 67,
+      "end_line": 134,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::transport::should_start_the_transport_fixture_with_an_empty_bootstrap_password"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/transport.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_preserve_the_supplied_transport_bootstrap_password",
+      "name": "should_preserve_the_supplied_transport_bootstrap_password",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
+      "line": 137,
+      "end_line": 193,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::transport::should_preserve_the_supplied_transport_bootstrap_password"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/transport.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_release_transport_storage_after_the_listeners_close",
       "name": "should_release_transport_storage_after_the_listeners_close",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
-      "line": 61,
-      "end_line": 125,
+      "line": 196,
+      "end_line": 260,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8224,8 +8286,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_release_partly_started_transport_storage_when_http_login_fails",
       "name": "should_release_partly_started_transport_storage_when_http_login_fails",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
-      "line": 128,
-      "end_line": 187,
+      "line": 263,
+      "end_line": 322,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8255,8 +8317,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_remove_transport_storage_when_scalar_setup_fails",
       "name": "should_remove_transport_storage_when_scalar_setup_fails",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
-      "line": 190,
-      "end_line": 217,
+      "line": 325,
+      "end_line": 352,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8286,8 +8348,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_keep_transport_files_while_another_native_owner_is_live",
       "name": "should_keep_transport_files_while_another_native_owner_is_live",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
-      "line": 220,
-      "end_line": 243,
+      "line": 355,
+      "end_line": 378,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8317,8 +8379,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_keep_partial_scalar_files_while_another_native_owner_is_live",
       "name": "should_keep_partial_scalar_files_while_another_native_owner_is_live",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
-      "line": 246,
-      "end_line": 272,
+      "line": 381,
+      "end_line": 407,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8348,8 +8410,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_keep_native_files_when_local_construction_fails_before_observation",
       "name": "should_keep_native_files_when_local_construction_fails_before_observation",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
-      "line": 275,
-      "end_line": 305,
+      "line": 410,
+      "end_line": 440,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -8379,8 +8441,8 @@
       "id": "tests/bench_diagnostics/scaling_fixtures/transport.rs::should_remove_the_empty_directory_when_local_construction_refuses_configuration",
       "name": "should_remove_the_empty_directory_when_local_construction_refuses_configuration",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
-      "line": 308,
-      "end_line": 330,
+      "line": 443,
+      "end_line": 465,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -378525,9 +378587,9 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 330,
-      "sha256": "ad96cba208f0a603522fe115284de9058d7e807f2d407b1e90e9f28a4a6e1251",
-      "test_declarations": 7,
+      "lines": 465,
+      "sha256": "d0043a98589fd1ccf819241b7128f0b825e9d4b0bf39917eab40e1a34c81f2eb",
+      "test_declarations": 9,
       "registered_suites": [
         "bench_diagnostics"
       ],

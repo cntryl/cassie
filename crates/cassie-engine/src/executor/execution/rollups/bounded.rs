@@ -1,4 +1,4 @@
-//! The registered hourly RowStore rollup can fold a complete source in place.
+//! The registered hourly `RowStore` rollup can fold a complete source in place.
 
 use super::{
     aggregate_exec, scan, Batch, Cassie, DataType, Expr, FunctionCall, FunctionMeta, HashMap,

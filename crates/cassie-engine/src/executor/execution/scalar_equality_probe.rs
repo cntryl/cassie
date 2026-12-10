@@ -59,15 +59,30 @@ pub(super) fn probe_scalar_equality(
         );
         probe_values.push(counterpart);
     }
+    probe_scalar_index_prefixes(
+        cassie,
+        &index,
+        probe_values.into_iter().map(|value| vec![value]),
+        controls,
+    )
+    .map(Some)
+}
+
+pub(super) fn probe_scalar_index_prefixes(
+    cassie: &Cassie,
+    index: &crate::catalog::IndexMeta,
+    prefixes: impl IntoIterator<Item = Vec<serde_json::Value>>,
+    controls: &QueryExecutionControls,
+) -> Result<ControlledScalarCandidates, QueryError> {
     let mut ids = HashSet::new();
-    let mut memory = Vec::with_capacity(probe_values.len() * 2);
-    for value in probe_values {
+    let mut memory = Vec::new();
+    for equality_prefix in prefixes {
         let hits = cassie
             .midge
             .scan_scalar_index_controlled(
-                &index,
+                index,
                 &crate::midge::adapter::ScalarIndexScanRequest {
-                    equality_prefix: vec![value],
+                    equality_prefix,
                     ..crate::midge::adapter::ScalarIndexScanRequest::default()
                 },
                 &controls.storage_request(),
@@ -87,7 +102,7 @@ pub(super) fn probe_scalar_equality(
         ));
         memory.push(id_memory);
     }
-    Ok(Some(ControlledScalarCandidates { ids, memory }))
+    Ok(ControlledScalarCandidates { ids, memory })
 }
 
 /// The JSON form of a literal or bound parameter, when it has one.

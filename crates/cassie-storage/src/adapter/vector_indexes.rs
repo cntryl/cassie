@@ -440,12 +440,12 @@ impl Midge {
         collection: &str,
         built_generation: u64,
     ) -> Result<(), CassieError> {
+        let indexes = Self::collection_vector_index_definitions_in_tx(tx, collection)?;
+        if indexes.is_empty() {
+            return Ok(());
+        }
         let row_schema = self.row_schema(collection)?;
-        for index in self
-            .list_vector_index_definitions_canonical()?
-            .into_iter()
-            .filter(|index| index.collection == collection)
-        {
+        for index in indexes {
             let field_id = vector_field_id(&row_schema, &index.field)?;
             let key = Self::vector_index_state_key(row_schema.relation_id, field_id);
             let Some(raw) = tx.get(&key).map_err(CassieError::from)? else {
@@ -546,20 +546,31 @@ impl Midge {
         Ok(out)
     }
 
-    pub(super) fn list_vector_index_definitions_canonical(
+    fn list_vector_index_definitions_canonical(
         &self,
-    ) -> Result<Vec<crate::embeddings::VectorIndexRecord>, CassieError> {
+    ) -> Result<Vec<VectorIndexRecord>, CassieError> {
         let entries = self.scan_database_families(&Self::vector_index_prefix())?;
-        let mut out = Vec::with_capacity(entries.len());
+        Ok(Self::decode_vector_index_definitions(entries))
+    }
 
-        for (_key, raw_value) in entries {
-            let Ok(record) = serde_json::from_slice(&raw_value) else {
-                continue;
-            };
-            out.push(record);
-        }
+    pub(super) fn collection_vector_index_definitions_in_tx(
+        tx: &super::AdapterTransaction,
+        collection: &str,
+    ) -> Result<Vec<VectorIndexRecord>, CassieError> {
+        let query = Query::new().prefix(Self::vector_index_collection_prefix(collection).into());
+        let entries = collect_scan(tx.scan(&query).map_err(CassieError::from)?)?;
+        let mut indexes = Self::decode_vector_index_definitions(entries);
+        indexes.retain(|index| index.collection == collection);
+        Ok(indexes)
+    }
 
-        Ok(out)
+    fn decode_vector_index_definitions(
+        entries: Vec<super::RawStorageEntry>,
+    ) -> Vec<VectorIndexRecord> {
+        entries
+            .into_iter()
+            .filter_map(|(_, raw)| serde_json::from_slice(&raw).ok())
+            .collect()
     }
 
     fn hydrate_vector_index_state(

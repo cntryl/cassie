@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1943,
-    "rust_files": 1904,
-    "rust_test_declarations": 12169,
+    "files": 1944,
+    "rust_files": 1905,
+    "rust_test_declarations": 12179,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12196,
+    "registered_rust_instances": 12206,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -8587,6 +8587,99 @@
         "category": "semantics",
         "directory": "tests/bench_diagnostics/semantics",
         "file": "tests/bench_diagnostics/semantics/tier2_column_codec.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs::should_authenticate_the_unset_password_transport_fixture",
+      "name": "should_authenticate_the_unset_password_transport_fixture",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs",
+      "line": 58,
+      "end_line": 113,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::tier6_bootstrap::should_authenticate_the_unset_password_transport_fixture"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/tier6_bootstrap.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs::should_preserve_the_indexed_fixture_credential_across_reopen",
+      "name": "should_preserve_the_indexed_fixture_credential_across_reopen",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs",
+      "line": 116,
+      "end_line": 174,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::tier6_bootstrap::should_preserve_the_indexed_fixture_credential_across_reopen"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/tier6_bootstrap.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs::should_return_the_indexed_fixture_startup_error_from_its_bound_listener",
+      "name": "should_return_the_indexed_fixture_startup_error_from_its_bound_listener",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs",
+      "line": 177,
+      "end_line": 214,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::tier6_bootstrap::should_return_the_indexed_fixture_startup_error_from_its_bound_listener"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/tier6_bootstrap.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -284074,11 +284167,42 @@
       }
     },
     {
+      "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_intersect_a_composite_prefix_with_an_independent_index_before_fetching_rows",
+      "name": "should_intersect_a_composite_prefix_with_an_independent_index_before_fetching_rows",
+      "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+      "line": 237,
+      "end_line": 293,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "keyed_dml_lookup::should_intersect_a_composite_prefix_with_an_independent_index_before_fetching_rows"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_match_the_scan_path_for_keyed_statements",
       "name": "should_match_the_scan_path_for_keyed_statements",
       "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
-      "line": 266,
-      "end_line": 293,
+      "line": 325,
+      "end_line": 352,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -284108,8 +284232,8 @@
       "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_match_the_scan_path_inside_open_transactions",
       "name": "should_match_the_scan_path_inside_open_transactions",
       "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
-      "line": 315,
-      "end_line": 347,
+      "line": 374,
+      "end_line": 406,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -284139,8 +284263,8 @@
       "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_scan_for_a_table_changed_by_the_open_transaction",
       "name": "should_scan_for_a_table_changed_by_the_open_transaction",
       "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
-      "line": 350,
-      "end_line": 387,
+      "line": 409,
+      "end_line": 446,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -284167,11 +284291,42 @@
       }
     },
     {
+      "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_delete_one_owner_within_a_shared_generation_after_staging_changes",
+      "name": "should_delete_one_owner_within_a_shared_generation_after_staging_changes",
+      "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+      "line": 449,
+      "end_line": 522,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "keyed_dml_lookup::should_delete_one_owner_within_a_shared_generation_after_staging_changes"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_match_the_scan_path_for_float_signed_zero_keys",
       "name": "should_match_the_scan_path_for_float_signed_zero_keys",
       "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
-      "line": 390,
-      "end_line": 433,
+      "line": 525,
+      "end_line": 568,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -284180,6 +284335,161 @@
         {
           "suite": "sql_mutations",
           "name": "keyed_dml_lookup::should_match_the_scan_path_for_float_signed_zero_keys"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_merge_selected_prefix_mutations_before_rechecking_the_residual",
+      "name": "should_merge_selected_prefix_mutations_before_rechecking_the_residual",
+      "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+      "line": 606,
+      "end_line": 667,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "keyed_dml_lookup::should_merge_selected_prefix_mutations_before_rechecking_the_residual"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_keep_the_composite_delete_within_budget_with_wide_unrelated_staged_data",
+      "name": "should_keep_the_composite_delete_within_budget_with_wide_unrelated_staged_data",
+      "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+      "line": 670,
+      "end_line": 714,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "keyed_dml_lookup::should_keep_the_composite_delete_within_budget_with_wide_unrelated_staged_data"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_use_the_captured_repeatable_view_for_composite_write_candidates",
+      "name": "should_use_the_captured_repeatable_view_for_composite_write_candidates",
+      "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+      "line": 717,
+      "end_line": 758,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "keyed_dml_lookup::should_use_the_captured_repeatable_view_for_composite_write_candidates"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_probe_an_empty_staged_prefix_with_a_wide_residual_parameter",
+      "name": "should_probe_an_empty_staged_prefix_with_a_wide_residual_parameter",
+      "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+      "line": 761,
+      "end_line": 802,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "keyed_dml_lookup::should_probe_an_empty_staged_prefix_with_a_wide_residual_parameter"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "mutations",
+        "directory": "tests/sql_mutations/mutations",
+        "file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/sql_mutations/mutations/keyed_dml_lookup.rs::should_scan_staged_changes_without_a_complete_composite_prefix",
+      "name": "should_scan_staged_changes_without_a_complete_composite_prefix",
+      "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
+      "line": 805,
+      "end_line": 828,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "keyed_dml_lookup::should_scan_staged_changes_without_a_complete_composite_prefix"
         }
       ],
       "attributes": [
@@ -379094,6 +379404,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/tier6_bootstrap.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 214,
+      "sha256": "f25ee7c1b54c9626f48acf3b1ccefd0cdf55b895fcd5e375821d1ae54d52716c",
+      "test_declarations": 3,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/tier6_bootstrap.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics/scaling_fixtures/transport.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
@@ -379112,8 +379437,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 30,
-      "sha256": "0527ce8c4c92e7e8cfc4ae19a7fb3968e3714a6809589f3330b1f39d14430b2d",
+      "lines": 39,
+      "sha256": "2093b04d517819cdff524f738ef1d35f5b44b3e33dd3d3ea068bd46a5d2d5981",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"
@@ -399993,9 +400318,9 @@
       "current_file": "tests/sql_mutations/mutations/keyed_dml_lookup.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 433,
-      "sha256": "468938cec6b990fa19b572c4fe12698ffefe941fae23c6f5de45f7fa870c8298",
-      "test_declarations": 10,
+      "lines": 828,
+      "sha256": "12d5458d6e8d53477c6040171ef36c2d005c94b0c2a1f42b535611d12fb98155",
+      "test_declarations": 17,
       "registered_suites": [
         "sql_mutations"
       ],

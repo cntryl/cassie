@@ -139,25 +139,34 @@ pub(super) fn row_bytes(
     schema: Option<&CollectionSchema>,
     shape: Shape<'_>,
 ) -> Result<usize, CassieError> {
-    let mut entries = EntryBytes::new(document)?;
-    let capacity =
-        match shape {
-            Shape::Full => {
-                full_entries(&mut entries, document, schema)?;
-                grown_capacity(entries.count, 4)?
-            }
-            Shape::Projected { fields, filter } => {
-                projected_entries(&mut entries, document, fields, schema)?;
-                if let Some(filter) = filter {
-                    if let Some(value) = document.payload.as_object().and_then(|object| {
-                        super::super::projected_field_value(object, &filter.field)
-                    }) {
-                        entries.heap = add(entries.heap, value_heap(value, None)?)?;
-                    }
+    borrowed_row_bytes(&document.id, &document.payload, schema, shape)
+}
+
+pub(super) fn borrowed_row_bytes(
+    id: &str,
+    payload: &serde_json::Value,
+    schema: Option<&CollectionSchema>,
+    shape: Shape<'_>,
+) -> Result<usize, CassieError> {
+    let mut entries = EntryBytes::new(id)?;
+    let capacity = match shape {
+        Shape::Full => {
+            full_entries(&mut entries, payload, schema)?;
+            grown_capacity(entries.count, 4)?
+        }
+        Shape::Projected { fields, filter } => {
+            projected_entries(&mut entries, payload, fields, schema)?;
+            if let Some(filter) = filter {
+                if let Some(value) = payload
+                    .as_object()
+                    .and_then(|object| super::super::projected_field_value(object, &filter.field))
+                {
+                    entries.heap = add(entries.heap, value_heap(value, None)?)?;
                 }
-                add(fields.len(), 2)?
             }
-        };
+            add(fields.len(), 2)?
+        }
+    };
     let mut bytes = add(
         size_of::<BatchRow>(),
         mul(capacity, size_of::<(String, Value)>())?,
@@ -166,7 +175,7 @@ pub(super) fn row_bytes(
     if matches!(shape, Shape::Full) {
         bytes = add(bytes, hash_table_bytes::<(String, usize)>(entries.count)?)?;
         bytes = add(bytes, entries.names)?;
-        if let Some(schema) = schema.filter(|_| document.payload.is_object()) {
+        if let Some(schema) = schema.filter(|_| payload.is_object()) {
             let fields = schema
                 .fields
                 .iter()
@@ -194,11 +203,11 @@ struct EntryBytes {
 }
 
 impl EntryBytes {
-    fn new(document: &DocumentRef) -> Result<Self, CassieError> {
+    fn new(id: &str) -> Result<Self, CassieError> {
         Ok(Self {
             count: 1,
             names: ROW_IDENTITY_COLUMN.len(),
-            heap: add(ROW_IDENTITY_COLUMN.len(), document.id.len())?,
+            heap: add(ROW_IDENTITY_COLUMN.len(), id.len())?,
         })
     }
 
@@ -220,10 +229,10 @@ impl EntryBytes {
 
 fn full_entries(
     entries: &mut EntryBytes,
-    document: &DocumentRef,
+    payload: &serde_json::Value,
     schema: Option<&CollectionSchema>,
 ) -> Result<(), CassieError> {
-    let Some(object) = document.payload.as_object() else {
+    let Some(object) = payload.as_object() else {
         return Ok(());
     };
     if let Some(schema) = schema {
@@ -246,7 +255,7 @@ fn full_entries(
 
 fn projected_entries(
     entries: &mut EntryBytes,
-    document: &DocumentRef,
+    payload: &serde_json::Value,
     fields: &[String],
     schema: Option<&CollectionSchema>,
 ) -> Result<(), CassieError> {
@@ -254,8 +263,7 @@ fn projected_entries(
         if is_identity_reference(field, schema.is_some_and(CollectionSchema::declares_id)) {
             continue;
         }
-        let value = document
-            .payload
+        let value = payload
             .as_object()
             .and_then(|object| super::super::projected_field_value(object, field));
         let data_type = super::super::field_data_type(schema, field);

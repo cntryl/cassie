@@ -244,3 +244,86 @@ fn should_prepare_a_document_write_using_only_its_collection_index_metadata() {
         Err(CassieError::Unsupported(_))
     ));
 }
+
+#[test]
+fn should_exclude_misowned_index_definitions_from_document_writes() {
+    use crate::embeddings::{
+        DistanceMetric, VectorIndexMetadata, VectorIndexRecord, VectorIndexType,
+    };
+    use serde_json::json;
+
+    // Arrange
+    let midge = fixture();
+    let local = index(&midge);
+    midge.put_index(&local).unwrap();
+    let foreign_collection = midge.canonical_collection_name("foreign_items");
+    let mut foreign_schema = midge.collection_schema(&local.collection).unwrap();
+    foreign_schema.fields.push(FieldSchema {
+        name: "embedding".into(),
+        data_type: DataType::Vector(Some(2)),
+        nullable: true,
+    });
+    midge
+        .create_collection(&foreign_collection, foreign_schema)
+        .unwrap();
+    let mut foreign = index(&midge);
+    foreign.collection = foreign_collection.clone();
+    foreign.name = "foreign_idx".into();
+    midge.put_index(&foreign).unwrap();
+    let foreign = midge
+        .get_index(&foreign_collection, &foreign.name)
+        .unwrap()
+        .unwrap();
+    let vector = VectorIndexRecord {
+        collection: foreign_collection,
+        field: "embedding".into(),
+        source_field: "n".into(),
+        metadata: VectorIndexMetadata {
+            provider: "manual".into(),
+            model: "manual".into(),
+            dimensions: 2,
+            metric: DistanceMetric::L2,
+            index_type: VectorIndexType::BruteForce,
+            hnsw: None,
+            hnsw_graph: None,
+            ivfflat: None,
+            ivfflat_training: None,
+        },
+    };
+    let mut tx = midge.begin_data_rw_tx_for(&local.collection).unwrap();
+    tx.put(
+        Midge::index_key(&local.collection, &foreign.name),
+        serde_json::to_vec(&foreign).unwrap(),
+        None,
+    )
+    .unwrap();
+    tx.put(
+        Midge::vector_index_key(&local.collection, &vector.field),
+        serde_json::to_vec(&vector).unwrap(),
+        None,
+    )
+    .unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
+    let generation = midge.collection_generation(&local.collection).unwrap();
+
+    // Act
+    let written = midge.put_document(&local.collection, Some("row".into()), json!({"n": 42}));
+
+    // Assert
+    assert_eq!(written.unwrap(), "row");
+    assert_eq!(
+        midge.collection_generation(&local.collection).unwrap(),
+        generation + 1
+    );
+    let foreign_entry = key_encoding::scalar_index_entry_key(
+        foreign.relation_id().unwrap(),
+        foreign.storage_id().unwrap(),
+        &[json!(42)],
+        "row",
+    )
+    .unwrap();
+    assert_eq!(
+        midge.raw_get(StorageFamily::Data, &foreign_entry).unwrap(),
+        None
+    );
+}

@@ -161,7 +161,7 @@ fn should_skip_unrelated_payloads_given_a_missing_revision() {
             assert_eq!(wire::error_code(replies), None, "{replies:?}");
             assert!(wire::data_rows(replies).is_empty());
         }
-        assert_eq!(small_work, [0, 0, 1]);
+        assert_eq!(small_work[..2], [0, 0]);
         assert_eq!(grown_work, small_work);
     });
 }

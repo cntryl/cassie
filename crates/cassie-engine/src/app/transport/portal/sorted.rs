@@ -141,7 +141,7 @@ impl ActiveSortSpillMemory {
 }
 
 impl SortedPortal {
-    /// The count of still unread records, known before the first DataRow.
+    /// The count of still unread records, known before the first `DataRow`.
     #[must_use]
     pub const fn remaining(&self) -> usize {
         self.remaining
@@ -635,7 +635,7 @@ fn key_header(score: Option<i64>, order: &OrderExpr) -> [u8; 9] {
 
 fn native_error(error: MidgeError, controls: &QueryExecutionControls) -> CassieError {
     match error {
-        MidgeError::NoSpace(message) => CassieError::ResourceLimit(message.to_string()),
+        MidgeError::NoSpace(message) => CassieError::ResourceLimit(message),
         MidgeError::Aborted(_) => controls
             .check_interruption()
             .err()

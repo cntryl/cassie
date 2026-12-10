@@ -33,7 +33,7 @@ impl PgwireListener {
             config.clone(),
             Arc::clone(&shutdown),
         ));
-        let client_config = client_config(port, config);
+        let client_config = PgwireClientConfig::new(port, config);
         let (client, connection) = tokio::select! {
             biased;
             result = &mut server => {
@@ -41,7 +41,7 @@ impl PgwireListener {
                     "pgwire benchmark server exited before becoming ready".to_owned(),
                 )));
             }
-            result = tokio::time::timeout(Duration::from_secs(5), connect_client(&client_config)) => {
+            result = tokio::time::timeout(Duration::from_secs(5), client_config.connect()) => {
                 result.map_err(|_| CassieError::Execution(
                     format!("pgwire benchmark startup timed out on port {port}"),
                 ))??
@@ -109,33 +109,43 @@ impl Drop for PgwireListener {
     }
 }
 
-pub(super) fn client_config(port: u16, config: &CassieRuntimeConfig) -> tokio_postgres::Config {
-    let mut client_config = tokio_postgres::Config::new();
-    client_config
-        .host("127.0.0.1")
-        .port(port)
-        .user("root")
-        .dbname(&config.database);
-    if !config.password.is_empty() {
-        client_config.password(&config.password);
-    }
-    client_config
+pub(super) struct PgwireClientConfig {
+    port: u16,
+    database: String,
+    password: String,
 }
 
-pub(super) async fn connect_client(
-    client_config: &tokio_postgres::Config,
-) -> Result<(Client, JoinHandle<()>), CassieError> {
-    let (client, connection) = client_config.connect(NoTls).await.map_err(|error| {
-        CassieError::Execution(format!(
-            "{error:?} (hosts={:?}, ports={:?})",
-            client_config.get_hosts(),
-            client_config.get_ports()
-        ))
-    })?;
-    let connection = tokio::spawn(async move {
-        connection
-            .await
-            .expect("tokio-postgres connection should stay healthy");
-    });
-    Ok((client, connection))
+impl PgwireClientConfig {
+    pub(super) fn new(port: u16, config: &CassieRuntimeConfig) -> Self {
+        Self {
+            port,
+            database: config.database.clone(),
+            password: config.password.clone(),
+        }
+    }
+
+    pub(super) async fn connect(&self) -> Result<(Client, JoinHandle<()>), CassieError> {
+        let mut client_config = tokio_postgres::Config::new();
+        client_config
+            .host("127.0.0.1")
+            .port(self.port)
+            .user("root")
+            .dbname(&self.database);
+        if !self.password.is_empty() {
+            client_config.password(&self.password);
+        }
+        let (client, connection) = client_config.connect(NoTls).await.map_err(|error| {
+            CassieError::Execution(format!(
+                "{error:?} (hosts={:?}, ports={:?})",
+                client_config.get_hosts(),
+                client_config.get_ports()
+            ))
+        })?;
+        let connection = tokio::spawn(async move {
+            connection
+                .await
+                .expect("tokio-postgres connection should stay healthy");
+        });
+        Ok((client, connection))
+    }
 }

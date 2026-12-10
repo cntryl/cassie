@@ -28,7 +28,7 @@ use tokio_postgres::NoTls;
 use uuid::Uuid;
 
 use super::context::{BenchContext, QueryBreakdownMicros, ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES};
-use super::pgwire_listener::{self, PgwireListener};
+use super::pgwire_listener::{PgwireClientConfig, PgwireListener};
 
 pub const PGWIRE_SIMPLE_QUERY: &str =
     "SELECT id, title FROM bench_documents ORDER BY id ASC LIMIT 20";
@@ -48,7 +48,7 @@ const PGWIRE_CANCELLATION_DEADLINE: Duration = Duration::from_secs(5);
 
 pub struct PgwireTransportBenchContext {
     cassie: Arc<Cassie>,
-    client_config: Arc<tokio_postgres::Config>,
+    client_config: Arc<PgwireClientConfig>,
     client: Option<Mutex<tokio_postgres::Client>>,
     extended_statement: tokio_postgres::Statement,
     portal_statement: tokio_postgres::Statement,
@@ -263,7 +263,7 @@ async fn start_pgwire_transport(
         .await?;
     Ok(PgwireTransportBenchContext {
         cassie,
-        client_config: Arc::new(pgwire_listener::client_config(server.port(), client_config)),
+        client_config: Arc::new(PgwireClientConfig::new(server.port(), client_config)),
         client: Some(Mutex::new(client)),
         extended_statement,
         portal_statement,
@@ -280,7 +280,7 @@ pub async fn pgwire_transport_client_pool(
     prepare_pgwire_client_pool(
         client_count,
         "SELECT id FROM bench_documents WHERE score >= $1 LIMIT 20",
-        async || pgwire_listener::connect_client(&ctx.client_config).await,
+        async || ctx.client_config.connect().await,
     )
     .await
 }
@@ -540,7 +540,9 @@ pub async fn pgwire_transport_binary_query(ctx: &PgwireTransportBenchContext) ->
 }
 
 pub async fn pgwire_transport_connection_churn(ctx: &PgwireTransportBenchContext) -> usize {
-    let (client, connection) = pgwire_listener::connect_client(&ctx.client_config)
+    let (client, connection) = ctx
+        .client_config
+        .connect()
         .await
         .expect("connect churn pgwire client");
     let rows = client
@@ -562,7 +564,8 @@ pub async fn pgwire_transport_concurrent_connections(
     for index in 0..concurrency.max(1) {
         let client_config = Arc::clone(&ctx.client_config);
         tasks.spawn(async move {
-            let (client, connection) = pgwire_listener::connect_client(&client_config)
+            let (client, connection) = client_config
+                .connect()
                 .await
                 .expect("connect concurrent pgwire client");
             let score = i32::try_from(index % 16).expect("benchmark score should fit i32");

@@ -471,6 +471,7 @@ pub(super) fn parse_query_source(raw: &str) -> Result<QuerySource, SqlError> {
                 right: Box::new(parse_query_source(item)?),
                 kind: JoinKind::Cross,
                 on: Expr::BoolLiteral(true),
+                using: Vec::new(),
             };
         }
         return Ok(source);
@@ -486,6 +487,7 @@ pub(super) fn parse_query_source(raw: &str) -> Result<QuerySource, SqlError> {
                 right: Box::new(parse_query_source(right)?),
                 kind,
                 on: Expr::BoolLiteral(true),
+                using: Vec::new(),
             }),
             SourceJoinKind::Join(kind) => parse_join_source(left, right, kind),
         };
@@ -597,14 +599,76 @@ pub(super) fn parse_join_source(
     right: &str,
     kind: JoinKind,
 ) -> Result<QuerySource, SqlError> {
-    let (right, on) = split_top_level(right, " on ")
-        .ok_or_else(|| SqlError::new("JOIN requires ON predicate".into()))?;
+    let on_clause = split_top_level(right, " on ");
+    let using_clause = split_top_level(right, " using ");
+    let (right, on, using) = match (on_clause, using_clause) {
+        (_, Some((source, fields)))
+            if on_clause.is_none_or(|(on_source, _)| source.len() < on_source.len()) =>
+        {
+            if !matches!(kind, JoinKind::Inner | JoinKind::Left) {
+                return Err(SqlError::unsupported(
+                    "USING requires an INNER or LEFT JOIN".into(),
+                ));
+            }
+            (
+                source,
+                Expr::BoolLiteral(true),
+                parse_join_using_fields(fields)?,
+            )
+        }
+        (Some((source, on)), _) => (source, parse_expression(on)?, Vec::new()),
+        (None, _) => return Err(SqlError::new("JOIN requires ON predicate".into())),
+    };
     Ok(QuerySource::Join {
         left: Box::new(parse_query_source(left)?),
         right: Box::new(parse_query_source(right)?),
         kind,
-        on: parse_expression(on)?,
+        on,
+        using,
     })
+}
+
+pub(super) fn contains_join_using(source: &QuerySource) -> bool {
+    match source {
+        QuerySource::Join {
+            left, right, using, ..
+        } => !using.is_empty() || contains_join_using(left) || contains_join_using(right),
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            contains_join_using(source)
+        }
+        _ => false,
+    }
+}
+
+fn parse_join_using_fields(raw: &str) -> Result<Vec<String>, SqlError> {
+    let list = super::clauses::strip_parentheses(raw).ok_or_else(|| {
+        SqlError::syntax("JOIN USING requires a parenthesized column list".into())
+    })?;
+    let mut fields = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for field in super::expr::split_csv(list) {
+        let field = super::lexical::trim_separators(field);
+        let field = super::schema_identifiers::parse_column_reference(field)
+            .map_err(|error| SqlError::syntax(error.to_string()))?;
+        if field.is_empty() {
+            return Err(SqlError::syntax(
+                "JOIN USING column list cannot contain an empty item".into(),
+            ));
+        }
+        if !seen.insert(field.clone()) {
+            return Err(SqlError::diagnostic(
+                "42701",
+                format!("column name "{field}" appears more than once in USING clause"),
+            ));
+        }
+        fields.push(field);
+    }
+    if fields.is_empty() {
+        return Err(SqlError::syntax(
+            "JOIN USING column list cannot be empty".into(),
+        ));
+    }
+    Ok(fields)
 }
 
 pub(super) fn parse_apply_source(
@@ -624,6 +688,7 @@ pub(super) fn parse_apply_source(
             JoinKind::Cross
         },
         on: Expr::BoolLiteral(true),
+        using: Vec::new(),
     })
 }
 
@@ -639,11 +704,13 @@ pub(super) fn mark_source_lateral(source: QuerySource) -> QuerySource {
             right,
             kind,
             on,
+            using,
         } => QuerySource::Join {
             left,
             right: Box::new(mark_source_lateral(*right)),
             kind,
             on,
+            using,
         },
         QuerySource::TableFunction {
             name,

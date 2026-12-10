@@ -274,6 +274,7 @@ pub(super) fn execute_query_source_in_scope(
             right,
             kind,
             on,
+            ..
         } => source_join::execute_join_source(
             env,
             source_join::JoinExecutionSpec {

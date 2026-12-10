@@ -281,6 +281,7 @@ fn estimated_source_rows<S: BuildHasher>(
             right,
             kind,
             on,
+            ..
         } => {
             let left_rows = estimated_source_rows(left, cardinality_stats);
             let right_rows = estimated_source_rows(right, cardinality_stats);
@@ -310,6 +311,7 @@ fn join_rows<S: BuildHasher>(
             right,
             kind,
             on,
+            ..
         } => {
             let left_rows = estimated_source_rows(left, cardinality_stats);
             let right_rows = estimated_source_rows(right, cardinality_stats);

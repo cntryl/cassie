@@ -158,6 +158,7 @@ pub(super) fn bind_mutation_source(
         right: Box::new(bound.source.clone()),
         kind: crate::sql::ast::JoinKind::Inner,
         on: Expr::BoolLiteral(true),
+        using: Vec::new(),
     };
     let types = ResultTypes::for_source(&joined, &bound.ctes, catalog, context)?;
     let ambiguous = catalog

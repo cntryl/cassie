@@ -102,6 +102,8 @@ pub enum QuerySource<A = ()> {
         right: Box<QuerySource<A>>,
         kind: JoinKind,
         on: Expr<A>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        using: Vec<String>,
     },
     SingleRow,
 }

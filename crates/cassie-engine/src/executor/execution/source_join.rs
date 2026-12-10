@@ -97,6 +97,7 @@ pub(in crate::executor::execution) fn authoritative_fact_join_eligible(
         right,
         kind,
         on,
+        ..
     } = &plan.source
     else {
         return Ok(false);

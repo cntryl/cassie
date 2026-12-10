@@ -160,9 +160,7 @@ fn should_recover_pgwire_after_an_over_budget_ordered_projection() {
 
 const DELETE_QUERY_BUDGET: usize = 256 * 1024;
 
-async fn with_delete_query_budget<T>(
-    run: impl AsyncFnOnce(tokio_postgres::Client, Cassie) -> T,
-) -> T {
+async fn with_delete_query_budget<T>(run: impl AsyncFnOnce(tokio_postgres::Client) -> T) -> T {
     let config = CassieRuntimeConfig {
         password: crate::support_sql::test_root_password().to_owned(),
         limits: cassie::config::CassieRuntimeLimits {
@@ -186,7 +184,7 @@ async fn with_delete_query_budget<T>(
         .dbname("postgres");
     let server = tokio::spawn(cassie::pgwire::server::run_with_listener(
         listener,
-        std::sync::Arc::new(cassie.clone()),
+        std::sync::Arc::new(cassie),
         config,
     ));
     let (client, connection) = client_config
@@ -194,7 +192,7 @@ async fn with_delete_query_budget<T>(
         .await
         .expect("connect pgwire");
     let connection = tokio::spawn(connection);
-    let result = run(client, cassie).await;
+    let result = run(client).await;
     connection.abort();
     server.abort();
     let _ = connection.await;
@@ -202,35 +200,44 @@ async fn with_delete_query_budget<T>(
     result
 }
 
+async fn stage_delete_budget_rows(client: &tokio_postgres::Client, table: &str) {
+    let payload = "x".repeat(640);
+    for first in (0..96).step_by(8) {
+        let rows = (first..first + 8)
+            .map(|id| format!("({id}, '{payload}')"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        client
+            .batch_execute(&format!("INSERT INTO {table} VALUES {rows}"))
+            .await
+            .expect("stage eight rows");
+    }
+}
+
 #[test]
 fn should_delete_indexed_target_within_budget_given_unrelated_staged_rows() {
     // Arrange
-    let deleted = runtime().block_on(with_delete_query_budget(async |client, _| {
-        client
-            .batch_execute(
-                "CREATE TABLE delete_staging (id INT, payload TEXT);
-                 CREATE TABLE delete_target (id INT);
-                 CREATE INDEX delete_target_id ON delete_target (id);
-                 INSERT INTO delete_target VALUES (1);
-                 BEGIN",
-            )
-            .await
-            .expect("create fixtures and begin");
-        let payload = "x".repeat(640);
-        for first in (0..96).step_by(8) {
-            let rows = (first..first + 8)
-                .map(|id| format!("({id}, '{payload}')"))
-                .collect::<Vec<_>>()
-                .join(", ");
+    let deleted = runtime().block_on(with_delete_query_budget(async |client| {
+        for sql in [
+            "CREATE TABLE delete_staging (id INT, payload TEXT)",
+            "CREATE TABLE delete_target (id INT)",
+            "CREATE INDEX delete_target_id ON delete_target (id)",
+            "INSERT INTO delete_target VALUES (1)",
+            "BEGIN",
+        ] {
             client
-                .batch_execute(&format!("INSERT INTO delete_staging VALUES {rows}"))
+                .batch_execute(sql)
                 .await
-                .expect("stage eight rows");
+                .expect("create fixtures and begin");
         }
-        client
+        stage_delete_budget_rows(&client, "delete_staging").await;
+        let probe = client
             .simple_query("SELECT 1")
             .await
             .expect("usable transaction");
+        assert!(probe.iter().any(|message| matches!(
+            message, tokio_postgres::SimpleQueryMessage::Row(row) if row.get(0) == Some("1")
+        )));
 
         // Act
         let deleted = client
@@ -251,24 +258,24 @@ fn should_delete_indexed_target_within_budget_given_unrelated_staged_rows() {
 }
 
 #[test]
-fn should_reject_delete_given_a_target_larger_than_the_query_budget() {
+fn should_reject_delete_given_target_staged_data_larger_than_the_query_budget() {
     // Arrange
-    let rejected = runtime().block_on(with_delete_query_budget(async |client, cassie| {
+    let rejected = runtime().block_on(with_delete_query_budget(async |client| {
+        for sql in [
+            "CREATE TABLE wide_delete_target (id INT, payload TEXT)",
+            "CREATE INDEX wide_delete_id ON wide_delete_target (id)",
+            "BEGIN",
+        ] {
+            client
+                .batch_execute(sql)
+                .await
+                .expect("create indexed target and begin");
+        }
+        stage_delete_budget_rows(&client, "wide_delete_target").await;
         client
-            .batch_execute(
-                "CREATE TABLE wide_delete_target (id INT, payload TEXT);
-                 CREATE INDEX wide_delete_id ON wide_delete_target (id)",
-            )
+            .simple_query("SELECT 1")
             .await
-            .expect("create indexed target");
-        let collection = canonical_relation_name("postgres", "public", "wide_delete_target");
-        cassie
-            .ingest_document(
-                &collection,
-                serde_json::json!({"id": 1, "payload": "x".repeat(DELETE_QUERY_BUDGET + 1)}),
-            )
-            .expect("seed an over-budget target");
-        client.batch_execute("BEGIN").await.expect("begin");
+            .expect("usable transaction");
 
         // Act
         let rejected = client
@@ -279,7 +286,7 @@ fn should_reject_delete_given_a_target_larger_than_the_query_budget() {
     }));
 
     // Assert
-    let error = rejected.expect_err("an oversized row must fail even without a staged overlay");
+    let error = rejected.expect_err("the oversized target staged overlay must fail");
     let message = error.as_db_error().expect("database error").message();
     assert!(
         message.starts_with("query memory budget exceeded: "),

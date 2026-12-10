@@ -1,0 +1,380 @@
+//! Configured local ordered scratch through ordinary authenticated Execute.
+
+use super::{run_test, Client};
+use crate::app::transport::portal::test_hooks::refuse_next_local_sort_workspace;
+use crate::app::Cassie;
+use crate::config::{CassieRuntimeConfig, PgwireSortSpillLimits};
+use crate::shutdown::Shutdown;
+use std::fs;
+use std::net::SocketAddr;
+use std::num::{NonZeroU64, NonZeroUsize};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+
+const PORTAL: &[u8] = b"sorted\0";
+const STATEMENT: &[u8] = b"ordered_stmt\0";
+const QUERY: &str = "SELECT account, message FROM event_sort ORDER BY rank DESC NULLS LAST";
+const ROWS: usize = 24;
+type Frame = (u8, Vec<u8>);
+
+#[test]
+fn should_continue_one_spilled_named_portal_after_an_independent_commit() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(None).await;
+        let mut owner = server.connect().await;
+        let mut other = server.connect().await;
+        let fitting = fitting_rows(&mut other).await;
+        begin_sorted_portal_with_formats(&mut owner, &[1, 0]).await;
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+
+        // Act
+        let first = execute(&mut owner, 1).await;
+        let runs = server.run_count();
+        other
+            .simple(b"INSERT INTO event_sort VALUES (999, 'after', 17)\0")
+            .await;
+        assert_complete(&other.through_ready().await, b"INSERT 0 1\0");
+        let last = execute(&mut owner, i32::try_from(ROWS - 1).unwrap()).await;
+        let zero = execute(&mut owner, 0).await;
+        let fresh = fitting_rows(&mut other).await;
+
+        // Assert
+        assert!(runs > 0);
+        assert_suspended(&first, 1);
+        assert_suspended(&last, ROWS - 1);
+        assert_eq!(
+            zero,
+            [(b'C', b"SELECT 0\0".to_vec()), (b'Z', b"T".to_vec())]
+        );
+        let oracle = fitting
+            .iter()
+            .map(|row| fitting_mixed_row(row))
+            .collect::<Vec<_>>();
+        assert_eq!([rows(&first), rows(&last)].concat(), oracle);
+        assert_eq!(fresh.len(), ROWS + 1);
+        assert_eq!(server.run_count(), 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_ok());
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_keep_fitting_named_execute_independent_of_the_spill_owner_limit() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(None).await;
+        let mut owner = server.connect().await;
+        let mut other = server.connect().await;
+        let fitting = fitting_rows(&mut other).await;
+        let _occupied = server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .unwrap()
+            .expect("sole spill owner is occupied");
+        begin_sorted_portal(&mut owner).await;
+        let scans = server
+            .cassie
+            .runtime()
+            .snapshot()
+            .read_paths
+            .collection_scans;
+
+        // Act
+        let first = execute(&mut owner, 1).await;
+        let rest = execute(&mut owner, 0).await;
+
+        // Assert
+        assert_suspended(&first, 1);
+        assert_eq!([rows(&first), rows(&rest)].concat(), fitting);
+        assert_eq!(
+            server
+                .cassie
+                .runtime()
+                .snapshot()
+                .read_paths
+                .collection_scans,
+            scans + 1
+        );
+        assert_eq!(server.run_count(), 0);
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_apply_the_spilled_result_row_limit_before_writing_data() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(Some(ROWS - 1)).await;
+        let mut owner = server.connect().await;
+        begin_sorted_portal(&mut owner).await;
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+
+        // Act
+        let refused = execute(&mut owner, 1).await;
+
+        // Assert
+        assert_error(&refused, b"C54000");
+        assert_eq!(
+            refused.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"EZ"
+        );
+        assert_eq!(refused.last().unwrap().1.as_slice(), b"E");
+        assert_eq!(server.run_count(), 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_ok());
+        server.stop().await;
+    });
+}
+
+struct Server {
+    cassie: Arc<Cassie>,
+    address: SocketAddr,
+    password: String,
+    shutdown: Arc<Shutdown>,
+    task: tokio::task::JoinHandle<Result<(), crate::app::CassieError>>,
+    directory: Directory,
+}
+
+impl Server {
+    async fn bind(max_rows: Option<usize>) -> Self {
+        let directory = Directory(
+            std::env::temp_dir().join(format!("cassie-local-sort-{}", uuid::Uuid::new_v4())),
+        );
+        let mut config = CassieRuntimeConfig {
+            password: uuid::Uuid::new_v4().to_string(),
+            ..CassieRuntimeConfig::default()
+        };
+        config.limits.parallel_scan_workers = 1;
+        config.limits.query_memory_budget_bytes = 512 * 1024;
+        config.limits.pgwire_sort_spill = Some(PgwireSortSpillLimits {
+            memory_bytes: NonZeroUsize::new(14 * 1024).unwrap(),
+            disk_bytes: NonZeroU64::new(128 * 1024).unwrap(),
+            max_owners: NonZeroUsize::new(1).unwrap(),
+        });
+        if let Some(max_rows) = max_rows {
+            config.limits.max_result_rows = max_rows;
+        }
+        let cassie = Arc::new(
+            Cassie::new_local_with_data_dir_and_config(&directory.0, config.clone()).unwrap(),
+        );
+        cassie.startup().unwrap();
+        seed(&cassie);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let password = config.password.clone();
+        let shutdown = Arc::new(Shutdown::new());
+        let task = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+            listener,
+            Arc::clone(&cassie),
+            config,
+            Arc::clone(&shutdown),
+        ));
+        Self {
+            cassie,
+            address,
+            password,
+            shutdown,
+            task,
+            directory,
+        }
+    }
+
+    async fn connect(&self) -> Client {
+        Client::connect(self.address, &self.password).await
+    }
+
+    fn run_count(&self) -> usize {
+        let root = self.directory.0.join("txn/ordered-scratch");
+        let owners = match fs::read_dir(root) {
+            Ok(owners) => owners,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 0,
+            Err(error) => panic!("read native ordered scratch directory: {error}"),
+        };
+        owners
+            .flat_map(|owner| fs::read_dir(owner.unwrap().path()).unwrap())
+            .filter(|run| {
+                let metadata = run.as_ref().unwrap().metadata().unwrap();
+                metadata.is_file() && metadata.len() > 0
+            })
+            .count()
+    }
+
+    async fn stop(self) {
+        self.shutdown.request();
+        self.task.await.unwrap().unwrap();
+    }
+}
+
+struct Directory(PathBuf);
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn seed(cassie: &Cassie) {
+    let session = cassie.create_session("root", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE event_sort (account BIGINT NOT NULL, message TEXT NOT NULL, rank BIGINT)",
+            vec![],
+        )
+        .unwrap();
+    let wide = "x".repeat(512);
+    let scores = [
+        None,
+        Some(i64::MIN),
+        Some(-1),
+        Some(0),
+        Some(1),
+        Some(i64::MAX),
+    ];
+    let documents = (0..ROWS)
+        .map(|index| {
+            (
+                Some(format!("key-{index:02}")),
+                serde_json::json!({
+                    "account": index,
+                    "message": format!("雪-{index:02}-{wide}"),
+                    "rank": scores[index % scores.len()]
+                }),
+            )
+        })
+        .collect::<Vec<_>>();
+    cassie.midge.put_documents("event_sort", documents).unwrap();
+}
+
+async fn fitting_rows(client: &mut Client) -> Vec<Vec<u8>> {
+    let mut query = QUERY.as_bytes().to_vec();
+    query.push(0);
+    client.simple(&query).await;
+    let response = client.through_ready().await;
+    let result = rows(&response);
+    assert!(response.iter().any(|frame| frame.0 == b'C'), "{response:?}");
+    result
+}
+
+async fn begin_sorted_portal(client: &mut Client) {
+    begin_sorted_portal_with_formats(client, &[]).await;
+}
+
+async fn begin_sorted_portal_with_formats(client: &mut Client, formats: &[i16]) {
+    client.simple(b"BEGIN\0").await;
+    assert_complete(&client.through_ready().await, b"BEGIN\0");
+    let mut parse = STATEMENT.to_vec();
+    parse.extend_from_slice(QUERY.as_bytes());
+    parse.extend_from_slice(&[0; 3]);
+    client.send(b'P', &parse).await;
+    let mut bind = PORTAL.to_vec();
+    bind.extend_from_slice(STATEMENT);
+    bind.extend_from_slice(&[0; 4]);
+    bind.extend_from_slice(&i16::try_from(formats.len()).unwrap().to_be_bytes());
+    for format in formats {
+        bind.extend_from_slice(&format.to_be_bytes());
+    }
+    client.send(b'B', &bind).await;
+    let mut describe = vec![b'P'];
+    describe.extend_from_slice(PORTAL);
+    client.send(b'D', &describe).await;
+    client.send(b'S', &[]).await;
+    let response = client.through_ready().await;
+    assert_eq!(
+        response.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+        *b"12TZ",
+        "{response:?}"
+    );
+    assert_description(&response[2].1, formats);
+}
+
+fn assert_description(body: &[u8], formats: &[i16]) {
+    let (count, mut fields) = body.split_at(2);
+    assert_eq!(count, i16::to_be_bytes(2));
+    for (index, (name, oid)) in [
+        (b"account".as_slice(), 20_u32),
+        (b"message".as_slice(), 25_u32),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name_end = fields.iter().position(|byte| *byte == 0).unwrap();
+        assert_eq!(&fields[..name_end], name);
+        let (metadata, remaining) = fields[name_end + 1..].split_at(18);
+        assert_eq!(&metadata[6..10], oid.to_be_bytes());
+        let format = formats.get(index).copied().unwrap_or_default();
+        assert_eq!(&metadata[16..18], format.to_be_bytes());
+        fields = remaining;
+    }
+    assert!(fields.is_empty());
+}
+
+fn fitting_mixed_row(text: &[u8]) -> Vec<u8> {
+    let (fields, text) = text.split_at(2);
+    assert_eq!(fields, i16::to_be_bytes(2));
+    let (len, text) = text.split_at(4);
+    let len = usize::try_from(i32::from_be_bytes(len.try_into().unwrap())).unwrap();
+    let (id, payload) = text.split_at(len);
+    let id: i64 = std::str::from_utf8(id).unwrap().parse().unwrap();
+    let mut mixed = fields.to_vec();
+    mixed.extend_from_slice(&8_i32.to_be_bytes());
+    mixed.extend_from_slice(&id.to_be_bytes());
+    mixed.extend_from_slice(payload);
+    mixed
+}
+
+async fn execute(client: &mut Client, count: i32) -> Vec<Frame> {
+    send_execute(client, count).await;
+    client.through_ready().await
+}
+
+async fn send_execute(client: &mut Client, count: i32) {
+    let mut body = PORTAL.to_vec();
+    body.extend_from_slice(&count.to_be_bytes());
+    client.send(b'E', &body).await;
+    client.send(b'S', &[]).await;
+}
+
+fn rows(messages: &[Frame]) -> Vec<Vec<u8>> {
+    messages
+        .iter()
+        .filter(|frame| frame.0 == b'D')
+        .map(|frame| frame.1.clone())
+        .collect()
+}
+
+fn assert_suspended(messages: &[Frame], count: usize) {
+    assert_eq!(
+        messages.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+        [vec![b'D'; count], vec![b's', b'Z']].concat()
+    );
+    assert_eq!(messages.last().unwrap().1.as_slice(), b"T");
+}
+
+fn assert_complete(messages: &[Frame], expected: &[u8]) {
+    assert!(
+        messages
+            .iter()
+            .any(|(tag, body)| *tag == b'C' && body == expected),
+        "{messages:?}"
+    );
+}
+
+fn assert_error(messages: &[Frame], expected: &[u8]) {
+    assert!(
+        messages.iter().any(|(tag, body)| {
+            *tag == b'E' && body.split(|byte| *byte == 0).any(|field| field == expected)
+        }),
+        "{messages:?}"
+    );
+}

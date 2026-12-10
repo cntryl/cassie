@@ -553,3 +553,6 @@ fn should_preserve_a_pipelined_frontend_frame_during_pgwire_execution() {
         harness.stop().await;
     });
 }
+
+#[path = "wire_lifecycle_tests/local_sort_spill.rs"]
+mod local_sort_spill;

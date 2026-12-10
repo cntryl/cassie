@@ -174,3 +174,120 @@ fn should_report_mismatched_row_constructor_arity() {
     // Assert
     assert_eq!(wire::error_code(result).as_deref(), Some("42601"));
 }
+
+fn submitted_clause_position(sql: &str, clause: &str) -> String {
+    let byte = sql
+        .rfind(clause)
+        .expect("expected error token in submitted SQL");
+    (sql[..byte].chars().count() + 1).to_string()
+}
+
+fn diagnostic_field(fields: &[(char, String)], code: char) -> Option<&str> {
+    fields
+        .iter()
+        .find(|(field, _)| *field == code)
+        .map(|(_, value)| value.as_str())
+}
+
+#[test]
+fn should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol() {
+    // Arrange
+    let join = " \n/* private café */ SELECT 'é' AS note                 FROM (SELECT 1 AS k) l RIGHT JOIN (SELECT 1 AS k) r /* privée */ USING (k)";
+    let key = " \n-- private très secret\n ALTER TABLE key_timing ADD CONSTRAINT \"clé\"                PRIMARY KEY (k) /* privée */ DEFERRABLE INITIALLY DEFERRED";
+    let cases = [(join, "USING"), (key, "DEFERRABLE")];
+    let steps = cases
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (sql, _))| {
+            [
+                Step::ThroughReady(vec![wire::simple_query_frame(sql)]),
+                Step::ThroughReady(vec![
+                    wire::parse_frame(&format!("unsupported_{index}"), sql),
+                    wire::sync_frame(),
+                ]),
+            ]
+        })
+        .chain([
+            Step::ThroughReady(vec![wire::simple_query_frame(
+                "CREATE TABLE key_timing (k INT)",
+            )]),
+            Step::ThroughReady(vec![wire::simple_query_frame(
+                "ALTER TABLE key_timing ADD CONSTRAINT immediate_key PRIMARY KEY (k)",
+            )]),
+            Step::ThroughReady(vec![wire::simple_query_frame(
+                "SELECT l.k FROM (SELECT 1 AS k) l RIGHT JOIN (SELECT 1 AS k) r ON l.k = r.k",
+            )]),
+        ])
+        .collect();
+
+    // Act
+    let batches = run_script("unsupported-clause-positions", steps);
+
+    // Assert
+    for ((sql, clause), modes) in cases.into_iter().zip(batches[..4].chunks_exact(2)) {
+        for frames in modes {
+            assert_eq!(wire::error_code(frames).as_deref(), Some("0A000"));
+            let error = frames
+                .iter()
+                .find(|frame| frame.0 == b'E')
+                .expect("ErrorResponse");
+            let fields = wire::parse_error_fields(&error.1);
+            assert_eq!(
+                diagnostic_field(&fields, 'P'),
+                Some(submitted_clause_position(sql, clause).as_str()),
+            );
+            assert!(diagnostic_field(&fields, 'M')
+                .expect("message")
+                .contains(clause));
+            for code in ['D', 'H'] {
+                let guidance = diagnostic_field(&fields, code).expect("fixed diagnostic guidance");
+                assert!(!guidance.contains("private"));
+                assert!(!guidance.contains("privée"));
+                assert!(!guidance.contains("clé"));
+                assert!(!guidance.contains("'é'"));
+            }
+        }
+    }
+    assert!(batches[4..]
+        .iter()
+        .all(|frames| wire::error_code(frames).is_none()));
+    assert_eq!(wire::data_rows(&batches[6]), [vec![Some("1".to_owned())]]);
+}
+
+#[test]
+fn should_point_to_the_submitted_character_given_a_malformed_projection() {
+    // Arrange
+    let sql = "  \n/* préfixe */ SELECT '😀', 2 AS x /* naïve */ y";
+    let batch = format!("/* α */ SELECT 0; -- β\n {sql}");
+    let steps = vec![
+        Step::ThroughReady(vec![wire::simple_query_frame(sql)]),
+        Step::ThroughReady(vec![
+            wire::parse_frame("ordinary_syntax", sql),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![wire::simple_query_frame(&batch)]),
+    ];
+
+    // Act
+    let batches = run_script("ordinary-syntax-submitted-position", steps);
+
+    // Assert
+    for (source, frames) in [sql, sql, batch.as_str()].into_iter().zip(batches) {
+        assert_eq!(wire::error_code(&frames).as_deref(), Some("42601"));
+        let error = frames
+            .iter()
+            .find(|frame| frame.0 == b'E')
+            .expect("ErrorResponse");
+        let fields = wire::parse_error_fields(&error.1);
+        assert_eq!(
+            diagnostic_field(&fields, 'P'),
+            Some(submitted_clause_position(source, "y").as_str()),
+        );
+        assert_eq!(
+            diagnostic_field(&fields, 'M'),
+            Some("syntax error at or near \"y\"")
+        );
+        assert_eq!(diagnostic_field(&fields, 'D'), None);
+        assert_eq!(diagnostic_field(&fields, 'H'), None);
+    }
+}

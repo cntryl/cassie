@@ -485,3 +485,6 @@ mod history_memory_tests {
         assert_eq!(retained_peak, peak);
     }
 }
+
+#[cfg(test)]
+mod sort_spill_tests;

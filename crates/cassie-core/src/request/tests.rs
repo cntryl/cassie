@@ -364,3 +364,64 @@ fn should_keep_the_existing_lease_when_an_accounted_vector_builder_fails() {
     drop(lease);
     assert_eq!(memory.current_bytes(), 0);
 }
+
+#[test]
+fn should_classify_equal_sized_local_and_shared_memory_refusals() {
+    // Arrange
+    use super::RequestMemoryRefusal;
+
+    let shared = RequestMemory::new(8);
+    let first = RequestMemory::with_shared_budget(8, &shared);
+    let second = RequestMemory::with_shared_budget(8, &shared);
+    let occupied = first
+        .reserve(8)
+        .expect("fill the first owner and shared pool");
+    let expected = MemoryBudgetError {
+        budget: 8,
+        requested: 9,
+    };
+
+    // Act
+    let local = first
+        .reserve_classified(1)
+        .expect_err("local owner is full");
+    let parent = second
+        .reserve_classified(1)
+        .expect_err("shared pool is full");
+    let legacy = second
+        .reserve(1)
+        .expect_err("ordinary refusal has the original payload");
+
+    // Assert
+    assert_eq!(local, RequestMemoryRefusal::LocalLimit(expected));
+    assert_eq!(parent, RequestMemoryRefusal::Shared(expected));
+    assert_eq!(legacy, expected);
+    assert_eq!(second.current_bytes(), 0);
+    assert_eq!(second.peak_bytes(), 0);
+    drop(occupied);
+    assert!(second.reserve(8).is_ok());
+}
+
+#[test]
+fn should_distinguish_accounting_overflow_from_local_memory_exhaustion() {
+    // Arrange
+    use super::RequestMemoryRefusal;
+
+    let memory = RequestMemory::new(usize::MAX);
+    let _occupied = memory.reserve(1).expect("one charged byte");
+
+    // Act
+    let refusal = memory
+        .reserve_classified(usize::MAX)
+        .expect_err("byte count overflows");
+
+    // Assert
+    assert_eq!(
+        refusal,
+        RequestMemoryRefusal::ArithmeticOverflow(MemoryBudgetError {
+            budget: usize::MAX,
+            requested: usize::MAX,
+        })
+    );
+    assert_eq!(memory.current_bytes(), 1);
+}

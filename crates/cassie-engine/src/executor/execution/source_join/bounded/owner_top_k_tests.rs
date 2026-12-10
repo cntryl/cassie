@@ -384,11 +384,13 @@ fn should_cancel_a_late_owner_cursor_entry_before_returning_rows() {
 const TIE_CORE: &str = "SELECT o.id FROM users u JOIN tie_orders o ON u.user_key = o.owner";
 const TIE_FIRST: &str = "2024-01-01T00:00:00Z";
 const TIE_SECOND: &str = "2024-01-01T00:00:00.000000Z";
+const LATER_TIE_FIRST: &str = "2024-01-01T00:00:00.1Z";
+const LATER_TIE_SECOND: &str = "2024-01-01T00:00:00.100000Z";
 
 #[test]
 fn should_preserve_the_ordinary_page_winner_when_complete_sort_keys_tie() {
     // Arrange
-    let fx = complete_tie_fixture();
+    let fx = complete_tie_fixture(TIE_FIRST, TIE_SECOND);
     let baseline = fx.sql(&format!(
         "{TIE_CORE} WHERE u.user_key = 0 AND o.owner = 0 ORDER BY o.id LIMIT 1"
     ));
@@ -410,7 +412,7 @@ fn should_preserve_the_ordinary_page_winner_when_complete_sort_keys_tie() {
 #[test]
 fn should_preserve_ordinary_order_of_retained_complete_sort_ties() {
     // Arrange
-    let fx = complete_tie_fixture();
+    let fx = complete_tie_fixture(TIE_FIRST, TIE_SECOND);
     let baseline = fx.sql(&format!(
         "{TIE_CORE} WHERE u.user_key = 0 AND o.owner = 0 ORDER BY o.id LIMIT 2"
     ));
@@ -438,7 +440,7 @@ fn should_preserve_ordinary_order_of_retained_complete_sort_ties() {
 #[test]
 fn should_preserve_the_ordinary_winner_when_a_better_row_splits_a_retained_tie() {
     // Arrange
-    let fx = complete_tie_fixture();
+    let fx = complete_tie_fixture(LATER_TIE_FIRST, LATER_TIE_SECOND);
     let first = insert_earlier_comparator_key(&fx);
     let baseline = fx.sql(&format!(
         "{TIE_CORE} WHERE u.user_key = 0 AND o.owner = 0 ORDER BY o.id LIMIT 2"
@@ -458,7 +460,7 @@ fn should_preserve_the_ordinary_winner_when_a_better_row_splits_a_retained_tie()
         baseline.rows(),
         [
             [Value::String(first.to_owned())],
-            [Value::String(TIE_FIRST.to_owned())],
+            [Value::String(LATER_TIE_FIRST.to_owned())],
         ]
     );
     assert_eq!(selected.rows(), baseline.rows());
@@ -467,7 +469,7 @@ fn should_preserve_the_ordinary_winner_when_a_better_row_splits_a_retained_tie()
 #[test]
 fn should_keep_the_indexed_page_when_complete_sort_ties_are_displaced() {
     // Arrange
-    let fx = complete_tie_fixture();
+    let fx = complete_tie_fixture(LATER_TIE_FIRST, LATER_TIE_SECOND);
     let first = insert_earlier_comparator_key(&fx);
     let baseline = fx.sql(&format!(
         "{TIE_CORE} WHERE u.user_key = 0 AND o.owner = 0 ORDER BY o.id LIMIT 1"
@@ -487,33 +489,34 @@ fn should_keep_the_indexed_page_when_complete_sort_ties_are_displaced() {
 }
 
 fn insert_earlier_comparator_key(fx: &Fixture) -> &'static str {
-    // Native TEXT order puts this last. SQL temporal order puts it first.
-    let first = "2024-01-01T01:00:00+02:00";
+    // Whole seconds sort last as raw TEXT. Widening to six fractional
+    // digits sorts zero ahead of either spelling of one tenth of a second.
+    let first = TIE_FIRST;
     fx.sql(&format!(
         "INSERT INTO tie_orders VALUES ('other', '{first}', 0, 'suffix')"
     ));
     first
 }
 
-fn complete_tie_fixture() -> Fixture {
+fn complete_tie_fixture(first: &str, second: &str) -> Fixture {
     let fx = Fixture::empty();
     fx.sql("CREATE TABLE users (user_key INTEGER PRIMARY KEY)");
     fx.sql("INSERT INTO users VALUES (0)");
     fx.sql("CREATE TABLE tie_orders (prefix TEXT, id TEXT PRIMARY KEY, owner INTEGER NOT NULL, suffix TEXT)");
     fx.sql("CREATE INDEX tie_orders_owner_id ON tie_orders (owner, id)");
     // The base scan visits "a" before "a|...". The scalar prefix instead
-    // visits the fractional TEXT first. Both whole-row tie strings are equal.
+    // visits the fixed-width TEXT first. Both whole-row tie strings are equal.
     for (id, payload) in [
         (
             "a".to_owned(),
             serde_json::json!({
-                "prefix": "x", "id": TIE_FIRST, "owner": 0, "suffix": format!("y|{TIE_SECOND}|0|z"),
+                "prefix": "x", "id": first, "owner": 0, "suffix": format!("y|{second}|0|z"),
             }),
         ),
         (
-            format!("a|x|{TIE_FIRST}|0"),
+            format!("a|x|{first}|0"),
             serde_json::json!({
-                "prefix": "y", "id": TIE_SECOND, "owner": 0, "suffix": "z",
+                "prefix": "y", "id": second, "owner": 0, "suffix": "z",
             }),
         ),
     ] {

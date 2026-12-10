@@ -220,12 +220,14 @@ fn staged_keyed_rows(
         return Ok(None);
     };
     let keys = prefix.keys.as_slice();
-    let mut values = AccountedVec::try_new(controls)?;
-    for key in keys {
-        check_timeout(controls)?;
-        values.try_push_with(key.value.retained_bytes(), || key.value.materialize())?;
-    }
     let probe = {
+        let _key_scratch =
+            staged_prefix::reserve_probe_key_scratch(keys.iter().map(|key| key.value), controls)?;
+        let mut values = AccountedVec::try_new(controls)?;
+        for key in keys {
+            check_timeout(controls)?;
+            values.try_push_with(key.value.retained_bytes(), || key.value.materialize())?;
+        }
         let (values, _keys_memory) = values.into_parts();
         probe_scalar_index_prefixes(request.cassie, &prefix.index, [values], controls)?
     };

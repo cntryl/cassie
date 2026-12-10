@@ -1,9 +1,10 @@
 //! Discover staged composite probes without allocating their predicate values.
 
 use super::{eligible_composite_index, equality_parts, DmlRowRequest, Expr};
+use crate::app::CassieError;
 use crate::catalog::{CollectionSchema, IndexMeta};
 use crate::executor::{scan, QueryError};
-use crate::runtime::{accounted::AccountedVec, QueryExecutionControls};
+use crate::runtime::{accounted::AccountedVec, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::{ast::BinaryOp, ColumnIdentifierPath};
 use crate::types::{row_identity::is_row_identity_column, DataType, Value};
 
@@ -38,6 +39,15 @@ impl Literal<'_> {
         }
     }
 
+    fn encoded_bytes(self) -> usize {
+        match self {
+            // Cassie's scalar key codec adds a tag and terminator and can escape each byte.
+            Self::Text(text) => text.len().saturating_mul(2).saturating_add(2),
+            Self::Integer(_) | Self::Float(_) => 10,
+            Self::Boolean(_) => 3,
+        }
+    }
+
     pub(super) fn materialize(self) -> serde_json::Value {
         match self {
             Self::Text(text) => serde_json::Value::String(text.to_owned()),
@@ -46,6 +56,27 @@ impl Literal<'_> {
             Self::Boolean(boolean) => serde_json::Value::Bool(boolean),
         }
     }
+}
+
+pub(super) fn reserve_probe_key_scratch<'a>(
+    values: impl IntoIterator<Item = Literal<'a>>,
+    controls: &QueryExecutionControls,
+) -> Result<QueryMemoryReservation, CassieError> {
+    // Cassie's scalar family frame has two escaped 8-byte identities plus framing.
+    let mut seek_bytes = 64_usize;
+    for value in values {
+        controls.check_interruption()?;
+        seek_bytes = seek_bytes.saturating_add(value.encoded_bytes());
+    }
+    // The growing seek Vec may hold twice its encoded length. Its start copy and
+    // end copy coexist, with fixed space for the sentinel, data prefix and codec.
+    let bytes = seek_bytes
+        .checked_mul(4)
+        .and_then(|bytes| bytes.checked_add(512))
+        .ok_or_else(|| {
+            CassieError::ResourceLimit("staged scalar probe key size overflow".into())
+        })?;
+    controls.reserve_query_memory(bytes)
 }
 
 pub(super) fn select<'a>(

@@ -239,7 +239,7 @@ fn should_authenticate_tier4_transports_with_a_resolved_empty_bootstrap_password
         http.shutdown().await.expect("join HTTP listener");
 
         // Assert
-        assert!(!config.password.is_empty());
+        assert_ne!(config.password.as_str(), "");
         assert_eq!(context.cassie.runtime().limits().query_timeout_ms, 8_000);
         assert_eq!((pgwire_rows, binary_rows, http_requests), (20, 20, 1));
     });
@@ -247,6 +247,8 @@ fn should_authenticate_tier4_transports_with_a_resolved_empty_bootstrap_password
 
 #[test]
 fn should_preserve_an_explicit_tier4_bootstrap_password() {
+    use std::cmp::Ordering::Equal;
+
     use super::workloads::resolve_tier4_fixture_config;
 
     // Arrange
@@ -261,9 +263,21 @@ fn should_preserve_an_explicit_tier4_bootstrap_password() {
     let resolved = resolve_tier4_fixture_config(original.clone());
 
     // Assert
-    assert!(resolved.password == original.password);
-    assert!(resolved.rest_tls_cert_pem == original.rest_tls_cert_pem);
-    assert!(resolved.rest_tls_key_pem == original.rest_tls_key_pem);
+    assert_eq!(
+        resolved.password.cmp(&original.password),
+        Equal,
+        "password changed"
+    );
+    assert_eq!(
+        resolved.rest_tls_cert_pem.cmp(&original.rest_tls_cert_pem),
+        Equal,
+        "TLS certificate changed"
+    );
+    assert_eq!(
+        resolved.rest_tls_key_pem.cmp(&original.rest_tls_key_pem),
+        Equal,
+        "TLS key changed"
+    );
 }
 
 #[test]

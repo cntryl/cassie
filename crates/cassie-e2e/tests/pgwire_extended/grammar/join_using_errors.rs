@@ -327,6 +327,48 @@ fn should_use_the_left_character_type_given_mutually_coercible_using_keys() {
 }
 
 #[test]
+fn should_preserve_character_padding_in_join_projections() {
+    // Arrange
+    let sql = "SELECT *, b.*, t.k FROM b LEFT JOIN t USING (k)";
+    let steps = CHARACTER_KEYS
+        .iter()
+        .map(|sql| statement(sql))
+        .chain([statement(sql)])
+        .collect();
+
+    // Act
+    let batches = run_script("join-using-character-padding", steps);
+
+    // Assert
+    assert!(batches[..CHARACTER_KEYS.len()]
+        .iter()
+        .all(|frames| wire::error_code(frames).is_none()));
+    let result = &batches[CHARACTER_KEYS.len()];
+    assert_eq!(
+        columns(result),
+        expected_columns(&[
+            ("k", 1042),
+            ("id", 23),
+            ("id", 23),
+            ("id", 23),
+            ("k", 1042),
+            ("k", 25)
+        ])
+    );
+    assert_rows(
+        result,
+        &[[
+            Some("one       "),
+            Some("3"),
+            Some("2"),
+            Some("3"),
+            Some("one       "),
+            Some("one"),
+        ]],
+    );
+}
+
+#[test]
 fn should_bind_a_merged_using_key_in_an_inner_query() {
     // Arrange
     let scalar = "SELECT k, (SELECT k), (SELECT k FROM (SELECT 'inner' AS k) i)                   FROM v LEFT JOIN t USING (k)";

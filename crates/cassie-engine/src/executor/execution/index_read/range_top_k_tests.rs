@@ -34,6 +34,13 @@ pub(super) fn force_ordinary() -> bool {
     FORCE_ORDINARY.get()
 }
 
+fn with_ordinary<T>(execute: impl FnOnce() -> T) -> T {
+    let previous = FORCE_ORDINARY.replace(true);
+    let result = execute();
+    FORCE_ORDINARY.set(previous);
+    result
+}
+
 pub(super) fn before_schema(catalog: &crate::catalog::Catalog) {
     if let Some(observer) = BEFORE_SCHEMA.with(|slot| slot.borrow_mut().take()) {
         observer(catalog);
@@ -78,10 +85,8 @@ impl Fixture {
     }
 
     fn ordinary(&self, query: &str) -> QueryResult {
-        FORCE_ORDINARY.set(true);
-        let result = self.cassie.execute_sql(&self.session, query, vec![]);
-        FORCE_ORDINARY.set(false);
-        result.expect("ordinary scalar range result")
+        with_ordinary(|| self.cassie.execute_sql(&self.session, query, vec![]))
+            .expect("ordinary scalar range result")
     }
 
     fn limited(&self, query: &str, bytes: usize) -> (Result<QueryResult, CassieError>, usize) {
@@ -110,7 +115,7 @@ fn row(id: &str, title: &str) -> [Value; 2] {
 fn should_bound_an_uncovered_range_by_its_sql_page() {
     // Arrange
     let fixture = Fixture::new();
-    let wide = "x".repeat(2_048);
+    let wide = "x".repeat(32 * 1_024);
     for i in (0..64).rev() {
         fixture.sql(&format!(
             "INSERT INTO page_docs VALUES ('d{i:03}', {i}, '{i}-{wide}')"
@@ -118,10 +123,17 @@ fn should_bound_an_uncovered_range_by_its_sql_page() {
     }
 
     // Act
-    let (result, peak) = fixture.limited(PAGE, 96 * 1_024);
+    // Measure the fixed pinned descriptor and retained page together before
+    // choosing the exact budget used by both execution paths.
+    let calibration_budget = CassieRuntimeConfig::default()
+        .limits
+        .query_memory_budget_bytes;
+    let (result, peak) = fixture.limited(PAGE, calibration_budget);
     let selected = COMPLETED.take();
-    let (below, _) = fixture.limited(PAGE, peak.saturating_sub(1));
+    let (below, _) = fixture.limited(PAGE, peak.checked_sub(1).expect("accounted range page"));
     let (at, _) = fixture.limited(PAGE, peak);
+    let selected_at_peak = COMPLETED.take();
+    let (ordinary_at_peak, _) = with_ordinary(|| fixture.limited(PAGE, peak));
 
     // Assert
     let result = result.expect("the full scalar range with a three-row SQL window fits");
@@ -144,6 +156,11 @@ fn should_bound_an_uncovered_range_by_its_sql_page() {
     assert_eq!(result.columns()[1].type_oid, 25);
     assert!(matches!(below, Err(CassieError::ResourceLimit(_))));
     assert_eq!(at.expect("at the measured peak").rows(), result.rows());
+    assert_eq!(selected_at_peak, selected);
+    assert!(
+        matches!(ordinary_at_peak, Err(CassieError::ResourceLimit(_))),
+        "ordinary materialization must exceed the bounded page budget of {peak} bytes"
+    );
 }
 
 #[test]

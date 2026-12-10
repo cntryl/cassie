@@ -231,3 +231,40 @@ fn should_recover_given_an_over_budget_payload_read() {
         );
     });
 }
+
+#[test]
+fn should_read_the_qualified_scalar_table_given_a_same_named_empty_cte() {
+    runtime().block_on(async {
+        // Arrange
+        let mut fixture = Fixture::new().await;
+        execute_setup(
+            &fixture.cassie,
+            "CREATE TABLE public.chosen (revision integer)",
+        );
+        execute_setup(&fixture.cassie, "INSERT INTO public.chosen VALUES (2)");
+
+        // Act
+        let replies = fixture
+            .query(vec![wire::simple_query_frame(
+                "WITH chosen AS MATERIALIZED (
+                    SELECT revision FROM payload_versions WHERE revision = -1
+                )
+                SELECT vi.item_id
+                FROM payload_version_items vi JOIN item_payload_rows p ON p.digest = vi.digest
+                WHERE vi.revision = (SELECT revision FROM public.chosen)
+                ORDER BY vi.item_id",
+            )])
+            .await;
+        fixture.stop().await;
+
+        // Assert
+        assert_eq!(wire::error_code(&replies), None, "{replies:?}");
+        assert_eq!(
+            wire::data_rows(&replies),
+            vec![
+                vec![Some("00000000-0000-4000-8000-000000000001".to_owned())],
+                vec![Some("00000000-0000-4000-8000-000000000002".to_owned())],
+            ]
+        );
+    });
+}

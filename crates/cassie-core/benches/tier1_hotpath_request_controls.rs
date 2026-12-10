@@ -55,7 +55,8 @@ fn main() {
                 "tier1_hotpath_request_controls/micro",
             ),
             stress::OperationUnit::Cancel,
-        );
+        )
+        .metadata("validated_micro", "true");
     if runner.is_enabled(&cancellation_case) {
         let setup_started = Instant::now();
         let cancellation = RequestCancellation::new();

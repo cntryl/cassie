@@ -225,8 +225,10 @@ fn materialized_scalar<'a>(
     let QueryStatement::Select(select) = &subquery.query.statement else {
         return None;
     };
-    let QuerySource::Cte(name) = &select.source else {
-        return None;
+    let name = match &select.source {
+        QuerySource::Cte(name) => name.as_str(),
+        QuerySource::Collection(path) => crate::sql::cte_identity::reference_name(path)?,
+        _ => return None,
     };
     let [SelectItem::Column { name: column, .. }] = select.projection.as_slice() else {
         return None;
@@ -384,7 +386,7 @@ pub(in super::super::super) fn try_execute_selective_indexed_join(
         outer_row: None,
     };
     let _predicate_memory =
-        super::super::super::super::exists_projection::reserve_clone(selected.predicate, &context)?;
+        super::super::super::exists_projection::reserve_clone(selected.predicate, &context)?;
     let predicate = super::super::super::resolve_exists_expr(&context, selected.predicate)?;
     let indexed = IndexedJoinPlan {
         indexed_side: JoinSide::Right,

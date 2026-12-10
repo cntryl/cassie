@@ -30,7 +30,7 @@ pub(super) fn parse_table_constraint(
         clause = rest;
     }
 
-    let constraints = parse_table_constraint_body(clause, constraint_name.as_deref())?;
+    let constraints = parse_table_constraint_body(clause, constraint_name.as_deref(), false)?;
     Ok(Some(name_unnamed_composite_primary_key(
         name_unnamed_composite_unique(constraints, table),
         table,
@@ -142,7 +142,7 @@ pub(super) fn parse_add_constraint(raw: &str) -> Result<AlterTableOperation, Sql
             return parse_unique_using_index(body, Some(name));
         }
         return Ok(AlterTableOperation::AddConstraint {
-            constraints: parse_table_constraint_body(body, Some(name.as_str()))?,
+            constraints: parse_table_constraint_body(body, Some(name.as_str()), true)?,
         });
     }
 
@@ -152,7 +152,7 @@ pub(super) fn parse_add_constraint(raw: &str) -> Result<AlterTableOperation, Sql
         .map_or_default(|_| raw[3..].trim_start());
     if starts_with_keyword(body, "primary key") {
         return Ok(AlterTableOperation::AddConstraint {
-            constraints: parse_table_constraint_body(body, None)?,
+            constraints: parse_table_constraint_body(body, None, false)?,
         });
     }
     if starts_with_keyword(body, "unique using index") {
@@ -223,12 +223,15 @@ fn split_constraint_name(raw: &str) -> Result<(String, &str), SqlError> {
 fn parse_table_constraint_body(
     raw: &str,
     constraint_name: Option<&str>,
+    allow_explicit_immediate_primary_key: bool,
 ) -> Result<Vec<FieldConstraint>, SqlError> {
     let raw = raw.trim();
     if starts_with_keyword(raw, "primary key") {
         let (fields, rest) =
             parse_parenthesized_field_list_with_rest(raw["primary key".len()..].trim_start())?;
-        if !rest.trim().is_empty() {
+        if !rest.trim().is_empty()
+            && !(allow_explicit_immediate_primary_key && is_immediate_primary_key_timing(rest))
+        {
             return Err(SqlError::new("unsupported tokens after field list".into()));
         }
         return Ok(fields
@@ -309,6 +312,13 @@ fn parse_table_constraint_body(
     }
 
     Err(SqlError::new("unsupported table constraint".into()))
+}
+
+// The explicit default produces the same constraint declaration as an omitted suffix.
+fn is_immediate_primary_key_timing(raw: &str) -> bool {
+    let start = super::lexical::separator_end(raw, 0);
+    super::lexical::pattern_end(raw, start, "not deferrable")
+        .is_some_and(|end| super::lexical::separator_end(raw, end) == raw.len())
 }
 
 fn parse_unique_nulls_policy(raw: &str) -> Result<(bool, &str), SqlError> {

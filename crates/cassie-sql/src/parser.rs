@@ -412,6 +412,18 @@ pub fn is_concurrent_materialized_view_refresh(sql: &str) -> bool {
     materialized_view::is_concurrent_refresh(sql)
 }
 
+/// Parse a child span of already decoded SQL and keep positions in byte coordinates
+/// until the single outer conversion to submitted character positions.
+fn parse_decoded_child(parent: &str, child: &str) -> Result<ParsedStatement, SqlError> {
+    let raw_sql = child.trim().trim_end_matches(';').trim();
+    let body = &raw_sql[lexical::separator_end(raw_sql, 0)..];
+    let parsed = parse_statement_body(body).map_err(|error| error.within(parent, body))?;
+    Ok(ParsedStatement {
+        raw_sql: raw_sql.to_owned(),
+        statement: parsed.statement,
+    })
+}
+
 fn parse_statement_body(sql: &str) -> Result<ParsedStatement, SqlError> {
     let trimmed = sql.trim().trim_end_matches(';').trim();
     let lower = trimmed.to_ascii_lowercase();

@@ -6,7 +6,7 @@ use super::clauses::{split_top_level, strip_parentheses};
 use super::expr::{parse_alias, parse_expression, parse_function, split_csv, split_csv_spans};
 use super::identifiers::parse_relation_path_prefix;
 use super::{
-    parse_statement, CommonTableExpression, Expr, HashMap, HashSet, JoinKind, OrderExpr,
+    parse_decoded_child, CommonTableExpression, Expr, HashMap, HashSet, JoinKind, OrderExpr,
     ParsedStatement, QuerySource, QueryStatement, SelectItem, SqlError, SqlErrorKind,
     WindowFunctionCall,
 };
@@ -52,7 +52,8 @@ pub(super) fn parse_with_statement(sql: &str) -> Result<ParsedStatement, SqlErro
     } else {
         remainder
     };
-    let (ctes, main) = parse_cte_list(after_recursive, recursive)?;
+    let (ctes, main) = parse_cte_list(after_recursive, recursive)
+        .map_err(|error| error.within(sql, after_recursive))?;
     let starts = |keyword| super::lexical::pattern_end(main, 0, keyword).is_some();
     if ["insert", "update", "delete"].into_iter().any(starts) {
         return super::with_statement::parse(ctes, main);
@@ -75,7 +76,7 @@ pub(super) fn parse_projection_items_with_named_windows(
     raw: &str,
     named_windows: &NamedWindows,
 ) -> Result<Vec<crate::ast::SelectItem>, SqlError> {
-    let raw = super::lexical::trim_separators(raw);
+    let raw = super::lexical::trim_separators(input);
     if raw.is_empty() {
         return Err(SqlError::new("missing projection".into()));
     }
@@ -758,8 +759,8 @@ pub(super) fn mark_source_lateral(source: QuerySource) -> QuerySource {
     }
 }
 
-pub(super) fn parse_single_query_source(raw: &str) -> Result<QuerySource, SqlError> {
-    let raw = super::lexical::trim_separators(raw);
+pub(super) fn parse_single_query_source(input: &str) -> Result<QuerySource, SqlError> {
+    let raw = super::lexical::trim_separators(input);
     if raw.is_empty() {
         return Err(SqlError::new("missing collection in FROM".into()));
     }
@@ -769,7 +770,8 @@ pub(super) fn parse_single_query_source(raw: &str) -> Result<QuerySource, SqlErr
     let raw = lateral_end.map_or(raw, |end| super::lexical::trim_separators(&raw[end..]));
 
     if raw.starts_with('(') {
-        return parse_parenthesized_query_source(raw, lateral);
+        return parse_parenthesized_query_source(raw, lateral)
+            .map_err(|error| error.within(input, raw));
     }
 
     parse_non_subquery_source(raw, lateral)
@@ -783,7 +785,7 @@ fn parse_parenthesized_query_source(raw: &str, lateral: bool) -> Result<QuerySou
     let alias = super::lexical::pattern_end(alias_raw, 0, "as").map_or(alias_raw, |end| {
         super::lexical::trim_separators(&alias_raw[end..])
     });
-    let parsed = parse_statement(subquery_sql)?;
+    let parsed = parse_decoded_child(raw, subquery_sql)?;
     let QueryStatement::Select(select) = parsed.statement else {
         return Err(SqlError::new(
             "FROM subquery must be a SELECT statement".into(),

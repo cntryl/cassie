@@ -160,19 +160,38 @@ fn keyed_rows(
         .into_iter()
         .filter_map(|expr| indexable_equality(cassie, request, expr))
         .collect::<Vec<_>>();
-    let composite = storage_mode
-        .filter(|mode| {
-            *mode == CollectionStorageMode::RowStore && has_matching_statement(request, controls)
-        })
-        .and_then(|_| composite_equality_prefix(request, &equalities));
-    if let Some((index, prefix)) = composite {
-        let probe = probe_composite_prefix(request, &index, &prefix, controls)?;
-        return fetch_composite_rows(request, &schema, &probe, None, controls);
-    }
+    let use_composite = storage_mode == Some(CollectionStorageMode::RowStore)
+        && has_matching_statement(request, controls);
+    committed_scalar_rows(request, &schema, equalities, use_composite, controls)
+}
+
+fn committed_scalar_rows(
+    request: &DmlRowRequest<'_>,
+    schema: &CollectionSchema,
+    equalities: Vec<IndexedEquality<'_>>,
+    use_composite: bool,
+    controls: &QueryExecutionControls,
+) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let mut probes = Vec::new();
-    for equality in equalities {
+    let covered = if let Some((index, prefix)) = use_composite
+        .then(|| composite_equality_prefix(request, &equalities))
+        .flatten()
+    {
+        let probe = probe_composite_prefix(request, &index, &equalities, &prefix, controls)?;
+        if probe.ids.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        probes.push(probe);
+        prefix
+    } else {
+        Vec::new()
+    };
+    for (position, equality) in equalities.into_iter().enumerate() {
+        if covered.contains(&position) {
+            continue;
+        }
         if let Some(candidates) = probe_scalar_equality(
-            cassie,
+            request.cassie,
             request.session,
             request.table,
             (&equality.field, equality.value),
@@ -181,18 +200,14 @@ fn keyed_rows(
             probes.push(candidates);
         }
     }
-    let Some(ids) = intersect_ids(&probes) else {
+    let Some((first, rest)) = probes.split_first() else {
         return Ok(None);
     };
-    let rows = fetch_rows(
-        request,
-        &schema,
-        ids.iter().map(String::as_str),
-        controls,
-        false,
-    );
-    drop(probes);
-    rows
+    let ids = intersect_ids(first, rest, controls)?;
+    let (mut ids, _id_memory) = ids.into_parts();
+    // Scans yield rows in key order; keep that order for RETURNING and triggers.
+    ids.sort_unstable();
+    fetch_rows(request, schema, ids.iter().copied(), controls, false)
 }
 
 fn has_matching_statement(request: &DmlRowRequest<'_>, controls: &QueryExecutionControls) -> bool {
@@ -231,41 +246,41 @@ fn staged_keyed_rows(
         let (values, _keys_memory) = values.into_parts();
         probe_scalar_index_prefixes(request.cassie, &prefix.index, [values], controls)?
     };
-    fetch_composite_rows(request, schema, &probe, Some((keys, staged)), controls)
+    fetch_staged_composite_rows(request, schema, &probe, keys, staged, controls)
 }
 
 // Index hits belong to the committed statement view. Changes replace any hit;
 // only staged rows matching the selected prefix need a full point fetch.
-fn fetch_composite_rows(
+fn fetch_staged_composite_rows(
     request: &DmlRowRequest<'_>,
     schema: &CollectionSchema,
     probe: &ControlledScalarCandidates,
-    staged: Option<(&[StagedKey<'_>], &StagedWriteSnapshot)>,
+    prefix: &[StagedKey<'_>],
+    snapshot: &StagedWriteSnapshot,
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
     let mut visible_ids = AccountedVec::try_new(controls)?;
     for id in &probe.ids {
         check_timeout(controls)?;
-        if staged.is_none_or(|(_, snapshot)| !snapshot.ordered_changes().contains_key(id)) {
+        if !snapshot.ordered_changes().contains_key(id) {
             visible_ids.try_push_with(0, || id.as_str())?;
         }
     }
-    if let Some((prefix, snapshot)) = staged {
-        let mut fields = AccountedVec::try_new(controls)?;
-        for equality in prefix {
-            fields.try_push_with(equality.field.len(), || equality.field.to_owned())?;
-        }
-        let (fields, _field_memory) = fields.into_parts();
-        for (id, change) in snapshot.ordered_changes() {
-            check_timeout(controls)?;
-            let TransactionRowChange::Upsert(payload) = change else {
-                continue;
-            };
-            if staged_matches_prefix(request, schema, prefix, &fields, (id, payload), controls)? {
-                visible_ids.try_push_with(0, || id.as_str())?;
-            }
+    let mut fields = AccountedVec::try_new(controls)?;
+    for equality in prefix {
+        fields.try_push_with(equality.field.len(), || equality.field.to_owned())?;
+    }
+    let (fields, field_memory) = fields.into_parts();
+    for (id, change) in snapshot.ordered_changes() {
+        check_timeout(controls)?;
+        let TransactionRowChange::Upsert(payload) = change else {
+            continue;
+        };
+        if staged_matches_prefix(request, schema, prefix, &fields, (id, payload), controls)? {
+            visible_ids.try_push_with(0, || id.as_str())?;
         }
     }
+    drop((fields, field_memory));
     let (mut visible_ids, _id_memory) = visible_ids.into_parts();
     visible_ids.sort_unstable();
     fetch_rows(
@@ -319,14 +334,16 @@ fn staged_matches_prefix(
 fn probe_composite_prefix(
     request: &DmlRowRequest<'_>,
     index: &IndexMeta,
-    prefix: &[&IndexedEquality<'_>],
+    equalities: &[IndexedEquality<'_>],
+    prefix: &[usize],
     controls: &QueryExecutionControls,
 ) -> Result<ControlledScalarCandidates, QueryError> {
     use super::super::index_probe_canonicalization::canonicalize_index_probe_value;
 
     let mut values = AccountedVec::try_new(controls)?;
-    for equality in prefix {
+    for &position in prefix {
         check_timeout(controls)?;
+        let equality = &equalities[position];
         values.try_push_with(json::retained_bytes(&equality.value)?, || {
             let mut value = equality.value.clone();
             canonicalize_index_probe_value(
@@ -342,10 +359,10 @@ fn probe_composite_prefix(
     probe_scalar_index_prefixes(request.cassie, index, [values], controls)
 }
 
-fn composite_equality_prefix<'a, 'expr>(
+fn composite_equality_prefix(
     request: &DmlRowRequest<'_>,
-    equalities: &'a [IndexedEquality<'expr>],
-) -> Option<(IndexMeta, Vec<&'a IndexedEquality<'expr>>)> {
+    equalities: &[IndexedEquality<'_>],
+) -> Option<(IndexMeta, Vec<usize>)> {
     use super::super::index_probe_canonicalization::probe_comparison_is_exact;
 
     let cassie = request.cassie;
@@ -364,11 +381,12 @@ fn composite_equality_prefix<'a, 'expr>(
                 .iter()
                 .map_while(|indexed| {
                     let indexed = ColumnIdentifierPath::stored_field_key(indexed);
-                    let equality = equalities.iter().find(|equality| {
+                    let position = equalities.iter().position(|equality| {
                         indexed == ColumnIdentifierPath::reference_field_key(&equality.field)
                             && indexed
                                 == ColumnIdentifierPath::reference_field_key(equality.reference)
                     })?;
+                    let equality = &equalities[position];
                     let field = equality.reference;
                     let value = &equality.value;
                     (probe_comparison_is_exact(cassie, table, field, value)
@@ -376,7 +394,7 @@ fn composite_equality_prefix<'a, 'expr>(
                             cassie, table, field, value,
                         )
                         .is_none())
-                    .then_some(equality)
+                    .then_some(position)
                 })
                 .collect::<Vec<_>>();
             (prefix.len() >= 2).then_some((index, prefix))
@@ -396,17 +414,19 @@ fn eligible_composite_index(request: &DmlRowRequest<'_>, index: &IndexMeta) -> b
             .is_none_or(|session| session.transaction_index_visible(index, &cassie.catalog))
 }
 
-fn intersect_ids(probes: &[ControlledScalarCandidates]) -> Option<Vec<String>> {
-    let (first, rest) = probes.split_first()?;
-    let mut ids = first
-        .ids
-        .iter()
-        .filter(|id| rest.iter().all(|other| other.ids.contains(*id)))
-        .cloned()
-        .collect::<Vec<_>>();
-    // Scans yield rows in key order; keep that order for RETURNING and triggers.
-    ids.sort_unstable();
-    Some(ids)
+fn intersect_ids<'a>(
+    first: &'a ControlledScalarCandidates,
+    rest: &[ControlledScalarCandidates],
+    controls: &QueryExecutionControls,
+) -> Result<AccountedVec<&'a str>, QueryError> {
+    let mut ids = AccountedVec::try_new(controls)?;
+    for id in &first.ids {
+        check_timeout(controls)?;
+        if rest.iter().all(|other| other.ids.contains(id)) {
+            ids.try_push_with(0, || id.as_str())?;
+        }
+    }
+    Ok(ids)
 }
 
 /// Fetches `ids` as the same rows the scan produces. A stale index entry whose

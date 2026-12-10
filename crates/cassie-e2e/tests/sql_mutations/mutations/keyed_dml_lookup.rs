@@ -233,6 +233,65 @@ fn should_intersect_two_indexes_with_a_residual_filter() {
     assert_eq!(after, (before.0 + 1, before.1));
 }
 
+#[test]
+fn should_intersect_a_composite_prefix_with_an_independent_index_before_fetching_rows() {
+    use std::time::Instant;
+
+    use cassie::config::CassieRuntimeLimits;
+    use cassie::runtime::{ExecutionMode, QueryExecutionControls};
+
+    // Arrange
+    let fixture = fixture("keyed_composite_intersection", None);
+    fixture
+        .execute("CREATE TABLE grants (generation INT NOT NULL, owner INT NOT NULL, id INT NOT NULL, body TEXT)")
+        .unwrap();
+    fixture
+        .execute("CREATE INDEX grants_owner ON grants (generation, owner)")
+        .unwrap();
+    fixture
+        .execute("CREATE INDEX grants_id ON grants (id)")
+        .unwrap();
+    for id in 1..=4 {
+        run(
+            &fixture,
+            "INSERT INTO grants VALUES (1, 2, $1, $2)",
+            vec![Value::Int64(id), Value::String("x".repeat(16 * 1024))],
+        );
+    }
+    fixture
+        .execute("INSERT INTO grants VALUES (1, 2, 5, 'selected'), (1, 3, 5, 'other owner')")
+        .unwrap();
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: LOWERED_BUDGET_BYTES,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+    let before = counters(&fixture);
+
+    // Act
+    let deleted = fixture
+        .cassie
+        .execute_sql_with_controls(
+            &fixture.session,
+            "DELETE FROM grants WHERE generation = 1 AND owner = 2 AND id = 5 RETURNING body",
+            vec![],
+            ExecutionMode::SimpleQuery,
+            &controls,
+        )
+        .unwrap();
+
+    // Assert
+    assert_eq!(deleted.command(), "DELETE 1");
+    assert_eq!(deleted.rows(), &[vec![Value::String("selected".into())]]);
+    assert_eq!(counters(&fixture), (before.0 + 1, before.1));
+    assert_eq!(
+        fixture.rows("SELECT owner FROM grants WHERE id = 5"),
+        vec![vec![Value::Int64(3)]]
+    );
+}
+
 fn equivalence_script(table: &str) -> Vec<(String, Vec<Value>)> {
     vec![
         (

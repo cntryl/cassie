@@ -28,3 +28,12 @@ mod tier2_column_codec;
 mod transport;
 #[path = "../../benches/tier5_scaling_transport/fixture.rs"]
 mod transport_fixture;
+
+#[path = "scaling_fixtures/tier6_bootstrap.rs"]
+mod tier6_bootstrap;
+#[path = "../../benches/support/tier6_bootstrap_config.rs"]
+mod tier6_bootstrap_config;
+#[path = "../../benches/tier6_soak_indexed_recovery/fixture.rs"]
+mod tier6_indexed_fixture;
+#[path = "../../benches/tier6_soak_transport/fixture.rs"]
+mod tier6_transport_fixture;

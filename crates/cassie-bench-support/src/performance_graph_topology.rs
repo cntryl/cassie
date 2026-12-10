@@ -1,5 +1,8 @@
 //! Exact topology-axis fixtures; generic Tier 5 row sizes are unchanged.
 
+pub(super) const OWNER: &str = "tier5_scaling_graph";
+pub(super) const DEPLOYMENT_PROFILE_ID: &str = "local-dev-graph-topology-memory-64m";
+
 #[must_use]
 pub(crate) fn is_graph_topology_fixture(
     owner: &str,
@@ -9,7 +12,7 @@ pub(crate) fn is_graph_topology_fixture(
     scaling: bool,
 ) -> bool {
     scaling
-        && owner == "tier5_scaling_graph"
+        && owner == OWNER
         && matches!(
             (workload, scale, rows),
             ("graph_degree_scaling_query", "degree-16", 33)

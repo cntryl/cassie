@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::performance_benchmarks::BenchmarkTier;
 use crate::performance_benchmarks::{
-    benchmark_scenarios, validate_scenario_contract, PerformanceBenchmarkScenario,
+    benchmark_scenarios, expected_complete_benchmark_manifest, required_deployment_profile_id,
+    validate_scenario_contract, PerformanceBenchmarkScenario,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -22,6 +23,8 @@ pub struct Target {
     pub tier: BenchmarkTier,
     pub category: RunCategory,
     pub required_features: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_deployment_profile_id: Option<String>,
 }
 
 impl Target {
@@ -38,6 +41,8 @@ impl Target {
             target: target.to_owned(),
             tier,
             category,
+            required_deployment_profile_id: required_deployment_profile_id(target)
+                .map(str::to_owned),
             required_features: features
                 .iter()
                 .map(|feature| (*feature).to_owned())
@@ -110,7 +115,7 @@ pub fn registered_targets() -> Vec<Target> {
         (
             "tier5_time_series_mixed",
             BenchmarkTier::Tier5,
-            RunCategory::Timed,
+            RunCategory::Diagnostic,
         ),
         (
             "tier5_embedding_workloads",
@@ -195,11 +200,11 @@ fn package_for_target(target: &str) -> &'static str {
     }
 }
 
-/// Checks exact package, target-kind, and feature placement against `cargo metadata --no-deps`.
+/// Checks Cargo target placement and the timed owner manifest used by the suite validator.
 ///
 /// # Errors
 ///
-/// Returns an error for missing, duplicate, incorrectly placed, or feature-mismatched targets.
+/// Returns an error for missing, duplicate, incorrectly placed, or mismatched targets.
 pub fn validate_cargo_metadata(targets: &[Target], metadata_json: &str) -> Result<(), String> {
     let metadata: CargoMetadata =
         serde_json::from_str(metadata_json).map_err(|error| error.to_string())?;
@@ -263,6 +268,38 @@ pub fn validate_cargo_metadata(targets: &[Target], metadata_json: &str) -> Resul
     }
     let scenarios = benchmark_scenarios().copied().collect::<Vec<_>>();
     validate_scenario_registry(targets, &scenarios)?;
+    validate_timed_owner_manifest(targets)
+}
+
+fn validate_timed_owner_manifest(targets: &[Target]) -> Result<(), String> {
+    let manifest = expected_complete_benchmark_manifest()?;
+    let expected = manifest
+        .iter()
+        .map(|(owner, inventory)| (owner.as_str(), inventory.tier))
+        .collect::<BTreeSet<_>>();
+    let mut timed = BTreeSet::new();
+    for target in targets
+        .iter()
+        .filter(|target| target.category == RunCategory::Timed)
+    {
+        let owner = target.target.as_str();
+        if !timed.insert((owner, target.tier.number())) {
+            return Err(format!("duplicate timed registry owner {owner}"));
+        }
+        let required_profile = required_deployment_profile_id(owner);
+        if target.required_deployment_profile_id.as_deref() != required_profile {
+            return Err(format!(
+                "registry owner {owner} requires deployment profile {required_profile:?}"
+            ));
+        }
+    }
+    if timed != expected {
+        let missing = expected.difference(&timed).collect::<Vec<_>>();
+        let unexpected = timed.difference(&expected).collect::<Vec<_>>();
+        return Err(format!(
+            "timed registry owners differ from the complete suite: missing {missing:?}, unexpected {unexpected:?}"
+        ));
+    }
     Ok(())
 }
 

@@ -21,6 +21,8 @@ pub type PerformanceBenchmarkScenario = performance_benchmark_types::Performance
 pub type ResultCachePolicy = performance_benchmark_types::ResultCachePolicy;
 pub type StressArtifactRowSummary = performance_benchmark_types::StressArtifactRowSummary;
 
+pub(crate) use performance_benchmark_profiles::required_deployment_profile_id;
+
 pub const DEPLOYMENT_PROFILES: &[DeploymentProfile] =
     performance_benchmark_profiles::DEPLOYMENT_PROFILES;
 pub const REQUIRED_WORKLOAD_FAMILIES: &[&str] =

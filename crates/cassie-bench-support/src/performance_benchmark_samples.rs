@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use super::{
     benchmark_for_scenario, benchmark_scenarios, deployment_profile_for_id,
-    deployment_profile_for_scenario, BenchmarkSampleSummary, BenchmarkTimingMode,
-    PerformanceBenchmarkScenario, ResultCachePolicy, StressArtifactRowSummary,
+    deployment_profile_for_scenario, required_deployment_profile_id, BenchmarkSampleSummary,
+    BenchmarkTimingMode, PerformanceBenchmarkScenario, ResultCachePolicy, StressArtifactRowSummary,
     REQUIRED_WORKLOAD_FAMILIES,
 };
 
@@ -308,6 +308,13 @@ fn validate_complete_owner_artifact(
     require_equal(artifact, "/suite", owner, "owner")?;
     require_metadata_flag(artifact, "filtered_run", false, owner)?;
     require_metadata_flag(artifact, "owner_suite_complete", true, owner)?;
+    let profile_path = "/metadata/deployment_profile_id";
+    if let (Some(profile_id), Some(_)) = (
+        required_deployment_profile_id(owner),
+        artifact.pointer(profile_path),
+    ) {
+        require_equal(artifact, profile_path, profile_id, "deployment profile")?;
+    }
 
     let identity = BenchmarkSuiteIdentity {
         run_id: required_nonempty_string(artifact, "/metadata/run_id", "CASSIE run ID")?,

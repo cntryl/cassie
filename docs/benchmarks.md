@@ -15,8 +15,10 @@ transaction. [Short diagnostic and measured baseline](projection-write-diagnosis
 
 `tools/benchmark_workflows.py` reads the shared `cassie-bench` registry and
 runs one owner with the same command locally and in Actions. Use a Linux arm64
-host for comparable native-disk evidence. The command preserves local Cargo
-and benchmark environment overrides.
+host for comparable native-disk evidence. The launcher preserves the selected
+sample profile, run identity, and host metadata. `tier5_scaling_graph` selects
+its registered `local-dev-graph-topology-memory-64m` deployment profile.
+Other owners retain their configured deployment profiles.
 
 ```sh
 # List registered timed owners in a tier.
@@ -30,7 +32,14 @@ python3 tools/benchmark_workflows.py run tier3_system_query --profile full
 
 # Run a deterministic, diagnostic smoke profile.
 python3 tools/benchmark_workflows.py run tier3_system_query --profile smoke
+
+# Verify the timed owner inventory against the complete-suite manifest.
+cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
 ```
+
+The [mixed time-series workload](time-series-mixed-workload-qualification.md)
+keeps its own qualification commands, oracle, and artifacts. The generic timed
+launcher and complete-suite manifest use the same owner inventory.
 
 The engine's `perf.sql.parameter_type_admission.128` scenario measures type
 admission during binding, while the historical `perf.sql.parameter_binding.128`

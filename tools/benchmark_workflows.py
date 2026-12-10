@@ -104,6 +104,8 @@ def run_target(
     record = matches[0]
     if record["category"] != category:
         raise ValueError(f"registered category for {target} is {record['category']}, not {category}")
+    if required_profile := record.get("required_deployment_profile_id"):
+        env["CASSIE_BENCH_DEPLOYMENT_PROFILE_ID"] = required_profile
     subprocess.run(cargo_command(record, category, output_dir), check=True, env=env)
 
 

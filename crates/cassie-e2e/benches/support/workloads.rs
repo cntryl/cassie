@@ -42,6 +42,8 @@ mod system;
 mod tier3;
 #[path = "workloads/tier3_query_fixture.rs"]
 mod tier3_query_fixture;
+#[path = "workloads/tier4_network.rs"]
+mod tier4_network;
 
 pub use bound_sql::{
     plan_cache_miss as bound_plan_cache_miss, recursive_cte as bound_recursive_cte,
@@ -80,3 +82,5 @@ pub use subsystem::*;
 pub use system::*;
 pub use tier3::*;
 pub use tier3_query_fixture::*;
+
+pub use tier4_network::*;

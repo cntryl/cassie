@@ -20,6 +20,8 @@ mod pgwire;
 mod scalar;
 #[path = "scaling_fixtures/shared_query.rs"]
 mod shared_query;
+#[path = "scaling_fixtures/startup.rs"]
+mod startup;
 #[path = "scaling_fixtures/tier2_column_codec.rs"]
 mod tier2_column_codec;
 #[path = "scaling_fixtures/transport.rs"]

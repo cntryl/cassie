@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1942,
-    "rust_files": 1903,
-    "rust_test_declarations": 12162,
+    "files": 1943,
+    "rust_files": 1904,
+    "rust_test_declarations": 12169,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12189,
+    "registered_rust_instances": 12196,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -7915,7 +7915,7 @@
       "name": "should_reopen_the_https_pool_at_each_transport_phase_boundary",
       "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
       "line": 81,
-      "end_line": 168,
+      "end_line": 177,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -7924,6 +7924,130 @@
         {
           "suite": "bench_diagnostics",
           "name": "scaling_fixtures::http::should_reopen_the_https_pool_at_each_transport_phase_boundary"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/http.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/http.rs::should_authenticate_tier4_transports_with_a_resolved_empty_bootstrap_password",
+      "name": "should_authenticate_tier4_transports_with_a_resolved_empty_bootstrap_password",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
+      "line": 194,
+      "end_line": 246,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::http::should_authenticate_tier4_transports_with_a_resolved_empty_bootstrap_password"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/http.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/http.rs::should_preserve_an_explicit_tier4_bootstrap_password",
+      "name": "should_preserve_an_explicit_tier4_bootstrap_password",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
+      "line": 249,
+      "end_line": 281,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::http::should_preserve_an_explicit_tier4_bootstrap_password"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/http.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/http.rs::should_return_the_typed_http_startup_error_from_the_owned_listener",
+      "name": "should_return_the_typed_http_startup_error_from_the_owned_listener",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
+      "line": 284,
+      "end_line": 311,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::http::should_return_the_typed_http_startup_error_from_the_owned_listener"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/http.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/http.rs::should_release_the_http_listener_given_a_client_authentication_failure",
+      "name": "should_release_the_http_listener_given_a_client_authentication_failure",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
+      "line": 314,
+      "end_line": 344,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::http::should_release_the_http_listener_given_a_client_authentication_failure"
         }
       ],
       "attributes": [
@@ -8339,6 +8463,99 @@
         "category": "semantics",
         "directory": "tests/bench_diagnostics/semantics",
         "file": "tests/bench_diagnostics/semantics/shared_query.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/startup.rs::should_reopen_startup_cardinality_from_distinct_native_keys",
+      "name": "should_reopen_startup_cardinality_from_distinct_native_keys",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/startup.rs",
+      "line": 36,
+      "end_line": 124,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::startup::should_reopen_startup_cardinality_from_distinct_native_keys"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/startup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/startup.rs::should_preserve_startup_stats_when_the_native_count_is_refused",
+      "name": "should_preserve_startup_stats_when_the_native_count_is_refused",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/startup.rs",
+      "line": 127,
+      "end_line": 150,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::startup::should_preserve_startup_stats_when_the_native_count_is_refused"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/startup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/startup.rs::should_preserve_startup_stats_given_an_incorrect_fixture_count",
+      "name": "should_preserve_startup_stats_given_an_incorrect_fixture_count",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/startup.rs",
+      "line": 153,
+      "end_line": 176,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::startup::should_preserve_startup_stats_given_an_incorrect_fixture_count"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/startup.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -378790,9 +379007,9 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures/http.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 168,
-      "sha256": "5a1c7e637928b7c365935d9098cb511b981e1ac9bde6279a7bedcf9aa1398d15",
-      "test_declarations": 1,
+      "lines": 344,
+      "sha256": "1ef7965ea115327f40011b91f2e4719ba28c9a3e40cd9c242317d6998d88ea64",
+      "test_declarations": 5,
       "registered_suites": [
         "bench_diagnostics"
       ],
@@ -378847,6 +379064,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/startup.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 176,
+      "sha256": "8fb326c4b7f56c1f1ef6e17e31aacfea2dbf1a40bef98ac31c20b67138d59896",
+      "test_declarations": 3,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/startup.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics/scaling_fixtures/tier2_column_codec.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
@@ -378880,8 +379112,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 28,
-      "sha256": "a316ef3596eae7a599d71d52a0fa89e202644dc0be51d75ec9260add5256d269",
+      "lines": 30,
+      "sha256": "0527ce8c4c92e7e8cfc4ae19a7fb3968e3714a6809589f3330b1f39d14430b2d",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"

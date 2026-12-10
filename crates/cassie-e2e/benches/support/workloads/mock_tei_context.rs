@@ -31,9 +31,19 @@ fn context_with_mock_tei_embeddings_now(
     max_result_rows: usize,
 ) -> Result<BenchContext, CassieError> {
     configure_benchmark_environment();
-    let server = Arc::new(MockTeiEmbeddingServer::spawn());
-    let mut config = CassieRuntimeConfig::from_env()
+    let config = CassieRuntimeConfig::from_env()
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
+    mock_tei_context_with_config(label, dataset_rows, max_result_rows, config)
+        .map(|(context, _)| context)
+}
+
+pub(super) fn mock_tei_context_with_config(
+    label: &str,
+    dataset_rows: usize,
+    max_result_rows: usize,
+    mut config: CassieRuntimeConfig,
+) -> Result<(BenchContext, CassieRuntimeConfig), CassieError> {
+    let server = Arc::new(MockTeiEmbeddingServer::spawn());
     config.embeddings = EmbeddingsRuntimeConfig::Tei(SelfHostedEmbeddingRuntimeConfig {
         base_url: server.base_url(),
         model: "BAAI/bge-small-en-v1.5".to_string(),
@@ -46,7 +56,10 @@ fn context_with_mock_tei_embeddings_now(
     config.limits.query_timeout_ms = LARGE_ANALYTICAL_BENCHMARK_QUERY_TIMEOUT_MS;
     config.limits.max_result_rows = max_result_rows;
     let dir = benchmark_data_dir(label);
-    let cassie = Arc::new(Cassie::new_with_data_dir_and_config(dir.clone(), config)?);
+    let cassie = Arc::new(Cassie::new_with_data_dir_and_config(
+        dir.clone(),
+        config.clone(),
+    )?);
     cassie.startup()?;
     let session = cassie.create_session("benchmark", None);
     let ctx = BenchContext {
@@ -62,5 +75,5 @@ fn context_with_mock_tei_embeddings_now(
         "CREATE INDEX bench_documents_embedding_idx ON bench_documents USING vector (embedding) WITH (source_field = body, metric = cosine)",
         vec![],
     )?;
-    Ok(ctx)
+    Ok((ctx, config))
 }

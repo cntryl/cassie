@@ -40,18 +40,17 @@ fn main() {
 
     let setup_started = std::time::Instant::now();
     let runtime = workloads::runtime();
-    let fixture = runtime
-        .block_on(workloads::scalar_context_with_query_timeout(
-            "tier4-pgwire-10k",
-            FIXTURE_ROWS,
-            workloads::ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
-            FIXTURE_ROWS,
-            workloads::LARGE_ANALYTICAL_BENCHMARK_QUERY_TIMEOUT_MS,
-        ))
-        .expect("Tier 4 pgwire fixture");
+    let (fixture, config) = workloads::tier4_network_fixture(
+        "tier4-pgwire-10k",
+        FIXTURE_ROWS,
+        workloads::Tier4NetworkFixture::Pgwire,
+    )
+    .expect("Tier 4 pgwire fixture");
     let preflights = PgwireQueryPreflights::new(&fixture, enabled);
     let context = runtime
-        .block_on(workloads::pgwire_transport_for_context(&fixture))
+        .block_on(workloads::pgwire_transport_for_context_with_config(
+            &fixture, &config,
+        ))
         .expect("Tier 4 pgwire transport context");
     let setup_time_ns = setup_started.elapsed().as_nanos().to_string();
 

@@ -5,7 +5,6 @@ use std::collections::BinaryHeap;
 use std::env;
 use std::future::{ready, Ready};
 use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -176,48 +175,26 @@ pub async fn http_transport_context_with_config(
     ctx: &BenchContext,
     config: &CassieRuntimeConfig,
 ) -> Result<HttpBenchContext, CassieError> {
-    let addr = reserve_local_addr().map_err(|error| CassieError::Execution(error.to_string()))?;
-    let shutdown = Arc::new(Shutdown::new());
-    let task = tokio::spawn(cassie::rest::router::run_with_shutdown(
-        addr.clone(),
-        ctx.cassie.as_ref().clone(),
-        shutdown.clone(),
-    ));
-    let server = HttpBenchServer {
-        shutdown,
-        task: Some(task),
-    };
-    authenticate_http_transport(ctx, config, &addr, server).await
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|error| CassieError::Execution(error.to_string()))?;
+    http_transport_for_listener(ctx, listener, config).await
 }
 
-#[cfg(test)]
 pub async fn http_transport_for_listener(
     ctx: &BenchContext,
     listener: tokio::net::TcpListener,
     config: &CassieRuntimeConfig,
 ) -> Result<HttpBenchContext, CassieError> {
-    let address = listener
+    let addr = listener
         .local_addr()
         .map_err(|error| CassieError::Execution(error.to_string()))?;
     let shutdown = Arc::new(Shutdown::new());
-    let task = tokio::spawn(cassie::rest::router::run_with_listener_and_shutdown(
+    let mut serving = Box::pin(cassie::rest::router::run_with_listener_and_shutdown(
         listener,
         ctx.cassie.as_ref().clone(),
         Arc::clone(&shutdown),
     ));
-    let server = HttpBenchServer {
-        shutdown,
-        task: Some(task),
-    };
-    authenticate_http_transport(ctx, config, &address.to_string(), server).await
-}
-
-async fn authenticate_http_transport(
-    ctx: &BenchContext,
-    config: &CassieRuntimeConfig,
-    addr: &str,
-    mut server: HttpBenchServer,
-) -> Result<HttpBenchContext, CassieError> {
     let secure = ctx.cassie.rest_tls_enabled();
     let scheme = if secure { "https" } else { "http" };
     let base_url = format!("{scheme}://{addr}");
@@ -229,18 +206,31 @@ async fn authenticate_http_transport(
             login_http_session(&client, &base_url, "root", &config.password).await?;
         verify_authenticated_http_contract(&client, &base_url, &session_cookie).await?;
         Ok((client, session_cookie))
-    }
-    .await;
+    };
+    let setup = tokio::select! {
+        biased;
+        result = &mut serving => {
+            return Err(result.err().unwrap_or_else(|| CassieError::Execution(
+                "HTTP benchmark server exited before becoming ready".to_owned(),
+            )));
+        }
+        result = setup => result,
+    };
     let (client, session_cookie) = match setup {
         Ok(authenticated) => authenticated,
         Err(error) => {
-            let _ = server.shutdown().await;
+            shutdown.request();
+            let _ = tokio::time::timeout(Duration::from_secs(2), &mut serving).await;
             return Err(error);
         }
     };
+    let server = HttpBenchServer {
+        shutdown,
+        task: Some(tokio::spawn(serving)),
+    };
     Ok(HttpBenchContext {
         base_url,
-        listener: addr.to_owned(),
+        listener: addr.to_string(),
         secure,
         collection: ctx.collection.clone(),
         database: config.database.clone(),
@@ -685,11 +675,4 @@ async fn login_http_session(
     Err(CassieError::Execution(
         "REST login retry budget exhausted".to_string(),
     ))
-}
-
-fn reserve_local_addr() -> std::io::Result<String> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let addr = listener.local_addr()?;
-    drop(listener);
-    Ok(addr.to_string())
 }

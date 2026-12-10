@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn should_preserve_bpchar_bytes_given_an_unconstrained_same_family_coercion() {
     // Arrange
-    let input = ScalarValue::Str("a  ".into());
+    let input = ScalarValue::Str("a".into());
     let source = DataType::Char { length: Some(3) };
 
     // Act
@@ -15,8 +15,16 @@ fn should_preserve_bpchar_bytes_given_an_unconstrained_same_family_coercion() {
         None,
     );
 
+    let null = scalar(
+        &ScalarValue::Null,
+        &DataType::Char { length: None },
+        Some(&source),
+        None,
+    );
+
     // Assert
     assert!(matches!(result, Ok(ScalarValue::Str(text)) if text == "a  "));
+    assert!(matches!(null, Ok(ScalarValue::Null)));
 }
 
 #[test]

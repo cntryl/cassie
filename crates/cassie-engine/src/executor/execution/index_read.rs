@@ -20,10 +20,14 @@ pub(super) mod key_order;
 pub(super) mod materialized_view;
 pub(super) mod ordered_join;
 mod prefix_top_k;
+mod range_top_k;
 
 #[cfg(test)]
 #[path = "index_read/numeric_tests.rs"]
 mod numeric_tests;
+
+#[cfg(test)]
+mod range_top_k_tests;
 
 pub(super) fn execute_scalar_index_read(
     cassie: &Cassie,
@@ -73,6 +77,9 @@ fn execute_scalar_spec(
         return Ok(Some(Vec::new()));
     }
     if let Some(rows) = prefix_top_k::try_execute(finalization, spec)? {
+        return Ok(Some(rows));
+    }
+    if let Some(rows) = range_top_k::try_execute(finalization, spec)? {
         return Ok(Some(rows));
     }
     let projected_read::ProjectedReadFinalization {

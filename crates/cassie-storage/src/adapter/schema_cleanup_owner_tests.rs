@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use cassie_core::types::{DataType, Schema};
 
-use super::{CassieError, Midge};
+use crate::adapter::{CassieError, Midge};
 use crate::catalog::ViewMeta;
 
 const GUARD: Duration = Duration::from_secs(5);

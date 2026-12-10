@@ -501,7 +501,7 @@ mod namespaces;
 mod scan_types;
 mod schema_cleanup;
 #[doc(hidden)]
-pub use schema_cleanup::PendingSchemaCleanup;
+pub use schema_cleanup::{live::LivePendingSchemaCleanup, PendingSchemaCleanup};
 mod schema_ops;
 mod schema_write_control;
 #[doc(hidden)]

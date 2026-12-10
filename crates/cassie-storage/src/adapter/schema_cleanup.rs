@@ -5,6 +5,9 @@ use super::{
 #[path = "schema_cleanup_guard_decode.rs"]
 pub(super) mod guard_decode;
 
+#[path = "schema_cleanup_live.rs"]
+pub(super) mod live;
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[doc(hidden)]
 pub struct PendingSchemaCleanup {
@@ -31,6 +34,11 @@ impl PendingSchemaCleanup {
             PendingSchemaCleanupAction::View { view } => view,
         }
     }
+}
+
+fn decode_pending_schema_cleanup(raw: &[u8]) -> Result<PendingSchemaCleanup, CassieError> {
+    serde_json::from_slice(raw)
+        .map_err(|error| CassieError::Parse(format!("invalid pending schema cleanup: {error}")))
 }
 
 impl Midge {
@@ -283,14 +291,9 @@ impl Midge {
     /// # Errors
     /// Returns an error when pending cleanup records cannot be read or decoded.
     pub fn pending_schema_cleanups(&self) -> Result<Vec<PendingSchemaCleanup>, CassieError> {
-        let entries = self.scan_database_families(&Self::schema_cleanup_prefix())?;
         let mut cleanups = Vec::new();
-        for (_key, value) in entries {
-            let cleanup: PendingSchemaCleanup =
-                serde_json::from_slice(&value).map_err(|error| {
-                    CassieError::Parse(format!("invalid pending schema cleanup: {error}"))
-                })?;
-            cleanups.push(cleanup);
+        for (_, value) in self.scan_database_families(&Self::schema_cleanup_prefix())? {
+            cleanups.push(decode_pending_schema_cleanup(&value)?);
         }
         cleanups.sort_by(|left, right| left.cleanup_id.cmp(&right.cleanup_id));
         Ok(cleanups)
@@ -385,9 +388,7 @@ impl Midge {
         let Some(raw) = read.get(&key).map_err(CassieError::from)? else {
             return Ok(());
         };
-        let current: PendingSchemaCleanup = serde_json::from_slice(&raw).map_err(|error| {
-            CassieError::Parse(format!("invalid pending schema cleanup: {error}"))
-        })?;
+        let current = decode_pending_schema_cleanup(&raw)?;
         if &current != cleanup {
             return Ok(());
         }
@@ -996,7 +997,3 @@ mod tests {
         std::fs::remove_dir_all(path).expect("remove test store");
     }
 }
-
-#[cfg(test)]
-#[path = "schema_cleanup_owner_tests.rs"]
-mod owner_tests;

@@ -8,6 +8,18 @@ impl Cassie {
             // ones cannot be reclaimed through its private overlay.
             return Ok(());
         }
+        for cleanup in self.midge.pending_live_schema_cleanups()? {
+            if !self
+                .runtime
+                .has_active_schema_epoch_at_or_before(cleanup.blocked_by_epoch())
+            {
+                self.midge.complete_live_pending_schema_cleanup(&cleanup)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn run_startup_schema_cleanup(&self) -> Result<(), CassieError> {
         for cleanup in self.midge.pending_schema_cleanups()? {
             if self
                 .runtime

@@ -24,8 +24,11 @@ impl Midge {
         let collection = self.canonical_collection_name(collection);
         let database = crate::catalog::relation_database_name(&collection)
             .unwrap_or_else(|| self.default_database.clone());
-        let family = self.database_family(&database)?.id();
         let controls = super::NativePublicationControlScope::current_request_controls();
+        if let Some(controls) = controls.as_ref() {
+            controls.check_interruption()?;
+        }
+        let family = self.database_family(&database)?.id();
         let check = |tx: super::AdapterTransaction| -> Result<(), CassieError> {
             let mut scan = tx
                 .scan(&Query::new().prefix(Self::index_publication_prefix().into()))
@@ -48,9 +51,6 @@ impl Midge {
 
         // A private overlay cannot hide a durable journal. It can add a
         // pending publication of its own in this same physical family.
-        if let Some(controls) = controls.as_ref() {
-            controls.check_interruption()?;
-        }
         check(self.begin_raw_adapter_tx(family, super::TransactionMode::ReadOnly)?)?;
         if let Some(controls) = controls.as_ref() {
             controls.check_interruption()?;

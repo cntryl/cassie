@@ -653,3 +653,7 @@ pub(super) fn is_temp_budget_error(error: &QueryError) -> bool {
             if message.starts_with("query memory budget exceeded:")
     )
 }
+
+#[cfg(test)]
+#[path = "bounded/owner_top_k_tests.rs"]
+mod owner_top_k_tests;

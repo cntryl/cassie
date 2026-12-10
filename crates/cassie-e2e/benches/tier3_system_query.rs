@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use cassie::types::{Value, Vector};
 
+use ann_recall::RecallScore;
+
 const BENCHMARK: &str = "tier3_system_query";
 const FIXTURE_SCALE: &str = "100k";
 const FIXTURE_ROWS: usize = 100_000;
@@ -23,6 +25,7 @@ const INDEXED_VECTOR_QUERIES_PER_BATCH: u64 = 4;
 const JOIN_QUERIES_PER_BATCH: u64 = 4;
 const TIME_SERIES_QUERIES_PER_BATCH: u64 = 2;
 const VECTOR_DIMENSIONS: usize = 3;
+const QUERY_VECTOR: [f32; VECTOR_DIMENSIONS] = [1.0, 0.0, 0.0];
 const VECTOR_FIXTURE_SEED: u64 = 0;
 const VECTOR_TOP_K: usize = 20;
 const HNSW_M: usize = 32;
@@ -34,6 +37,8 @@ const IVFFLAT_TRAINING_SAMPLE_SIZE: usize = 4_096;
 const IVFFLAT_TRAINING_SEED: u64 = 42;
 const ANN_RECALL_FLOOR: f64 = 0.90;
 
+#[path = "support/ann_recall.rs"]
+mod ann_recall;
 #[path = "support/column_diagnostics.rs"]
 mod column_diagnostics;
 #[path = "support/fixture_dir.rs"]
@@ -350,16 +355,12 @@ fn bench_indexed_vector_representatives(
         if !matches!(vector_index, Some(VectorIndexKind::Hnsw)) {
             install_vector_index(context, &mut vector_index, VectorIndexKind::Hnsw);
         }
-        let hnsw_ids = workloads::vector_top_k_ids(context);
-        let recall = workloads::recall_at_k(
+        let recall = ann_recall_for_index(
+            context,
             ann_exact_ids
                 .as_ref()
                 .expect("Tier 3 HNSW exact recall baseline"),
-            &hnsw_ids,
-        );
-        assert!(
-            recall >= ANN_RECALL_FLOOR,
-            "Tier 3 HNSW recall@{VECTOR_TOP_K} {recall} is below {ANN_RECALL_FLOOR}"
+            "HNSW",
         );
         bench_ann_case(
             runner,
@@ -374,16 +375,12 @@ fn bench_indexed_vector_representatives(
     if let Some(case) = ivf {
         let case_setup = Instant::now();
         install_vector_index(context, &mut vector_index, VectorIndexKind::IvfFlat);
-        let ivfflat_ids = workloads::vector_top_k_ids(context);
-        let recall = workloads::recall_at_k(
+        let recall = ann_recall_for_index(
+            context,
             ann_exact_ids
                 .as_ref()
                 .expect("Tier 3 IVFFlat exact recall baseline"),
-            &ivfflat_ids,
-        );
-        assert!(
-            recall >= ANN_RECALL_FLOOR,
-            "Tier 3 IVFFlat recall@{VECTOR_TOP_K} {recall} is below {ANN_RECALL_FLOOR}"
+            "IVFFlat",
         );
         bench_ann_case(
             runner,
@@ -397,8 +394,35 @@ fn bench_indexed_vector_representatives(
     }
 }
 
-fn ivfflat_release_evidenced(case: stress::StressCase, recall: f64) -> stress::StressCase {
-    case.metadata("recall_at_k", format!("{recall:.6}"))
+fn ann_recall_for_index(
+    context: &workloads::BenchContext,
+    exact_ids: &[String],
+    index: &str,
+) -> RecallScore {
+    let indexed_ids = workloads::vector_top_k_ids(context);
+    let recall = ann_recall::from_stored_rows(
+        context,
+        exact_ids,
+        &indexed_ids,
+        &QUERY_VECTOR,
+        VECTOR_TOP_K,
+    )
+    .unwrap_or_else(|error| panic!("Tier 3 {index} recall@{VECTOR_TOP_K}: {error}"));
+    assert!(
+        recall.at_k >= ANN_RECALL_FLOOR,
+        "Tier 3 {index} recall@{VECTOR_TOP_K} {} is below {ANN_RECALL_FLOOR} (strict ID overlap {})",
+        recall.at_k,
+        recall.strict_id_at_k,
+    );
+    recall
+}
+
+fn ivfflat_release_evidenced(case: stress::StressCase, recall: RecallScore) -> stress::StressCase {
+    case.metadata("recall_at_k", format!("{:.6}", recall.at_k))
+        .metadata(
+            "strict_id_recall_at_k",
+            format!("{:.6}", recall.strict_id_at_k),
+        )
         .metadata("recall_floor", format!("{ANN_RECALL_FLOOR:.2}"))
         .metadata("exact_top_k", VECTOR_TOP_K.to_string())
         .metadata("vector_dimensions", VECTOR_DIMENSIONS.to_string())
@@ -414,8 +438,12 @@ fn ivfflat_release_evidenced(case: stress::StressCase, recall: f64) -> stress::S
         .metadata("ivfflat_training_seed", IVFFLAT_TRAINING_SEED.to_string())
 }
 
-fn hnsw_release_evidenced(case: stress::StressCase, recall: f64) -> stress::StressCase {
-    case.metadata("recall_at_k", format!("{recall:.6}"))
+fn hnsw_release_evidenced(case: stress::StressCase, recall: RecallScore) -> stress::StressCase {
+    case.metadata("recall_at_k", format!("{:.6}", recall.at_k))
+        .metadata(
+            "strict_id_recall_at_k",
+            format!("{:.6}", recall.strict_id_at_k),
+        )
         .metadata("recall_floor", format!("{ANN_RECALL_FLOOR:.2}"))
         .metadata("exact_top_k", VECTOR_TOP_K.to_string())
         .metadata("vector_dimensions", VECTOR_DIMENSIONS.to_string())
@@ -804,7 +832,7 @@ fn fulltext_params() -> Vec<Value> {
 }
 
 fn vector_params() -> Vec<Value> {
-    vec![Value::Vector(Vector::new(vec![1.0, 0.0, 0.0]))]
+    vec![Value::Vector(Vector::new(QUERY_VECTOR.to_vec()))]
 }
 
 fn hybrid_params() -> Vec<Value> {

@@ -209,7 +209,10 @@ async fn check_primary_key_timing(case: &PrimaryKeyTimingCase) -> usize {
         assert_immediate_primary_key_metadata(&metadata, &columns, case.columns);
         let uncommitted = session.observer(PRIMARY_KEY_METADATA).await;
         assert_eq!(wire::error_code(&uncommitted), None);
-        assert!(wire::data_rows(&uncommitted).is_empty());
+        assert_eq!(
+            wire::data_rows(&uncommitted),
+            Vec::<Vec<Option<String>>>::new()
+        );
 
         for (insert, expected) in [(case.insert, "23505"), (case.insert_null, "23502")] {
             assert_eq!(
@@ -231,7 +234,10 @@ async fn check_primary_key_timing(case: &PrimaryKeyTimingCase) -> usize {
         if finish == "ROLLBACK" {
             let rolled_back = session.observer(PRIMARY_KEY_METADATA).await;
             assert_eq!(wire::error_code(&rolled_back), None);
-            assert!(wire::data_rows(&rolled_back).is_empty());
+            assert_eq!(
+                wire::data_rows(&rolled_back),
+                Vec::<Vec<Option<String>>>::new()
+            );
         }
     }
     let visible = session.observer(PRIMARY_KEY_METADATA).await;
@@ -301,6 +307,9 @@ fn should_reject_an_unsupported_primary_key_timing_suffix() {
             );
         }
         assert_eq!(wire::error_code(&metadata), None);
-        assert!(wire::data_rows(&metadata).is_empty());
+        assert_eq!(
+            wire::data_rows(&metadata),
+            Vec::<Vec<Option<String>>>::new()
+        );
     });
 }

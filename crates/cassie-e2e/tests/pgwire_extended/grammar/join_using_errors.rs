@@ -125,6 +125,10 @@ fn should_describe_composite_using_keys_given_qualified_wildcards() {
     let batches = run_script("join-using-composite", steps);
 
     // Assert
+    assert_composite_using_results(&batches);
+}
+
+fn assert_composite_using_results(batches: &[Vec<(u8, Vec<u8>)>]) {
     assert!(batches[..SETUP.len()]
         .iter()
         .all(|frames| wire::error_code(frames).is_none()));
@@ -178,6 +182,10 @@ fn should_describe_composite_using_keys_given_qualified_wildcards() {
     assert_eq!(wire::error_code(described), None);
     assert_eq!(columns(described), qualified);
     assert_eq!(columns(left), qualified);
+    assert_composite_left_rows(left);
+}
+
+fn assert_composite_left_rows(left: &[(u8, Vec<u8>)]) {
     assert_rows(
         left,
         &[

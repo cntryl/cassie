@@ -11,6 +11,7 @@ use super::context::{
 };
 use super::mock_tei_context::mock_tei_context_with_config;
 
+#[derive(Clone, Copy)]
 pub enum Tier4NetworkFixture {
     Pgwire,
     Http,

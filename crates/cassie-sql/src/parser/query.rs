@@ -76,7 +76,7 @@ pub(super) fn parse_projection_items_with_named_windows(
     raw: &str,
     named_windows: &NamedWindows,
 ) -> Result<Vec<crate::ast::SelectItem>, SqlError> {
-    let raw = super::lexical::trim_separators(input);
+    let raw = super::lexical::trim_separators(raw);
     if raw.is_empty() {
         return Err(SqlError::new("missing projection".into()));
     }

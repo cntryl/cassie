@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1939,
-    "rust_files": 1900,
-    "rust_test_declarations": 12159,
+    "files": 1940,
+    "rust_files": 1901,
+    "rust_test_declarations": 12160,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12186,
+    "registered_rust_instances": 12187,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -23573,6 +23573,37 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/catalog_security/databases/concurrent_drop_cleanup.rs::should_finish_concurrent_database_drops_after_a_captured_cleanup_owner_retires",
+      "name": "should_finish_concurrent_database_drops_after_a_captured_cleanup_owner_retires",
+      "current_file": "tests/catalog_security/databases/concurrent_drop_cleanup.rs",
+      "line": 12,
+      "end_line": 108,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "catalog_security",
+          "name": "drop_database_pending_cleanup::concurrent_drop_cleanup::should_finish_concurrent_database_drops_after_a_captured_cleanup_owner_retires"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "catalog_security",
+        "category": "catalogs/ddl",
+        "directory": "tests/catalog_security/catalogs/ddl",
+        "file": "tests/catalog_security/catalogs/ddl/concurrent_drop_cleanup.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -379964,11 +379995,26 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/catalog_security/databases/concurrent_drop_cleanup.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 108,
+      "sha256": "d640739ad28332ab680d0e5ab8c5c9c224b812bcbd2116c3a1e7a192f14b52d9",
+      "test_declarations": 1,
+      "registered_suites": [
+        "catalog_security"
+      ],
+      "destinations": [
+        "tests/catalog_security/catalogs/ddl/concurrent_drop_cleanup.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/catalog_security/databases/drop_database_pending_cleanup.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 68,
-      "sha256": "634dd768bb7bf4b6c82b0ba60ae96dd1a8e1d2c0ead7172af2c4b31290d7c864",
+      "lines": 71,
+      "sha256": "90ec17ac39fd8874c37c8e205942a3b71b0a9cd13ed224add773bb30da34ac7a",
       "test_declarations": 2,
       "registered_suites": [
         "catalog_security"

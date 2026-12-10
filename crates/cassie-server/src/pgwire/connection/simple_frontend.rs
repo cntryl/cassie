@@ -10,6 +10,15 @@ use super::{
     Cassie, CassieSession, ConnectionStep, DispatchAdmission, HandshakeError, HandshakeState,
     PgWireError, PgWireSeverity, PgwireReader, SessionState, WireError,
 };
+use crate::runtime::{QueryMemoryReservation, RuntimeState};
+
+struct AcceptedSimpleQuery {
+    statements: Vec<String>,
+    character_offsets: Vec<usize>,
+    sql: String,
+    body_memory: QueryMemoryReservation,
+    failure: Option<FailureEvent>,
+}
 
 async fn reject_simple_query_read(
     runtime: &crate::runtime::RuntimeState,
@@ -39,7 +48,7 @@ async fn reject_simple_query_read(
 
 pub(super) async fn handle_simple_query(
     cassie: Arc<Cassie>,
-    runtime: &crate::runtime::RuntimeState,
+    runtime: &RuntimeState,
     (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
     write_half: &mut (impl AsyncWrite + Unpin),
     state: &mut SessionState,
@@ -101,34 +110,89 @@ pub(super) async fn handle_simple_query(
         }
     };
 
-    if statements.len() == 1 {
-        match copy::handle_simple_copy_candidate(
-            cassie.clone(),
-            runtime,
-            state,
-            &session,
-            &statements[0],
-            (reader, admission.shutdown),
-            write_half,
-        )
-        .await
-        {
-            copy::SimpleCopyOutcome::Handled => {
-                return ConnectionStep::Continue(HandshakeState::Ready)
-            }
-            copy::SimpleCopyOutcome::ConnectionClosed => return ConnectionStep::Break,
-            copy::SimpleCopyOutcome::NotCopy => {}
-        }
+    if let Some(step) = handle_simple_query_copy_candidate(
+        cassie.clone(),
+        runtime,
+        state,
+        &session,
+        &statements,
+        (reader, admission),
+        write_half,
+    )
+    .await
+    {
+        return step;
     }
 
-    let parsed = match transactions::preflight(&cassie, &session, &statements, &character_offsets) {
+    execute_accepted_simple_query_batch(
+        cassie,
+        runtime,
+        write_half,
+        state,
+        &session,
+        AcceptedSimpleQuery {
+            statements,
+            character_offsets,
+            sql,
+            body_memory,
+            failure,
+        },
+    )
+    .await
+}
+
+async fn handle_simple_query_copy_candidate(
+    cassie: Arc<Cassie>,
+    runtime: &RuntimeState,
+    state: &mut SessionState,
+    session: &CassieSession,
+    statements: &[String],
+    (reader, admission): (&mut PgwireReader, &DispatchAdmission<'_>),
+    write_half: &mut (impl AsyncWrite + Unpin),
+) -> Option<ConnectionStep> {
+    if statements.len() != 1 {
+        return None;
+    }
+    match copy::handle_simple_copy_candidate(
+        cassie,
+        runtime,
+        state,
+        session,
+        &statements[0],
+        (reader, admission.shutdown),
+        write_half,
+    )
+    .await
+    {
+        copy::SimpleCopyOutcome::Handled => Some(ConnectionStep::Continue(HandshakeState::Ready)),
+        copy::SimpleCopyOutcome::ConnectionClosed => Some(ConnectionStep::Break),
+        copy::SimpleCopyOutcome::NotCopy => None,
+    }
+}
+
+async fn execute_accepted_simple_query_batch(
+    cassie: Arc<Cassie>,
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    state: &mut SessionState,
+    session: &CassieSession,
+    query: AcceptedSimpleQuery,
+) -> ConnectionStep {
+    let AcceptedSimpleQuery {
+        statements,
+        character_offsets,
+        sql,
+        body_memory,
+        failure,
+    } = query;
+    let parsed = match transactions::preflight(&cassie, session, &statements, &character_offsets) {
         Ok(parsed) => parsed,
         Err(error) => {
             let error = cassie_pg_error(&error);
             if let Some(failure) = failure {
-                failure.emit(&session, ("simple_query", "preflight"), &error);
+                failure.emit(session, ("simple_query", "preflight"), &error);
             }
-            return write_simple_query_error(runtime, write_half, state, &session, error).await;
+            return write_simple_query_error(runtime, write_half, state, session, error).await;
         }
     };
 
@@ -137,7 +201,7 @@ pub(super) async fn handle_simple_query(
         runtime,
         write_half,
         state,
-        &session,
+        session,
         (statements, sql, Some(Arc::new(body_memory))),
         parsed,
     )

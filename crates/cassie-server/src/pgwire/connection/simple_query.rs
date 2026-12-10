@@ -216,7 +216,7 @@ fn consume_character(
 ) {
     match *state {
         LexState::Normal => {
-            consume_normal_character(character, chars, state, current, requires_normalization)
+            consume_normal_character(character, chars, state, current, requires_normalization);
         }
         LexState::SingleQuoted(escapes) => {
             consume_quoted_character(character, chars, state, current, '\'', escapes);

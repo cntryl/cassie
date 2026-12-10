@@ -4,6 +4,10 @@
 #[path = "simple_admission_tests.rs"]
 mod admission_tests;
 
+#[cfg(test)]
+#[path = "simple_execution_tests.rs"]
+mod result_error_tests;
+
 use super::failure_event::FailureEvent;
 use super::failure_fingerprint::statement_shape;
 use super::state::SessionState;
@@ -206,39 +210,14 @@ async fn execute_simple_statement(
                         controls,
                     },
                 ))),
-                Err(error) if writers::query_memory_error(&error).is_some() => {
+                Err(error) => {
+                    let Some(error) = result_pg_error(&error) else {
+                        return Err(());
+                    };
                     transactions::fail_owned_transaction(session).await;
-                    let error = writers::query_memory_error(&error).expect("query memory error");
-                    write_statement_error(
-                        write_half,
-                        trace,
-                        (&failure, session, "result"),
-                        &cassie_pg_error(error),
-                    )
-                    .await
+                    write_statement_error(write_half, trace, (&failure, session, "result"), &error)
+                        .await
                 }
-                Err(error) if writers::is_backend_frame_too_large(&error) => {
-                    transactions::fail_owned_transaction(session).await;
-                    let resource_limit = CassieError::ResourceLimit(error.to_string());
-                    write_statement_error(
-                        write_half,
-                        trace,
-                        (&failure, session, "result"),
-                        &cassie_pg_error(&resource_limit),
-                    )
-                    .await
-                }
-                Err(error) if writers::is_row_shape_mismatch(&error) => {
-                    transactions::fail_owned_transaction(session).await;
-                    write_statement_error(
-                        write_half,
-                        trace,
-                        (&failure, session, "result"),
-                        &PgWireError::internal(error.to_string()),
-                    )
-                    .await
-                }
-                Err(_) => Err(()),
             }
         }
         Err(error) => {
@@ -252,6 +231,18 @@ async fn execute_simple_statement(
             .await
         }
     }
+}
+
+fn result_pg_error(error: &std::io::Error) -> Option<PgWireError> {
+    if let Some(memory_error) = writers::query_memory_error(error) {
+        return Some(cassie_pg_error(memory_error));
+    }
+    if writers::is_backend_frame_too_large(error) {
+        return Some(cassie_pg_error(&CassieError::ResourceLimit(
+            error.to_string(),
+        )));
+    }
+    writers::is_row_shape_mismatch(error).then(|| PgWireError::internal(error.to_string()))
 }
 
 async fn write_statement_error(

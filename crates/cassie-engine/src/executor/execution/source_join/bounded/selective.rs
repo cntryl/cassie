@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 
+use crate::executor::execution::exists_projection;
 use crate::planner::lateral_filter::conjuncts;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{BinaryOp, QueryStatement, SelectItem, SubqueryExpr, SubqueryKind};
@@ -389,8 +390,7 @@ pub(in super::super::super) fn try_execute_selective_indexed_join(
         controls: env.controls,
         outer_row: None,
     };
-    let _predicate_memory =
-        super::super::super::exists_projection::reserve_clone(selected.predicate, &context)?;
+    let _predicate_memory = exists_projection::reserve_clone(selected.predicate, &context)?;
     let predicate = super::super::super::resolve_exists_expr(&context, selected.predicate)?;
     let indexed = IndexedJoinPlan {
         indexed_side: JoinSide::Right,

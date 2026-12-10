@@ -3,7 +3,10 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use cassie_core::types::{DataType, Schema};
+
 use super::{CassieError, Midge};
+use crate::catalog::ViewMeta;
 
 const GUARD: Duration = Duration::from_secs(5);
 
@@ -63,4 +66,52 @@ fn should_report_native_open_errors_for_a_still_registered_cleanup_owner() {
         midge.database_family("missing_physical").unwrap().id(),
         current.id()
     );
+}
+
+#[test]
+fn should_preserve_a_replacement_view_when_completing_a_captured_cleanup() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").unwrap();
+    let database = "moving";
+    let view = "moving.public.reused";
+    let schema = Schema::from_iter([("id".to_owned(), DataType::Int)]);
+    midge.create_database(database, None).unwrap();
+    let original = midge.database_family(database).unwrap();
+    midge
+        .put_view(&ViewMeta::new(view, "SELECT 1 AS id", schema.clone()))
+        .unwrap();
+    midge.defer_drop_view(view, 17).unwrap();
+    let captured = midge.pending_live_schema_cleanups().unwrap();
+    let old = captured.first().expect("captured original view marker");
+
+    // Act
+    let (replacement, retired_view) = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let stale = midge.pending_schema_cleanups().unwrap();
+                midge.complete_pending_schema_cleanup(&stale[0]).unwrap();
+                let retired_view = midge.get_view(view).unwrap();
+                midge.drop_database(database).unwrap();
+                midge.create_database(database, None).unwrap();
+                midge
+                    .put_view(&ViewMeta::new(view, "SELECT 2 AS id", schema))
+                    .unwrap();
+                midge.defer_drop_view(view, 23).unwrap();
+                (midge.database_family(database).unwrap(), retired_view)
+            })
+            .join()
+            .unwrap()
+    });
+    midge.complete_live_pending_schema_cleanup(old).unwrap();
+    let current = midge.get_view(view).unwrap().expect("replacement view");
+    let fresh = midge.pending_schema_cleanups().unwrap();
+
+    // Assert
+    assert_eq!(captured.len(), 1);
+    assert!(retired_view.is_none());
+    assert_ne!(replacement.id(), original.id());
+    assert_eq!(current.query, "SELECT 2 AS id");
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].collection(), view);
+    assert_eq!(fresh[0].blocked_by_epoch, 23);
 }

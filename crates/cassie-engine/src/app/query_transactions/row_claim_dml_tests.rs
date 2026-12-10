@@ -436,7 +436,7 @@ fn should_skip_a_joined_update_when_its_original_pair_no_longer_matches() {
 }
 
 #[test]
-fn should_recheck_fresh_committed_and_staged_rows_after_a_delete_wait() {
+fn should_recheck_target_visibility_after_a_delete_wait() {
     // Arrange
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");

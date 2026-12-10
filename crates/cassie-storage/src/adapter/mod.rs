@@ -47,6 +47,7 @@ pub use native_metrics::{
     NativeCommitObservation, NativeDurabilityMetrics, PgwireWorkerObservation,
 };
 mod object_comments;
+mod ordered_scratch;
 #[cfg(test)]
 mod ordered_scratch_tests;
 mod publication;

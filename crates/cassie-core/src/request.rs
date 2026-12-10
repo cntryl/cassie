@@ -326,6 +326,19 @@ impl RequestMemory {
     /// # Errors
     /// Returns the configured budget and required byte count when the lease cannot be admitted.
     pub fn reserve(&self, bytes: usize) -> Result<RequestMemoryReservation, MemoryBudgetError> {
+        self.reserve_classified(bytes)
+            .map_err(RequestMemoryRefusal::into_budget_error)
+    }
+
+    /// Creates a lease and identifies which admission boundary refused it.
+    ///
+    /// # Errors
+    /// Returns the original accounting error with its refusal boundary.
+    #[doc(hidden)]
+    pub fn reserve_classified(
+        &self,
+        bytes: usize,
+    ) -> Result<RequestMemoryReservation, RequestMemoryRefusal> {
         reserve_tracker_memory(&self.0, bytes)?;
         Ok(RequestMemoryReservation {
             tracker: Arc::clone(&self.0),
@@ -353,7 +366,8 @@ impl RequestMemory {
         if !same_pool {
             return Ok(None);
         }
-        reserve_local_tracker_memory(&self.0, payload.bytes)?;
+        reserve_local_tracker_memory(&self.0, payload.bytes)
+            .map_err(RequestMemoryRefusal::into_budget_error)?;
         record_local_admission(&self.0, payload.bytes);
         Ok(Some(RequestMemoryExposure {
             tracker: Arc::clone(&self.0),
@@ -387,6 +401,26 @@ impl RequestMemory {
 pub struct MemoryBudgetError {
     pub budget: usize,
     pub requested: usize,
+}
+
+/// The admission boundary that refused a request memory lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum RequestMemoryRefusal {
+    LocalLimit(MemoryBudgetError),
+    Shared(MemoryBudgetError),
+    ArithmeticOverflow(MemoryBudgetError),
+}
+
+impl RequestMemoryRefusal {
+    #[must_use]
+    pub const fn into_budget_error(self) -> MemoryBudgetError {
+        match self {
+            Self::LocalLimit(error) | Self::Shared(error) | Self::ArithmeticOverflow(error) => {
+                error
+            }
+        }
+    }
 }
 
 /// Local budget ownership for a view whose backing is charged by a retained physical owner.
@@ -455,7 +489,8 @@ impl RequestMemoryReservation {
     /// # Errors
     /// Returns the configured budget and required byte count when the lease cannot be admitted.
     pub fn try_sibling(&self, bytes: usize) -> Result<Self, MemoryBudgetError> {
-        reserve_tracker_memory(&self.tracker, bytes)?;
+        reserve_tracker_memory(&self.tracker, bytes)
+            .map_err(RequestMemoryRefusal::into_budget_error)?;
         Ok(Self {
             tracker: Arc::clone(&self.tracker),
             bytes,
@@ -483,7 +518,8 @@ impl RequestMemoryReservation {
     /// # Panics
     /// Panics if the reservation byte count overflows.
     pub fn try_grow(&mut self, additional_bytes: usize) -> Result<(), MemoryBudgetError> {
-        reserve_tracker_memory(&self.tracker, additional_bytes)?;
+        reserve_tracker_memory(&self.tracker, additional_bytes)
+            .map_err(RequestMemoryRefusal::into_budget_error)?;
         self.bytes = self
             .bytes
             .checked_add(additional_bytes)
@@ -515,7 +551,7 @@ impl Drop for RequestMemoryReservation {
 fn reserve_tracker_memory(
     tracker: &RequestMemoryTracker,
     bytes: usize,
-) -> Result<(), MemoryBudgetError> {
+) -> Result<(), RequestMemoryRefusal> {
     try_reserve_tracker_memory(tracker, bytes)?;
     record_tracker_admission(tracker, bytes);
     Ok(())
@@ -524,7 +560,7 @@ fn reserve_tracker_memory(
 fn try_reserve_tracker_memory(
     tracker: &RequestMemoryTracker,
     bytes: usize,
-) -> Result<(), MemoryBudgetError> {
+) -> Result<(), RequestMemoryRefusal> {
     if let Err(initial) = reserve_local_tracker_memory(tracker, bytes) {
         let released = tracker
             .pressure_reclaimer
@@ -542,7 +578,7 @@ fn try_reserve_tracker_memory(
         .map(|shared| try_reserve_tracker_memory(shared, bytes))
     {
         tracker.used.fetch_sub(bytes, Ordering::AcqRel);
-        return Err(error);
+        return Err(RequestMemoryRefusal::Shared(error.into_budget_error()));
     }
     Ok(())
 }
@@ -550,20 +586,22 @@ fn try_reserve_tracker_memory(
 fn reserve_local_tracker_memory(
     tracker: &RequestMemoryTracker,
     bytes: usize,
-) -> Result<(), MemoryBudgetError> {
+) -> Result<(), RequestMemoryRefusal> {
     let mut used = tracker.used.load(Ordering::Acquire);
     loop {
         let Some(next) = used.checked_add(bytes) else {
-            return Err(MemoryBudgetError {
-                budget: tracker.budget,
-                requested: usize::MAX,
-            });
+            return Err(RequestMemoryRefusal::ArithmeticOverflow(
+                MemoryBudgetError {
+                    budget: tracker.budget,
+                    requested: usize::MAX,
+                },
+            ));
         };
         if next > tracker.budget {
-            return Err(MemoryBudgetError {
+            return Err(RequestMemoryRefusal::LocalLimit(MemoryBudgetError {
                 budget: tracker.budget,
                 requested: next,
-            });
+            }));
         }
         match tracker
             .used

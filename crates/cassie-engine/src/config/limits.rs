@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use super::{
     parse_bool_from, parse_operator_switching_enabled_from, parse_u16_from, parse_u64_from,
     parse_usize_from, parse_usize_min_from, CassieRuntimeConfigError, CassieRuntimeLimits,
-    ExecutionResultCacheEnabled,
+    ExecutionResultCacheEnabled, PgwireSortSpillLimits,
 };
 
 const PGWIRE_MAX_CONNECTIONS: &str = "CASSIE_PGWIRE_MAX_CONNECTIONS";
@@ -16,6 +16,9 @@ const MAX_PASSWORD_AUTH_WORKERS: &str = "CASSIE_MAX_PASSWORD_AUTH_WORKERS";
 const REST_MAX_BLOCKING_WORKERS: &str = "CASSIE_REST_MAX_BLOCKING_WORKERS";
 const AGGREGATE_HISTORY_MEMORY_BUDGET: &str =
     "CASSIE_REPEATABLE_READ_HISTORY_AGGREGATE_MEMORY_BUDGET_BYTES";
+const PGWIRE_SORT_SPILL_MEMORY: &str = "CASSIE_PGWIRE_SORT_SPILL_MEMORY_BYTES";
+const PGWIRE_SORT_SPILL_DISK: &str = "CASSIE_PGWIRE_SORT_SPILL_DISK_BYTES";
+const PGWIRE_SORT_SPILL_OWNERS: &str = "CASSIE_PGWIRE_SORT_SPILL_MAX_OWNERS";
 const MAX_ADMISSION_PERMITS: usize = tokio::sync::Semaphore::MAX_PERMITS;
 
 impl CassieRuntimeLimits {
@@ -52,6 +55,9 @@ impl CassieRuntimeLimits {
             (REST_MAX_BLOCKING_WORKERS, self.rest_max_blocking_workers),
         ] {
             validate_admission_limit(key, permits)?;
+        }
+        if let Some(spill) = self.pgwire_sort_spill {
+            validate_sort_spill(spill)?;
         }
         Ok(())
     }
@@ -97,6 +103,51 @@ fn parse_admission_limit(
     };
     validate_admission_limit(key, permits)?;
     Ok(permits.max(1))
+}
+
+fn validate_sort_spill(limits: PgwireSortSpillLimits) -> Result<(), CassieRuntimeConfigError> {
+    validate_admission_limit(PGWIRE_SORT_SPILL_OWNERS, limits.max_owners.get())?;
+    if u64::try_from(limits.max_owners.get())
+        .ok()
+        .and_then(|owners| limits.disk_bytes.get().checked_mul(owners))
+        .is_none()
+    {
+        return Err(CassieRuntimeConfigError::PgwireSortSpillDiskOverflow);
+    }
+    Ok(())
+}
+
+fn sort_spill_from_env(
+    env_reader: &impl Fn(&str) -> Option<String>,
+    fallback: Option<PgwireSortSpillLimits>,
+) -> Result<Option<PgwireSortSpillLimits>, CassieRuntimeConfigError> {
+    let values = [
+        env_reader(PGWIRE_SORT_SPILL_MEMORY),
+        env_reader(PGWIRE_SORT_SPILL_DISK),
+        env_reader(PGWIRE_SORT_SPILL_OWNERS),
+    ];
+    match values {
+        [None, None, None] => Ok(fallback),
+        [Some(memory), Some(disk), Some(owners)] => {
+            let limits = PgwireSortSpillLimits {
+                memory_bytes: parse_sort_spill_limit(&memory, PGWIRE_SORT_SPILL_MEMORY)?,
+                disk_bytes: parse_sort_spill_limit(&disk, PGWIRE_SORT_SPILL_DISK)?,
+                max_owners: parse_sort_spill_limit(&owners, PGWIRE_SORT_SPILL_OWNERS)?,
+            };
+            validate_sort_spill(limits)?;
+            Ok(Some(limits))
+        }
+        _ => Err(CassieRuntimeConfigError::IncompletePgwireSortSpill),
+    }
+}
+
+fn parse_sort_spill_limit<T: std::str::FromStr>(
+    raw: &str,
+    key: &'static str,
+) -> Result<T, CassieRuntimeConfigError> {
+    raw.trim()
+        .parse()
+        .map_err(|_| CassieRuntimeConfigError::InvalidPgwireSortSpillLimit { key })
 }
 
 fn shared_query_memory_budget_from_env(
@@ -303,6 +354,7 @@ fn transport_limits_from_env(
     defaults: &CassieRuntimeLimits,
 ) -> Result<CassieRuntimeLimits, CassieRuntimeConfigError> {
     Ok(CassieRuntimeLimits {
+        pgwire_sort_spill: sort_spill_from_env(env_reader, defaults.pgwire_sort_spill)?,
         pgwire_max_connections: parse_admission_limit(
             env_reader,
             PGWIRE_MAX_CONNECTIONS,
@@ -487,4 +539,5 @@ mod history_memory_tests {
 }
 
 #[cfg(test)]
+#[path = "limits/sort_spill_tests.rs"]
 mod sort_spill_tests;

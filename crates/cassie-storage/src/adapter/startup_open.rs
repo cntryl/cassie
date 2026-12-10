@@ -35,6 +35,13 @@ impl Midge {
         storage_config::storage_mode_from(&|key| std::env::var(key).ok()) == "cloud"
     }
 
+    /// Reports whether environment-selected storage uses a persisted local engine.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn environment_uses_local_storage() -> bool {
+        storage_config::storage_mode_from(&|key| std::env::var(key).ok()) == "local"
+    }
+
     /// Opens storage once, preserving an ordinary cloud lease conflict for server startup.
     /// # Errors
     /// Returns the configuration error or exact native open error.

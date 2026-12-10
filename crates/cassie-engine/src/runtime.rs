@@ -241,6 +241,7 @@ pub struct RuntimeState {
     active_operator_workers: AtomicU64,
     password_auth_workers: Arc<tokio::sync::Semaphore>,
     rest_blocking_workers: Arc<tokio::sync::Semaphore>,
+    pgwire_sort_spill_owners: Option<Arc<tokio::sync::Semaphore>>,
     pgwire_overflow_connections: AtomicU64,
     rest_overflow_connections: AtomicU64,
     pgwire_backends: pgwire_state::PgwireBackendRegistry,
@@ -267,6 +268,9 @@ impl RuntimeState {
         let rest_blocking_workers = Arc::new(tokio::sync::Semaphore::new(
             limits.rest_max_blocking_workers.max(1),
         ));
+        let pgwire_sort_spill_owners = limits
+            .pgwire_sort_spill
+            .map(|spill| Arc::new(tokio::sync::Semaphore::new(spill.max_owners.get())));
         Ok(Self {
             limits,
             shared_query_memory,
@@ -286,6 +290,7 @@ impl RuntimeState {
             active_operator_workers: AtomicU64::new(0),
             password_auth_workers,
             rest_blocking_workers,
+            pgwire_sort_spill_owners,
             pgwire_overflow_connections: AtomicU64::new(0),
             rest_overflow_connections: AtomicU64::new(0),
             pgwire_backends: pgwire_state::PgwireBackendRegistry::default(),
@@ -295,6 +300,26 @@ impl RuntimeState {
 
     pub fn limits(&self) -> CassieRuntimeLimits {
         self.limits.clone()
+    }
+
+    /// Admits a spill owner for this instance. Fitting queries need no permit.
+    ///
+    /// # Errors
+    /// Returns a resource error if all configured owners are still retained.
+    #[doc(hidden)]
+    pub fn try_acquire_pgwire_sort_spill(
+        &self,
+    ) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, CassieError> {
+        self.pgwire_sort_spill_owners
+            .as_ref()
+            .map(|owners| {
+                Arc::clone(owners).try_acquire_owned().map_err(|_| {
+                    CassieError::ResourceLimit(
+                        "pgwire sort spill instance owner limit reached".into(),
+                    )
+                })
+            })
+            .transpose()
     }
 
     /// # Panics

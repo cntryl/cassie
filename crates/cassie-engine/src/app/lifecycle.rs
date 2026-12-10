@@ -5,6 +5,7 @@ use super::{
     Mutex, Ordering, Path, RuntimeState,
 };
 use crate::catalog::{canonical_schema_name, DEFAULT_SCHEMA};
+use crate::config::CassieRuntimeConfigError;
 use crate::midge::adapter::EnvironmentOpenFailure;
 use std::num::NonZeroUsize;
 
@@ -38,6 +39,16 @@ fn reject_explicit_noncloud_replay_allowance(
     Ok(())
 }
 
+fn validate_pgwire_sort_spill_storage(
+    config: &CassieRuntimeConfig,
+    is_local: impl FnOnce() -> bool,
+) -> Result<(), CassieRuntimeConfigError> {
+    if config.limits.pgwire_sort_spill.is_some() && !is_local() {
+        return Err(CassieRuntimeConfigError::PgwireSortSpillStorageMode);
+    }
+    Ok(())
+}
+
 impl Cassie {
     /// Creates an isolated ephemeral instance using Midge's in-memory storage.
     ///
@@ -53,6 +64,7 @@ impl Cassie {
     ) -> Result<Self, CassieError> {
         runtime_config.limits.validate_admission_limits()?;
         reject_explicit_noncloud_replay_allowance(&runtime_config)?;
+        validate_pgwire_sort_spill_storage(&runtime_config, || false)?;
         let midge = Arc::new(Midge::new_in_memory_with_limits(
             &runtime_config.database,
             runtime_config.storage_memory_budget_bytes,
@@ -165,6 +177,8 @@ impl Cassie {
             .limits
             .validate_admission_limits()
             .map_err(|error| ServerOpenFailure::Terminal(Box::new(error.into())))?;
+        validate_pgwire_sort_spill_storage(&runtime_config, Midge::environment_uses_local_storage)
+            .map_err(|error| ServerOpenFailure::Terminal(Box::new(error.into())))?;
         let midge = Midge::open_environment_storage_with_cloud_recovery_budget(
             data_dir,
             &runtime_config.database,
@@ -198,6 +212,9 @@ impl Cassie {
         midge: Arc<Midge>,
         runtime_config: CassieRuntimeConfig,
     ) -> Result<Self, CassieError> {
+        validate_pgwire_sort_spill_storage(&runtime_config, || {
+            midge.supports_local_ordered_scratch()
+        })?;
         let embedding_provider = build_embedding_provider(&runtime_config)?;
         let auth_rate_limiter = Arc::new(super::auth_rate_limit::AuthRateLimiter::new(
             runtime_config.auth_user_attempts_per_minute,

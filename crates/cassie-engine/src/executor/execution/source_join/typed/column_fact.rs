@@ -4,6 +4,7 @@ use crate::executor::retained_memory::{add, value_clone_bytes};
 use crate::executor::scan::TypedScanStream;
 use crate::executor::typed_batch::join::HashJoinBuild;
 use crate::executor::typed_batch::TypedBatch;
+use crate::runtime::ExplainPhase;
 use crate::types::{DataType, Value};
 
 use super::super::{
@@ -68,7 +69,7 @@ pub(in crate::executor::execution::source::source_join) fn try_execute_authorita
         RowTraversal::CompleteSource,
     )?;
     let (dimension_rows, _dimension_memory) =
-        super::super::prepare_join_rows(env, dimension_batches)?;
+        super::super::prepare_join_rows(env, dimension_batches, ExplainPhase::JoinPrepareRight)?;
     let dimension_types = plan
         .dimension_fields
         .iter()

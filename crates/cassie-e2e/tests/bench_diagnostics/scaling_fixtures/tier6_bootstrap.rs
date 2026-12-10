@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use cassie::app::{Cassie, CassieError};
 use cassie::config::{CassieRuntimeConfig, CassieRuntimeConfigError};
+use cassie_test_support::support_sql::install_vector_extension;
 use cassie_test_support::support_temp_dirs::IsolatedDataDir;
 use tokio::net::TcpListener;
 use tokio_postgres::NoTls;
@@ -66,13 +67,10 @@ fn should_authenticate_the_unset_password_transport_fixture() {
     let fixture = TransportFixture::prepare(incoming, |config| {
         let context =
             BenchContext::start(Cassie::new_in_memory_with_config(config)?, PathBuf::new())?;
+        install_vector_extension(&context.cassie);
+        let root = context.cassie.create_session("root", None);
         context.cassie.execute_sql(
-            &context.session,
-            "CREATE EXTENSION IF NOT EXISTS vector VERSION '0.8.7'",
-            vec![],
-        )?;
-        context.cassie.execute_sql(
-            &context.session,
+            &root,
             "CREATE TABLE bench_documents (id TEXT, title TEXT, body TEXT, score INT, status TEXT, embedding VECTOR(3))",
             vec![],
         )?;
@@ -81,7 +79,7 @@ fn should_authenticate_the_unset_password_transport_fixture() {
             .collect::<Vec<_>>()
             .join(", ");
         context.cassie.execute_sql(
-            &context.session,
+            &root,
             &format!("INSERT INTO bench_documents (id, title, score) VALUES {values}"),
             vec![],
         )?;

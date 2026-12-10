@@ -186,9 +186,9 @@
     ],
     "files": 1944,
     "rust_files": 1905,
-    "rust_test_declarations": 12179,
+    "rust_test_declarations": 12181,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12206,
+    "registered_rust_instances": 12208,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -112943,6 +112943,68 @@
         {
           "suite": "pgwire_core",
           "name": "pgwire_simple_query::should_recover_pgwire_after_an_over_budget_ordered_projection"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "simple_query/semantics",
+        "directory": "tests/pgwire_core/simple_query/semantics",
+        "file": "tests/pgwire_core/simple_query/semantics/resources.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_core/simple_query/semantics/resources.rs::should_delete_indexed_target_within_budget_given_unrelated_staged_rows",
+      "name": "should_delete_indexed_target_within_budget_given_unrelated_staged_rows",
+      "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
+      "line": 206,
+      "end_line": 251,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_simple_query::should_delete_indexed_target_within_budget_given_unrelated_staged_rows"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "simple_query/semantics",
+        "directory": "tests/pgwire_core/simple_query/semantics",
+        "file": "tests/pgwire_core/simple_query/semantics/resources.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_core/simple_query/semantics/resources.rs::should_reject_delete_given_a_target_larger_than_the_query_budget",
+      "name": "should_reject_delete_given_a_target_larger_than_the_query_budget",
+      "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
+      "line": 254,
+      "end_line": 288,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_simple_query::should_reject_delete_given_a_target_larger_than_the_query_budget"
         }
       ],
       "attributes": [
@@ -388829,9 +388891,9 @@
       "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 159,
-      "sha256": "e705a51ebbc948102b6125e826416601e681bb87b3fc0d6ce873edc34513a44e",
-      "test_declarations": 3,
+      "lines": 288,
+      "sha256": "7e6c7df03200547605b1b5a0ce3f1d188c96c8f6a5573590ef928d8ee6a663a2",
+      "test_declarations": 5,
       "registered_suites": [
         "pgwire_core"
       ],

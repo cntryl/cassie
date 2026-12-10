@@ -436,7 +436,7 @@ fn should_skip_a_joined_update_when_its_original_pair_no_longer_matches() {
 }
 
 #[test]
-fn should_delete_fresh_committed_and_staged_rows_after_a_row_wait() {
+fn should_recheck_fresh_committed_and_staged_rows_after_a_delete_wait() {
     // Arrange
     let cassie =
         Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
@@ -466,7 +466,7 @@ fn should_delete_fresh_committed_and_staged_rows_after_a_row_wait() {
         let deleted = worker_cassie
             .execute_sql(
                 &waiter,
-                "DELETE FROM delete_wait WHERE id <= 2 RETURNING id, n",
+                "DELETE FROM delete_wait WHERE id <= 2 AND n <> 11 RETURNING id, n",
                 vec![],
             )
             .expect("delete after the owner commits");
@@ -480,14 +480,12 @@ fn should_delete_fresh_committed_and_staged_rows_after_a_row_wait() {
         .execute_sql(&owner, "COMMIT", vec![])
         .expect("owner commit");
     let deleted = worker.join().expect("waiter worker");
-    let mut rows = deleted.rows().to_vec();
-    rows.sort_by_key(|row| row[0].as_i64());
 
     // Assert
-    assert_eq!(deleted.command(), "DELETE 2");
-    assert_eq!(rows, vec![row(1, 11), row(2, 20)]);
+    assert_eq!(deleted.command(), "DELETE 1");
+    assert_eq!(deleted.rows(), &[row(2, 20)]);
     let remaining = cassie
-        .execute_sql(&owner, "SELECT id FROM delete_wait", vec![])
+        .execute_sql(&owner, "SELECT id, n FROM delete_wait", vec![])
         .expect("remaining committed rows");
-    assert!(remaining.rows().is_empty());
+    assert_eq!(remaining.rows(), &[row(1, 11)]);
 }

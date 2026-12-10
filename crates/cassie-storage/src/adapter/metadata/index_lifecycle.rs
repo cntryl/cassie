@@ -309,3 +309,7 @@ impl Midge {
         self.has_prepared_index_publication(collection, index)
     }
 }
+
+#[cfg(test)]
+#[path = "index_isolation_tests.rs"]
+mod isolation_tests;

@@ -8,8 +8,9 @@ const SETUP: &[&str] = &[
     "CREATE TABLE items (id INT PRIMARY KEY, owner_id INT)",
     "INSERT INTO owners VALUES (1, 'one'), (2, 'two')",
     "INSERT INTO items VALUES (10, 1), (11, 1), (12, NULL), (13, 9)",
-    "CREATE TABLE ln (position INT, a SMALLINT, b TEXT, l TEXT)",
-    "CREATE TABLE rn (position BIGINT, a INT, b TEXT, r TEXT)",
+    // These declared ids correspond to `position` in the PostgreSQL oracle.
+    "CREATE TABLE ln (id INT, a SMALLINT, b TEXT, l TEXT)",
+    "CREATE TABLE rn (id BIGINT, a INT, b TEXT, r TEXT)",
     "INSERT INTO ln VALUES (1, 1, 'a', 'match'), (2, 2, 'a', 'absent'), (3, NULL, 'a', 'null')",
     "INSERT INTO rn VALUES (4, 1, 'a', 'first'), (5, 1, 'a', 'second'), (6, NULL, 'a', 'null')",
 ];
@@ -99,8 +100,8 @@ fn should_merge_the_shared_key_given_base_or_derived_join_inputs() {
 #[test]
 fn should_describe_composite_using_keys_given_qualified_wildcards() {
     // Arrange
-    let inner = "SELECT * FROM ln INNER JOIN rn USING (b, a) ORDER BY ln.position,rn.position";
-    let left = "SELECT a,b,ln.*,rn.* FROM ln LEFT JOIN rn USING (b,a)                 ORDER BY ln.position,rn.position";
+    let inner = "SELECT * FROM ln INNER JOIN rn USING (b, a) ORDER BY ln.id,rn.id";
+    let left = "SELECT a,b,ln.*,rn.* FROM ln LEFT JOIN rn USING (b,a)                 ORDER BY ln.id,rn.id";
     let steps = SETUP
         .iter()
         .map(|sql| statement(sql))
@@ -135,9 +136,9 @@ fn should_describe_composite_using_keys_given_qualified_wildcards() {
         expected_columns(&[
             ("b", 25),
             ("a", 23),
-            ("position", 23),
+            ("id", 23),
             ("l", 25),
-            ("position", 20),
+            ("id", 20),
             ("r", 25),
         ])
     );
@@ -165,11 +166,11 @@ fn should_describe_composite_using_keys_given_qualified_wildcards() {
     let qualified = expected_columns(&[
         ("a", 23),
         ("b", 25),
-        ("position", 23),
+        ("id", 23),
         ("a", 21),
         ("b", 25),
         ("l", 25),
-        ("position", 20),
+        ("id", 20),
         ("a", 23),
         ("b", 25),
         ("r", 25),

@@ -170,11 +170,32 @@ fn should_decline_an_index_descriptor_from_an_older_physical_owner() {
     fx.sql("INSERT INTO users VALUES (0, 'owner')");
     fx.sql("INSERT INTO orders_1 VALUES ('selected', 0, 1)");
     let catalog = &fx.cassie.catalog;
-    let old = catalog.get_index("orders_1", "orders_1_owner_id").unwrap();
+    let stored_index = || {
+        catalog
+            .list_indexes("orders_1")
+            .into_iter()
+            .find(|index| crate::catalog::local_name(&index.name) == "orders_1_owner_id")
+            .unwrap()
+    };
+    let old = stored_index();
+    let old_storage = fx
+        .cassie
+        .midge
+        .get_index(&old.collection, &old.name)
+        .unwrap()
+        .unwrap();
     fx.sql("DROP INDEX orders_1_owner_id ON orders_1");
     fx.sql("CREATE INDEX orders_1_owner_id ON orders_1 (owner, id)");
-    let replacement = catalog.get_index("orders_1", "orders_1_owner_id").unwrap();
-    assert_ne!(old.storage_id(), replacement.storage_id());
+    let replacement = stored_index();
+    let replacement_storage = fx
+        .cassie
+        .midge
+        .get_index(&replacement.collection, &replacement.name)
+        .unwrap()
+        .unwrap();
+    assert_eq!(old.name, replacement.name);
+    assert_ne!(old.catalog_oid(), replacement.catalog_oid());
+    assert_ne!(old_storage.storage_id(), replacement_storage.storage_id());
     catalog.register_index(old);
     let _ = get_observation();
 
@@ -245,6 +266,113 @@ fn should_read_the_pinned_row_layout_after_a_published_storage_conversion() {
     assert_eq!(
         observed.expect("original used owner prefix").child_fetches,
         1
+    );
+}
+
+#[test]
+fn should_bound_retention_by_limit_across_the_entire_owner_prefix() {
+    // Arrange
+    let fx = Fixture::selected();
+    fx.sql("INSERT INTO users VALUES (0, 'owner'), (1, 'unrelated')");
+    for index in (0..16).rev() {
+        fx.sql(&format!(
+            "INSERT INTO orders_1 VALUES ('selected-{index:02}', 0, {index})"
+        ));
+    }
+    let query = format!("{CORE} WHERE u.user_key = 0 ORDER BY o.id LIMIT 2");
+
+    // Act
+    let before = fx.sql(&query);
+    let before_visits = get_observation().expect("indexed owner route");
+    for index in 0..16 {
+        fx.sql(&format!(
+            "INSERT INTO orders_1 VALUES ('elsewhere-{index:02}', 1, {index})"
+        ));
+    }
+    let after = fx.sql(&query);
+    let after_visits = get_observation().expect("indexed owner route");
+
+    // Assert
+    let expected = [
+        row("selected-00", "owner", 0),
+        row("selected-01", "owner", 1),
+    ];
+    assert_eq!(before.rows(), expected);
+    assert_eq!(after.rows(), expected);
+    for visits in [before_visits, after_visits] {
+        assert_eq!(visits.parent_probes, 1);
+        assert_eq!(visits.child_visits, 16);
+        assert_eq!(visits.child_fetches, 16);
+        assert_eq!(visits.retained_peak, 2);
+    }
+}
+
+#[test]
+fn should_keep_staged_payloads_on_the_ordinary_join_path() {
+    // Arrange
+    let fx = Fixture::selected();
+    fx.sql("INSERT INTO users VALUES (0, 'owner')");
+    fx.sql("INSERT INTO orders_1 VALUES ('selected', 0, 1)");
+
+    // Act
+    for (update, expected) in [
+        (
+            "UPDATE users SET name = 'pending' WHERE user_key = 0",
+            row("selected", "pending", 1),
+        ),
+        (
+            "UPDATE orders_1 SET total = 9 WHERE id = 'selected'",
+            row("selected", "owner", 9),
+        ),
+    ] {
+        fx.sql("BEGIN");
+        fx.sql(update);
+        let result = fx.sql(QUERY);
+        let observation = get_observation();
+        fx.sql("ROLLBACK");
+
+        // Assert
+        assert_eq!(result.rows(), [expected]);
+        assert!(observation.is_none());
+    }
+}
+
+#[test]
+fn should_cancel_a_late_owner_cursor_entry_before_returning_rows() {
+    use crate::midge::adapter::{
+        query_scan_control_test_guard, set_query_scan_cancellation_after_entries,
+    };
+
+    // Arrange
+    let fx = Fixture::selected();
+    fx.sql("INSERT INTO users VALUES (0, 'owner')");
+    fx.sql("INSERT INTO orders_1 VALUES ('first', 0, 1), ('later', 0, 2)");
+    let before = fx.cassie.runtime.snapshot().joins.executions;
+    let control = query_scan_control_test_guard();
+    // Parent entry + fetch, first child entry + fetch, second child entry.
+    set_query_scan_cancellation_after_entries(Some(5));
+
+    // Act
+    let failure = fx
+        .cassie
+        .execute_sql(&fx.session, QUERY, vec![])
+        .unwrap_err();
+    drop(control);
+    let after = fx.cassie.runtime.snapshot().joins.executions;
+    let failed_observation = get_observation();
+    let retried = fx.sql(QUERY);
+    let retried_observation = get_observation();
+
+    // Assert
+    assert!(matches!(failure, crate::app::CassieError::QueryCanceled));
+    assert_eq!(after, before);
+    assert!(failed_observation.is_none());
+    assert_eq!(retried.rows(), [row("first", "owner", 1)]);
+    assert_eq!(
+        retried_observation
+            .expect("healthy indexed retry")
+            .child_visits,
+        2
     );
 }
 

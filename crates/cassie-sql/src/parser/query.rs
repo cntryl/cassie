@@ -61,7 +61,8 @@ pub(super) fn parse_with_statement(sql: &str) -> Result<ParsedStatement, SqlErro
         return super::merge::parse_merge_statement(main, ctes);
     }
     if main.starts_with('(') || starts("select") || starts("values") {
-        return parse_select_statement(main, ctes, recursive);
+        return parse_select_statement(main, ctes, recursive)
+            .map_err(|error| error.within(sql, main));
     }
     Err(SqlError::new("missing SELECT after WITH clause".into()))
 }
@@ -612,6 +613,8 @@ fn parse_join_source(
         (_, Some((source, fields)))
             if on_clause.is_none_or(|(on_source, _)| source.len() < on_source.len()) =>
         {
+            let using =
+                parse_join_using_fields(fields).map_err(|error| error.within(parent, fields))?;
             if !matches!(kind, JoinKind::Inner | JoinKind::Left) {
                 let start = super::lexical::separator_end(right, source.len());
                 return Err(
@@ -624,11 +627,7 @@ fn parse_join_source(
                         .within(parent, right),
                 );
             }
-            (
-                source,
-                Expr::BoolLiteral(true),
-                parse_join_using_fields(fields)?,
-            )
+            (source, Expr::BoolLiteral(true), using)
         }
         (Some((source, on)), _) => (source, parse_expression(on)?, Vec::new()),
         (None, _) => return Err(SqlError::new("JOIN requires ON predicate".into())),

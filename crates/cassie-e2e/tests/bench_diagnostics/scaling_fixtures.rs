@@ -7,6 +7,9 @@ mod workloads;
 mod analytics;
 #[path = "../../benches/tier5_scaling_retrieval/ann_recall.rs"]
 mod ann_recall;
+
+#[path = "../../benches/tier5_scaling_retrieval/ann_recall_tests.rs"]
+mod ann_recall_tests;
 #[path = "scaling_fixtures/column.rs"]
 mod column;
 #[path = "scaling_fixtures/http.rs"]

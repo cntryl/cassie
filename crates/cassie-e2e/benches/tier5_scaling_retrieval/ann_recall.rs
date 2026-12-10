@@ -5,10 +5,6 @@ use std::collections::BTreeSet;
 
 use super::workloads::{recall_at_k, BenchContext};
 
-#[cfg(test)]
-#[path = "ann_recall_tests.rs"]
-mod tests;
-
 #[derive(Clone, Copy)]
 pub(super) struct RecallScore {
     pub(super) at_k: f64,
@@ -67,12 +63,12 @@ fn read_neighbors<'a>(
         .collect()
 }
 
-struct Neighbor<'a> {
-    id: &'a str,
-    distance: f64,
+pub(super) struct Neighbor<'a> {
+    pub(super) id: &'a str,
+    pub(super) distance: f64,
 }
 
-fn slot_limited_recall(
+pub(super) fn slot_limited_recall(
     exact: &[Neighbor<'_>],
     indexed: &[Neighbor<'_>],
     top_k: usize,

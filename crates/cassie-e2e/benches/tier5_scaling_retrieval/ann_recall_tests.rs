@@ -5,8 +5,8 @@ use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie_test_support::support_sql::install_vector_extension;
 use serde_json::json;
 
-use super::super::workloads::vector_top_k_ids;
-use super::{from_stored_rows, slot_limited_recall, BenchContext, Neighbor};
+use super::ann_recall::{from_stored_rows, slot_limited_recall, Neighbor};
+use super::workloads::{vector_top_k_ids, BenchContext};
 
 const QUERY: [f32; 3] = [1.0, 0.0, 0.0];
 

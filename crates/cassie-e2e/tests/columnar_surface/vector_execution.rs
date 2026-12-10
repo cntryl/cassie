@@ -5,6 +5,9 @@ use super::pair::{with_pair, with_pair_config, Pair, COL, ROW};
 use cassie::midge::adapter::ColumnVectorReadSnapshot;
 use cassie::types::Value;
 
+#[path = "vector_execution/uuid_between.rs"]
+mod uuid_between;
+
 const COLUMNS: &str = "g TEXT, k INT, v INT, f FLOAT, b BOOLEAN";
 const ROWS: &str = "('a',1,10,1.5,true),('a',1,NULL,2.5,false),('b',2,30,NULL,true),\
     ('b',NULL,30,4.5,NULL),(NULL,2,50,5.5,false),('c',NULL,NULL,NULL,true),\

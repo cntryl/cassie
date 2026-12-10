@@ -117,12 +117,23 @@ fn collect_between_where_fields(
         Expr::IsNull { expr, .. } | Expr::TruthTest { expr, .. } | Expr::Not { expr } => {
             collect_between_where_fields(expr, schema, params, fields, memory)
         }
-        Expr::Binary { left, right, .. }
-            if kind(left)
-                .zip(kind(right))
-                .is_some_and(|(left, right)| left.comparable(right)) =>
-        {
-            collect_fields(expression, schema, fields, memory)
+        Expr::Binary { left, op, right } => {
+            let comparison = is_comparison(op);
+            let operand = |expr: &Expr| {
+                if comparison {
+                    simple_comparison_operand(expr, schema, params)
+                } else {
+                    kind(expr)
+                }
+            };
+            if operand(left)
+                .zip(operand(right))
+                .is_some_and(|(left, right)| left.comparable(right))
+            {
+                collect_fields(expression, schema, fields, memory)
+            } else {
+                Ok(false)
+            }
         }
         _ if kind(expression).is_some() => collect_fields(expression, schema, fields, memory),
         _ => Ok(false),
@@ -196,6 +207,42 @@ fn simple_operand(
         }
         _ => None,
     }
+}
+
+fn simple_comparison_operand(
+    expression: &Expr,
+    schema: &CollectionSchema,
+    params: &[Value],
+) -> Option<SimpleOperand> {
+    // This exception is for a comparison beside BETWEEN. Its bounds and
+    // subject still use the same simple operands as before.
+    match expression {
+        Expr::Cast {
+            expr,
+            data_type: DataType::Uuid,
+            source_type: None,
+            identity: CastIdentity::Scalar,
+        } if matches!(expr.as_ref(), Expr::StringLiteral(text)
+            if crate::types::uuid_text::parse(text).is_some()) =>
+        {
+            Some(SimpleOperand::Scalar)
+        }
+        _ => simple_operand(expression, schema, params),
+    }
+}
+
+const fn is_comparison(op: &BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Eq
+            | BinaryOp::NotEq
+            | BinaryOp::IsDistinctFrom
+            | BinaryOp::IsNotDistinctFrom
+            | BinaryOp::Lt
+            | BinaryOp::Lte
+            | BinaryOp::Gt
+            | BinaryOp::Gte
+    )
 }
 
 pub(super) fn collect_fields(
@@ -279,22 +326,12 @@ pub(super) fn collect_fields(
         Expr::IsNull { expr, .. } | Expr::TruthTest { expr, .. } | Expr::Not { expr } => {
             collect_fields(expr, schema, fields, memory)
         }
-        Expr::Binary {
-            left,
-            op:
-                BinaryOp::Eq
-                | BinaryOp::NotEq
-                | BinaryOp::IsDistinctFrom
-                | BinaryOp::IsNotDistinctFrom
-                | BinaryOp::Lt
-                | BinaryOp::Lte
-                | BinaryOp::Gt
-                | BinaryOp::Gte
-                | BinaryOp::And
-                | BinaryOp::Or,
-            right,
-        } => Ok(collect_fields(left, schema, fields, memory)?
-            && collect_fields(right, schema, fields, memory)?),
+        Expr::Binary { left, op, right }
+            if is_comparison(op) || matches!(op, BinaryOp::And | BinaryOp::Or) =>
+        {
+            Ok(collect_fields(left, schema, fields, memory)?
+                && collect_fields(right, schema, fields, memory)?)
+        }
         _ => Ok(false),
     }
 }

@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -47,13 +48,17 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(user_key: &str, owner_type: &str) -> Self {
+    fn empty() -> Self {
         let mut config = CassieRuntimeConfig::default();
         config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
         let cassie = Cassie::new_in_memory_with_config(config).unwrap();
         cassie.startup().unwrap();
         let session = cassie.create_session("root", None);
-        let fixture = Self { cassie, session };
+        Self { cassie, session }
+    }
+
+    fn new(user_key: &str, owner_type: &str) -> Self {
+        let fixture = Self::empty();
         fixture.sql(&format!(
             "CREATE TABLE users (user_key {user_key}, name TEXT NOT NULL)"
         ));
@@ -374,6 +379,127 @@ fn should_cancel_a_late_owner_cursor_entry_before_returning_rows() {
             .child_visits,
         2
     );
+}
+
+const TIE_CORE: &str = "SELECT o.id FROM users u JOIN tie_orders o ON u.user_key = o.owner";
+const TIE_FIRST: &str = "2024-01-01T00:00:00Z";
+const TIE_SECOND: &str = "2024-01-01T00:00:00.000000Z";
+
+#[test]
+fn should_preserve_the_ordinary_page_winner_when_complete_sort_keys_tie() {
+    // Arrange
+    let fx = complete_tie_fixture();
+    let baseline = fx.sql(&format!(
+        "{TIE_CORE} WHERE u.user_key = 0 AND o.owner = 0 ORDER BY o.id LIMIT 1"
+    ));
+    let visited = watch_candidate();
+
+    // Act
+    let selected = fx.sql(&format!(
+        "{TIE_CORE} WHERE u.user_key = 0 ORDER BY o.id LIMIT 1"
+    ));
+    let observation = get_observation();
+
+    // Assert
+    assert!(visited.get(), "the indexed attempt reached the tied prefix");
+    assert!(observation.is_none(), "the bounded attempt did not publish");
+    assert_eq!(baseline.rows(), [[Value::String(TIE_FIRST.to_owned())]]);
+    assert_eq!(selected.rows(), baseline.rows());
+}
+
+#[test]
+fn should_preserve_ordinary_order_of_retained_complete_sort_ties() {
+    // Arrange
+    let fx = complete_tie_fixture();
+    let baseline = fx.sql(&format!(
+        "{TIE_CORE} WHERE u.user_key = 0 AND o.owner = 0 ORDER BY o.id LIMIT 2"
+    ));
+    let visited = watch_candidate();
+
+    // Act
+    let selected = fx.sql(&format!(
+        "{TIE_CORE} WHERE u.user_key = 0 ORDER BY o.id LIMIT 2"
+    ));
+    let observation = get_observation();
+
+    // Assert
+    assert!(visited.get());
+    assert!(observation.is_none());
+    assert_eq!(
+        baseline.rows(),
+        [
+            [Value::String(TIE_FIRST.to_owned())],
+            [Value::String(TIE_SECOND.to_owned())],
+        ]
+    );
+    assert_eq!(selected.rows(), baseline.rows());
+}
+
+#[test]
+fn should_keep_the_indexed_page_when_complete_sort_ties_are_displaced() {
+    // Arrange
+    let fx = complete_tie_fixture();
+    // Native TEXT order puts this last. SQL temporal order puts it first.
+    let first = "2024-01-01T01:00:00+02:00";
+    fx.sql(&format!(
+        "INSERT INTO tie_orders VALUES ('other', '{first}', 0, 'suffix')"
+    ));
+    let baseline = fx.sql(&format!(
+        "{TIE_CORE} WHERE u.user_key = 0 AND o.owner = 0 ORDER BY o.id LIMIT 1"
+    ));
+
+    // Act
+    let selected = fx.sql(&format!(
+        "{TIE_CORE} WHERE u.user_key = 0 ORDER BY o.id LIMIT 1"
+    ));
+    let observation = get_observation().expect("the tied candidates missed the output");
+
+    // Assert
+    assert_eq!(baseline.rows(), [[Value::String(first.to_owned())]]);
+    assert_eq!(selected.rows(), baseline.rows());
+    assert_eq!(observation.child_visits, 3);
+    assert_eq!(observation.retained_peak, 1);
+}
+
+fn complete_tie_fixture() -> Fixture {
+    let fx = Fixture::empty();
+    fx.sql("CREATE TABLE users (user_key INTEGER PRIMARY KEY)");
+    fx.sql("INSERT INTO users VALUES (0)");
+    fx.sql("CREATE TABLE tie_orders (prefix TEXT, id TEXT PRIMARY KEY, owner INTEGER NOT NULL, suffix TEXT)");
+    fx.sql("CREATE INDEX tie_orders_owner_id ON tie_orders (owner, id)");
+    // The base scan visits "a" before "a|...". The scalar prefix instead
+    // visits the fractional TEXT first. Both whole-row tie strings are equal.
+    for (id, payload) in [
+        (
+            "a".to_owned(),
+            serde_json::json!({
+                "prefix": "x", "id": TIE_FIRST, "owner": 0, "suffix": format!("y|{TIE_SECOND}|0|z"),
+            }),
+        ),
+        (
+            format!("a|x|{TIE_FIRST}|0"),
+            serde_json::json!({
+                "prefix": "y", "id": TIE_SECOND, "owner": 0, "suffix": "z",
+            }),
+        ),
+    ] {
+        fx.cassie
+            .midge
+            .put_document("tie_orders", Some(id), payload)
+            .unwrap();
+    }
+    fx
+}
+
+fn watch_candidate() -> Rc<Cell<bool>> {
+    let visited = Rc::new(Cell::new(false));
+    let observer = Rc::clone(&visited);
+    BEFORE_FETCH.with(|slot| {
+        assert!(slot
+            .replace(Some(Box::new(move || observer.set(true))))
+            .is_none());
+    });
+    visited
 }
 
 fn pause_before_child_fetch(

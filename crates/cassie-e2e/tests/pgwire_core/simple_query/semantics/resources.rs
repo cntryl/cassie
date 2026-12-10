@@ -314,9 +314,13 @@ fn should_report_partial_explain_actuals_after_a_memory_refusal() {
         .expect("table");
     let collection = canonical_relation_name("postgres", "public", "wire_explain_private");
     cassie
-        .ingest_document(
+        .midge
+        .put_documents(
             &collection,
-            serde_json::json!({"id": 1, "payload": "private_payload".repeat(32 * 1024)}),
+            vec![(
+                Some("fixture-row".to_owned()),
+                serde_json::json!({"id": 1, "payload": "private_payload".repeat(32 * 1024)}),
+            )],
         )
         .expect("seed");
 

@@ -113027,7 +113027,7 @@
       "name": "should_report_partial_explain_actuals_after_a_memory_refusal",
       "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
       "line": 298,
-      "end_line": 395,
+      "end_line": 399,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -389325,8 +389325,8 @@
       "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 395,
-      "sha256": "e27e9a58ca20b23df00e9a202ab1949cca2d00bac27b906670bd45e73b35198d",
+      "lines": 399,
+      "sha256": "57e8030facf78cc0b4168aece4642db4097e59815aed1eb7952d7756a695347b",
       "test_declarations": 6,
       "registered_suites": [
         "pgwire_core"

@@ -627,6 +627,7 @@ fn bind_join_source_with_lateral_fields(
         source_fields(catalog, &left, scope)?,
     );
     let mut right = *right;
+    super::aliases::join_using::lower_lateral(&left, &mut right, catalog, scope, context)?;
     super::aliases::lower_lateral(&left, &mut right, catalog, scope)?;
     let unbound_right = matches!(kind, JoinKind::Right | JoinKind::Full).then(|| right.clone());
     let right = bind_query_source_with_lateral_fields(

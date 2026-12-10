@@ -7,6 +7,7 @@ use super::{
 use crate::app::DiagnosticError;
 use crate::sql::ast::{BinaryOp, CastIdentity, JoinKind};
 
+#[derive(Clone)]
 struct VisibleColumn {
     name: String,
     value: Expr,
@@ -49,6 +50,14 @@ impl<'a, 'b> UsingScope<'a, 'b> {
     }
 
     fn visible(&self, source: &QuerySource) -> Result<Vec<VisibleColumn>, CassieError> {
+        self.visible_with_outer(source, None)
+    }
+
+    fn visible_with_outer(
+        &self,
+        source: &QuerySource,
+        outer: Option<&Schema>,
+    ) -> Result<Vec<VisibleColumn>, CassieError> {
         if let QuerySource::Join {
             left,
             right,
@@ -57,8 +66,9 @@ impl<'a, 'b> UsingScope<'a, 'b> {
             ..
         } = source
         {
-            let left = self.visible(left)?;
-            let right = self.visible(right)?;
+            let right_scope = self.right_scope(left, right, outer)?;
+            let left = self.visible_with_outer(left, outer)?;
+            let right = self.visible_with_outer(right, right_scope.as_ref().or(outer))?;
             return join_columns(left, right, *kind, using);
         }
         let schema = inference::infer_source_output(
@@ -67,6 +77,7 @@ impl<'a, 'b> UsingScope<'a, 'b> {
             &self.ctes,
             &self.functions,
             self.scope.declared_oids,
+            outer,
         )?;
         let mut spaces = Vec::new();
         namespaces(source, self.catalog, self.scope, &mut spaces)?;
@@ -112,6 +123,43 @@ impl<'a, 'b> UsingScope<'a, 'b> {
             })
             .collect())
     }
+
+    fn right_scope(
+        &self,
+        left: &QuerySource,
+        right: &QuerySource,
+        outer: Option<&Schema>,
+    ) -> Result<Option<Schema>, CassieError> {
+        if !lateral_source(right) {
+            return Ok(None);
+        }
+        let mut lookup = inference::infer_source_schema_with_outer(
+            left,
+            self.catalog,
+            &self.ctes,
+            &self.functions,
+            true,
+            self.scope.declared_oids,
+            outer,
+        )?;
+        inference::append_source_qualifiers(left, self.catalog, &self.ctes, &mut lookup)?;
+        if let Some(outer) = outer {
+            lookup.fields.extend(outer.fields.iter().cloned());
+        }
+        Ok(Some(lookup))
+    }
+}
+
+fn lateral_source(source: &QuerySource) -> bool {
+    match source {
+        QuerySource::Subquery { lateral, .. } | QuerySource::TableFunction { lateral, .. } => {
+            *lateral
+        }
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            lateral_source(source)
+        }
+        _ => false,
+    }
 }
 
 fn declared_name(name: &str) -> String {
@@ -145,23 +193,31 @@ fn common_type(left: &DataType, right: &DataType, name: &str) -> Result<DataType
     if left == right {
         return Ok(left.clone());
     }
-    match (left, right) {
-        (DataType::Varchar { .. }, DataType::Varchar { .. }) => {
-            Ok(DataType::Varchar { length: None })
-        }
-        (DataType::Char { .. }, DataType::Char { .. }) => Ok(DataType::Char { length: None }),
-        _ => inference::common_case_type(left.clone(), right.clone()).ok_or_else(|| {
-            DiagnosticError::new(
-                "42804",
-                format!(
-                    "JOIN USING column \"{}\" has incompatible types {} and {}",
-                    declared_name(name),
-                    left.type_name(),
-                    right.type_name()
-                ),
-            )
-            .into()
-        }),
+    // PostgreSQL chooses the left type when string types implicitly coerce
+    // in both directions. Distinct type or typmod inputs remove the typmod.
+    if let Some((left, _)) = unbounded_string_type(left).zip(unbounded_string_type(right)) {
+        return Ok(left);
+    }
+    inference::common_case_type(left.clone(), right.clone()).ok_or_else(|| {
+        DiagnosticError::new(
+            "42804",
+            format!(
+                "JOIN USING column \"{}\" has incompatible types {} and {}",
+                declared_name(name),
+                left.type_name(),
+                right.type_name()
+            ),
+        )
+        .into()
+    })
+}
+
+const fn unbounded_string_type(data_type: &DataType) -> Option<DataType> {
+    match data_type {
+        DataType::Text => Some(DataType::Text),
+        DataType::Varchar { .. } => Some(DataType::Varchar { length: None }),
+        DataType::Char { .. } => Some(DataType::Char { length: None }),
+        _ => None,
     }
 }
 
@@ -249,11 +305,12 @@ pub(in crate::sql::binder) fn lower_join(
         return Ok(());
     }
     let scope = UsingScope::new(catalog, scope, context);
+    let right_scope = scope.right_scope(left, right, None)?;
     let left = scope.visible(left)?;
-    let right = scope.visible(right)?;
+    let right = scope.visible_with_outer(right, right_scope.as_ref())?;
     if using.is_empty() {
         let columns = left.into_iter().chain(right).collect::<Vec<_>>();
-        return rewrite(on, &columns);
+        return rewrite(on, &columns, &scope);
     }
     let equalities = using
         .iter()
@@ -318,14 +375,24 @@ fn merged_reference(name: &str, columns: &[VisibleColumn]) -> Result<Option<Expr
     Ok(Some(merged.value.clone()))
 }
 
-fn rewrite(expr: &mut Expr, columns: &[VisibleColumn]) -> Result<(), CassieError> {
+fn rewrite(
+    expr: &mut Expr,
+    columns: &[VisibleColumn],
+    scope: &UsingScope<'_, '_>,
+) -> Result<(), CassieError> {
     if let Expr::Column(name) = expr {
         if let Some(value) = merged_reference(name, columns)? {
             *expr = value;
         }
         return Ok(());
     }
-    expr.try_visit_children_mut(|child| rewrite(child, columns))
+    if let Expr::Exists(statement) = expr {
+        return nested::statement(statement, columns, scope);
+    }
+    if let Expr::Subquery(subquery) = expr {
+        nested::statement(&mut subquery.query, columns, scope)?;
+    }
+    expr.try_visit_children_mut(|child| rewrite(child, columns, scope))
 }
 
 fn projection(expr: Expr, alias: Option<String>) -> SelectItem {
@@ -338,26 +405,29 @@ fn projection(expr: Expr, alias: Option<String>) -> SelectItem {
 fn lower_projection(
     select: &mut SelectStatement,
     columns: &[VisibleColumn],
+    scope: &UsingScope<'_, '_>,
+    expand_star: bool,
 ) -> Result<(), CassieError> {
     let mut items = Vec::new();
     for mut item in std::mem::take(&mut select.projection) {
         match &mut item {
-            SelectItem::Wildcard => {
+            SelectItem::Wildcard if expand_star => {
                 items.extend(columns.iter().map(|column| {
                     projection(column.value.clone(), Some(declared_name(&column.name)))
                 }));
                 continue;
             }
+            SelectItem::Wildcard => {}
             SelectItem::Column { name, alias } => {
                 if let Some(value) = merged_reference(name, columns)? {
                     let alias = alias.take().or_else(|| Some(declared_name(name)));
                     item = projection(value, alias);
                 }
             }
-            SelectItem::Expr { expr, .. } => rewrite(expr, columns)?,
+            SelectItem::Expr { expr, .. } => rewrite(expr, columns, scope)?,
             SelectItem::Function { function, .. } => {
                 for arg in function.expressions_mut() {
-                    rewrite(arg, columns)?;
+                    rewrite(arg, columns, scope)?;
                 }
             }
             SelectItem::WindowFunction { function, .. } => {
@@ -368,7 +438,7 @@ fn lower_projection(
                     .chain(&mut function.partition_by)
                     .chain(function.order_by.iter_mut().map(|order| &mut order.expr))
                 {
-                    rewrite(expr, columns)?;
+                    rewrite(expr, columns, scope)?;
                 }
             }
         }
@@ -389,8 +459,17 @@ pub(in crate::sql::binder) fn lower_select(
     }
     let scope = UsingScope::new(catalog, scope, context);
     let columns = scope.visible(&select.source)?;
+    lower_clauses(select, &columns, &scope, true)
+}
+
+fn lower_clauses(
+    select: &mut SelectStatement,
+    columns: &[VisibleColumn],
+    scope: &UsingScope<'_, '_>,
+    expand_star: bool,
+) -> Result<(), CassieError> {
     let aliases = super::super::collect_projection_aliases(select);
-    lower_projection(select, &columns)?;
+    lower_projection(select, columns, scope, expand_star)?;
     for expr in select
         .filter
         .iter_mut()
@@ -400,7 +479,7 @@ pub(in crate::sql::binder) fn lower_select(
         .chain(&mut select.limit)
         .chain(&mut select.offset)
     {
-        rewrite(expr, &columns)?;
+        rewrite(expr, columns, scope)?;
     }
     for order in &mut select.order {
         if matches!(&order.expr, Expr::Column(name)
@@ -408,7 +487,25 @@ pub(in crate::sql::binder) fn lower_select(
         {
             continue;
         }
-        rewrite(&mut order.expr, &columns)?;
+        rewrite(&mut order.expr, columns, scope)?;
     }
     Ok(())
+}
+
+#[path = "join_using/nested.rs"]
+mod nested;
+
+pub(in crate::sql::binder) fn lower_lateral(
+    left: &QuerySource,
+    right: &mut QuerySource,
+    catalog: &Catalog,
+    scope: &CteScope<'_>,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    if !contains(left) || !lateral_source(right) {
+        return Ok(());
+    }
+    let scope = UsingScope::new(catalog, scope, context);
+    let columns = scope.visible(left)?;
+    nested::lateral(right, &columns, &scope)
 }

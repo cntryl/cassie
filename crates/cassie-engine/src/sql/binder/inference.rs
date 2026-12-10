@@ -138,6 +138,7 @@ pub(super) fn infer_source_output(
     cte_schemas: &HashMap<String, Schema>,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
+    outer_fields: Option<&Schema>,
 ) -> Result<Schema, CassieError> {
     source::infer_source_schemas(
         source,
@@ -146,7 +147,7 @@ pub(super) fn infer_source_output(
         user_functions,
         false,
         parameter_types,
-        None,
+        outer_fields,
     )
     .map(|schemas| schemas.output)
 }

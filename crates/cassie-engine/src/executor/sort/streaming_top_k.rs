@@ -1,4 +1,5 @@
 //! Keep a bounded window of leased rows from a controlled source.
+use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::mem::size_of;
 use std::num::NonZeroUsize;
@@ -39,17 +40,55 @@ impl<'a> StreamingTopK<'a> {
     }
 
     pub(crate) fn push(&mut self, row: BatchRow) -> Result<(), QueryError> {
+        let candidate = self.admit_candidate(row)?;
+        push_top_candidate(&mut self.candidates, self.max_candidates.get(), candidate);
+        Ok(())
+    }
+
+    // A source walking a different order needs to detect ties that could
+    // change the page. A discarded peer matters only while its key remains
+    // the cutoff: once that key is displaced, it can never enter the page.
+    pub(crate) fn push_reordered(
+        &mut self,
+        row: BatchRow,
+        cutoff_has_tie: &mut bool,
+    ) -> Result<(), QueryError> {
+        let candidate = self.admit_candidate(row)?;
+        if self.candidates.len() < self.max_candidates.get() {
+            self.candidates.push(candidate);
+            return Ok(());
+        }
+        let worst = self
+            .candidates
+            .peek()
+            .expect("a full top-k heap is nonempty");
+        match compare_top_candidates(&candidate, worst) {
+            Ordering::Less => {
+                let previous = self.candidates.pop().expect("the prior cutoff exists");
+                self.candidates.push(candidate);
+                *cutoff_has_tie = self
+                    .candidates
+                    .peek()
+                    .is_some_and(|cutoff| compare_top_candidates(&previous, cutoff).is_eq());
+            }
+            Ordering::Equal => *cutoff_has_tie = true,
+            Ordering::Greater => {}
+        }
+        Ok(())
+    }
+
+    fn admit_candidate(&mut self, row: BatchRow) -> Result<TopCandidate, QueryError> {
         self.controls.check_interruption()?;
         let candidate = TopCandidate {
             key: typed::streaming_direct_key(&row, &self.eval, self.controls)?,
             row,
         };
-        let limit = self.max_candidates.get();
-        if self.candidates.len() < limit && self.candidates.len() == self.candidates.capacity() {
+        if self.candidates.len() < self.max_candidates.get()
+            && self.candidates.len() == self.candidates.capacity()
+        {
             self.grow_heap()?;
         }
-        push_top_candidate(&mut self.candidates, limit, candidate);
-        Ok(())
+        Ok(candidate)
     }
 
     #[cfg(test)]
@@ -83,9 +122,34 @@ impl<'a> StreamingTopK<'a> {
         Ok(())
     }
 
-    pub(crate) fn into_rows(self) -> Result<(Vec<BatchRow>, QueryMemoryReservation), QueryError> {
+    pub(crate) fn into_rows(
+        mut self,
+    ) -> Result<(Vec<BatchRow>, QueryMemoryReservation), QueryError> {
+        let ranked = self.rank()?;
+        self.take_rows(ranked)
+    }
+
+    pub(crate) fn into_unambiguous_rows(
+        mut self,
+        cutoff_has_tie: bool,
+    ) -> Result<Option<(Vec<BatchRow>, QueryMemoryReservation)>, QueryError> {
         self.controls.check_interruption()?;
-        let mut ranked = self.candidates.into_vec();
+        if cutoff_has_tie {
+            return Ok(None);
+        }
+        let ranked = self.rank()?;
+        for pair in ranked.windows(2) {
+            self.controls.check_interruption()?;
+            if compare_top_candidates(&pair[0], &pair[1]).is_eq() {
+                return Ok(None);
+            }
+        }
+        self.take_rows(ranked).map(Some)
+    }
+
+    fn rank(&mut self) -> Result<Vec<TopCandidate>, QueryError> {
+        self.controls.check_interruption()?;
+        let mut ranked = std::mem::take(&mut self.candidates).into_vec();
         let scratch = self
             .controls
             .reserve_query_memory(mul(ranked.len(), size_of::<TopCandidate>())?)?;
@@ -93,7 +157,13 @@ impl<'a> StreamingTopK<'a> {
         ranked.sort_by(compare_top_candidates);
         drop(scratch);
         self.controls.check_interruption()?;
+        Ok(ranked)
+    }
 
+    fn take_rows(
+        self,
+        ranked: Vec<TopCandidate>,
+    ) -> Result<(Vec<BatchRow>, QueryMemoryReservation), QueryError> {
         let (rows, slots) = owned_memory::try_reserve_vec(ranked.len(), &self.heap_slots)?;
         let mut rows = rows;
         for candidate in ranked {

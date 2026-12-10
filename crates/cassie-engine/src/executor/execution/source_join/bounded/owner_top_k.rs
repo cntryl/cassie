@@ -99,13 +99,18 @@ pub(in crate::executor::execution) fn try_execute_indexed_owner_top_k(
     drop(parent_probe.row);
     drop(parent_read);
     drop(child_read);
-    let rows = finish(env, plan, top)?;
+    let Some((ranked, slots)) = top.into_unambiguous_rows(stats.cutoff_has_tie)? else {
+        // A complete tie would depend on the ordinary input order. All
+        // specialized row owners have been released before the fallback.
+        return Ok(None);
+    };
+    let rows = finish(env, plan, slots, ranked)?;
     env.controls.check_interruption()?;
 
     let runtime = &env.cassie.runtime;
     runtime.record_read_path_index_seek(shape.parent.name, parent_rows, &parent.index.name);
     if parent_rows != 0 {
-        runtime.record_read_path_index_seek(shape.child.name, stats.visited, &child.index.name);
+        runtime.record_read_path_prefix_scan(shape.child.name, stats.visited, &child.index.name);
     }
     runtime.record_join_execution(
         STRATEGY,
@@ -171,6 +176,7 @@ struct ParentProbe {
 struct ChildVisits {
     visited: usize,
     matched: usize,
+    cutoff_has_tie: bool,
     #[cfg(test)]
     fetched: usize,
     #[cfg(test)]
@@ -241,7 +247,7 @@ impl OwnerJoin<'_> {
                     schema.0.as_ref(),
                     self.shape.child_key,
                 )? {
-                    self.keep_candidate(parent, &child, top)?;
+                    self.keep_candidate(parent, &child, top, &mut stats.cutoff_has_tie)?;
                     stats.matched += 1;
                     #[cfg(test)]
                     {
@@ -312,22 +318,23 @@ impl OwnerJoin<'_> {
         parent: &BatchRow,
         child: &BatchRow,
         top: &mut StreamingTopK<'_>,
+        cutoff_has_tie: &mut bool,
     ) -> Result<(), QueryError> {
         let memory = self.env.controls.reserve_query_memory(add(
             combined_row_bytes(parent, child)?,
             RESERVATION_OWNER_BYTES,
         )?)?;
         let row = combine_rows(parent, child)?.with_query_memory(Some(Arc::new(memory)));
-        top.push(row)
+        top.push_reordered(row, cutoff_has_tie)
     }
 }
 
 fn finish(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
-    top: StreamingTopK<'_>,
+    slots: QueryMemoryReservation,
+    ranked: Vec<BatchRow>,
 ) -> Result<Vec<BatchRow>, QueryError> {
-    let (ranked, slots) = top.into_rows()?;
     let _batch_directory = env.controls.reserve_query_memory(size_of::<Batch>())?;
     finish_projected_top_k(
         ProjectedReadFinalization {

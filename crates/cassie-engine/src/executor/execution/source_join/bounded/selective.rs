@@ -338,8 +338,13 @@ pub(in super::super::super) fn try_execute_selective_indexed_join(
     ctes: &mut CteContext,
 ) -> SelectiveSource {
     check_timeout(env.controls)?;
-    let limits = env.cassie.runtime.limits();
-    if !limits.vectorized_joins_enabled || limits.operator_switching_enabled.is_enabled() {
+    if env
+        .cassie
+        .runtime
+        .limits()
+        .operator_switching_enabled
+        .is_enabled()
+    {
         return Ok(None);
     }
     let Some(mut selected) = Selected::from_plan(env, plan, ctes) else {

@@ -229,8 +229,8 @@ fn parse_table_constraint_body(
     if starts_with_keyword(raw, "primary key") {
         let (fields, rest) =
             parse_parenthesized_field_list_with_rest(raw["primary key".len()..].trim_start())?;
-        if !rest.trim().is_empty()
-            && !(allow_explicit_immediate_primary_key && is_immediate_primary_key_timing(rest))
+        if !(rest.trim().is_empty()
+            || allow_explicit_immediate_primary_key && is_immediate_primary_key_timing(rest))
         {
             return Err(SqlError::new("unsupported tokens after field list".into()));
         }

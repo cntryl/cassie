@@ -85,6 +85,10 @@ impl<T> Directory<T> {
         })
     }
 
+    pub(super) const fn controls(&self) -> &QueryExecutionControls {
+        &self.controls
+    }
+
     pub(super) fn push(&mut self, value: T) -> Result<(), CassieError> {
         self.push_with_observer(value, |_| Ok(()))
     }

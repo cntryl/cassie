@@ -122,9 +122,9 @@ impl<'a> Selected<'a> {
             let (column, operand) = left_equality(term, &left, &right)?;
             left.require_field(column)?;
             if let Expr::Subquery(subquery) = operand {
-                let gate = materialized_scalar(ctes, subquery)?;
+                let gate_empty = materialized_scalar_is_empty(ctes, subquery)?;
                 scalar_gate = true;
-                empty |= gate.is_none_or(Value::is_null);
+                empty |= gate_empty;
             } else if !simple_operand(operand, env) {
                 return None;
             }
@@ -133,13 +133,13 @@ impl<'a> Selected<'a> {
             return None;
         }
         for item in &plan.projection {
-            let column = match item {
-                SelectItem::Column { name, .. }
-                | SelectItem::Expr {
-                    expr: Expr::Column(name),
-                    ..
-                } => name,
-                _ => return None,
+            let (SelectItem::Column { name: column, .. }
+            | SelectItem::Expr {
+                expr: Expr::Column(column),
+                ..
+            }) = item
+            else {
+                return None;
             };
             require_output(&mut left, &mut right, column)?;
         }
@@ -221,10 +221,7 @@ fn simple_operand(expression: &Expr, env: &SourceExecutionEnv<'_>) -> bool {
 
 /// The gate has no outer references or extra evaluation phases. Multiple
 /// rows remain on the generic path, where cardinality errors are lazy.
-fn materialized_scalar<'a>(
-    ctes: &'a CteContext,
-    subquery: &SubqueryExpr,
-) -> Option<Option<&'a Value>> {
+fn materialized_scalar_is_empty(ctes: &CteContext, subquery: &SubqueryExpr) -> Option<bool> {
     if !matches!(subquery.kind, SubqueryKind::Scalar) {
         return None;
     }
@@ -266,11 +263,11 @@ fn materialized_scalar<'a>(
         return None;
     }
     match relation.rows.as_slice() {
-        [] => Some(None),
+        [] => Some(true),
         [row] => row
             .iter()
             .find(|(name, _)| name == &field)
-            .map(|(_, value)| Some(value)),
+            .map(|(_, value)| value.is_null()),
         _ => None,
     }
 }

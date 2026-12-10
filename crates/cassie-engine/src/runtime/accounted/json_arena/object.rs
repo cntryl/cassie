@@ -86,7 +86,6 @@ struct EntryChunk<V> {
 pub(super) struct ObjectIndex<V> {
     entries: Directory<EntryChunk<V>>,
     length: usize,
-    controls: QueryExecutionControls,
     root: Option<usize>,
     poisoned: bool,
 }
@@ -137,7 +136,6 @@ impl<V: Copy> ObjectIndex<V> {
         Ok(Self {
             entries: Directory::new(controls)?,
             length: 0,
-            controls: controls.clone(),
             root: None,
             poisoned: false,
         })
@@ -155,15 +153,17 @@ impl<V: Copy> ObjectIndex<V> {
     pub(super) fn find(&self, key: &str) -> Result<Option<V>, CassieError> {
         let mut current = self.root;
         while let Some(index) = current {
-            self.controls.check_interruption()?;
+            self.entries.controls().check_interruption()?;
             let entry = self.entry(index);
-            match compare(key, &entry.key.text, &self.controls, &mut |_| Ok(()))? {
+            match compare(key, &entry.key.text, self.entries.controls(), &mut |_| {
+                Ok(())
+            })? {
                 Ordering::Less => current = entry.left,
                 Ordering::Greater => current = entry.right,
                 Ordering::Equal => return Ok(Some(entry.value)),
             }
         }
-        self.controls.check_interruption()?;
+        self.entries.controls().check_interruption()?;
         Ok(None)
     }
 
@@ -192,9 +192,9 @@ impl<V: Copy> ObjectIndex<V> {
         let mut current = self.root;
         let mut candidate = None;
         while let Some(index) = current {
-            self.controls.check_interruption()?;
+            self.entries.controls().check_interruption()?;
             let entry = self.entry(index);
-            match compare(key, &entry.key.text, &self.controls, &mut |_| {
+            match compare(key, &entry.key.text, self.entries.controls(), &mut |_| {
                 observer();
                 Ok(())
             })? {
@@ -216,7 +216,7 @@ impl<V: Copy> ObjectIndex<V> {
 
     fn minimum(&self, mut current: Option<usize>) -> Result<Option<usize>, CassieError> {
         while let Some(index) = current {
-            self.controls.check_interruption()?;
+            self.entries.controls().check_interruption()?;
             let left = self.entry(index).left;
             if left.is_none() {
                 return Ok(Some(index));
@@ -247,24 +247,29 @@ impl<V: Copy> ObjectIndex<V> {
                 "JSON object directory is poisoned".into(),
             ));
         }
-        self.controls.check_interruption()?;
-        if !key.memory.shares_tracker(&self.controls) {
+        self.entries.controls().check_interruption()?;
+        if !key.memory.shares_tracker(self.entries.controls()) {
             return Err(CassieError::Execution(
                 "JSON object key uses a different query tracker".into(),
             ));
         }
-        let mut path = Path::new(&self.controls)?;
+        let mut path = Path::new(self.entries.controls())?;
         let mut current = self.root;
         let mut insert_left = false;
         while let Some(index) = current {
             let entry = self.entry(index);
-            let order = compare(&key.text, &entry.key.text, &self.controls, &mut observer)?;
+            let order = compare(
+                &key.text,
+                &entry.key.text,
+                self.entries.controls(),
+                &mut observer,
+            )?;
             if order == Ordering::Equal {
-                self.controls.check_interruption()?;
+                self.entries.controls().check_interruption()?;
                 let previous = std::mem::replace(&mut self.entry_mut(index).value, value);
                 return Ok(Some(previous));
             }
-            path.push(index, &self.controls)?;
+            path.push(index, self.entries.controls())?;
             insert_left = order == Ordering::Less;
             current = if insert_left { entry.left } else { entry.right };
         }
@@ -273,7 +278,7 @@ impl<V: Copy> ObjectIndex<V> {
             .checked_add(1)
             .ok_or_else(|| CassieError::ResourceLimit("JSON object entry count overflow".into()))?;
         self.grow_entries(&mut observer)?;
-        self.controls.check_interruption()?;
+        self.entries.controls().check_interruption()?;
         let chunk = self
             .entries
             .get_mut(index / CHUNK_SIZE)
@@ -324,12 +329,12 @@ impl<V: Copy> ObjectIndex<V> {
         if self.entries.get(self.length / CHUNK_SIZE).is_some() {
             return Ok(());
         }
-        let admission = self.controls.reserve_query_memory(0)?;
+        let admission = self.entries.controls().reserve_query_memory(0)?;
         let memory;
         let mut entries;
         (entries, memory) = crate::runtime::owned_memory::try_reserve_vec(CHUNK_SIZE, &admission)?;
         for _ in 0..CHUNK_SIZE {
-            self.controls.check_interruption()?;
+            self.entries.controls().check_interruption()?;
             entries.push(None);
         }
         self.entries.push_observed(
@@ -345,7 +350,7 @@ impl<V: Copy> ObjectIndex<V> {
             },
         )?;
         observer(Progress::ChunkPublished)?;
-        self.controls.check_interruption()
+        self.entries.controls().check_interruption()
     }
 
     fn entry(&self, index: usize) -> &Entry<V> {

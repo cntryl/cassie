@@ -341,8 +341,18 @@ pub(super) fn numeric_literal(
 
 pub(super) const fn character_width(target: &DataType, source: Option<&DataType>) -> Option<u32> {
     match (target, source) {
-        (DataType::Char { length: None }, Some(DataType::Char { length })) => *length,
-        (DataType::Char { length }, _) => *length,
+        (
+            DataType::Char { length: None },
+            Some(DataType::Char {
+                length: Some(width),
+            }),
+        )
+        | (
+            DataType::Char {
+                length: Some(width),
+            },
+            _,
+        ) => Some(*width),
         _ => None,
     }
 }

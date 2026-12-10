@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
-use cassie_core::request::{Interruption, RequestCancellation, RequestMemory};
+use cassie_core::request::{Interruption, InterruptionError, RequestCancellation, RequestMemory};
 
 const RESERVATIONS_PER_SAMPLE: u64 = 256;
 const CANCELLATION_CHECKS_PER_SAMPLE: u64 = 256;
@@ -59,6 +59,7 @@ fn main() {
     if runner.is_enabled(&cancellation_case) {
         let setup_started = Instant::now();
         let cancellation = RequestCancellation::new();
+        verify_cancellation_check_kernel(&cancellation);
         let interruption = Interruption::new(None, &cancellation);
         runner.measure_micro_batch(
             cancellation_case.metadata(
@@ -78,4 +79,34 @@ fn main() {
         );
     }
     runner.finish();
+}
+
+fn verify_cancellation_check_kernel(active: &RequestCancellation) {
+    // Arrange: use independent real handles and never cancel the measured one.
+    let canceled = RequestCancellation::new();
+    canceled.cancel();
+
+    // Act: use the same count that the timed callback returns.
+    let active_count = successful_cancellation_checks(active);
+    let canceled_count = successful_cancellation_checks(&canceled);
+
+    // Assert
+    assert_eq!(
+        Interruption::new(None, active).check(),
+        Ok(()),
+        "the measured handle starts active",
+    );
+    assert_eq!(
+        Interruption::new(None, &canceled).check(),
+        Err(InterruptionError::Canceled),
+        "the adverse control reports explicit cancellation",
+    );
+    assert_eq!(
+        active_count, CANCELLATION_CHECKS_PER_SAMPLE,
+        "every active cancellation check succeeds",
+    );
+    assert_eq!(
+        canceled_count, 0,
+        "the check kernel observes the canceled handle",
+    );
 }

@@ -173,3 +173,64 @@ fn exact_key<'a>(literal: Literal<'a>, data_type: &DataType) -> Option<Literal<'
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use cassie_storage::key_codec::{append_scalar_value, encode_prefix};
+    use cntryl_lexkey::LexKey;
+
+    use super::{reserve_probe_key_scratch, Literal};
+    use crate::app::CassieError;
+    use crate::config::CassieRuntimeLimits;
+    use crate::runtime::QueryExecutionControls;
+
+    fn controls_with_budget(bytes: usize) -> QueryExecutionControls {
+        QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: bytes,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        )
+    }
+
+    #[test]
+    fn should_admit_escaped_staged_probe_bounds() {
+        // Arrange
+        let text = "\0".repeat(1024);
+        let values = [
+            Literal::Text(&text),
+            Literal::Integer(i64::MIN),
+            Literal::Float(-1.25),
+            Literal::Boolean(true),
+        ];
+        let family = encode_prefix(b"\x11", &[&0_u64.to_be_bytes(), &1_u64.to_be_bytes()]);
+        let mut seek = family.clone();
+        for value in values {
+            append_scalar_value(&mut seek, &value.materialize()).unwrap();
+        }
+        let start = seek.clone();
+        let end = LexKey::prefix_end(&seek);
+        let occupied = family.capacity() + seek.capacity() + start.capacity() + end.capacity();
+        let probe = controls_with_budget(32 * 1024);
+        let measured = reserve_probe_key_scratch(values, &probe).unwrap();
+        let bytes = probe.current_query_memory_bytes();
+        drop(measured);
+        let at_limit = controls_with_budget(bytes);
+        let below_limit = controls_with_budget(bytes - 1);
+
+        // Act
+        let reservation = reserve_probe_key_scratch(values, &at_limit).unwrap();
+        let rejected = reserve_probe_key_scratch(values, &below_limit);
+
+        // Assert
+        assert!(bytes >= occupied);
+        assert_eq!(at_limit.current_query_memory_bytes(), bytes);
+        assert!(matches!(rejected, Err(CassieError::ResourceLimit(_))));
+        assert_eq!(below_limit.current_query_memory_bytes(), 0);
+        drop(reservation);
+        assert_eq!(at_limit.current_query_memory_bytes(), 0);
+    }
+}

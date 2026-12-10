@@ -1,28 +1,43 @@
 //! One-shot request pressure for real-wire ordered scratch tests.
 
-use std::cell::Cell;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use cassie_core::request::RequestMemoryReservation;
+use cassie_core::request::{RequestMemory, RequestMemoryReservation};
 
 use crate::app::Cassie;
 use crate::runtime::{QueryExecutionControls, RuntimeState};
 
-fn armed() -> &'static Mutex<HashSet<usize>> {
-    static ARMED: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+mod retry_pause;
+pub(crate) use retry_pause::after_fitting_refusal;
+pub use retry_pause::{pause_before_sort_retry, SortRetryPause};
+
+#[derive(Clone, Copy)]
+enum Budget {
+    Local,
+    Shared,
+}
+
+enum Pressure {
+    Local,
+    Shared(RequestMemory),
+}
+
+fn armed() -> &'static Mutex<HashMap<usize, Budget>> {
+    static ARMED: OnceLock<Mutex<HashMap<usize, Budget>>> = OnceLock::new();
     ARMED.get_or_init(Mutex::default)
 }
 
 thread_local! {
-    static PRESSURE: Cell<bool> = const { Cell::new(false) };
+    static PRESSURE: RefCell<Option<Pressure>> = const { RefCell::new(None) };
 }
 
-struct Restore(bool);
+struct Restore(Option<Pressure>);
 
 impl Drop for Restore {
     fn drop(&mut self) {
-        PRESSURE.set(self.0);
+        PRESSURE.replace(self.0.take());
     }
 }
 
@@ -45,20 +60,38 @@ impl Drop for SortWorkspacePressure {
 /// Panics if that instance already has an armed hook.
 #[must_use]
 pub fn refuse_next_local_sort_workspace(cassie: &Cassie) -> SortWorkspacePressure {
+    arm(cassie, Budget::Local)
+}
+
+/// Arms one real shared-pool refusal at the fitting sort reservation.
+///
+/// # Panics
+/// Panics if this instance already has an armed hook.
+#[must_use]
+pub fn refuse_next_shared_sort_workspace(cassie: &Cassie) -> SortWorkspacePressure {
+    arm(cassie, Budget::Shared)
+}
+
+fn arm(cassie: &Cassie, budget: Budget) -> SortWorkspacePressure {
     let runtime = Arc::downgrade(cassie.runtime());
     assert!(armed()
         .lock()
         .expect("workspace pressure registry")
-        .insert(runtime.as_ptr() as usize));
+        .insert(runtime.as_ptr() as usize, budget)
+        .is_none());
     SortWorkspacePressure(runtime)
 }
 
 pub(crate) fn with_pressure<T>(cassie: &Cassie, execute: impl FnOnce() -> T) -> T {
-    let enabled = armed()
+    let hook = armed()
         .lock()
         .expect("workspace pressure registry")
         .remove(&(Arc::as_ptr(cassie.runtime()) as usize));
-    let _restore = Restore(PRESSURE.replace(enabled));
+    let pressure = hook.map(|budget| match budget {
+        Budget::Local => Pressure::Local,
+        Budget::Shared => Pressure::Shared(cassie.runtime().shared_query_memory_for_sort_test()),
+    });
+    let _restore = Restore(PRESSURE.replace(pressure));
     execute()
 }
 
@@ -66,10 +99,11 @@ pub(crate) fn workspace_pressure(
     controls: &QueryExecutionControls,
     bytes: usize,
 ) -> Option<RequestMemoryReservation> {
-    if !PRESSURE.replace(false) {
-        return None;
-    }
-    let memory = controls.request_memory();
+    let pressure = PRESSURE.take()?;
+    let memory = match &pressure {
+        Pressure::Local => controls.request_memory(),
+        Pressure::Shared(memory) => memory,
+    };
     let pressure = memory
         .budget()
         .checked_add(1)

@@ -737,6 +737,8 @@ impl Cassie {
                 if !sorted::matches_pinned_source(self, physical)? {
                     return Err(CassieError::from(error));
                 }
+                #[cfg(any(test, feature = "transport-test-hooks"))]
+                super::transport::portal::test_hooks::after_fitting_refusal(self);
                 sorted::stage(
                     self,
                     session,

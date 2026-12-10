@@ -135,6 +135,14 @@ impl RuntimeState {
             .max(peak_bytes as u64);
     }
 
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    pub(crate) fn shared_query_memory_for_sort_test(&self) -> RequestMemory {
+        self.shared_query_memory
+            .as_ref()
+            .expect("configured shared workspace test budget")
+            .clone()
+    }
+
     #[cfg(feature = "scratch-held-write-test-hooks")]
     #[doc(hidden)]
     #[must_use]

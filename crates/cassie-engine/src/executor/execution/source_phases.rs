@@ -32,8 +32,15 @@ pub(super) fn window(
     let batches = if deferred {
         window_exec::apply_resolving(env, ctes, &plan.source, batches, projection, search)?
     } else {
-        window_exec::apply_window_functions(
-            batches,
+        let direct_source = (grouped_windows.is_none()
+            && ctes.is_empty()
+            && matches!(&plan.source, crate::sql::ast::QuerySource::Collection(_)))
+        .then_some(window_exec::DirectWindowSource {
+            catalog: &env.cassie.catalog,
+            collection: &plan.collection,
+        });
+        window_exec::apply_window_functions_with_source(
+            (batches, direct_source),
             projection,
             env.params,
             search,

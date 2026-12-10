@@ -114,6 +114,7 @@ fn should_retain_wide_computed_partition_keys_with_exact_window_values() {
         &function,
         "row_number",
         &mut partitions,
+        None,
         &context,
     )
     .expect("exact row numbers");

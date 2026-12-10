@@ -15,9 +15,13 @@ pub(super) fn evaluate_partition(
     function_name: &str,
     indices: &mut [usize],
     values: &mut [Value],
+    linear: Option<super::linear_fold::Plan>,
     context: &WindowExecutionContext<'_>,
 ) -> Result<(), QueryError> {
     super::sort_partition(rows, function, indices, context)?;
+    if let Some(plan) = linear {
+        return super::linear_fold::evaluate(plan, rows, function, indices, values, context);
+    }
     let frame = super::effective_window_frame(function);
     let ntile_buckets = if function_name == "ntile" {
         ntile_bucket_count(indices.first().copied(), rows, function, context)?

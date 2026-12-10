@@ -75,6 +75,7 @@ fn scalar_oracle_on(mut rows: Vec<BatchRow>, projection: &[SelectItem]) -> Vec<B
             function,
             &output_name,
             alias.as_deref().unwrap_or(function.name.as_str()),
+            None,
             &context,
         )
         .expect("existing scalar frame authority");
@@ -175,6 +176,7 @@ fn should_preserve_unknown_value_argument_descriptor_after_known_input_fields() 
             function,
             &output_name,
             alias.as_deref().unwrap_or(function.name.as_str()),
+            None,
             &context,
         )
         .expect("unknown scalar descriptor authority");

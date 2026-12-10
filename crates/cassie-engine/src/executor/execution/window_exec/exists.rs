@@ -33,6 +33,7 @@ pub(in crate::executor::execution) fn apply_resolving(
     typed::apply(
         batches,
         projection,
+        None,
         &WindowExecutionContext {
             params: env.params,
             search_context: search,

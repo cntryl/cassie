@@ -73,7 +73,7 @@ fn should_authenticate_the_unset_password_transport_fixture() {
         )?;
         context.cassie.execute_sql(
             &context.session,
-            "INSERT INTO bench_documents VALUES ('doc-1', 'title-1', 1)",
+            "INSERT INTO bench_documents (id, title, score) VALUES ('doc-1', 'title-1', 1)",
             vec![],
         )?;
         Ok(context)

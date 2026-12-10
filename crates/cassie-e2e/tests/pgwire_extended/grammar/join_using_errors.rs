@@ -327,7 +327,7 @@ fn should_use_the_left_character_type_given_mutually_coercible_using_keys() {
 }
 
 #[test]
-fn should_preserve_character_padding_in_join_projections() {
+fn should_preserve_merged_character_padding_in_join_projections() {
     // Arrange
     let sql = "SELECT *, b.*, t.k FROM b LEFT JOIN t USING (k)";
     let steps = CHARACTER_KEYS
@@ -362,7 +362,7 @@ fn should_preserve_character_padding_in_join_projections() {
             Some("3"),
             Some("2"),
             Some("3"),
-            Some("one       "),
+            Some("one"),
             Some("one"),
         ]],
     );

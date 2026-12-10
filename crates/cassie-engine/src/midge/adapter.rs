@@ -202,6 +202,9 @@ impl From<cassie_storage::StorageError> for crate::app::CassieError {
             StorageError::QueryCanceled => Self::QueryCanceled,
             StorageError::Sequence(error) => Self::Sequence(error),
             StorageError::DeadlineExceeded => Self::DeadlineExceeded,
+            StorageError::CopyWritePressureDeadlineExceeded => {
+                Self::CopyWritePressureDeadlineExceeded
+            }
             StorageError::RestDeadlineExceeded => Self::RestDeadlineExceeded,
             StorageError::CollectionNotFound(name) => Self::CollectionNotFound(name),
             StorageError::NotFound(message) => Self::NotFound(message),

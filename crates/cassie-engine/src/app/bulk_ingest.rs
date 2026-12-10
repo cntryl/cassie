@@ -215,7 +215,11 @@ impl Cassie {
                 },
                 owner.as_ref(),
             )
-            .map(|result| result.count);
+            .map(|result| result.count)
+            .map_err(|error| match error {
+                CassieError::CopyWritePressureDeadlineExceeded => CassieError::DeadlineExceeded,
+                error => error,
+            });
         drop(csv_memory);
         result
     }

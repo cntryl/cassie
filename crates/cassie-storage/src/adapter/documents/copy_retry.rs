@@ -35,15 +35,7 @@ impl<'a, 'request> CopyRetry<'a, 'request> {
         };
         match NativePublicationControlScope::check_interruption(controls) {
             Err(CassieError::DeadlineExceeded) if self.definitive_stall => {
-                Err(CassieError::Diagnostic {
-                    sql_state: "57014",
-                    message: CassieError::DeadlineExceeded.to_string(),
-                    detail: Some(
-                        "Storage write pressure exhausted the COPY deadline. This batch was not applied; retry after write pressure clears."
-                            .to_owned(),
-                    ),
-                    hint: None,
-                })
+                Err(CassieError::CopyWritePressureDeadlineExceeded)
             }
             result => result,
         }

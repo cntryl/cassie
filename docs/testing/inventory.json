@@ -186,9 +186,9 @@
     ],
     "files": 1945,
     "rust_files": 1906,
-    "rust_test_declarations": 12195,
+    "rust_test_declarations": 12196,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12222,
+    "registered_rust_instances": 12223,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -149603,11 +149603,42 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_preserve_character_padding_in_join_projections",
+      "name": "should_preserve_character_padding_in_join_projections",
+      "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+      "line": 330,
+      "end_line": 369,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::grammar_join_using_errors::should_preserve_character_padding_in_join_projections"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_bind_a_merged_using_key_in_an_inner_query",
       "name": "should_bind_a_merged_using_key_in_an_inner_query",
       "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
-      "line": 330,
-      "end_line": 360,
+      "line": 372,
+      "end_line": 402,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -391654,9 +391685,9 @@
       "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 360,
-      "sha256": "e451a2734ec783fd5aebd961d5ccea7b0666138ce8e5d99f9b3ebf3211cac860",
-      "test_declarations": 5,
+      "lines": 402,
+      "sha256": "044c7a77f2fb3084257d2ba1210447b4008aec404b1947e4ba1eef6d7aed87f8",
+      "test_declarations": 6,
       "registered_suites": [
         "pgwire_grammar"
       ],

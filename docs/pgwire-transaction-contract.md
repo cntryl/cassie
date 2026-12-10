@@ -626,6 +626,35 @@ cascade, or disconnect. Suspended portals may resume within that owner. Clients
 paging across Sync must use explicit BEGIN; preserve the original snapshot and
 cumulative resource limits. Explicit Sync retains live transaction portals.
 
+### Local paged ORDER BY spill
+
+Persisted local instances can opt in to ordered scratch with the three
+[`CASSIE_PGWIRE_SORT_SPILL_*` settings](environment-variables.md).
+A named portal can use the path on its first positively paged Execute inside
+an explicit READ COMMITTED transaction. The supported query uses a single
+RowStore collection scan, projects a direct non-null BIGINT and a direct
+non-null TEXT field, and orders by a different direct nullable BIGINT field.
+The original plan and statement snapshot determine the source, output
+descriptor, null placement, direction, and tie order. Bind-held views and
+transaction overlays use their existing execution paths.
+
+Cassie runs the ordinary fitting sort first. Only a refusal from the request's
+local sort workspace can open native scratch. Fitting queries keep their
+existing single source pass when scratch capacity is full. An admitted retry
+rereads the pinned source and stages the entire result before it sends the
+first row. The usual result row limit applies. A valid suspended portal keeps
+the same forward reader for later Execute messages. An exact positive fill
+still suspends, and the next admitted Execute reports the remaining rows or
+`SELECT 0`.
+
+Each connection can own one native spill through file retirement, and the
+runtime limits concurrent owners across all connections. Spill reservation
+refusals use `54000`. Request cancellation uses `57014`. Close, transaction
+retirement, and transport shutdown release the native owner through blocking
+cleanup. An active Execute accounts for the native memory along with its
+decoded and encoded page. The retained connection and active request share
+one backing charge when their budgets share a pool.
+
 The selected owner repair for #1290 stamps wire portals with their transaction
 UUID and generation, or the captured idle preparation segment. Bind publication
 validates its captured UUID, generation and rollback epoch under the transaction

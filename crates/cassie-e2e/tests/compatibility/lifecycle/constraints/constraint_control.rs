@@ -193,3 +193,193 @@ fn should_drop_unique_constraint_backing_index_with_constraint() {
         server.shutdown(connection).await;
     });
 }
+
+#[test]
+fn should_accept_explicit_not_deferrable_on_added_named_unique_constraints() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("alter_unique_not_deferrable").await;
+        let (client, connection) = server.connect().await;
+        client
+            .batch_execute(
+                "CREATE TABLE compat_alter_unique_plain (scope_id INT, external_id TEXT); \
+                 ALTER TABLE compat_alter_unique_plain \
+                   ADD CONSTRAINT compat_alter_unique_plain_key \
+                   UNIQUE (scope_id, external_id) NOT DEFERRABLE; \
+                 CREATE TABLE compat_alter_unique_nnd (value INT); \
+                 ALTER TABLE compat_alter_unique_nnd \
+                   ADD CONSTRAINT compat_alter_unique_nnd_key \
+                   UNIQUE NULLS NOT DISTINCT (value) NOT DEFERRABLE; \
+                 CREATE TABLE compat_alter_unique_rollback (scope_id INT, external_id TEXT);",
+            )
+            .await
+            .expect("add explicitly immediate named unique constraints");
+
+        // Act
+        let plain_timing = client
+            .query_one(
+                "SELECT condeferrable, condeferred FROM pg_catalog.pg_constraint \
+                 WHERE conname = 'compat_alter_unique_plain_key'",
+                &[],
+            )
+            .await
+            .expect("read ordinary unique timing");
+        let nnd_timing = client
+            .query_one(
+                "SELECT condeferrable, condeferred FROM pg_catalog.pg_constraint \
+                 WHERE conname = 'compat_alter_unique_nnd_key'",
+                &[],
+            )
+            .await
+            .expect("read NULLS NOT DISTINCT timing");
+        let first_plain_null = client
+            .execute(
+                "INSERT INTO compat_alter_unique_plain VALUES (1, NULL)",
+                &[],
+            )
+            .await;
+        let second_plain_null = if first_plain_null.is_ok() {
+            Some(
+                client
+                    .execute(
+                        "INSERT INTO compat_alter_unique_plain VALUES (1, NULL)",
+                        &[],
+                    )
+                    .await,
+            )
+        } else {
+            None
+        };
+        let first_plain_value = client
+            .execute(
+                "INSERT INTO compat_alter_unique_plain VALUES (2, 'same')",
+                &[],
+            )
+            .await;
+        let duplicate_plain_value = if first_plain_value.is_ok() {
+            Some(
+                client
+                    .execute(
+                        "INSERT INTO compat_alter_unique_plain VALUES (2, 'same')",
+                        &[],
+                    )
+                    .await,
+            )
+        } else {
+            None
+        };
+        let first_nnd_null = client
+            .execute("INSERT INTO compat_alter_unique_nnd VALUES (NULL)", &[])
+            .await;
+        let duplicate_nnd_null = if first_nnd_null.is_ok() {
+            Some(
+                client
+                    .execute("INSERT INTO compat_alter_unique_nnd VALUES (NULL)", &[])
+                    .await,
+            )
+        } else {
+            None
+        };
+        let first_nnd_value = client
+            .execute("INSERT INTO compat_alter_unique_nnd VALUES (7)", &[])
+            .await;
+        let duplicate_nnd_value = if first_nnd_value.is_ok() {
+            Some(
+                client
+                    .execute("INSERT INTO compat_alter_unique_nnd VALUES (7)", &[])
+                    .await,
+            )
+        } else {
+            None
+        };
+        client
+            .batch_execute(
+                "BEGIN; ALTER TABLE compat_alter_unique_rollback \
+                   ADD CONSTRAINT compat_alter_unique_rollback_key \
+                   UNIQUE (scope_id) NOT DEFERRABLE; ROLLBACK",
+            )
+            .await
+            .expect("roll back a valid explicit-immediate constraint");
+        let rolled_back_count = client
+            .query_one(
+                "SELECT count(*) FROM pg_catalog.pg_constraint \
+                 WHERE conname = 'compat_alter_unique_rollback_key'",
+                &[],
+            )
+            .await
+            .expect("inspect rolled-back constraint");
+        client
+            .execute(
+                "INSERT INTO compat_alter_unique_rollback VALUES (3, 'first'), (3, 'second')",
+                &[],
+            )
+            .await
+            .expect("the rollback must remove its temporary uniqueness rule");
+        let contradictory_timing = client
+            .batch_execute(
+                "ALTER TABLE compat_alter_unique_plain \
+                 ADD CONSTRAINT compat_alter_unique_bad_timing UNIQUE (external_id) \
+                 NOT DEFERRABLE INITIALLY DEFERRED",
+            )
+            .await;
+        let deferred_timing = client
+            .batch_execute(
+                "ALTER TABLE compat_alter_unique_plain \
+                 ADD CONSTRAINT compat_alter_unique_deferred UNIQUE (external_id) \
+                 DEFERRABLE INITIALLY DEFERRED",
+            )
+            .await;
+
+        // Assert
+        assert!(!plain_timing.get::<_, bool>(0));
+        assert!(!plain_timing.get::<_, bool>(1));
+        assert!(!nnd_timing.get::<_, bool>(0));
+        assert!(!nnd_timing.get::<_, bool>(1));
+        assert_eq!(first_plain_null.expect("insert first ordinary NULL key"), 1);
+        assert_eq!(
+            second_plain_null
+                .expect("insert second ordinary NULL key")
+                .expect("ordinary unique constraints permit duplicate NULL keys"),
+            1
+        );
+        assert_eq!(first_plain_value.expect("insert first ordinary key"), 1);
+        assert_eq!(
+            db_error(
+                &duplicate_plain_value
+                    .expect("attempt duplicate ordinary key")
+                    .expect_err("ordinary unique keys reject duplicates")
+            )
+            .code()
+            .code(),
+            "23505"
+        );
+        assert_eq!(first_nnd_null.expect("insert first NND NULL key"), 1);
+        assert_eq!(
+            db_error(
+                &duplicate_nnd_null
+                    .expect("attempt duplicate NND NULL key")
+                    .expect_err("NULLS NOT DISTINCT treats NULL keys as equal")
+            )
+            .code()
+            .code(),
+            "23505"
+        );
+        assert_eq!(first_nnd_value.expect("insert first NND value"), 1);
+        assert_eq!(
+            db_error(
+                &duplicate_nnd_value
+                    .expect("attempt duplicate NND value")
+                    .expect_err("NULLS NOT DISTINCT also rejects duplicate values")
+            )
+            .code()
+            .code(),
+            "23505"
+        );
+        assert_eq!(rolled_back_count.get::<_, i64>(0), 0);
+        assert!(contradictory_timing.is_err());
+        assert!(deferred_timing.is_err());
+        drop(client);
+        server.shutdown(connection).await;
+    });
+}

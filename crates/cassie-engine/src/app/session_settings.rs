@@ -97,6 +97,11 @@ pub(crate) const SETTINGS: &[SettingSpec] = &[
         kind: SettingKind::Mutable,
     },
     SettingSpec {
+        name: "jit",
+        default: "off",
+        kind: SettingKind::Fixed,
+    },
+    SettingSpec {
         name: "lock_timeout",
         default: "0",
         kind: SettingKind::Mutable,
@@ -124,6 +129,11 @@ pub(crate) const SETTINGS: &[SettingSpec] = &[
     SettingSpec {
         name: "server_version",
         default: "16.0",
+        kind: SettingKind::Fixed,
+    },
+    SettingSpec {
+        name: "server_version_num",
+        default: "160000",
         kind: SettingKind::Fixed,
     },
     SettingSpec {

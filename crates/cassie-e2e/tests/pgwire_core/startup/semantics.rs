@@ -426,6 +426,121 @@ fn should_accept_libpq_startup_hints_with_password_authentication() {
 }
 
 #[test]
+fn should_accept_only_jit_off_as_a_startup_compatibility_noop() {
+    // Arrange
+    let password = fixture_password();
+    let config = authenticated_config(&password);
+    let cassie = Cassie::new_in_memory_with_config(config.clone())
+        .expect("create an ephemeral startup fixture");
+    cassie.startup().expect("startup fixture");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind listener");
+        let addr = listener.local_addr().expect("listener address");
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener(
+            listener,
+            std::sync::Arc::new(cassie.clone()),
+            config.clone(),
+        ));
+        let mut socket = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("connect pgwire");
+        let (read_half, mut write_half) = socket.split();
+        let mut reader = tokio::io::BufReader::new(read_half);
+        let startup = startup_frame_with_params(
+            "root",
+            "postgres",
+            &[("options", "-c TimeZone=UTC -c jit=off")],
+        );
+
+        // Act
+        tokio::io::AsyncWriteExt::write_all(&mut write_half, &startup)
+            .await
+            .expect("write startup packet");
+        let authentication =
+            complete_password_authentication(&mut reader, &mut write_half, &password).await;
+        let mut startup_frames = Vec::new();
+        loop {
+            let frame = read_wire_frame(&mut reader).await;
+            let ready = frame.0 == b'Z';
+            startup_frames.push(frame);
+            if ready {
+                break;
+            }
+        }
+        tokio::io::AsyncWriteExt::write_all(
+            &mut write_half,
+            &pgwire_support::simple_query_frame(
+                "SELECT current_setting('jit'), current_setting('TimeZone'), \
+                 pg_catalog.pg_jit_available()",
+            ),
+        )
+        .await
+        .expect("write capability query");
+        let query =
+            pgwire_support::read_frames_until_ready_within(&mut reader, Duration::from_secs(5))
+                .await;
+        let rejected_options = [
+            ("-c jit=on", "jit", "on"),
+            ("-c jit=invalid", "jit", "invalid"),
+            (
+                "-c cassie_unknown_startup=off",
+                "cassie_unknown_startup",
+                "",
+            ),
+        ]
+        .into_iter()
+        .map(|(options, setting, value)| async move {
+            let startup = startup_frame_with_params("root", "postgres", &[("options", options)]);
+            (setting, value, read_startup_error(addr, &startup).await)
+        });
+        let mut rejected = Vec::new();
+        for result in rejected_options {
+            rejected.push(result.await);
+        }
+
+        // Assert
+        assert_eq!(authentication, (3, 0));
+        assert!(startup_frames.iter().any(|(tag, _, _)| *tag == b'Z'));
+        assert_eq!(pgwire_support::error_code(&query), None);
+        assert_eq!(
+            pgwire_support::data_rows(&query),
+            vec![vec![
+                Some("off".to_owned()),
+                Some("UTC".to_owned()),
+                Some("f".to_owned()),
+            ]]
+        );
+        for (setting, value, fields) in rejected {
+            let code = fields
+                .iter()
+                .find(|(field, _)| *field == 'C')
+                .map(|(_, code)| code.as_str());
+            let message = fields
+                .iter()
+                .find(|(field, _)| *field == 'M')
+                .map(|(_, message)| message.as_str())
+                .unwrap_or_default();
+            assert_eq!(code, Some("08P01"));
+            assert!(message.contains(setting));
+            if !value.is_empty() {
+                assert!(message.contains(value));
+            }
+        }
+
+        drop(socket);
+        server.abort();
+        let _ = server.await;
+    });
+}
+
+#[test]
 fn should_return_not_supported_for_ssl_request() {
     // Arrange
     let path = data_dir("ssl_request");

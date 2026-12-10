@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1938,
-    "rust_files": 1899,
-    "rust_test_declarations": 12154,
+    "files": 1939,
+    "rust_files": 1900,
+    "rust_test_declarations": 12159,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12181,
+    "registered_rust_instances": 12186,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -7657,6 +7657,161 @@
         "category": "semantics",
         "directory": "tests/bench_diagnostics/semantics",
         "file": "tests/bench_diagnostics/semantics/analytics.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs::should_credit_disjoint_boundary_ties_from_stored_vectors",
+      "name": "should_credit_disjoint_boundary_ties_from_stored_vectors",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs",
+      "line": 14,
+      "end_line": 31,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::ann_recall_tests::should_credit_disjoint_boundary_ties_from_stored_vectors"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/ann_recall_tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs::should_reserve_cutoff_slots_for_the_strictly_closer_neighbors",
+      "name": "should_reserve_cutoff_slots_for_the_strictly_closer_neighbors",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs",
+      "line": 34,
+      "end_line": 44,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::ann_recall_tests::should_reserve_cutoff_slots_for_the_strictly_closer_neighbors"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/ann_recall_tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs::should_score_only_members_of_the_unique_top_k",
+      "name": "should_score_only_members_of_the_unique_top_k",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs",
+      "line": 47,
+      "end_line": 72,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::ann_recall_tests::should_score_only_members_of_the_unique_top_k"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/ann_recall_tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs::should_reject_duplicate_result_ids_before_scoring",
+      "name": "should_reject_duplicate_result_ids_before_scoring",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs",
+      "line": 75,
+      "end_line": 87,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::ann_recall_tests::should_reject_duplicate_result_ids_before_scoring"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/ann_recall_tests.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs::should_reject_an_underfilled_candidate_set",
+      "name": "should_reject_an_underfilled_candidate_set",
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs",
+      "line": 90,
+      "end_line": 99,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "bench_diagnostics",
+          "name": "scaling_fixtures::ann_recall_tests::should_reject_an_underfilled_candidate_set"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "bench_diagnostics",
+        "category": "semantics",
+        "directory": "tests/bench_diagnostics/semantics",
+        "file": "tests/bench_diagnostics/semantics/ann_recall_tests.rs",
         "basis": "focused_source_module",
         "review": "recommended",
         "migration": "preserve_module_alias_and_fixture_scope"
@@ -378509,6 +378664,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 131,
+      "sha256": "19e14799581429290e2f73cc5bb23726ca4a3854067c8d8119acbf5296d8c855",
+      "test_declarations": 5,
+      "registered_suites": [
+        "bench_diagnostics"
+      ],
+      "destinations": [
+        "tests/bench_diagnostics/semantics/ann_recall_tests.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/bench_diagnostics/scaling_fixtures/column.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
@@ -378602,8 +378772,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 21,
-      "sha256": "214fc9c623df6e784c5e84e109413c877a63a034f3ffd83fc8392321fe4135af",
+      "lines": 26,
+      "sha256": "0562f69b0b86e426dadb7d8336d0d14855e2045f47e22b3cd28aea4e0a0ee222",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"

@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use crate::executor::execution::exists_projection;
 use crate::planner::lateral_filter::conjuncts;
 use crate::planner::logical::LogicalPlan;
+use crate::runtime::ExplainPhase;
 use crate::sql::ast::{BinaryOp, QueryStatement, SelectItem, SubqueryExpr, SubqueryKind};
 use crate::types::DataType;
 
@@ -398,23 +399,24 @@ pub(in super::super::super) fn try_execute_selective_indexed_join(
         indexed_scan_fields: selected.right.fields,
         stream_scan_fields: selected.left.fields,
     };
-    let joined = execute_indexed_bounded_inner_join(
-        env,
-        &IndexedJoinSpec {
-            left_collection: selected.left.collection,
-            right_collection: selected.right.collection,
-            on: selected.on,
-            keys: &keys,
-            plan: &indexed,
-            filter: Some(IndexedFilter {
-                predicate: &predicate,
-                left_qualifier: &selected.left.qualifier,
-                right_qualifier: &selected.right.qualifier,
-            }),
-            output_budget: usize::MAX,
-            traversal: crate::midge::adapter::RowTraversal::CompleteSource,
-        },
-        &JoinRetentionContext::default(),
-    )?;
+    let spec = IndexedJoinSpec {
+        left_collection: selected.left.collection,
+        right_collection: selected.right.collection,
+        on: selected.on,
+        keys: &keys,
+        plan: &indexed,
+        filter: Some(IndexedFilter {
+            predicate: &predicate,
+            left_qualifier: &selected.left.qualifier,
+            right_qualifier: &selected.right.qualifier,
+        }),
+        output_budget: usize::MAX,
+        traversal: crate::midge::adapter::RowTraversal::CompleteSource,
+    };
+    let joined = env
+        .controls
+        .with_explain_phase(ExplainPhase::JoinExecute, None, || {
+            execute_indexed_bounded_inner_join(env, &spec, &JoinRetentionContext::default())
+        })?;
     finish_retained_join(env, joined).map(Some)
 }

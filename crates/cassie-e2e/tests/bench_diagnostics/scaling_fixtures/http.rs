@@ -194,11 +194,15 @@ fn should_authenticate_tier4_transports_with_a_resolved_empty_bootstrap_password
             vec![],
         )
         .unwrap();
+    let rows = (0..20)
+        .map(|index| format!("('doc-{index}', 'title-1', 1)"))
+        .collect::<Vec<_>>()
+        .join(", ");
     context
         .cassie
         .execute_sql(
             &context.session,
-            "INSERT INTO bench_documents VALUES ('one', 'title-1', 1)",
+            &format!("INSERT INTO bench_documents VALUES {rows}"),
             vec![],
         )
         .unwrap();
@@ -220,7 +224,7 @@ fn should_authenticate_tier4_transports_with_a_resolved_empty_bootstrap_password
         // Assert
         assert!(!config.password.is_empty());
         assert_eq!(context.cassie.runtime().limits().query_timeout_ms, 8_000);
-        assert_eq!((pgwire_rows, binary_rows, http_requests), (1, 1, 1));
+        assert_eq!((pgwire_rows, binary_rows, http_requests), (20, 20, 1));
     });
 }
 

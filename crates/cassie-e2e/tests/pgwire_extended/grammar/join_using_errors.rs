@@ -271,3 +271,90 @@ fn should_reject_an_invalid_using_key_list() {
         assert!(!frames.iter().any(|frame| frame.0 == b'T'), "{sql}");
     }
 }
+
+const CHARACTER_KEYS: &[&str] = &[
+    "CREATE TABLE v (id INT, k VARCHAR(10))",
+    "CREATE TABLE t (id INT, k TEXT)",
+    "CREATE TABLE b (id INT, k CHAR(10))",
+    "INSERT INTO v VALUES (1, 'one')",
+    "INSERT INTO t VALUES (2, 'one')",
+    "INSERT INTO b VALUES (3, 'one')",
+];
+
+#[test]
+fn should_use_the_left_character_type_given_mutually_coercible_using_keys() {
+    // Arrange
+    let scenarios = [
+        ("SELECT k FROM v JOIN t USING (k)", 1043, "one"),
+        ("SELECT k FROM t JOIN v USING (k)", 25, "one"),
+        ("SELECT k FROM b JOIN t USING (k)", 1042, "one       "),
+        ("SELECT k FROM t JOIN b USING (k)", 25, "one"),
+        ("SELECT k FROM b JOIN v USING (k)", 1042, "one       "),
+        ("SELECT k FROM v JOIN b USING (k)", 1043, "one"),
+    ];
+    let steps = CHARACTER_KEYS
+        .iter()
+        .map(|sql| statement(sql))
+        .chain(scenarios.iter().map(|(sql, _, _)| statement(sql)))
+        .collect();
+
+    // Act
+    let batches = run_script("join-using-character-types", steps);
+
+    // Assert
+    assert!(batches[..CHARACTER_KEYS.len()]
+        .iter()
+        .all(|frames| wire::error_code(frames).is_none()));
+    for ((sql, oid, value), frames) in scenarios.into_iter().zip(&batches[CHARACTER_KEYS.len()..]) {
+        assert_eq!(wire::error_code(frames), None, "{sql}");
+        let description = frames
+            .iter()
+            .find(|frame| frame.0 == b'T')
+            .expect("RowDescription");
+        let result = wire::parse_row_description(&description.1);
+        assert_eq!(result.len(), 1, "{sql}");
+        assert_eq!(
+            (
+                result[0].name.as_str(),
+                result[0].type_oid,
+                result[0].type_mod
+            ),
+            ("k", oid, -1),
+            "{sql}"
+        );
+        assert_rows(frames, &[[Some(value)]]);
+    }
+}
+
+#[test]
+fn should_bind_a_merged_using_key_in_an_inner_query() {
+    // Arrange
+    let scalar = "SELECT k, (SELECT k), (SELECT k FROM (SELECT 'inner' AS k) i)                   FROM v LEFT JOIN t USING (k)";
+    let lateral = "SELECT k, x.merged FROM v LEFT JOIN t USING (k)                    CROSS JOIN LATERAL (SELECT k AS merged) x";
+    let steps = CHARACTER_KEYS
+        .iter()
+        .map(|sql| statement(sql))
+        .chain([statement(scalar), statement(lateral)])
+        .collect();
+
+    // Act
+    let batches = run_script("join-using-correlated-keys", steps);
+
+    // Assert
+    assert!(batches[..CHARACTER_KEYS.len()]
+        .iter()
+        .all(|frames| wire::error_code(frames).is_none()));
+    let [scalar, lateral] = &batches[CHARACTER_KEYS.len()..] else {
+        panic!("expected two correlated query results");
+    };
+    assert_rows(scalar, &[[Some("one"), Some("one"), Some("inner")]]);
+    assert_eq!(
+        columns(scalar),
+        expected_columns(&[("k", 1043), ("k", 1043), ("k", 25)])
+    );
+    assert_rows(lateral, &[[Some("one"), Some("one")]]);
+    assert_eq!(
+        columns(lateral),
+        expected_columns(&[("k", 1043), ("merged", 1043)])
+    );
+}

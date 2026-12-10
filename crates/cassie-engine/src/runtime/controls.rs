@@ -135,6 +135,23 @@ impl RuntimeState {
             .max(peak_bytes as u64);
     }
 
+    #[cfg(any(test, feature = "transport-test-hooks"))]
+    pub(crate) fn shared_query_memory_for_sort_test(&self) -> RequestMemory {
+        self.shared_query_memory
+            .as_ref()
+            .expect("configured shared workspace test budget")
+            .clone()
+    }
+
+    #[cfg(feature = "scratch-held-write-test-hooks")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shared_query_memory_bytes_for_sort_test(&self) -> usize {
+        self.shared_query_memory
+            .as_ref()
+            .map_or(0, RequestMemory::current_bytes)
+    }
+
     #[doc(hidden)]
     pub fn record_query_memory(&self, controls: &QueryExecutionControls) {
         let mut metrics = self.metrics.lock().expect("runtime metrics");
@@ -718,7 +735,7 @@ fn memory_limit_error(budget: usize, requested: usize) -> CassieError {
     ))
 }
 
-fn memory_budget_error(error: cassie_core::request::MemoryBudgetError) -> CassieError {
+pub(crate) fn memory_budget_error(error: cassie_core::request::MemoryBudgetError) -> CassieError {
     memory_limit_error(error.budget, error.requested)
 }
 

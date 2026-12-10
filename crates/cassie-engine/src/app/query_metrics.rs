@@ -39,18 +39,15 @@ impl RuntimeFeedbackDeltas {
 
     pub(crate) fn to_observation(
         &self,
-        execution: &Result<QueryResult, CassieError>,
+        execution: Result<usize, &CassieError>,
         elapsed_ms: u64,
     ) -> RuntimeFeedbackObservation {
         RuntimeFeedbackObservation {
-            rows_in: self.storage_reads.saturating_add(self.candidate_count).max(
-                execution
-                    .as_ref()
-                    .map_or(0, |result| result.row_count() as u64),
-            ),
-            rows_out: execution
-                .as_ref()
-                .map_or(0, |result| result.row_count() as u64),
+            rows_in: self
+                .storage_reads
+                .saturating_add(self.candidate_count)
+                .max(execution.unwrap_or(0) as u64),
+            rows_out: execution.unwrap_or(0) as u64,
             elapsed_ms,
             storage_reads: self.storage_reads,
             storage_writes: self.storage_writes,
@@ -58,7 +55,6 @@ impl RuntimeFeedbackDeltas {
             candidate_count: self.candidate_count,
             result_count: self.result_count,
             error_class: execution
-                .as_ref()
                 .err()
                 .map(|error| crate::runtime::error_class(error).to_string()),
             spilled: self.temp_writes > 0,

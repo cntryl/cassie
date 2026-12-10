@@ -115,6 +115,8 @@ pub(super) async fn store_prepared_statement(
     Ok(())
 }
 
+/// PostgreSQL refuses to describe a row-returning statement or portal while
+/// the transaction is aborted; statements without a result stay describable.
 pub(super) fn reject_result_describe_in_failed_transaction(
     session: &CassieSession,
     columns: &[ColumnMeta],

@@ -1,4 +1,7 @@
-use std::{env, fmt, num::NonZeroUsize};
+use std::{
+    env, fmt,
+    num::{NonZeroU64, NonZeroUsize},
+};
 
 use crate::embeddings::openai::OpenAiConfig;
 
@@ -52,6 +55,18 @@ pub enum CassieRuntimeConfigError {
 
     #[error("{key} must be at or below {max} permits (effective range: 1..={max})")]
     InvalidAdmissionLimit { key: &'static str, max: usize },
+
+    #[error("pgwire sort spill requires CASSIE_PGWIRE_SORT_SPILL_MEMORY_BYTES, CASSIE_PGWIRE_SORT_SPILL_DISK_BYTES, and CASSIE_PGWIRE_SORT_SPILL_MAX_OWNERS together")]
+    IncompletePgwireSortSpill,
+
+    #[error("{key} must be a positive integer within its supported range")]
+    InvalidPgwireSortSpillLimit { key: &'static str },
+
+    #[error("CASSIE_PGWIRE_SORT_SPILL_DISK_BYTES multiplied by CASSIE_PGWIRE_SORT_SPILL_MAX_OWNERS exceeds the combined disk limit range")]
+    PgwireSortSpillDiskOverflow,
+
+    #[error("pgwire sort spill requires local persisted storage")]
+    PgwireSortSpillStorageMode,
 
     #[error("{key} must be set before starting Cassie servers")]
     PasswordEnvironmentMissing { key: &'static str },
@@ -187,6 +202,14 @@ impl fmt::Debug for CassieRuntimeConfig {
     }
 }
 
+/// Operator limits for the optional pgwire ordered scratch path.
+#[derive(Debug, Clone, Copy)]
+pub struct PgwireSortSpillLimits {
+    pub memory_bytes: NonZeroUsize,
+    pub disk_bytes: NonZeroU64,
+    pub max_owners: NonZeroUsize,
+}
+
 #[derive(Debug, Clone)]
 pub struct CassieRuntimeLimits {
     pub query_timeout_ms: u64,
@@ -220,6 +243,7 @@ pub struct CassieRuntimeLimits {
     pub parallel_aggregation_workers: usize,
     pub max_query_workers: usize,
     pub pgwire_max_connections: usize,
+    pub pgwire_sort_spill: Option<PgwireSortSpillLimits>,
     pub rest_max_connections: usize,
     pub pgwire_max_pending_handshakes: usize,
     pub rest_max_pending_tls_handshakes: usize,
@@ -374,6 +398,7 @@ impl Default for CassieRuntimeLimits {
             parallel_aggregation_workers: 1,
             max_query_workers: 64,
             pgwire_max_connections: 256,
+            pgwire_sort_spill: None,
             rest_max_connections: 512,
             pgwire_max_pending_handshakes: 32,
             rest_max_pending_tls_handshakes: 32,
@@ -421,7 +446,7 @@ impl CassieRuntimeConfig {
     ///
     /// Returns an error when an environment-provided setting is invalid.
     pub fn from_env() -> Result<Self, CassieRuntimeConfigError> {
-        Self::from_env_reader(|key| env::var(key).ok())
+        Self::from_env_reader(|key| limits::read_runtime_env_value(key, env::var(key)))
     }
 
     /// Loads configuration for the Cassie server binary and requires a root password.
@@ -432,7 +457,7 @@ impl CassieRuntimeConfig {
     ///
     /// Returns an error when the root password or other server configuration is invalid.
     pub fn from_server_env() -> Result<Self, CassieRuntimeConfigError> {
-        Self::from_server_env_reader(|key| env::var(key).ok())
+        Self::from_server_env_reader(|key| limits::read_runtime_env_value(key, env::var(key)))
     }
 
     fn from_server_env_reader(

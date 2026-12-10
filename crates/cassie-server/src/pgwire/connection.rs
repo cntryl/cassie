@@ -66,6 +66,8 @@ mod simple_frontend;
 use simple_frontend::handle_simple_query;
 #[path = "connection/simple_query.rs"]
 mod simple_query;
+#[path = "connection/sorted_portal.rs"]
+mod sorted_portal;
 #[path = "connection/startup_params.rs"]
 mod startup_params;
 #[path = "connection/state.rs"]

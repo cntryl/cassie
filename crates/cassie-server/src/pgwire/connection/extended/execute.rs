@@ -6,7 +6,7 @@ use super::{
     resume_suspended_portal, run_pgwire_blocking, streamable_portal_query, take_portal_execution,
     transaction_boundary, validate_prepared_result_types, write_completed_portal,
     write_empty_query_response, Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError,
-    PreparedPortalRequest, PreparedStatement, RuntimeState, SessionState,
+    PortalExecution, PreparedPortalRequest, PreparedStatement, RuntimeState, SessionState,
     StreamingPortalPageRequest, SuspendedPortalRequest,
 };
 
@@ -102,6 +102,22 @@ async fn execute(
     let (portal, suspended) = take_portal_execution(state, portal_name)
         .ok_or_else(|| missing_portal_error(portal_name))?;
 
+    if let Some(owner) = state.sorted_portal.take(portal_name) {
+        return resume_admitted_sorted_portal(
+            cassie,
+            runtime,
+            write_half,
+            super::sorted_portal::Request {
+                state,
+                session,
+                portal: &portal,
+                max_rows,
+            },
+            owner,
+        )
+        .await;
+    }
+
     if let Some(suspended) = suspended.filter(|_| !quarantined) {
         return resume_admitted_portal(
             cassie,
@@ -122,7 +138,28 @@ async fn execute(
         return rerun_completed_portal(write_half, state, session, portal_name, command).await;
     }
 
-    let prepared = prepared_for_portal(state, &portal)?;
+    execute_fresh_portal(
+        cassie,
+        runtime,
+        write_half,
+        (state, session),
+        portal_name,
+        &portal,
+        (max_rows, first_execute),
+    )
+    .await
+}
+
+async fn execute_fresh_portal(
+    cassie: Arc<Cassie>,
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    (state, session): (&mut SessionState, &CassieSession),
+    portal_name: &str,
+    portal: &PortalExecution,
+    (max_rows, first_execute): (usize, bool),
+) -> Result<(), ExtendedQueryError> {
+    let prepared = prepared_for_portal(state, portal)?;
     refresh_prepared_descriptor(&cassie, session, state, &prepared).await?;
     let Some(parsed) = prepared.parsed.as_deref().cloned() else {
         super::super::transactions::capture_and_validate_protocol_owner(session)
@@ -156,7 +193,7 @@ async fn execute(
                 state,
                 session,
                 portal_name,
-                portal: &portal,
+                portal,
                 prepared: &prepared,
                 max_rows,
                 rows_emitted: 0,
@@ -173,7 +210,7 @@ async fn execute(
         session,
         PreparedPortalRequest {
             portal_name,
-            portal: &portal,
+            portal,
             prepared: &prepared,
             parsed,
             max_rows,
@@ -206,6 +243,25 @@ async fn rerun_completed_portal(
     write_completed_portal(write_half, command, &state.portal_memory_controls).await
 }
 
+async fn resume_admitted_sorted_portal(
+    cassie: Arc<Cassie>,
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    request: super::sorted_portal::Request<'_>,
+    owner: super::super::sorted_portal::Owner,
+) -> Result<(), ExtendedQueryError> {
+    super::super::transactions::capture_and_validate_protocol_owner(request.session)
+        .await
+        .map_err(|error| ExtendedQueryError::cassie(&error))?;
+    if let Err(error) = authenticate_suspended_portal(&cassie, request.session).await {
+        if request.state.remove_portal(&request.portal.name).is_some() {
+            runtime.record_pgwire_portal_delta(-1);
+        }
+        return Err(error);
+    }
+    super::sorted_portal::resume(cassie, write_half, request, owner).await
+}
+
 async fn resume_admitted_portal(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -215,23 +271,31 @@ async fn resume_admitted_portal(
     super::super::transactions::capture_and_validate_protocol_owner(request.session)
         .await
         .map_err(|error| ExtendedQueryError::cassie(&error))?;
-    if request.session.uses_aws_iam() {
-        let authenticated = request.session.clone();
-        if let Err(error) = run_pgwire_blocking(Arc::clone(&cassie), "pgwire_auth", move |cassie| {
-            cassie.ensure_session_database_access(&authenticated)
-        })
-        .await
-        {
-            if let Some(cancellation) = request.suspended.cancellation.as_ref() {
-                request.state.clear_query_cancellation(cancellation);
-            }
-            if request.state.remove_portal(request.portal_name).is_some() {
-                runtime.record_pgwire_portal_delta(-1);
-            }
-            return Err(ExtendedQueryError::cassie(&error));
+    if let Err(error) = authenticate_suspended_portal(&cassie, request.session).await {
+        if let Some(cancellation) = request.suspended.cancellation.as_ref() {
+            request.state.clear_query_cancellation(cancellation);
         }
+        if request.state.remove_portal(request.portal_name).is_some() {
+            runtime.record_pgwire_portal_delta(-1);
+        }
+        return Err(error);
     }
     resume_suspended_portal(cassie, write_half, request).await
+}
+
+async fn authenticate_suspended_portal(
+    cassie: &Arc<Cassie>,
+    session: &CassieSession,
+) -> Result<(), ExtendedQueryError> {
+    if !session.uses_aws_iam() {
+        return Ok(());
+    }
+    let authenticated = session.clone();
+    run_pgwire_blocking(Arc::clone(cassie), "pgwire_auth", move |cassie| {
+        cassie.ensure_session_database_access(&authenticated)
+    })
+    .await
+    .map_err(|error| ExtendedQueryError::cassie(&error))
 }
 
 async fn refresh_prepared_descriptor(

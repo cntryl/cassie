@@ -110,6 +110,45 @@ pub(super) fn spawn_owned_blocking<T: Send + 'static>(
     })
 }
 
+/// Retains listener admission after the owning connection stops awaiting a job.
+#[derive(Clone)]
+pub(super) struct RetirementLease {
+    runtime: tokio::runtime::Handle,
+    _connection: Arc<OwnedSemaphorePermit>,
+    _drain: watch::Sender<()>,
+}
+
+impl RetirementLease {
+    pub(super) fn capture() -> Option<Self> {
+        Some(Self {
+            runtime: tokio::runtime::Handle::current(),
+            _connection: current()?,
+            _drain: CONNECTION_DRAIN.try_with(Clone::clone).ok()?,
+        })
+    }
+
+    pub(super) fn retire(
+        self,
+        release: impl FnOnce() + Send + 'static,
+    ) -> tokio::task::JoinHandle<()> {
+        #[cfg(all(test, feature = "scratch-held-write-test-hooks"))]
+        let release = carry_scratch_probe_scope(release);
+        let runtime = self.runtime.clone();
+        runtime.spawn_blocking(move || {
+            release();
+            drop(self);
+        })
+    }
+}
+
+#[cfg(all(test, feature = "scratch-held-write-test-hooks"))]
+fn carry_scratch_probe_scope<T>(
+    operation: impl FnOnce() -> T + Send + 'static,
+) -> impl FnOnce() -> T + Send + 'static {
+    let scope = crate::app::transport::portal::held_scratch_test::worker_gate();
+    move || scope.run(operation)
+}
+
 #[cfg(test)]
 pub(super) fn current_admission_for_test() -> Option<std::sync::Weak<tokio::sync::Semaphore>> {
     current().map(|lease| Arc::downgrade(lease.semaphore()))

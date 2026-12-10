@@ -32,6 +32,7 @@ mod streaming_top_k;
 pub(crate) mod tie;
 pub(crate) use streaming_top_k::StreamingTopK;
 mod typed;
+pub(crate) mod workspace;
 pub(crate) use exists::{requires_resolver, sort_batches_resolving};
 #[cfg(test)]
 mod typed_tests;
@@ -80,7 +81,7 @@ fn sort_rows_by_key<R: RowAccess>(
 
     let slots = mul(rows.len(), 2 * std::mem::size_of::<(RowKey, R)>())?;
     let headers = mul(rows.len(), 2 * std::mem::size_of::<VecDeque<(RowKey, R)>>())?;
-    let run_memory = controls.reserve_query_memory(add(slots, headers)?)?;
+    let run_memory = workspace::reserve(controls, add(slots, headers)?)?;
     retention.before(SortRetentionPhase::RunBacking)?;
     let mut runs = Vec::with_capacity(rows.len());
     for row in rows {

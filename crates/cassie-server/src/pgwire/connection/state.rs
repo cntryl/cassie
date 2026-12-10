@@ -134,6 +134,7 @@ pub(super) struct SessionState {
     pub(super) portal_cursors: HashMap<String, crate::app::transport::portal::RetainedPortal>,
     pub(super) portal_frames: super::result_frames::PortalFrameOwners,
     pub(super) portal_memory_controls: QueryExecutionControls,
+    pub(super) sorted_portal: super::sorted_portal::Slot,
     pub(super) portal_reads: super::portal_reads::PortalReadOwners,
     pub(super) next_prepared_id: u64,
     /// The session's protocol-statement epoch this connection last applied.
@@ -161,7 +162,10 @@ impl SessionState {
     }
 
     pub(super) fn for_runtime(runtime: &RuntimeState) -> Self {
-        Self::with_portal_memory(runtime.query_controls(std::time::Instant::now()))
+        let mut state = Self::with_portal_memory(runtime.query_controls(std::time::Instant::now()));
+        state.sorted_portal =
+            super::sorted_portal::Slot::configured(runtime.limits().pgwire_sort_spill.is_some());
+        state
     }
 
     fn with_portal_memory(mut portal_memory_controls: QueryExecutionControls) -> Self {
@@ -188,6 +192,7 @@ impl SessionState {
             portal_cursors: HashMap::new(),
             portal_frames: super::result_frames::PortalFrameOwners::default(),
             portal_memory_controls,
+            sorted_portal: super::sorted_portal::Slot::default(),
             portal_reads: super::portal_reads::PortalReadOwners::default(),
             next_prepared_id: 1,
             prepared_wire_epoch: 0,
@@ -206,6 +211,12 @@ impl SessionState {
     }
 
     pub(super) fn clear_portal_execution(&mut self, name: &str) {
+        if let Some(sorted) = self.sorted_portal.take(name) {
+            if let Some(cancellation) = sorted.cancellation.as_ref() {
+                self.clear_query_cancellation(cancellation);
+            }
+            drop(sorted);
+        }
         let cancellation = self
             .portals
             .get_mut(name)

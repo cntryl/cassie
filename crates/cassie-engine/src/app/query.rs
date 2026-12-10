@@ -728,7 +728,7 @@ impl Cassie {
     pub(super) fn record_query_feedback(
         &self,
         capture: QueryFeedbackCapture,
-        execution: &Result<QueryResult, CassieError>,
+        execution: Result<usize, &CassieError>,
     ) {
         let Some(keys) = capture.keys else {
             return;

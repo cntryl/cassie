@@ -327,6 +327,9 @@ later durability frontier.
 | `CASSIE_REST_MAX_SESSIONS_PER_USER` | Integer, minimum `1` | `16` | Active REST sessions allowed per normalized user. |
 | `CASSIE_REST_WRITE_TIMEOUT_MS` | Milliseconds, minimum `1` | `10000` | REST response-write idle timeout. |
 | `CASSIE_PGWIRE_WRITE_TIMEOUT_MS` | Milliseconds, minimum `1` | `10000` | Pgwire response-write idle timeout. |
+| `CASSIE_PGWIRE_SORT_SPILL_MEMORY_BYTES` | Positive bytes | Unset | Memory allowance for each native ordered scratch owner. |
+| `CASSIE_PGWIRE_SORT_SPILL_DISK_BYTES` | Positive bytes | Unset | Private local disk allowance for each owner, including overlapping run merges. |
+| `CASSIE_PGWIRE_SORT_SPILL_MAX_OWNERS` | Positive owner count | Unset | Concurrent native ordered scratch owners per Cassie runtime. |
 
 Numeric and Boolean settings fall back to the documented defaults when their
 syntax is invalid. Minimum-bounded settings clamp smaller values to their
@@ -334,6 +337,14 @@ minimum. The eight admission limits use the effective range `1` through
 Tokio's `Semaphore::MAX_PERMITS` (`usize::MAX >> 3` on the target). Zero becomes
 one. A value above the maximum reports a configuration error that names the
 setting. Programmatic configurations use the same range.
+
+Supply all three sort spill settings to enable the local pgwire path. Cassie
+rejects partial, zero, malformed, and overflowing values. The owner count must
+fit Tokio's admission range, and the disk allowance multiplied by the owner
+count must fit an unsigned 64-bit byte count. The setting requires persisted
+local storage. Midge also enforces its engine-wide memory and disk allowances.
+The [pgwire transaction contract](pgwire-transaction-contract.md#local-paged-order-by-spill)
+defines when a query can use the configured capacity.
 
 Runtime metrics expose `pgwire.admission_events_total` and
 `rest.admission_events_total`, including saturation, overflow, timeout, and

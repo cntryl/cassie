@@ -9,6 +9,17 @@ use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStateme
 use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::Value;
 
+#[doc(hidden)]
+pub mod sorted;
+
+#[cfg(any(test, feature = "transport-test-hooks"))]
+#[doc(hidden)]
+pub mod test_hooks;
+
+#[cfg(feature = "scratch-held-write-test-hooks")]
+#[doc(hidden)]
+pub mod held_scratch_test;
+
 /// Opaque cursor ownership retained by a suspended wire portal.
 ///
 /// The cursor pins its Midge read transaction and its admitted snapshot memory.

@@ -10,6 +10,7 @@ workspace = true
 [features]
 replay-benchmark-observation = ["cassie-storage/replay-benchmark-observation"]
 transport-test-hooks = ["cassie-storage/storage-test-hooks"]
+scratch-held-write-test-hooks = ["transport-test-hooks", "cassie-storage/scratch-held-write-test-hooks"]
 
 [dependencies]
 cassie-core.workspace = true

@@ -194,7 +194,9 @@ fn should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol() {
     // Arrange
     let join = " \n/* private café */ SELECT 'é' AS note                 FROM (SELECT 1 AS k) l RIGHT JOIN (SELECT 1 AS k) r /* privée */ USING (k)";
     let key = " \n-- private très secret\n ALTER TABLE key_timing ADD CONSTRAINT \"clé\"                PRIMARY KEY (k) /* privée */ DEFERRABLE INITIALLY DEFERRED";
-    let cases = [(join, "USING"), (key, "DEFERRABLE")];
+    let cte = " /* préfixe */ WITH c AS (SELECT 'é' AS label, 1 AS k) \
+               SELECT c.label FROM c RIGHT JOIN (SELECT 1 AS k) r USING (k)";
+    let cases = [(join, "USING"), (key, "DEFERRABLE"), (cte, "USING")];
     let steps = cases
         .iter()
         .enumerate()
@@ -224,7 +226,11 @@ fn should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol() {
     let batches = run_script("unsupported-clause-positions", steps);
 
     // Assert
-    for ((sql, clause), modes) in cases.into_iter().zip(batches[..4].chunks_exact(2)) {
+    let diagnostics_end = cases.len() * 2;
+    for ((sql, clause), modes) in cases
+        .into_iter()
+        .zip(batches[..diagnostics_end].chunks_exact(2))
+    {
         for frames in modes {
             assert_eq!(wire::error_code(frames).as_deref(), Some("0A000"));
             let error = frames
@@ -248,10 +254,13 @@ fn should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol() {
             }
         }
     }
-    assert!(batches[4..]
+    assert!(batches[diagnostics_end..]
         .iter()
         .all(|frames| wire::error_code(frames).is_none()));
-    assert_eq!(wire::data_rows(&batches[6]), [vec![Some("1".to_owned())]]);
+    assert_eq!(
+        wire::data_rows(&batches[diagnostics_end + 2]),
+        [vec![Some("1".to_owned())]]
+    );
 }
 
 #[test]
@@ -287,6 +296,34 @@ fn should_point_to_the_submitted_character_given_a_malformed_projection() {
             diagnostic_field(&fields, 'M'),
             Some("syntax error at or near \"y\"")
         );
+        assert_eq!(diagnostic_field(&fields, 'D'), None);
+        assert_eq!(diagnostic_field(&fields, 'H'), None);
+    }
+}
+
+#[test]
+fn should_report_invalid_using_syntax_given_an_unsupported_join_kind() {
+    // Arrange
+    let sql = "SELECT * FROM (SELECT 1 AS k) l RIGHT JOIN (SELECT 1 AS k) r USING ()";
+    let steps = vec![
+        Step::ThroughReady(vec![wire::simple_query_frame(sql)]),
+        Step::ThroughReady(vec![
+            wire::parse_frame("empty_using", sql),
+            wire::sync_frame(),
+        ]),
+    ];
+
+    // Act
+    let batches = run_script("malformed-unsupported-using", steps);
+
+    // Assert
+    for frames in batches {
+        assert_eq!(wire::error_code(&frames).as_deref(), Some("42601"));
+        let error = frames
+            .iter()
+            .find(|frame| frame.0 == b'E')
+            .expect("ErrorResponse");
+        let fields = wire::parse_error_fields(&error.1);
         assert_eq!(diagnostic_field(&fields, 'D'), None);
         assert_eq!(diagnostic_field(&fields, 'H'), None);
     }

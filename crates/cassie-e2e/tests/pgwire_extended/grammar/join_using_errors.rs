@@ -240,6 +240,8 @@ fn should_reject_an_invalid_using_key_list() {
         ("SELECT * FROM ln JOIN rn USING ()", "42601"),
         ("SELECT * FROM ln JOIN rn USING (a,)", "42601"),
         ("SELECT * FROM ln JOIN rn USING (ln.a)", "42601"),
+        ("SELECT * FROM ln JOIN rn USING (a + b)", "42601"),
+        ("SELECT * FROM ln JOIN rn USING (1)", "42601"),
         ("SELECT * FROM ln JOIN rn USING (a, a)", "42701"),
         ("SELECT * FROM ln JOIN rn USING (missing)", "42703"),
         ("SELECT * FROM ln JOIN rn USING (r)", "42703"),

@@ -1,5 +1,6 @@
 //! Execute admission before cached, suspended, or fresh portal output.
 
+use super::super::failure_event::FailureEvent;
 use super::{
     current_catalog_version, describe_prepared, execute_prepared_portal,
     execute_streaming_portal_page, missing_portal_error, prepared_for_portal,
@@ -34,10 +35,21 @@ pub(super) async fn handle_execute(
         otel.status_code = tracing::field::Empty,
         db.response.status_code = tracing::field::Empty,
     );
+    let mut failure = FailureEvent::start(
+        runtime,
+        || super::frontend::portal_shape(state, &portal_name),
+        || None,
+    );
     let parent = state.portal_owners.begin_trace_execution(&portal_name);
-    if let Some((owner, parent)) = parent.filter(|_| !trace.is_disabled()) {
+    if let Some((owner, parent)) = parent.filter(|_| !trace.is_disabled() || failure.is_some()) {
         if trace_owner_matches(session, owner).await {
-            let _ = trace.set_parent(parent.context());
+            let context = parent.context();
+            if let Some(failure) = &mut failure {
+                failure.attach_trace_parent(&context);
+            }
+            if !trace.is_disabled() {
+                let _ = trace.set_parent(context);
+            }
         } else {
             state
                 .portal_owners
@@ -61,6 +73,9 @@ pub(super) async fn handle_execute(
             .finish_trace_execution(&portal_name, result.is_ok());
     }
     if let Err(error) = &result {
+        if let Some(failure) = failure {
+            failure.emit(session, ("execute", "execute"), error.pg_error.as_ref());
+        }
         trace.record("otel.status_code", "ERROR");
         trace.record("db.response.status_code", error.pg_error.code);
     }

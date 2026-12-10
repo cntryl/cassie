@@ -303,6 +303,11 @@ impl RuntimeState {
         self.limits.clone()
     }
 
+    #[doc(hidden)]
+    pub const fn pgwire_log_statement_failures(&self) -> bool {
+        self.limits.pgwire_log_statement_failures
+    }
+
     /// Admits a spill owner for this instance. Fitting queries need no permit.
     ///
     /// # Errors

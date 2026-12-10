@@ -107,7 +107,6 @@ fn statement_boundary(message: &FrontendMessage) -> Option<(&'static str, &'stat
         FrontendMessage::Parse { .. } => Some(("parse", "prepare")),
         FrontendMessage::Bind { .. } => Some(("bind", "bind")),
         FrontendMessage::Describe { .. } => Some(("describe", "describe")),
-        FrontendMessage::Execute { .. } => Some(("execute", "execute")),
         _ => None,
     }
 }
@@ -122,11 +121,25 @@ fn prepared_shape(state: &SessionState, message: &FrontendMessage) -> Option<u64
         FrontendMessage::Describe {
             target: DescribeTarget::Portal,
             name,
-        }
-        | FrontendMessage::Execute { portal: name, .. } => &state.portals.get(name)?.statement_name,
+        } => return portal_shape(state, name),
         _ => return None,
     };
     statement_shape(state.prepared_statements.get(name)?.parsed.as_deref()?)
+}
+
+pub(super) fn portal_shape(state: &SessionState, name: &str) -> Option<u64> {
+    let portal = state.portals.get(name)?;
+    let prepared = state
+        .portal_statements
+        .get(name)
+        .filter(|prepared| prepared.id == portal.prepared_id)
+        .or_else(|| {
+            state
+                .prepared_statements
+                .get(&portal.statement_name)
+                .filter(|prepared| prepared.id == portal.prepared_id)
+        })?;
+    statement_shape(prepared.parsed.as_deref()?)
 }
 
 pub(in crate::pgwire::connection) async fn handle_frontend_message(

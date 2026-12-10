@@ -89,8 +89,15 @@ pub(super) async fn handle_simple_query(
     } = match simple_query::split_admitted_query(&sql, &mut body_memory) {
         Ok(statements) => statements,
         Err(error) => {
-            return write_simple_query_split_error(runtime, write_half, state, &session, error)
-                .await;
+            return write_simple_query_split_error(
+                runtime,
+                write_half,
+                state,
+                &session,
+                error,
+                failure.as_ref(),
+            )
+            .await;
         }
     };
 

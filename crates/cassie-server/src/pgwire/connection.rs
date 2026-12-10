@@ -815,6 +815,7 @@ async fn write_simple_query_split_error(
     state: &mut SessionState,
     session: &CassieSession,
     error: simple_query::SplitError,
+    failure: Option<&failure_event::FailureEvent>,
 ) -> ConnectionStep {
     let (sqlstate, message, protocol_error) = match error {
         simple_query::SplitError::Syntax(message) => ("42601", message, true),
@@ -829,6 +830,9 @@ async fn write_simple_query_split_error(
         runtime.record_pgwire_protocol_error();
     }
     let error = PgWireError::new(PgWireSeverity::Error, sqlstate, message);
+    if let Some(failure) = failure {
+        failure.emit(session, ("simple_query", "preflight"), &error);
+    }
     write_simple_query_error(runtime, write_half, state, session, error).await
 }
 

@@ -20,13 +20,17 @@ impl FailureEvent {
         fingerprint: impl FnOnce() -> Option<u64>,
         context: impl FnOnce() -> Option<Context>,
     ) -> Option<Self> {
-        (runtime.limits().pgwire_log_statement_failures
+        (runtime.pgwire_log_statement_failures()
             && tracing::enabled!(target: "cassie::pgwire::statement_failure", tracing::Level::WARN))
         .then(|| Self {
             started: Instant::now(),
             fingerprint: fingerprint(),
             trace_id: context().map(|context| context.span().span_context().trace_id()),
         })
+    }
+
+    pub(super) fn attach_trace_parent(&mut self, context: &Context) {
+        self.trace_id = Some(context.span().span_context().trace_id());
     }
 
     pub(super) fn emit(

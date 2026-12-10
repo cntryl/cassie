@@ -132,6 +132,26 @@ pub(super) use source::{
     append_source_qualifiers, infer_source_schema_with_outer, infer_source_schema_with_parameters,
 };
 
+pub(super) fn infer_source_output(
+    source: &QuerySource,
+    catalog: &Catalog,
+    cte_schemas: &HashMap<String, Schema>,
+    user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
+    parameter_types: &[i32],
+    outer_fields: Option<&Schema>,
+) -> Result<Schema, CassieError> {
+    source::infer_source_schemas(
+        source,
+        catalog,
+        cte_schemas,
+        user_functions,
+        false,
+        parameter_types,
+        outer_fields,
+    )
+    .map(|schemas| schemas.output)
+}
+
 pub(super) fn select_schema(
     select: &SelectStatement,
     catalog: &Catalog,

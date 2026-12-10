@@ -30,6 +30,10 @@ pub(super) fn execute_indexed_bounded_inner_join(
         JoinSide::Right => spec.left_collection,
     };
     let stream_schema = env.cassie.catalog.get_schema(stream_collection);
+    let stream_qualifier = spec
+        .filter
+        .as_ref()
+        .map_or(stream_collection, |filter| filter.left_qualifier);
     let batch_size = env
         .cassie
         .runtime
@@ -56,13 +60,18 @@ pub(super) fn execute_indexed_bounded_inner_join(
                     env,
                     &document,
                     SourceRowShape {
-                        collection: stream_collection,
+                        collection: stream_qualifier,
                         fields: &spec.plan.stream_scan_fields,
                         schema: stream_schema.as_ref(),
                     },
                     JoinRetentionPhase::BoundedSource,
                     retention,
                 )?;
+                if let Some(filter) = &spec.filter {
+                    if !indexed_join_row_matches(env, &stream_row, filter.predicate)? {
+                        return Ok(true);
+                    }
+                }
                 progress.probe_stream_row(env, spec, &stream_row, retention)
             },
         )?;
@@ -113,10 +122,17 @@ impl IndexedProgress {
         let indexed_rows = scan_indexed_join_rows(
             env,
             indexed_collection,
-            &spec.plan.indexed_scan_fields,
+            SourceRowShape {
+                collection: spec
+                    .filter
+                    .as_ref()
+                    .map_or(indexed_collection, |filter| filter.right_qualifier),
+                fields: &spec.plan.indexed_scan_fields,
+                schema: env.cassie.catalog.get_schema(indexed_collection).as_ref(),
+            },
             &spec.plan.index,
             key_value,
-            remaining,
+            if spec.filter.is_some() { 1 } else { remaining },
             retention,
         )?;
         self.index_scans += 1;
@@ -168,7 +184,7 @@ fn indexed_join_row_matches(
 fn scan_indexed_join_rows(
     env: &SourceExecutionEnv<'_>,
     collection: &str,
-    scan_fields: &[String],
+    shape: SourceRowShape<'_>,
     index: &catalog::IndexMeta,
     key_value: serde_json::Value,
     limit: usize,
@@ -178,7 +194,6 @@ fn scan_indexed_join_rows(
     env.cassie
         .runtime
         .record_read_path_index_seek(collection, hit_ids.len(), &index.name);
-    let schema = env.cassie.catalog.get_schema(collection);
     let mut rows = AccountedVec::try_new(env.controls)?;
     for hit_id in hit_ids.as_slice() {
         check_timeout(env.controls)?;
@@ -195,11 +210,7 @@ fn scan_indexed_join_rows(
         let row = project_source_row(
             env,
             &document,
-            SourceRowShape {
-                collection,
-                fields: scan_fields,
-                schema: schema.as_ref(),
-            },
+            shape,
             JoinRetentionPhase::BoundedIndexedPoint,
             retention,
         )?;

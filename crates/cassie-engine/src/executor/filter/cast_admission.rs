@@ -3,17 +3,18 @@ use super::{DataType, EvalContext, QueryError, ScalarValue, Value};
 use crate::executor::retained_memory::{add, mul, numeric_input_bytes, value_clone_bytes};
 use crate::types::{extended::numeric, typed::TypedValue};
 
-pub(super) fn target(target: &DataType, context: EvalContext<'_>) -> Result<(), QueryError> {
-    if let (
-        Some(memory),
-        DataType::Char {
-            length: Some(width),
-        },
-    ) = (context.memory, target)
-    {
+pub(super) fn target(
+    target: &DataType,
+    source: Option<&DataType>,
+    context: EvalContext<'_>,
+) -> Result<(), QueryError> {
+    if let (Some(memory), Some(width)) = (
+        context.memory,
+        super::casts::character_width(target, source),
+    ) {
         // Two UTF-8 buffers: the cast result and ScalarValue -> Value copy.
         memory.grow(mul(
-            usize::try_from(*width)
+            usize::try_from(width)
                 .map_err(|_| QueryError::General("CHAR width overflow".into()))?,
             8,
         )?)?;

@@ -269,3 +269,21 @@ profile, platform, and host resource context: CPU model, online core count, tota
 filesystem type, and evidence-volume total and available bytes. That context supports comparison
 between repeated same-profile runs; one runner snapshot is not itself a latency, throughput,
 capacity, or availability commitment.
+
+## Pgwire statement failure events
+
+Set `CASSIE_PGWIRE_LOG_STATEMENT_FAILURES=1` to emit local warning events for
+Simple Query preflight and execution failures and extended Parse, Bind,
+Describe, and Execute dispatch failures. The setting defaults to off. The
+process emits up to 64 events per one-second rate window across all connections.
+Each event records SQLSTATE, elapsed microseconds, protocol operation, phase,
+and the authenticated pgwire backend PID when available. Validated trace
+carriers also provide a trace ID when present at the observed boundary.
+
+The optional fingerprint groups coarse SELECT and EXPLAIN SELECT shapes.
+It uses bounded parsed structure and excludes identifier strings, literal
+values, and bind values. It is omitted for unsupported or unavailable
+shapes, including failed Parse requests with no accepted syntax tree.
+Fingerprints are build-local diagnostics. The event omits SQL, parameters,
+rows, credentials, and the client error text. Client responses and metric
+labels keep their existing contracts.

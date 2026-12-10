@@ -184,11 +184,11 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1944,
-    "rust_files": 1905,
-    "rust_test_declarations": 12181,
+    "files": 1945,
+    "rust_files": 1906,
+    "rust_test_declarations": 12197,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12208,
+    "registered_rust_instances": 12224,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -113023,6 +113023,37 @@
       }
     },
     {
+      "id": "tests/pgwire_core/simple_query/semantics/resources.rs::should_report_partial_explain_actuals_after_a_memory_refusal",
+      "name": "should_report_partial_explain_actuals_after_a_memory_refusal",
+      "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
+      "line": 298,
+      "end_line": 399,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_simple_query::should_report_partial_explain_actuals_after_a_memory_refusal"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "simple_query/semantics",
+        "directory": "tests/pgwire_core/simple_query/semantics",
+        "file": "tests/pgwire_core/simple_query/semantics/resources.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_core/simple_query/semantics/semantics.rs::should_return_connection_backend_pid_without_reusing_another_sessions_result",
       "name": "should_return_connection_backend_pid_without_reusing_another_sessions_result",
       "current_file": "tests/pgwire_core/simple_query/semantics/semantics.rs",
@@ -138133,6 +138164,68 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/ddl/extended_ddl_forms.rs::should_install_an_immediate_named_primary_key_given_the_explicit_default_timing",
+      "name": "should_install_an_immediate_named_primary_key_given_the_explicit_default_timing",
+      "current_file": "tests/pgwire_extended/ddl/extended_ddl_forms.rs",
+      "line": 244,
+      "end_line": 262,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "extended_ddl_forms::should_install_an_immediate_named_primary_key_given_the_explicit_default_timing"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "ddl",
+        "directory": "tests/pgwire_extended/ddl",
+        "file": "tests/pgwire_extended/ddl/extended_ddl_forms.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/ddl/extended_ddl_forms.rs::should_reject_an_unsupported_primary_key_timing_suffix",
+      "name": "should_reject_an_unsupported_primary_key_timing_suffix",
+      "current_file": "tests/pgwire_extended/ddl/extended_ddl_forms.rs",
+      "line": 265,
+      "end_line": 306,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "extended_ddl_forms::should_reject_an_unsupported_primary_key_timing_suffix"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "ddl",
+        "directory": "tests/pgwire_extended/ddl",
+        "file": "tests/pgwire_extended/ddl/extended_ddl_forms.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/ddl/transaction_boundaries/errors.rs::should_reject_mixed_simple_ddl_before_executing_the_prefix",
       "name": "should_reject_mixed_simple_ddl_before_executing_the_prefix",
       "current_file": "tests/pgwire_extended/ddl/transaction_boundaries/errors.rs",
@@ -149045,6 +149138,99 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/grammar/errors.rs::should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol",
+      "name": "should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol",
+      "current_file": "tests/pgwire_extended/grammar/errors.rs",
+      "line": 193,
+      "end_line": 274,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::postgresql18_grammar::should_locate_an_unsupported_sql_clause_given_simple_or_extended_protocol"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/errors.rs::should_point_to_the_submitted_character_given_a_malformed_projection",
+      "name": "should_point_to_the_submitted_character_given_a_malformed_projection",
+      "current_file": "tests/pgwire_extended/grammar/errors.rs",
+      "line": 277,
+      "end_line": 312,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::postgresql18_grammar::should_point_to_the_submitted_character_given_a_malformed_projection"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/errors.rs::should_report_invalid_using_syntax_given_an_unsupported_join_kind",
+      "name": "should_report_invalid_using_syntax_given_an_unsupported_join_kind",
+      "current_file": "tests/pgwire_extended/grammar/errors.rs",
+      "line": 315,
+      "end_line": 340,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::postgresql18_grammar::should_report_invalid_using_syntax_given_an_unsupported_join_kind"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/grammar/integer_inputs.rs::should_preserve_integer_wire_values_given_radix_text_when_binary_portals_execute",
       "name": "should_preserve_integer_wire_values_given_radix_text_when_binary_portals_execute",
       "current_file": "tests/pgwire_extended/grammar/integer_inputs.rs",
@@ -149293,11 +149479,11 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_reject_join_using_forms_outside_the_selected_sql_profile",
-      "name": "should_reject_join_using_forms_outside_the_selected_sql_profile",
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_merge_the_shared_key_given_base_or_derived_join_inputs",
+      "name": "should_merge_the_shared_key_given_base_or_derived_join_inputs",
       "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
-      "line": 38,
-      "end_line": 61,
+      "line": 49,
+      "end_line": 98,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -149305,7 +149491,193 @@
       "instances": [
         {
           "suite": "pgwire_grammar",
-          "name": "pgwire_extended::grammar_join_using_errors::should_reject_join_using_forms_outside_the_selected_sql_profile"
+          "name": "pgwire_extended::grammar_join_using_errors::should_merge_the_shared_key_given_base_or_derived_join_inputs"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_describe_composite_using_keys_given_qualified_wildcards",
+      "name": "should_describe_composite_using_keys_given_qualified_wildcards",
+      "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+      "line": 101,
+      "end_line": 234,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::grammar_join_using_errors::should_describe_composite_using_keys_given_qualified_wildcards"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_reject_an_invalid_using_key_list",
+      "name": "should_reject_an_invalid_using_key_list",
+      "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+      "line": 237,
+      "end_line": 273,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::grammar_join_using_errors::should_reject_an_invalid_using_key_list"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_use_the_left_character_type_given_mutually_coercible_using_keys",
+      "name": "should_use_the_left_character_type_given_mutually_coercible_using_keys",
+      "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+      "line": 285,
+      "end_line": 327,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::grammar_join_using_errors::should_use_the_left_character_type_given_mutually_coercible_using_keys"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_preserve_merged_character_padding_in_join_projections",
+      "name": "should_preserve_merged_character_padding_in_join_projections",
+      "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+      "line": 330,
+      "end_line": 369,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::grammar_join_using_errors::should_preserve_merged_character_padding_in_join_projections"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_describe_a_qualified_key_from_its_join_input",
+      "name": "should_describe_a_qualified_key_from_its_join_input",
+      "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+      "line": 372,
+      "end_line": 402,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::grammar_join_using_errors::should_describe_a_qualified_key_from_its_join_input"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_bind_a_merged_using_key_in_an_inner_query",
+      "name": "should_bind_a_merged_using_key_in_an_inner_query",
+      "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+      "line": 405,
+      "end_line": 435,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::grammar_join_using_errors::should_bind_a_merged_using_key_in_an_inner_query"
         }
       ],
       "attributes": [
@@ -182150,6 +182522,130 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/joins/versioned_payload.rs::should_skip_unrelated_payloads_given_a_missing_revision_with_default_join_settings",
+      "name": "should_skip_unrelated_payloads_given_a_missing_revision_with_default_join_settings",
+      "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
+      "line": 169,
+      "end_line": 192,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "versioned_payload::should_skip_unrelated_payloads_given_a_missing_revision_with_default_join_settings"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "joins",
+        "directory": "tests/pgwire_extended/joins",
+        "file": "tests/pgwire_extended/joins/versioned_payload.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/joins/versioned_payload.rs::should_return_the_ordered_payload_page_given_a_ready_revision",
+      "name": "should_return_the_ordered_payload_page_given_a_ready_revision",
+      "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
+      "line": 195,
+      "end_line": 229,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "versioned_payload::should_return_the_ordered_payload_page_given_a_ready_revision"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "joins",
+        "directory": "tests/pgwire_extended/joins",
+        "file": "tests/pgwire_extended/joins/versioned_payload.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/joins/versioned_payload.rs::should_recover_given_an_over_budget_payload_read",
+      "name": "should_recover_given_an_over_budget_payload_read",
+      "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
+      "line": 232,
+      "end_line": 257,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "versioned_payload::should_recover_given_an_over_budget_payload_read"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "joins",
+        "directory": "tests/pgwire_extended/joins",
+        "file": "tests/pgwire_extended/joins/versioned_payload.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/joins/versioned_payload.rs::should_read_the_qualified_scalar_table_given_a_same_named_empty_cte",
+      "name": "should_read_the_qualified_scalar_table_given_a_same_named_empty_cte",
+      "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
+      "line": 260,
+      "end_line": 294,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_extended",
+          "name": "versioned_payload::should_read_the_qualified_scalar_table_given_a_same_named_empty_cte"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_extended",
+        "category": "joins",
+        "directory": "tests/pgwire_extended/joins",
+        "file": "tests/pgwire_extended/joins/versioned_payload.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -388891,9 +389387,9 @@
       "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 295,
-      "sha256": "bd28ce07dac05d7a08c25ee74a9b6e96f188483a33c2e21868e880d2d96f3911",
-      "test_declarations": 5,
+      "lines": 399,
+      "sha256": "57e8030facf78cc0b4168aece4642db4097e59815aed1eb7952d7756a695347b",
+      "test_declarations": 6,
       "registered_suites": [
         "pgwire_core"
       ],
@@ -390361,9 +390857,9 @@
       "current_file": "tests/pgwire_extended/ddl/extended_ddl_forms.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 145,
-      "sha256": "082946ee2ab899a4648d19fa1de647f8806ec70638de59bacd82d8dd61e9811b",
-      "test_declarations": 1,
+      "lines": 306,
+      "sha256": "c22b8659d1042a8daf8f7f4b01b08185054d30d746a69810d97bbb2c972fdf7c",
+      "test_declarations": 3,
       "registered_suites": [
         "pgwire_extended"
       ],
@@ -391190,9 +391686,9 @@
       "current_file": "tests/pgwire_extended/grammar/errors.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 176,
-      "sha256": "4bd59574ee55003d16aea4a6370bfaed0db74384dea10dd6ff95ad42756f62f1",
-      "test_declarations": 7,
+      "lines": 340,
+      "sha256": "ebf1af1633420cc6e590c521de7953bdeea3b7a8041a6f78f9d9369e9e3e0982",
+      "test_declarations": 10,
       "registered_suites": [
         "pgwire_grammar"
       ],
@@ -391220,9 +391716,9 @@
       "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 61,
-      "sha256": "ac31ebc0d413034c6e7c26a093f7e916a2720cc28657f4ca473f613fe34a80ed",
-      "test_declarations": 1,
+      "lines": 435,
+      "sha256": "7a50dd2ccdb34b005de4e86c0d2c09bb69d149ee1e5e9fc98a0e4b7355724ae2",
+      "test_declarations": 7,
       "registered_suites": [
         "pgwire_grammar"
       ],
@@ -392533,6 +393029,21 @@
       ],
       "destinations": [
         "tests/pgwire_extended/joins/transaction_boundaries/semantics.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
+      "role": "test_module",
+      "action": "keep",
+      "lines": 294,
+      "sha256": "84b7f0e037ef4fc1d6a57adfbb85e6515062f417cdcdf2fa806a53e0c2dd3cde",
+      "test_declarations": 4,
+      "registered_suites": [
+        "pgwire_extended"
+      ],
+      "destinations": [
+        "tests/pgwire_extended/joins/versioned_payload.rs"
       ],
       "line_limit": 1000
     },
@@ -397334,8 +397845,8 @@
       "current_file": "tests/pgwire_extended.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 253,
-      "sha256": "737f768beea17bf7323312df198778ea6532007fdaafed502c17c6af3c15411b",
+      "lines": 256,
+      "sha256": "cdf5505a44e761f60a388ff1fefbb21febe1507a1e610956654a50f4cf0ee2c1",
       "test_declarations": 0,
       "registered_suites": [
         "pgwire_extended"

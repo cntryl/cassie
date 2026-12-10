@@ -80,6 +80,7 @@ pub(crate) fn select_view(statement: &ParsedStatement) -> Option<Cow<'_, SelectS
             right: Box::new(source.clone()),
             kind: crate::sql::ast::JoinKind::Cross,
             on: crate::sql::ast::Expr::BoolLiteral(true),
+            using: Vec::new(),
         },
         None => target,
     };

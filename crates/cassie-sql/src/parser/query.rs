@@ -6,7 +6,7 @@ use super::clauses::{split_top_level, strip_parentheses};
 use super::expr::{parse_alias, parse_expression, parse_function, split_csv, split_csv_spans};
 use super::identifiers::parse_relation_path_prefix;
 use super::{
-    parse_statement, CommonTableExpression, Expr, HashMap, HashSet, JoinKind, OrderExpr,
+    parse_decoded_child, CommonTableExpression, Expr, HashMap, HashSet, JoinKind, OrderExpr,
     ParsedStatement, QuerySource, QueryStatement, SelectItem, SqlError, SqlErrorKind,
     WindowFunctionCall,
 };
@@ -52,7 +52,8 @@ pub(super) fn parse_with_statement(sql: &str) -> Result<ParsedStatement, SqlErro
     } else {
         remainder
     };
-    let (ctes, main) = parse_cte_list(after_recursive, recursive)?;
+    let (ctes, main) = parse_cte_list(after_recursive, recursive)
+        .map_err(|error| error.within(sql, after_recursive))?;
     let starts = |keyword| super::lexical::pattern_end(main, 0, keyword).is_some();
     if ["insert", "update", "delete"].into_iter().any(starts) {
         return super::with_statement::parse(ctes, main);
@@ -61,7 +62,8 @@ pub(super) fn parse_with_statement(sql: &str) -> Result<ParsedStatement, SqlErro
         return super::merge::parse_merge_statement(main, ctes);
     }
     if main.starts_with('(') || starts("select") || starts("values") {
-        return parse_select_statement(main, ctes, recursive);
+        return parse_select_statement(main, ctes, recursive)
+            .map_err(|error| error.within(sql, main));
     }
     Err(SqlError::new("missing SELECT after WITH clause".into()))
 }
@@ -457,20 +459,25 @@ fn inherit_window_spec(base: WindowSpec, extension: WindowSpec) -> Result<Window
     ))
 }
 
-pub(super) fn parse_query_source(raw: &str) -> Result<QuerySource, SqlError> {
-    let raw = super::lexical::trim_separators(raw);
+pub(super) fn parse_query_source(input: &str) -> Result<QuerySource, SqlError> {
+    let raw = super::lexical::trim_separators(input);
+    parse_query_source_body(raw).map_err(|error| error.within(input, raw))
+}
+
+fn parse_query_source_body(raw: &str) -> Result<QuerySource, SqlError> {
     // A top-level comma is a cross join that binds more loosely than any JOIN.
     let items = super::expr::split_csv(raw);
     if items.len() > 1 {
         let mut items = items.into_iter();
         let first = items.next().unwrap_or_default();
-        let mut source = parse_query_source(first)?;
+        let mut source = parse_query_source(first).map_err(|error| error.within(raw, first))?;
         for item in items {
             source = QuerySource::Join {
                 left: Box::new(source),
-                right: Box::new(parse_query_source(item)?),
+                right: Box::new(parse_query_source(item).map_err(|error| error.within(raw, item))?),
                 kind: JoinKind::Cross,
                 on: Expr::BoolLiteral(true),
+                using: Vec::new(),
             };
         }
         return Ok(source);
@@ -479,15 +486,18 @@ pub(super) fn parse_query_source(raw: &str) -> Result<QuerySource, SqlError> {
         let left = raw[..join.position].trim();
         let right = raw[join.end..].trim();
         return match join.kind {
-            SourceJoinKind::OuterApply => parse_apply_source(left, right, true),
-            SourceJoinKind::CrossApply => parse_apply_source(left, right, false),
+            SourceJoinKind::OuterApply => parse_apply_source(raw, left, right, true),
+            SourceJoinKind::CrossApply => parse_apply_source(raw, left, right, false),
             SourceJoinKind::Join(kind) if kind == JoinKind::Cross => Ok(QuerySource::Join {
-                left: Box::new(parse_query_source(left)?),
-                right: Box::new(parse_query_source(right)?),
+                left: Box::new(parse_query_source(left).map_err(|error| error.within(raw, left))?),
+                right: Box::new(
+                    parse_query_source(right).map_err(|error| error.within(raw, right))?,
+                ),
                 kind,
                 on: Expr::BoolLiteral(true),
+                using: Vec::new(),
             }),
-            SourceJoinKind::Join(kind) => parse_join_source(left, right, kind),
+            SourceJoinKind::Join(kind) => parse_join_source(raw, left, right, kind),
         };
     }
 
@@ -592,28 +602,112 @@ fn rightmost_join(raw: &str) -> Option<SourceJoinMatch> {
     rightmost
 }
 
-pub(super) fn parse_join_source(
+fn parse_join_source(
+    parent: &str,
     left: &str,
     right: &str,
     kind: JoinKind,
 ) -> Result<QuerySource, SqlError> {
-    let (right, on) = split_top_level(right, " on ")
-        .ok_or_else(|| SqlError::new("JOIN requires ON predicate".into()))?;
+    let on_clause = split_top_level(right, " on ");
+    let using_clause = split_top_level(right, " using ");
+    let (right, on, using) = match (on_clause, using_clause) {
+        (_, Some((source, fields)))
+            if on_clause.is_none_or(|(on_source, _)| source.len() < on_source.len()) =>
+        {
+            let using =
+                parse_join_using_fields(fields).map_err(|error| error.within(parent, fields))?;
+            if !matches!(kind, JoinKind::Inner | JoinKind::Left) {
+                let start = super::lexical::separator_end(right, source.len());
+                return Err(
+                    SqlError::unsupported("USING requires an INNER or LEFT JOIN".into())
+                        .with_position(start)
+                        .with_guidance(
+                            "Cassie supports USING on INNER JOIN and LEFT JOIN.",
+                            "Use an explicit ON equality predicate for RIGHT or FULL JOIN.",
+                        )
+                        .within(parent, right),
+                );
+            }
+            (source, Expr::BoolLiteral(true), using)
+        }
+        (Some((source, on)), _) => (source, parse_expression(on)?, Vec::new()),
+        (None, _) => return Err(SqlError::new("JOIN requires ON predicate".into())),
+    };
     Ok(QuerySource::Join {
-        left: Box::new(parse_query_source(left)?),
-        right: Box::new(parse_query_source(right)?),
+        left: Box::new(parse_query_source(left).map_err(|error| error.within(parent, left))?),
+        right: Box::new(parse_query_source(right).map_err(|error| error.within(parent, right))?),
         kind,
-        on: parse_expression(on)?,
+        on,
+        using,
     })
 }
 
-pub(super) fn parse_apply_source(
+pub(super) fn contains_join_using(source: &QuerySource) -> bool {
+    match source {
+        QuerySource::Join {
+            left, right, using, ..
+        } => !using.is_empty() || contains_join_using(left) || contains_join_using(right),
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            contains_join_using(source)
+        }
+        _ => false,
+    }
+}
+
+fn parse_join_using_fields(raw: &str) -> Result<Vec<String>, SqlError> {
+    let list = super::clauses::strip_parentheses(raw).ok_or_else(|| {
+        SqlError::syntax("JOIN USING requires a parenthesized column list".into())
+    })?;
+    let mut fields = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for field in super::expr::split_csv(list) {
+        let field = super::lexical::trim_separators(field);
+        if !field.starts_with('"') {
+            let mut token = field.chars();
+            let valid_start = token.next().is_some_and(|first| {
+                first.is_ascii_alphabetic()
+                    || first == '_'
+                    || (!first.is_ascii() && super::lexical::identifier_character(first))
+            });
+            if !valid_start || !token.all(super::lexical::identifier_character) {
+                return Err(SqlError::syntax(
+                    "JOIN USING requires column identifiers".into(),
+                ));
+            }
+        }
+        let field = super::schema::parse_column_reference(field)
+            .map_err(|error| SqlError::syntax(error.to_string()))?;
+        if field.is_empty() {
+            return Err(SqlError::syntax(
+                "JOIN USING column list cannot contain an empty item".into(),
+            ));
+        }
+        if !seen.insert(field.clone()) {
+            return Err(SqlError::diagnostic(
+                "42701",
+                format!(r#"column name "{field}" appears more than once in USING clause"#),
+            ));
+        }
+        fields.push(field);
+    }
+    if fields.is_empty() {
+        return Err(SqlError::syntax(
+            "JOIN USING column list cannot be empty".into(),
+        ));
+    }
+    Ok(fields)
+}
+
+fn parse_apply_source(
+    parent: &str,
     left: &str,
     right: &str,
     outer: bool,
 ) -> Result<QuerySource, SqlError> {
-    let left = parse_query_source(left)?;
-    let right = mark_source_lateral(parse_query_source(right)?);
+    let left = parse_query_source(left).map_err(|error| error.within(parent, left))?;
+    let right = mark_source_lateral(
+        parse_query_source(right).map_err(|error| error.within(parent, right))?,
+    );
 
     Ok(QuerySource::Join {
         left: Box::new(left),
@@ -624,6 +718,7 @@ pub(super) fn parse_apply_source(
             JoinKind::Cross
         },
         on: Expr::BoolLiteral(true),
+        using: Vec::new(),
     })
 }
 
@@ -639,11 +734,13 @@ pub(super) fn mark_source_lateral(source: QuerySource) -> QuerySource {
             right,
             kind,
             on,
+            using,
         } => QuerySource::Join {
             left,
             right: Box::new(mark_source_lateral(*right)),
             kind,
             on,
+            using,
         },
         QuerySource::TableFunction {
             name,
@@ -662,8 +759,8 @@ pub(super) fn mark_source_lateral(source: QuerySource) -> QuerySource {
     }
 }
 
-pub(super) fn parse_single_query_source(raw: &str) -> Result<QuerySource, SqlError> {
-    let raw = super::lexical::trim_separators(raw);
+pub(super) fn parse_single_query_source(input: &str) -> Result<QuerySource, SqlError> {
+    let raw = super::lexical::trim_separators(input);
     if raw.is_empty() {
         return Err(SqlError::new("missing collection in FROM".into()));
     }
@@ -673,7 +770,8 @@ pub(super) fn parse_single_query_source(raw: &str) -> Result<QuerySource, SqlErr
     let raw = lateral_end.map_or(raw, |end| super::lexical::trim_separators(&raw[end..]));
 
     if raw.starts_with('(') {
-        return parse_parenthesized_query_source(raw, lateral);
+        return parse_parenthesized_query_source(raw, lateral)
+            .map_err(|error| error.within(input, raw));
     }
 
     parse_non_subquery_source(raw, lateral)
@@ -687,7 +785,7 @@ fn parse_parenthesized_query_source(raw: &str, lateral: bool) -> Result<QuerySou
     let alias = super::lexical::pattern_end(alias_raw, 0, "as").map_or(alias_raw, |end| {
         super::lexical::trim_separators(&alias_raw[end..])
     });
-    let parsed = parse_statement(subquery_sql)?;
+    let parsed = parse_decoded_child(raw, subquery_sql)?;
     let QueryStatement::Select(select) = parsed.statement else {
         return Err(SqlError::new(
             "FROM subquery must be a SELECT statement".into(),

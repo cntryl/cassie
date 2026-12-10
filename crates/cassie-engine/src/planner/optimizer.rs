@@ -83,6 +83,7 @@ impl InnerJoinTerms {
                 right: Box::new(self.relations[index].clone()),
                 kind: JoinKind::Inner,
                 on: combine_predicates(selected),
+                using: Vec::new(),
             };
         }
         source
@@ -104,7 +105,8 @@ fn flatten_inner_joins(
             right,
             kind: JoinKind::Inner,
             on,
-        } => {
+            using,
+        } if using.is_empty() => {
             if !flatten_inner_joins(left, relations, predicates)
                 || !flatten_inner_joins(right, relations, predicates)
             {

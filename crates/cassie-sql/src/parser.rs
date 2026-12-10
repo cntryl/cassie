@@ -53,6 +53,8 @@ pub struct SqlError {
     kind: SqlErrorKind,
     message: String,
     position: Option<usize>,
+    detail: Option<&'static str>,
+    hint: Option<&'static str>,
 }
 
 impl SqlError {
@@ -63,6 +65,8 @@ impl SqlError {
             kind,
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -72,6 +76,8 @@ impl SqlError {
             kind: SqlErrorKind::Syntax,
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -81,6 +87,8 @@ impl SqlError {
             kind: SqlErrorKind::Unsupported,
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -90,6 +98,8 @@ impl SqlError {
             kind: SqlErrorKind::UndefinedFunction,
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -99,6 +109,8 @@ impl SqlError {
             kind: SqlErrorKind::UndefinedObject,
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -108,6 +120,8 @@ impl SqlError {
             kind: SqlErrorKind::InvalidParameterValue,
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -117,6 +131,8 @@ impl SqlError {
             kind: SqlErrorKind::DatatypeMismatch,
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -126,6 +142,8 @@ impl SqlError {
             kind: SqlErrorKind::Diagnostic(sql_state),
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -135,6 +153,8 @@ impl SqlError {
             kind: SqlErrorKind::NumericRange,
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -143,6 +163,8 @@ impl SqlError {
             kind: SqlErrorKind::DuplicateColumn,
             message: format!("column \"{name}\" specified more than once"),
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -152,6 +174,8 @@ impl SqlError {
             kind: SqlErrorKind::ResourceLimit,
             message,
             position: None,
+            detail: None,
+            hint: None,
         }
     }
 
@@ -170,6 +194,25 @@ impl SqlError {
         self.position
     }
 
+    /// Optional fixed parser guidance for the rejected grammar.
+    #[must_use]
+    pub const fn detail(&self) -> Option<&'static str> {
+        self.detail
+    }
+
+    /// Optional fixed parser guidance about a supported alternative.
+    #[must_use]
+    pub const fn hint(&self) -> Option<&'static str> {
+        self.hint
+    }
+
+    #[must_use]
+    pub(crate) const fn with_guidance(mut self, detail: &'static str, hint: &'static str) -> Self {
+        self.detail = Some(detail);
+        self.hint = Some(hint);
+        self
+    }
+
     #[must_use]
     pub(crate) fn with_position(mut self, position: usize) -> Self {
         self.position = Some(position);
@@ -180,6 +223,13 @@ impl SqlError {
     pub(crate) fn offset_position(mut self, offset: usize) -> Self {
         self.position = self.position.map(|position| position + offset);
         self
+    }
+
+    /// Translate a decoded byte offset from a borrowed child SQL span.
+    pub(super) fn within(self, parent: &str, child: &str) -> Self {
+        let offset = child.as_ptr().addr() - parent.as_ptr().addr();
+        debug_assert!(offset + child.len() <= parent.len());
+        self.offset_position(offset)
     }
 
     fn map_source_position(
@@ -360,6 +410,18 @@ pub fn parse_statement(sql: &str) -> Result<ParsedStatement, SqlError> {
 #[must_use]
 pub fn is_concurrent_materialized_view_refresh(sql: &str) -> bool {
     materialized_view::is_concurrent_refresh(sql)
+}
+
+/// Parse a child span of already decoded SQL and keep positions in byte coordinates
+/// until the single outer conversion to submitted character positions.
+fn parse_decoded_child(parent: &str, child: &str) -> Result<ParsedStatement, SqlError> {
+    let raw_sql = child.trim().trim_end_matches(';').trim();
+    let body = &raw_sql[lexical::separator_end(raw_sql, 0)..];
+    let parsed = parse_statement_body(body).map_err(|error| error.within(parent, body))?;
+    Ok(ParsedStatement {
+        raw_sql: raw_sql.to_owned(),
+        statement: parsed.statement,
+    })
 }
 
 fn parse_statement_body(sql: &str) -> Result<ParsedStatement, SqlError> {

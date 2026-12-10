@@ -24,19 +24,29 @@ enum LexState {
     BlockComment(usize),
 }
 
+pub(super) struct SplitStatements {
+    pub(super) text: Vec<String>,
+    pub(super) character_offsets: Vec<usize>,
+}
+
 pub(super) fn split_admitted_query(
     sql: &str,
     input: &mut QueryMemoryReservation,
-) -> Result<Vec<String>, SplitError> {
+) -> Result<SplitStatements, SplitError> {
     let original = input.bytes();
     let header = size_of::<String>() + size_of::<QueryMemoryReservation>() + 4 * size_of::<usize>();
     let workspace = split_workspace_bytes(sql).map_err(split_resource_error)?;
     input
         .try_grow(add(workspace, header).map_err(split_resource_error)?)
         .map_err(split_resource_error)?;
-    let statements = split_simple_query(sql)?;
-    let slots = mul(statements.capacity(), size_of::<String>()).map_err(split_resource_error)?;
-    let retained = statements.iter().try_fold(
+    let statements = split_with_positions(sql, true)?;
+    let slots = add(
+        mul(statements.text.capacity(), size_of::<String>()).map_err(split_resource_error)?,
+        mul(statements.character_offsets.capacity(), size_of::<usize>())
+            .map_err(split_resource_error)?,
+    )
+    .map_err(split_resource_error)?;
+    let retained = statements.text.iter().try_fold(
         add(add(original, slots).map_err(split_resource_error)?, header)
             .map_err(split_resource_error)?,
         |total, statement| add(total, statement.capacity()).map_err(split_resource_error),
@@ -56,7 +66,10 @@ pub(super) fn split_workspace_bytes(sql: &str) -> Result<usize, crate::app::Cass
     // replacement. The normalized output also owns at most the source text size.
     add(
         mul(sql.len().max(8), 4)?,
-        mul(max_statements.max(4), 3 * size_of::<String>())?,
+        mul(
+            max_statements.max(4),
+            3 * (size_of::<String>() + size_of::<usize>()),
+        )?,
     )
 }
 
@@ -69,23 +82,19 @@ fn split_resource_error(error: crate::app::CassieError) -> SplitError {
 }
 
 pub(super) fn split_simple_query(sql: &str) -> Result<Vec<String>, SplitError> {
-    crate::sql::parser::preflight_sql(sql).map_err(|error| match error.kind() {
-        crate::sql::SqlErrorKind::ResourceLimit => SplitError::ResourceLimit(error.to_string()),
-        crate::sql::SqlErrorKind::NumericRange => SplitError::NumericRange(error.to_string()),
-        crate::sql::SqlErrorKind::DuplicateColumn => SplitError::DuplicateColumn(error.to_string()),
-        crate::sql::SqlErrorKind::UndefinedFunction => {
-            SplitError::UndefinedFunction(error.to_string())
-        }
-        crate::sql::SqlErrorKind::UndefinedObject => SplitError::UndefinedObject(error.to_string()),
-        crate::sql::SqlErrorKind::Syntax
-        | crate::sql::SqlErrorKind::InvalidParameterValue
-        | crate::sql::SqlErrorKind::DatatypeMismatch
-        | crate::sql::SqlErrorKind::Diagnostic(_) => SplitError::Syntax(error.to_string()),
-        crate::sql::SqlErrorKind::Unsupported => SplitError::Unsupported(error.to_string()),
-    })?;
+    split_with_positions(sql, false).map(|statements| statements.text)
+}
+
+fn split_with_positions(sql: &str, capture_positions: bool) -> Result<SplitStatements, SplitError> {
+    preflight(sql)?;
     let mut state = LexState::Normal;
     let mut current = String::new();
-    let mut statements = Vec::new();
+    let mut statements = SplitStatements {
+        text: Vec::new(),
+        character_offsets: Vec::new(),
+    };
+    let mut statement_byte = 0;
+    let mut statement_character = 0;
     let mut requires_normalization = false;
     let mut chars = sql.chars();
 
@@ -94,6 +103,18 @@ pub(super) fn split_simple_query(sql: &str) -> Result<Vec<String>, SplitError> {
         let Some(character) = chars.next() else {
             break;
         };
+        if matches!(state, LexState::Normal) && character == ';' {
+            requires_normalization = true;
+            statements.push(
+                &mut current,
+                capture_positions.then_some(statement_character),
+            );
+            if capture_positions {
+                statement_character += sql[statement_byte..=start].chars().count();
+                statement_byte = start + 1;
+            }
+            continue;
+        }
         if matches!(state, LexState::Normal) && character == '$' {
             if let Some(end) = crate::sql::parser::dollar_quoted_end(sql, start) {
                 let literal = &sql[start..end];
@@ -112,7 +133,6 @@ pub(super) fn split_simple_query(sql: &str) -> Result<Vec<String>, SplitError> {
             &mut chars,
             &mut state,
             &mut current,
-            &mut statements,
             &mut requires_normalization,
         );
     }
@@ -135,23 +155,29 @@ pub(super) fn split_simple_query(sql: &str) -> Result<Vec<String>, SplitError> {
             ));
         }
     }
-    push_statement(&mut statements, &mut current);
-    if statements.len() > 256 {
+    statements.push(
+        &mut current,
+        capture_positions.then_some(statement_character),
+    );
+    if statements.text.len() > 256 {
         return Err(SplitError::ResourceLimit(
             "simple query statement count exceeds 256".to_string(),
         ));
     }
 
     if !requires_normalization {
-        return if sql.trim().is_empty() {
-            Ok(Vec::new())
-        } else {
-            Ok(vec![sql.to_string()])
-        };
+        if let Some(statement) = statements.text.first_mut() {
+            sql.clone_into(statement);
+            if let Some(offset) = statements.character_offsets.first_mut() {
+                *offset = 0;
+            }
+        }
+        return Ok(statements);
     }
 
-    if statements.len() > 1
+    if statements.text.len() > 1
         && statements
+            .text
             .iter()
             .any(|statement| is_streaming_copy(statement))
     {
@@ -164,45 +190,63 @@ pub(super) fn split_simple_query(sql: &str) -> Result<Vec<String>, SplitError> {
     Ok(statements)
 }
 
+fn preflight(sql: &str) -> Result<(), SplitError> {
+    crate::sql::parser::preflight_sql(sql).map_err(|error| match error.kind() {
+        crate::sql::SqlErrorKind::ResourceLimit => SplitError::ResourceLimit(error.to_string()),
+        crate::sql::SqlErrorKind::NumericRange => SplitError::NumericRange(error.to_string()),
+        crate::sql::SqlErrorKind::DuplicateColumn => SplitError::DuplicateColumn(error.to_string()),
+        crate::sql::SqlErrorKind::UndefinedFunction => {
+            SplitError::UndefinedFunction(error.to_string())
+        }
+        crate::sql::SqlErrorKind::UndefinedObject => SplitError::UndefinedObject(error.to_string()),
+        crate::sql::SqlErrorKind::Syntax
+        | crate::sql::SqlErrorKind::InvalidParameterValue
+        | crate::sql::SqlErrorKind::DatatypeMismatch
+        | crate::sql::SqlErrorKind::Diagnostic(_) => SplitError::Syntax(error.to_string()),
+        crate::sql::SqlErrorKind::Unsupported => SplitError::Unsupported(error.to_string()),
+    })
+}
+
 fn consume_character(
     character: char,
     chars: &mut Chars<'_>,
     state: &mut LexState,
     current: &mut String,
-    statements: &mut Vec<String>,
     requires_normalization: &mut bool,
 ) {
     match *state {
-        LexState::Normal => consume_normal_character(
-            character,
-            chars,
-            state,
-            current,
-            statements,
-            requires_normalization,
-        ),
+        LexState::Normal => {
+            consume_normal_character(character, chars, state, current, requires_normalization)
+        }
         LexState::SingleQuoted(escapes) => {
             consume_quoted_character(character, chars, state, current, '\'', escapes);
         }
         LexState::DoubleQuoted => {
             consume_quoted_character(character, chars, state, current, '"', false);
         }
+        // Replace every removed character with a separator. This keeps
+        // error positions in the submitted character domain, even for UTF-8.
         LexState::LineComment => {
-            if character == '\n' || character == '\r' {
+            if matches!(character, '\n' | '\r') {
                 current.push(character);
                 *state = LexState::Normal;
+            } else {
+                current.push(' ');
             }
         }
         LexState::BlockComment(depth) => {
             if character == '/' && consume_if(chars, '*') {
+                current.push_str("  ");
                 *state = LexState::BlockComment(depth.saturating_add(1));
             } else if character == '*' && consume_if(chars, '/') {
-                if depth == 1 {
-                    current.push(' ');
-                    *state = LexState::Normal;
+                current.push_str("  ");
+                *state = if depth == 1 {
+                    LexState::Normal
                 } else {
-                    *state = LexState::BlockComment(depth - 1);
-                }
+                    LexState::BlockComment(depth - 1)
+                };
+            } else {
+                current.push(' ');
             }
         }
     }
@@ -213,7 +257,6 @@ fn consume_normal_character(
     chars: &mut Chars<'_>,
     state: &mut LexState,
     current: &mut String,
-    statements: &mut Vec<String>,
     requires_normalization: &mut bool,
 ) {
     match character {
@@ -227,18 +270,14 @@ fn consume_normal_character(
             *state = LexState::DoubleQuoted;
         }
         '-' if consume_if(chars, '-') => {
-            current.push(' ');
+            current.push_str("  ");
             *requires_normalization = true;
             *state = LexState::LineComment;
         }
         '/' if consume_if(chars, '*') => {
-            current.push(' ');
+            current.push_str("  ");
             *requires_normalization = true;
             *state = LexState::BlockComment(1);
-        }
-        ';' => {
-            *requires_normalization = true;
-            push_statement(statements, current);
         }
         _ => current.push(character),
     }
@@ -281,12 +320,19 @@ pub(super) fn is_streaming_copy(statement: &str) -> bool {
         })
 }
 
-fn push_statement(statements: &mut Vec<String>, current: &mut String) {
-    let statement = current.trim();
-    if !statement.is_empty() {
-        statements.push(statement.to_string());
+impl SplitStatements {
+    fn push(&mut self, current: &mut String, source_offset: Option<usize>) {
+        let statement = current.trim();
+        if !statement.is_empty() {
+            self.text.push(statement.to_string());
+            if let Some(source_offset) = source_offset {
+                let leading = current.len() - current.trim_start().len();
+                let trimmed_chars = current[..leading].chars().count();
+                self.character_offsets.push(source_offset + trimmed_chars);
+            }
+        }
+        current.clear();
     }
-    current.clear();
 }
 
 #[cfg(test)]

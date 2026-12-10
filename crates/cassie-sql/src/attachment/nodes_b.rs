@@ -228,11 +228,13 @@ impl MapAttachment for QuerySource<()> {
                 right,
                 kind,
                 on,
+                using,
             } => QuerySource::<B>::Join {
                 left: left.rebind_attachment::<B>(),
                 right: right.rebind_attachment::<B>(),
                 kind,
                 on: on.rebind_attachment::<B>(),
+                using,
             },
             Self::SingleRow => QuerySource::<B>::SingleRow,
         }

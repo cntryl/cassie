@@ -28,6 +28,7 @@ fn bind(source: &mut QuerySource, terms: &[&Expr]) {
         left,
         right,
         on,
+        ..
     } = source
     else {
         return;

@@ -37,6 +37,7 @@ impl<'a> Shape<'a> {
             right,
             kind: JoinKind::Inner,
             on,
+            ..
         } = &plan.source
         else {
             return None;

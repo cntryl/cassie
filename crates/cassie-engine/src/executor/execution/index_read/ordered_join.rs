@@ -83,6 +83,7 @@ fn split_source<'a>(
             right,
             kind: JoinKind::Inner,
             on,
+            ..
         } => {
             let first = split_source(left, edges)?;
             let QuerySource::Collection(right) = right.as_ref() else {

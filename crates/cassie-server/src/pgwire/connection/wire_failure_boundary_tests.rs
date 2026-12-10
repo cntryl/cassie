@@ -6,6 +6,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+#[path = "failure_event_wire_tests.rs"]
+mod failure_event_wire_tests;
+
 fn frontend_frame(tag: u8, body: &[u8]) -> Vec<u8> {
     let mut frame = vec![tag];
     frame.extend_from_slice(&u32::try_from(body.len() + 4).unwrap().to_be_bytes());
@@ -304,8 +307,11 @@ fn should_finish_an_unsynced_implicit_write_on_empty_simple_query() {
 }
 
 fn fixture() -> (Arc<Cassie>, CassieSession, SessionState) {
-    let cassie =
-        Arc::new(Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap());
+    configured_fixture(CassieRuntimeConfig::default())
+}
+
+fn configured_fixture(config: CassieRuntimeConfig) -> (Arc<Cassie>, CassieSession, SessionState) {
+    let cassie = Arc::new(Cassie::new_in_memory_with_config(config).unwrap());
     cassie.startup().unwrap();
     let session = cassie.create_session("outer_wire", None);
     session.begin_transaction(None).unwrap();
@@ -334,7 +340,8 @@ fn replace_transaction(session: &CassieSession) {
 fn should_keep_the_replacement_healthy_after_a_simple_worker_error() {
     // Arrange
     let (cassie, session, mut state) = fixture();
-    let parsed = transactions::preflight(&cassie, &session, &["SELECT 1 / 0".into()]).unwrap();
+    let parsed =
+        transactions::preflight(&cassie, &session, &["SELECT 1 / 0".into()], &[0]).unwrap();
     let _hook = wire_failure_test_hooks::install(&cassie, replace_transaction);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

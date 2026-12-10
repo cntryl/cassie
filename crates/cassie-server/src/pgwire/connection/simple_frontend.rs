@@ -1,6 +1,8 @@
 //! Simple Query input admission and dispatch.
 use std::sync::Arc;
 
+use super::failure_event::FailureEvent;
+use super::trace_parent::leading_remote_parent;
 use super::{
     cassie_pg_error, copy, fatal_framing_step, readers::read_simple_query_message,
     reject_quarantined_simple_query, simple_execution, simple_query, transactions,
@@ -80,11 +82,22 @@ pub(super) async fn handle_simple_query(
     }
     state.reset_unnamed_query_objects(runtime);
     state.extended_cycle = transactions::ExtendedCycle::default();
-    let statements = match simple_query::split_admitted_query(&sql, &mut body_memory) {
+    let failure = FailureEvent::start(runtime, || None, || leading_remote_parent(&sql));
+    let simple_query::SplitStatements {
+        text: statements,
+        character_offsets,
+    } = match simple_query::split_admitted_query(&sql, &mut body_memory) {
         Ok(statements) => statements,
         Err(error) => {
-            return write_simple_query_split_error(runtime, write_half, state, &session, error)
-                .await;
+            return write_simple_query_split_error(
+                runtime,
+                write_half,
+                state,
+                &session,
+                error,
+                failure.as_ref(),
+            )
+            .await;
         }
     };
 
@@ -108,17 +121,14 @@ pub(super) async fn handle_simple_query(
         }
     }
 
-    let parsed = match transactions::preflight(&cassie, &session, &statements) {
+    let parsed = match transactions::preflight(&cassie, &session, &statements, &character_offsets) {
         Ok(parsed) => parsed,
         Err(error) => {
-            return write_simple_query_error(
-                runtime,
-                write_half,
-                state,
-                &session,
-                cassie_pg_error(&error),
-            )
-            .await;
+            let error = cassie_pg_error(&error);
+            if let Some(failure) = failure {
+                failure.emit(&session, ("simple_query", "preflight"), &error);
+            }
+            return write_simple_query_error(runtime, write_half, state, &session, error).await;
         }
     };
 

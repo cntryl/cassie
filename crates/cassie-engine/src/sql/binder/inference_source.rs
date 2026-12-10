@@ -103,7 +103,11 @@ pub(super) fn infer_source_schemas(
         )?,
         QuerySource::Collection(name) => {
             let output = collection_schema(catalog, cte_schemas, name)?;
-            SourceSchemas::new(output, qualify.then_some(name.as_str()))
+            let mut schemas = SourceSchemas::new(output, None);
+            if qualify {
+                append_collection_qualifiers(&schemas.output, name, &mut schemas.lookup);
+            }
+            schemas
         }
         QuerySource::Cte(name) => {
             let output = cte_schemas
@@ -219,17 +223,7 @@ pub(in crate::sql::binder) fn append_source_qualifiers(
     match source {
         QuerySource::Collection(name) => {
             let fields = collection_schema(catalog, cte_schemas, name)?;
-            for field in fields.fields {
-                let key =
-                    crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
-                for qualifier in crate::catalog::qualifier_variants(name) {
-                    schema.fields.push(crate::types::FieldSchema {
-                        name: format!("{qualifier}.{key}"),
-                        data_type: field.data_type.clone(),
-                        nullable: field.nullable,
-                    });
-                }
-            }
+            append_collection_qualifiers(&fields, name, schema);
         }
         QuerySource::Join { left, right, .. } => {
             append_source_qualifiers(left, catalog, cte_schemas, schema)?;
@@ -239,6 +233,24 @@ pub(in crate::sql::binder) fn append_source_qualifiers(
         _ => {}
     }
     Ok(())
+}
+
+fn append_collection_qualifiers(
+    source: &Schema,
+    name: &crate::sql::IdentifierPath,
+    lookup: &mut Schema,
+) {
+    let qualifiers = crate::catalog::qualifier_variants(name);
+    for field in &source.fields {
+        let key = crate::sql::ColumnIdentifierPath::from_field_name(&field.name).lookup_key();
+        for qualifier in &qualifiers {
+            lookup.fields.push(FieldSchema {
+                name: format!("{qualifier}.{key}"),
+                data_type: field.data_type.clone(),
+                nullable: field.nullable,
+            });
+        }
+    }
 }
 
 fn qualify_schema(schema: &Schema, qualifier: &str) -> Schema {

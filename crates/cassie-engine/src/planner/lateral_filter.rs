@@ -171,6 +171,7 @@ fn push_terms(
         right,
         kind,
         on,
+        ..
     } = source
     else {
         return false;

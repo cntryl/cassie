@@ -41,7 +41,7 @@ mod controls;
 pub use aggregate_test_pause::{
     pause_next_query_after_aggregate_input, QueryAggregateTestPauseGuard,
 };
-pub(crate) use controls::memory_budget_error;
+pub(crate) use controls::{memory_budget_error, ExplainPhase};
 #[path = "runtime/pgwire_secret_key.rs"]
 mod pgwire_secret_key;
 #[doc(hidden)]
@@ -301,6 +301,11 @@ impl RuntimeState {
 
     pub fn limits(&self) -> CassieRuntimeLimits {
         self.limits.clone()
+    }
+
+    #[doc(hidden)]
+    pub const fn pgwire_log_statement_failures(&self) -> bool {
+        self.limits.pgwire_log_statement_failures
     }
 
     /// Admits a spill owner for this instance. Fitting queries need no permit.

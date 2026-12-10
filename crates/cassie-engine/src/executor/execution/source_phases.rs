@@ -76,16 +76,28 @@ pub(super) fn sort(
         session: env.session,
     };
     if !plan.distinct_on.is_empty() || (plan.set.is_none() && !plan.order.is_empty()) {
-        let deferred = sort::requires_resolver(&eval);
-        batches = if deferred {
-            let evaluate = |row: &BatchRow, expr: &Expr| {
-                super::super::exists_phase::evaluate(env, ctes, &plan.source, row, expr, search)
-            };
-            sort::sort_batches_resolving(batches, &eval, env.controls, &evaluate)?
-        } else {
-            sort::sort_batches_with_controls(batches, &eval, env.controls)?
-        };
-        ensure_query_memory_budget(env.controls, &batches)?;
+        let input = env.controls.explain_input_rows(&batches);
+        batches =
+            env.controls
+                .with_explain_phase(crate::runtime::ExplainPhase::Sort, input, || {
+                    let sorted = if sort::requires_resolver(&eval) {
+                        let evaluate = |row: &BatchRow, expr: &Expr| {
+                            super::super::exists_phase::evaluate(
+                                env,
+                                ctes,
+                                &plan.source,
+                                row,
+                                expr,
+                                search,
+                            )
+                        };
+                        sort::sort_batches_resolving(batches, &eval, env.controls, &evaluate)?
+                    } else {
+                        sort::sort_batches_with_controls(batches, &eval, env.controls)?
+                    };
+                    ensure_query_memory_budget(env.controls, &sorted)?;
+                    Ok::<_, QueryError>(sorted)
+                })?;
     }
     if !plan.distinct_on.is_empty() {
         let grouped_keys = if plan_uses_aggregate(plan)

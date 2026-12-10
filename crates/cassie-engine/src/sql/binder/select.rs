@@ -63,6 +63,7 @@ pub(super) fn bind_select_with_lateral_fields(
     )?;
     select.source = source;
     select.ctes = bound_ctes;
+    super::aliases::join_using::lower_select(&mut select, catalog, &scope, context)?;
     super::aliases::lower_select(&mut select, catalog, &scope, lateral_fields, set.is_some())?;
     let known_fields = super::references::fields_with_outer_scope(
         source_fields(catalog, &select.source, &scope)?,
@@ -614,6 +615,7 @@ fn bind_join_source_with_lateral_fields(
         right,
         kind,
         on,
+        using,
     } = source
     else {
         unreachable!("join source helper receives only joins")
@@ -625,6 +627,7 @@ fn bind_join_source_with_lateral_fields(
         source_fields(catalog, &left, scope)?,
     );
     let mut right = *right;
+    super::aliases::join_using::lower_lateral(&left, &mut right, catalog, scope, context)?;
     super::aliases::lower_lateral(&left, &mut right, catalog, scope)?;
     let unbound_right = matches!(kind, JoinKind::Right | JoinKind::Full).then(|| right.clone());
     let right = bind_query_source_with_lateral_fields(
@@ -651,7 +654,9 @@ fn bind_join_source_with_lateral_fields(
         right: Box::new(right),
         kind,
         on,
+        using,
     };
+    super::aliases::join_using::lower_join(&mut joined, catalog, scope, context)?;
     super::aliases::lower_join_on(&mut joined, catalog, scope, lateral_scope.enclosing)?;
     validate_join_source(
         &mut joined,

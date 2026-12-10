@@ -715,6 +715,9 @@ fn base_identity(source: &QuerySource, catalog: &Catalog, scope: &CteScope<'_>) 
 mod nested;
 #[path = "alias_scope.rs"]
 mod scope;
+
+#[path = "join_using.rs"]
+pub(super) mod join_using;
 pub(super) fn allocate_scope(select: &mut SelectStatement) -> Result<(), CassieError> {
     scope::allocate(select)
 }

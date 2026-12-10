@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::app::{Cassie, CassieSession};
 use crate::config::CassieRuntimeConfig;
-use crate::runtime::QueryExecutionControls;
+use crate::runtime::{ExplainPhase, QueryExecutionControls};
 use crate::types::DataType;
 
 use super::{
@@ -624,7 +624,7 @@ fn should_preserve_exact_loaded_input_slots_through_backing_transfer() {
         assert_eq!(env.controls.current_query_memory_bytes(), 0);
 
         // Act
-        let (rows, memory) = super::prepare_join_rows(env, batches)
+        let (rows, memory) = super::prepare_join_rows(env, batches, ExplainPhase::JoinPrepareLeft)
             .expect("complete input and temporary backing overlap fit");
 
         // Assert
@@ -659,7 +659,7 @@ fn should_admit_existing_alias_capacity_before_moving_join_inputs() {
         let batches = vec![vec![row]];
 
         // Act
-        let (rows, memory) = super::prepare_join_rows(env, batches)
+        let (rows, memory) = super::prepare_join_rows(env, batches, ExplainPhase::JoinPrepareLeft)
             .expect("valid input with retained spare aliases fits");
 
         // Assert

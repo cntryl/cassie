@@ -56,7 +56,8 @@ fn should_admit_all_character_array_padding_before_converting_any_element() {
     .expect("native array");
     let element = DataType::Char { length: Some(32) };
     let target = DataType::Array(Box::new(element.clone()));
-    let required = scratch_bytes(&array, &element, None).expect("padding bound");
+    let required =
+        scratch_bytes(&array, casts::character_width(&element, None), None).expect("padding bound");
 
     for (budget, accepted) in [(required - 1, false), (required, true)] {
         // Arrange

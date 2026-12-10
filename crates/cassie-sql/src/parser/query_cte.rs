@@ -1,7 +1,7 @@
 use super::super::clauses::{find_top_level_keyword, find_top_level_union};
 use super::super::expr::{parse_expression, split_csv};
 use super::super::lexical::{matching_paren, separator_end};
-use super::{parse_statement, CommonTableExpression, SqlError};
+use super::{parse_decoded_child, CommonTableExpression, SqlError};
 use crate::ast::{CteCycle, CteQuery, CteSearch, CteSearchOrder, Expr, SetOperator};
 
 /// Read one CTE at a time. After its body and optional SEARCH/CYCLE
@@ -13,7 +13,9 @@ pub(super) fn parse_cte_list(
     let mut output = Vec::new();
     let mut remaining = raw;
     loop {
-        let (definition, suffix) = parse_cte(skip_separators(remaining), recursive)?;
+        let child = skip_separators(remaining);
+        let (definition, suffix) =
+            parse_cte(child, recursive).map_err(|error| error.within(raw, child))?;
         output.push(definition);
         let suffix = skip_separators(suffix);
         let Some(next) = suffix.strip_prefix(',') else {
@@ -35,15 +37,15 @@ fn parse_cte(raw: &str, recursive: bool) -> Result<(CommonTableExpression, &str)
     let (search, cycle, remaining) = parse_search_cycle(&body_start[close + 1..])?;
 
     let recursive_query = if recursive {
-        parse_recursive_cte_query(body_sql)?
+        parse_recursive_cte_query(body_sql).map_err(|error| error.within(raw, body_sql))?
     } else {
         None
     };
     let query = if let Some(query) = recursive_query {
         query
     } else {
-        let parsed_body = parse_statement(body_sql)
-            .map_err(|error| SqlError::new(format!("invalid CTE body for '{name}': {error}")))?;
+        let parsed_body = parse_decoded_child(raw, body_sql)
+            .map_err(|error| explain_cte_error(error, &format!("invalid CTE body for '{name}'")))?;
         CteQuery::Simple(Box::new(parsed_body))
     };
     if (search.is_some() || cycle.is_some()) && !matches!(query, CteQuery::Recursive { .. }) {
@@ -316,13 +318,21 @@ fn parse_recursive_cte_query(body: &str) -> Result<Option<CteQuery>, SqlError> {
             "recursive CTE requires anchor and recursive terms".into(),
         ));
     }
-    let base = parse_statement(base)
-        .map_err(|error| SqlError::new(format!("invalid recursive CTE anchor: {error}")))?;
-    let recursive = parse_statement(recursive)
-        .map_err(|error| SqlError::new(format!("invalid recursive CTE recursive term: {error}")))?;
+    let base = parse_decoded_child(body, base)
+        .map_err(|error| explain_cte_error(error, "invalid recursive CTE anchor"))?;
+    let recursive = parse_decoded_child(body, recursive)
+        .map_err(|error| explain_cte_error(error, "invalid recursive CTE recursive term"))?;
     Ok(Some(CteQuery::Recursive {
         operator,
         base: Box::new(base),
         recursive: Box::new(recursive),
     }))
+}
+
+fn explain_cte_error(error: SqlError, context: &str) -> SqlError {
+    if error.position.is_some() {
+        error
+    } else {
+        SqlError::new(format!("{context}: {error}"))
+    }
 }

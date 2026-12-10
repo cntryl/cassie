@@ -478,6 +478,11 @@ pub(super) fn parse_mutation_source(
             )));
         }
         let parsed = super::query::parse_query_source(item)?;
+        if super::query::contains_join_using(&parsed) {
+            return Err(SqlError::unsupported(
+                "JOIN USING is only supported in SELECT sources".into(),
+            ));
+        }
         source = Some(match source {
             None => parsed,
             Some(left) => crate::ast::QuerySource::Join {
@@ -485,6 +490,7 @@ pub(super) fn parse_mutation_source(
                 right: Box::new(parsed),
                 kind: crate::ast::JoinKind::Cross,
                 on: Expr::BoolLiteral(true),
+                using: Vec::new(),
             },
         });
     }

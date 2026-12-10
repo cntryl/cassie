@@ -6,6 +6,7 @@ use super::{
 };
 use crate::app::CassieSession;
 use crate::executor::semantic::SemanticKey;
+use crate::runtime::ExplainPhase;
 #[cfg(test)]
 use crate::sql::ast::BinaryOp;
 use crate::sql::numeric_comparison::{join_equality_columns, NumericComparisonDomain};
@@ -19,6 +20,7 @@ const VECTOR_TO_MERGE_SWITCH_PAIR: &str = "vectorized_join_to_merge_join";
 #[path = "source_join/bounded.rs"]
 mod bounded;
 pub(in crate::executor::execution) use bounded::try_execute_indexed_owner_top_k;
+pub(super) use bounded::try_execute_selective_indexed_join;
 
 #[path = "source_join/merge.rs"]
 mod merge;
@@ -97,6 +99,7 @@ pub(in crate::executor::execution) fn authoritative_fact_join_eligible(
         right,
         kind,
         on,
+        ..
     } = &plan.source
     else {
         return Ok(false);
@@ -207,7 +210,8 @@ fn execute_materialized_join_source(
     if lateral {
         return execute_lateral_join(env, &spec, cte_context, left_batches);
     }
-    let (left_rows, _left_memory) = prepare_join_rows(env, left_batches)?;
+    let (left_rows, _left_memory) =
+        prepare_join_rows(env, left_batches, ExplainPhase::JoinPrepareLeft)?;
     #[cfg(test)]
     super::super::statement_visibility::after_left_source_read();
 
@@ -223,7 +227,8 @@ fn execute_materialized_join_source(
         right_row_budget,
         spec.traversal,
     )?;
-    let (right_rows, _right_memory) = prepare_join_rows(env, right_batches)?;
+    let (right_rows, _right_memory) =
+        prepare_join_rows(env, right_batches, ExplainPhase::JoinPrepareRight)?;
     let left_template = super::source_shape::null_row(env, spec.left, cte_context)?;
     let right_template = super::source_shape::null_row(env, spec.right, cte_context)?;
     let left_lookup_columns = row_lookup_columns(std::slice::from_ref(&left_template));
@@ -259,12 +264,18 @@ fn execute_loaded_join(
     left_lookup_columns: &[String],
     right_lookup_columns: &[String],
 ) -> Result<JoinResult, QueryError> {
-    execute_loaded_join_with_replacement_probe(
-        env,
-        spec,
-        left_lookup_columns,
-        right_lookup_columns,
-        || {},
+    env.controls.with_explain_phase(
+        ExplainPhase::JoinExecute,
+        spec.left_rows.len().checked_add(spec.right_rows.len()),
+        || {
+            execute_loaded_join_with_replacement_probe(
+                env,
+                spec,
+                left_lookup_columns,
+                right_lookup_columns,
+                || {},
+            )
+        },
     )
 }
 
@@ -351,7 +362,8 @@ fn execute_lateral_join<'a>(
     cte_context: &'a mut CteContext,
     left_batches: Vec<Batch>,
 ) -> SourceExecution {
-    let (left_rows, _left_memory) = prepare_join_rows(env, left_batches)?;
+    let (left_rows, _left_memory) =
+        prepare_join_rows(env, left_batches, ExplainPhase::JoinPrepareLeft)?;
     let mut joined = JoinRows::try_new(env.controls)?;
     let retention = JoinRetentionContext::default();
     let mut matched_rows = 0usize;
@@ -409,7 +421,8 @@ fn execute_lateral_join<'a>(
             right_budget,
             spec.traversal,
         )?;
-        let (right_rows, _right_memory) = prepare_join_rows(env, right_batches)?;
+        let (right_rows, _right_memory) =
+            prepare_join_rows(env, right_batches, ExplainPhase::JoinPrepareRight)?;
         let mut matched = false;
         for right_row in &right_rows {
             check_timeout(env.controls)?;
@@ -732,6 +745,16 @@ fn estimate_vectorized_join_bytes(left_rows: usize, right_rows: usize) -> usize 
 
 /// Admit both the complete input bodies and old/new row-slot overlap before flattening.
 fn prepare_join_rows(
+    env: &SourceExecutionEnv<'_>,
+    batches: Vec<Batch>,
+    phase: ExplainPhase,
+) -> Result<(Vec<BatchRow>, crate::runtime::QueryMemoryReservation), QueryError> {
+    let input = env.controls.explain_input_rows(&batches);
+    env.controls
+        .with_explain_phase(phase, input, || flatten_join_rows(env, batches))
+}
+
+fn flatten_join_rows(
     env: &SourceExecutionEnv<'_>,
     batches: Vec<Batch>,
 ) -> Result<(Vec<BatchRow>, crate::runtime::QueryMemoryReservation), QueryError> {

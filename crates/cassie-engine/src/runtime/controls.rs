@@ -1,3 +1,7 @@
+#[path = "controls/partial_explain.rs"]
+mod partial_explain;
+pub(crate) use partial_explain::ExplainPhase;
+
 use super::{Arc, CassieError, CassieRuntimeLimits, Duration, Instant, RuntimeState};
 use cassie_core::request::{
     DeadlineOrigin, Interruption, InterruptionError, RequestCancellation, RequestMemory,
@@ -239,6 +243,7 @@ pub struct QueryExecutionControls {
     // Response conversion retires the REST timer on this handle only.
     rest_deadline_state: RestDeadlineState,
     memory: RequestMemory,
+    partial_explain: Option<Arc<partial_explain::PartialExplain>>,
     statement_read: Option<Arc<crate::midge::adapter::StatementDataRead>>,
     /// The statement's `TimeZone`, `DateStyle` and clocks, shared by clones.
     temporal: Arc<parking_lot::RwLock<TemporalSlot>>,
@@ -595,6 +600,7 @@ impl QueryExecutionControls {
 
         Self {
             statement_read: None,
+            partial_explain: None,
             deadline,
             max_result_rows: limits.max_result_rows,
             query_memory_budget_bytes: limits.query_memory_budget_bytes,

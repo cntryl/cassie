@@ -26,7 +26,7 @@ pub(super) fn eval_cast_expr<R: RowAccess + ?Sized>(
     identity: crate::sql::ast::CastIdentity,
     context: EvalContext<'_>,
 ) -> Result<ScalarValue, QueryError> {
-    super::cast_admission::target(data_type, context)?;
+    super::cast_admission::target(data_type, source_type, context)?;
     if let Some(value) = collection_aggregate_text_cast(row, expr, data_type, source_type, context)?
     {
         return Ok(value);

@@ -57,9 +57,10 @@ pub(super) fn parse_select_statement(
     if select_part.eq_ignore_ascii_case("into") {
         return Err(SqlError::syntax("SELECT INTO requires a target".into()));
     }
-    let clauses = parse_clauses(&rest)?;
-    let source = resolve_select_source(&rest, &clauses, source)?;
-    let parsed_clauses = parse_select_clauses(&rest, &clauses)?;
+    let clauses = parse_clauses(rest)?;
+    let source =
+        resolve_select_source(rest, &clauses, source).map_err(|error| error.within(sql, rest))?;
+    let parsed_clauses = parse_select_clauses(rest, &clauses)?;
     let named_windows = parsed_clauses
         .window_sql
         .as_deref()
@@ -70,7 +71,9 @@ pub(super) fn parse_select_statement(
         Vec::new()
     } else {
         parse_projection_items(&select_part, &named_windows).map_err(|error| {
-            error.offset_position(after_select_offset + select_offset + distinct_offset)
+            error
+                .offset_position(after_select_offset + select_offset + distinct_offset)
+                .within(sql, trimmed)
         })?
     };
     let source = if rest.is_empty() && matches!(source, QuerySource::SingleRow) {
@@ -498,7 +501,7 @@ fn ensure_select_statement(sql: &str) -> Result<(), SqlError> {
 
 fn split_select_projection_and_rest(
     after_select: &str,
-) -> Result<(String, usize, String, Option<QuerySource>), SqlError> {
+) -> Result<(String, usize, &str, Option<QuerySource>), SqlError> {
     let from_pos = find_top_level_keyword(after_select, 0, "from");
     if let Some(from_pos) = from_pos {
         // An empty list is PostgreSQL's zero-column `SELECT FROM t`.
@@ -511,7 +514,7 @@ fn split_select_projection_and_rest(
 
         let projection_source = &after_select[..from_pos];
         let offset = projection_source.len() - projection_source.trim_start().len();
-        return Ok((select_part.to_string(), offset, rest.to_string(), None));
+        return Ok((select_part.to_string(), offset, rest, None));
     }
 
     let clauses = parse_clauses(after_select)?;
@@ -531,7 +534,7 @@ fn split_select_projection_and_rest(
     Ok((
         select_part.to_string(),
         projection_source.len() - projection_source.trim_start().len(),
-        rest.to_string(),
+        rest,
         Some(QuerySource::SingleRow),
     ))
 }
@@ -604,7 +607,7 @@ fn resolve_select_source(
     if from_source.is_empty() {
         return Err(SqlError::new("missing collection in FROM".into()));
     }
-    parse_query_source(from_source)
+    parse_query_source(from_source).map_err(|error| error.within(rest, from_source))
 }
 
 fn parse_projection_items(

@@ -4,6 +4,8 @@
 #[path = "simple_admission_tests.rs"]
 mod admission_tests;
 
+use super::failure_event::FailureEvent;
+use super::failure_fingerprint::statement_shape;
 use super::state::SessionState;
 use super::trace_parent;
 use super::writers::{self, write_simple_query_result, write_wire_notice, WireNotice};
@@ -146,6 +148,11 @@ async fn execute_simple_statement(
     let registration = state.backend_registration.as_ref().ok_or(())?;
     let cancellation = registration.begin_query();
     let cancellation_handle = cancellation.handle();
+    let failure = FailureEvent::start(
+        runtime,
+        || statement_shape(parsed),
+        || trace_parent::leading_remote_parent(&frontend_sql),
+    );
     let admission = super::blocking::prepare_pgwire_worker(
         &cassie,
         session,
@@ -153,6 +160,11 @@ async fn execute_simple_statement(
         &cancellation_handle,
     )
     .await;
+    let phase = if admission.is_ok() {
+        "execute"
+    } else {
+        "admission"
+    };
     let query_result = match admission {
         Ok(admission) => {
             let execution_session = session.clone();
@@ -197,19 +209,31 @@ async fn execute_simple_statement(
                 Err(error) if writers::query_memory_error(&error).is_some() => {
                     transactions::fail_owned_transaction(session).await;
                     let error = writers::query_memory_error(&error).expect("query memory error");
-                    write_statement_error(write_half, trace, &cassie_pg_error(error)).await
+                    write_statement_error(
+                        write_half,
+                        trace,
+                        (&failure, session, "result"),
+                        &cassie_pg_error(error),
+                    )
+                    .await
                 }
                 Err(error) if writers::is_backend_frame_too_large(&error) => {
                     transactions::fail_owned_transaction(session).await;
                     let resource_limit = CassieError::ResourceLimit(error.to_string());
-                    write_statement_error(write_half, trace, &cassie_pg_error(&resource_limit))
-                        .await
+                    write_statement_error(
+                        write_half,
+                        trace,
+                        (&failure, session, "result"),
+                        &cassie_pg_error(&resource_limit),
+                    )
+                    .await
                 }
                 Err(error) if writers::is_row_shape_mismatch(&error) => {
                     transactions::fail_owned_transaction(session).await;
                     write_statement_error(
                         write_half,
                         trace,
+                        (&failure, session, "result"),
                         &PgWireError::internal(error.to_string()),
                     )
                     .await
@@ -219,7 +243,13 @@ async fn execute_simple_statement(
         }
         Err(error) => {
             runtime.record_pgwire_protocol_error();
-            write_statement_error(write_half, trace, &cassie_pg_error(&error)).await
+            write_statement_error(
+                write_half,
+                trace,
+                (&failure, session, phase),
+                &cassie_pg_error(&error),
+            )
+            .await
         }
     }
 }
@@ -227,8 +257,12 @@ async fn execute_simple_statement(
 async fn write_statement_error(
     write_half: &mut (impl AsyncWrite + Unpin),
     trace: &tracing::Span,
+    (failure, session, phase): (&Option<FailureEvent>, &CassieSession, &'static str),
     error: &PgWireError,
 ) -> Result<StatementOutcome, ()> {
+    if let Some(failure) = failure {
+        failure.emit(session, ("simple_query", phase), error);
+    }
     trace.record("db.response.status_code", error.code);
     write_error_response(write_half, error)
         .await

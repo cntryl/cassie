@@ -206,10 +206,24 @@ pub(super) fn preflight(
     cassie: &crate::app::Cassie,
     session: &crate::app::CassieSession,
     statements: &[String],
+    character_offsets: &[usize],
 ) -> Result<Vec<ParsedStatement>, CassieError> {
+    debug_assert_eq!(statements.len(), character_offsets.len());
     let parsed = statements
         .iter()
-        .map(|sql| cassie.parse_statement_for_session(Some(session), sql))
+        .zip(character_offsets)
+        .map(|(sql, offset)| {
+            cassie
+                .parse_statement_for_session(Some(session), sql)
+                .map_err(|mut error| {
+                    if let CassieError::Diagnostic(diagnostic) = &mut error {
+                        if let Some(position) = &mut diagnostic.position {
+                            *position += offset;
+                        }
+                    }
+                    error
+                })
+        })
         .collect::<Result<Vec<_>, _>>()?;
     if crate::app::is_indexed_table_batch(&parsed)
         && !session.is_transaction_active()

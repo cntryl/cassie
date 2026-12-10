@@ -26,6 +26,8 @@ pub(super) use schema_tokens::tokenize_schema_field;
 
 #[path = "schema_access_methods.rs"]
 mod schema_access_methods;
+#[path = "schema_constraint_diagnostics.rs"]
+mod schema_constraint_diagnostics;
 #[path = "schema_create_table_as.rs"]
 mod schema_create_table_as;
 #[path = "schema_fields.rs"]
@@ -49,8 +51,10 @@ mod schema_table_constraints;
 #[path = "sequence_options.rs"]
 mod sequence_options;
 use schema_fields::parse_field_definition_for_table;
-pub(super) use schema_identifiers::{parse_column_identifier, parse_identifier};
-use schema_identifiers::{parse_column_reference, parse_relation_path};
+use schema_identifiers::parse_relation_path;
+pub(super) use schema_identifiers::{
+    parse_column_identifier, parse_column_reference, parse_identifier,
+};
 pub(super) use schema_indexes::{
     parse_alter_index_statement, parse_create_index_statement, parse_drop_index_statement,
     parse_index_options, parse_reindex_statement,
@@ -344,7 +348,8 @@ pub(super) fn parse_alter_table_statement(sql: &str) -> Result<ParsedStatement, 
         return Err(SqlError::new("missing alter operation".into()));
     }
 
-    let operation = parse_alter_table_operation(table.as_str(), op_clause)?;
+    let operation = parse_alter_table_operation(table.as_str(), op_clause)
+        .map_err(|error| error.within(sql, op_clause))?;
 
     Ok(ParsedStatement {
         raw_sql: trimmed.to_string(),
@@ -364,7 +369,11 @@ pub(super) fn parse_alter_table_operation(
     if actions.len() > 1 {
         return actions
             .into_iter()
-            .map(|action| parse_alter_table_operation(table, action.trim()))
+            .map(|action| {
+                let action = action.trim();
+                parse_alter_table_operation(table, action)
+                    .map_err(|error| error.within(raw, action))
+            })
             .collect::<Result<Vec<_>, _>>()
             .and_then(|operations| {
                 if operations.iter().any(|operation| {
@@ -408,7 +417,8 @@ pub(super) fn parse_alter_table_operation(
         || starts_with_keyword(raw, "add primary key")
         || starts_with_keyword(raw, "add unique using index")
     {
-        return parse_add_constraint(raw);
+        return parse_add_constraint(raw)
+            .map_err(|error| schema_constraint_diagnostics::primary_key_timing_error(raw, error));
     }
     if lower.starts_with("drop constraint") {
         let rest = raw["drop constraint".len()..].trim();

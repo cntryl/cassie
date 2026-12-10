@@ -97,3 +97,32 @@ fn should_require_persisted_local_storage_for_configured_pgwire_sort_spill() {
         .expect("explicit memory mode must be refused");
     assert!(error.to_string().contains("local persisted storage"));
 }
+
+#[test]
+#[cfg(unix)]
+fn should_refuse_non_unicode_pgwire_sort_spill_settings() {
+    // Arrange
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let read_raw = |key: &str| match key {
+        MEMORY => Err(std::env::VarError::NotUnicode(OsString::from_vec(vec![
+            255,
+        ]))),
+        DISK | OWNERS => Ok("1".to_owned()),
+        _ => Err(std::env::VarError::NotPresent),
+    };
+    let reader = |key| super::read_runtime_env_value(key, read_raw);
+
+    // Act
+    let embedded = CassieRuntimeConfig::from_env_reader(reader);
+    let server = CassieRuntimeConfig::from_server_env_reader(reader);
+
+    // Assert
+    for error in [embedded.unwrap_err(), server.unwrap_err()] {
+        assert!(matches!(
+            error,
+            CassieRuntimeConfigError::InvalidPgwireSortSpillLimit { key: MEMORY }
+        ));
+    }
+}

@@ -86,7 +86,7 @@ impl Midge {
         {
             return Ok(None);
         }
-        let Some(schema) = Self::statement_row_store_schema(
+        let Some(schema) = Self::pinned_row_store_index_schema(
             &tx,
             collection,
             relation_id,
@@ -107,7 +107,7 @@ impl Midge {
         }))
     }
 
-    fn statement_row_store_schema(
+    fn pinned_row_store_index_schema(
         tx: &AdapterTransaction,
         collection: &str,
         relation_id: u64,

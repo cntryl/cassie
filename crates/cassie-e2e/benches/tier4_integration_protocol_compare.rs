@@ -24,22 +24,26 @@ fn main() {
     let setup_started = std::time::Instant::now();
     let generated_http_tls = configure_generated_http_tls(http_enabled);
     let runtime = workloads::runtime();
-    let fixture = runtime
-        .block_on(workloads::context(
-            "tier4-protocol-compare-10k",
-            FIXTURE_ROWS,
-        ))
-        .expect("Tier 4 protocol comparison fixture");
+    let (fixture, config) = workloads::tier4_network_fixture(
+        "tier4-protocol-compare-10k",
+        FIXTURE_ROWS,
+        workloads::Tier4NetworkFixture::Comparison,
+    )
+    .expect("Tier 4 protocol comparison fixture");
     let pgwire_preflight = pgwire_enabled.then(|| indexed_query_preflight(&fixture));
     let http_preflight = http_enabled.then(|| indexed_query_preflight(&fixture));
     let pgwire = pgwire_enabled.then(|| {
         runtime
-            .block_on(workloads::pgwire_transport_for_context(&fixture))
+            .block_on(workloads::pgwire_transport_for_context_with_config(
+                &fixture, &config,
+            ))
             .expect("protocol comparison pgwire context")
     });
     let http = http_enabled.then(|| {
         runtime
-            .block_on(workloads::http_transport_context(&fixture))
+            .block_on(workloads::http_transport_context_with_config(
+                &fixture, &config,
+            ))
             .expect("protocol comparison HTTP context")
     });
     let setup_time_ns = setup_started.elapsed().as_nanos().to_string();

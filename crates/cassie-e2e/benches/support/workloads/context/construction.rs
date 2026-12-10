@@ -72,7 +72,7 @@ pub(super) fn context_with_index_options_in_dir_observing_open(
     )
 }
 
-fn context_with_index_options_in_dir_configured(
+pub(in super::super) fn context_with_index_options_in_dir_configured(
     dir: PathBuf,
     dataset_rows: usize,
     index_options: BenchIndexOptions,

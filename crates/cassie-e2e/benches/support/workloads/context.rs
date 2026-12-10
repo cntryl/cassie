@@ -30,6 +30,7 @@ mod construction;
 #[path = "context/recursive_cte.rs"]
 mod recursive_cte;
 
+pub(super) use construction::context_with_index_options_in_dir_configured;
 pub use construction::scalar_context_in_dir_with_config;
 use construction::{
     context_with_index_options, context_with_index_options_and_runtime,
@@ -196,7 +197,7 @@ fn scalar_context_with_runtime(
     ))
 }
 
-fn configure_scalar_runtime(
+pub(super) fn configure_scalar_runtime(
     config: &mut CassieRuntimeConfig,
     query_memory_budget_bytes: usize,
     max_result_rows: usize,
@@ -569,7 +570,7 @@ impl BenchIndexOptions {
         }
     }
 
-    fn scalar() -> Self {
+    pub(super) fn scalar() -> Self {
         Self {
             include_scalar_indexes: true,
             include_fulltext_index: false,

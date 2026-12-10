@@ -34,15 +34,16 @@ fn main() {
     let generated_http_tls =
         workloads::configure_http_tls().expect("configure benchmark REST TLS identity");
     let runtime = workloads::runtime();
-    let fixture = runtime
-        .block_on(workloads::context_with_mock_tei_embeddings(
-            "tier4-http-10k",
-            FIXTURE_ROWS,
-            FIXTURE_ROWS,
-        ))
-        .expect("Tier 4 HTTP fixture");
+    let (fixture, config) = workloads::tier4_network_fixture(
+        "tier4-http-10k",
+        FIXTURE_ROWS,
+        workloads::Tier4NetworkFixture::Http,
+    )
+    .expect("Tier 4 HTTP fixture");
     let context = runtime
-        .block_on(workloads::http_transport_context(&fixture))
+        .block_on(workloads::http_transport_context_with_config(
+            &fixture, &config,
+        ))
         .expect("Tier 4 HTTP transport context");
     let setup_time_ns = setup_started.elapsed().as_nanos().to_string();
 

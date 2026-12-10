@@ -1,7 +1,6 @@
 //! Exact topology-axis fixtures; generic Tier 5 row sizes are unchanged.
 
 pub(super) const OWNER: &str = "tier5_scaling_graph";
-pub(super) const DEPLOYMENT_PROFILE_ID: &str = "local-dev-graph-topology-memory-64m";
 
 #[must_use]
 pub(crate) fn is_graph_topology_fixture(

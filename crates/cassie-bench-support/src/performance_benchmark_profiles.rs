@@ -1,5 +1,7 @@
 use super::{performance_graph_topology, DeploymentProfile, PerformanceBenchmarkScenario};
 
+const GRAPH_TOPOLOGY_DEPLOYMENT_PROFILE_ID: &str = "local-dev-graph-topology-memory-64m";
+
 const STANDARD_METRICS_CAPTURED: &[&str] = &[
     "p50_us",
     "p95_us",
@@ -32,7 +34,7 @@ const NATIVE_LINUX_PROFILE_NON_GOALS: &[&str] = &[
 
 pub const DEPLOYMENT_PROFILES: &[DeploymentProfile] = &[
     DeploymentProfile {
-        profile_id: performance_graph_topology::DEPLOYMENT_PROFILE_ID,
+        profile_id: GRAPH_TOPOLOGY_DEPLOYMENT_PROFILE_ID,
         host_shape: "local developer workstation; record actual host in artifacts",
         storage_mode: "in_memory_midge_fallback",
         data_shape: "rooted trees: nine exact degree/depth/fanout points; 64 MiB query memory",
@@ -147,8 +149,7 @@ pub fn deployment_profile_for_id(profile_id: &str) -> Option<&'static Deployment
 }
 
 pub(crate) fn required_deployment_profile_id(owner: &str) -> Option<&'static str> {
-    (owner == performance_graph_topology::OWNER)
-        .then_some(performance_graph_topology::DEPLOYMENT_PROFILE_ID)
+    (owner == performance_graph_topology::OWNER).then_some(GRAPH_TOPOLOGY_DEPLOYMENT_PROFILE_ID)
 }
 
 pub fn deployment_profile_for_scenario(
@@ -163,7 +164,7 @@ pub fn deployment_profile_for_scenario(
             benchmark.fixture_class == super::FixtureClass::Scaling,
         )
     {
-        return deployment_profile_for_id(performance_graph_topology::DEPLOYMENT_PROFILE_ID);
+        return deployment_profile_for_id(GRAPH_TOPOLOGY_DEPLOYMENT_PROFILE_ID);
     }
     DEPLOYMENT_PROFILES
         .iter()

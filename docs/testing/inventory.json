@@ -112964,8 +112964,8 @@
       "id": "tests/pgwire_core/simple_query/semantics/resources.rs::should_delete_indexed_target_within_budget_given_unrelated_staged_rows",
       "name": "should_delete_indexed_target_within_budget_given_unrelated_staged_rows",
       "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
-      "line": 206,
-      "end_line": 251,
+      "line": 218,
+      "end_line": 258,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -112992,11 +112992,11 @@
       }
     },
     {
-      "id": "tests/pgwire_core/simple_query/semantics/resources.rs::should_reject_delete_given_a_target_larger_than_the_query_budget",
-      "name": "should_reject_delete_given_a_target_larger_than_the_query_budget",
+      "id": "tests/pgwire_core/simple_query/semantics/resources.rs::should_reject_delete_given_target_staged_data_larger_than_the_query_budget",
+      "name": "should_reject_delete_given_target_staged_data_larger_than_the_query_budget",
       "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
-      "line": 254,
-      "end_line": 288,
+      "line": 261,
+      "end_line": 295,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -113004,7 +113004,7 @@
       "instances": [
         {
           "suite": "pgwire_core",
-          "name": "pgwire_simple_query::should_reject_delete_given_a_target_larger_than_the_query_budget"
+          "name": "pgwire_simple_query::should_reject_delete_given_target_staged_data_larger_than_the_query_budget"
         }
       ],
       "attributes": [
@@ -388891,8 +388891,8 @@
       "current_file": "tests/pgwire_core/simple_query/semantics/resources.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 288,
-      "sha256": "7e6c7df03200547605b1b5a0ce3f1d188c96c8f6a5573590ef928d8ee6a663a2",
+      "lines": 295,
+      "sha256": "bd28ce07dac05d7a08c25ee74a9b6e96f188483a33c2e21868e880d2d96f3911",
       "test_declarations": 5,
       "registered_suites": [
         "pgwire_core"

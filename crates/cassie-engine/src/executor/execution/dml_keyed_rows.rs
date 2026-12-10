@@ -5,16 +5,19 @@
 //! rows are fetched and charged to the query memory budget; the caller still applies
 //! the full original filter to each of them. Every other shape scans the table.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use super::super::scalar_equality_probe::{
-    expression_literal, probe_scalar_equality, ControlledScalarCandidates,
+    expression_literal, probe_scalar_equality, probe_scalar_index_prefixes,
+    ControlledScalarCandidates,
 };
 use super::{
     batch, check_timeout, ensure_query_memory_budget, scan, BatchRow, Cassie, CassieSession,
     CollectionSchema, Expr, QueryError, QueryExecutionControls, Value,
 };
-use crate::sql::ast::BinaryOp;
+use crate::app::TransactionRowChange;
+use crate::runtime::accounted::AccountedVec;
+use crate::sql::{ast::BinaryOp, ColumnIdentifierPath};
 use crate::types::row_identity::is_row_identity_column;
 use crate::types::DataType;
 
@@ -107,15 +110,12 @@ fn keyed_rows(
     let Some(schema) = cassie.catalog.get_schema(request.table) else {
         return Ok(None);
     };
-    // A column-store target and an open-transaction overlay change how rows are
-    // read; the scan merges both, so they keep the scan.
+    // Column-store targets still require the typed scan. Row-store point reads
+    // can read the statement's staged row directly.
     if cassie
         .catalog
         .collection_storage_mode(request.table)
         .is_some_and(crate::catalog::collections::CollectionStorageMode::uses_column_store_storage)
-        || request
-            .session
-            .is_some_and(|session| session.has_collection_changes(request.table))
     {
         return Ok(None);
     }
@@ -135,33 +135,165 @@ fn keyed_rows(
             true,
         );
     }
-    let mut probes = Vec::new();
-    for conjunct in &conjuncts {
-        let Some((field, value)) = indexable_equality(cassie, request, conjunct) else {
-            continue;
-        };
-        if let Some(candidates) = probe_scalar_equality(
-            cassie,
-            request.session,
-            request.table,
-            (&field, value),
-            controls,
-        )? {
-            probes.push(candidates);
+    let equalities = conjuncts
+        .into_iter()
+        .filter_map(|expr| {
+            indexable_equality(cassie, request, expr).map(|(field, value)| (expr, field, value))
+        })
+        .collect::<Vec<_>>();
+    let probes = match composite_equality_probe(request, &equalities, controls)? {
+        Some(probe) => vec![probe],
+        None => {
+            let mut probes = Vec::new();
+            for (_, field, value) in &equalities {
+                if let Some(candidates) = probe_scalar_equality(
+                    cassie,
+                    request.session,
+                    request.table,
+                    (field, value.clone()),
+                    controls,
+                )? {
+                    probes.push(candidates);
+                }
+            }
+            probes
         }
-    }
+    };
     let Some(ids) = intersect_ids(&probes) else {
         return Ok(None);
     };
-    let rows = fetch_rows(
+    fetch_index_rows(request, &schema, &ids, &equalities, controls)
+}
+
+// Index hits belong to the committed statement view. Replace changed hits and
+// consider matching staged rows before fetching payloads.
+fn fetch_index_rows(
+    request: &DmlRowRequest<'_>,
+    schema: &CollectionSchema,
+    ids: &[String],
+    equalities: &[(&Expr, String, serde_json::Value)],
+    controls: &QueryExecutionControls,
+) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let staged = request
+        .session
+        .map(|session| session.staged_write_snapshot(request.table));
+    if let Some(staged) = staged.filter(|snapshot| !snapshot.is_empty()) {
+        let changes = staged.ordered_changes();
+        let mut visible_ids = AccountedVec::try_new(controls)?;
+        for id in ids {
+            if !changes.contains_key(id) {
+                visible_ids.try_push_with(0, || id.as_str())?;
+            }
+        }
+        let functions = HashMap::new();
+        for (id, change) in changes {
+            check_timeout(controls)?;
+            let TransactionRowChange::Upsert(payload) = change else {
+                continue;
+            };
+            let row = scan::document_to_row(
+                &crate::midge::adapter::DocumentRef {
+                    id: id.clone(),
+                    payload: payload.clone(),
+                },
+                Some(schema),
+            );
+            let mut matches = true;
+            for (expr, _, _) in equalities {
+                if !matches!(
+                    super::filter::evaluate_expr_value(
+                        &row,
+                        expr,
+                        request.params,
+                        None,
+                        &functions,
+                        request.session,
+                        None,
+                    )?,
+                    Value::Bool(true)
+                ) {
+                    matches = false;
+                    break;
+                }
+            }
+            if matches {
+                visible_ids.try_push_with(0, || id.as_str())?;
+            }
+        }
+        let (mut visible_ids, _memory) = visible_ids.into_parts();
+        visible_ids.sort_unstable();
+        return fetch_rows(
+            request,
+            schema,
+            visible_ids.iter().copied(),
+            controls,
+            false,
+        );
+    }
+    fetch_rows(
         request,
-        &schema,
+        schema,
         ids.iter().map(String::as_str),
         controls,
         false,
-    );
-    drop(probes);
-    rows
+    )
+}
+
+fn composite_equality_probe(
+    request: &DmlRowRequest<'_>,
+    equalities: &[(&Expr, String, serde_json::Value)],
+    controls: &QueryExecutionControls,
+) -> Result<Option<ControlledScalarCandidates>, QueryError> {
+    use super::super::index_probe_canonicalization::{
+        canonicalize_index_probe_value, probe_comparison_is_exact,
+    };
+
+    let cassie = request.cassie;
+    let table = request.table;
+    if equalities.len() < 2 {
+        return Ok(None);
+    }
+    let candidate = cassie
+        .catalog
+        .list_query_indexes(table)
+        .into_iter()
+        .filter(|index| {
+            index.kind == crate::catalog::IndexKind::Scalar
+                && index.predicate.is_none()
+                && index.access_method() == "btree"
+                && super::super::index_read::index_trailing_keys_not_null(cassie, table, index)
+                && request
+                    .session
+                    .is_none_or(|session| session.transaction_index_visible(index, &cassie.catalog))
+        })
+        .filter_map(|index| {
+            let prefix = index
+                .normalized_fields()
+                .iter()
+                .map_while(|indexed| {
+                    let indexed = ColumnIdentifierPath::stored_field_key(indexed);
+                    let (_, field, value) = equalities.iter().find(|(_, field, _)| {
+                        indexed == ColumnIdentifierPath::reference_field_key(field)
+                    })?;
+                    if !probe_comparison_is_exact(cassie, table, field, value)
+                        || super::super::index_read::signed_zero_probe_counterpart(
+                            cassie, table, field, value,
+                        )
+                        .is_some()
+                    {
+                        return None;
+                    }
+                    let mut value = value.clone();
+                    canonicalize_index_probe_value(cassie, table, field, &mut value);
+                    Some(value)
+                })
+                .collect::<Vec<_>>();
+            (prefix.len() >= 2).then_some((index, prefix))
+        })
+        .max_by_key(|(_, prefix)| prefix.len());
+    candidate
+        .map(|(index, prefix)| probe_scalar_index_prefixes(cassie, &index, [prefix], controls))
+        .transpose()
 }
 
 fn intersect_ids(probes: &[ControlledScalarCandidates]) -> Option<Vec<String>> {

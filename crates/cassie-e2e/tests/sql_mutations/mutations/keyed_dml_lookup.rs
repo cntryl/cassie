@@ -347,9 +347,9 @@ fn should_match_the_scan_path_inside_open_transactions() {
 }
 
 #[test]
-fn should_scan_for_a_table_changed_by_the_open_transaction() {
+fn should_probe_an_index_for_a_table_changed_by_the_open_transaction() {
     // Arrange
-    let fixture = fixture("keyed_overlay_scan", None);
+    let fixture = fixture("keyed_overlay_probe", Some(LOWERED_BUDGET_BYTES));
     seed_events(&fixture, "keyed_events", true);
     run(&fixture, "BEGIN", vec![]);
     run(
@@ -378,12 +378,74 @@ fn should_scan_for_a_table_changed_by_the_open_transaction() {
             Value::String("new".into()),
         ]]
     );
-    // Admission scans the table with staged changes. The gated recheck fetches the admitted ID.
-    assert_eq!(after, (before.0, before.1 + 1));
+    assert_eq!(after, (before.0 + 1, before.1));
     assert_eq!(
         fixture.rows("SELECT id FROM keyed_events WHERE id = 2001"),
         Vec::<Vec<Value>>::new()
     );
+}
+
+#[test]
+fn should_delete_one_owner_within_a_shared_generation_after_staging_changes() {
+    // Arrange
+    let fixture = fixture("keyed_generation_owner", Some(LOWERED_BUDGET_BYTES));
+    fixture.execute(
+        "CREATE TABLE grants (generation TEXT NOT NULL, owner INT NOT NULL, id INT NOT NULL, body TEXT)",
+    ).unwrap();
+    fixture
+        .execute("CREATE INDEX grants_owner ON grants (generation, owner)")
+        .unwrap();
+    fixture
+        .execute("CREATE INDEX grants_id ON grants (id)")
+        .unwrap();
+    for start in (1..=600).step_by(10) {
+        let values = (start..start + 10)
+            .map(|id| format!("('active', {id}, {id}, '{BODY}')"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        fixture
+            .execute(&format!("INSERT INTO grants VALUES {values}"))
+            .unwrap();
+    }
+    let before = counters(&fixture);
+    run(&fixture, "BEGIN", vec![]);
+    run(
+        &fixture,
+        "INSERT INTO grants VALUES ('active', 7, 601, 'staged')",
+        vec![],
+    );
+    run(&fixture, "UPDATE grants SET owner = 7 WHERE id = 8", vec![]);
+    run(&fixture, "UPDATE grants SET owner = 9 WHERE id = 7", vec![]);
+    run(&fixture, "DELETE FROM grants WHERE id = 9", vec![]);
+
+    // Act
+    let deleted = run(
+        &fixture,
+        "DELETE FROM grants WHERE generation = $1 AND owner = $2 RETURNING id",
+        vec![Value::String("active".into()), Value::Int64(7)],
+    );
+    run(&fixture, "COMMIT", vec![]);
+    let after = counters(&fixture);
+
+    // Assert
+    assert_eq!(deleted.0, "DELETE 2");
+    let mut deleted_ids = deleted.1;
+    deleted_ids.sort_by_key(|row| match row.first() {
+        Some(Value::Int64(id)) => *id,
+        _ => panic!("expected an integer ID in {row:?}"),
+    });
+    assert_eq!(
+        deleted_ids,
+        vec![vec![Value::Int64(8)], vec![Value::Int64(601)]]
+    );
+    assert_eq!(after, (before.0 + 4, before.1));
+    assert_eq!(
+        fixture.rows("SELECT owner FROM grants WHERE id = 7"),
+        vec![vec![Value::Int64(9)]]
+    );
+    assert!(fixture
+        .rows("SELECT id FROM grants WHERE id = 9")
+        .is_empty());
 }
 
 #[test]

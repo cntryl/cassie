@@ -50,6 +50,7 @@ impl Fixture {
     fn empty() -> Self {
         let mut config = CassieRuntimeConfig::default();
         config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+        config.limits.cf2_plan_ttl_seconds = 0;
         let cassie = Cassie::new_in_memory_with_config(config).unwrap();
         cassie.startup().unwrap();
         let session = cassie.create_session("root", None);

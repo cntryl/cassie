@@ -5,6 +5,7 @@ use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use cassie_test_support::support_sql::install_vector_extension;
 use serde_json::json;
 
+use super::super::workloads::vector_top_k_ids;
 use super::{from_stored_rows, slot_limited_recall, BenchContext, Neighbor};
 
 const QUERY: [f32; 3] = [1.0, 0.0, 0.0];
@@ -45,24 +46,28 @@ fn should_reserve_cutoff_slots_for_the_strictly_closer_neighbors() {
 #[test]
 fn should_score_only_members_of_the_unique_top_k() {
     // Arrange
-    let ids = ["closest", "middle", "cutoff", "worse"].map(str::to_owned);
-    let context = vector_fixture(ids.iter().cloned().zip([
-        QUERY,
-        [1.0, 0.0, 1.0],
-        [1.0, 0.0, 2.0],
-        [1.0, 0.0, 3.0],
-    ]));
-    let exact = &ids[..3];
-    let included_worse = [ids[0].clone(), ids[1].clone(), ids[3].clone()];
+    const TOP_K: usize = 20;
+    let ranked_ids = (0..=TOP_K)
+        .map(|rank| format!("rank-{rank:02}"))
+        .collect::<Vec<_>>();
+    let context = vector_fixture(ranked_ids.iter().cloned().enumerate().map(|(rank, id)| {
+        let distance = f32::from(u16::try_from(rank).expect("small fixture rank"));
+        (id, [1.0, 0.0, distance])
+    }));
 
     // Act
-    let full = from_stored_rows(&context, exact, exact, &QUERY, 3).expect("complete top-k");
-    let partial = from_stored_rows(&context, exact, &included_worse, &QUERY, 3)
+    let exact = vector_top_k_ids(&context);
+    let full = from_stored_rows(&context, &exact, &exact, &QUERY, TOP_K).expect("complete top-k");
+    let mut included_worse = exact.clone();
+    included_worse[TOP_K - 1].clone_from(&ranked_ids[TOP_K]);
+    let partial = from_stored_rows(&context, &exact, &included_worse, &QUERY, TOP_K)
         .expect("score distinct results");
 
     // Assert
+    assert_eq!(exact, ranked_ids[..TOP_K]);
     assert_eq!(full.at_k.to_bits(), 1.0_f64.to_bits());
-    assert!((partial.at_k - 2.0 / 3.0).abs() < f64::EPSILON);
+    assert_eq!(full.at_k.to_bits(), full.strict_id_at_k.to_bits());
+    assert_eq!(partial.at_k.to_bits(), (19.0_f64 / 20.0).to_bits());
     assert_eq!(partial.at_k.to_bits(), partial.strict_id_at_k.to_bits());
 }
 

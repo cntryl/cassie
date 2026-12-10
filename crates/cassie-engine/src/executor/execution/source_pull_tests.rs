@@ -14,6 +14,160 @@ fn fixture() -> Cassie {
 }
 
 #[test]
+fn should_explain_generated_sources_with_explicit_or_implicit_aliases() {
+    // Arrange
+    let cassie = fixture();
+    let session = cassie.create_session("tester", None);
+    let queries = [
+        "SELECT value FROM generate_series(1,40) s(value) WHERE value % 2 = 0 LIMIT 16",
+        "SELECT generate_series FROM generate_series(1,40) WHERE generate_series % 2 = 0 LIMIT 16",
+    ];
+    let expected = (2_i64..=32)
+        .step_by(2)
+        .map(|value| vec![Value::Int64(value)])
+        .collect::<Vec<_>>();
+
+    for sql in queries {
+        // Act
+        let (result, advances) = super::source_set_function::probe::run(None, || {
+            cassie.execute_sql(&session, sql, vec![])
+        });
+        let diagnostics = generated_explain(&cassie, &session, sql);
+
+        // Assert
+        assert_eq!(
+            result.expect("ordinary generated page").rows(),
+            expected,
+            "{sql}"
+        );
+        assert_eq!(advances, 32, "{sql}");
+        assert_explain_labels(&diagnostics, "table_function", "table-function");
+    }
+}
+
+#[test]
+fn should_keep_aliased_values_or_subqueries_on_their_existing_explain_path() {
+    // Arrange
+    let cassie = fixture();
+    let session = cassie.create_session("tester", None);
+    let queries = [
+        "SELECT n FROM (VALUES (2), (4)) v(n) LIMIT 1",
+        "SELECT n FROM (SELECT n FROM generate_series(1,4) s(n)) d WHERE n > 1 LIMIT 1",
+    ];
+
+    for sql in queries {
+        // Act
+        let result = cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("ordinary alias result");
+        let diagnostics = generated_explain(&cassie, &session, sql);
+
+        // Assert
+        assert_eq!(result.rows(), &[vec![Value::Int64(2)]], "{sql}");
+        assert_explain_labels(&diagnostics, "unknown", "unsupported-plan-shape");
+    }
+}
+
+#[test]
+fn should_keep_a_zero_limit_generated_source_unopened() {
+    // Arrange
+    let cassie = fixture();
+    let session = cassie.create_session("tester", None);
+    let sql = "SELECT value FROM generate_series(1,40,0) s(value) LIMIT 0";
+
+    // Act
+    let (result, advances) =
+        super::source_set_function::probe::run(None, || cassie.execute_sql(&session, sql, vec![]));
+    let diagnostics = generated_explain(&cassie, &session, sql);
+
+    // Assert
+    assert!(result
+        .expect("zero limit skips even an invalid step")
+        .rows()
+        .is_empty());
+    assert_eq!(advances, 0);
+    assert_explain_labels(&diagnostics, "table_function", "table-function");
+}
+
+#[test]
+fn should_order_the_complete_generated_input_before_limiting() {
+    // Arrange
+    let cassie = fixture();
+    let session = cassie.create_session("tester", None);
+    let sql =
+        "SELECT value FROM pg_catalog.generate_series(1,6) s(value) ORDER BY value DESC LIMIT 2";
+
+    // Act
+    let (result, advances) =
+        super::source_set_function::probe::run(None, || cassie.execute_sql(&session, sql, vec![]));
+    let analyze = cassie
+        .explain_sql_with_cancellation_converted(
+            &session,
+            &format!("EXPLAIN ANALYZE {sql}"),
+            vec![],
+            &QueryCancellationHandle::new(),
+            |output, _| Ok(output.into_parts().1),
+        )
+        .expect("structured EXPLAIN ANALYZE");
+
+    // Assert
+    assert_eq!(
+        result.expect("ordered generated page").rows(),
+        &[vec![Value::Int64(6)], vec![Value::Int64(5)]]
+    );
+    assert_eq!(advances, 6);
+    assert_eq!(analyze.summary().access_path, "table_function");
+    assert_eq!(analyze.diagnostics().access_path_reason, "table-function");
+    assert_eq!(analyze.analyze().expect("executed plan").actual_rows, 2);
+}
+
+fn generated_explain(
+    cassie: &Cassie,
+    session: &crate::app::CassieSession,
+    sql: &str,
+) -> (String, crate::app::QueryExplainPlan) {
+    let explanation = format!("EXPLAIN {sql}");
+    let text = cassie
+        .execute_sql(session, &explanation, vec![])
+        .expect("normal text EXPLAIN");
+    let [row] = text.rows() else {
+        panic!("expected one plan row");
+    };
+    let [Value::String(line)] = row.as_slice() else {
+        panic!("expected one text EXPLAIN column");
+    };
+    let plan = cassie
+        .explain_sql_with_cancellation_converted(
+            session,
+            &explanation,
+            vec![],
+            &QueryCancellationHandle::new(),
+            |output, _| Ok(output.into_parts().1),
+        )
+        .expect("normal structured EXPLAIN");
+    (line.clone(), plan)
+}
+
+fn assert_explain_labels(
+    (text, plan): &(String, crate::app::QueryExplainPlan),
+    access: &str,
+    reason: &str,
+) {
+    assert!(
+        text.split_whitespace()
+            .any(|field| field.strip_prefix("access_path=") == Some(access)),
+        "{text}"
+    );
+    assert!(
+        text.split_whitespace()
+            .any(|field| field.strip_prefix("access_path_reason=") == Some(reason)),
+        "{text}"
+    );
+    assert_eq!(plan.summary().access_path, access);
+    assert_eq!(plan.diagnostics().access_path_reason, reason);
+}
+
+#[test]
 fn should_stop_unnest_given_a_filtered_limit_when_two_rows_satisfy_the_consumer() {
     // Arrange
     let cassie = fixture();

@@ -132,8 +132,13 @@ fn should_reopen_the_https_pool_at_each_transport_phase_boundary() {
         .finish();
     // Keep tracing-core's multi-dispatcher path active while capturing. A
     // sibling without a local subscriber can be first to register a shared
-    // HTTP callsite, and the single-dispatcher path would cache its interest.
-    let _registration_anchor = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    // HTTP callsite. Keep the maximum level OFF while the anchor is the only
+    // registered dispatcher, so first registrations wait for the capture.
+    let _registration_anchor = tracing::Dispatch::new(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing_subscriber::filter::LevelFilter::OFF)
+            .finish(),
+    );
     let _trace_guard = tracing::subscriber::set_default(subscriber);
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {

@@ -1,12 +1,19 @@
 use std::path::PathBuf;
+use std::time::Instant;
 
 use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
+use cassie::runtime::QueryExecutionControls;
 
 use super::context::{
-    disk_context_with_temp_budget, BenchContext, ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
+    benchmark_data_dir_for_mode, configure_benchmark_environment, BenchContext,
+    BenchmarkStorageMode, ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
 };
 use super::scaling::assert_scaling_cassie_resource_bounds;
+
+#[path = "lifecycle/startup_seed.rs"]
+mod startup_seed;
+pub use startup_seed::{prepare_startup_context, publish_startup_cardinality};
 
 pub struct StartupFixture {
     data_dir: PathBuf,
@@ -17,13 +24,25 @@ pub struct StartupFixture {
 impl StartupFixture {
     /// Builds and closes the durable fixture outside the measured reopen path.
     pub fn new(label: &str, expected_rows: usize) -> Result<Self, CassieError> {
-        let context = disk_context_with_temp_budget(
-            label,
+        configure_benchmark_environment();
+        std::env::set_var("CASSIE_STORAGE_MODE", "local");
+        let fixture = Self {
+            data_dir: benchmark_data_dir_for_mode(label, BenchmarkStorageMode::Disk),
             expected_rows,
-            ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
-        )
-        .into_inner()?;
-        Ok(Self::from_context(context, expected_rows))
+            cleaned: false,
+        };
+        let mut config = CassieRuntimeConfig::from_env()
+            .map_err(|error| CassieError::Configuration(error.to_string()))?;
+        config.limits.query_memory_budget_bytes = ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES;
+        let cassie = Cassie::new_with_data_dir_and_config(&fixture.data_dir, config)?;
+        let context = BenchContext::start(cassie, fixture.data_dir.clone())?;
+        prepare_startup_context(&context, expected_rows)?;
+        let controls =
+            QueryExecutionControls::from_limits(&context.cassie.runtime().limits(), Instant::now());
+        publish_startup_cardinality(&context, expected_rows, &controls)?;
+        assert_persisted_boundaries(&context.cassie, expected_rows);
+        context.cassie.shutdown();
+        Ok(fixture)
     }
 
     #[must_use]

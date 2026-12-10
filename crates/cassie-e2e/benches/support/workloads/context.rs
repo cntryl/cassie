@@ -665,10 +665,17 @@ pub(super) fn prepare_collection(
 
     let schema = bench_document_schema();
     create_and_register_bench_collection(ctx, &schema)?;
+    populate_bench_collection(ctx, dataset_rows, index_options)
+}
+
+pub(super) fn populate_bench_collection(
+    ctx: &BenchContext,
+    dataset_rows: usize,
+    index_options: BenchIndexOptions,
+) -> Result<(), CassieError> {
     put_bench_documents(ctx, dataset_rows)?;
     create_bench_fulltext_index(ctx, index_options)?;
-    create_bench_scalar_indexes(ctx, index_options)?;
-    Ok(())
+    create_bench_scalar_indexes(ctx, index_options)
 }
 
 pub(super) fn bench_document_schema() -> Schema {

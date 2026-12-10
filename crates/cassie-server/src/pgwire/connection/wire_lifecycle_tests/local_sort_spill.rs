@@ -397,3 +397,36 @@ fn assert_error(messages: &[Frame], expected: &[u8]) {
 #[cfg(feature = "scratch-held-write-test-hooks")]
 #[path = "local_sort_spill/held_writer.rs"]
 mod held_writer;
+
+#[test]
+fn should_charge_the_retained_native_allowance_to_a_resumed_execute() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(None).await;
+        let mut owner = server.connect().await;
+        begin_sorted_portal(&mut owner).await;
+        let pressure = refuse_next_local_sort_workspace(&server.cassie);
+        assert_suspended(&execute(&mut owner, 1).await, 1);
+        drop(pressure);
+        assert!(server.run_count() > 0);
+        let _resume_pressure =
+            super::super::extended::refuse_sort_spill_resume_exposure_for_test(&server.cassie);
+
+        // Act
+        let refused = execute(&mut owner, 0).await;
+
+        // Assert
+        assert_error(&refused, b"C54000");
+        assert_eq!(
+            refused.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"EZ"
+        );
+        assert_eq!(server.run_count(), 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_ok());
+        server.stop().await;
+    });
+}

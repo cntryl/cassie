@@ -167,3 +167,63 @@ fn should_retire_a_native_writer_after_its_unreceived_cancel_handle_is_abandoned
         assert!(cassie.runtime().try_acquire_pgwire_sort_spill().is_ok());
     });
 }
+
+#[test]
+fn should_refuse_a_second_spill_on_the_same_connection_until_unlink() {
+    run_test(async {
+        // Arrange
+        let mut config = Server::config(None);
+        config.limits.pgwire_sort_spill.as_mut().unwrap().max_owners =
+            NonZeroUsize::new(2).unwrap();
+        let io = ScratchIo::default();
+        let server = Server::bind_with(config, |directory, config| {
+            open_local(directory, config, io.clone())
+        })
+        .await;
+        let mut owner = server.connect().await;
+        let mut gate = io.arm();
+        begin_sorted_portal(&mut owner).await;
+        let pressure = refuse_next_local_sort_workspace(&server.cassie);
+        send_execute(&mut owner, 1).await;
+        let path = phase("first owner write", gate.write_started()).await;
+        gate.release_write();
+        super::assert_suspended(&owner.through_ready().await, 1);
+        drop(pressure);
+
+        // Act
+        owner.simple(b"ROLLBACK\0").await;
+        super::assert_complete(&owner.through_ready().await, b"ROLLBACK\0");
+        let unlink = phase(
+            "owned retirement from transaction end",
+            gate.unlink_started(),
+        )
+        .await;
+        let runtime = server.cassie.runtime();
+        let other_instance_slot = runtime.try_acquire_pgwire_sort_spill().unwrap();
+        assert!(other_instance_slot.is_some());
+        drop(other_instance_slot);
+
+        owner.simple(b"BEGIN\0").await;
+        super::assert_complete(&owner.through_ready().await, b"BEGIN\0");
+        owner
+            .send(b'B', b"sorted\0ordered_stmt\0\0\0\0\0\0\0")
+            .await;
+        owner.send(b'S', &[]).await;
+        let rebound = owner.through_ready().await;
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let refused = super::execute(&mut owner, 1).await;
+        let old_is_live = unlink.is_dir();
+        gate.release_unlink();
+
+        // Assert
+        assert_eq!(
+            rebound.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"2Z"
+        );
+        assert_eq!(path.parent(), Some(unlink.as_path()));
+        assert!(old_is_live);
+        assert_error(&refused, b"C54000");
+        assert_error(&refused, b"Mconnection already owns a sorted spill");
+        phase("server shutdown", server.stop()).await;
+    });
+}

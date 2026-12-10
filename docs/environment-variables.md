@@ -327,6 +327,7 @@ later durability frontier.
 | `CASSIE_REST_MAX_SESSIONS_PER_USER` | Integer, minimum `1` | `16` | Active REST sessions allowed per normalized user. |
 | `CASSIE_REST_WRITE_TIMEOUT_MS` | Milliseconds, minimum `1` | `10000` | REST response-write idle timeout. |
 | `CASSIE_PGWIRE_WRITE_TIMEOUT_MS` | Milliseconds, minimum `1` | `10000` | Pgwire response-write idle timeout. |
+| `CASSIE_PGWIRE_LOG_STATEMENT_FAILURES` | Boolean | `false` | Emit rate-limited, redacted pgwire statement failure events. |
 | `CASSIE_PGWIRE_SORT_SPILL_MEMORY_BYTES` | Positive bytes | Unset | Memory allowance for each native ordered scratch owner. |
 | `CASSIE_PGWIRE_SORT_SPILL_DISK_BYTES` | Positive bytes | Unset | Private local disk allowance for each owner, including overlapping run merges. |
 | `CASSIE_PGWIRE_SORT_SPILL_MAX_OWNERS` | Positive owner count | Unset | Concurrent native ordered scratch owners per Cassie runtime. |

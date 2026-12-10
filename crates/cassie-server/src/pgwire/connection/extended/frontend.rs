@@ -1,5 +1,8 @@
 //! One extended-protocol message retains its operation through async output.
+use super::super::failure_event::FailureEvent;
+use super::super::failure_fingerprint::statement_shape;
 use super::super::frontend_input::DispatchAdmission;
+use super::super::state::DescribeTarget;
 use super::super::trace_parent::{prepared_marker, PREPARED_MARKER_NAME};
 use super::super::{read_accounted_frontend_message, readers::FrontendReadError};
 use super::{
@@ -99,6 +102,33 @@ async fn handle_trace_marker(
     ConnectionStep::Continue(HandshakeState::Ready)
 }
 
+fn statement_boundary(message: &FrontendMessage) -> Option<(&'static str, &'static str)> {
+    match message {
+        FrontendMessage::Parse { .. } => Some(("parse", "prepare")),
+        FrontendMessage::Bind { .. } => Some(("bind", "bind")),
+        FrontendMessage::Describe { .. } => Some(("describe", "describe")),
+        FrontendMessage::Execute { .. } => Some(("execute", "execute")),
+        _ => None,
+    }
+}
+
+fn prepared_shape(state: &SessionState, message: &FrontendMessage) -> Option<u64> {
+    let name = match message {
+        FrontendMessage::Bind { statement, .. } => statement,
+        FrontendMessage::Describe {
+            target: DescribeTarget::Statement,
+            name,
+        } => name,
+        FrontendMessage::Describe {
+            target: DescribeTarget::Portal,
+            name,
+        }
+        | FrontendMessage::Execute { portal: name, .. } => &state.portals.get(name)?.statement_name,
+        _ => return None,
+    };
+    statement_shape(state.prepared_statements.get(name)?.parsed.as_deref()?)
+}
+
 pub(in crate::pgwire::connection) async fn handle_frontend_message(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -160,6 +190,14 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
                 .get(..5)
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("copy "))
     );
+    let failure = statement_boundary(&message).and_then(|boundary| {
+        FailureEvent::start(
+            runtime,
+            || prepared_shape(state, &message),
+            || trace_parent.map(super::super::trace_parent::RemoteParent::context),
+        )
+        .map(|failure| (failure, boundary))
+    });
     let dispatched = dispatch_message(
         Arc::clone(&cassie),
         runtime,
@@ -175,6 +213,9 @@ pub(in crate::pgwire::connection) async fn handle_frontend_message(
         Ok(DispatchOutcome::Continue) => ConnectionStep::Continue(HandshakeState::Ready),
         Ok(DispatchOutcome::Break) => ConnectionStep::Break,
         Err(error) => {
+            if let Some((failure, boundary)) = failure {
+                failure.emit(session, boundary, error.pg_error.as_ref());
+            }
             if error.record_protocol_error {
                 runtime.record_pgwire_protocol_error();
             }

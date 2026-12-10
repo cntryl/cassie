@@ -426,6 +426,11 @@ fn transport_limits_from_env(
             defaults.rest_write_timeout_ms,
         )
         .max(1),
+        pgwire_log_statement_failures: parse_bool_from(
+            env_reader,
+            "CASSIE_PGWIRE_LOG_STATEMENT_FAILURES",
+            defaults.pgwire_log_statement_failures,
+        ),
         pgwire_write_timeout_ms: parse_u64_from(
             env_reader,
             "CASSIE_PGWIRE_WRITE_TIMEOUT_MS",

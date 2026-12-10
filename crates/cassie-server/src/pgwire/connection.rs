@@ -50,6 +50,8 @@ mod copy;
 mod errors;
 #[path = "connection/extended.rs"]
 mod extended;
+mod failure_event;
+mod failure_fingerprint;
 mod idle_timeout;
 mod overflow;
 pub(crate) use overflow::reject_too_many_connections;

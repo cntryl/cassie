@@ -254,6 +254,7 @@ pub struct CassieRuntimeLimits {
     pub rest_max_sessions_per_user: usize,
     pub rest_write_timeout_ms: u64,
     pub pgwire_write_timeout_ms: u64,
+    pub pgwire_log_statement_failures: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -409,6 +410,7 @@ impl Default for CassieRuntimeLimits {
             rest_max_sessions_per_user: 16,
             rest_write_timeout_ms: 10_000,
             pgwire_write_timeout_ms: 10_000,
+            pgwire_log_statement_failures: false,
         }
     }
 }

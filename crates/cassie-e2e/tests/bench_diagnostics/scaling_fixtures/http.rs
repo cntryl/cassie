@@ -130,6 +130,10 @@ fn should_reopen_the_https_pool_at_each_transport_phase_boundary() {
         ))
         .with_writer(move || TraceWriter(Arc::clone(&sink)))
         .finish();
+    // Keep tracing-core's multi-dispatcher path active while capturing. A
+    // sibling without a local subscriber can be first to register a shared
+    // HTTP callsite, and the single-dispatcher path would cache its interest.
+    let _registration_anchor = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _trace_guard = tracing::subscriber::set_default(subscriber);
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {

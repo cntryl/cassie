@@ -366,7 +366,7 @@ fn should_keep_the_existing_lease_when_an_accounted_vector_builder_fails() {
 }
 
 #[test]
-fn should_classify_equal_sized_local_and_shared_memory_refusals() {
+fn should_distinguish_equal_sized_request_memory_refusals() {
     // Arrange
     use super::RequestMemoryRefusal;
 

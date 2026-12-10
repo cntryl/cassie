@@ -25,6 +25,9 @@ mod prefix_top_k;
 #[path = "index_read/numeric_tests.rs"]
 mod numeric_tests;
 
+#[cfg(test)]
+mod range_top_k_tests;
+
 pub(super) fn execute_scalar_index_read(
     cassie: &Cassie,
     session: Option<&CassieSession>,

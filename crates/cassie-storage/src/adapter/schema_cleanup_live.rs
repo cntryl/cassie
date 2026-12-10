@@ -121,7 +121,8 @@ impl Midge {
         } else {
             DataReadTransaction::fresh(self.begin_adapter_tx(family, TransactionMode::ReadOnly)?)
         };
-        collect_scan(tx.scan(query).map_err(CassieError::from)?)
+        let scan = tx.scan(query).map_err(CassieError::from)?;
+        collect_scan(scan)
     }
 
     /// Completes a live marker while its exact database is still current.

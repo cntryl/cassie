@@ -44,7 +44,7 @@ pub(in crate::executor::execution) struct RowClaim {
 
 pub(in crate::executor::execution) struct AdmittedRows {
     pub(super) ids: BTreeSet<String>,
-    pub(super) expression_read: Arc<crate::app::StatementDataRead>,
+    pub(super) expression_read: Option<Arc<crate::app::StatementDataRead>>,
     pub(super) join: Option<AdmittedJoin>,
     _claim: Option<RowClaim>,
     _target_memory: QueryMemoryReservation,
@@ -189,6 +189,8 @@ fn admit(
     let Some(participation) = participation(cassie, session, admission_owner) else {
         return Ok(None);
     };
+    // An enclosing modifying WITH keeps its command-start read on the controls.
+    let inherited_read = controls.statement_read().is_some();
     let controls =
         super::super::entrypoints::statement_read_controls(cassie, Some(session), controls)?;
     let (ids, join) = select(&controls)?;
@@ -215,9 +217,19 @@ fn admit(
             },
         )?
     };
+    let returning_needs_read = match mutation {
+        RowMutation::Delete(statement) => {
+            super::super::exists_projection::contains(&statement.returning)
+        }
+        _ => true,
+    };
+    // Plain DELETE rechecks these IDs with a fresh commit cut and a newly captured
+    // staged overlay. Only expression or enclosing command reads retain this cut.
+    let expression_read = (inherited_read || join.is_some() || returning_needs_read)
+        .then(|| Arc::clone(controls.statement_read().expect("DML read owner")));
     Ok(Some(AdmittedRows {
         ids,
-        expression_read: Arc::clone(controls.statement_read().expect("DML read owner")),
+        expression_read,
         join,
         _claim: claim,
         _target_memory: target_memory,

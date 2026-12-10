@@ -369,6 +369,39 @@ fn should_preserve_character_padding_in_join_projections() {
 }
 
 #[test]
+fn should_describe_a_qualified_key_from_its_join_input() {
+    // Arrange
+    let queries = [
+        "SELECT t.k AS explicit_right FROM b LEFT JOIN t USING (k)",
+        "SELECT t.k AS explicit_right FROM b LEFT JOIN t ON b.k = t.k",
+    ];
+    let steps = CHARACTER_KEYS
+        .iter()
+        .map(|sql| statement(sql))
+        .chain(queries.into_iter().map(statement))
+        .collect();
+
+    // Act
+    let batches = run_script("join-qualified-key-descriptor", steps);
+
+    // Assert
+    assert!(batches[..CHARACTER_KEYS.len()]
+        .iter()
+        .all(|frames| wire::error_code(frames).is_none()));
+    for result in &batches[CHARACTER_KEYS.len()..] {
+        let description = result
+            .iter()
+            .find(|frame| frame.0 == b'T')
+            .expect("RowDescription");
+        let fields = wire::parse_row_description(&description.1);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].name, "explicit_right");
+        assert_eq!((fields[0].type_oid, fields[0].type_mod), (25, -1));
+        assert_rows(result, &[[Some("one")]]);
+    }
+}
+
+#[test]
 fn should_bind_a_merged_using_key_in_an_inner_query() {
     // Arrange
     let scalar = "SELECT k, (SELECT k), (SELECT k FROM (SELECT 'inner' AS k) i)                   FROM v LEFT JOIN t USING (k)";

@@ -141,23 +141,22 @@ fn keyed_rows(
             indexable_equality(cassie, request, expr).map(|(field, value)| (expr, field, value))
         })
         .collect::<Vec<_>>();
-    let probes = match composite_equality_probe(request, &equalities, controls)? {
-        Some(probe) => vec![probe],
-        None => {
-            let mut probes = Vec::new();
-            for (_, field, value) in &equalities {
-                if let Some(candidates) = probe_scalar_equality(
-                    cassie,
-                    request.session,
-                    request.table,
-                    (field, value.clone()),
-                    controls,
-                )? {
-                    probes.push(candidates);
-                }
+    let probes = if let Some(probe) = composite_equality_probe(request, &equalities, controls)? {
+        vec![probe]
+    } else {
+        let mut probes = Vec::new();
+        for (_, field, value) in &equalities {
+            if let Some(candidates) = probe_scalar_equality(
+                cassie,
+                request.session,
+                request.table,
+                (field, value.clone()),
+                controls,
+            )? {
+                probes.push(candidates);
             }
-            probes
         }
+        probes
     };
     let Some(ids) = intersect_ids(&probes) else {
         return Ok(None);

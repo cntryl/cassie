@@ -91,3 +91,79 @@ fn should_cancel_a_held_sort_writer_before_emitting_a_datarow() {
         phase("server shutdown", server.stop()).await;
     });
 }
+
+#[test]
+fn should_retire_a_native_writer_after_its_unreceived_cancel_handle_is_abandoned() {
+    run_test(async {
+        // Arrange
+        use super::super::super::worker_lease::with_drained_connection_lease;
+        use super::super::super::{extended::hold_sort_spill_handoff_for_test, run_connection};
+        use super::{seed, Directory};
+        use std::sync::Arc;
+        use tokio::{net::TcpListener, sync::Semaphore};
+
+        let config = Server::config(None);
+        let password = config.password.clone();
+        let directory = Directory(
+            std::env::temp_dir().join(format!("cassie-held-writer-{}", uuid::Uuid::new_v4())),
+        );
+        let io = ScratchIo::default();
+        let cassie = Arc::new(open_local(&directory.0, config.clone(), io.clone()).unwrap());
+        cassie.startup().unwrap();
+        seed(&cassie);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let slots = Arc::new(Semaphore::new(1));
+        let permit = Arc::clone(&slots).acquire_owned().await.unwrap();
+        let worker_cassie = Arc::clone(&cassie);
+        let waiter = tokio::spawn(async move {
+            let (socket, peer) = listener.accept().await.unwrap();
+            with_drained_connection_lease(permit, async move {
+                run_connection(socket, worker_cassie, config, None, false, peer.ip()).await;
+            })
+            .await;
+        });
+        let mut client = super::Client::connect(address, &password).await;
+        begin_sorted_portal(&mut client).await;
+        let _handoff = hold_sort_spill_handoff_for_test(&cassie);
+        let _pressure = refuse_next_local_sort_workspace(&cassie);
+        let mut fs_gate = io.arm();
+
+        // Act
+        send_execute(&mut client, 1).await;
+        let path = phase(
+            "native write after publishing the unreceived handle",
+            fs_gate.write_started(),
+        )
+        .await;
+        let mut native = NativeCancelProbe::install();
+        waiter.abort();
+        let aborted = waiter.await.unwrap_err().is_cancelled();
+        phase(
+            "native cancellation from dropped handoff",
+            native.requested(),
+        )
+        .await;
+        drop(native);
+        fs_gate.release_write();
+        let unlink = phase("unlink after dropped connection", fs_gate.unlink_started()).await;
+        let connection_held = slots.try_acquire().is_err();
+        let instance_held = cassie.runtime().try_acquire_pgwire_sort_spill().is_err();
+        fs_gate.release_unlink();
+        let permit = phase(
+            "listener lease released after native retirement",
+            slots.acquire(),
+        )
+        .await
+        .unwrap();
+
+        // Assert
+        assert!(aborted);
+        assert!(connection_held);
+        assert!(instance_held);
+        assert_eq!(path.parent(), Some(unlink.as_path()));
+        assert!(!unlink.exists());
+        assert_eq!(permit.num_permits(), 1);
+        assert!(cassie.runtime().try_acquire_pgwire_sort_spill().is_ok());
+    });
+}

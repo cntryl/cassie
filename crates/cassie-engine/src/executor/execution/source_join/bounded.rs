@@ -28,6 +28,10 @@ mod ordered;
 #[path = "bounded/indexed.rs"]
 mod indexed;
 
+#[path = "bounded/selective.rs"]
+mod selective;
+pub(in super::super) use selective::try_execute_selective_indexed_join;
+
 #[cfg(test)]
 #[path = "bounded/tests.rs"]
 mod tests;
@@ -68,12 +72,19 @@ struct IndexedJoinPlan {
     stream_scan_fields: Vec<String>,
 }
 
+struct IndexedFilter<'a> {
+    predicate: &'a Expr,
+    left_qualifier: &'a str,
+    right_qualifier: &'a str,
+}
+
 struct IndexedJoinSpec<'a> {
     left_collection: &'a str,
     right_collection: &'a str,
     on: &'a Expr,
     keys: &'a EquiJoinKeys,
     plan: &'a IndexedJoinPlan,
+    filter: Option<IndexedFilter<'a>>,
     output_budget: usize,
     traversal: crate::midge::adapter::RowTraversal,
 }
@@ -149,6 +160,7 @@ fn try_execute_indexed_bounded_inner_join_with_context(
             on: spec.on,
             keys: &keys,
             plan: &plan,
+            filter: None,
             output_budget,
             traversal: spec.traversal,
         },

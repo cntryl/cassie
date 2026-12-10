@@ -128,11 +128,12 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("runtime")
 }
 
-fn path_delta(before: &serde_json::Value, after: &serde_json::Value) -> [u64; 3] {
+fn path_delta(before: &serde_json::Value, after: &serde_json::Value) -> [u64; 4] {
     [
         ("joins", "left_input_rows_total"),
         ("joins", "right_input_rows_total"),
         ("read_paths", "collection_scan_rows"),
+        ("read_paths", "index_seek_scans"),
     ]
     .map(|(group, counter)| {
         after[group][counter].as_u64().expect(counter)
@@ -174,13 +175,20 @@ fn should_return_the_ordered_payload_page_given_a_ready_revision() {
         fixture.grow_unrelated_revision();
 
         // Act
+        let before = fixture.cassie.metrics();
         let populated = fixture.version("ready").await;
+        let join_work = path_delta(&before, &fixture.cassie.metrics());
         let empty = fixture.version("ready-empty").await;
         fixture.stop().await;
 
         // Assert
         assert_eq!(wire::error_code(&populated), None, "{populated:?}");
         assert_eq!(wire::error_code(&empty), None, "{empty:?}");
+        assert_eq!(join_work[..2], [2, 2]);
+        assert!(
+            join_work[3] >= 2,
+            "one indexed payload probe per matched link"
+        );
         let rows = wire::data_rows(&populated);
         assert_eq!(rows.len(), 3);
         for (id, row) in [1, 2].into_iter().zip(&rows) {

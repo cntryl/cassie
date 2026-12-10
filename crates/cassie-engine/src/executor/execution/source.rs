@@ -636,6 +636,13 @@ fn load_source_batches(
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
 ) -> SourceExecution {
+    if outer_row.is_none() {
+        if let Some(joined) =
+            source_join::try_execute_selective_indexed_join(env, plan, cte_context)?
+        {
+            return Ok(joined);
+        }
+    }
     // A lateral body keeps its own qualifiers (the binder only strips them
     // when no outer row is combined in), so its rows need qualified aliases.
     // Every plan reaches its source here, so a WHERE conjunct that guards a lateral

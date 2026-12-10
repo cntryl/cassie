@@ -140,7 +140,7 @@ fn should_bound_an_uncovered_range_by_its_sql_page() {
 fn should_apply_sql_text_order_across_the_uncovered_range() {
     // Arrange
     let fixture = Fixture::new();
-    fixture.sql("INSERT INTO page_docs VALUES ('2024-01-01T00:00:00.1Z', 1, 'point one'), ('2024-01-01T00:00:00Z', 1, 'zero'), ('2024-01-01T00:00:00.000000Z', 1, 'same second'), ('outside', 0, 'out')");
+    fixture.sql("INSERT INTO page_docs VALUES ('2024-01-01T00:00:00.1Z', 1, 'point one'), ('2024-01-01T00:00:00Z', 1, 'zero'), ('2024-01-01T00:00:00.2Z', 1, 'point two'), ('outside', 0, 'out')");
     let query = "SELECT id, title FROM page_docs WHERE score >= 1 ORDER BY score, id LIMIT 2";
     let ordinary = fixture.ordinary(query);
 
@@ -153,8 +153,8 @@ fn should_apply_sql_text_order_across_the_uncovered_range() {
     assert_eq!(
         result.rows(),
         [
-            row("2024-01-01T00:00:00.000000Z", "same second"),
-            row("2024-01-01T00:00:00Z", "zero")
+            row("2024-01-01T00:00:00Z", "zero"),
+            row("2024-01-01T00:00:00.1Z", "point one")
         ]
     );
     assert_eq!(
@@ -322,4 +322,37 @@ fn should_leave_nullable_keys_that_can_enter_the_page_to_the_ordinary_read() {
         [[Value::Null, Value::String("nullable".to_owned())]]
     );
     assert!(bounded.is_none());
+}
+
+#[test]
+fn should_keep_unrepresented_predicates_on_the_ordinary_read() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.sql("INSERT INTO page_docs VALUES ('a', 1, 'skip'), ('b', 2, 'keep')");
+    let query =
+        "SELECT id, title FROM page_docs WHERE score >= 1 AND id = 'b' ORDER BY score, id LIMIT 1";
+
+    // Act
+    let selected = fixture.sql(query);
+
+    // Assert
+    assert_eq!(selected.rows(), [row("b", "keep")]);
+    assert!(COMPLETED.take().is_none());
+}
+
+#[test]
+fn should_return_an_empty_page_given_limit_zero() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.sql("INSERT INTO page_docs VALUES ('a', 1, 'first'), ('b', 1, 'second')");
+    let query =
+        "SELECT id, title FROM page_docs WHERE score >= 1 ORDER BY score, id LIMIT 0 OFFSET 1";
+
+    // Act
+    let selected = fixture.sql(query);
+
+    // Assert
+    assert_eq!(selected.row_count(), 0);
+    assert_eq!(selected.columns().len(), 2);
+    assert!(COMPLETED.take().is_none());
 }

@@ -21,13 +21,12 @@ impl Midge {
         &self,
         collection: &str,
     ) -> Result<(), CassieError> {
+        let collection = self.canonical_collection_name(collection);
+        let database = crate::catalog::relation_database_name(&collection)
+            .unwrap_or_else(|| self.default_database.clone());
+        let family = self.database_family(&database)?.id();
         let controls = super::NativePublicationControlScope::current_request_controls();
-        for database in self.database_names() {
-            if let Some(controls) = controls.as_ref() {
-                controls.check_interruption()?;
-            }
-            let tx =
-                self.begin_raw_database_adapter_tx(&database, super::TransactionMode::ReadOnly)?;
+        let check = |tx: super::AdapterTransaction| -> Result<(), CassieError> {
             let mut scan = tx
                 .scan(&Query::new().prefix(Self::index_publication_prefix().into()))
                 .map_err(CassieError::from)?;
@@ -37,30 +36,26 @@ impl Midge {
                 .map_err(CassieError::from)?
                 .is_some()
             {
-                return Err(CassieError::Unsupported(
-                    "pending index publication requires sorted recovery before creating another index".to_owned(),
-                ));
+                return Err(CassieError::Transaction {
+                    kind: super::TransactionErrorKind::LockNotAvailable,
+                    message: format!(
+                        "database '{database}' has a pending index publication; retry after the active publication finishes, or restart for sorted recovery if the journal remains"
+                    ),
+                });
             }
+            Ok(())
+        };
+
+        // A private overlay cannot hide a durable journal. It can add a
+        // pending publication of its own in this same physical family.
+        if let Some(controls) = controls.as_ref() {
+            controls.check_interruption()?;
         }
-        let collection = self.canonical_collection_name(collection);
-        let database = crate::catalog::relation_database_name(&collection)
-            .unwrap_or_else(|| self.default_database.clone());
-        let tx = self.begin_database_adapter_tx(&database, super::TransactionMode::ReadOnly)?;
-        let mut scan = tx
-            .scan(&Query::new().prefix(Self::index_publication_prefix().into()))
-            .map_err(CassieError::from)?;
-        if scan
-            .next()
-            .transpose()
-            .map_err(CassieError::from)?
-            .is_some()
-        {
-            return Err(CassieError::Unsupported(
-                "pending index publication requires sorted recovery before creating another index"
-                    .to_owned(),
-            ));
+        check(self.begin_raw_adapter_tx(family, super::TransactionMode::ReadOnly)?)?;
+        if let Some(controls) = controls.as_ref() {
+            controls.check_interruption()?;
         }
-        Ok(())
+        check(self.begin_adapter_tx(family, super::TransactionMode::ReadOnly)?)
     }
 
     pub(super) fn has_prepared_index_publication(

@@ -648,6 +648,19 @@ fn parse_join_using_fields(raw: &str) -> Result<Vec<String>, SqlError> {
     let mut seen = std::collections::HashSet::new();
     for field in super::expr::split_csv(list) {
         let field = super::lexical::trim_separators(field);
+        if !field.starts_with('"') {
+            let mut token = field.chars();
+            let valid_start = token.next().is_some_and(|first| {
+                first.is_ascii_alphabetic()
+                    || first == '_'
+                    || (!first.is_ascii() && super::lexical::identifier_character(first))
+            });
+            if !valid_start || !token.all(super::lexical::identifier_character) {
+                return Err(SqlError::syntax(
+                    "JOIN USING requires column identifiers".into(),
+                ));
+            }
+        }
         let field = super::schema_identifiers::parse_column_reference(field)
             .map_err(|error| SqlError::syntax(error.to_string()))?;
         if field.is_empty() {
@@ -658,7 +671,7 @@ fn parse_join_using_fields(raw: &str) -> Result<Vec<String>, SqlError> {
         if !seen.insert(field.clone()) {
             return Err(SqlError::diagnostic(
                 "42701",
-                format!("column name "{field}" appears more than once in USING clause"),
+                format!(r#"column name "{field}" appears more than once in USING clause"#),
             ));
         }
         fields.push(field);

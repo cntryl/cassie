@@ -56,14 +56,11 @@ impl QueryExecutionControls {
         analyze: bool,
         execute: impl FnOnce(&Self) -> Result<T, CassieError>,
     ) -> Result<T, CassieError> {
-        // Admit the fixed observer and bounded error detail while the request still has headroom.
-        // Extremely small budgets may refuse the observer. Keep the statement's original outcome.
-        let Some(_diagnostics_memory) = analyze
-            .then(|| self.reserve_query_memory(512))
-            .and_then(Result::ok)
-        else {
+        if !analyze {
             return execute(self);
-        };
+        }
+        // Each analysis owns one fixed-size observer in the diagnostics path.
+        // Charging it to operator memory would change which requests fit.
         let observed = Self {
             partial_explain: Some(Arc::new(PartialExplain::default())),
             ..self.clone()
@@ -182,6 +179,41 @@ mod tests {
     use std::time::Instant;
 
     #[test]
+    fn should_preserve_memory_admission_at_the_query_budget_boundary() {
+        // Arrange
+        let controls = QueryExecutionControls::from_limits(
+            &CassieRuntimeLimits {
+                query_memory_budget_bytes: 1024,
+                ..CassieRuntimeLimits::default()
+            },
+            Instant::now(),
+        );
+        let reserve_through_boundary = |controls: &QueryExecutionControls| {
+            let mut owner = controls
+                .reserve_query_memory(1024)
+                .expect("whole budget fits");
+            owner.try_grow(1)
+        };
+
+        // Act
+        let original = controls.with_partial_explain(false, reserve_through_boundary);
+        let observed = controls.with_partial_explain(true, reserve_through_boundary);
+
+        // Assert
+        let Err(CassieError::ResourceLimit(original)) = original else {
+            panic!("expected original query memory refusal");
+        };
+        let Err(CassieError::Diagnostic(observed)) = observed else {
+            panic!("expected enriched query memory refusal");
+        };
+        assert_eq!(observed.message, original);
+        let detail = observed.detail.expect("partial snapshot");
+        assert!(detail.contains("current_bytes=1024"));
+        assert!(detail.contains("attempted_bytes=1 requested_total_bytes=1025 limit_bytes=1024"));
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    #[test]
     fn should_preserve_the_deepest_observed_phase_for_a_denied_growth() {
         // Arrange
         let controls = QueryExecutionControls::from_limits(
@@ -197,7 +229,7 @@ mod tests {
         let failure = controls.with_partial_explain(true, |observed| {
             observed.with_explain_phase(ExplainPhase::Execution, None, || {
                 observed.with_explain_phase(ExplainPhase::JoinPrepareRight, Some(3), || {
-                    let mut owner = observed.reserve_query_memory(512)?;
+                    let mut owner = observed.reserve_query_memory(1024)?;
                     owner.try_grow(1)
                 })
             })
@@ -232,7 +264,7 @@ mod tests {
         // Act
         let details = [ExplainPhase::Sort, ExplainPhase::JoinRetainOutput].map(|phase| {
             let failure = controls.with_partial_explain(true, |observed| {
-                observed.with_explain_phase(phase, Some(2), || observed.reserve_query_memory(513))
+                observed.with_explain_phase(phase, Some(2), || observed.reserve_query_memory(1025))
             });
             let Err(CassieError::Diagnostic(error)) = failure else {
                 panic!("expected partial diagnostic");
@@ -245,7 +277,7 @@ mod tests {
         assert!(details[1].contains("phase=retained_output operator=runtime_join"));
         for detail in details {
             assert!(detail.contains("completed_input_rows=2 completed_output_rows=0"));
-            assert!(detail.contains("current_bytes=512"));
+            assert!(detail.contains("current_bytes=0"));
             assert!(detail.len() <= 512);
         }
         assert_eq!(controls.current_query_memory_bytes(), 0);

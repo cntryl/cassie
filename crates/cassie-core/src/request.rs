@@ -619,9 +619,7 @@ fn reserve_tracker_memory(
                 .upgrade()
         }) {
             let error = refusal.into_budget_error();
-            let current = if tracker.shared.is_none()
-                && matches!(refusal, RequestMemoryRefusal::LocalLimit(_))
-            {
+            let current = if matches!(refusal, RequestMemoryRefusal::LocalLimit(_)) {
                 error.requested.checked_sub(bytes)
             } else {
                 None

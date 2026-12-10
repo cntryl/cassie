@@ -81,10 +81,12 @@ fn should_keep_a_zero_limit_generated_source_unopened() {
     let diagnostics = generated_explain(&cassie, &session, sql);
 
     // Assert
-    assert!(result
-        .expect("zero limit skips even an invalid step")
-        .rows()
-        .is_empty());
+    assert_eq!(
+        result
+            .expect("zero limit skips even an invalid step")
+            .rows(),
+        [] as [Vec<Value>; 0]
+    );
     assert_eq!(advances, 0);
     assert_explain_labels(&diagnostics, "table_function", "table-function");
 }

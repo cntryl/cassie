@@ -52,13 +52,14 @@ Every file under `tests/`, including support, fixtures, Python harness tests and
 | `tests/bench_diagnostics/replay_mode.rs` | test_module | 192 | 11 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/replay_mode.rs` |
 | `tests/bench_diagnostics/replay_read_ownership.rs` | test_module | 311 | 9 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/security/replay_read_ownership.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/analytics.rs` | test_module | 178 | 5 | bench_diagnostics | split_by_contract | `tests/bench_diagnostics/aggregates/core/analytics.rs`; `tests/bench_diagnostics/semantics/analytics.rs` |
+| `tests/bench_diagnostics/scaling_fixtures/ann_recall_tests.rs` | test_module | 131 | 5 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/ann_recall_tests.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/column.rs` | test_module | 101 | 3 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/column.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/http.rs` | test_module | 168 | 1 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/http.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/pgwire.rs` | test_module | 293 | 6 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/pgwire.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/scalar.rs` | test_module | 126 | 2 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/scalar.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/shared_query.rs` | test_module | 201 | 5 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/shared_query.rs` |
 | `tests/bench_diagnostics/scaling_fixtures/transport.rs` | test_module | 465 | 9 | bench_diagnostics | move_with_module_alias | `tests/bench_diagnostics/semantics/transport.rs` |
-| `tests/bench_diagnostics/scaling_fixtures.rs` | module_registration | 23 | 0 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures.rs` |
+| `tests/bench_diagnostics/scaling_fixtures.rs` | module_registration | 26 | 0 | bench_diagnostics | keep | `tests/bench_diagnostics/scaling_fixtures.rs` |
 | `tests/bench_diagnostics.rs` | cargo_target | 41 | 1 | bench_diagnostics | keep_harness_and_extract_tests | `tests/bench_diagnostics.rs`; `tests/bench_diagnostics/semantics/semantics.rs` |
 | `tests/bench_operations/artifacts/ann_recall.rs` | test_module | 258 | 5 | bench_operations | keep | `tests/bench_operations/artifacts/ann_recall.rs` |
 | `tests/bench_operations/artifacts/host_identity.rs` | test_module | 252 | 11 | bench_operations | keep | `tests/bench_operations/artifacts/host_identity.rs` |

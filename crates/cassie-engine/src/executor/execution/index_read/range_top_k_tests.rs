@@ -14,6 +14,8 @@ const PAGE: &str =
 const TOP: &str = "SELECT id, title FROM page_docs WHERE score >= 1 ORDER BY score, id LIMIT 1";
 const GUARD: Duration = Duration::from_secs(5);
 
+type ScopedCatalogHook = Box<dyn FnOnce(&crate::catalog::Catalog)>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Observation {
     pub(super) entries: usize,
@@ -23,12 +25,19 @@ pub(super) struct Observation {
 
 thread_local! {
     static BEFORE_FETCH: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    static BEFORE_SCHEMA: RefCell<Option<ScopedCatalogHook>> = RefCell::new(None);
     static COMPLETED: Cell<Option<Observation>> = const { Cell::new(None) };
     static FORCE_ORDINARY: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(super) fn force_ordinary() -> bool {
     FORCE_ORDINARY.get()
+}
+
+pub(super) fn before_schema(catalog: &crate::catalog::Catalog) {
+    if let Some(observer) = BEFORE_SCHEMA.with(|slot| slot.borrow_mut().take()) {
+        observer(catalog);
+    }
 }
 
 pub(super) fn before_fetch() {
@@ -356,4 +365,41 @@ fn should_return_an_empty_page_given_limit_zero() {
     assert_eq!(selected.row_count(), 0);
     assert_eq!(selected.columns().len(), 2);
     assert!(COMPLETED.take().is_none());
+}
+
+#[test]
+fn should_decline_a_projected_type_outside_the_pinned_range_schema() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.sql("INSERT INTO page_docs VALUES ('a', 1, 'original')");
+    let collection = fixture.cassie.midge.canonical_collection_name("page_docs");
+    let modeled_change = Rc::new(Cell::new(false));
+    let changed = Rc::clone(&modeled_change);
+    BEFORE_SCHEMA.with(|slot| {
+        slot.replace(Some(Box::new(move |catalog| {
+            // Ordinary SQL ALTER cannot pass the enclosing global catalogue
+            // read guard. Change only the scoped model after native capture.
+            catalog.set_collection_field_type(&collection, "title", crate::types::DataType::Jsonb);
+            assert_eq!(
+                catalog.field_type(&collection, "title"),
+                Some(crate::types::DataType::Jsonb)
+            );
+            changed.set(true);
+        })));
+    });
+    let specialized_fetch = Rc::new(Cell::new(false));
+    let fetched = Rc::clone(&specialized_fetch);
+    BEFORE_FETCH.with(|slot| {
+        slot.replace(Some(Box::new(move || fetched.set(true))));
+    });
+
+    // Act
+    let result = fixture.sql(TOP);
+    BEFORE_FETCH.with(|slot| slot.borrow_mut().take());
+
+    // Assert
+    assert!(modeled_change.get());
+    assert!(!specialized_fetch.get());
+    assert!(COMPLETED.take().is_none());
+    assert_eq!(result.row_count(), 1);
 }

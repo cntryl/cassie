@@ -97,6 +97,43 @@ fn should_refresh_an_hourly_integer_rollup_with_bounded_source_memory() {
 }
 
 #[test]
+fn should_keep_a_nullable_column_count_on_the_generic_rollup_path() {
+    // Arrange
+    let fixture = Fixture::with_count_argument("amount");
+    fixture.put([
+        (
+            Some("1-null-amount".to_owned()),
+            json!({"tenant": "baseline", "event_at": "2026-01-02T00:10:00Z", "amount": null}),
+        ),
+        (
+            Some("2-negative-amount".to_owned()),
+            json!({"tenant": "baseline", "event_at": "2026-01-02T00:20:00Z", "amount": -2}),
+        ),
+    ]);
+    let reference = fixture.reference_output();
+    let used_bounded = Rc::new(Cell::new(false));
+    let observed = Rc::clone(&used_bounded);
+    let _probe = RowProbe::install(move |_, _| {
+        observed.set(true);
+        None
+    });
+    let controls = controls(LOW_BUDGET);
+
+    // Act
+    fixture.refresh(&controls).unwrap();
+    let output = fixture.output();
+
+    // Assert
+    assert!(!used_bounded.get());
+    assert_eq!(output, reference);
+    assert_eq!(output.len(), 1);
+    let payload = output.values().next().unwrap();
+    assert_eq!(payload["total"], json!(2));
+    assert_eq!(payload["amount_sum"], json!(1));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
 fn should_preserve_the_rollup_when_a_late_source_read_is_canceled() {
     // Arrange
     let fixture = Fixture::new();
@@ -222,6 +259,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_count_argument("*")
+    }
+
+    fn with_count_argument(argument: &str) -> Self {
         let cassie = Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).unwrap();
         cassie.startup().unwrap();
         let session = cassie.create_session("root", None);
@@ -237,7 +278,7 @@ impl Fixture {
         )]);
         fixture.cassie.execute_sql(
             &session,
-            "CREATE ROLLUP bounded_rollup_hourly ON bounded_rollup_events USING time_bucket('1 hour', event_at) GROUP BY tenant AGGREGATES COUNT(*) AS total, SUM(amount) AS amount_sum",
+            &format!("CREATE ROLLUP bounded_rollup_hourly ON bounded_rollup_events USING time_bucket('1 hour', event_at) GROUP BY tenant AGGREGATES COUNT({argument}) AS total, SUM(amount) AS amount_sum"),
             vec![],
         ).unwrap();
         fixture

@@ -3,10 +3,10 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::app::{Cassie, CassieError, CassieSession, ExecutionMode};
+use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::executor::QueryResult;
-use crate::runtime::QueryExecutionControls;
+use crate::runtime::{ExecutionMode, QueryExecutionControls};
 use crate::types::Value;
 
 const PAGE: &str =
@@ -24,6 +24,11 @@ pub(super) struct Observation {
 thread_local! {
     static BEFORE_FETCH: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
     static COMPLETED: Cell<Option<Observation>> = const { Cell::new(None) };
+    static FORCE_ORDINARY: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) fn force_ordinary() -> bool {
+    FORCE_ORDINARY.get()
 }
 
 pub(super) fn before_fetch() {
@@ -60,6 +65,13 @@ impl Fixture {
 
     fn sql(&self, sql: &str) -> QueryResult {
         self.cassie.execute_sql(&self.session, sql, vec![]).unwrap()
+    }
+
+    fn ordinary(&self, query: &str) -> QueryResult {
+        FORCE_ORDINARY.set(true);
+        let result = self.cassie.execute_sql(&self.session, query, vec![]);
+        FORCE_ORDINARY.set(false);
+        result.expect("ordinary scalar range result")
     }
 
     fn limited(&self, query: &str, bytes: usize) -> (Result<QueryResult, CassieError>, usize) {
@@ -129,12 +141,11 @@ fn should_apply_sql_text_order_across_the_uncovered_range() {
     // Arrange
     let fixture = Fixture::new();
     fixture.sql("INSERT INTO page_docs VALUES ('2024-01-01T00:00:00.1Z', 1, 'point one'), ('2024-01-01T00:00:00Z', 1, 'zero'), ('2024-01-01T00:00:00.000000Z', 1, 'same second'), ('outside', 0, 'out')");
-    let ordinary = fixture
-        .sql("SELECT id, title FROM page_docs WHERE score + 0 >= 1 ORDER BY score, id LIMIT 2");
+    let query = "SELECT id, title FROM page_docs WHERE score >= 1 ORDER BY score, id LIMIT 2";
+    let ordinary = fixture.ordinary(query);
 
     // Act
-    let result =
-        fixture.sql("SELECT id, title FROM page_docs WHERE score >= 1 ORDER BY score, id LIMIT 2");
+    let result = fixture.sql(query);
     let selected = COMPLETED.take();
 
     // Assert
@@ -176,11 +187,7 @@ fn should_keep_ambiguous_complete_peers_on_the_ordinary_scalar_range() {
             )
             .unwrap();
     }
-    // This extra scalar output leaves the preprojection columns unchanged and
-    // selects the existing materialized scalar path.
-    let ordinary = fixture.sql(
-        "SELECT id, title, score + 0 FROM page_docs WHERE score >= 1 ORDER BY score, id LIMIT 1",
-    );
+    let ordinary = fixture.ordinary(TOP);
     let attempted = Rc::new(Cell::new(false));
     let observed = Rc::clone(&attempted);
     BEFORE_FETCH.with(|slot| {
@@ -197,7 +204,7 @@ fn should_keep_ambiguous_complete_peers_on_the_ordinary_scalar_range() {
     );
     assert!(COMPLETED.take().is_none());
     assert_eq!(result.row_count(), 1);
-    assert_eq!(result.rows()[0], ordinary.rows()[0][..2]);
+    assert_eq!(result.rows(), ordinary.rows());
 }
 
 #[test]

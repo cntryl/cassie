@@ -602,3 +602,105 @@ fn should_keep_a_captured_repeatable_read_outside_the_sort_spill_retry() {
         server.stop().await;
     });
 }
+
+#[test]
+fn should_reclaim_the_native_reader_before_close_complete() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(None).await;
+        let mut owner = server.connect().await;
+        begin_sorted_portal(&mut owner).await;
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+        assert_suspended(&execute(&mut owner, 1).await, 1);
+        assert!(server.run_count() > 0);
+
+        // Act
+        owner.send(b'C', b"Psorted\0").await;
+        owner.send(b'S', &[]).await;
+        let closed = owner.through_ready().await;
+
+        // Assert
+        assert_eq!(closed, [(b'3', vec![]), (b'Z', b"T".to_vec())]);
+        assert_eq!(server.run_count(), 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_ok());
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_release_a_suspended_sort_before_reusing_a_disconnected_listener_slot() {
+    run_test(async {
+        // Arrange
+        use super::{Pause, WorkerBoundary};
+        let mut config = Server::config(None);
+        config.limits.pgwire_max_connections = 1;
+        let server = Server::bind_with(config, |directory, config| {
+            Cassie::new_local_with_data_dir_and_config(directory, config)
+        })
+        .await;
+        let mut owner = server.connect().await;
+        begin_sorted_portal(&mut owner).await;
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+        let mut worker = Pause::install(
+            &server.cassie,
+            "pgwire_extended_query",
+            WorkerBoundary::Before,
+        );
+        send_execute(&mut owner, 1).await;
+        let slots = worker.wait().await.unwrap().upgrade().unwrap();
+        worker.release();
+        assert_suspended(&owner.through_ready().await, 1);
+        assert!(server.run_count() > 0);
+
+        // Act
+        drop(owner);
+        let permit = slots.acquire().await.unwrap();
+
+        // Assert
+        assert_eq!(permit.num_permits(), 1);
+        assert_eq!(server.run_count(), 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_ok());
+        drop(permit);
+        server.stop().await;
+    });
+}
+
+#[test]
+fn should_reclaim_a_sorted_portal_if_a_resumed_datarow_write_fails() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(None).await;
+        let mut owner = server.connect().await;
+        begin_sorted_portal(&mut owner).await;
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+        assert_suspended(&execute(&mut owner, 1).await, 1);
+        assert!(server.run_count() > 0);
+        let _failed_writer =
+            super::super::extended::fail_sort_spill_row_write_for_test(&server.cassie);
+
+        // Act
+        let refused = execute(&mut owner, 1).await;
+
+        // Assert
+        assert_error(&refused, b"C08P01");
+        assert_eq!(
+            refused.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"EZ"
+        );
+        assert_eq!(server.run_count(), 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_ok());
+        server.stop().await;
+    });
+}

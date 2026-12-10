@@ -227,3 +227,50 @@ fn should_refuse_a_second_spill_on_the_same_connection_until_unlink() {
         phase("server shutdown", server.stop()).await;
     });
 }
+
+#[test]
+fn should_reclaim_a_native_sort_on_statement_deadline_before_the_next_page() {
+    run_test(async {
+        // Arrange
+        let server = Server::bind(None).await;
+        let mut owner = server.connect().await;
+        begin_sorted_portal(&mut owner).await;
+        let _pressure = refuse_next_local_sort_workspace(&server.cassie);
+        super::assert_suspended(&super::execute(&mut owner, 1).await, 1);
+        assert!(server.run_count() > 0);
+        owner.simple(b"SET LOCAL statement_timeout = '2s'\0").await;
+        super::assert_complete(&owner.through_ready().await, b"SET\0");
+        let mut page = Pause::install(
+            &server.cassie,
+            "pgwire_sorted_portal_page",
+            WorkerBoundary::Before,
+        );
+        let mut native = NativeCancelProbe::install();
+
+        // Act
+        send_execute(&mut owner, 1).await;
+        phase("resumed blocking page", page.wait()).await;
+        phase(
+            "native cancellation at the statement deadline",
+            native.requested(),
+        )
+        .await;
+        drop(native);
+        page.release();
+        let expired = phase("timed out Execute", owner.through_ready()).await;
+
+        // Assert
+        assert_error(&expired, b"C57014");
+        assert_eq!(
+            expired.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+            *b"EZ"
+        );
+        assert_eq!(server.run_count(), 0);
+        assert!(server
+            .cassie
+            .runtime()
+            .try_acquire_pgwire_sort_spill()
+            .is_ok());
+        phase("server shutdown", server.stop()).await;
+    });
+}

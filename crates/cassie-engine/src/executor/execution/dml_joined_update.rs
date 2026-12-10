@@ -435,7 +435,7 @@ pub(super) fn execute_joined_delete(
         cassie,
         session,
         controls,
-        admitted.map(|rows| rows.expression_read.as_ref()),
+        admitted.and_then(|rows| rows.expression_read.as_deref()),
     )?;
     let schema = cassie.catalog.get_schema(&statement.table).ok_or_else(|| {
         QueryError::General(format!("collection '{}' not found", statement.table))

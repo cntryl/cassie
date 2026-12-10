@@ -449,6 +449,52 @@ fn should_delete_one_owner_within_a_shared_generation_after_staging_changes() {
 }
 
 #[test]
+fn should_delete_an_admitted_row_without_retaining_a_second_staged_snapshot() {
+    // Arrange
+    let fixture = fixture("keyed_delete_overlay_budget", Some(256 * 1024));
+    run(&fixture, "CREATE TABLE target (id INT NOT NULL)", vec![]);
+    run(&fixture, "CREATE INDEX target_id ON target (id)", vec![]);
+    run(&fixture, "INSERT INTO target VALUES (1), (2)", vec![]);
+    run(
+        &fixture,
+        "CREATE TABLE staged (id INT NOT NULL, payload TEXT)",
+        vec![],
+    );
+    run(&fixture, "BEGIN", vec![]);
+    let payload = "x".repeat(640);
+    for start in (1..=96).step_by(8) {
+        let values = (start..start + 8)
+            .map(|id| format!("({id}, '{payload}')"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        run(
+            &fixture,
+            &format!("INSERT INTO staged VALUES {values}"),
+            vec![],
+        );
+    }
+
+    // Act
+    let deleted = run(
+        &fixture,
+        "DELETE FROM target WHERE id = 1 RETURNING id",
+        vec![],
+    );
+    run(&fixture, "COMMIT", vec![]);
+
+    // Assert
+    assert_eq!(deleted.1, vec![vec![Value::Int64(1)]]);
+    assert_eq!(
+        fixture.rows("SELECT id FROM target"),
+        vec![vec![Value::Int64(2)]]
+    );
+    assert_eq!(
+        fixture.rows("SELECT COUNT(*) FROM staged"),
+        vec![vec![Value::Int64(96)]]
+    );
+}
+
+#[test]
 fn should_match_the_scan_path_for_float_signed_zero_keys() {
     // Arrange
     let fixture = fixture("keyed_signed_zero", None);

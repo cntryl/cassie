@@ -472,9 +472,11 @@ fn apply_autocommit_copy_rows(
     options.refresh_after_commit = false;
     let canonical = cassie.midge.canonical_collection_name(table);
     let writes = std::collections::BTreeMap::from([(table.to_owned(), operations)]);
-    let mut reports = cassie
-        .midge
-        .apply_borrowed_document_write_batches(&writes, &options, None)?;
+    let mut reports = cassie.midge.apply_borrowed_copy_write_batches(
+        &writes,
+        &options,
+        &controls.storage_request(),
+    )?;
     Ok(Some(reports.remove(&canonical).unwrap_or_default()))
 }
 

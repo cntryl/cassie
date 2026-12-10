@@ -32,6 +32,7 @@ impl Drop for Guard {
 /// # Panics
 /// Panics when the current thread already has an observer.
 #[doc(hidden)]
+#[must_use]
 pub fn observe(observer: impl FnMut(Boundary) + 'static) -> Guard {
     OBSERVER.with(|slot| {
         assert!(slot.replace(Some(Box::new(observer))).is_none());

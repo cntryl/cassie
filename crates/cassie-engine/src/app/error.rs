@@ -842,7 +842,18 @@ impl From<crate::sql::SqlError> for CassieError {
             crate::sql::SqlErrorKind::UndefinedObject => {
                 CassieError::from(DiagnosticError::new("42704", value.to_string()))
             }
-            crate::sql::SqlErrorKind::Unsupported => CassieError::Unsupported(value.to_string()),
+            crate::sql::SqlErrorKind::Unsupported => {
+                let error = CassieError::Unsupported(value.to_string());
+                if value.position().is_none() && value.detail().is_none() && value.hint().is_none()
+                {
+                    return error;
+                }
+                let mut diagnostic = DiagnosticError::new("0A000", error.to_string());
+                diagnostic.position = value.position();
+                diagnostic.detail = value.detail().map(str::to_owned);
+                diagnostic.hint = value.hint().map(str::to_owned);
+                diagnostic.into()
+            }
             crate::sql::SqlErrorKind::ResourceLimit => {
                 CassieError::ResourceLimit(value.to_string())
             }

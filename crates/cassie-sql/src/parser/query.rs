@@ -457,18 +457,22 @@ fn inherit_window_spec(base: WindowSpec, extension: WindowSpec) -> Result<Window
     ))
 }
 
-pub(super) fn parse_query_source(raw: &str) -> Result<QuerySource, SqlError> {
-    let raw = super::lexical::trim_separators(raw);
+pub(super) fn parse_query_source(input: &str) -> Result<QuerySource, SqlError> {
+    let raw = super::lexical::trim_separators(input);
+    parse_query_source_body(raw).map_err(|error| error.within(input, raw))
+}
+
+fn parse_query_source_body(raw: &str) -> Result<QuerySource, SqlError> {
     // A top-level comma is a cross join that binds more loosely than any JOIN.
     let items = super::expr::split_csv(raw);
     if items.len() > 1 {
         let mut items = items.into_iter();
         let first = items.next().unwrap_or_default();
-        let mut source = parse_query_source(first)?;
+        let mut source = parse_query_source(first).map_err(|error| error.within(raw, first))?;
         for item in items {
             source = QuerySource::Join {
                 left: Box::new(source),
-                right: Box::new(parse_query_source(item)?),
+                right: Box::new(parse_query_source(item).map_err(|error| error.within(raw, item))?),
                 kind: JoinKind::Cross,
                 on: Expr::BoolLiteral(true),
                 using: Vec::new(),
@@ -480,16 +484,18 @@ pub(super) fn parse_query_source(raw: &str) -> Result<QuerySource, SqlError> {
         let left = raw[..join.position].trim();
         let right = raw[join.end..].trim();
         return match join.kind {
-            SourceJoinKind::OuterApply => parse_apply_source(left, right, true),
-            SourceJoinKind::CrossApply => parse_apply_source(left, right, false),
+            SourceJoinKind::OuterApply => parse_apply_source(raw, left, right, true),
+            SourceJoinKind::CrossApply => parse_apply_source(raw, left, right, false),
             SourceJoinKind::Join(kind) if kind == JoinKind::Cross => Ok(QuerySource::Join {
-                left: Box::new(parse_query_source(left)?),
-                right: Box::new(parse_query_source(right)?),
+                left: Box::new(parse_query_source(left).map_err(|error| error.within(raw, left))?),
+                right: Box::new(
+                    parse_query_source(right).map_err(|error| error.within(raw, right))?,
+                ),
                 kind,
                 on: Expr::BoolLiteral(true),
                 using: Vec::new(),
             }),
-            SourceJoinKind::Join(kind) => parse_join_source(left, right, kind),
+            SourceJoinKind::Join(kind) => parse_join_source(raw, left, right, kind),
         };
     }
 
@@ -594,7 +600,8 @@ fn rightmost_join(raw: &str) -> Option<SourceJoinMatch> {
     rightmost
 }
 
-pub(super) fn parse_join_source(
+fn parse_join_source(
+    parent: &str,
     left: &str,
     right: &str,
     kind: JoinKind,
@@ -606,9 +613,16 @@ pub(super) fn parse_join_source(
             if on_clause.is_none_or(|(on_source, _)| source.len() < on_source.len()) =>
         {
             if !matches!(kind, JoinKind::Inner | JoinKind::Left) {
-                return Err(SqlError::unsupported(
-                    "USING requires an INNER or LEFT JOIN".into(),
-                ));
+                let start = super::lexical::separator_end(right, source.len());
+                return Err(
+                    SqlError::unsupported("USING requires an INNER or LEFT JOIN".into())
+                        .with_position(start)
+                        .with_guidance(
+                            "Cassie supports USING on INNER JOIN and LEFT JOIN.",
+                            "Use an explicit ON equality predicate for RIGHT or FULL JOIN.",
+                        )
+                        .within(parent, right),
+                );
             }
             (
                 source,
@@ -620,8 +634,8 @@ pub(super) fn parse_join_source(
         (None, _) => return Err(SqlError::new("JOIN requires ON predicate".into())),
     };
     Ok(QuerySource::Join {
-        left: Box::new(parse_query_source(left)?),
-        right: Box::new(parse_query_source(right)?),
+        left: Box::new(parse_query_source(left).map_err(|error| error.within(parent, left))?),
+        right: Box::new(parse_query_source(right).map_err(|error| error.within(parent, right))?),
         kind,
         on,
         using,
@@ -684,13 +698,16 @@ fn parse_join_using_fields(raw: &str) -> Result<Vec<String>, SqlError> {
     Ok(fields)
 }
 
-pub(super) fn parse_apply_source(
+fn parse_apply_source(
+    parent: &str,
     left: &str,
     right: &str,
     outer: bool,
 ) -> Result<QuerySource, SqlError> {
-    let left = parse_query_source(left)?;
-    let right = mark_source_lateral(parse_query_source(right)?);
+    let left = parse_query_source(left).map_err(|error| error.within(parent, left))?;
+    let right = mark_source_lateral(
+        parse_query_source(right).map_err(|error| error.within(parent, right))?,
+    );
 
     Ok(QuerySource::Join {
         left: Box::new(left),

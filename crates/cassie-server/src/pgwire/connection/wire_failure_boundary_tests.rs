@@ -334,7 +334,8 @@ fn replace_transaction(session: &CassieSession) {
 fn should_keep_the_replacement_healthy_after_a_simple_worker_error() {
     // Arrange
     let (cassie, session, mut state) = fixture();
-    let parsed = transactions::preflight(&cassie, &session, &["SELECT 1 / 0".into()]).unwrap();
+    let parsed =
+        transactions::preflight(&cassie, &session, &["SELECT 1 / 0".into()], &[0]).unwrap();
     let _hook = wire_failure_test_hooks::install(&cassie, replace_transaction);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

@@ -80,7 +80,10 @@ pub(super) async fn handle_simple_query(
     }
     state.reset_unnamed_query_objects(runtime);
     state.extended_cycle = transactions::ExtendedCycle::default();
-    let statements = match simple_query::split_admitted_query(&sql, &mut body_memory) {
+    let simple_query::SplitStatements {
+        text: statements,
+        character_offsets,
+    } = match simple_query::split_admitted_query(&sql, &mut body_memory) {
         Ok(statements) => statements,
         Err(error) => {
             return write_simple_query_split_error(runtime, write_half, state, &session, error)
@@ -108,7 +111,7 @@ pub(super) async fn handle_simple_query(
         }
     }
 
-    let parsed = match transactions::preflight(&cassie, &session, &statements) {
+    let parsed = match transactions::preflight(&cassie, &session, &statements, &character_offsets) {
         Ok(parsed) => parsed,
         Err(error) => {
             return write_simple_query_error(

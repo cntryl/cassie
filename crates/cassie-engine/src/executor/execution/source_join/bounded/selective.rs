@@ -102,10 +102,14 @@ impl<'a> Selected<'a> {
             right,
             kind: JoinKind::Inner,
             on,
+            using,
         } = &plan.source
         else {
             return None;
         };
+        if !using.is_empty() {
+            return None;
+        }
         let mut left = Relation::from_source(env, left)?;
         let mut right = Relation::from_source(env, right)?;
         let mut terms = Vec::new();

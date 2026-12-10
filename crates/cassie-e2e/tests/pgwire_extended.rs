@@ -159,6 +159,9 @@ mod pgwire_boolean_parameter_families;
 #[path = "pgwire_extended/transactions/transaction_boundaries.rs"]
 mod pgwire_transaction_boundaries;
 
+#[path = "pgwire_extended/joins/versioned_payload.rs"]
+mod versioned_payload;
+
 #[path = "pgwire_extended/copy/replayable_transactions.rs"]
 mod pgwire_copy_replayable_transactions;
 

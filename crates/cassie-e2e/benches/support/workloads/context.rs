@@ -30,6 +30,7 @@ mod construction;
 #[path = "context/recursive_cte.rs"]
 mod recursive_cte;
 
+pub use construction::scalar_context_in_dir_with_config;
 use construction::{
     context_with_index_options, context_with_index_options_and_runtime,
     context_with_index_options_in_dir_observing_open,
@@ -106,7 +107,7 @@ pub fn runtime() -> tokio::runtime::Runtime {
         .expect("benchmark runtime")
 }
 
-pub(super) fn configure_benchmark_environment() {
+pub(crate) fn configure_benchmark_environment() {
     if std::env::var_os("CASSIE_BENCH_DEPLOYMENT_PROFILE_ID").is_none() {
         std::env::set_var("CASSIE_STORAGE_MODE", "memory");
     }
@@ -184,14 +185,28 @@ fn scalar_context_with_runtime(
         dataset_rows,
         BenchIndexOptions::scalar(),
         |config| {
-            config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
-            config.limits.max_result_rows = max_result_rows;
-            if let Some(query_timeout_ms) = query_timeout_ms {
-                config.limits.query_timeout_ms = query_timeout_ms;
-            }
+            configure_scalar_runtime(
+                config,
+                query_memory_budget_bytes,
+                max_result_rows,
+                query_timeout_ms,
+            );
         },
         observe_open,
     ))
+}
+
+fn configure_scalar_runtime(
+    config: &mut CassieRuntimeConfig,
+    query_memory_budget_bytes: usize,
+    max_result_rows: usize,
+    query_timeout_ms: Option<u64>,
+) {
+    config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
+    config.limits.max_result_rows = max_result_rows;
+    if let Some(query_timeout_ms) = query_timeout_ms {
+        config.limits.query_timeout_ms = query_timeout_ms;
+    }
 }
 
 pub(super) fn scaling_query_context_in_dir(

@@ -12,14 +12,20 @@ use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 
 use super::pgwire::{pool_client_config, tracked_pool_connection};
-use super::transport_fixture::TransportFixture;
+use super::transport_fixture::{TransportFixture, TransportListeners};
 use super::workloads::{
-    http_transport_for_listener, pgwire_transport_simple_query, prepare_pgwire_client_pool,
+    http_transport_for_listener, http_transport_query, pgwire_transport_binary_query,
+    pgwire_transport_concurrent_connections, pgwire_transport_connection_churn,
+    pgwire_transport_extended_query, pgwire_transport_simple_query, prepare_pgwire_client_pool,
     runtime, BenchContext, PgwireTransportBenchContext, PGWIRE_SIMPLE_QUERY,
 };
 
 fn config() -> CassieRuntimeConfig {
-    let mut config = with_test_root_password(CassieRuntimeConfig::default());
+    with_test_root_password(config_without_password())
+}
+
+fn config_without_password() -> CassieRuntimeConfig {
+    let mut config = CassieRuntimeConfig::default();
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
     config
 }
@@ -55,6 +61,135 @@ fn run<T>(runtime: &Runtime, operation: impl std::future::Future<Output = T>) ->
             .await
             .expect("finish the transport fixture operation before the deadline")
     })
+}
+
+#[test]
+fn should_start_the_transport_fixture_with_an_empty_bootstrap_password() {
+    // Arrange
+    let runtime = runtime();
+    let directory = IsolatedDataDir::new("tier5-transport-empty-password");
+    let path = directory.path().join("transport");
+    let mut config = config_without_password();
+    assert_eq!(config.password.len(), 0);
+    let identity = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
+        .expect("HTTPS fixture identity");
+    config.rest_tls_cert_pem = Some(identity.cert.pem());
+    config.rest_tls_key_pem = Some(identity.signing_key.serialize_pem());
+
+    // Act
+    let fixture = TransportFixture::prepare_networked(
+        &runtime,
+        path.clone(),
+        None,
+        config,
+        &TransportListeners {
+            pgwire: true,
+            http: true,
+            pool_clients: Some(1),
+        },
+        |path, config, observe_open| {
+            let context = disk_context(path, &config, observe_open)?;
+            let values = (2..=20)
+                .map(|id| format!("('doc-{id}', 'title-1', 1)"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            context.cassie.execute_sql(
+                &context.session,
+                &format!("INSERT INTO bench_documents VALUES {values}"),
+                vec![],
+            )?;
+            Ok(context)
+        },
+    )
+    .expect("start the Tier 5 fixture with an empty configured password");
+    let native = Arc::downgrade(&fixture.storage.context().cassie.midge);
+    let pgwire = fixture.pgwire.as_ref().expect("owned PostgreSQL listener");
+    let pgwire_address = pgwire.listener_address();
+    let http = fixture.http.as_ref().expect("owned HTTP listener");
+    let http_address = http.listener_address();
+    let pool = fixture.client_pool.as_ref().expect("owned PostgreSQL pool");
+
+    // Assert
+    run(&runtime, async {
+        assert_eq!(
+            pgwire_transport_simple_query(
+                pgwire,
+                "SELECT id FROM bench_documents WHERE id = 'one' AND title = 'title-1' AND score = 1",
+            )
+            .await,
+            1
+        );
+        assert_eq!(pgwire_transport_extended_query(pgwire).await, 20);
+        assert_eq!(pgwire_transport_binary_query(pgwire).await, 20);
+        assert_eq!(pool.query(1).await, 20);
+        assert_eq!(pgwire_transport_connection_churn(pgwire).await, 20);
+        assert_eq!(pgwire_transport_concurrent_connections(pgwire, 1).await, 20);
+        assert_eq!(http_transport_query(http).await, 1);
+    });
+    fixture.shutdown().expect("retire the networked fixture");
+    assert!(native.upgrade().is_none(), "native storage remains owned");
+    assert!(TcpStream::connect(pgwire_address).is_err());
+    assert!(TcpStream::connect(http_address).is_err());
+    assert!(!path.exists(), "closed transport directory was retained");
+}
+
+#[test]
+fn should_preserve_the_supplied_transport_bootstrap_password() {
+    // Arrange
+    let runtime = runtime();
+    let directory = IsolatedDataDir::new("tier5-transport-supplied-password");
+    let password = uuid::Uuid::new_v4().to_string();
+    let config = CassieRuntimeConfig {
+        password: password.clone(),
+        ..config_without_password()
+    };
+
+    // Act
+    let fixture = TransportFixture::prepare_networked(
+        &runtime,
+        directory.path().join("transport"),
+        None,
+        config,
+        &TransportListeners {
+            pgwire: true,
+            http: false,
+            pool_clients: None,
+        },
+        |path, config, observe_open| disk_context(path, &config, observe_open),
+    )
+    .expect("start the configured Tier 5 fixture");
+    let pgwire = fixture.pgwire.as_ref().expect("owned PostgreSQL listener");
+    let client_config = tokio_postgres::Config::new()
+        .host("127.0.0.1")
+        .port(pgwire.listener_address().port())
+        .user("root")
+        .dbname("postgres")
+        .password(password)
+        .to_owned();
+
+    // Assert
+    run(&runtime, async {
+        let (client, driver) = client_config
+            .connect(tokio_postgres::NoTls)
+            .await
+            .expect("authenticate with the supplied password");
+        let driver = tokio::spawn(driver);
+        let row = client
+            .query_one(
+                "SELECT title, score FROM bench_documents WHERE id = 'one'",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, String>(0), "title-1");
+        assert_eq!(row.get::<_, i32>(1), 1);
+        drop(client);
+        driver
+            .await
+            .expect("join the configured client driver")
+            .expect("close the configured client driver");
+    });
+    fixture.shutdown().expect("retire the configured fixture");
 }
 
 #[test]

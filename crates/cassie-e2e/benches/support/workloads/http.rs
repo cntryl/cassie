@@ -169,6 +169,13 @@ impl HttpBenchServer {
 pub async fn http_transport_context(ctx: &BenchContext) -> Result<HttpBenchContext, CassieError> {
     let config = CassieRuntimeConfig::from_env()
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
+    http_transport_context_with_config(ctx, &config).await
+}
+
+pub async fn http_transport_context_with_config(
+    ctx: &BenchContext,
+    config: &CassieRuntimeConfig,
+) -> Result<HttpBenchContext, CassieError> {
     let addr = reserve_local_addr().map_err(|error| CassieError::Execution(error.to_string()))?;
     let shutdown = Arc::new(Shutdown::new());
     let task = tokio::spawn(cassie::rest::router::run_with_shutdown(
@@ -180,7 +187,7 @@ pub async fn http_transport_context(ctx: &BenchContext) -> Result<HttpBenchConte
         shutdown,
         task: Some(task),
     };
-    authenticate_http_transport(ctx, &config, &addr, server).await
+    authenticate_http_transport(ctx, config, &addr, server).await
 }
 
 #[cfg(test)]
@@ -251,6 +258,13 @@ fn build_http_client(secure: bool) -> Result<reqwest::Client, CassieError> {
 }
 
 impl HttpBenchContext {
+    #[cfg(test)]
+    pub(crate) fn listener_address(&self) -> std::net::SocketAddr {
+        self.listener
+            .parse()
+            .expect("HTTP fixture listener address")
+    }
+
     fn authorize(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         builder.header(reqwest::header::COOKIE, &self.session_cookie)
     }

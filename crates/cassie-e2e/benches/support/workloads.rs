@@ -48,12 +48,13 @@ pub use bound_sql::{
     time_series_window as bound_time_series_window, BoundBenchmarkSql,
 };
 pub use column_codec_context::*;
+pub(crate) use context::configure_benchmark_environment;
 pub use context::{
     benchmark_data_dir, column_batch_context, column_batch_context_in_dir,
     column_batch_context_with_limits, context, disk_context_with_temp_budget,
     execution_result_cache_context, lifecycle_disk_context_with_temp_budget, recursive_cte_context,
     replay_context, runtime, scalar_context, scalar_context_in_dir,
-    scalar_context_with_query_timeout, time_series_context,
+    scalar_context_in_dir_with_config, scalar_context_with_query_timeout, time_series_context,
     time_series_disk_context_with_temp_budget, unindexed_context,
     unindexed_context_with_query_timeout, unindexed_disk_context_with_temp_budget,
     worker_scaling_context, BenchContext, ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,

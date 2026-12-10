@@ -1,13 +1,23 @@
 use std::path::PathBuf;
 
 use cassie::app::{Cassie, CassieError};
+use cassie::config::CassieRuntimeConfig;
+use cassie_test_support::support_sql::with_test_root_password;
 use tokio::runtime::Runtime;
 
 use super::owned_benchmark_storage::OwnedBenchmarkStorage;
 use super::workloads::{
-    assert_scaling_resource_bounds, wait_for_pgwire_session_cleanup, BenchContext,
-    GeneratedHttpTlsMaterial, HttpBenchContext, PgwireClientPool, PgwireTransportBenchContext,
+    assert_scaling_resource_bounds, http_transport_context_with_config,
+    pgwire_transport_client_pool, pgwire_transport_for_context_with_config,
+    wait_for_pgwire_session_cleanup, BenchContext, GeneratedHttpTlsMaterial, HttpBenchContext,
+    PgwireClientPool, PgwireTransportBenchContext,
 };
+
+pub(super) struct TransportListeners {
+    pub(super) pgwire: bool,
+    pub(super) http: bool,
+    pub(super) pool_clients: Option<usize>,
+}
 
 pub(super) struct TransportFixture<'runtime> {
     runtime: &'runtime Runtime,
@@ -34,6 +44,48 @@ impl<'runtime> TransportFixture<'runtime> {
             http: None,
             storage,
         })
+    }
+
+    pub(super) fn prepare_networked(
+        runtime: &'runtime Runtime,
+        path: PathBuf,
+        generated_http_tls: Option<GeneratedHttpTlsMaterial>,
+        config: CassieRuntimeConfig,
+        listeners: &TransportListeners,
+        build: impl FnOnce(
+            PathBuf,
+            CassieRuntimeConfig,
+            &mut dyn FnMut(&Cassie),
+        ) -> Result<BenchContext, CassieError>,
+    ) -> Result<Self, CassieError> {
+        let config = if config.password.is_empty() {
+            with_test_root_password(config)
+        } else {
+            config
+        };
+        let mut fixture =
+            Self::prepare(runtime, path, generated_http_tls, |path, observe_open| {
+                build(path, config.clone(), observe_open)
+            })?;
+        let context = fixture.storage.context();
+        if listeners.pgwire || listeners.pool_clients.is_some() {
+            let pgwire =
+                runtime.block_on(pgwire_transport_for_context_with_config(context, &config))?;
+            fixture.pgwire = Some(pgwire);
+            if let Some(clients) = listeners.pool_clients {
+                let pgwire = fixture
+                    .pgwire
+                    .as_ref()
+                    .expect("client sweep pgwire listener");
+                fixture.client_pool =
+                    Some(runtime.block_on(pgwire_transport_client_pool(pgwire, clients))?);
+            }
+        }
+        if listeners.http {
+            fixture.http =
+                Some(runtime.block_on(http_transport_context_with_config(context, &config))?);
+        }
+        Ok(fixture)
     }
 
     fn shutdown_transports(&mut self) -> Result<(), CassieError> {

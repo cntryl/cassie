@@ -1011,7 +1011,7 @@ retain honest non-stationary throughput evidence without weakening its endurance
 
 ## Complete Artifact Manifest
 
-A complete-suite artifact contains one run ID, commit, toolchain, profile, and unfiltered result set for the full declared owner registry. The validator rejects missing or extra owners, mixed run metadata, stale results, filtered artifacts, and fixture or evidence mismatches.
+A complete-suite artifact contains one run ID, commit, toolchain, sample profile, and unfiltered result set for the full declared timed owner registry. The validator rejects missing or extra owners, mixed run metadata, stale results, filtered artifacts, and fixture or evidence mismatches. The registry preflight compares the timed owners and tiers against this manifest. The [mixed time-series qualification](time-series-mixed-workload-qualification.md) uses its own campaign and evidence.
 
 The default Tier 1-4 manifest also sums owner wall time and panics when that total exceeds 900 seconds. Owner wall time includes setup and measurement, while the artifact retains their separate durations for diagnosis.
 
@@ -1106,10 +1106,13 @@ fixed 64 MiB query budget. Its fixture scale is `graph-topology-axes`, not a
 synthetic 10k/100k row label. Default scenario-to-profile selection uses this
 profile only for a valid Tier 5/Batch/Scaling scenario matching one of the nine
 exact owner/workload/scale/mapped-row tuples above; existing generic profile
-selection stays unchanged. The graph owner rejects any explicit deployment
-profile other than this one, so a forced-memory run cannot emit disk-profile
-metadata. The assembler must summarize all nine emitted scenario artifacts as
-well as running them before claiming the artifact contract passed.
+selection stays unchanged. The launcher assigns the topology deployment
+profile to this owner and retains the campaign run identity and actual host
+metadata. The graph runner and complete-suite validator require this value
+when an explicit deployment profile is present. Direct Cargo runs can still
+use the implicit topology profile. The assembler must summarize all nine
+emitted scenario artifacts as well as running them before claiming the artifact
+contract passed.
 
 For a local diagnostic run, pass its complete graph-owner JSON artifact to:
 

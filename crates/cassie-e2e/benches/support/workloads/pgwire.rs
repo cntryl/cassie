@@ -28,7 +28,7 @@ use tokio_postgres::NoTls;
 use uuid::Uuid;
 
 use super::context::{BenchContext, QueryBreakdownMicros, ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES};
-use super::pgwire_listener::{self, PgwireListener};
+use super::pgwire_listener::{PgwireClientConfig, PgwireListener};
 
 pub const PGWIRE_SIMPLE_QUERY: &str =
     "SELECT id, title FROM bench_documents ORDER BY id ASC LIMIT 20";
@@ -48,6 +48,7 @@ const PGWIRE_CANCELLATION_DEADLINE: Duration = Duration::from_secs(5);
 
 pub struct PgwireTransportBenchContext {
     cassie: Arc<Cassie>,
+    client_config: Arc<PgwireClientConfig>,
     client: Option<Mutex<tokio_postgres::Client>>,
     extended_statement: tokio_postgres::Statement,
     portal_statement: tokio_postgres::Statement,
@@ -127,6 +128,11 @@ impl Drop for PgwireTransportBenchContext {
 }
 
 impl PgwireTransportBenchContext {
+    #[cfg(test)]
+    pub(crate) fn listener_address(&self) -> std::net::SocketAddr {
+        (std::net::Ipv4Addr::LOCALHOST, self.server.port()).into()
+    }
+
     #[cfg(test)]
     pub async fn start_for_listener(
         listener: tokio::net::TcpListener,
@@ -210,12 +216,19 @@ pub async fn pgwire_transport_context(
 pub async fn pgwire_transport_for_context(
     ctx: &BenchContext,
 ) -> Result<PgwireTransportBenchContext, CassieError> {
-    let client_config = CassieRuntimeConfig::from_env()
+    let config = CassieRuntimeConfig::from_env()
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
+    pgwire_transport_for_context_with_config(ctx, &config).await
+}
+
+pub async fn pgwire_transport_for_context_with_config(
+    ctx: &BenchContext,
+    config: &CassieRuntimeConfig,
+) -> Result<PgwireTransportBenchContext, CassieError> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|error| CassieError::Execution(error.to_string()))?;
-    start_pgwire_transport(listener, ctx.cassie.clone(), &client_config).await
+    start_pgwire_transport(listener, ctx.cassie.clone(), config).await
 }
 
 async fn start_pgwire_transport(
@@ -250,6 +263,7 @@ async fn start_pgwire_transport(
         .await?;
     Ok(PgwireTransportBenchContext {
         cassie,
+        client_config: Arc::new(PgwireClientConfig::new(server.port(), client_config)),
         client: Some(Mutex::new(client)),
         extended_statement,
         portal_statement,
@@ -266,7 +280,7 @@ pub async fn pgwire_transport_client_pool(
     prepare_pgwire_client_pool(
         client_count,
         "SELECT id FROM bench_documents WHERE score >= $1 LIMIT 20",
-        async || connect_pgwire_client(ctx.server.port()).await,
+        async || ctx.client_config.connect().await,
     )
     .await
 }
@@ -526,7 +540,9 @@ pub async fn pgwire_transport_binary_query(ctx: &PgwireTransportBenchContext) ->
 }
 
 pub async fn pgwire_transport_connection_churn(ctx: &PgwireTransportBenchContext) -> usize {
-    let (client, connection) = connect_pgwire_client(ctx.server.port())
+    let (client, connection) = ctx
+        .client_config
+        .connect()
         .await
         .expect("connect churn pgwire client");
     let rows = client
@@ -546,9 +562,10 @@ pub async fn pgwire_transport_concurrent_connections(
 ) -> usize {
     let mut tasks = tokio::task::JoinSet::new();
     for index in 0..concurrency.max(1) {
-        let port = ctx.server.port();
+        let client_config = Arc::clone(&ctx.client_config);
         tasks.spawn(async move {
-            let (client, connection) = connect_pgwire_client(port)
+            let (client, connection) = client_config
+                .connect()
                 .await
                 .expect("connect concurrent pgwire client");
             let score = i32::try_from(index % 16).expect("benchmark score should fit i32");
@@ -651,14 +668,6 @@ pub async fn pgwire_concurrent_connections(ctx: &BenchContext, concurrency: usiz
         messages += result.expect("pgwire connection task");
     }
     std::hint::black_box(messages)
-}
-
-async fn connect_pgwire_client(
-    port: u16,
-) -> Result<(tokio_postgres::Client, tokio::task::JoinHandle<()>), CassieError> {
-    let config = CassieRuntimeConfig::from_env()
-        .map_err(|error| CassieError::Configuration(error.to_string()))?;
-    pgwire_listener::connect_client(port, &config).await
 }
 
 struct BinaryPgwireClient {

@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use cassie::config::CassieRuntimeConfig;
 use cassie::types::Value;
 
 const PGWIRE_QUERY_SQL: &str =
@@ -18,7 +19,7 @@ mod transport_fixture;
 #[path = "support/workloads.rs"]
 mod workloads;
 
-use transport_fixture::TransportFixture;
+use transport_fixture::{TransportFixture, TransportListeners};
 
 const OWNER: &str = "tier5_scaling_transport";
 
@@ -337,44 +338,33 @@ fn prepare_transport_fixture<'runtime>(
     } else {
         None
     };
+    workloads::configure_benchmark_environment();
+    let runtime_config = CassieRuntimeConfig::from_env().expect("transport configuration");
     let path = workloads::benchmark_data_dir(&format!("tier5-transport-{scale}"));
-    let mut fixture =
-        TransportFixture::prepare(runtime, path, generated_http_tls, |path, observe_open| {
-            runtime.block_on(workloads::scalar_context_in_dir(
+    let listeners = TransportListeners {
+        pgwire: requirements.pgwire() || requirements.churn() || requirements.legacy_pgwire(),
+        http: requirements.http() || requirements.legacy_http(),
+        pool_clients: requirements.max_clients,
+    };
+    let fixture = TransportFixture::prepare_networked(
+        runtime,
+        path,
+        generated_http_tls,
+        runtime_config,
+        &listeners,
+        |path, config, observe_open| {
+            workloads::scalar_context_in_dir_with_config(
                 path,
                 rows,
                 workloads::ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
                 rows.max(1),
+                config,
                 observe_open,
-            ))
-        })
-        .expect("transport scaling fixture");
+            )
+        },
+    )
+    .expect("transport scaling fixture");
     let context = fixture.storage.context();
-    let pgwire_needed = requirements.pgwire()
-        || requirements.churn()
-        || requirements.legacy_pgwire()
-        || requirements.max_clients.is_some();
-    fixture.pgwire = pgwire_needed.then(|| {
-        runtime
-            .block_on(workloads::pgwire_transport_for_context(context))
-            .expect("pgwire scaling listener")
-    });
-    fixture.client_pool = requirements.max_clients.map(|clients| {
-        runtime
-            .block_on(workloads::pgwire_transport_client_pool(
-                fixture
-                    .pgwire
-                    .as_ref()
-                    .expect("client sweep pgwire listener"),
-                clients,
-            ))
-            .expect("prepare persistent pgwire client pool")
-    });
-    fixture.http = (requirements.http() || requirements.legacy_http()).then(|| {
-        runtime
-            .block_on(workloads::http_transport_context(context))
-            .expect("HTTP scaling listener")
-    });
     let setup_time = setup_started.elapsed();
     let pgwire = requirements.pgwire().then(|| {
         query_preflight(

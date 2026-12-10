@@ -182463,11 +182463,11 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/joins/versioned_payload.rs::should_skip_unrelated_payloads_given_a_missing_revision",
-      "name": "should_skip_unrelated_payloads_given_a_missing_revision",
+      "id": "tests/pgwire_extended/joins/versioned_payload.rs::should_skip_unrelated_payloads_given_a_missing_revision_with_default_join_settings",
+      "name": "should_skip_unrelated_payloads_given_a_missing_revision_with_default_join_settings",
       "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
-      "line": 145,
-      "end_line": 168,
+      "line": 147,
+      "end_line": 170,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -182475,7 +182475,7 @@
       "instances": [
         {
           "suite": "pgwire_extended",
-          "name": "versioned_payload::should_skip_unrelated_payloads_given_a_missing_revision"
+          "name": "versioned_payload::should_skip_unrelated_payloads_given_a_missing_revision_with_default_join_settings"
         }
       ],
       "attributes": [
@@ -182497,8 +182497,8 @@
       "id": "tests/pgwire_extended/joins/versioned_payload.rs::should_return_the_ordered_payload_page_given_a_ready_revision",
       "name": "should_return_the_ordered_payload_page_given_a_ready_revision",
       "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
-      "line": 171,
-      "end_line": 205,
+      "line": 173,
+      "end_line": 207,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -182528,8 +182528,8 @@
       "id": "tests/pgwire_extended/joins/versioned_payload.rs::should_recover_given_an_over_budget_payload_read",
       "name": "should_recover_given_an_over_budget_payload_read",
       "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
-      "line": 208,
-      "end_line": 233,
+      "line": 210,
+      "end_line": 235,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -182559,8 +182559,8 @@
       "id": "tests/pgwire_extended/joins/versioned_payload.rs::should_read_the_qualified_scalar_table_given_a_same_named_empty_cte",
       "name": "should_read_the_qualified_scalar_table_given_a_same_named_empty_cte",
       "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
-      "line": 236,
-      "end_line": 270,
+      "line": 238,
+      "end_line": 272,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -392974,8 +392974,8 @@
       "current_file": "tests/pgwire_extended/joins/versioned_payload.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 270,
-      "sha256": "47651a94fbc2abf63c9dbef9eb3ec28145b22aad769956e25f7a0b7ef793f944",
+      "lines": 272,
+      "sha256": "842539fde2545e28f52843a0033f14b71cf70b9f92087484eb29a70266323e89",
       "test_declarations": 4,
       "registered_suites": [
         "pgwire_extended"

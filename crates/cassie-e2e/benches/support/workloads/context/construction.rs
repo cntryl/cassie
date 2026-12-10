@@ -4,8 +4,8 @@ use cassie::app::{Cassie, CassieError};
 use cassie::config::CassieRuntimeConfig;
 
 use super::{
-    benchmark_data_dir_for_mode, configure_benchmark_environment, prepare_collection, BenchContext,
-    BenchIndexOptions, BenchmarkStorageMode,
+    benchmark_data_dir_for_mode, configure_benchmark_environment, configure_scalar_runtime,
+    prepare_collection, BenchContext, BenchIndexOptions, BenchmarkStorageMode,
 };
 
 pub(super) fn context_with_index_options(
@@ -63,10 +63,48 @@ pub(super) fn context_with_index_options_in_dir_observing_open(
     let mut config = CassieRuntimeConfig::from_env()
         .map_err(|error| CassieError::Configuration(error.to_string()))?;
     configure(&mut config);
+    context_with_index_options_in_dir_configured(
+        dir,
+        dataset_rows,
+        index_options,
+        config,
+        observe_open,
+    )
+}
 
+fn context_with_index_options_in_dir_configured(
+    dir: PathBuf,
+    dataset_rows: usize,
+    index_options: BenchIndexOptions,
+    config: CassieRuntimeConfig,
+    observe_open: impl FnOnce(&Cassie),
+) -> Result<BenchContext, CassieError> {
     let cassie = Cassie::new_with_data_dir_and_config(&dir, config)?;
     observe_open(&cassie);
     let ctx = BenchContext::start(cassie, dir)?;
     prepare_collection(&ctx, dataset_rows, index_options)?;
     Ok(ctx)
+}
+
+pub fn scalar_context_in_dir_with_config(
+    path: PathBuf,
+    dataset_rows: usize,
+    query_memory_budget_bytes: usize,
+    max_result_rows: usize,
+    mut config: CassieRuntimeConfig,
+    observe_open: impl FnOnce(&Cassie),
+) -> Result<BenchContext, CassieError> {
+    configure_scalar_runtime(
+        &mut config,
+        query_memory_budget_bytes,
+        max_result_rows,
+        None,
+    );
+    context_with_index_options_in_dir_configured(
+        path,
+        dataset_rows,
+        BenchIndexOptions::scalar(),
+        config,
+        observe_open,
+    )
 }

@@ -6,7 +6,7 @@ use super::{
     resume_suspended_portal, run_pgwire_blocking, streamable_portal_query, take_portal_execution,
     transaction_boundary, validate_prepared_result_types, write_completed_portal,
     write_empty_query_response, Arc, AsyncWrite, Cassie, CassieSession, ExtendedQueryError,
-    PreparedPortalRequest, PreparedStatement, RuntimeState, SessionState,
+    PortalExecution, PreparedPortalRequest, PreparedStatement, RuntimeState, SessionState,
     StreamingPortalPageRequest, SuspendedPortalRequest,
 };
 
@@ -138,7 +138,28 @@ async fn execute(
         return rerun_completed_portal(write_half, state, session, portal_name, command).await;
     }
 
-    let prepared = prepared_for_portal(state, &portal)?;
+    execute_fresh_portal(
+        cassie,
+        runtime,
+        write_half,
+        (state, session),
+        portal_name,
+        &portal,
+        (max_rows, first_execute),
+    )
+    .await
+}
+
+async fn execute_fresh_portal(
+    cassie: Arc<Cassie>,
+    runtime: &RuntimeState,
+    write_half: &mut (impl AsyncWrite + Unpin),
+    (state, session): (&mut SessionState, &CassieSession),
+    portal_name: &str,
+    portal: &PortalExecution,
+    (max_rows, first_execute): (usize, bool),
+) -> Result<(), ExtendedQueryError> {
+    let prepared = prepared_for_portal(state, portal)?;
     refresh_prepared_descriptor(&cassie, session, state, &prepared).await?;
     let Some(parsed) = prepared.parsed.as_deref().cloned() else {
         super::super::transactions::capture_and_validate_protocol_owner(session)
@@ -172,7 +193,7 @@ async fn execute(
                 state,
                 session,
                 portal_name,
-                portal: &portal,
+                portal,
                 prepared: &prepared,
                 max_rows,
                 rows_emitted: 0,
@@ -189,7 +210,7 @@ async fn execute(
         session,
         PreparedPortalRequest {
             portal_name,
-            portal: &portal,
+            portal,
             prepared: &prepared,
             parsed,
             max_rows,

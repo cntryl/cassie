@@ -341,9 +341,6 @@ async fn handle_describe(
     Ok(())
 }
 
-/// PostgreSQL refuses to describe a row-returning statement or portal while
-/// the transaction is aborted; statements without a result stay describable.
-
 async fn handle_close(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,

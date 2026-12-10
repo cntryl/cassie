@@ -1,4 +1,4 @@
-//! Spill output over the ordinary Execute and DataRow writers.
+//! Spill output over the ordinary Execute and `DataRow` writers.
 
 use std::future::Future;
 use std::sync::Arc;

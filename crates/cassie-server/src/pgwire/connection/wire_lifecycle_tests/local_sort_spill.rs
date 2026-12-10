@@ -340,7 +340,7 @@ fn assert_description(body: &[u8], formats: &[i16]) {
         assert_eq!(&metadata[16..18], format.to_be_bytes());
         fields = remaining;
     }
-    assert!(fields.is_empty());
+    assert_eq!(fields, [0_u8; 0]);
 }
 
 fn fitting_mixed_row(text: &[u8]) -> Vec<u8> {

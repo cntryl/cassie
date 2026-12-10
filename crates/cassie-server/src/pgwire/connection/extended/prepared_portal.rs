@@ -5,6 +5,9 @@ use super::{
     sorted_portal, transaction_boundary, Arc, AsyncWrite, Cassie, CassieSession, ExecutionMode,
     ExtendedQueryError, PortalExecution, PreparedStatement, RuntimeState, SessionState,
 };
+use crate::runtime::{
+    PgwireQueryCancellationGuard, QueryCancellationHandle, QueryExecutionControls,
+};
 
 pub(super) struct PreparedPortalRequest<'a> {
     pub(super) portal_name: &'a str,
@@ -15,6 +18,16 @@ pub(super) struct PreparedPortalRequest<'a> {
     pub(super) standalone: bool,
 }
 
+struct PreparedPortalExecution {
+    cancellation_handle: QueryCancellationHandle,
+    cancellation: Option<PgwireQueryCancellationGuard>,
+    result_cap: usize,
+    explicit_commit: bool,
+    transaction_owner: transaction_boundary::TransactionOwner,
+    output: sorted_portal::Output,
+    controls: QueryExecutionControls,
+}
+
 pub(super) async fn execute_prepared_portal(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -23,67 +36,26 @@ pub(super) async fn execute_prepared_portal(
     session: &CassieSession,
     request: PreparedPortalRequest<'_>,
 ) -> Result<(), ExtendedQueryError> {
+    let notice =
+        super::super::simple_execution::statement_notice(&cassie, session, &request.parsed, true);
     let PreparedPortalRequest {
         portal_name,
         portal,
         prepared,
-        parsed,
         max_rows,
         standalone,
+        ..
     } = request;
-    let notice = super::super::simple_execution::statement_notice(&cassie, session, &parsed, true);
-    let execution_session = session.clone();
-    let execution_prepared = prepared.clone();
-    let params = portal.params.clone();
-    let registration = state
-        .backend_registration
-        .as_ref()
-        .ok_or_else(|| ExtendedQueryError::protocol("backend is not registered"))?;
-    let cancellation_guard = registration.begin_query();
-    let cancellation_handle = cancellation_guard.handle();
-    let mut cancellation = Some(cancellation_guard);
-    let admission = super::super::blocking::prepare_pgwire_worker(
-        &cassie,
-        session,
-        &parsed.statement,
-        &cancellation_handle,
-    )
-    .await
-    .map_err(|error| ExtendedQueryError::cassie(&error))?;
-    session.note_operation_worker_started();
-    let result_cap = cassie.runtime().limits().max_result_rows;
-    let explicit_commit = matches!(
-        &parsed.statement,
-        crate::sql::ast::QueryStatement::Transaction(transaction)
-            if matches!(
-                &transaction.action,
-                crate::sql::ast::TransactionAction::Commit
-            )
-    );
-    let transaction_owner = transaction_boundary::TransactionOwner::capture(session);
-    let bound_read = state.portal_reads.get(portal_name);
-    let offer = sorted_portal::offer(&cassie, state, session, portal, max_rows, &parsed);
-    let worker_cancel = cancellation_handle.clone();
-    let (result, controls) = sorted_portal::run_prepared(
-        &cassie,
-        offer,
-        &cancellation_handle,
-        move |cassie, offer| {
-            let _bound = crate::app::BoundReadScope::enter(bound_read);
-            let prepared = execution_prepared;
-            cassie.execute_admitted_portal_retaining_controls(
-                &execution_session,
-                (parsed, &prepared.query),
-                prepared.sql_fingerprint,
-                (params, &prepared.parameter_types),
-                (ExecutionMode::ExtendedQuery, offer),
-                (&worker_cancel, admission),
-            )
-        },
-    )
-    .await
-    .map_err(|error| ExtendedQueryError::cassie(&error))?;
-    let result = match result {
+    let PreparedPortalExecution {
+        cancellation_handle,
+        mut cancellation,
+        result_cap,
+        explicit_commit,
+        transaction_owner,
+        output,
+        controls,
+    } = run_prepared_portal(&cassie, state, session, request).await?;
+    let result = match output {
         sorted_portal::Output::Fitted(result) => result,
         sorted_portal::Output::Spilled(owner) => {
             transaction_owner.close_completed(state, runtime, session);
@@ -119,7 +91,7 @@ pub(super) async fn execute_prepared_portal(
     }
     let acknowledgement_cancellation = cancellation
         .as_ref()
-        .map(crate::runtime::PgwireQueryCancellationGuard::handle);
+        .map(PgwireQueryCancellationGuard::handle);
 
     write_fresh_result(
         write_half,
@@ -141,10 +113,82 @@ pub(super) async fn execute_prepared_portal(
     Ok(())
 }
 
+async fn run_prepared_portal(
+    cassie: &Arc<Cassie>,
+    state: &SessionState,
+    session: &CassieSession,
+    request: PreparedPortalRequest<'_>,
+) -> Result<PreparedPortalExecution, ExtendedQueryError> {
+    let PreparedPortalRequest {
+        portal_name,
+        portal,
+        prepared,
+        parsed,
+        max_rows,
+        ..
+    } = request;
+    let execution_session = session.clone();
+    let execution_prepared = prepared.clone();
+    let params = portal.params.clone();
+    let registration = state
+        .backend_registration
+        .as_ref()
+        .ok_or_else(|| ExtendedQueryError::protocol("backend is not registered"))?;
+    let cancellation_guard = registration.begin_query();
+    let cancellation_handle = cancellation_guard.handle();
+    let cancellation = Some(cancellation_guard);
+    let admission = super::super::blocking::prepare_pgwire_worker(
+        cassie,
+        session,
+        &parsed.statement,
+        &cancellation_handle,
+    )
+    .await
+    .map_err(|error| ExtendedQueryError::cassie(&error))?;
+    session.note_operation_worker_started();
+    let result_cap = cassie.runtime().limits().max_result_rows;
+    let explicit_commit = matches!(
+        &parsed.statement,
+        crate::sql::ast::QueryStatement::Transaction(transaction)
+            if matches!(
+                &transaction.action,
+                crate::sql::ast::TransactionAction::Commit
+            )
+    );
+    let transaction_owner = transaction_boundary::TransactionOwner::capture(session);
+    let bound_read = state.portal_reads.get(portal_name);
+    let offer = sorted_portal::offer(cassie, state, session, portal, max_rows, &parsed);
+    let worker_cancel = cancellation_handle.clone();
+    let (output, controls) =
+        sorted_portal::run_prepared(cassie, offer, &cancellation_handle, move |cassie, offer| {
+            let _bound = crate::app::BoundReadScope::enter(bound_read);
+            let prepared = execution_prepared;
+            cassie.execute_admitted_portal_retaining_controls(
+                &execution_session,
+                (parsed, &prepared.query),
+                prepared.sql_fingerprint,
+                (params, &prepared.parameter_types),
+                (ExecutionMode::ExtendedQuery, offer),
+                (&worker_cancel, admission),
+            )
+        })
+        .await
+        .map_err(|error| ExtendedQueryError::cassie(&error))?;
+    Ok(PreparedPortalExecution {
+        cancellation_handle,
+        cancellation,
+        result_cap,
+        explicit_commit,
+        transaction_owner,
+        output,
+        controls,
+    })
+}
+
 async fn commit_standalone_portal_transaction(
     cassie: Arc<Cassie>,
     session: &CassieSession,
-    controls: crate::runtime::QueryExecutionControls,
+    controls: QueryExecutionControls,
 ) -> Result<(), ExtendedQueryError> {
     if let Err(error) = super::super::transactions::commit_implicit_query(
         cassie,

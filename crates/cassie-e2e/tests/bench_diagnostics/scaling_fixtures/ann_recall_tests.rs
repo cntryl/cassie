@@ -33,14 +33,24 @@ fn should_credit_disjoint_boundary_ties_from_stored_vectors() {
 #[test]
 fn should_reserve_cutoff_slots_for_the_strictly_closer_neighbors() {
     // Arrange
-    let exact = neighbors([("closest", 0.0), ("tie-1", 1.0), ("tie-2", 1.0)]);
-    let missed = neighbors([("tie-1", 1.0), ("tie-2", 1.0), ("tie-3", 1.0)]);
+    const TOP_K: usize = 20;
+    let ties = (0..TOP_K)
+        .map(|rank| format!("tie-{rank:02}"))
+        .collect::<Vec<_>>();
+    let context = vector_fixture(
+        [("closest".to_owned(), QUERY)]
+            .into_iter()
+            .chain(ties.iter().map(|id| (id.clone(), [1.0, 0.0, 1.0]))),
+    );
 
     // Act
-    let recall = slot_limited_recall(&exact, &missed, 3).expect("score distinct results");
+    let exact = vector_top_k_ids(&context);
+    let recall = from_stored_rows(&context, &exact, &ties, &QUERY, TOP_K)
+        .expect("score distinct stored results");
 
     // Assert
-    assert!((recall - 2.0 / 3.0).abs() < f64::EPSILON);
+    assert_eq!(exact[0], "closest");
+    assert_eq!(recall.at_k.to_bits(), (19.0_f64 / 20.0).to_bits());
 }
 
 #[test]
@@ -74,16 +84,24 @@ fn should_score_only_members_of_the_unique_top_k() {
 #[test]
 fn should_reject_duplicate_result_ids_before_scoring() {
     // Arrange
-    let exact = neighbors([("closest", 0.0), ("tie-1", 1.0), ("tie-2", 1.0)]);
-    let duplicates = neighbors([("closest", 0.0), ("tie-1", 1.0), ("tie-1", 1.0)]);
+    let exact = ["closest", "tie-1", "tie-2"].map(str::to_owned);
+    let duplicates = ["closest", "tie-1", "tie-1"].map(str::to_owned);
+    let context = vector_fixture([
+        ("closest".to_owned(), QUERY),
+        ("tie-1".to_owned(), [1.0, 0.0, 1.0]),
+        ("tie-2".to_owned(), [1.0, 0.0, 1.0]),
+    ]);
 
     // Act
-    let duplicate_exact = slot_limited_recall(&duplicates, &exact, 3);
-    let duplicate_indexed = slot_limited_recall(&exact, &duplicates, 3);
+    let duplicate_exact = from_stored_rows(&context, &duplicates, &exact, &QUERY, 3);
+    let duplicate_indexed = from_stored_rows(&context, &exact, &duplicates, &QUERY, 3);
 
     // Assert
-    assert_eq!(duplicate_exact, Err("duplicate exact ID"));
-    assert_eq!(duplicate_indexed, Err("duplicate indexed ID"));
+    assert_eq!(duplicate_exact.err().as_deref(), Some("duplicate exact ID"));
+    assert_eq!(
+        duplicate_indexed.err().as_deref(),
+        Some("duplicate indexed ID")
+    );
 }
 
 #[test]

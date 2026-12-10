@@ -34,7 +34,7 @@ mod conversion;
 use conversion::FallbackReport;
 pub(crate) use conversion::{
     full_row_bytes, identifier_scratch_bytes, own_full_document, own_projected_document,
-    projected_lookup_bytes, projected_row_bytes,
+    projected_document_to_row, projected_lookup_bytes, projected_row_bytes,
 };
 mod ordered_projection_accounting;
 mod stream_open;
@@ -704,41 +704,6 @@ fn projected_document_batches_to_rows(
             after_row: None,
         },
     )
-}
-
-pub(crate) fn projected_document_to_row(
-    document: &DocumentRef,
-    fields: &[String],
-    schema: Option<&CollectionSchema>,
-) -> BatchRow {
-    projected_payload_to_row(&document.id, &document.payload, fields, schema)
-}
-
-fn projected_payload_to_row(
-    id: &str,
-    payload: &serde_json::Value,
-    fields: &[String],
-    schema: Option<&CollectionSchema>,
-) -> BatchRow {
-    let schema_has_id = schema.is_some_and(CollectionSchema::declares_id);
-    let mut row = Vec::with_capacity(fields.len() + 2);
-    push_row_identity(&mut row, id);
-    let object = payload.as_object();
-    for field in fields {
-        if is_identity_reference(field, schema_has_id) {
-            continue;
-        }
-        let value = object
-            .and_then(|object| projected_field_value(object, field))
-            .map_or(Value::Null, |value| {
-                field_data_type(schema, field).map_or_else(
-                    || json_to_value(value),
-                    |data_type| json_to_typed_value(value, data_type),
-                )
-            });
-        row.push((field.clone(), value));
-    }
-    typed_row(BatchRow::from_projected_values(row), schema)
 }
 
 fn typed_row(mut row: BatchRow, schema: Option<&CollectionSchema>) -> BatchRow {

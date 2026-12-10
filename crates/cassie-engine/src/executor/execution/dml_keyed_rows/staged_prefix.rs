@@ -1,0 +1,175 @@
+//! Discover staged composite probes without allocating their predicate values.
+
+use super::{eligible_composite_index, equality_parts, DmlRowRequest, Expr};
+use crate::catalog::{CollectionSchema, IndexMeta};
+use crate::executor::{scan, QueryError};
+use crate::runtime::{accounted::AccountedVec, QueryExecutionControls};
+use crate::sql::{ast::BinaryOp, ColumnIdentifierPath};
+use crate::types::{row_identity::is_row_identity_column, DataType, Value};
+
+pub(super) struct Prefix<'a> {
+    pub(super) index: IndexMeta,
+    pub(super) keys: AccountedVec<Key<'a>>,
+}
+
+pub(super) struct Key<'a> {
+    pub(super) expr: &'a Expr,
+    pub(super) field: &'a str,
+    pub(super) reference: &'a str,
+    pub(super) value: Literal<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Literal<'a> {
+    Text(&'a str),
+    Integer(i64),
+    Float(f64),
+    Boolean(bool),
+}
+
+impl Literal<'_> {
+    pub(super) fn retained_bytes(self) -> usize {
+        match self {
+            Self::Text(text) => text.len(),
+            // With arbitrary_precision, serde_json owns the decimal spelling.
+            // The shortest finite binary64 spelling and an i64 each fit in 32 bytes.
+            Self::Integer(_) | Self::Float(_) => 32,
+            Self::Boolean(_) => 0,
+        }
+    }
+
+    pub(super) fn materialize(self) -> serde_json::Value {
+        match self {
+            Self::Text(text) => serde_json::Value::String(text.to_owned()),
+            Self::Integer(number) => serde_json::Value::from(number),
+            Self::Float(number) => serde_json::Value::from(number),
+            Self::Boolean(boolean) => serde_json::Value::Bool(boolean),
+        }
+    }
+}
+
+pub(super) fn select<'a>(
+    request: &DmlRowRequest<'a>,
+    schema: &'a CollectionSchema,
+    filter: &'a Expr,
+    controls: &QueryExecutionControls,
+) -> Result<Option<Prefix<'a>>, QueryError> {
+    let mut best: Option<Prefix<'_>> = None;
+    for index in request.cassie.catalog.list_query_indexes(request.table) {
+        controls.check_interruption()?;
+        if !eligible_composite_index(request, &index) {
+            continue;
+        }
+        let mut keys = AccountedVec::try_new(controls)?;
+        for indexed in &index.fields {
+            let Some(field) = schema.field(indexed) else {
+                break;
+            };
+            if is_row_identity_column(&field.name) {
+                break;
+            }
+            let _scratch = controls.reserve_query_memory(scan::identifier_scratch_bytes(
+                field.name.len(),
+                Some(schema),
+            )?)?;
+            // Use the same addressable local spelling as the ordinary scalar probe.
+            let expected = ColumnIdentifierPath::stored_field_key(&field.name);
+            if ColumnIdentifierPath::reference_field_key(&field.name) != expected {
+                break;
+            }
+            let Some(key) = named_equality(
+                filter,
+                request.params,
+                (&field.name, &field.data_type, &expected),
+                schema,
+                controls,
+            )?
+            else {
+                break;
+            };
+            keys.try_push_with(0, || key)?;
+        }
+        if keys.len() >= 2 && best.as_ref().is_none_or(|old| old.keys.len() <= keys.len()) {
+            best = Some(Prefix { index, keys });
+        }
+    }
+    Ok(best)
+}
+
+fn named_equality<'a>(
+    expression: &'a Expr,
+    params: &'a [Value],
+    field: (&'a str, &DataType, &str),
+    schema: &CollectionSchema,
+    controls: &QueryExecutionControls,
+) -> Result<Option<Key<'a>>, QueryError> {
+    controls.check_interruption()?;
+    if let Expr::Binary {
+        left,
+        op: BinaryOp::And,
+        right,
+    } = expression
+    {
+        let left_key = named_equality(left, params, field, schema, controls)?;
+        if left_key.is_some() {
+            return Ok(left_key);
+        }
+        return named_equality(right, params, field, schema, controls);
+    }
+    let Some((reference, argument)) = equality_parts(expression) else {
+        return Ok(None);
+    };
+    let _scratch = controls.reserve_query_memory(scan::identifier_scratch_bytes(
+        reference.len(),
+        Some(schema),
+    )?)?;
+    if ColumnIdentifierPath::reference_field_key(reference) != field.2 {
+        return Ok(None);
+    }
+    let value = literal(argument, params).and_then(|literal| exact_key(literal, field.1));
+    Ok(value.map(|value| Key {
+        expr: expression,
+        field: field.0,
+        reference,
+        value,
+    }))
+}
+
+fn literal<'a>(expr: &'a Expr, params: &'a [Value]) -> Option<Literal<'a>> {
+    Some(match expr {
+        Expr::StringLiteral(value) => Literal::Text(value),
+        Expr::IntegerLiteral(value) => Literal::Integer(*value),
+        Expr::NumberLiteral(value) => Literal::Float(*value),
+        Expr::BoolLiteral(value) => Literal::Boolean(*value),
+        Expr::Param(index) => match params.get(*index)? {
+            Value::String(value) => Literal::Text(value),
+            Value::Int64(value) => Literal::Integer(*value),
+            Value::Float64(value) => Literal::Float(*value),
+            Value::Bool(value) => Literal::Boolean(*value),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+fn exact_key<'a>(literal: Literal<'a>, data_type: &DataType) -> Option<Literal<'a>> {
+    match (literal, data_type) {
+        (Literal::Text(text), DataType::Text | DataType::Varchar { .. })
+            if !crate::types::temporal::is_canonical_timestamp_text(text) =>
+        {
+            Some(literal)
+        }
+        (Literal::Integer(_), DataType::SmallInt | DataType::Int | DataType::BigInt)
+        | (Literal::Boolean(_), DataType::Boolean) => Some(literal),
+        (Literal::Integer(number), DataType::Float) => {
+            // A single native prefix cannot cover both signs of zero.
+            crate::types::numeric::exact_i64_to_f64(number)
+                .filter(|number| *number != 0.0)
+                .map(Literal::Float)
+        }
+        (Literal::Float(number), DataType::Float) if number.is_finite() && number != 0.0 => {
+            Some(literal)
+        }
+        _ => None,
+    }
+}

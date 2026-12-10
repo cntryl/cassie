@@ -22,6 +22,10 @@ use crate::sql::{ast::BinaryOp, ColumnIdentifierPath};
 use crate::types::row_identity::is_row_identity_column;
 use crate::types::DataType;
 
+#[path = "dml_keyed_rows/staged_prefix.rs"]
+mod staged_prefix;
+use staged_prefix::Key as StagedKey;
+
 /// The statement whose target rows are selected.
 pub(super) struct DmlRowRequest<'a> {
     pub(super) cassie: &'a Cassie,
@@ -115,48 +119,55 @@ fn keyed_rows(
     if storage_mode.is_some_and(CollectionStorageMode::uses_column_store_storage) {
         return Ok(None);
     }
-    let staged = request
+    if let Some(staged) = request
         .session
         .map(|session| session.staged_write_snapshot(request.table))
-        .filter(|snapshot| !snapshot.is_empty());
+        .filter(|snapshot| !snapshot.is_empty())
+    {
+        if storage_mode != Some(CollectionStorageMode::RowStore) {
+            return Ok(None);
+        }
+        check_timeout(controls)?;
+        let matches_statement = {
+            let _relation_scratch = controls.reserve_query_memory(
+                scan::identifier_scratch_bytes(request.table.len(), Some(&schema))?,
+            )?;
+            has_matching_statement(request, controls)
+        };
+        return if matches_statement {
+            staged_keyed_rows(request, &schema, filter, &staged, controls)
+        } else {
+            Ok(None)
+        };
+    }
     let mut rewritten = filter.clone();
     crate::planner::logical::rewrite_expr_for_schema(&mut rewritten, schema.declares_id());
     let mut conjuncts = Vec::new();
     collect_conjuncts(&rewritten, &mut conjuncts);
-    if staged.is_none() {
-        if let Some(id) = conjuncts
-            .iter()
-            .find_map(|conjunct| identity_key(conjunct, request.params))
-        {
-            return fetch_rows(
-                request,
-                &schema,
-                std::iter::once(id.as_str()),
-                controls,
-                true,
-            );
-        }
+    if let Some(id) = conjuncts
+        .iter()
+        .find_map(|conjunct| identity_key(conjunct, request.params))
+    {
+        return fetch_rows(
+            request,
+            &schema,
+            std::iter::once(id.as_str()),
+            controls,
+            true,
+        );
     }
     let equalities = conjuncts
         .into_iter()
         .filter_map(|expr| indexable_equality(cassie, request, expr))
         .collect::<Vec<_>>();
-    if storage_mode == Some(CollectionStorageMode::RowStore)
-        && has_matching_statement(request, controls)
-    {
-        if let Some((index, prefix)) = composite_equality_prefix(request, &equalities) {
-            return fetch_composite_rows(
-                request,
-                &schema,
-                &index,
-                &prefix,
-                staged.as_ref(),
-                controls,
-            );
-        }
-    }
-    if staged.is_some() {
-        return Ok(None);
+    let composite = storage_mode
+        .filter(|mode| {
+            *mode == CollectionStorageMode::RowStore && has_matching_statement(request, controls)
+        })
+        .and_then(|_| composite_equality_prefix(request, &equalities));
+    if let Some((index, prefix)) = composite {
+        let probe = probe_composite_prefix(request, &index, &prefix, controls)?;
+        return fetch_composite_rows(request, &schema, &probe, None, controls);
     }
     let mut probes = Vec::new();
     for equality in equalities {
@@ -198,32 +209,52 @@ fn has_matching_statement(request: &DmlRowRequest<'_>, controls: &QueryExecution
     })
 }
 
+fn staged_keyed_rows(
+    request: &DmlRowRequest<'_>,
+    schema: &CollectionSchema,
+    filter: &Expr,
+    staged: &StagedWriteSnapshot,
+    controls: &QueryExecutionControls,
+) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    let Some(prefix) = staged_prefix::select(request, schema, filter, controls)? else {
+        return Ok(None);
+    };
+    let keys = prefix.keys.as_slice();
+    let mut values = AccountedVec::try_new(controls)?;
+    for key in keys {
+        check_timeout(controls)?;
+        values.try_push_with(key.value.retained_bytes(), || key.value.materialize())?;
+    }
+    let probe = {
+        let (values, _keys_memory) = values.into_parts();
+        probe_scalar_index_prefixes(request.cassie, &prefix.index, [values], controls)?
+    };
+    fetch_composite_rows(request, schema, &probe, Some((keys, staged)), controls)
+}
+
 // Index hits belong to the committed statement view. Changes replace any hit;
 // only staged rows matching the selected prefix need a full point fetch.
 fn fetch_composite_rows(
     request: &DmlRowRequest<'_>,
     schema: &CollectionSchema,
-    index: &IndexMeta,
-    prefix: &[&IndexedEquality<'_>],
-    staged: Option<&StagedWriteSnapshot>,
+    probe: &ControlledScalarCandidates,
+    staged: Option<(&[StagedKey<'_>], &StagedWriteSnapshot)>,
     controls: &QueryExecutionControls,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
-    let probe = probe_composite_prefix(request, index, prefix, controls)?;
-    let changes = staged.map(StagedWriteSnapshot::ordered_changes);
     let mut visible_ids = AccountedVec::try_new(controls)?;
     for id in &probe.ids {
         check_timeout(controls)?;
-        if changes.is_none_or(|changes| !changes.contains_key(id)) {
+        if staged.is_none_or(|(_, snapshot)| !snapshot.ordered_changes().contains_key(id)) {
             visible_ids.try_push_with(0, || id.as_str())?;
         }
     }
-    if let Some(changes) = changes {
+    if let Some((prefix, snapshot)) = staged {
         let mut fields = AccountedVec::try_new(controls)?;
         for equality in prefix {
-            fields.try_push_with(equality.field.len(), || equality.field.clone())?;
+            fields.try_push_with(equality.field.len(), || equality.field.to_owned())?;
         }
         let (fields, _field_memory) = fields.into_parts();
-        for (id, change) in changes {
+        for (id, change) in snapshot.ordered_changes() {
             check_timeout(controls)?;
             let TransactionRowChange::Upsert(payload) = change else {
                 continue;
@@ -247,7 +278,7 @@ fn fetch_composite_rows(
 fn staged_matches_prefix(
     request: &DmlRowRequest<'_>,
     schema: &CollectionSchema,
-    prefix: &[&IndexedEquality<'_>],
+    prefix: &[StagedKey<'_>],
     fields: &[String],
     (id, payload): (&str, &serde_json::Value),
     controls: &QueryExecutionControls,
@@ -324,15 +355,7 @@ fn composite_equality_prefix<'a, 'expr>(
         .catalog
         .list_query_indexes(table)
         .into_iter()
-        .filter(|index| {
-            index.kind == crate::catalog::IndexKind::Scalar
-                && index.predicate.is_none()
-                && index.access_method() == "btree"
-                && super::super::index_read::index_trailing_keys_not_null(cassie, table, index)
-                && request
-                    .session
-                    .is_none_or(|session| session.transaction_index_visible(index, &cassie.catalog))
-        })
+        .filter(|index| eligible_composite_index(request, index))
         .filter_map(|index| {
             let prefix = index
                 .normalized_fields()
@@ -357,6 +380,18 @@ fn composite_equality_prefix<'a, 'expr>(
             (prefix.len() >= 2).then_some((index, prefix))
         })
         .max_by_key(|(_, prefix)| prefix.len())
+}
+
+fn eligible_composite_index(request: &DmlRowRequest<'_>, index: &IndexMeta) -> bool {
+    let cassie = request.cassie;
+    index.fields.len() >= 2
+        && index.kind == crate::catalog::IndexKind::Scalar
+        && index.predicate.is_none()
+        && index.access_method() == "btree"
+        && super::super::index_read::index_trailing_keys_not_null(cassie, request.table, index)
+        && request
+            .session
+            .is_none_or(|session| session.transaction_index_visible(index, &cassie.catalog))
 }
 
 fn intersect_ids(probes: &[ControlledScalarCandidates]) -> Option<Vec<String>> {
@@ -417,8 +452,8 @@ fn collect_conjuncts<'a>(expr: &'a Expr, conjuncts: &mut Vec<&'a Expr>) {
     }
 }
 
-/// Splits `column = value` (either operand order) into its column and bound value.
-fn column_equality<'a>(expr: &'a Expr, params: &[Value]) -> Option<(&'a str, serde_json::Value)> {
+/// Borrows the operands of `column = value` in either order.
+fn equality_parts(expr: &Expr) -> Option<(&str, &Expr)> {
     let Expr::Binary {
         left,
         op: BinaryOp::Eq,
@@ -432,8 +467,13 @@ fn column_equality<'a>(expr: &'a Expr, params: &[Value]) -> Option<(&'a str, ser
     else {
         return None;
     };
+    Some((field.as_str(), literal))
+}
+
+fn column_equality<'a>(expr: &'a Expr, params: &[Value]) -> Option<(&'a str, serde_json::Value)> {
+    let (field, literal) = equality_parts(expr)?;
     let value = expression_literal(literal, params)?;
-    (!value.is_null()).then_some((field.as_str(), value))
+    (!value.is_null()).then_some((field, value))
 }
 
 fn identity_key(expr: &Expr, params: &[Value]) -> Option<String> {
@@ -448,7 +488,6 @@ fn identity_key(expr: &Expr, params: &[Value]) -> Option<String> {
 }
 
 struct IndexedEquality<'a> {
-    expr: &'a Expr,
     field: String,
     reference: &'a str,
     value: serde_json::Value,
@@ -471,7 +510,6 @@ fn indexable_equality<'a>(
         _ => false,
     };
     shape_matches.then_some(IndexedEquality {
-        expr,
         field,
         reference,
         value,

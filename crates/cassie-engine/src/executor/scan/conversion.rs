@@ -1,12 +1,14 @@
 use super::{
-    document_to_row, projected_document_matches, projected_document_to_row, Cassie,
+    document_to_row, field_data_type, json_to_typed_value, json_to_value,
+    projected_document_matches, projected_field_value, push_row_identity, typed_row, Cassie,
     CollectionSchema, ProjectedDocumentFilter,
 };
 use crate::app::CassieError;
-use crate::executor::batch::Batch;
+use crate::executor::batch::{Batch, BatchRow};
 use crate::executor::QueryError;
 use crate::midge::adapter::{AccountedDocument, DocumentRef};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use crate::types::{row_identity::is_identity_reference, Value};
 
 mod accounting;
 pub(crate) use accounting::identifier_scratch_bytes;
@@ -124,9 +126,45 @@ pub(crate) fn own_projected_document(
         },
     )?)?;
     memory.try_grow(projected_lookup_bytes(fields, schema)?)?;
-    let row = super::projected_payload_to_row(id, payload, fields, schema);
+    check_controls(controls)?;
+    let row = projected_payload_to_row(id, payload, fields, schema);
     check_controls(controls)?;
     Ok((memory, row))
+}
+
+pub(crate) fn projected_document_to_row(
+    document: &DocumentRef,
+    fields: &[String],
+    schema: Option<&CollectionSchema>,
+) -> BatchRow {
+    projected_payload_to_row(&document.id, &document.payload, fields, schema)
+}
+
+fn projected_payload_to_row(
+    id: &str,
+    payload: &serde_json::Value,
+    fields: &[String],
+    schema: Option<&CollectionSchema>,
+) -> BatchRow {
+    let schema_has_id = schema.is_some_and(CollectionSchema::declares_id);
+    let mut row = Vec::with_capacity(fields.len() + 2);
+    push_row_identity(&mut row, id);
+    let object = payload.as_object();
+    for field in fields {
+        if is_identity_reference(field, schema_has_id) {
+            continue;
+        }
+        let value = object
+            .and_then(|object| projected_field_value(object, field))
+            .map_or(Value::Null, |value| {
+                field_data_type(schema, field).map_or_else(
+                    || json_to_value(value),
+                    |data_type| json_to_typed_value(value, data_type),
+                )
+            });
+        row.push((field.clone(), value));
+    }
+    typed_row(BatchRow::from_projected_values(row), schema)
 }
 
 pub(super) fn projected_value_heap(
@@ -134,10 +172,7 @@ pub(super) fn projected_value_heap(
     field: &str,
     schema: Option<&CollectionSchema>,
 ) -> Result<usize, CassieError> {
-    if crate::types::row_identity::is_identity_reference(
-        field,
-        schema.is_some_and(CollectionSchema::declares_id),
-    ) {
+    if is_identity_reference(field, schema.is_some_and(CollectionSchema::declares_id)) {
         return Ok(document.id.len());
     }
     let value = document

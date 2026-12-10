@@ -15,7 +15,9 @@ use super::{
     run_pgwire_blocking, write_frame, Cassie, CassieError, CassieSession, ExtendedQueryError,
     QueryResult, SessionState,
 };
-use crate::app::transport::portal::sorted::{SortSpillCancellation, SortSpillOffer};
+use crate::app::transport::portal::sorted::{
+    PreparedPortalOutput, SortSpillCancellation, SortSpillOffer,
+};
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 
 #[cfg(test)]
@@ -80,12 +82,38 @@ pub(super) fn offer(
     )
 }
 
-impl Stage {
-    pub(super) fn lease(&self) -> RetirementLease {
-        self.lease.clone()
+pub(super) async fn run_prepared(
+    cassie: &Arc<Cassie>,
+    (offer, stage): (Option<SortSpillOffer>, Option<Stage>),
+    cancellation: &QueryCancellationHandle,
+    execute: impl FnOnce(
+            Arc<Cassie>,
+            Option<SortSpillOffer>,
+        ) -> Result<(PreparedPortalOutput, QueryExecutionControls), CassieError>
+        + Send
+        + 'static,
+) -> Result<(Output, QueryExecutionControls), CassieError> {
+    let lease = stage.as_ref().map(|stage| stage.lease.clone());
+    let work = run_pgwire_blocking(Arc::clone(cassie), "pgwire_extended_query", move |cassie| {
+        let (result, controls) = execute(cassie, offer)?;
+        let result = match result {
+            PreparedPortalOutput::Fitted(result) => Output::Fitted(result),
+            PreparedPortalOutput::Spilled(reader) => Output::Spilled(Owner::new(
+                reader,
+                lease.expect("offered listener retirement"),
+            )),
+        };
+        Ok((result, controls))
+    });
+    if let Some(stage) = stage {
+        stage.await_output(work, cancellation).await
+    } else {
+        work.await
     }
+}
 
-    pub(super) async fn await_output(
+impl Stage {
+    async fn await_output(
         mut self,
         work: impl Future<Output = Result<(Output, QueryExecutionControls), CassieError>>,
         cancellation: &QueryCancellationHandle,
@@ -297,6 +325,12 @@ async fn send_pages(
         };
         let (next, page) = page.map_err(|error| ExtendedQueryError::cassie(&error))?;
         *owner = next;
+        #[cfg(test)]
+        if test_hooks::fail_row_write(cassie) {
+            let (mut broken, peer) = tokio::io::duplex(1);
+            drop(peer);
+            send_rows(&mut broken, &page, &request.portal.result_formats, controls).await?;
+        }
         send_rows(write_half, &page, &request.portal.result_formats, controls).await?;
         sent += page.row_count();
         if remaining.is_some_and(|remaining| remaining == page.row_count()) {

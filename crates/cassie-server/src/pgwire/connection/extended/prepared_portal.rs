@@ -2,9 +2,8 @@
 
 use super::portal_state::{write_fresh_result, FreshPortalWriteRequest};
 use super::{
-    run_pgwire_blocking, sorted_portal, transaction_boundary, Arc, AsyncWrite, Cassie,
-    CassieSession, ExecutionMode, ExtendedQueryError, PortalExecution, PreparedStatement,
-    RuntimeState, SessionState,
+    sorted_portal, transaction_boundary, Arc, AsyncWrite, Cassie, CassieSession, ExecutionMode,
+    ExtendedQueryError, PortalExecution, PreparedStatement, RuntimeState, SessionState,
 };
 
 pub(super) struct PreparedPortalRequest<'a> {
@@ -63,41 +62,26 @@ pub(super) async fn execute_prepared_portal(
     );
     let transaction_owner = transaction_boundary::TransactionOwner::capture(session);
     let bound_read = state.portal_reads.get(portal_name);
-    let (offer, stage) = sorted_portal::offer(&cassie, state, session, portal, max_rows, &parsed);
-    let lease = stage.as_ref().map(sorted_portal::Stage::lease);
+    let offer = sorted_portal::offer(&cassie, state, session, portal, max_rows, &parsed);
     let worker_cancel = cancellation_handle.clone();
-    let work = run_pgwire_blocking(
-        Arc::clone(&cassie),
-        "pgwire_extended_query",
-        move |cassie| {
-            use crate::app::transport::portal::sorted::PreparedPortalOutput;
+    let (result, controls) = sorted_portal::run_prepared(
+        &cassie,
+        offer,
+        &cancellation_handle,
+        move |cassie, offer| {
             let _bound = crate::app::BoundReadScope::enter(bound_read);
             let prepared = execution_prepared;
-            let (result, controls) = cassie.execute_admitted_portal_retaining_controls(
+            cassie.execute_admitted_portal_retaining_controls(
                 &execution_session,
                 (parsed, &prepared.query),
                 prepared.sql_fingerprint,
                 (params, &prepared.parameter_types),
                 (ExecutionMode::ExtendedQuery, offer),
                 (&worker_cancel, admission),
-            )?;
-            let result = match result {
-                PreparedPortalOutput::Fitted(result) => sorted_portal::Output::Fitted(result),
-                PreparedPortalOutput::Spilled(reader) => {
-                    sorted_portal::Output::Spilled(super::super::sorted_portal::Owner::new(
-                        reader,
-                        lease.expect("offered listener retirement"),
-                    ))
-                }
-            };
-            Ok((result, controls))
+            )
         },
-    );
-    let (result, controls) = if let Some(stage) = stage {
-        stage.await_output(work, &cancellation_handle).await
-    } else {
-        work.await
-    }
+    )
+    .await
     .map_err(|error| ExtendedQueryError::cassie(&error))?;
     let result = match result {
         sorted_portal::Output::Fitted(result) => result,

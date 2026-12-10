@@ -13,6 +13,13 @@ type OutputScope<'a> = (
     Option<SortSpillOffer>,
 );
 
+struct BoundPlan {
+    physical: std::sync::Arc<crate::planner::physical::PhysicalPlan>,
+    provenance: super::PlanCacheProvenance,
+    cache_context: super::query::QueryCacheContext,
+    output_columns: Option<Vec<crate::executor::ColumnMeta>>,
+}
+
 /// Execution mode and the session fence a statement holds while it is admitted.
 struct StatementAdmission<'a> {
     mode: ExecutionMode,
@@ -286,8 +293,7 @@ impl Cassie {
             sql_fingerprint,
             parameters,
             mode,
-            (controls, authority, offer),
-            false,
+            ((controls, authority, offer), false),
         )
     }
 
@@ -311,8 +317,7 @@ impl Cassie {
             sql_fingerprint,
             parameters,
             mode,
-            (scope.0, scope.1, None),
-            scope.2,
+            ((scope.0, scope.1, None), scope.2),
         )?
         .fitted()
     }
@@ -324,8 +329,7 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32], bool),
         mode: ExecutionMode,
-        scope: OutputScope<'_>,
-        guarded_table: bool,
+        (scope, guarded_table): (OutputScope<'_>, bool),
     ) -> Result<PreparedPortalOutput, CassieError> {
         let (controls, authority, offer) = scope;
         let database = session.current_database().unwrap_or(&self.default_database);
@@ -561,7 +565,33 @@ impl Cassie {
         let controls = &statement_controls;
         let (_read_scope, _overlay_scope) =
             Self::enter_bound_statement_read(&mut cache_context, controls);
+        self.execute_bound_result(
+            session,
+            BoundPlan {
+                physical,
+                provenance,
+                cache_context,
+                output_columns,
+            },
+            (params, parameter_type_oids),
+            (controls, authority, offer),
+        )
+    }
 
+    fn execute_bound_result(
+        &self,
+        session: &CassieSession,
+        plan: BoundPlan,
+        parameters: (Vec<Value>, &[i32]),
+        scope: OutputScope<'_>,
+    ) -> Result<PreparedPortalOutput, CassieError> {
+        let BoundPlan {
+            physical,
+            provenance,
+            cache_context,
+            mut output_columns,
+        } = plan;
+        let (controls, authority, offer) = scope;
         let result_cache_bypass = self.execution_result_cache_bypass_reason(session, &physical);
         if let Some(reason) = result_cache_bypass {
             self.runtime.record_execution_result_cache_bypass(reason);
@@ -589,7 +619,7 @@ impl Cassie {
         let execution = self.execute_bound_plan_with_feedback(
             session,
             &physical,
-            (params, parameter_type_oids),
+            parameters,
             cache_context.is_select,
             (controls, authority, offer),
             &mut output_columns,
@@ -734,20 +764,24 @@ impl Cassie {
         let execution = match (fit, offer) {
             (Ok(result), _) => Ok(PreparedPortalOutput::Fitted(result)),
             (Err(error @ crate::executor::QueryError::SortRunWorkspaceRefused(_)), Some(offer)) => {
-                if !sorted::matches_pinned_source(self, physical)? {
-                    return Err(CassieError::from(error));
-                }
-                #[cfg(any(test, feature = "transport-test-hooks"))]
-                super::transport::portal::test_hooks::after_fitting_refusal(self);
-                sorted::stage(
-                    self,
-                    session,
-                    physical,
-                    controls,
-                    columns.take().expect("validated wire output"),
-                    offer,
-                )
-                .map(PreparedPortalOutput::Spilled)
+                let retry = || {
+                    controls.check_interruption()?;
+                    if !sorted::matches_pinned_source(self, physical)? {
+                        return Err(CassieError::from(error));
+                    }
+                    #[cfg(any(test, feature = "transport-test-hooks"))]
+                    super::transport::portal::test_hooks::after_fitting_refusal(self);
+                    sorted::stage(
+                        self,
+                        session,
+                        physical,
+                        controls,
+                        columns.take().expect("validated wire output"),
+                        offer,
+                    )
+                    .map(PreparedPortalOutput::Spilled)
+                };
+                retry()
             }
             (Err(error), _) => Err(CassieError::from(error)),
         };

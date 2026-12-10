@@ -5,7 +5,9 @@ mod sorted_portal;
 #[cfg(all(test, feature = "scratch-held-write-test-hooks"))]
 pub(super) use sorted_portal::test_hooks::hold_sort_spill_handoff_for_test;
 #[cfg(test)]
-pub(super) use sorted_portal::test_hooks::refuse_sort_spill_resume_exposure_for_test;
+pub(super) use sorted_portal::test_hooks::{
+    fail_sort_spill_row_write_for_test, refuse_sort_spill_resume_exposure_for_test,
+};
 
 use execute::handle_execute;
 

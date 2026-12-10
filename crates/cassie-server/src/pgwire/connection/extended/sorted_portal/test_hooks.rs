@@ -11,6 +11,7 @@ enum Kind {
     #[cfg(feature = "scratch-held-write-test-hooks")]
     Handoff,
     Resume,
+    Output,
 }
 
 fn hooks() -> &'static Mutex<HashSet<(usize, Kind)>> {
@@ -69,4 +70,12 @@ pub(super) fn resume_pressure(
             .reserve_query_memory(pressure)
             .expect("near-limit resume request"),
     )
+}
+
+pub(in crate::pgwire::connection) fn fail_sort_spill_row_write_for_test(cassie: &Cassie) -> Guard {
+    install(cassie, Kind::Output)
+}
+
+pub(super) fn fail_row_write(cassie: &Cassie) -> bool {
+    hooks().lock().unwrap().remove(&(key(cassie), Kind::Output))
 }

@@ -331,6 +331,7 @@ pub(crate) fn stage(
     columns: Vec<ColumnMeta>,
     offer: SortSpillOffer,
 ) -> Result<SortedPortal, CassieError> {
+    controls.check_interruption()?;
     let limits =
         cassie.runtime().limits().pgwire_sort_spill.ok_or_else(|| {
             CassieError::Execution("ordered scratch policy is unavailable".into())
@@ -385,6 +386,40 @@ pub(crate) fn stage(
         return Err(CassieError::QueryCanceled);
     }
 
+    let rows = stage_rows(
+        cassie,
+        session,
+        plan,
+        controls,
+        &mut writer,
+        (
+            &offer.connection_controls,
+            offer.binary_id,
+            offer.frame_limit,
+        ),
+    )?;
+    controls.check_interruption()?;
+    let reader = writer
+        .finish()
+        .map_err(|error| native_error(error, controls))?;
+    controls.check_interruption()?;
+    Ok(SortedPortal {
+        reader,
+        columns,
+        remaining: rows,
+        ownership: owner,
+        _descriptor_memory: descriptor,
+    })
+}
+
+fn stage_rows(
+    cassie: &Cassie,
+    session: &CassieSession,
+    plan: &PhysicalPlan,
+    controls: &QueryExecutionControls,
+    writer: &mut cassie_storage::native::OrderedScratchWriter,
+    (connection, binary_id, frame_limit): (&QueryExecutionControls, bool, usize),
+) -> Result<usize, CassieError> {
     let mut source = projected_scan_stream_with_traversal(
         cassie,
         Some(session),
@@ -401,9 +436,9 @@ pub(crate) fn stage(
     let wire = Encoding {
         order: &plan.logical.order[0],
         fields: &plan.read.projected_scan_fields,
-        connection: &offer.connection_controls,
-        binary_id: offer.binary_id,
-        frame_limit: offer.frame_limit,
+        connection,
+        binary_id,
+        frame_limit,
     };
     while let Some(row) = source.next_retained_row().map_err(CassieError::from)? {
         controls.check_interruption()?;
@@ -419,19 +454,7 @@ pub(crate) fn stage(
             .map_err(|error| native_error(error, controls))?;
         rows += 1;
     }
-    drop(source);
-    controls.check_interruption()?;
-    let reader = writer
-        .finish()
-        .map_err(|error| native_error(error, controls))?;
-    controls.check_interruption()?;
-    Ok(SortedPortal {
-        reader,
-        columns,
-        remaining: rows,
-        ownership: owner,
-        _descriptor_memory: descriptor,
-    })
+    Ok(rows)
 }
 
 enum Exposure {

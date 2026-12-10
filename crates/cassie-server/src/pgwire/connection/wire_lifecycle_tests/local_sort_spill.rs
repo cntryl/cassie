@@ -378,3 +378,7 @@ fn assert_error(messages: &[Frame], expected: &[u8]) {
         "{messages:?}"
     );
 }
+
+#[cfg(feature = "scratch-held-write-test-hooks")]
+#[path = "local_sort_spill/held_writer.rs"]
+mod held_writer;

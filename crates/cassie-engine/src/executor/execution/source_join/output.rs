@@ -15,6 +15,15 @@ pub(super) fn finish_retained_join(
     env: &SourceExecutionEnv<'_>,
     joined: JoinResult,
 ) -> SourceExecution {
+    let input = joined.row_count();
+    env.controls.with_explain_phase(
+        crate::runtime::ExplainPhase::JoinRetainOutput,
+        Some(input),
+        || retain_output(env, joined),
+    )
+}
+
+fn retain_output(env: &SourceExecutionEnv<'_>, joined: JoinResult) -> SourceExecution {
     check_timeout(env.controls)?;
     let (joined, diagnostic, switch_state) = joined.into_parts();
     if joined.is_empty() {

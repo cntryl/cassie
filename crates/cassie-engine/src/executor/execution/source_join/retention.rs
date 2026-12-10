@@ -118,6 +118,10 @@ impl JoinResult {
         self
     }
 
+    pub(super) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     pub(super) fn into_parts(self) -> (JoinRows, Option<PendingJoinDiagnostic>, Option<String>) {
         (self.rows, self.diagnostic, self.switch_state)
     }

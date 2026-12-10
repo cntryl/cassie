@@ -258,6 +258,7 @@ pub struct RequestMemoryTracker {
     peak: AtomicUsize,
     shared: Option<Arc<RequestMemoryTracker>>,
     pressure_reclaimer: std::sync::OnceLock<MemoryPressureReclaimer>,
+    denial: std::sync::OnceLock<std::sync::Mutex<std::sync::Weak<MemoryDenialObservation>>>,
 }
 
 struct MemoryPressureReclaimer(Box<dyn Fn() -> bool + Send + Sync>);
@@ -308,6 +309,7 @@ impl RequestMemory {
             peak: AtomicUsize::new(0),
             shared,
             pressure_reclaimer: std::sync::OnceLock::new(),
+            denial: std::sync::OnceLock::new(),
         }))
     }
 
@@ -319,6 +321,17 @@ impl RequestMemory {
             .0
             .pressure_reclaimer
             .set(MemoryPressureReclaimer(Box::new(reclaim)));
+    }
+
+    /// Observes final admission errors from this request, including lease growth.
+    #[doc(hidden)]
+    pub fn observe_denials(&self, observation: &Arc<MemoryDenialObservation>) {
+        *self
+            .0
+            .denial
+            .get_or_init(std::sync::Mutex::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::downgrade(observation);
     }
 
     /// Creates a standalone lease, used when a bounded owner outlives its request controls.
@@ -401,6 +414,53 @@ impl RequestMemory {
 pub struct MemoryBudgetError {
     pub budget: usize,
     pub requested: usize,
+}
+
+/// The byte accounting at the request boundary when a lease was refused.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct MemoryDenial {
+    pub error: MemoryBudgetError,
+    pub current: Option<usize>,
+    pub attempted: usize,
+    pub peak: usize,
+    pub revision: usize,
+}
+
+/// Fixed-size observation of the last refusal; holds no allocation owner.
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct MemoryDenialObservation(std::sync::Mutex<Option<MemoryDenial>>);
+
+impl MemoryDenialObservation {
+    #[must_use]
+    pub fn snapshot(&self) -> Option<MemoryDenial> {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn record(
+        &self,
+        error: MemoryBudgetError,
+        current: Option<usize>,
+        attempted: usize,
+        peak: usize,
+    ) {
+        let mut slot = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let revision = slot.map_or(1, |previous| previous.revision.wrapping_add(1));
+        *slot = Some(MemoryDenial {
+            error,
+            current,
+            attempted,
+            peak,
+            revision,
+        });
+    }
 }
 
 /// The admission boundary that refused a request memory lease.
@@ -552,7 +612,23 @@ fn reserve_tracker_memory(
     tracker: &RequestMemoryTracker,
     bytes: usize,
 ) -> Result<(), RequestMemoryRefusal> {
-    try_reserve_tracker_memory(tracker, bytes)?;
+    try_reserve_tracker_memory(tracker, bytes).inspect_err(|refusal| {
+        if let Some(observation) = tracker.denial.get().and_then(|slot| {
+            slot.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .upgrade()
+        }) {
+            let error = refusal.into_budget_error();
+            let current = if tracker.shared.is_none()
+                && matches!(refusal, RequestMemoryRefusal::LocalLimit(_))
+            {
+                error.requested.checked_sub(bytes)
+            } else {
+                None
+            };
+            observation.record(error, current, bytes, tracker.peak_bytes());
+        }
+    })?;
     record_tracker_admission(tracker, bytes);
     Ok(())
 }

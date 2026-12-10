@@ -41,7 +41,7 @@ mod controls;
 pub use aggregate_test_pause::{
     pause_next_query_after_aggregate_input, QueryAggregateTestPauseGuard,
 };
-pub(crate) use controls::memory_budget_error;
+pub(crate) use controls::{memory_budget_error, ExplainPhase};
 #[path = "runtime/pgwire_secret_key.rs"]
 mod pgwire_secret_key;
 #[doc(hidden)]

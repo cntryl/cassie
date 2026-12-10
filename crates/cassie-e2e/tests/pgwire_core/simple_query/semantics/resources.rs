@@ -293,3 +293,103 @@ fn should_reject_delete_given_target_staged_data_larger_than_the_query_budget() 
         "{message}"
     );
 }
+
+#[test]
+fn should_report_partial_explain_actuals_after_a_memory_refusal() {
+    // Arrange
+    let mut config = CassieRuntimeConfig {
+        password: crate::support_sql::test_root_password().to_owned(),
+        ..CassieRuntimeConfig::default()
+    };
+    config.limits.query_memory_budget_bytes = 256 * 1024;
+    let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("memory instance");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("root", None);
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE wire_explain_private (id BIGINT, payload TEXT)",
+            vec![],
+        )
+        .expect("table");
+    let collection = canonical_relation_name("postgres", "public", "wire_explain_private");
+    cassie
+        .ingest_document(
+            &collection,
+            serde_json::json!({"id": 1, "payload": "private_payload".repeat(32 * 1024)}),
+        )
+        .expect("seed");
+
+    runtime().block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind listener");
+        let address = listener.local_addr().expect("listener address");
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener(
+            listener,
+            std::sync::Arc::new(cassie),
+            config,
+        ));
+        let mut socket = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connect pgwire");
+        let (read_half, mut writer) = socket.split();
+        let mut reader = tokio::io::BufReader::new(read_half);
+        start_pgwire_session(&mut reader, &mut writer).await;
+
+        // Act
+        let plain = write_simple_query_and_read_frames(
+            &mut reader,
+            &mut writer,
+            "SELECT payload FROM wire_explain_private",
+        )
+        .await;
+        let failed = write_simple_query_and_read_frames(
+            &mut reader,
+            &mut writer,
+            "EXPLAIN ANALYZE SELECT payload FROM wire_explain_private",
+        )
+        .await;
+        let recovered =
+            write_simple_query_and_read_frames(&mut reader, &mut writer, "SELECT 42").await;
+
+        // Assert
+        let original = parse_error_fields(
+            &plain
+                .iter()
+                .find(|frame| frame.0 == b'E')
+                .expect("query refusal")
+                .1,
+        );
+        let error = parse_error_fields(
+            &failed
+                .iter()
+                .find(|frame| frame.0 == b'E')
+                .expect("analysis refusal")
+                .1,
+        );
+        assert_eq!(error_field(&error, 'C'), Some("54000"));
+        assert!(error_field(&error, 'M')
+            .expect("original message")
+            .contains("query memory budget exceeded"));
+        assert!(error_field(&original, 'D').is_none());
+        let detail = error_field(&error, 'D').expect("partial actuals");
+        assert!(detail.starts_with("EXPLAIN ANALYZE incomplete"));
+        assert!(detail.contains("phase="));
+        assert!(detail.contains("requested_total_bytes="));
+        assert!(detail.contains("limit_bytes=262144"));
+        assert!(detail.len() <= 512);
+        assert!(!detail.contains("wire_explain_private"));
+        assert!(!detail.contains("private_payload"));
+        assert!(!failed.iter().any(|frame| matches!(frame.0, b'D' | b'C')));
+        assert_eq!(failed.last(), Some(&(b'Z', vec![b'I'])));
+        assert_eq!(
+            pgwire_support::data_rows(&recovered),
+            vec![vec![Some("42".to_owned())]]
+        );
+
+        drop(socket);
+        server.abort();
+        let _ = server.await;
+    });
+}

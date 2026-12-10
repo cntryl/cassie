@@ -186,9 +186,9 @@
     ],
     "files": 1945,
     "rust_files": 1906,
-    "rust_test_declarations": 12196,
+    "rust_test_declarations": 12197,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12223,
+    "registered_rust_instances": 12224,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -149603,8 +149603,8 @@
       }
     },
     {
-      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_preserve_character_padding_in_join_projections",
-      "name": "should_preserve_character_padding_in_join_projections",
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_preserve_merged_character_padding_in_join_projections",
+      "name": "should_preserve_merged_character_padding_in_join_projections",
       "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
       "line": 330,
       "end_line": 369,
@@ -149615,7 +149615,38 @@
       "instances": [
         {
           "suite": "pgwire_grammar",
-          "name": "pgwire_extended::grammar_join_using_errors::should_preserve_character_padding_in_join_projections"
+          "name": "pgwire_extended::grammar_join_using_errors::should_preserve_merged_character_padding_in_join_projections"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_grammar",
+        "category": "grammar",
+        "directory": "tests/pgwire_extended/grammar",
+        "file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_describe_a_qualified_key_from_its_join_input",
+      "name": "should_describe_a_qualified_key_from_its_join_input",
+      "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
+      "line": 372,
+      "end_line": 402,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_grammar",
+          "name": "pgwire_extended::grammar_join_using_errors::should_describe_a_qualified_key_from_its_join_input"
         }
       ],
       "attributes": [
@@ -149637,8 +149668,8 @@
       "id": "tests/pgwire_extended/grammar/join_using_errors.rs::should_bind_a_merged_using_key_in_an_inner_query",
       "name": "should_bind_a_merged_using_key_in_an_inner_query",
       "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
-      "line": 372,
-      "end_line": 402,
+      "line": 405,
+      "end_line": 435,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -391685,9 +391716,9 @@
       "current_file": "tests/pgwire_extended/grammar/join_using_errors.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 402,
-      "sha256": "044c7a77f2fb3084257d2ba1210447b4008aec404b1947e4ba1eef6d7aed87f8",
-      "test_declarations": 6,
+      "lines": 435,
+      "sha256": "7a50dd2ccdb34b005de4e86c0d2c09bb69d149ee1e5e9fc98a0e4b7355724ae2",
+      "test_declarations": 7,
       "registered_suites": [
         "pgwire_grammar"
       ],

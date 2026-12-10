@@ -34,6 +34,8 @@ impl Fixture {
     async fn new() -> Self {
         let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
         config.limits.query_memory_budget_bytes = BUDGET;
+        // Exercise the server's default even when the developer enables vectorized joins.
+        config.limits.vectorized_joins_enabled = false;
         config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
         let cassie = Cassie::new_in_memory_with_config(config).expect("memory instance");
         cassie.startup().expect("start Cassie");
@@ -142,7 +144,7 @@ fn path_delta(before: &serde_json::Value, after: &serde_json::Value) -> [u64; 4]
 }
 
 #[test]
-fn should_skip_unrelated_payloads_given_a_missing_revision() {
+fn should_skip_unrelated_payloads_given_a_missing_revision_with_default_join_settings() {
     runtime().block_on(async {
         // Arrange
         let mut fixture = Fixture::new().await;

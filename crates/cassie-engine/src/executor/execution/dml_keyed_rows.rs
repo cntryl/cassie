@@ -51,6 +51,38 @@ pub(super) fn candidate_rows(
     Ok(batch::flatten_batches(batches))
 }
 
+/// Pin committed data and the target collection overlay only while fetching
+/// plain DELETE rows. Expression evaluation runs after these scopes drop.
+pub(super) fn target_only_rows(
+    request: &DmlRowRequest<'_>,
+    ids: Option<&BTreeSet<String>>,
+    controls: &QueryExecutionControls,
+) -> Result<Vec<BatchRow>, QueryError> {
+    if ids.is_some_and(BTreeSet::is_empty) {
+        return Ok(Vec::new());
+    }
+    let session = request
+        .session
+        .expect("target-only DELETE has an admitted session");
+    let database = session
+        .database
+        .as_deref()
+        .unwrap_or(&request.cassie.default_database);
+    let read = session.capture_statement_read_for_target(
+        &request.cassie.midge,
+        database,
+        request.table,
+        controls,
+    )?;
+    let controls = controls.with_statement_read(Some(read));
+    let (_read, _overlay) = super::super::entrypoints::enter_statement_read(&controls);
+    if let Some(ids) = ids {
+        fetch_admitted_rows(request, &target_schema(request)?, ids, &controls)
+    } else {
+        candidate_rows(request, &controls)
+    }
+}
+
 /// Read only admitted identities from the current committed view under the write
 /// gates. Keep the command-start staged overlay for a modifying WITH statement.
 pub(super) fn current_target_rows(
@@ -62,10 +94,7 @@ pub(super) fn current_target_rows(
         return Ok(Vec::new());
     }
     let cassie = request.cassie;
-    let schema = cassie
-        .catalog
-        .get_schema(request.table)
-        .ok_or_else(|| QueryError::General(format!("collection '{}' not found", request.table)))?;
+    let schema = target_schema(request)?;
     let database = request
         .session
         .and_then(|session| session.database.as_deref())
@@ -94,11 +123,28 @@ pub(super) fn current_target_rows(
     };
     let controls = controls.with_statement_read(Some(read));
     let (_read, _overlay) = super::super::entrypoints::enter_statement_read(&controls);
+    fetch_admitted_rows(request, &schema, ids, &controls)
+}
+
+fn target_schema(request: &DmlRowRequest<'_>) -> Result<CollectionSchema, QueryError> {
+    request
+        .cassie
+        .catalog
+        .get_schema(request.table)
+        .ok_or_else(|| QueryError::General(format!("collection '{}' not found", request.table)))
+}
+
+fn fetch_admitted_rows(
+    request: &DmlRowRequest<'_>,
+    schema: &CollectionSchema,
+    ids: &BTreeSet<String>,
+    controls: &QueryExecutionControls,
+) -> Result<Vec<BatchRow>, QueryError> {
     Ok(fetch_rows(
         request,
-        &schema,
+        schema,
         ids.iter().map(String::as_str),
-        &controls,
+        controls,
         true,
     )?
     .expect("an admitted row may have disappeared"))

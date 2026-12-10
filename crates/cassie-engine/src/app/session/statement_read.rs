@@ -1,9 +1,9 @@
-//! Whole-session COW overlay ownership for a single statement read scope.
+//! Copy-on-write overlay ownership for a single statement read scope.
 
 use super::{
     staged_snapshot_accounting_overflow, CassieError, CassieSession, CollectionChanges, Mutex,
-    SessionTransactionState, SessionTransactionStatus, SharedTransactionWrites,
-    StagedWriteSnapshot, TransactionRowChange, TransactionWrites,
+    SessionTransactionState, SessionTransactionStatus, SharedCollectionChanges,
+    SharedTransactionWrites, StagedWriteSnapshot, TransactionRowChange, TransactionWrites,
 };
 use crate::executor::retained_memory::add;
 use crate::midge::adapter::{
@@ -277,13 +277,22 @@ impl StatementReadScope {
 
 #[derive(Debug)]
 pub(crate) struct StatementOverlay {
-    writes: Option<SharedTransactionWrites>,
+    writes: StatementWrites,
     checkpoint_storage: Option<Arc<crate::midge::adapter::CheckpointStorageSnapshot>>,
     active_transaction: bool,
     implicit_transaction: bool,
     identity: Weak<Mutex<SessionTransactionState>>,
     generation: u64,
     memory: QueryMemoryReservation,
+}
+
+#[derive(Debug)]
+enum StatementWrites {
+    Full(Option<SharedTransactionWrites>),
+    Target {
+        collection: String,
+        changes: Option<SharedCollectionChanges>,
+    },
 }
 
 #[derive(Debug)]
@@ -314,6 +323,10 @@ impl StatementOverlay {
 
     pub(crate) const fn accounted_bytes(&self) -> usize {
         self.memory.bytes()
+    }
+
+    pub(crate) const fn is_collection_scoped(&self) -> bool {
+        matches!(self.writes, StatementWrites::Target { .. })
     }
 
     pub(crate) fn matches_session(&self, session: &CassieSession) -> bool {
@@ -409,6 +422,47 @@ impl CassieSession {
         }
     }
 
+    /// Capture only the target's staged changes for a target-only row fetch.
+    pub(crate) fn capture_statement_read_for_target(
+        &self,
+        midge: &Arc<Midge>,
+        database: &str,
+        collection: &str,
+        controls: &QueryExecutionControls,
+    ) -> Result<Arc<StatementDataRead>, CassieError> {
+        controls.check_interruption()?;
+        let transaction = self.transaction.lock();
+        let changes = transaction
+            .writes
+            .iter()
+            .find(|(name, _)| crate::catalog::name_matches(name, collection))
+            .map(|(_, changes)| changes);
+        let bytes = statement_overlay_base_bytes()?
+            .checked_add(collection.len())
+            .ok_or_else(staged_snapshot_accounting_overflow)?;
+        let bytes = if let Some(changes) = changes {
+            bytes
+                .checked_add(collection_snapshot_bytes(changes)?)
+                .ok_or_else(staged_snapshot_accounting_overflow)?
+        } else {
+            bytes
+        };
+        let memory = controls.reserve_query_memory(bytes)?;
+        let overlay = Arc::new(StatementOverlay {
+            writes: StatementWrites::Target {
+                collection: collection.to_owned(),
+                changes: changes.cloned(),
+            },
+            checkpoint_storage: None,
+            active_transaction: transaction.status != SessionTransactionStatus::Idle,
+            implicit_transaction: transaction.implicit,
+            identity: Arc::downgrade(&self.transaction),
+            generation: transaction.generation,
+            memory,
+        });
+        StatementDataRead::capture_with_overlay(midge, database, controls, Some(overlay))
+    }
+
     #[cfg(test)]
     pub(crate) fn capture_statement_overlay(
         &self,
@@ -454,8 +508,13 @@ impl CassieSession {
         let original = owner.overlay().ok_or_else(|| {
             CassieError::Execution("statement batch lost its command overlay".to_owned())
         })?;
+        let StatementWrites::Full(writes) = &original.writes else {
+            return Err(CassieError::Execution(
+                "cannot rebind a target-only statement overlay".to_owned(),
+            ));
+        };
         let overlay = self.capture_overlay_from_writes(
-            original.writes.as_ref(),
+            writes.as_ref(),
             original.active_transaction,
             original.implicit_transaction,
             self.transaction_generation(),
@@ -477,13 +536,7 @@ impl CassieSession {
         controls.check_interruption()?;
         let node = 11 * (size_of::<String>() + size_of::<Arc<CollectionChanges>>())
             + 16 * size_of::<usize>();
-        // The weak identity keeps only the original Arc allocation, not its
-        // savepoint/conflict payloads, alive if the session is later dropped.
-        let base = size_of::<StatementOverlay>()
-            .checked_add(2 * size_of::<usize>())
-            .and_then(|bytes| bytes.checked_add(size_of::<Mutex<SessionTransactionState>>()))
-            .and_then(|bytes| bytes.checked_add(2 * size_of::<usize>()))
-            .ok_or_else(staged_snapshot_accounting_overflow)?;
+        let base = statement_overlay_base_bytes()?;
         // Do not retain a possibly allocated empty BTree root. None is still
         // an authoritative captured empty view, including its transaction flag.
         let bytes = if let Some(writes) = writes {
@@ -504,7 +557,7 @@ impl CassieSession {
         };
         let memory = controls.reserve_query_memory(bytes)?;
         Ok(Arc::new(StatementOverlay {
-            writes: writes.cloned(),
+            writes: StatementWrites::Full(writes.cloned()),
             checkpoint_storage,
             active_transaction,
             implicit_transaction,
@@ -552,12 +605,17 @@ impl CassieSession {
                 .borrow()
                 .as_ref()
                 .filter(|owner| owner.matches_session(self))
-                .map(|owner| {
-                    owner.writes.as_ref().is_some_and(|writes| {
+                .and_then(|owner| match &owner.writes {
+                    StatementWrites::Full(writes) => Some(writes.as_ref().is_some_and(|writes| {
                         writes.iter().any(|(name, changes)| {
                             !changes.is_empty() && crate::catalog::name_matches(name, collection)
                         })
-                    })
+                    })),
+                    StatementWrites::Target {
+                        collection: target,
+                        changes,
+                    } => crate::catalog::name_matches(target, collection)
+                        .then(|| changes.as_ref().is_some_and(|changes| !changes.is_empty())),
                 })
         })
     }
@@ -574,6 +632,16 @@ impl CassieSession {
     }
 }
 
+fn statement_overlay_base_bytes() -> Result<usize, CassieError> {
+    // The weak identity keeps only the original Arc allocation, not its
+    // savepoint/conflict payloads, alive if the session is later dropped.
+    size_of::<StatementOverlay>()
+        .checked_add(2 * size_of::<usize>())
+        .and_then(|bytes| bytes.checked_add(size_of::<Mutex<SessionTransactionState>>()))
+        .and_then(|bytes| bytes.checked_add(2 * size_of::<usize>()))
+        .ok_or_else(staged_snapshot_accounting_overflow)
+}
+
 pub(super) fn captured_snapshot(
     session: &CassieSession,
     collection: &str,
@@ -583,13 +651,26 @@ pub(super) fn captured_snapshot(
             .borrow()
             .as_ref()
             .filter(|owner| owner.matches_session(session))
-            .map(|owner| {
-                owner
-                    .writes
-                    .as_deref()
-                    .map_or_else(StagedWriteSnapshot::default, |writes| {
-                        StagedWriteSnapshot::matching(writes, collection)
-                    })
+            .and_then(|owner| match &owner.writes {
+                StatementWrites::Full(writes) => Some(
+                    writes
+                        .as_deref()
+                        .map_or_else(StagedWriteSnapshot::default, |writes| {
+                            StagedWriteSnapshot::matching(writes, collection)
+                        }),
+                ),
+                StatementWrites::Target {
+                    collection: target,
+                    changes,
+                } => crate::catalog::name_matches(target, collection).then(|| {
+                    changes
+                        .as_ref()
+                        .map_or_else(StagedWriteSnapshot::default, |changes| {
+                            StagedWriteSnapshot {
+                                changes: Arc::clone(changes),
+                            }
+                        })
+                }),
             })
     })
 }

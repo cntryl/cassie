@@ -434,3 +434,58 @@ fn should_skip_a_joined_update_when_its_original_pair_no_longer_matches() {
         .expect("read current target");
     assert_eq!(stored.rows(), &[vec![Value::Int64(2), Value::Int64(5)]]);
 }
+
+#[test]
+fn should_recheck_target_visibility_after_a_delete_wait() {
+    // Arrange
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    let owner = cassie.create_session("owner", None);
+    let waiter = cassie.create_session("waiter", None);
+    for sql in [
+        "CREATE TABLE delete_wait (id INT PRIMARY KEY, n INT)",
+        "INSERT INTO delete_wait VALUES (1, 10)",
+        "BEGIN",
+        "UPDATE delete_wait SET n = 11 WHERE id = 1",
+    ] {
+        cassie
+            .execute_sql(&owner, sql, vec![])
+            .expect("owner setup");
+    }
+    for sql in ["BEGIN", "INSERT INTO delete_wait VALUES (2, 20)"] {
+        cassie
+            .execute_sql(&waiter, sql, vec![])
+            .expect("waiter setup");
+    }
+    let (wait_reached, wait_reached_rx) = std::sync::mpsc::channel();
+    let _wait_observer = crate::app::install_row_wait_observer(wait_reached);
+    let worker_cassie = cassie.clone();
+
+    // Act
+    let worker = std::thread::spawn(move || {
+        let deleted = worker_cassie
+            .execute_sql(
+                &waiter,
+                "DELETE FROM delete_wait WHERE id <= 2 AND n <> 11 RETURNING id, n",
+                vec![],
+            )
+            .expect("delete after the owner commits");
+        worker_cassie
+            .execute_sql(&waiter, "COMMIT", vec![])
+            .expect("waiter commit");
+        deleted
+    });
+    let worker = wait_for_row_or_cleanup(&wait_reached_rx, &cassie, &owner, worker, None);
+    cassie
+        .execute_sql(&owner, "COMMIT", vec![])
+        .expect("owner commit");
+    let deleted = worker.join().expect("waiter worker");
+
+    // Assert
+    assert_eq!(deleted.command(), "DELETE 1");
+    assert_eq!(deleted.rows(), &[row(2, 20)]);
+    let remaining = cassie
+        .execute_sql(&owner, "SELECT id, n FROM delete_wait", vec![])
+        .expect("remaining committed rows");
+    assert_eq!(remaining.rows(), &[row(1, 11)]);
+}

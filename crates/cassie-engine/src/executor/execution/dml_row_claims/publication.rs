@@ -83,7 +83,7 @@ impl<'a> RowMutation<'a> {
 
     /// After admission, joined inputs already own their rows and field types.
     /// These other expressions can still consult a live binding during use.
-    fn has_deferred_bindings(self, functions: &HashMap<String, FunctionMeta>) -> bool {
+    pub(super) fn has_deferred_bindings(self, functions: &HashMap<String, FunctionMeta>) -> bool {
         let deferred = |expression: &Expr| expression_uses_live_catalog(expression, functions);
         let returning = |projection: &[SelectItem]| {
             projection.iter().any(|item| match item {

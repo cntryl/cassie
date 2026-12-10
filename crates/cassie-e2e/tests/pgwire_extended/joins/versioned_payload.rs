@@ -1,9 +1,10 @@
 //! A version gate bounds the input work of a payload join.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::support_pgwire as wire;
-use cassie::app::Cassie;
+use cassie::app::{Cassie, CassieError};
 use cassie::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
@@ -25,19 +26,22 @@ const READ_VERSION: &str = "
 
 struct Fixture {
     cassie: Cassie,
-    server: wire::PgwireServer,
+    server: tokio::task::JoinHandle<Result<(), CassieError>>,
     reader: OwnedReadHalf,
     writer: OwnedWriteHalf,
 }
 
 impl Fixture {
     async fn new() -> Self {
-        let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
+        let mut config = CassieRuntimeConfig {
+            password: crate::support_sql::test_root_password().to_owned(),
+            ..CassieRuntimeConfig::default()
+        };
         config.limits.query_memory_budget_bytes = BUDGET;
         // Exercise the server's default even when the developer enables vectorized joins.
         config.limits.vectorized_joins_enabled = false;
         config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
-        let cassie = Cassie::new_in_memory_with_config(config).expect("memory instance");
+        let cassie = Cassie::new_in_memory_with_config(config.clone()).expect("memory instance");
         cassie.startup().expect("start Cassie");
         for sql in [
             "CREATE TABLE payload_versions (
@@ -58,8 +62,16 @@ impl Fixture {
         for id in [2, 1] {
             seed_payload(&cassie, id, 2, 32);
         }
-        let server = wire::spawn_server(cassie.clone()).await;
-        let socket = tokio::net::TcpStream::connect(server.addr)
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind listener");
+        let address = listener.local_addr().expect("listener address");
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener(
+            listener,
+            Arc::new(cassie.clone()),
+            config,
+        ));
+        let socket = tokio::net::TcpStream::connect(address)
             .await
             .expect("connect");
         let (mut reader, mut writer) = socket.into_split();
@@ -94,7 +106,8 @@ impl Fixture {
     }
 
     async fn stop(self) {
-        self.server.stop().await;
+        self.server.abort();
+        let _ = self.server.await;
     }
 }
 

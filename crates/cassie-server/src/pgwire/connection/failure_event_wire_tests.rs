@@ -39,7 +39,7 @@ fn assert_sqlstate(output: &[u8], state: &str) {
 }
 
 #[test]
-fn should_capture_redacted_simple_and_extended_statement_failures() {
+fn should_capture_redacted_pgwire_statement_failures() {
     // Arrange
     let mut config = CassieRuntimeConfig::default();
     config.limits.pgwire_log_statement_failures = true;

@@ -60,25 +60,23 @@ fn main() {
         let setup_started = Instant::now();
         let cancellation = RequestCancellation::new();
         verify_cancellation_check_kernel(&cancellation);
-        let interruption = Interruption::new(None, &cancellation);
         runner.measure_micro_batch(
             cancellation_case.metadata(
                 "setup_time_ns",
                 setup_started.elapsed().as_nanos().max(1).to_string(),
             ),
             CANCELLATION_CHECKS_PER_SAMPLE,
-            || {
-                for _ in 0..CANCELLATION_CHECKS_PER_SAMPLE {
-                    interruption
-                        .check()
-                        .expect("uncanceled request controls should pass");
-                    std::hint::black_box(cancellation.is_canceled());
-                }
-                CANCELLATION_CHECKS_PER_SAMPLE
-            },
+            || successful_cancellation_checks(&cancellation),
         );
     }
     runner.finish();
+}
+
+fn successful_cancellation_checks(cancellation: &RequestCancellation) -> u64 {
+    let interruption = Interruption::new(None, std::hint::black_box(cancellation));
+    (0..CANCELLATION_CHECKS_PER_SAMPLE)
+        .map(|_| u64::from(interruption.check().is_ok()))
+        .sum()
 }
 
 fn verify_cancellation_check_kernel(active: &RequestCancellation) {

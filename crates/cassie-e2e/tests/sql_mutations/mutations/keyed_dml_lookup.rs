@@ -697,3 +697,73 @@ fn should_use_the_captured_repeatable_view_for_composite_write_candidates() {
         ]
     );
 }
+
+#[test]
+fn should_probe_an_empty_staged_prefix_with_a_wide_residual_parameter() {
+    use std::time::Instant;
+
+    use cassie::config::CassieRuntimeLimits;
+    use cassie::runtime::{ExecutionMode, QueryExecutionControls};
+
+    // Arrange
+    let fixture = small_composite_fixture("keyed_composite_wide_residual");
+    run(&fixture, "BEGIN", vec![]);
+    run(
+        &fixture,
+        "INSERT INTO grants VALUES ('active', 90, 90, 'staged')",
+        vec![],
+    );
+    let before = counters(&fixture);
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: 256 * 1024,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+
+    // Act
+    let result = fixture
+        .cassie
+        .execute_sql_with_controls(
+            &fixture.session,
+            "DELETE FROM grants WHERE generation = 'active' AND owner = 99 AND body = $1 RETURNING id",
+            vec![Value::String("residual".repeat(5 * 1024))],
+            ExecutionMode::ExtendedQuery,
+            &controls,
+        )
+        .unwrap();
+    let after = counters(&fixture);
+    run(&fixture, "ROLLBACK", vec![]);
+
+    // Assert
+    assert_eq!(result.command(), "DELETE 0");
+    assert_eq!(result.rows(), [] as [Vec<Value>; 0]);
+    assert_eq!(after, (before.0 + 1, before.1));
+}
+
+#[test]
+fn should_scan_staged_changes_without_a_complete_composite_prefix() {
+    // Arrange
+    let fixture = small_composite_fixture("keyed_composite_incomplete_prefix");
+    run(&fixture, "BEGIN", vec![]);
+    run(
+        &fixture,
+        "INSERT INTO grants VALUES ('active', 90, 90, 'staged')",
+        vec![],
+    );
+    let before = counters(&fixture);
+
+    // Act
+    let updated = run(
+        &fixture,
+        "UPDATE grants SET owner = 91 WHERE generation = 'active' AND body = $1 RETURNING id",
+        vec![Value::String("staged".into())],
+    );
+    let after = counters(&fixture);
+    run(&fixture, "ROLLBACK", vec![]);
+
+    // Assert
+    assert_eq!(sorted_ids(updated, "UPDATE 1"), vec![90]);
+    assert_eq!(after, (before.0, before.1 + 1));
+}

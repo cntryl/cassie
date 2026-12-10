@@ -173,6 +173,14 @@ fn tier4_test_context(config: &CassieRuntimeConfig) -> BenchContext {
     BenchContext::start(cassie, PathBuf::new()).expect("start benchmark fixture")
 }
 
+fn run_tier4_transport_test(test: impl std::future::Future<Output = ()>) {
+    super::workloads::runtime().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), test)
+            .await
+            .expect("finish Tier 4 fixture startup and shutdown");
+    });
+}
+
 #[test]
 fn should_authenticate_tier4_transports_with_a_resolved_empty_bootstrap_password() {
     use super::workloads::{
@@ -207,7 +215,7 @@ fn should_authenticate_tier4_transports_with_a_resolved_empty_bootstrap_password
         )
         .unwrap();
 
-    super::workloads::runtime().block_on(async {
+    run_tier4_transport_test(async {
         // Act
         let pgwire = pgwire_transport_for_context_with_config(&context, &config)
             .await
@@ -258,7 +266,7 @@ fn should_return_the_typed_http_startup_error_from_the_owned_listener() {
     let mut config = CassieRuntimeConfig::default();
     config.password.clear();
     let context = tier4_test_context(&config);
-    super::workloads::runtime().block_on(async {
+    run_tier4_transport_test(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
 
@@ -289,7 +297,7 @@ fn should_release_the_http_listener_given_a_client_authentication_failure() {
     let context = tier4_test_context(&server);
     let mut client = server;
     client.password.push_str("-wrong");
-    super::workloads::runtime().block_on(async {
+    run_tier4_transport_test(async {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
 

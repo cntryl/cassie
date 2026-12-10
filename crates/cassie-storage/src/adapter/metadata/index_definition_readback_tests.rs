@@ -197,3 +197,50 @@ fn should_ignore_nonmatching_unsafe_records_in_fallback_get() {
         Err(CassieError::Unsupported(_))
     ));
 }
+
+#[test]
+fn should_prepare_a_document_write_using_only_its_collection_index_metadata() {
+    // Arrange
+    let midge = fixture();
+    midge.create_database("other", None).unwrap();
+    let mut local = index(&midge);
+    local.unique = true;
+    midge.put_index(&local).unwrap();
+    let mut foreign = index(&midge);
+    foreign.collection = "other.public.readback_items".into();
+    foreign.definition_semantics_version = 2;
+    let mut tx = midge.begin_data_rw_tx_for(&foreign.collection).unwrap();
+    tx.put(
+        Midge::index_key(&foreign.collection, &foreign.name),
+        serde_json::to_vec(&foreign).unwrap(),
+        None,
+    )
+    .unwrap();
+    tx.commit(midge.write_options_buffered()).unwrap();
+
+    // Act
+    let written = midge.put_documents(
+        &local.collection,
+        vec![(Some("first".into()), serde_json::json!({"n": 42}))],
+    );
+    let duplicate = midge.put_documents(
+        &local.collection,
+        vec![(Some("second".into()), serde_json::json!({"n": 42}))],
+    );
+
+    // Assert
+    written.expect("the write must not read a foreign index definition");
+    assert!(duplicate.is_err());
+    assert!(midge
+        .get_document(&local.collection, "first")
+        .unwrap()
+        .is_some());
+    assert!(midge
+        .get_document(&local.collection, "second")
+        .unwrap()
+        .is_none());
+    assert!(matches!(
+        midge.list_indexes(),
+        Err(CassieError::Unsupported(_))
+    ));
+}

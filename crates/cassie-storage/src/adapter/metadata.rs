@@ -94,7 +94,7 @@ impl Midge {
         Self::decode_index_definitions(entries)
     }
 
-    fn decode_index_definitions(
+    pub(super) fn decode_index_definitions(
         entries: Vec<super::RawStorageEntry>,
     ) -> Result<Vec<IndexMeta>, CassieError> {
         let mut out = Vec::with_capacity(entries.len());

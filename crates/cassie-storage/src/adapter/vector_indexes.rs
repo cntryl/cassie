@@ -546,20 +546,20 @@ impl Midge {
         Ok(out)
     }
 
-    pub(super) fn list_vector_index_definitions_canonical(
+    fn list_vector_index_definitions_canonical(
         &self,
-    ) -> Result<Vec<crate::embeddings::VectorIndexRecord>, CassieError> {
+    ) -> Result<Vec<VectorIndexRecord>, CassieError> {
         let entries = self.scan_database_families(&Self::vector_index_prefix())?;
-        let mut out = Vec::with_capacity(entries.len());
+        Ok(Self::decode_vector_index_definitions(entries))
+    }
 
-        for (_key, raw_value) in entries {
-            let Ok(record) = serde_json::from_slice(&raw_value) else {
-                continue;
-            };
-            out.push(record);
-        }
-
-        Ok(out)
+    pub(super) fn decode_vector_index_definitions(
+        entries: Vec<super::RawStorageEntry>,
+    ) -> Vec<VectorIndexRecord> {
+        entries
+            .into_iter()
+            .filter_map(|(_, raw)| serde_json::from_slice(&raw).ok())
+            .collect()
     }
 
     fn hydrate_vector_index_state(

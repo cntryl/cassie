@@ -1,7 +1,7 @@
 use super::{
-    check_document_write_failure_point, key_encoding, CassieError, DataType, DocumentRef,
-    DocumentWriteFailurePoint, FieldConstraint, IndexKind, IndexMeta, Midge, RowSchema, Schema,
-    StorageRetryKind, Uuid,
+    check_document_write_failure_point, collect_scan, key_encoding, CassieError, DataType,
+    DocumentRef, DocumentWriteFailurePoint, FieldConstraint, IndexKind, IndexMeta, Midge, Query,
+    RowSchema, Schema, StorageRetryKind, Uuid,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -670,26 +670,27 @@ impl Midge {
         let row_schema = self.row_schema(collection)?;
         let target_generation = self.collection_generation(collection)?.saturating_add(1);
         let uses_column_store = self.collection_uses_column_store(collection)?;
-        let vector_indexes = self
-            .list_vector_index_definitions_canonical()?
-            .into_iter()
-            .filter(|index| index.collection == collection)
-            .collect::<Vec<_>>();
+        let tx = self.begin_data_readonly_tx_for(collection)?;
+        let vector_indexes = Self::decode_vector_index_definitions(collect_scan(
+            tx.scan(&Query::new().prefix(Self::vector_index_collection_prefix(collection).into()))
+                .map_err(CassieError::from)?,
+        )?);
         let vector_fields = vector_indexes
             .iter()
             .map(|index| index.field.clone())
             .collect::<Vec<_>>();
-        let indexes = self.list_indexes()?;
+        let indexes = Self::decode_index_definitions(collect_scan(
+            tx.scan(&Query::new().prefix(Self::index_collection_prefix(collection).into()))
+                .map_err(CassieError::from)?,
+        )?)?;
         let scalar_indexes = indexes
             .iter()
-            .filter(|index| index.collection == collection && index.kind == IndexKind::Scalar)
+            .filter(|index| index.kind == IndexKind::Scalar)
             .cloned()
             .collect::<Vec<_>>();
         let unique_scalar_indexes = indexes
             .iter()
-            .filter(|index| {
-                index.collection == collection && index.kind == IndexKind::Scalar && index.unique
-            })
+            .filter(|index| index.kind == IndexKind::Scalar && index.unique)
             .cloned()
             .collect::<Vec<_>>();
         for index in &unique_scalar_indexes {
@@ -697,12 +698,12 @@ impl Midge {
         }
         let time_series_indexes = indexes
             .iter()
-            .filter(|index| index.collection == collection && index.kind == IndexKind::TimeSeries)
+            .filter(|index| index.kind == IndexKind::TimeSeries)
             .cloned()
             .collect::<Vec<_>>();
         let fulltext_indexes = indexes
             .iter()
-            .filter(|index| index.collection == collection && index.kind == IndexKind::FullText)
+            .filter(|index| index.kind == IndexKind::FullText)
             .cloned()
             .collect::<Vec<_>>();
         let loaded = self.load_constraints(collection)?;

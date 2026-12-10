@@ -436,14 +436,39 @@ fn should_preserve_ordinary_order_of_retained_complete_sort_ties() {
 }
 
 #[test]
+fn should_preserve_the_ordinary_winner_when_a_better_row_splits_a_retained_tie() {
+    // Arrange
+    let fx = complete_tie_fixture();
+    let first = insert_earlier_comparator_key(&fx);
+    let baseline = fx.sql(&format!(
+        "{TIE_CORE} WHERE u.user_key = 0 AND o.owner = 0 ORDER BY o.id LIMIT 2"
+    ));
+    let visited = watch_candidate();
+
+    // Act
+    let selected = fx.sql(&format!(
+        "{TIE_CORE} WHERE u.user_key = 0 ORDER BY o.id LIMIT 2"
+    ));
+    let observation = get_observation();
+
+    // Assert
+    assert!(visited.get());
+    assert!(observation.is_none());
+    assert_eq!(
+        baseline.rows(),
+        [
+            [Value::String(first.to_owned())],
+            [Value::String(TIE_FIRST.to_owned())],
+        ]
+    );
+    assert_eq!(selected.rows(), baseline.rows());
+}
+
+#[test]
 fn should_keep_the_indexed_page_when_complete_sort_ties_are_displaced() {
     // Arrange
     let fx = complete_tie_fixture();
-    // Native TEXT order puts this last. SQL temporal order puts it first.
-    let first = "2024-01-01T01:00:00+02:00";
-    fx.sql(&format!(
-        "INSERT INTO tie_orders VALUES ('other', '{first}', 0, 'suffix')"
-    ));
+    let first = insert_earlier_comparator_key(&fx);
     let baseline = fx.sql(&format!(
         "{TIE_CORE} WHERE u.user_key = 0 AND o.owner = 0 ORDER BY o.id LIMIT 1"
     ));
@@ -459,6 +484,15 @@ fn should_keep_the_indexed_page_when_complete_sort_ties_are_displaced() {
     assert_eq!(selected.rows(), baseline.rows());
     assert_eq!(observation.child_visits, 3);
     assert_eq!(observation.retained_peak, 1);
+}
+
+fn insert_earlier_comparator_key(fx: &Fixture) -> &'static str {
+    // Native TEXT order puts this last. SQL temporal order puts it first.
+    let first = "2024-01-01T01:00:00+02:00";
+    fx.sql(&format!(
+        "INSERT INTO tie_orders VALUES ('other', '{first}', 0, 'suffix')"
+    ));
+    first
 }
 
 fn complete_tie_fixture() -> Fixture {

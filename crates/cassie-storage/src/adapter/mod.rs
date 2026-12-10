@@ -52,6 +52,9 @@ mod ordered_scratch;
 mod ordered_scratch_tests;
 mod publication;
 mod role_object_grants;
+#[cfg(feature = "scratch-held-write-test-hooks")]
+#[doc(hidden)]
+pub mod scratch_io_test;
 pub use publication::{AdapterCommitError, RepeatableHistoryMemoryStatus, RetainedRowHistory};
 mod raw_ops;
 #[doc(hidden)]

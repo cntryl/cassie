@@ -147,9 +147,13 @@ struct Server {
 
 impl Server {
     async fn bind(max_rows: Option<usize>) -> Self {
-        let directory = Directory(
-            std::env::temp_dir().join(format!("cassie-local-sort-{}", uuid::Uuid::new_v4())),
-        );
+        Self::bind_with(Self::config(max_rows), |directory, config| {
+            Cassie::new_local_with_data_dir_and_config(directory, config)
+        })
+        .await
+    }
+
+    fn config(max_rows: Option<usize>) -> CassieRuntimeConfig {
         let mut config = CassieRuntimeConfig {
             password: uuid::Uuid::new_v4().to_string(),
             ..CassieRuntimeConfig::default()
@@ -164,9 +168,20 @@ impl Server {
         if let Some(max_rows) = max_rows {
             config.limits.max_result_rows = max_rows;
         }
-        let cassie = Arc::new(
-            Cassie::new_local_with_data_dir_and_config(&directory.0, config.clone()).unwrap(),
+        config
+    }
+
+    async fn bind_with(
+        config: CassieRuntimeConfig,
+        open: impl FnOnce(
+            &std::path::Path,
+            CassieRuntimeConfig,
+        ) -> Result<Cassie, crate::app::CassieError>,
+    ) -> Self {
+        let directory = Directory(
+            std::env::temp_dir().join(format!("cassie-local-sort-{}", uuid::Uuid::new_v4())),
         );
+        let cassie = Arc::new(open(&directory.0, config.clone()).unwrap());
         cassie.startup().unwrap();
         seed(&cassie);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

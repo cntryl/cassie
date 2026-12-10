@@ -16,6 +16,10 @@ pub mod sorted;
 #[doc(hidden)]
 pub mod test_hooks;
 
+#[cfg(feature = "scratch-held-write-test-hooks")]
+#[doc(hidden)]
+pub mod held_scratch_test;
+
 /// Opaque cursor ownership retained by a suspended wire portal.
 ///
 /// The cursor pins its Midge read transaction and its admitted snapshot memory.

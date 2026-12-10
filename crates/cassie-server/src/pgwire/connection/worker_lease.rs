@@ -131,12 +131,22 @@ impl RetirementLease {
         self,
         release: impl FnOnce() + Send + 'static,
     ) -> tokio::task::JoinHandle<()> {
+        #[cfg(all(test, feature = "scratch-held-write-test-hooks"))]
+        let release = carry_scratch_probe_scope(release);
         let runtime = self.runtime.clone();
         runtime.spawn_blocking(move || {
             release();
             drop(self);
         })
     }
+}
+
+#[cfg(all(test, feature = "scratch-held-write-test-hooks"))]
+fn carry_scratch_probe_scope<T>(
+    operation: impl FnOnce() -> T + Send + 'static,
+) -> impl FnOnce() -> T + Send + 'static {
+    let scope = crate::app::transport::portal::held_scratch_test::worker_gate();
+    move || scope.run(operation)
 }
 
 #[cfg(test)]

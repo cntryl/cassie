@@ -135,6 +135,15 @@ impl RuntimeState {
             .max(peak_bytes as u64);
     }
 
+    #[cfg(feature = "scratch-held-write-test-hooks")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shared_query_memory_bytes_for_sort_test(&self) -> usize {
+        self.shared_query_memory
+            .as_ref()
+            .map_or(0, RequestMemory::current_bytes)
+    }
+
     #[doc(hidden)]
     pub fn record_query_memory(&self, controls: &QueryExecutionControls) {
         let mut metrics = self.metrics.lock().expect("runtime metrics");

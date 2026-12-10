@@ -11,6 +11,7 @@ workspace = true
 
 [features]
 replay-benchmark-observation = ["cassie-engine/replay-benchmark-observation"]
+scratch-held-write-test-hooks = ["cassie-engine/scratch-held-write-test-hooks"]
 
 [dependencies]
 cassie-engine.workspace = true

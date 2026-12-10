@@ -24,6 +24,9 @@ mod report;
 mod unique_reservations;
 pub use super::projections::ReplayBatchCommit;
 pub(super) use commit::document_write_retry_delay;
+#[cfg(any(test, feature = "storage-test-hooks"))]
+#[doc(hidden)]
+pub mod copy_retry_test_hooks;
 pub use options::DocumentWriteBatchOptions;
 pub use ordered_scan::OrderedRowScanRequest;
 pub use report::{DocumentWriteBatchReport, RollupSourceChangeReport};
@@ -412,6 +415,8 @@ impl Midge {
         let mut attempts = 0u32;
         loop {
             attempts = attempts.saturating_add(1);
+            #[cfg(any(test, feature = "storage-test-hooks"))]
+            copy_retry_test_hooks::attempt();
 
             let mut prepared_writes = Vec::new();
             let write_gates = collections
@@ -479,6 +484,8 @@ impl Midge {
                             let wait =
                                 std::time::Duration::from_millis(100).saturating_mul(attempts);
                             let _cleared = self.wait_for_write_stall_clear(&database, wait)?;
+                            #[cfg(any(test, feature = "storage-test-hooks"))]
+                            copy_retry_test_hooks::after_wait(wait);
                         }
                         // Releases only this attempt's own guards. The gates are
                         // reentrant, so any gates an outer caller already holds

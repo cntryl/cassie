@@ -910,6 +910,10 @@ async fn finish_simple_copy(
         Arc::clone(&cassie),
         "pgwire_copy_from_stdin",
         move |_cassie| {
+            #[cfg(test)]
+            let _pressure = super::wire_lifecycle_tests::copy_write_pressure::install_on_worker(
+                binding.operation.cassie_for_test(),
+            );
             binding.operation.with_publication_scope(|controls| {
                 execute::execute_decoded_operation(
                     &session_for_copy,

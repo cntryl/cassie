@@ -556,3 +556,6 @@ fn should_preserve_a_pipelined_frontend_frame_during_pgwire_execution() {
 
 #[path = "wire_lifecycle_tests/local_sort_spill.rs"]
 mod local_sort_spill;
+
+#[path = "wire_lifecycle_tests/copy_write_pressure.rs"]
+pub(super) mod copy_write_pressure;

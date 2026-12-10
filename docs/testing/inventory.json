@@ -378602,8 +378602,8 @@
       "current_file": "tests/bench_diagnostics/scaling_fixtures.rs",
       "role": "module_registration",
       "action": "keep",
-      "lines": 21,
-      "sha256": "214fc9c623df6e784c5e84e109413c877a63a034f3ffd83fc8392321fe4135af",
+      "lines": 23,
+      "sha256": "eae5b4af289b28582d229c3aeb67dad36e9e0c3ca01545ac8a6957916fb452d8",
       "test_declarations": 0,
       "registered_suites": [
         "bench_diagnostics"

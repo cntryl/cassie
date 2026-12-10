@@ -996,3 +996,7 @@ mod tests {
         std::fs::remove_dir_all(path).expect("remove test store");
     }
 }
+
+#[cfg(test)]
+#[path = "schema_cleanup_owner_tests.rs"]
+mod owner_tests;

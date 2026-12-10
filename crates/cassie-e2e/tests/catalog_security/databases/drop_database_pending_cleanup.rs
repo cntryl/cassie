@@ -66,3 +66,6 @@ fn should_drop_database_after_deferred_cleanup_drains() {
     dropped.expect("ordinary statement completion drains the retired table for retry");
     assert!(cassie.midge.get_database("tenant_b").unwrap().is_none());
 }
+
+#[path = "concurrent_drop_cleanup.rs"]
+mod concurrent_drop_cleanup;

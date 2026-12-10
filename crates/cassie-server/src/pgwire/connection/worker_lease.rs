@@ -110,6 +110,35 @@ pub(super) fn spawn_owned_blocking<T: Send + 'static>(
     })
 }
 
+/// Retains listener admission after the owning connection stops awaiting a job.
+#[derive(Clone)]
+pub(super) struct RetirementLease {
+    runtime: tokio::runtime::Handle,
+    _connection: Arc<OwnedSemaphorePermit>,
+    _drain: watch::Sender<()>,
+}
+
+impl RetirementLease {
+    pub(super) fn capture() -> Option<Self> {
+        Some(Self {
+            runtime: tokio::runtime::Handle::current(),
+            _connection: current()?,
+            _drain: CONNECTION_DRAIN.try_with(Clone::clone).ok()?,
+        })
+    }
+
+    pub(super) fn retire(
+        self,
+        release: impl FnOnce() + Send + 'static,
+    ) -> tokio::task::JoinHandle<()> {
+        let runtime = self.runtime.clone();
+        runtime.spawn_blocking(move || {
+            release();
+            drop(self);
+        })
+    }
+}
+
 #[cfg(test)]
 pub(super) fn current_admission_for_test() -> Option<std::sync::Weak<tokio::sync::Semaphore>> {
     current().map(|lease| Arc::downgrade(lease.semaphore()))

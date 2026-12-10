@@ -65,7 +65,9 @@ fn format_integer_error(error: QueryError) -> CassieError {
     match error {
         QueryError::Cassie(error) => error,
         QueryError::General(message) => CassieError::Execution(message),
-        error @ (QueryError::FloatPowerOverflow | QueryError::FloatPowerUnderflow) => error.into(),
+        error @ (QueryError::FloatPowerOverflow
+        | QueryError::FloatPowerUnderflow
+        | QueryError::SortRunWorkspaceRefused(_)) => error.into(),
     }
 }
 

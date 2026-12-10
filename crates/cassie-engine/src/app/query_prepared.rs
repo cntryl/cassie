@@ -153,6 +153,43 @@ impl Cassie {
         mode: ExecutionMode,
         admission: (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
     ) -> Result<(QueryResult, QueryExecutionControls), CassieError> {
+        let (result, controls) = self.execute_admitted_portal_retaining_controls(
+            session,
+            statement,
+            sql_fingerprint,
+            parameters,
+            (mode, None),
+            admission,
+        )?;
+        Ok((result.fitted()?, controls))
+    }
+
+    /// Executes an admitted prepared portal with an optional scoped native sort offer.
+    ///
+    /// # Errors
+    /// Returns the normal prepared execution or native sort admission error.
+    #[doc(hidden)]
+    pub fn execute_admitted_portal_retaining_controls(
+        &self,
+        session: &CassieSession,
+        statement: (crate::sql::ast::ParsedStatement, &str),
+        sql_fingerprint: u64,
+        parameters: (Vec<Value>, &[i32]),
+        mode: (
+            ExecutionMode,
+            Option<super::transport::portal::sorted::SortSpillOffer>,
+        ),
+        admission: (&QueryCancellationHandle, Option<PgwireQueryAdmission>),
+    ) -> Result<
+        (
+            super::transport::portal::sorted::PreparedPortalOutput,
+            QueryExecutionControls,
+        ),
+        CassieError,
+    > {
+        use super::transport::portal::sorted::PreparedPortalOutput;
+
+        let (mode, offer) = mode;
         let (cancellation, admission) = admission;
         let admission = self.matching_pgwire_admission(cancellation, admission, || {
             completes_transaction(&statement.0.statement)
@@ -160,7 +197,7 @@ impl Cassie {
         self.execute_pgwire_operation_retaining_controls(
             session,
             (cancellation, admission),
-            QueryResult::row_count,
+            PreparedPortalOutput::row_count,
             |controls, authority| {
                 let operation_session = session.with_operation_failure_authority(authority);
                 let session = &operation_session;
@@ -168,16 +205,16 @@ impl Cassie {
                 if let Some(result) =
                     self.quarantined_statement_result(session, &parsed.statement, controls)
                 {
-                    return result;
+                    return result.map(PreparedPortalOutput::Fitted);
                 }
                 let execution_session = session.with_statement_text(sql, controls)?;
-                self.execute_pgwire_statement_core_for_operation(
+                self.execute_pgwire_statement_with_spill_offer(
                     &execution_session,
                     parsed,
                     sql_fingerprint,
                     parameters,
                     mode,
-                    (controls, authority),
+                    (controls, authority, offer),
                 )
             },
         )

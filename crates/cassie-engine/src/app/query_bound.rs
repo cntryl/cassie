@@ -5,6 +5,13 @@ use super::{
     QueryStatement, Value,
 };
 use crate::app::session::PublicationFenceScope;
+use crate::app::transport::portal::sorted::{self, PreparedPortalOutput, SortSpillOffer};
+
+type OutputScope<'a> = (
+    &'a QueryExecutionControls,
+    Option<&'a super::FailureAuthority>,
+    Option<SortSpillOffer>,
+);
 
 /// Execution mode and the session fence a statement holds while it is admitted.
 struct StatementAdmission<'a> {
@@ -111,13 +118,33 @@ impl Cassie {
         mode: ExecutionMode,
         scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
     ) -> Result<QueryResult, CassieError> {
-        let (controls, authority) = scope;
+        self.execute_pgwire_statement_with_spill_offer(
+            session,
+            parsed,
+            sql_fingerprint,
+            parameters,
+            mode,
+            (scope.0, scope.1, None),
+        )?
+        .fitted()
+    }
+
+    pub(super) fn execute_pgwire_statement_with_spill_offer(
+        &self,
+        session: &CassieSession,
+        parsed: crate::sql::ast::ParsedStatement,
+        sql_fingerprint: u64,
+        parameters: (Vec<Value>, &[i32]),
+        mode: ExecutionMode,
+        scope: OutputScope<'_>,
+    ) -> Result<PreparedPortalOutput, CassieError> {
+        let (controls, authority, offer) = scope;
         let operation_session = session.with_operation_failure_authority(authority);
         let session = &operation_session;
         if let Some(result) =
             self.quarantined_statement_result(session, &parsed.statement, controls)
         {
-            return result;
+            return result.map(PreparedPortalOutput::Fitted);
         }
         let (_command_catalog, command_controls) =
             self.prepare_command_catalog_scope(session, &parsed, controls)?;
@@ -125,22 +152,24 @@ impl Cassie {
         if session.is_implicit_transaction()
             && super::query_implicit_ddl::serialized_wire_ddl(&parsed.statement)
         {
-            return self.execute_serialized_implicit_ddl_for_operation(
-                session,
-                parsed,
-                sql_fingerprint,
-                (parameters.0, parameters.1, true),
-                mode,
-                (controls, authority),
-            );
+            return self
+                .execute_serialized_implicit_ddl_for_operation(
+                    session,
+                    parsed,
+                    sql_fingerprint,
+                    (parameters.0, parameters.1, true),
+                    mode,
+                    (controls, authority),
+                )
+                .map(PreparedPortalOutput::Fitted);
         }
-        self.execute_bound_statement_for_operation(
+        self.execute_bound_statement_with_spill_offer(
             session,
             parsed,
             sql_fingerprint,
             (parameters.0, parameters.1, true),
             mode,
-            (controls, authority),
+            (controls, authority, offer),
         )
     }
 
@@ -153,13 +182,33 @@ impl Cassie {
         mode: ExecutionMode,
         scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
     ) -> Result<QueryResult, CassieError> {
-        let (controls, authority) = scope;
+        self.execute_bound_statement_with_spill_offer(
+            session,
+            parsed,
+            sql_fingerprint,
+            parameters,
+            mode,
+            (scope.0, scope.1, None),
+        )?
+        .fitted()
+    }
+
+    fn execute_bound_statement_with_spill_offer(
+        &self,
+        session: &CassieSession,
+        parsed: crate::sql::ast::ParsedStatement,
+        sql_fingerprint: u64,
+        parameters: (Vec<Value>, &[i32], bool),
+        mode: ExecutionMode,
+        scope: OutputScope<'_>,
+    ) -> Result<PreparedPortalOutput, CassieError> {
+        let (controls, authority, offer) = scope;
         let operation_session = session.with_operation_failure_authority(authority);
         let session = &operation_session;
         if let Some(result) =
             self.quarantined_statement_result(session, &parsed.statement, controls)
         {
-            return result;
+            return result.map(PreparedPortalOutput::Fitted);
         }
         // Every statement enters here, including CTAS, which returns before the
         // bound-statement path below.
@@ -174,14 +223,16 @@ impl Cassie {
                     session.prune_transaction_sequence_cursors(controls)?;
                 }
                 Self::mark_statement_transaction_query(session, &parsed.statement);
-                return self.execute_create_table_as_for_operation(
-                    session,
-                    statement,
-                    &parsed.raw_sql,
-                    parameters,
-                    mode,
-                    (controls, authority),
-                );
+                return self
+                    .execute_create_table_as_for_operation(
+                        session,
+                        statement,
+                        &parsed.raw_sql,
+                        parameters,
+                        mode,
+                        (controls, authority),
+                    )
+                    .map(PreparedPortalOutput::Fitted);
             }
         }
         if matches!(&parsed.statement, QueryStatement::Transaction(_)) {
@@ -194,7 +245,7 @@ impl Cassie {
                     mode,
                     fence: &mut PublicationFenceScope::none(),
                 },
-                (controls, authority),
+                (controls, authority, None),
             );
         }
 
@@ -202,14 +253,16 @@ impl Cassie {
         if session.is_implicit_transaction()
             && matches!(parsed.statement, QueryStatement::CreateTable(_))
         {
-            return self.execute_serialized_implicit_ddl_for_operation(
-                session,
-                parsed,
-                sql_fingerprint,
-                parameters,
-                mode,
-                (controls, authority),
-            );
+            return self
+                .execute_serialized_implicit_ddl_for_operation(
+                    session,
+                    parsed,
+                    sql_fingerprint,
+                    parameters,
+                    mode,
+                    (controls, authority),
+                )
+                .map(PreparedPortalOutput::Fitted);
         }
         let _statement = self.publication_intent.enter_statement(controls)?;
         let row_ctes = match &parsed.statement {
@@ -227,13 +280,14 @@ impl Cassie {
             &self.catalog_publication,
             direct_row_statement,
         );
-        self.execute_bound_catalog_scoped_for_operation(
+        self.execute_bound_catalog_with_spill_offer(
             session,
             parsed,
             sql_fingerprint,
             parameters,
             mode,
-            (controls, authority, false),
+            (controls, authority, offer),
+            false,
         )
     }
 
@@ -251,7 +305,29 @@ impl Cassie {
             bool,
         ),
     ) -> Result<QueryResult, CassieError> {
-        let (controls, authority, guarded_table) = scope;
+        self.execute_bound_catalog_with_spill_offer(
+            session,
+            parsed,
+            sql_fingerprint,
+            parameters,
+            mode,
+            (scope.0, scope.1, None),
+            scope.2,
+        )?
+        .fitted()
+    }
+
+    fn execute_bound_catalog_with_spill_offer(
+        &self,
+        session: &CassieSession,
+        parsed: crate::sql::ast::ParsedStatement,
+        sql_fingerprint: u64,
+        parameters: (Vec<Value>, &[i32], bool),
+        mode: ExecutionMode,
+        scope: OutputScope<'_>,
+        guarded_table: bool,
+    ) -> Result<PreparedPortalOutput, CassieError> {
+        let (controls, authority, offer) = scope;
         let database = session.current_database().unwrap_or(&self.default_database);
         let transaction_active = session.is_transaction_active();
         let catalog_statement =
@@ -344,7 +420,7 @@ impl Cassie {
                 mode,
                 fence: &mut fence,
             },
-            (controls, authority),
+            (controls, authority, offer),
         )
     }
 
@@ -355,10 +431,10 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32], bool),
         admission: StatementAdmission<'_>,
-        scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
-    ) -> Result<QueryResult, CassieError> {
+        scope: OutputScope<'_>,
+    ) -> Result<PreparedPortalOutput, CassieError> {
         let StatementAdmission { mode, fence } = admission;
-        let (controls, authority) = scope;
+        let (controls, authority, offer) = scope;
         // A new top-level statement never borrows an enclosing read authority.
         // This also protects early transaction/EXPLAIN returns and fresh gated
         // commit validation when embedded execution is nested on one thread.
@@ -377,7 +453,7 @@ impl Cassie {
             if statement.if_exists && !self.catalog.exists(statement.table.as_str()) {
                 let mut result = QueryResult::try_builder(controls)?;
                 result.try_set_command("ALTER TABLE")?;
-                return result.finish();
+                return result.finish().map(PreparedPortalOutput::Fitted);
             }
         }
         Self::mark_statement_transaction_query(session, &parsed.statement);
@@ -388,7 +464,9 @@ impl Cassie {
                 mode,
                 wire_output: parameters.2,
             };
-            return self.execute_session_object(session, statement, &parsed.raw_sql, call);
+            return self
+                .execute_session_object(session, statement, &parsed.raw_sql, call)
+                .map(PreparedPortalOutput::Fitted);
         }
         self.execute_bound_query(
             session,
@@ -396,7 +474,7 @@ impl Cassie {
             sql_fingerprint,
             parameters,
             StatementAdmission { mode, fence },
-            (controls, authority),
+            (controls, authority, offer),
         )
     }
 
@@ -408,10 +486,10 @@ impl Cassie {
         sql_fingerprint: u64,
         parameters: (Vec<Value>, &[i32], bool),
         admission: StatementAdmission<'_>,
-        scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
-    ) -> Result<QueryResult, CassieError> {
+        scope: OutputScope<'_>,
+    ) -> Result<PreparedPortalOutput, CassieError> {
         let StatementAdmission { mode, fence } = admission;
-        let (controls, authority) = scope;
+        let (controls, authority, offer) = scope;
         let (mut params, declared_oids, wire_output) = parameters;
         let (parameter_types, bound_parameters) =
             super::query_parameters::prepare_bound_parameters(
@@ -424,19 +502,25 @@ impl Cassie {
             )?;
         let parameter_type_oids = parameter_types.types();
         if crate::sql::parser::is_concurrent_materialized_view_refresh(&parsed.raw_sql) {
-            return self.execute_concurrent_materialized_view_refresh(session, parsed, controls);
+            return self
+                .execute_concurrent_materialized_view_refresh(session, parsed, controls)
+                .map(PreparedPortalOutput::Fitted);
         }
         if let QueryStatement::Explain(statement) = &parsed.statement {
-            return self.execute_bound_explain(
-                session,
-                statement,
-                params,
-                parameter_type_oids,
-                (controls, authority),
-            );
+            return self
+                .execute_bound_explain(
+                    session,
+                    statement,
+                    params,
+                    parameter_type_oids,
+                    (controls, authority),
+                )
+                .map(PreparedPortalOutput::Fitted);
         }
         if let QueryStatement::Transaction(statement) = &parsed.statement {
-            return self.execute_bound_transaction(session, statement, controls, authority);
+            return self
+                .execute_bound_transaction(session, statement, controls, authority)
+                .map(PreparedPortalOutput::Fitted);
         }
 
         let mut cache_context = self.query_cache_context_with_controls(
@@ -490,19 +574,32 @@ impl Cassie {
             if let Some(columns) = output_columns {
                 cached = cached.try_with_columns(controls, &columns)?;
             }
-            return Ok(cached);
+            return Ok(PreparedPortalOutput::Fitted(cached));
         }
 
         controls.check_interruption()?;
 
-        let mut result = self.execute_bound_plan_with_feedback(
+        let offer = offer.filter(|_| {
+            result_cache_bypass.is_some()
+                && output_columns
+                    .as_ref()
+                    .is_some_and(|columns| columns.len() == 2)
+                && sorted::eligible(self, session, &physical, controls)
+        });
+        let execution = self.execute_bound_plan_with_feedback(
             session,
             &physical,
-            params,
-            parameter_type_oids,
+            (params, parameter_type_oids),
             cache_context.is_select,
-            (controls, authority),
+            (controls, authority, offer),
+            &mut output_columns,
         )?;
+        let PreparedPortalOutput::Fitted(mut result) = execution else {
+            if let Some(key) = cache_context.cache_key.as_ref() {
+                self.observe_query_plan_usage(key, &physical, &provenance)?;
+            }
+            return Ok(execution);
+        };
         if let Some(columns) = output_columns {
             result = result.try_with_columns(controls, &columns)?;
         }
@@ -517,7 +614,7 @@ impl Cassie {
             self.observe_query_plan_usage(key, &physical, &provenance)?;
         }
 
-        Ok(result)
+        Ok(PreparedPortalOutput::Fitted(result))
     }
 
     fn execute_concurrent_materialized_view_refresh(
@@ -602,26 +699,60 @@ impl Cassie {
         &self,
         session: &CassieSession,
         physical: &std::sync::Arc<crate::planner::physical::PhysicalPlan>,
-        params: Vec<Value>,
-        parameter_type_oids: &[i32],
+        parameters: (Vec<Value>, &[i32]),
         is_select: bool,
-        scope: (&QueryExecutionControls, Option<&super::FailureAuthority>),
-    ) -> Result<QueryResult, CassieError> {
-        let (controls, authority) = scope;
+        scope: OutputScope<'_>,
+        columns: &mut Option<Vec<crate::executor::ColumnMeta>>,
+    ) -> Result<PreparedPortalOutput, CassieError> {
+        let (controls, authority, offer) = scope;
         let feedback = self.capture_query_feedback(
             is_select,
             session.database.as_deref(),
             &session.search_path(),
             physical,
         );
-        let execution = self.execute_physical_statement_with_parameter_oids_for_operation(
-            session,
-            physical,
-            params,
-            parameter_type_oids,
-            (controls, authority),
+        let fitting = || {
+            self.run_physical_statement_for_operation(
+                session,
+                physical,
+                parameters.0,
+                parameters.1,
+                (controls, authority),
+            )
+        };
+        let fitting = || {
+            if offer.is_some() {
+                crate::executor::sort::workspace::classify(controls, fitting)
+            } else {
+                fitting()
+            }
+        };
+        #[cfg(any(test, feature = "transport-test-hooks"))]
+        let fit = super::transport::portal::test_hooks::with_pressure(self, fitting);
+        #[cfg(not(any(test, feature = "transport-test-hooks")))]
+        let fit = fitting();
+        let execution = match (fit, offer) {
+            (Ok(result), _) => Ok(PreparedPortalOutput::Fitted(result)),
+            (Err(error @ crate::executor::QueryError::SortRunWorkspaceRefused(_)), Some(offer)) => {
+                if !sorted::matches_pinned_source(self, physical)? {
+                    return Err(CassieError::from(error));
+                }
+                sorted::stage(
+                    self,
+                    session,
+                    physical,
+                    controls,
+                    columns.take().expect("validated wire output"),
+                    offer,
+                )
+                .map(PreparedPortalOutput::Spilled)
+            }
+            (Err(error), _) => Err(CassieError::from(error)),
+        };
+        self.record_query_feedback(
+            feedback,
+            execution.as_ref().map(PreparedPortalOutput::row_count),
         );
-        self.record_query_feedback(feedback, &execution);
         execution
     }
 

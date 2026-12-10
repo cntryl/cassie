@@ -718,7 +718,7 @@ fn memory_limit_error(budget: usize, requested: usize) -> CassieError {
     ))
 }
 
-fn memory_budget_error(error: cassie_core::request::MemoryBudgetError) -> CassieError {
+pub(crate) fn memory_budget_error(error: cassie_core::request::MemoryBudgetError) -> CassieError {
     memory_limit_error(error.budget, error.requested)
 }
 

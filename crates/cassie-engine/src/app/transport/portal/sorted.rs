@@ -1,0 +1,528 @@
+//! One bounded native ordered owner for the selected physical wire sort.
+
+use std::mem::size_of;
+use std::sync::Arc;
+
+use cassie_storage::native::{
+    MidgeError, OrderedScratchCancellation, OrderedScratchLimits, OrderedScratchReader,
+};
+use tokio::sync::{oneshot, OwnedSemaphorePermit};
+
+use crate::app::{Cassie, CassieError, CassieSession};
+use crate::catalog::collections::CollectionStorageMode;
+use crate::executor::batch::BatchRow;
+use crate::executor::retained_memory::{add, mul};
+use crate::executor::scan::projected_scan_stream_with_traversal;
+use crate::executor::sort::tie;
+use crate::executor::{ColumnMeta, QueryResult};
+use crate::midge::adapter::RowTraversal;
+use crate::planner::physical::{Operator, PhysicalPlan, ReadAccessPath};
+use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
+use crate::sql::ast::{
+    Expr, NullsOrder, OrderExpr, QuerySource, SelectItem, SortDirection, TransactionIsolation,
+};
+use crate::types::{DataType, Value};
+
+/// Transport-owned capacity and publication of the native cancellation handle.
+#[doc(hidden)]
+pub struct SortSpillOffer {
+    pub connection_controls: QueryExecutionControls,
+    pub slot_available: bool,
+    pub native_cancel: oneshot::Sender<SortSpillCancellation>,
+    pub binary_id: bool,
+    pub frame_limit: usize,
+}
+
+/// Retains transport capacity until a running native cancellation has completed.
+#[derive(Clone)]
+#[doc(hidden)]
+pub struct SortSpillCancellation {
+    native: OrderedScratchCancellation,
+    deadline: Option<std::time::Instant>,
+    _owner: Arc<Ownership>,
+}
+
+impl SortSpillCancellation {
+    /// The deadline of the admitted statement that opened this owner.
+    #[must_use]
+    pub const fn deadline(&self) -> Option<std::time::Instant> {
+        self.deadline
+    }
+
+    /// Cancels the native operation and waits for its cleanup. Run on a blocking worker.
+    pub fn cancel(self) {
+        self.native.cancel();
+    }
+}
+
+struct Ownership {
+    _allowance: QueryMemoryReservation,
+    _permit: OwnedSemaphorePermit,
+}
+
+/// Result of the ordinary prepared execution with a selected spill offer.
+#[doc(hidden)]
+pub enum PreparedPortalOutput {
+    Fitted(QueryResult),
+    Spilled(SortedPortal),
+}
+
+impl PreparedPortalOutput {
+    pub(crate) fn fitted(self) -> Result<QueryResult, CassieError> {
+        match self {
+            Self::Fitted(result) => Ok(result),
+            Self::Spilled(_) => Err(CassieError::Execution(
+                "unexpected prepared sort spill".into(),
+            )),
+        }
+    }
+
+    pub(crate) fn row_count(&self) -> usize {
+        match self {
+            Self::Fitted(result) => result.row_count(),
+            Self::Spilled(result) => result.remaining(),
+        }
+    }
+}
+
+/// A forward-only reader over one previously pinned and fully staged result.
+#[doc(hidden)]
+pub struct SortedPortal {
+    reader: OrderedScratchReader,
+    columns: Vec<ColumnMeta>,
+    remaining: usize,
+    _ownership: Arc<Ownership>,
+    _descriptor_memory: QueryMemoryReservation,
+}
+
+impl SortedPortal {
+    /// The count of still unread records, known before the first DataRow.
+    #[must_use]
+    pub const fn remaining(&self) -> usize {
+        self.remaining
+    }
+
+    /// Reads a bounded page under the current wire operation admission.
+    ///
+    /// # Errors
+    /// Returns authorization, resource, native read and interruption errors.
+    pub fn read_admitted_page(
+        &mut self,
+        cassie: &Cassie,
+        session: &CassieSession,
+        (cancellation, active): (
+            &crate::runtime::QueryCancellationHandle,
+            &QueryExecutionControls,
+        ),
+        rows: usize,
+    ) -> Result<QueryResult, CassieError> {
+        cassie.execute_pgwire_operation(
+            session,
+            cancellation,
+            QueryResult::row_count,
+            |_, authority| {
+                let operation = session.with_operation_failure_authority(authority);
+                cassie.ensure_session_database_access(&operation)?;
+                self.read_page(rows, active)
+            },
+        )
+    }
+
+    /// Reads at most one requested internal page. Run on a blocking worker.
+    ///
+    /// # Errors
+    /// Returns native read, interruption, and page memory errors.
+    fn read_page(
+        &mut self,
+        rows: usize,
+        controls: &QueryExecutionControls,
+    ) -> Result<QueryResult, CassieError> {
+        let mut result = QueryResult::try_builder(controls)?;
+        for column in &self.columns {
+            result.try_push_column(column)?;
+        }
+        for _ in 0..rows.min(self.remaining) {
+            controls.check_interruption()?;
+            let record = self
+                .reader
+                .next_record()
+                .map_err(|error| native_error(error, controls))?
+                .ok_or_else(|| {
+                    CassieError::Execution(
+                        "ordered scratch ended before its staged row count".into(),
+                    )
+                })?;
+            let (id, payload) = record
+                .value()
+                .split_at_checked(8)
+                .ok_or_else(|| CassieError::Execution("invalid ordered scratch row".into()))?;
+            let id = i64::from_be_bytes(id.try_into().expect("eight byte sort payload header"));
+            let payload = std::str::from_utf8(payload)
+                .map_err(|_| CassieError::Execution("invalid ordered scratch text".into()))?;
+            let memory = controls.reserve_query_memory(0)?;
+            let (mut text, _text_memory) = owned_memory::try_reserve_vec(payload.len(), &memory)?;
+            text.extend_from_slice(payload.as_bytes());
+            let payload = String::from_utf8(text).expect("validated ordered scratch text");
+            result.try_push_row(&[Value::Int64(id), Value::String(payload)])?;
+            self.remaining -= 1;
+        }
+        if self.remaining == 0
+            && self
+                .reader
+                .next_record()
+                .map_err(|error| native_error(error, controls))?
+                .is_some()
+        {
+            return Err(CassieError::Execution(
+                "ordered scratch exceeded its staged row count".into(),
+            ));
+        }
+        controls.check_interruption()?;
+        result.finish()
+    }
+}
+
+pub(crate) fn eligible(
+    cassie: &Cassie,
+    session: &CassieSession,
+    plan: &PhysicalPlan,
+    controls: &QueryExecutionControls,
+) -> bool {
+    let logical = &plan.logical;
+    let [id, payload, score] = plan.read.projected_scan_fields.as_slice() else {
+        return false;
+    };
+    let [SelectItem::Column {
+        name: first,
+        alias: None,
+    }, SelectItem::Column {
+        name: second,
+        alias: None,
+    }] = logical.projection.as_slice()
+    else {
+        return false;
+    };
+    let [OrderExpr {
+        expr: Expr::Column(order),
+        ..
+    }] = logical.order.as_slice()
+    else {
+        return false;
+    };
+    let iso = session
+        .transaction_characteristics()
+        .0
+        .unwrap_or(TransactionIsolation::ReadCommitted);
+    iso == TransactionIsolation::ReadCommitted
+        && controls.statement_read().is_some()
+        && session.transaction_catalog_overlay().is_none()
+        && !session.has_collection_changes(&plan.collection)
+        && session
+            .transaction_storage_overlay()
+            .is_ok_and(|overlay| !overlay.lock().has_changes())
+        && matches!(logical.source, QuerySource::Collection(_))
+        && logical.command.is_none()
+        && logical.ctes.is_empty()
+        && logical.filter.is_none()
+        && logical.limit.is_none()
+        && logical.offset.is_none()
+        && logical.set.is_none()
+        && plan.operators == [Operator::Scan, Operator::Sort, Operator::Project]
+        && plan.read.access_path == ReadAccessPath::CollectionScan
+        && plan.read.selected_index.is_none()
+        && plan.read.column_batch_index.is_none()
+        && plan.read.scan_limit.is_none()
+        && !plan.top_k.enabled
+        && first == id
+        && second == payload
+        && order == score
+        && id != payload
+        && id != score
+        && payload != score
+        && cassie.catalog.collection_storage_mode(&plan.collection)
+            == Some(CollectionStorageMode::RowStore)
+        && declared_shape(cassie, &plan.collection, [id, payload, score])
+}
+
+fn declared_shape(cassie: &Cassie, collection: &str, fields: [&str; 3]) -> bool {
+    let types = [DataType::BigInt, DataType::Text, DataType::BigInt];
+    let direct = cassie
+        .catalog
+        .inspect_collection_schema(collection, |schema| {
+            fields.iter().zip(&types).all(|(name, expected)| {
+                schema
+                    .field(name)
+                    .is_some_and(|field| field.domain.is_none() && &field.data_type == expected)
+            })
+        });
+    direct == Some(true)
+        && fields.iter().enumerate().all(|(index, name)| {
+            let required = cassie
+                .catalog
+                .get_constraint(collection, name)
+                .is_some_and(|field| field.not_null || field.primary_key);
+            required == (index < 2)
+        })
+}
+
+pub(crate) fn matches_pinned_source(
+    cassie: &Cassie,
+    plan: &PhysicalPlan,
+) -> Result<bool, CassieError> {
+    let storage_id = cassie.catalog.collection_storage_id(&plan.collection);
+    Ok(cassie
+        .midge
+        .statement_projection_source_generation(&plan.collection)?
+        .is_some_and(|source| Some(source.relation_id) == storage_id))
+}
+
+pub(crate) fn stage(
+    cassie: &Cassie,
+    session: &CassieSession,
+    plan: &PhysicalPlan,
+    controls: &QueryExecutionControls,
+    columns: Vec<ColumnMeta>,
+    offer: SortSpillOffer,
+) -> Result<SortedPortal, CassieError> {
+    let limits =
+        cassie.runtime().limits().pgwire_sort_spill.ok_or_else(|| {
+            CassieError::Execution("ordered scratch policy is unavailable".into())
+        })?;
+    if !offer.slot_available {
+        return Err(CassieError::ResourceLimit(
+            "connection already owns a suspended sort spill".into(),
+        ));
+    }
+    let permit = cassie
+        .runtime()
+        .try_acquire_pgwire_sort_spill()?
+        .ok_or_else(|| CassieError::Execution("ordered scratch admission is unavailable".into()))?;
+    let allowance = offer.connection_controls.reserve_query_memory(add(
+        limits.memory_bytes.get(),
+        size_of::<Ownership>() + 2 * size_of::<usize>(),
+    )?)?;
+    let _query_owner_exposure = Exposure::reserve(controls, &allowance)?;
+    let descriptor_bytes = columns.iter().try_fold(
+        mul(columns.capacity(), size_of::<ColumnMeta>())?,
+        |bytes, column| {
+            add(
+                add(bytes, column.name.capacity())?,
+                column.data_type.capacity(),
+            )
+        },
+    )?;
+    let descriptor = offer
+        .connection_controls
+        .reserve_query_memory(descriptor_bytes)?;
+    let owner = Arc::new(Ownership {
+        _allowance: allowance,
+        _permit: permit,
+    });
+    controls.check_interruption()?;
+    let mut writer = cassie
+        .midge
+        .open_local_ordered_scratch(OrderedScratchLimits {
+            memory_bytes: limits.memory_bytes.get(),
+            disk_bytes: limits.disk_bytes.get(),
+        })
+        .map_err(|error| match error {
+            cassie_storage::StorageError::Native(error) => native_error(error, controls),
+            other => CassieError::from(other),
+        })?;
+    let cancellation = SortSpillCancellation {
+        native: writer.cancellation_handle(),
+        deadline: controls.deadline,
+        _owner: Arc::clone(&owner),
+    };
+    if offer.native_cancel.send(cancellation).is_err() {
+        return Err(CassieError::QueryCanceled);
+    }
+
+    let mut source = projected_scan_stream_with_traversal(
+        cassie,
+        Some(session),
+        &plan.collection,
+        &plan.read.projected_scan_fields,
+        None,
+        RowTraversal::CompleteSource,
+        controls,
+    )
+    .map_err(CassieError::from)?
+    .ok_or_else(|| CassieError::Execution("ordered scratch row cursor is unavailable".into()))?;
+    let mut rows = 0;
+    let transfer = controls.reserve_query_memory(0)?;
+    let wire = Encoding {
+        order: &plan.logical.order[0],
+        fields: &plan.read.projected_scan_fields,
+        connection: &offer.connection_controls,
+        binary_id: offer.binary_id,
+        frame_limit: offer.frame_limit,
+    };
+    while let Some(row) = source.next_retained_row().map_err(CassieError::from)? {
+        controls.check_interruption()?;
+        if rows == controls.max_result_rows {
+            return Err(CassieError::ResourceLimit(format!(
+                "query result row limit exceeded: more than {rows} rows"
+            )));
+        }
+        let record = wire.encode(&row, controls, &transfer)?;
+        writer
+            .push(&record.key, &record.value)
+            .map_err(|error| native_error(error, controls))?;
+        rows += 1;
+    }
+    drop(source);
+    controls.check_interruption()?;
+    let reader = writer
+        .finish()
+        .map_err(|error| native_error(error, controls))?;
+    controls.check_interruption()?;
+    Ok(SortedPortal {
+        reader,
+        columns,
+        remaining: rows,
+        _ownership: owner,
+        _descriptor_memory: descriptor,
+    })
+}
+
+enum Exposure {
+    Shared {
+        _lease: cassie_core::request::RequestMemoryExposure,
+    },
+    Independent {
+        _lease: QueryMemoryReservation,
+    },
+}
+
+impl Exposure {
+    fn reserve(
+        local: &QueryExecutionControls,
+        backing: &QueryMemoryReservation,
+    ) -> Result<Self, CassieError> {
+        if let Some(exposure) = local.reserve_shared_result_exposure(backing)? {
+            Ok(Self::Shared { _lease: exposure })
+        } else {
+            local
+                .reserve_query_memory(backing.bytes())
+                .map(|lease| Self::Independent { _lease: lease })
+        }
+    }
+}
+
+struct Encoded {
+    key: Vec<u8>,
+    value: Vec<u8>,
+    _key_exposure: Exposure,
+    _value_exposure: Exposure,
+    _key_memory: QueryMemoryReservation,
+    _value_memory: QueryMemoryReservation,
+}
+
+struct Encoding<'a> {
+    order: &'a OrderExpr,
+    fields: &'a [String],
+    connection: &'a QueryExecutionControls,
+    binary_id: bool,
+    frame_limit: usize,
+}
+
+impl Encoding<'_> {
+    fn encode(
+        &self,
+        row: &BatchRow,
+        controls: &QueryExecutionControls,
+        transfer: &QueryMemoryReservation,
+    ) -> Result<Encoded, CassieError> {
+        let [(identity, _), (id_name, Value::Int64(id)), (payload_name, Value::String(payload)), (score_name, score)] =
+            row.entries()
+        else {
+            return Err(CassieError::Execution(
+                "unexpected ordered scratch row shape".into(),
+            ));
+        };
+        if identity != crate::types::row_identity::ROW_IDENTITY_COLUMN
+            || [id_name, payload_name, score_name]
+                .into_iter()
+                .ne(self.fields)
+        {
+            return Err(CassieError::Execution(
+                "unexpected ordered scratch fields".into(),
+            ));
+        }
+        let score = match score {
+            Value::Int64(score) => Some(*score),
+            Value::Null => None,
+            _ => {
+                return Err(CassieError::Execution(
+                    "unexpected ordered scratch key type".into(),
+                ))
+            }
+        };
+        self.check_frame(*id, payload)?;
+        let (tie, _tie_memory) = tie::serialize(row, controls)
+            .map_err(CassieError::from)?
+            .into_parts();
+        let header = key_header(score, self.order);
+        let (mut key, key_memory) =
+            owned_memory::try_reserve_vec(add(header.len(), tie.len())?, transfer)?;
+        let (mut value, value_memory) =
+            owned_memory::try_reserve_vec(add(8, payload.len())?, transfer)?;
+        let key_exposure = Exposure::reserve(self.connection, &key_memory)?;
+        let value_exposure = Exposure::reserve(self.connection, &value_memory)?;
+        key.extend_from_slice(&header);
+        key.extend_from_slice(tie.as_bytes());
+        value.extend_from_slice(&id.to_be_bytes());
+        value.extend_from_slice(payload.as_bytes());
+        Ok(Encoded {
+            key,
+            value,
+            _key_memory: key_memory,
+            _value_memory: value_memory,
+            _key_exposure: key_exposure,
+            _value_exposure: value_exposure,
+        })
+    }
+
+    fn check_frame(&self, id: i64, payload: &str) -> Result<(), CassieError> {
+        let id_bytes = if self.binary_id {
+            8
+        } else {
+            id.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1 + usize::from(id < 0)
+        };
+        // The length word, field count and two field lengths are included.
+        if add(14 + id_bytes, payload.len())? > self.frame_limit {
+            return Err(CassieError::ResourceLimit(format!(
+                "pgwire backend frame exceeds {} bytes",
+                self.frame_limit
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn key_header(score: Option<i64>, order: &OrderExpr) -> [u8; 9] {
+    let descending = matches!(order.direction, SortDirection::Desc);
+    let nulls_first = order
+        .nulls
+        .map_or(descending, |nulls| matches!(nulls, NullsOrder::First));
+    let mut header = [0_u8; 9];
+    header[0] = u8::from(score.is_none() != nulls_first);
+    if let Some(score) = score {
+        let signed = u64::from_be_bytes(score.to_be_bytes()) ^ (1 << 63);
+        let ordered = if descending { !signed } else { signed };
+        header[1..].copy_from_slice(&ordered.to_be_bytes());
+    }
+    header
+}
+
+fn native_error(error: MidgeError, controls: &QueryExecutionControls) -> CassieError {
+    match error {
+        MidgeError::NoSpace(message) => CassieError::ResourceLimit(message.to_string()),
+        MidgeError::Aborted(_) => controls
+            .check_interruption()
+            .err()
+            .unwrap_or_else(|| CassieError::from(error)),
+        error => CassieError::from(error),
+    }
+}

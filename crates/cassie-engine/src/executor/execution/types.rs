@@ -246,6 +246,9 @@ pub enum QueryError {
     #[error("{0}")]
     General(String),
 
+    #[error("query memory budget exceeded: {} > {}", .0.requested, .0.budget)]
+    SortRunWorkspaceRefused(cassie_core::request::MemoryBudgetError),
+
     #[error(transparent)]
     Cassie(#[from] crate::app::CassieError),
 }

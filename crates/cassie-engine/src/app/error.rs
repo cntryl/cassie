@@ -742,6 +742,9 @@ impl From<QueryError> for CassieError {
                 CassieError::ResourceLimit(message)
             }
             QueryError::General(message) => CassieError::Execution(message),
+            QueryError::SortRunWorkspaceRefused(error) => {
+                crate::runtime::memory_budget_error(error)
+            }
             QueryError::Cassie(error) => error,
         }
     }

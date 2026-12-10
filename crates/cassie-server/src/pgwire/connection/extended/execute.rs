@@ -102,6 +102,38 @@ async fn execute(
     let (portal, suspended) = take_portal_execution(state, portal_name)
         .ok_or_else(|| missing_portal_error(portal_name))?;
 
+    if let Some(owner) = state.sorted_portal.take(portal_name) {
+        super::super::transactions::capture_and_validate_protocol_owner(session)
+            .await
+            .map_err(|error| ExtendedQueryError::cassie(&error))?;
+        if session.uses_aws_iam() {
+            let authenticated = session.clone();
+            if let Err(error) =
+                run_pgwire_blocking(Arc::clone(&cassie), "pgwire_auth", move |cassie| {
+                    cassie.ensure_session_database_access(&authenticated)
+                })
+                .await
+            {
+                if state.remove_portal(portal_name).is_some() {
+                    runtime.record_pgwire_portal_delta(-1);
+                }
+                return Err(ExtendedQueryError::cassie(&error));
+            }
+        }
+        return super::sorted_portal::resume(
+            cassie,
+            write_half,
+            super::sorted_portal::Request {
+                state,
+                session,
+                portal: &portal,
+                max_rows,
+            },
+            owner,
+        )
+        .await;
+    }
+
     if let Some(suspended) = suspended.filter(|_| !quarantined) {
         return resume_admitted_portal(
             cassie,

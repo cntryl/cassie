@@ -51,7 +51,7 @@ impl<'runtime> TransportFixture<'runtime> {
         path: PathBuf,
         generated_http_tls: Option<GeneratedHttpTlsMaterial>,
         config: CassieRuntimeConfig,
-        listeners: TransportListeners,
+        listeners: &TransportListeners,
         build: impl FnOnce(
             PathBuf,
             CassieRuntimeConfig,

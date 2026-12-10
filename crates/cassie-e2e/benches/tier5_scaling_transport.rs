@@ -351,7 +351,7 @@ fn prepare_transport_fixture<'runtime>(
         path,
         generated_http_tls,
         runtime_config,
-        listeners,
+        &listeners,
         |path, config, observe_open| {
             workloads::scalar_context_in_dir_with_config(
                 path,

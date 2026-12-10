@@ -82,7 +82,7 @@ fn should_start_the_transport_fixture_with_an_empty_bootstrap_password() {
         path.clone(),
         None,
         config,
-        TransportListeners {
+        &TransportListeners {
             pgwire: true,
             http: true,
             pool_clients: Some(1),
@@ -150,7 +150,7 @@ fn should_preserve_the_supplied_transport_bootstrap_password() {
         directory.path().join("transport"),
         None,
         config,
-        TransportListeners {
+        &TransportListeners {
             pgwire: true,
             http: false,
             pool_clients: None,

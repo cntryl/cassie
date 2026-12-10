@@ -51,7 +51,7 @@ pub(in crate::parser) fn parse_column_identifier(raw: &str) -> Result<String, Sq
     Ok(path.declared_name())
 }
 
-pub(super) fn parse_column_reference(raw: &str) -> Result<String, SqlError> {
+pub(in crate::parser) fn parse_column_reference(raw: &str) -> Result<String, SqlError> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Ok(String::new());

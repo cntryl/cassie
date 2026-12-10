@@ -675,7 +675,7 @@ fn parse_join_using_fields(raw: &str) -> Result<Vec<String>, SqlError> {
                 ));
             }
         }
-        let field = super::schema_identifiers::parse_column_reference(field)
+        let field = super::schema::parse_column_reference(field)
             .map_err(|error| SqlError::syntax(error.to_string()))?;
         if field.is_empty() {
             return Err(SqlError::syntax(

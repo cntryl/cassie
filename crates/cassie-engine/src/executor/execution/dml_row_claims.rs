@@ -180,6 +180,7 @@ fn admit(
     controls: &QueryExecutionControls,
     select: impl FnOnce(
         &QueryExecutionControls,
+        bool,
     ) -> Result<(BTreeSet<String>, Option<AdmittedJoin>), QueryError>,
 ) -> Result<Option<AdmittedRows>, QueryError> {
     let Some(session) = session else {
@@ -189,12 +190,19 @@ fn admit(
     let Some(participation) = participation(cassie, session, admission_owner) else {
         return Ok(None);
     };
-    // An enclosing modifying WITH keeps its command-start read on the controls.
-    let inherited_read = controls.statement_read().is_some();
-    let controls =
-        super::super::entrypoints::statement_read_controls(cassie, Some(session), controls)?;
-    let (ids, join) = select(&controls)?;
-    let target_memory = reserve_target_ids(&ids, &controls)?;
+    let target_only = matches!(mutation, RowMutation::Delete(statement)
+        if controls.statement_read().is_none()
+            && statement.ctes.is_empty()
+            && !super::dml_joined_update::delete_is_joined(statement)
+            && !mutation.has_deferred_bindings(functions));
+    let expression_controls = (!target_only)
+        .then(|| {
+            super::super::entrypoints::statement_read_controls(cassie, Some(session), controls)
+        })
+        .transpose()?;
+    let controls = expression_controls.as_ref().unwrap_or(controls);
+    let (ids, join) = select(controls, target_only)?;
+    let target_memory = reserve_target_ids(&ids, controls)?;
     let (waits, owner, temporary) = match participation {
         Participation::Transaction(waits, owner) => (waits, owner, false),
         Participation::Statement(waits) => (waits, Uuid::new_v4(), true),
@@ -207,7 +215,7 @@ fn admit(
             owner,
             &ids,
             temporary,
-            &controls,
+            controls,
             &RowWaitContext {
                 cassie,
                 session,
@@ -217,16 +225,10 @@ fn admit(
             },
         )?
     };
-    let returning_needs_read = match mutation {
-        RowMutation::Delete(statement) => {
-            super::super::exists_projection::contains(&statement.returning)
-        }
-        _ => true,
-    };
-    // Plain DELETE rechecks these IDs with a fresh commit cut and a newly captured
-    // staged overlay. Only expression or enclosing command reads retain this cut.
-    let expression_read = (inherited_read || join.is_some() || returning_needs_read)
-        .then(|| Arc::clone(controls.statement_read().expect("DML read owner")));
+    let expression_read = expression_controls
+        .as_ref()
+        .and_then(QueryExecutionControls::statement_read)
+        .cloned();
     Ok(Some(AdmittedRows {
         ids,
         expression_read,
@@ -289,7 +291,7 @@ pub(in crate::executor::execution) fn admit_delete_rows(
         RowMutation::Delete(statement),
         user_functions,
         controls,
-        |controls| {
+        |controls, target_only| {
             if super::dml_joined_update::delete_is_joined(statement) {
                 let join = initial_delete_join(
                     cassie,
@@ -310,18 +312,27 @@ pub(in crate::executor::execution) fn admit_delete_rows(
                 table: &statement.table,
                 alias: statement.alias.as_deref(),
             };
-            let ids = matched_dml_rows(
-                cassie,
-                session,
-                &statement.table,
-                statement.filter.as_ref(),
-                &subqueries,
-                controls,
-                None,
-            )?
-            .iter()
-            .map(row_id_from_batch_row)
-            .collect::<Result<_, _>>()?;
+            let rows = if target_only {
+                super::dml_delete::matched_target_only_rows(
+                    &subqueries,
+                    statement.filter.as_ref(),
+                    None,
+                )?
+            } else {
+                matched_dml_rows(
+                    cassie,
+                    session,
+                    &statement.table,
+                    statement.filter.as_ref(),
+                    &subqueries,
+                    controls,
+                    None,
+                )?
+            };
+            let ids = rows
+                .iter()
+                .map(row_id_from_batch_row)
+                .collect::<Result<_, _>>()?;
             Ok((ids, None))
         },
     )
@@ -377,7 +388,7 @@ pub(in crate::executor::execution) fn admit_merge_rows(
         RowMutation::Merge(statement),
         user_functions,
         controls,
-        |controls| {
+        |controls, _| {
             let scope = ExecutionScope {
                 cassie,
                 session,

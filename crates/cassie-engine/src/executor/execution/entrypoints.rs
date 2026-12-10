@@ -323,6 +323,9 @@ pub(super) fn statement_read_controls_for_database(
 ) -> Result<QueryExecutionControls, QueryError> {
     let matching = controls.statement_read().filter(|owner| {
         owner.matches(&cassie.midge, database)
+            && owner
+                .overlay()
+                .is_none_or(|overlay| !overlay.is_collection_scoped())
             && session.is_none_or(|session| {
                 owner
                     .overlay()

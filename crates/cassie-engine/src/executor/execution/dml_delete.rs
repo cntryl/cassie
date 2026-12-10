@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::{
     build_dml_result, check_timeout, dml_referential_actions, inserted_row_to_batch_row,
     row_id_from_batch_row, BatchRow, Cassie, CassieSession, CollectionSchema, DmlResultContext,
@@ -50,19 +52,24 @@ pub(in crate::executor::execution) fn execute_delete(
         table: &statement.table,
         alias: statement.alias.as_deref(),
     };
-    let matched_rows = super::dml_update::matched_dml_rows(
-        cassie,
-        session,
-        &statement.table,
-        statement.filter.as_ref(),
-        &subqueries,
-        if admitted.is_some() {
-            controls
+    let matched_rows =
+        if let Some(admitted) = admitted.filter(|rows| rows.expression_read.is_none()) {
+            matched_target_only_rows(&subqueries, statement.filter.as_ref(), Some(&admitted.ids))?
         } else {
-            statement_read_controls
-        },
-        admitted.map(|rows| &rows.ids),
-    )?;
+            super::dml_update::matched_dml_rows(
+                cassie,
+                session,
+                &statement.table,
+                statement.filter.as_ref(),
+                &subqueries,
+                if admitted.is_some() {
+                    controls
+                } else {
+                    statement_read_controls
+                },
+                admitted.map(|rows| &rows.ids),
+            )?
+        };
     let (deleted_count, returning_rows) =
         apply_delete_rows(cassie, session, statement, &schema, &matched_rows, controls)?;
     build_dml_result(
@@ -81,6 +88,26 @@ pub(in crate::executor::execution) fn execute_delete(
         deleted_count,
         returning_rows,
     )
+}
+
+pub(super) fn matched_target_only_rows(
+    subqueries: &super::dml_subqueries::RowSubqueries<'_>,
+    filter: Option<&super::Expr>,
+    ids: Option<&BTreeSet<String>>,
+) -> Result<Vec<BatchRow>, QueryError> {
+    let request = super::dml_keyed_rows::DmlRowRequest {
+        cassie: subqueries.cassie,
+        session: subqueries.session,
+        table: subqueries.table,
+        filter,
+        params: subqueries.params,
+    };
+    let rows = super::dml_keyed_rows::target_only_rows(&request, ids, subqueries.controls)?;
+    if let Some(filter) = filter {
+        subqueries.filter(rows, filter)
+    } else {
+        Ok(rows)
+    }
 }
 
 fn apply_delete_rows(

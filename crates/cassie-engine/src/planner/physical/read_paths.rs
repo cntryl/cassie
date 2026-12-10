@@ -15,7 +15,17 @@ pub(super) fn determine_read_access_path(
         return ReadAccessPath::RuntimeJoin;
     }
 
-    if matches!(plan.source, QuerySource::TableFunction { .. }) {
+    let table_function = match &plan.source {
+        QuerySource::TableFunction { .. } => true,
+        QuerySource::Aliased { source, .. } => match source.as_ref() {
+            QuerySource::TableFunction { function, .. } => {
+                crate::sql::table_sources::is_generated(&function.name)
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    if table_function {
         return ReadAccessPath::TableFunction;
     }
 

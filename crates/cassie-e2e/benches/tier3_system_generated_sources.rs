@@ -50,7 +50,7 @@ fn main() {
         .execute_sql(&session, &format!("EXPLAIN {sql}"), vec![])
         .expect("generated-source EXPLAIN preflight");
     let plan = format!("{:?}", plan.rows());
-    assert!(plan.contains("access_path=table-function"), "{plan}");
+    assert!(plan.contains("access_path=table_function"), "{plan}");
     let setup_time_ns = setup_started.elapsed().as_nanos().to_string();
     let evidence_cassie = cassie.clone();
     runner.measure_batch(

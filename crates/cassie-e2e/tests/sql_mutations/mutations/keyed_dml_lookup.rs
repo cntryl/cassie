@@ -347,9 +347,9 @@ fn should_match_the_scan_path_inside_open_transactions() {
 }
 
 #[test]
-fn should_probe_an_index_for_a_table_changed_by_the_open_transaction() {
+fn should_scan_for_a_table_changed_by_the_open_transaction() {
     // Arrange
-    let fixture = fixture("keyed_overlay_probe", Some(LOWERED_BUDGET_BYTES));
+    let fixture = fixture("keyed_overlay_scan", None);
     seed_events(&fixture, "keyed_events", true);
     run(&fixture, "BEGIN", vec![]);
     run(
@@ -378,7 +378,8 @@ fn should_probe_an_index_for_a_table_changed_by_the_open_transaction() {
             Value::String("new".into()),
         ]]
     );
-    assert_eq!(after, (before.0 + 1, before.1));
+    // Admission scans the table with staged changes. The gated recheck fetches the admitted ID.
+    assert_eq!(after, (before.0, before.1 + 1));
     assert_eq!(
         fixture.rows("SELECT id FROM keyed_events WHERE id = 2001"),
         Vec::<Vec<Value>>::new()
@@ -414,9 +415,21 @@ fn should_delete_one_owner_within_a_shared_generation_after_staging_changes() {
         "INSERT INTO grants VALUES ('active', 7, 601, 'staged')",
         vec![],
     );
-    run(&fixture, "UPDATE grants SET owner = 7 WHERE id = 8", vec![]);
-    run(&fixture, "UPDATE grants SET owner = 9 WHERE id = 7", vec![]);
-    run(&fixture, "DELETE FROM grants WHERE id = 9", vec![]);
+    run(
+        &fixture,
+        "UPDATE grants SET owner = 7 WHERE generation = 'active' AND owner = 8 AND id = 8",
+        vec![],
+    );
+    run(
+        &fixture,
+        "UPDATE grants SET owner = 9 WHERE generation = 'active' AND owner = 7 AND id = 7",
+        vec![],
+    );
+    run(
+        &fixture,
+        "DELETE FROM grants WHERE generation = 'active' AND owner = 9 AND id = 9",
+        vec![],
+    );
 
     // Act
     let deleted = run(
@@ -493,4 +506,194 @@ fn should_match_the_scan_path_for_float_signed_zero_keys() {
     assert_eq!(keyed, scanned);
     assert_eq!(keyed[0].0, "UPDATE 1");
     assert_eq!(keyed[2].0, "DELETE 1");
+}
+
+fn small_composite_fixture(label: &str) -> SqlFixture {
+    let fixture = fixture(label, None);
+    fixture.execute(
+        "CREATE TABLE grants (generation TEXT NOT NULL, owner INT NOT NULL, id INT NOT NULL, body TEXT)",
+    ).unwrap();
+    fixture
+        .execute("CREATE INDEX grants_owner ON grants (generation, owner)")
+        .unwrap();
+    fixture
+        .execute(
+            "INSERT INTO grants VALUES ('active', 7, 1, 'selected'), ('active', 7, 2, 'selected'),
+         ('active', 7, 3, 'excluded'), ('active', 8, 4, 'selected')",
+        )
+        .unwrap();
+    fixture
+}
+
+fn composite_contents(fixture: &SqlFixture) -> Vec<Vec<Value>> {
+    fixture.rows("SELECT owner, id, body FROM grants ORDER BY id")
+}
+
+fn sorted_ids(result: (String, Vec<Vec<Value>>), command: &str) -> Vec<i64> {
+    assert_eq!(result.0, command);
+    let mut ids: Vec<_> = result
+        .1
+        .into_iter()
+        .map(|row| match row.as_slice() {
+            [Value::Int64(id)] => *id,
+            _ => panic!("expected one integer ID"),
+        })
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn should_merge_selected_prefix_mutations_before_rechecking_the_residual() {
+    // Arrange
+    let fixture = small_composite_fixture("keyed_composite_staging");
+    let original = composite_contents(&fixture);
+    run(&fixture, "BEGIN", vec![]);
+    run(
+        &fixture,
+        "DELETE FROM grants WHERE generation = 'active' AND owner = 7 AND id = 1",
+        vec![],
+    );
+    run(
+        &fixture,
+        "UPDATE grants SET owner = 9 WHERE generation = 'active' AND owner = 7 AND id = 2",
+        vec![],
+    );
+    run(
+        &fixture,
+        "UPDATE grants SET owner = 7 WHERE generation = 'active' AND owner = 8 AND id = 4",
+        vec![],
+    );
+    run(
+        &fixture,
+        "INSERT INTO grants VALUES ('active', 7, 5, 'selected')",
+        vec![],
+    );
+    let before = counters(&fixture);
+
+    // Act
+    let updated = run(
+        &fixture,
+        "UPDATE grants SET body = 'replaced'
+         WHERE generation = 'active' AND owner = 7 AND body = 'selected' RETURNING id",
+        vec![],
+    );
+    let deleted = run(&fixture,
+        "DELETE FROM grants WHERE generation = 'active' AND owner = 7 AND body = 'replaced' RETURNING id",
+        vec![]);
+    let remaining = composite_contents(&fixture);
+    let after = counters(&fixture);
+    run(&fixture, "ROLLBACK", vec![]);
+
+    // Assert
+    assert_eq!(sorted_ids(updated, "UPDATE 2"), vec![4, 5]);
+    assert_eq!(sorted_ids(deleted, "DELETE 2"), vec![4, 5]);
+    assert_eq!(
+        remaining,
+        vec![
+            vec![
+                Value::Int64(9),
+                Value::Int64(2),
+                Value::String("selected".into())
+            ],
+            vec![
+                Value::Int64(7),
+                Value::Int64(3),
+                Value::String("excluded".into())
+            ],
+        ]
+    );
+    assert_eq!(after, (before.0 + 2, before.1));
+    assert_eq!(composite_contents(&fixture), original);
+}
+
+#[test]
+fn should_keep_the_composite_delete_within_budget_with_wide_unrelated_staged_data() {
+    use std::time::Instant;
+
+    use cassie::config::CassieRuntimeLimits;
+    use cassie::runtime::{ExecutionMode, QueryExecutionControls};
+
+    // Arrange
+    let fixture = small_composite_fixture("keyed_composite_wide_staging");
+    run(&fixture, "BEGIN", vec![]);
+    let wide = "x".repeat(40 * 1024);
+    run(
+        &fixture,
+        "INSERT INTO grants VALUES ('active', 90, 90, $1)",
+        vec![Value::String(wide.clone())],
+    );
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: 256 * 1024,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+    let before = counters(&fixture);
+
+    // Act
+    let deleted = fixture.cassie.execute_sql_with_controls(
+        &fixture.session,
+        "DELETE FROM grants WHERE generation = 'active' AND owner = 7 AND body = 'selected' RETURNING id",
+        vec![], ExecutionMode::SimpleQuery, &controls,
+    ).unwrap();
+    let after = counters(&fixture);
+    let staged_body = fixture.rows("SELECT body FROM grants WHERE id = 90");
+    run(&fixture, "ROLLBACK", vec![]);
+
+    // Assert
+    assert_eq!(
+        sorted_ids(
+            (deleted.command().to_owned(), deleted.rows().to_vec()),
+            "DELETE 2"
+        ),
+        vec![1, 2]
+    );
+    assert_eq!(after, (before.0 + 1, before.1));
+    assert_eq!(staged_body, vec![vec![Value::String(wide)]]);
+}
+
+#[test]
+fn should_use_the_captured_repeatable_view_for_composite_write_candidates() {
+    // Arrange
+    let fixture = small_composite_fixture("keyed_composite_repeatable_read");
+    let observer = fixture.cassie.create_session("root", None);
+    run(&fixture, "BEGIN ISOLATION LEVEL REPEATABLE READ", vec![]);
+    assert_eq!(composite_contents(&fixture).len(), 4);
+    fixture
+        .cassie
+        .execute_sql(
+            &observer,
+            "INSERT INTO grants VALUES ('active', 7, 6, 'selected')",
+            vec![],
+        )
+        .unwrap();
+    run(
+        &fixture,
+        "INSERT INTO grants VALUES ('active', 7, 5, 'selected')",
+        vec![],
+    );
+    let before = counters(&fixture);
+
+    // Act
+    let deleted = run(&fixture,
+        "DELETE FROM grants WHERE generation = 'active' AND owner = 7 AND body = 'selected' RETURNING id",
+        vec![]);
+    let after = counters(&fixture);
+    run(&fixture, "ROLLBACK", vec![]);
+
+    // Assert
+    assert_eq!(sorted_ids(deleted, "DELETE 3"), vec![1, 2, 5]);
+    assert_eq!(after, (before.0 + 1, before.1));
+    assert_eq!(
+        fixture.rows("SELECT id FROM grants ORDER BY id"),
+        vec![
+            vec![Value::Int64(1)],
+            vec![Value::Int64(2)],
+            vec![Value::Int64(3)],
+            vec![Value::Int64(4)],
+            vec![Value::Int64(6)],
+        ]
+    );
 }

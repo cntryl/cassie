@@ -21,7 +21,11 @@ use super::workloads::{
 };
 
 fn config() -> CassieRuntimeConfig {
-    let mut config = with_test_root_password(CassieRuntimeConfig::default());
+    with_test_root_password(config_without_password())
+}
+
+fn config_without_password() -> CassieRuntimeConfig {
+    let mut config = CassieRuntimeConfig::default();
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
     config
 }
@@ -65,8 +69,12 @@ fn should_start_the_transport_fixture_with_an_empty_bootstrap_password() {
     let runtime = runtime();
     let directory = IsolatedDataDir::new("tier5-transport-empty-password");
     let path = directory.path().join("transport");
-    let config = CassieRuntimeConfig::default();
-    assert!(config.password.is_empty());
+    let mut config = config_without_password();
+    assert_eq!(config.password.len(), 0);
+    let identity = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
+        .expect("HTTPS fixture identity");
+    config.rest_tls_cert_pem = Some(identity.cert.pem());
+    config.rest_tls_key_pem = Some(identity.signing_key.serialize_pem());
 
     // Act
     let fixture = TransportFixture::prepare_networked(
@@ -133,7 +141,7 @@ fn should_preserve_the_supplied_transport_bootstrap_password() {
     let password = uuid::Uuid::new_v4().to_string();
     let config = CassieRuntimeConfig {
         password: password.clone(),
-        ..CassieRuntimeConfig::default()
+        ..config_without_password()
     };
 
     // Act
@@ -161,7 +169,10 @@ fn should_preserve_the_supplied_transport_bootstrap_password() {
 
     // Assert
     run(&runtime, async {
-        let (client, driver) = client_config.connect(tokio_postgres::NoTls).await.unwrap();
+        let (client, driver) = client_config
+            .connect(tokio_postgres::NoTls)
+            .await
+            .expect("authenticate with the supplied password");
         let driver = tokio::spawn(driver);
         let row = client
             .query_one(
@@ -173,7 +184,10 @@ fn should_preserve_the_supplied_transport_bootstrap_password() {
         assert_eq!(row.get::<_, String>(0), "title-1");
         assert_eq!(row.get::<_, i32>(1), 1);
         drop(client);
-        driver.await.unwrap().unwrap();
+        driver
+            .await
+            .expect("join the configured client driver")
+            .expect("close the configured client driver");
     });
     fixture.shutdown().expect("retire the configured fixture");
 }

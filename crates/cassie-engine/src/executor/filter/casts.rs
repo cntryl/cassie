@@ -99,7 +99,9 @@ fn special_scalar_cast(
     // the width so CHAR blanks and temporal spellings keep their SQL identity.
     if let DataType::Char { length } = target {
         if length.is_none() && matches!(source, Some(DataType::Char { .. })) {
-            return Ok(Some(value.clone()));
+            // Stored CHAR values omit blanks. Restore the source width before
+            // an unbounded bpchar result loses its typmod.
+            return character(value, character_width(target, source), controls).map(Some);
         }
         let text = scalar(value, &DataType::Text, source, controls)?;
         return character(&text, *length, controls).map(Some);
@@ -335,6 +337,14 @@ pub(super) fn numeric_literal(
         target,
         controls,
     )
+}
+
+pub(super) const fn character_width(target: &DataType, source: Option<&DataType>) -> Option<u32> {
+    match (target, source) {
+        (DataType::Char { length: None }, Some(DataType::Char { length })) => *length,
+        (DataType::Char { length }, _) => *length,
+        _ => None,
+    }
 }
 
 /// SQL explicit character casts apply a character-counted typmod. An absent

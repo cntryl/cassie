@@ -74,7 +74,8 @@ fn convert(
             ))
         }
     };
-    admission.grow(scratch_bytes(array, target, controls)?)?;
+    let padding_width = casts::character_width(target, source_element.filter(|_| explicit));
+    admission.grow(scratch_bytes(array, padding_width, controls)?)?;
     let mut elements = Vec::new();
     elements
         .try_reserve_exact(array.len())
@@ -120,7 +121,7 @@ fn convert(
 
 fn scratch_bytes(
     array: &SqlArray,
-    target: &DataType,
+    padding_width: Option<u32>,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<usize, QueryError> {
     let mut bytes = add(
@@ -149,14 +150,12 @@ fn scratch_bytes(
             }
             Value::Null => 0,
         };
-        let output = match target {
-            DataType::Char {
-                length: Some(width),
-            } => text.max(mul(
-                usize::try_from(*width).map_err(|_| resource("character width overflow"))?,
+        let output = match padding_width {
+            Some(width) => text.max(mul(
+                usize::try_from(width).map_err(|_| resource("character width overflow"))?,
                 4,
             )?),
-            _ => text,
+            None => text,
         };
         bytes = add(
             bytes,

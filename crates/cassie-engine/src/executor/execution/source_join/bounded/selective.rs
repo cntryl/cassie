@@ -20,7 +20,7 @@ use super::{
     execute_indexed_bounded_inner_join, has_session_changes, join_field_for_collection,
     merge_join_keys, usable_scalar_join_index, BatchRow, CteContext, Expr, IndexedFilter,
     IndexedJoinPlan, IndexedJoinSpec, JoinKind, JoinRetentionContext, JoinSide, QueryError,
-    QuerySource, SourceExecutionEnv, Value,
+    QuerySource, SourceExecutionEnv,
 };
 
 struct Relation<'a> {

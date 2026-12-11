@@ -208878,8 +208878,8 @@
       "id": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs::should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguous_parameters",
       "name": "should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguous_parameters",
       "current_file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
-      "line": 631,
-      "end_line": 696,
+      "line": 630,
+      "end_line": 695,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -395140,8 +395140,8 @@
       "current_file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 696,
-      "sha256": "fe7c4a534500d7ff0b5b8fcb822accff113d26dcb1a13b7f80d145437391485d",
+      "lines": 695,
+      "sha256": "3885c38111af8fd3e8a1533b6d86c6b8496518b2a320109e0d10ede4e0a945eb",
       "test_declarations": 5,
       "registered_suites": [
         "pgwire_types"

@@ -1,8 +1,8 @@
 use crate::app::CassieError;
-use crate::catalog::{Catalog, is_reserved_namespace, local_name};
+use crate::catalog::{is_reserved_namespace, local_name, Catalog};
 use crate::sql::ast::CreateSchemaStatement;
 
-use super::{BindingContext, normalize_schema_name};
+use super::{normalize_schema_name, BindingContext};
 
 pub(in crate::sql::binder) fn bind_create_schema(
     mut statement: CreateSchemaStatement,

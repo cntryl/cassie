@@ -1,4 +1,4 @@
-use super::{Cassie, FieldSchema, QueryError, QueryResult, Schema, catalog, primary_key_indexes};
+use super::{catalog, primary_key_indexes, Cassie, FieldSchema, QueryError, QueryResult, Schema};
 use crate::app::{CassieError, CatalogObjectKind};
 use crate::catalog::{
     DefaultSequenceOwnership, FieldConstraint, IndexKind, IndexMeta, NotNullOwnership,

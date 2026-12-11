@@ -1,11 +1,11 @@
 use super::{
-    AlterIndexOperation, AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement,
-    AlterTableOperation, AlterTableStatement, BindingContext, CassieError, Catalog,
-    CatalogObjectKind, CollectionSchema, CreateViewStatement, DistanceMetric, DropIndexStatement,
-    DropSchemaStatement, DropViewStatement, Expr, HashSet, QueryStatement, ReindexStatement,
-    ReindexTarget, Schema, bind_select, bm25, infer_select_schema_with_context,
-    normalize_relation_name, resolve_relation_name, resolve_relation_path, resolve_schema_name,
-    select_contains_parameters, virtual_views,
+    bind_select, bm25, infer_select_schema_with_context, normalize_relation_name,
+    resolve_relation_name, resolve_relation_path, resolve_schema_name, select_contains_parameters,
+    virtual_views, AlterIndexOperation, AlterIndexStatement, AlterSchemaOperation,
+    AlterSchemaStatement, AlterTableOperation, AlterTableStatement, BindingContext, CassieError,
+    Catalog, CatalogObjectKind, CollectionSchema, CreateViewStatement, DistanceMetric,
+    DropIndexStatement, DropSchemaStatement, DropViewStatement, Expr, HashSet, QueryStatement,
+    ReindexStatement, ReindexTarget, Schema,
 };
 
 #[path = "schema_create_schema.rs"]
@@ -27,7 +27,7 @@ mod schema_using;
 use super::context::normalize_schema_name;
 use super::schema_sequences::validate_alter_column_operation;
 use crate::catalog::{
-    ParsedName, canonical_relation_name, is_reserved_namespace, local_name, parse_name,
+    canonical_relation_name, is_reserved_namespace, local_name, parse_name, ParsedName,
 };
 use crate::sql::ast::IdentifierPath;
 use schema_alter_constraints::bind_alter_constraint_targets;

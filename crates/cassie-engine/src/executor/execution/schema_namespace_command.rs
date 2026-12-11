@@ -1,7 +1,7 @@
 use super::super::command_output::empty as empty_command;
 use super::super::schema_creation::CreationOutcome;
 use super::super::schema_sql_rewrite::rewrite_schema_qualified_sql;
-use super::super::{Cassie, QueryError, QueryResult, catalog};
+use super::super::{catalog, Cassie, QueryError, QueryResult};
 use super::{schema_foreign_keys, schema_sequence_rename};
 use crate::app::CassieSession;
 use crate::runtime::QueryExecutionControls;

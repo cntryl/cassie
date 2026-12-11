@@ -7,8 +7,8 @@ use super::{ParameterInference, UNKNOWN_PARAMETER_TYPE_OID};
 use crate::catalog::FieldMeta;
 use crate::sql::ast::Expr;
 use crate::sql::{
-    FieldTypeMap, QueryStatement, ast, binder, column_expr_type, field_type_for_column,
-    field_type_map, source_field_type_map_with_ctes,
+    ast, binder, column_expr_type, field_type_for_column, field_type_map,
+    source_field_type_map_with_ctes, FieldTypeMap, QueryStatement,
 };
 use crate::types::DataType;
 

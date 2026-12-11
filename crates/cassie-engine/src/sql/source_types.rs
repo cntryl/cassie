@@ -1,8 +1,8 @@
 //! Type lookup for visible source namespaces and lowered physical references.
 
 use super::{
-    FieldTypeMap, HashMap, ast, binder, field_type_map, infer_projected_field_types,
-    source_field_type_map,
+    ast, binder, field_type_map, infer_projected_field_types, source_field_type_map, FieldTypeMap,
+    HashMap,
 };
 
 /// Maps each column a `FROM` source exposes to its declared type. A derived

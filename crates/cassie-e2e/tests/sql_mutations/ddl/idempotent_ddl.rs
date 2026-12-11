@@ -49,11 +49,9 @@ fn should_preserve_table_given_mismatched_if_not_exists_definition() {
         assert_eq!(result.command(), "CREATE TABLE");
         assert_eq!(cassie.midge.schema_epoch().unwrap(), epoch);
         assert_eq!(rows.rows(), vec![vec![Value::String("alpha".into())]]);
-        assert!(
-            cassie
-                .execute_sql(&session, "CREATE TABLE stable_docs (id INT)", vec![])
-                .is_err()
-        );
+        assert!(cassie
+            .execute_sql(&session, "CREATE TABLE stable_docs (id INT)", vec![])
+            .is_err());
         let _ = std::fs::remove_dir_all(path);
     });
 }
@@ -143,11 +141,9 @@ fn should_skip_existing_public_schema_if_not_exists_without_changing_identity_or
             1,
             "default public schema exists"
         );
-        assert!(
-            contents_before
-                .rows()
-                .contains(&vec![Value::String("public_schema_sentinel".into())])
-        );
+        assert!(contents_before
+            .rows()
+            .contains(&vec![Value::String("public_schema_sentinel".into())]));
         assert_eq!(identity_after.rows(), identity_before.rows());
         assert_eq!(contents_after.rows(), contents_before.rows());
         assert_eq!(rows_after.rows(), rows_before.rows());
@@ -207,15 +203,13 @@ fn should_preserve_idempotent_ddl_given_repeated_create_index_if_not_exists() {
         assert_eq!(cassie.midge.schema_epoch().unwrap(), epoch);
         assert_eq!(after.fields, before.fields);
         assert_eq!(after.unique, before.unique);
-        assert!(
-            cassie
-                .execute_sql(
-                    &session,
-                    "CREATE INDEX stable_idx ON indexed_docs (score)",
-                    vec![]
-                )
-                .is_err()
-        );
+        assert!(cassie
+            .execute_sql(
+                &session,
+                "CREATE INDEX stable_idx ON indexed_docs (score)",
+                vec![]
+            )
+            .is_err());
         let _ = std::fs::remove_dir_all(path);
     });
 }

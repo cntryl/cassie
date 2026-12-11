@@ -74,7 +74,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use crate::app::{CassieError, CatalogObjectKind};
-use crate::catalog::{Catalog, CollectionSchema, IndexMeta, virtual_views};
+use crate::catalog::{virtual_views, Catalog, CollectionSchema, IndexMeta};
 use crate::embeddings::DistanceMetric;
 use crate::search::bm25;
 use crate::sql::ast::{
@@ -192,7 +192,6 @@ use commands::{
     bind_enforce_retention_policy, bind_insert, bind_update,
 };
 use comments::bind_comment_on;
-pub use context::BindingContext;
 pub(crate) use context::normalize_database_name;
 pub(crate) use context::normalize_new_relation_name;
 pub(crate) use context::normalize_new_relation_path;
@@ -201,11 +200,12 @@ pub(crate) use context::resolve_existing_name;
 pub use context::resolve_relation_name;
 pub(crate) use context::resolve_relation_path;
 use context::resolve_schema_name;
-#[doc(hidden)]
-pub use inference::VECTOR_PARAMETER_TYPE_OID;
+pub use context::BindingContext;
 pub(crate) use inference::common_case_type;
 pub(crate) use inference::cte_collection_schema_with_functions;
 pub(crate) use inference::infer_projection_expr_type;
+#[doc(hidden)]
+pub use inference::VECTOR_PARAMETER_TYPE_OID;
 pub use inference::{cte_collection_schema, infer_select_schema, infer_select_schema_with_context};
 pub(crate) use inference::{infer_expr_type, integer_literal_type, known_expr_type};
 use projections::bind_projection_route;

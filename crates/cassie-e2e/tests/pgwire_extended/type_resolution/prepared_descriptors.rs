@@ -1,6 +1,6 @@
 //! Prepared result descriptors after catalog changes and rollback.
 
-use crate::support_parameter_occurrence_wire::{Step, run_script};
+use crate::support_parameter_occurrence_wire::{run_script, Step};
 use crate::support_pgwire as wire;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -51,17 +51,13 @@ fn should_bound_retained_prepared_descriptors_by_connection_query_budget() {
         evidence.connection_budget + 1,
         evidence.connection_budget
     );
-    assert!(
-        error_response_fields(&evidence.denied)
-            .iter()
-            .any(|(field, message)| *field == 'M' && message.ends_with(&denied_bytes))
-    );
-    assert!(
-        !evidence
-            .denied
-            .iter()
-            .any(|(tag, _)| matches!(*tag, b't' | b'T'))
-    );
+    assert!(error_response_fields(&evidence.denied)
+        .iter()
+        .any(|(field, message)| *field == 'M' && message.ends_with(&denied_bytes)));
+    assert!(!evidence
+        .denied
+        .iter()
+        .any(|(tag, _)| matches!(*tag, b't' | b'T')));
     assert_eq!(evidence.re_described, evidence.described);
     assert_eq!(evidence.recorded_retry_bytes, evidence.descriptor_bytes);
     assert_eq!(wire::error_code(&evidence.recovery), None);
@@ -745,11 +741,9 @@ fn should_infer_prisma_namespace_discovery_parameter_type() {
         let rows = wire::data_rows(&batches[index]);
         assert_eq!(rows.len(), 1, "preflight row for batch {index}");
         assert_eq!(rows[0][0].as_deref(), Some(expected_exists));
-        assert!(
-            rows[0][1]
-                .as_deref()
-                .is_some_and(|version| version.starts_with("PostgreSQL 16.0 compatible Cassie "))
-        );
+        assert!(rows[0][1]
+            .as_deref()
+            .is_some_and(|version| version.starts_with("PostgreSQL 16.0 compatible Cassie ")));
         assert_eq!(rows[0][2].as_deref(), Some("160000"));
     }
     assert_eq!(wire::error_code(&batches[6]), None, "one-model migration");

@@ -7,8 +7,8 @@ use super::{ParameterInference, UNKNOWN_PARAMETER_TYPE_OID};
 use crate::catalog::FieldMeta;
 use crate::sql::ast::Expr;
 use crate::sql::{
-    ast, binder, column_expr_type, field_type_for_column, field_type_map,
-    source_field_type_map_with_ctes, FieldTypeMap, QueryStatement,
+    FieldTypeMap, QueryStatement, ast, binder, column_expr_type, field_type_for_column,
+    field_type_map, source_field_type_map_with_ctes,
 };
 use crate::types::DataType;
 
@@ -697,6 +697,19 @@ fn infer_binary_parameter_type_oids(
     oids: &mut ParameterInference,
 ) {
     if !oids.check() {
+        return;
+    }
+    if matches!(op, ast::BinaryOp::Quantified { .. })
+        && matches!(right, ast::Expr::Param(_))
+        && matches!(
+            binder::known_expr_type(left, field_types),
+            Some(DataType::Name)
+        )
+    {
+        let array_type = DataType::Array(Box::new(DataType::Name));
+        infer_parameter_type_from_expected_expr(right, &array_type, oids);
+        infer_parameter_type_oids_expr(left, field_types, catalog, oids);
+        infer_parameter_type_oids_expr(right, field_types, catalog, oids);
         return;
     }
     if matches!(op, ast::BinaryOp::Sub)

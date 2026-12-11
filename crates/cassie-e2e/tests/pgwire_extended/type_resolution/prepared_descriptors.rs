@@ -1,6 +1,6 @@
 //! Prepared result descriptors after catalog changes and rollback.
 
-use crate::support_parameter_occurrence_wire::{run_script, Step};
+use crate::support_parameter_occurrence_wire::{Step, run_script};
 use crate::support_pgwire as wire;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -51,13 +51,17 @@ fn should_bound_retained_prepared_descriptors_by_connection_query_budget() {
         evidence.connection_budget + 1,
         evidence.connection_budget
     );
-    assert!(error_response_fields(&evidence.denied)
-        .iter()
-        .any(|(field, message)| *field == 'M' && message.ends_with(&denied_bytes)));
-    assert!(!evidence
-        .denied
-        .iter()
-        .any(|(tag, _)| matches!(*tag, b't' | b'T')));
+    assert!(
+        error_response_fields(&evidence.denied)
+            .iter()
+            .any(|(field, message)| *field == 'M' && message.ends_with(&denied_bytes))
+    );
+    assert!(
+        !evidence
+            .denied
+            .iter()
+            .any(|(tag, _)| matches!(*tag, b't' | b'T'))
+    );
     assert_eq!(evidence.re_described, evidence.described);
     assert_eq!(evidence.recorded_retry_bytes, evidence.descriptor_bytes);
     assert_eq!(wire::error_code(&evidence.recovery), None);
@@ -554,6 +558,10 @@ fn prisma_namespace_preflight_steps() -> Vec<Step> {
     let prisma_preflight = "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = $1), \
                             version(), \
                             current_setting('server_version_num')::integer AS numeric_version;";
+    let prisma_namespace_discovery = "SELECT tbl.relname AS table_name, \
+        namespace.nspname AS table_namespace FROM pg_class AS tbl \
+        INNER JOIN pg_namespace AS namespace ON namespace.oid = tbl.relnamespace \
+        WHERE tbl.relkind = 'r' AND namespace.nspname = ANY ($1)";
     vec![
         Step::ThroughReady(vec![
             wire::parse_frame("namespace_direct", direct),
@@ -619,6 +627,21 @@ fn prisma_namespace_preflight_steps() -> Vec<Step> {
                CONSTRAINT \"PrismaPreflightModel_pkey\" PRIMARY KEY (\"id\"));",
         )]),
         Step::ThroughReady(vec![
+            wire::parse_frame("prisma_namespace_discovery", prisma_namespace_discovery),
+            wire::describe_statement_frame("prisma_namespace_discovery"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::bind_frame(
+                "prisma_namespace_discovery_portal",
+                "prisma_namespace_discovery",
+                &[r#"{"public"}"#],
+            ),
+            wire::describe_portal_frame("prisma_namespace_discovery_portal"),
+            wire::execute_frame("prisma_namespace_discovery_portal"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
             wire::parse_frame("ambiguous_parameter", "SELECT $1 IS NULL"),
             wire::describe_statement_frame("ambiguous_parameter"),
             wire::sync_frame(),
@@ -626,8 +649,44 @@ fn prisma_namespace_preflight_steps() -> Vec<Step> {
     ]
 }
 
+fn assert_namespace_migration_discovery(
+    parse_frames: &[(u8, Vec<u8>)],
+    bind_frames: &[(u8, Vec<u8>)],
+) {
+    assert_eq!(
+        wire::error_code(parse_frames),
+        None,
+        "namespace discovery Parse"
+    );
+    let parameters = parse_frames
+        .iter()
+        .find(|(tag, _)| *tag == b't')
+        .expect("namespace discovery ParameterDescription");
+    assert_eq!(wire::parse_parameter_description(&parameters.1), vec![1003]);
+    let description = parse_frames
+        .iter()
+        .find(|(tag, _)| *tag == b'T')
+        .expect("namespace discovery RowDescription");
+    assert_eq!(
+        wire::parse_row_description(&description.1)
+            .iter()
+            .map(|column| column.type_oid)
+            .collect::<Vec<_>>(),
+        [19, 19]
+    );
+    assert_eq!(
+        wire::error_code(bind_frames),
+        None,
+        "namespace discovery Bind"
+    );
+    assert!(wire::data_rows(bind_frames).contains(&vec![
+        Some("PrismaPreflightModel".to_owned()),
+        Some("public".to_owned()),
+    ]));
+}
+
 #[test]
-fn should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguous_parameters() {
+fn should_infer_namespace_preflight_and_migration_discovery_types_and_reject_ambiguity() {
     // Arrange
     let steps = prisma_namespace_preflight_steps();
 
@@ -685,11 +744,14 @@ fn should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguou
         let rows = wire::data_rows(&batches[index]);
         assert_eq!(rows.len(), 1, "preflight row for batch {index}");
         assert_eq!(rows[0][0].as_deref(), Some(expected_exists));
-        assert!(rows[0][1]
-            .as_deref()
-            .is_some_and(|version| version.starts_with("PostgreSQL 16.0 compatible Cassie ")));
+        assert!(
+            rows[0][1]
+                .as_deref()
+                .is_some_and(|version| version.starts_with("PostgreSQL 16.0 compatible Cassie "))
+        );
         assert_eq!(rows[0][2].as_deref(), Some("160000"));
     }
     assert_eq!(wire::error_code(&batches[6]), None, "one-model migration");
-    assert_eq!(wire::error_code(&batches[7]).as_deref(), Some("42P18"));
+    assert_namespace_migration_discovery(&batches[7], &batches[8]);
+    assert_eq!(wire::error_code(&batches[9]).as_deref(), Some("42P18"));
 }

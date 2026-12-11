@@ -1,13 +1,17 @@
 use super::{
-    bind_select, bm25, infer_select_schema_with_context, is_reserved_namespace, local_name,
-    normalize_relation_name, normalize_schema_name, resolve_relation_name, resolve_relation_path,
-    resolve_schema_name, select_contains_parameters, virtual_views, AlterIndexOperation,
-    AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement, AlterTableOperation,
-    AlterTableStatement, BindingContext, CassieError, Catalog, CatalogObjectKind, CollectionSchema,
-    CreateViewStatement, DistanceMetric, DropIndexStatement, DropSchemaStatement,
-    DropViewStatement, Expr, HashSet, QueryStatement, ReindexStatement, ReindexTarget, Schema,
+    AlterIndexOperation, AlterIndexStatement, AlterSchemaOperation, AlterSchemaStatement,
+    AlterTableOperation, AlterTableStatement, BindingContext, CassieError, Catalog,
+    CatalogObjectKind, CollectionSchema, CreateViewStatement, DistanceMetric, DropIndexStatement,
+    DropSchemaStatement, DropViewStatement, Expr, HashSet, QueryStatement, ReindexStatement,
+    ReindexTarget, Schema, bind_select, bm25, infer_select_schema_with_context,
+    is_reserved_namespace, local_name, normalize_relation_name, normalize_schema_name,
+    resolve_relation_name, resolve_relation_path, resolve_schema_name, select_contains_parameters,
+    virtual_views,
 };
 
+#[path = "schema_create_schema.rs"]
+mod schema_create_schema;
+pub(super) use schema_create_schema::bind_create_schema;
 #[path = "schema_alter_constraints.rs"]
 mod schema_alter_constraints;
 #[path = "schema_checks.rs"]
@@ -22,7 +26,7 @@ pub(crate) use schema_indexes::existing_index_skip;
 #[path = "schema_using.rs"]
 mod schema_using;
 use super::schema_sequences::validate_alter_column_operation;
-use crate::catalog::{canonical_relation_name, parse_name, ParsedName};
+use crate::catalog::{ParsedName, canonical_relation_name, parse_name};
 use crate::sql::ast::IdentifierPath;
 use schema_alter_constraints::bind_alter_constraint_targets;
 #[path = "schema_create_table.rs"]

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::{BindingContext, CassieError, Catalog};
 use crate::sql::ast::{CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement};
 
-pub(super) fn resolve_nested_sources(
+pub(in crate::sql::binder) fn resolve_nested_sources(
     select: &mut SelectStatement,
     outer: &HashSet<String>,
     catalog: &Catalog,

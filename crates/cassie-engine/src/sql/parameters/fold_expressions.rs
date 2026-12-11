@@ -344,6 +344,43 @@ impl Fold<'_, '_> {
         Ok(Some(Summary::known(16)))
     }
 
+    fn name_quantified(
+        &mut self,
+        op: &ast::BinaryOp,
+        frame: &Frame<'_>,
+    ) -> Result<(), ParameterAdmissionError> {
+        if !matches!(op, ast::BinaryOp::Quantified { .. }) {
+            return Ok(());
+        }
+        let Some((left_oid, right)) = self
+            .summaries
+            .values
+            .get(frame.start)
+            .zip(self.summaries.values.get(frame.start + 1))
+            .map(|(left, right)| (left.oid, *right))
+        else {
+            return Ok(());
+        };
+        if !matches!(right.oid, 0 | 705)
+            || right.occurrence.is_none()
+            || !matches!(
+                binder::parameter_data_type_for_oid(left_oid),
+                Some(crate::types::DataType::Name)
+            )
+        {
+            return Ok(());
+        }
+        let Some(array_oid) = u32::try_from(left_oid)
+            .ok()
+            .and_then(crate::catalog::builtin_identity::builtin_array_oid)
+            .and_then(|oid| i32::try_from(oid).ok())
+        else {
+            return Ok(());
+        };
+        self.occurrences
+            .coerce(&mut self.summaries.values[frame.start + 1], array_oid, true)
+    }
+
     fn specialized_binary(
         &mut self,
         op: &ast::BinaryOp,
@@ -359,6 +396,7 @@ impl Fold<'_, '_> {
             return Ok(Some(summary));
         }
         self.enum_quantified(op, frame)?;
+        self.name_quantified(op, frame)?;
         if matches!(
             op,
             ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Quantified { .. }

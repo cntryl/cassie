@@ -4,9 +4,8 @@ use super::{
     CatalogObjectKind, CollectionSchema, CreateViewStatement, DistanceMetric, DropIndexStatement,
     DropSchemaStatement, DropViewStatement, Expr, HashSet, QueryStatement, ReindexStatement,
     ReindexTarget, Schema, bind_select, bm25, infer_select_schema_with_context,
-    is_reserved_namespace, local_name, normalize_relation_name, normalize_schema_name,
-    resolve_relation_name, resolve_relation_path, resolve_schema_name, select_contains_parameters,
-    virtual_views,
+    normalize_relation_name, resolve_relation_name, resolve_relation_path, resolve_schema_name,
+    select_contains_parameters, virtual_views,
 };
 
 #[path = "schema_create_schema.rs"]
@@ -25,8 +24,11 @@ mod schema_indexes;
 pub(crate) use schema_indexes::existing_index_skip;
 #[path = "schema_using.rs"]
 mod schema_using;
+use super::context::normalize_schema_name;
 use super::schema_sequences::validate_alter_column_operation;
-use crate::catalog::{ParsedName, canonical_relation_name, parse_name};
+use crate::catalog::{
+    ParsedName, canonical_relation_name, is_reserved_namespace, local_name, parse_name,
+};
 use crate::sql::ast::IdentifierPath;
 use schema_alter_constraints::bind_alter_constraint_targets;
 #[path = "schema_create_table.rs"]

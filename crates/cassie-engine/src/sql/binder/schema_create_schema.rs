@@ -4,7 +4,7 @@ use crate::sql::ast::CreateSchemaStatement;
 
 use super::{BindingContext, normalize_schema_name};
 
-pub(super) fn bind_create_schema(
+pub(in crate::sql::binder) fn bind_create_schema(
     mut statement: CreateSchemaStatement,
     catalog: &Catalog,
     context: &BindingContext,

@@ -666,6 +666,11 @@ fn should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguou
         wire::data_rows(&batches[1]),
         vec![vec![Some("public".to_owned()), Some("t".to_owned())]]
     );
+    assert_eq!(
+        wire::error_code(&batches[2]),
+        None,
+        "direct binary Bind for an absent schema should complete successfully"
+    );
     assert!(wire::data_rows(&batches[2]).is_empty());
     for (index, expected_exists) in [(4, "t"), (5, "f")] {
         assert_eq!(wire::error_code(&batches[index]), None, "batch {index}");

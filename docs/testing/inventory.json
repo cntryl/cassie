@@ -186,9 +186,9 @@
     ],
     "files": 1945,
     "rust_files": 1906,
-    "rust_test_declarations": 12197,
+    "rust_test_declarations": 12200,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12224,
+    "registered_rust_instances": 12227,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -34811,6 +34811,37 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::exclusion_constraints::constraint_control::should_drop_unique_constraint_backing_index_with_constraint"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/constraints",
+        "directory": "tests/compatibility/lifecycle/constraints",
+        "file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/constraints/constraint_control.rs::should_accept_explicit_not_deferrable_on_added_named_unique_constraints",
+      "name": "should_accept_explicit_not_deferrable_on_added_named_unique_constraints",
+      "current_file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+      "line": 198,
+      "end_line": 385,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::exclusion_constraints::constraint_control::should_accept_explicit_not_deferrable_on_added_named_unique_constraints"
         }
       ],
       "attributes": [
@@ -114511,11 +114542,42 @@
       }
     },
     {
+      "id": "tests/pgwire_core/startup/semantics.rs::should_accept_only_jit_off_as_a_startup_compatibility_noop",
+      "name": "should_accept_only_jit_off_as_a_startup_compatibility_noop",
+      "current_file": "tests/pgwire_core/startup/semantics.rs",
+      "line": 429,
+      "end_line": 541,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_startup::should_accept_only_jit_off_as_a_startup_compatibility_noop"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "startup",
+        "directory": "tests/pgwire_core/startup",
+        "file": "tests/pgwire_core/startup/semantics.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_core/startup/semantics.rs::should_return_not_supported_for_ssl_request",
       "name": "should_return_not_supported_for_ssl_request",
       "current_file": "tests/pgwire_core/startup/semantics.rs",
-      "line": 429,
-      "end_line": 477,
+      "line": 544,
+      "end_line": 592,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114545,8 +114607,8 @@
       "id": "tests/pgwire_core/startup/semantics.rs::should_error_when_password_does_not_match_for_cleartext_auth",
       "name": "should_error_when_password_does_not_match_for_cleartext_auth",
       "current_file": "tests/pgwire_core/startup/semantics.rs",
-      "line": 480,
-      "end_line": 557,
+      "line": 595,
+      "end_line": 672,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -208702,6 +208764,37 @@
         {
           "suite": "pgwire_types",
           "name": "pgwire_extended::type_resolution_prepared_descriptors::should_restore_prepared_resolution_given_rolled_back_catalog_ddl_when_a_statement_is_reused"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "type_resolution",
+        "directory": "tests/pgwire_extended/type_resolution",
+        "file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs::should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguous_parameters",
+      "name": "should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguous_parameters",
+      "current_file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
+      "line": 552,
+      "end_line": 682,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_extended::type_resolution_prepared_descriptors::should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguous_parameters"
         }
       ],
       "attributes": [
@@ -382187,9 +382280,9 @@
       "current_file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 195,
-      "sha256": "1fde2dbe39224fbc2df74856d16b5268bc6258fe57432523ca3df5fa67d4123a",
-      "test_declarations": 3,
+      "lines": 385,
+      "sha256": "bff58fb3a6d65d355e6bf33979dd41f5fa2d02f58ef37453397487bbf84b756b",
+      "test_declarations": 4,
       "registered_suites": [
         "compatibility"
       ],
@@ -389462,9 +389555,9 @@
       "current_file": "tests/pgwire_core/startup/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 557,
-      "sha256": "f56e9ae818bf2bea545b0c07728bcdedc21372a1f17cad9e746633c6d40f5fd8",
-      "test_declarations": 7,
+      "lines": 672,
+      "sha256": "db0c3708ff16dcc1518c8800bf4f510be8d8277b5ed520d5880df434a6998309",
+      "test_declarations": 8,
       "registered_suites": [
         "pgwire_core"
       ],
@@ -394954,9 +395047,9 @@
       "current_file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 549,
-      "sha256": "1ab804796f2b14c43849d736dc125d41d87a40695344b4948bc7e01577bd7203",
-      "test_declarations": 4,
+      "lines": 682,
+      "sha256": "5f7a665141bd018ac18755137916211cd4ee8c7c0d225cf533441b701df7976c",
+      "test_declarations": 5,
       "registered_suites": [
         "pgwire_types"
       ],

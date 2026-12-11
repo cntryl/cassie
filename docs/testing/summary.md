@@ -6,9 +6,9 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 1945 |
 | Rust files | 1906 |
-| Rust test declarations | 12197 |
+| Rust test declarations | 12200 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12224 |
+| Static Rust registration instances | 12227 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -32,7 +32,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [bench_operations](inventory/bench_operations.md) | 16 | 0 |
 | [catalog_security](inventory/catalog_security.md) | 664 | 0 |
 | [columnar_surface](inventory/columnar_surface.md) | 102 | 0 |
-| [compatibility](inventory/compatibility.md) | 545 | 0 |
+| [compatibility](inventory/compatibility.md) | 546 | 0 |
 | [composite_types](inventory/composite_types.md) | 237 | 0 |
 | [configuration_isolated](inventory/configuration_isolated.md) | 19 | 0 |
 | [constraint_ingress](inventory/constraint_ingress.md) | 3 | 0 |
@@ -52,10 +52,10 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [parser_types](inventory/parser_types.md) | 405 | 0 |
 | [pg18_parity](inventory/pg18_parity.md) | 16 | 0 |
 | [pgwire_catalogs](inventory/pgwire_catalogs.md) | 605 | 0 |
-| [pgwire_core](inventory/pgwire_core.md) | 202 | 0 |
+| [pgwire_core](inventory/pgwire_core.md) | 203 | 0 |
 | [pgwire_extended](inventory/pgwire_extended.md) | 1078 | 0 |
 | [pgwire_grammar](inventory/pgwire_grammar.md) | 1252 | 8 |
-| [pgwire_types](inventory/pgwire_types.md) | 1257 | 0 |
+| [pgwire_types](inventory/pgwire_types.md) | 1258 | 0 |
 | [planner_controls](inventory/planner_controls.md) | 143 | 0 |
 | [query_scan_controls](inventory/query_scan_controls.md) | 63 | 3 |
 | [relational_qualification](inventory/relational_qualification.md) | 77 | 0 |

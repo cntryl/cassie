@@ -548,9 +548,7 @@ fn assert_rollback_restores_prepared_resolution(batches: &[Vec<(u8, Vec<u8>)>]) 
     );
 }
 
-#[test]
-fn should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguous_parameters() {
-    // Arrange
+fn prisma_namespace_preflight_steps() -> Vec<Step> {
     let direct = "SELECT nspname, nspname = $1 AS found \
                   FROM pg_namespace WHERE nspname = $1";
     let prisma_preflight = "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = $1), \
@@ -626,6 +624,13 @@ fn should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguou
             wire::sync_frame(),
         ]),
     ];
+    steps
+}
+
+#[test]
+fn should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguous_parameters() {
+    // Arrange
+    let steps = prisma_namespace_preflight_steps();
 
     // Act
     let batches = run_script("prisma-namespace-preflight", steps);
@@ -671,7 +676,11 @@ fn should_infer_name_for_prepared_pg_namespace_preflight_without_typing_ambiguou
         None,
         "direct binary Bind for an absent schema should complete successfully"
     );
-    assert!(wire::data_rows(&batches[2]).is_empty());
+    assert_eq!(
+        wire::data_rows(&batches[2]),
+        Vec::<Vec<Option<String>>>::new(),
+        "direct binary Bind for an absent schema should return no rows"
+    );
     for (index, expected_exists) in [(4, "t"), (5, "f")] {
         assert_eq!(wire::error_code(&batches[index]), None, "batch {index}");
         let rows = wire::data_rows(&batches[index]);

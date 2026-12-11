@@ -235,14 +235,14 @@ fn should_accept_explicit_not_deferrable_on_added_named_unique_constraints() {
             .expect("create rollback constraint table");
 
         // Act
-        let plain_timing = client
-            .query_one(
+        let plain_timings = client
+            .query(
                 "SELECT condeferrable, condeferred FROM pg_catalog.pg_constraint \
                  WHERE conname = 'compat_alter_unique_plain_key'",
                 &[],
             )
             .await
-            .expect("read ordinary unique timing");
+            .expect("read ordinary unique timing rows");
         let nnd_timing = client
             .query_one(
                 "SELECT condeferrable, condeferred FROM pg_catalog.pg_constraint \
@@ -358,8 +358,14 @@ fn should_accept_explicit_not_deferrable_on_added_named_unique_constraints() {
             .await;
 
         // Assert
-        assert!(!plain_timing.get::<_, bool>(0));
-        assert!(!plain_timing.get::<_, bool>(1));
+        assert!(
+            !plain_timings.is_empty(),
+            "the named ordinary unique constraint should have catalog rows"
+        );
+        for plain_timing in plain_timings {
+            assert!(!plain_timing.get::<_, bool>(0));
+            assert!(!plain_timing.get::<_, bool>(1));
+        }
         assert!(!nnd_timing.get::<_, bool>(0));
         assert!(!nnd_timing.get::<_, bool>(1));
         assert_eq!(first_plain_null.expect("insert first ordinary NULL key"), 1);

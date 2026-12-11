@@ -254,7 +254,7 @@ fn parse_table_constraint_body(
             parse_unique_nulls_policy(raw["unique".len()..].trim_start())?;
         let (fields, rest) = parse_parenthesized_field_list_with_rest(rest)?;
         let rest = strip_explicit_immediate_timing(rest, allow_explicit_immediate_timing);
-        let (include_fields, options) = parse_constraint_index_parameters(rest)?;
+        let (include_fields, options) = parse_constraint_index_parameters(&rest)?;
         validate_constraint_include_fields(&fields, &include_fields)?;
         let mut constraints = fields
             .into_iter()
@@ -335,27 +335,27 @@ fn is_explicit_immediate_timing(raw: &str) -> bool {
         .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len())
 }
 
-fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> &str {
+fn strip_explicit_immediate_timing<'a>(raw: &'a str, allowed: bool) -> std::borrow::Cow<'a, str> {
     if !allowed {
-        return raw;
+        return std::borrow::Cow::Borrowed(raw);
     }
     let trimmed = raw.trim_end();
     let uncommented = crate::parser::lexical::without_comments(trimmed);
     let lowered = uncommented.to_ascii_lowercase();
     let Some(start) = lowered.rfind("not") else {
-        return raw;
+        return std::borrow::Cow::Borrowed(raw);
     };
     let Some(suffix) = trimmed.get(start..) else {
-        return raw;
+        return std::borrow::Cow::Borrowed(raw);
     };
     if !is_explicit_immediate_timing(suffix) {
-        return raw;
+        return std::borrow::Cow::Borrowed(raw);
     }
     let Some(prefix) = trimmed.get(..start) else {
-        return raw;
+        return std::borrow::Cow::Borrowed(raw);
     };
     let Some(uncommented_prefix) = uncommented.get(..start) else {
-        return raw;
+        return std::borrow::Cow::Borrowed(raw);
     };
     if start > 0
         && !uncommented_prefix
@@ -363,9 +363,12 @@ fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> &str {
             .last()
             .is_some_and(char::is_whitespace)
     {
-        return raw;
+        return std::borrow::Cow::Borrowed(raw);
     }
-    prefix.trim_end()
+    match crate::parser::lexical::without_comments(prefix) {
+        std::borrow::Cow::Borrowed(prefix) => std::borrow::Cow::Borrowed(prefix.trim_end()),
+        std::borrow::Cow::Owned(prefix) => std::borrow::Cow::Owned(prefix.trim_end().to_owned()),
+    }
 }
 
 fn parse_unique_nulls_policy(raw: &str) -> Result<(bool, &str), SqlError> {

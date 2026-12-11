@@ -354,7 +354,15 @@ fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> &str {
     let Some(prefix) = trimmed.get(..start) else {
         return raw;
     };
-    if start > 0 && !prefix.chars().last().is_some_and(char::is_whitespace) {
+    let Some(uncommented_prefix) = uncommented.get(..start) else {
+        return raw;
+    };
+    if start > 0
+        && !uncommented_prefix
+            .chars()
+            .last()
+            .is_some_and(char::is_whitespace)
+    {
         return raw;
     }
     prefix.trim_end()

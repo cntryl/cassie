@@ -686,7 +686,7 @@ fn assert_namespace_migration_discovery(
 }
 
 #[test]
-fn should_infer_namespace_preflight_migration_discovery_types_and_reject_ambiguity() {
+fn should_infer_prisma_namespace_discovery_parameter_type() {
     // Arrange
     let steps = prisma_namespace_preflight_steps();
 

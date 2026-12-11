@@ -457,3 +457,81 @@ fn should_accept_initially_immediate_on_added_named_unique_constraints() {
         assert!(deferred.is_err(), "initially deferred must remain rejected");
     });
 }
+
+#[test]
+fn should_accept_immediate_unique_timing_before_a_comment_with_timing_words() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("alter_unique_timing_comment").await;
+        let (client, connection) = server.connect().await;
+        client
+            .batch_execute(
+                "CREATE TABLE compat_alter_unique_comment_plain (value INT); \
+                 CREATE TABLE compat_alter_unique_comment_nnd (value INT)",
+            )
+            .await
+            .expect("create tables for comment-aware timing clauses");
+
+        // Act
+        let plain_added = client
+            .batch_execute(
+                "ALTER TABLE compat_alter_unique_comment_plain \
+                 ADD CONSTRAINT compat_alter_unique_comment_plain_key \
+                 UNIQUE (value) NOT DEFERRABLE INITIALLY IMMEDIATE /* not deferred */",
+            )
+            .await;
+        let nnd_added = client
+            .batch_execute(
+                "ALTER TABLE compat_alter_unique_comment_nnd \
+                 ADD CONSTRAINT compat_alter_unique_comment_nnd_key \
+                 UNIQUE NULLS NOT DISTINCT (value) NOT DEFERRABLE INITIALLY IMMEDIATE \
+                 /* not deferred */",
+            )
+            .await;
+        let plain_timing = if plain_added.is_ok() {
+            Some(
+                client
+                    .query_one(
+                        "SELECT condeferrable, condeferred FROM pg_catalog.pg_constraint \
+                         WHERE conname = 'compat_alter_unique_comment_plain_key'",
+                        &[],
+                    )
+                    .await,
+            )
+        } else {
+            None
+        };
+        let nnd_timing = if nnd_added.is_ok() {
+            Some(
+                client
+                    .query_one(
+                        "SELECT condeferrable, condeferred FROM pg_catalog.pg_constraint \
+                         WHERE conname = 'compat_alter_unique_comment_nnd_key'",
+                        &[],
+                    )
+                    .await,
+            )
+        } else {
+            None
+        };
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        assert!(
+            plain_added.is_ok(),
+            "ordinary UNIQUE with a trailing comment should be accepted: {plain_added:?}"
+        );
+        assert!(
+            nnd_added.is_ok(),
+            "UNIQUE NULLS NOT DISTINCT with a trailing comment should be accepted: {nnd_added:?}"
+        );
+        for timing in [plain_timing, nnd_timing] {
+            let timing = timing.expect("read timing for an accepted unique constraint");
+            let timing = timing.expect("read the accepted unique constraint timing");
+            assert!(!timing.get::<_, bool>(0));
+            assert!(!timing.get::<_, bool>(1));
+        }
+    });
+}

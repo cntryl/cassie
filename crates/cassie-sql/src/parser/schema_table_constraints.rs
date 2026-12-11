@@ -340,7 +340,8 @@ fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> &str {
         return raw;
     }
     let trimmed = raw.trim_end();
-    let lowered = trimmed.to_ascii_lowercase();
+    let uncommented = crate::parser::lexical::without_comments(trimmed);
+    let lowered = uncommented.to_ascii_lowercase();
     let Some(start) = lowered.rfind("not") else {
         return raw;
     };

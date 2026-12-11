@@ -383,3 +383,77 @@ fn should_accept_explicit_not_deferrable_on_added_named_unique_constraints() {
         server.shutdown(connection).await;
     });
 }
+
+#[test]
+fn should_accept_initially_immediate_on_added_named_unique_constraints() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    runtime.block_on(async {
+        let server = CompatibilityServer::start("alter_unique_initially_immediate").await;
+        let (client, connection) = server.connect().await;
+        client
+            .batch_execute(
+                "CREATE TABLE compat_alter_unique_initially_immediate_plain (value INT); \
+                 CREATE TABLE compat_alter_unique_initially_immediate_nnd (value INT); \
+                 CREATE TABLE compat_alter_unique_initially_deferred (value INT)",
+            )
+            .await
+            .expect("create constraints' tables");
+
+        // Act
+        let plain_added = client
+            .batch_execute(
+                "ALTER TABLE compat_alter_unique_initially_immediate_plain \
+                 ADD CONSTRAINT compat_alter_unique_initially_immediate_plain_key \
+                 UNIQUE (value) NOT DEFERRABLE INITIALLY IMMEDIATE",
+            )
+            .await;
+        let nnd_added = client
+            .batch_execute(
+                "ALTER TABLE compat_alter_unique_initially_immediate_nnd \
+                 ADD CONSTRAINT compat_alter_unique_initially_immediate_nnd_key \
+                 UNIQUE NULLS NOT DISTINCT (value) NOT DEFERRABLE INITIALLY IMMEDIATE",
+            )
+            .await;
+        let plain_timing = client
+            .query_one(
+                "SELECT condeferrable, condeferred FROM pg_catalog.pg_constraint \
+                 WHERE conname = 'compat_alter_unique_initially_immediate_plain_key'",
+                &[],
+            )
+            .await;
+        let nnd_timing = client
+            .query_one(
+                "SELECT condeferrable, condeferred FROM pg_catalog.pg_constraint \
+                 WHERE conname = 'compat_alter_unique_initially_immediate_nnd_key'",
+                &[],
+            )
+            .await;
+        let deferred = client
+            .batch_execute(
+                "ALTER TABLE compat_alter_unique_initially_deferred \
+                 ADD CONSTRAINT compat_alter_unique_initially_deferred_key UNIQUE (value) \
+                 NOT DEFERRABLE INITIALLY DEFERRED",
+            )
+            .await;
+
+        // Assert
+        drop(client);
+        server.shutdown(connection).await;
+        assert!(
+            plain_added.is_ok(),
+            "ordinary UNIQUE with explicit immediate timing should be accepted: {plain_added:?}"
+        );
+        assert!(
+            nnd_added.is_ok(),
+            "UNIQUE NULLS NOT DISTINCT with explicit immediate timing should be accepted: {nnd_added:?}"
+        );
+        let plain_timing = plain_timing.expect("read ordinary unique timing");
+        let nnd_timing = nnd_timing.expect("read NULLS NOT DISTINCT timing");
+        assert!(!plain_timing.get::<_, bool>(0));
+        assert!(!plain_timing.get::<_, bool>(1));
+        assert!(!nnd_timing.get::<_, bool>(0));
+        assert!(!nnd_timing.get::<_, bool>(1));
+        assert!(deferred.is_err(), "initially deferred must remain rejected");
+    });
+}

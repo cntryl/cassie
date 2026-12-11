@@ -322,18 +322,32 @@ fn is_explicit_not_deferrable_timing(raw: &str) -> bool {
         .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len())
 }
 
+fn is_explicit_immediate_timing(raw: &str) -> bool {
+    if is_explicit_not_deferrable_timing(raw) {
+        return true;
+    }
+    let start = crate::parser::lexical::separator_end(raw, 0);
+    let Some(end) = crate::parser::lexical::pattern_end(raw, start, "not deferrable") else {
+        return false;
+    };
+    let initially = crate::parser::lexical::separator_end(raw, end);
+    crate::parser::lexical::pattern_end(raw, initially, "initially immediate")
+        .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len())
+}
+
 fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> &str {
     if !allowed {
         return raw;
     }
     let trimmed = raw.trim_end();
-    let Some(start) = trimmed.len().checked_sub("not deferrable".len()) else {
+    let lowered = trimmed.to_ascii_lowercase();
+    let Some(start) = lowered.rfind("not") else {
         return raw;
     };
     let Some(suffix) = trimmed.get(start..) else {
         return raw;
     };
-    if !is_explicit_not_deferrable_timing(suffix) {
+    if !is_explicit_immediate_timing(suffix) {
         return raw;
     }
     let Some(prefix) = trimmed.get(..start) else {

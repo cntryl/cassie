@@ -68,6 +68,7 @@ pub(super) const fn primitive_oid(oid: i32) -> bool {
     matches!(
         oid,
         16 | 17
+            | 19
             | 20
             | 21
             | 23

@@ -110,14 +110,17 @@ pub(super) struct CreationOutcome {
 }
 
 impl CreationOutcome {
-    fn created(result: QueryResult) -> Self {
+    pub(super) fn created(result: QueryResult) -> Self {
         Self {
             result,
             created: true,
         }
     }
 
-    fn unchanged(command: &str, controls: &QueryExecutionControls) -> Result<Self, QueryError> {
+    pub(super) fn unchanged(
+        command: &str,
+        controls: &QueryExecutionControls,
+    ) -> Result<Self, QueryError> {
         Ok(Self {
             result: super::command_output::empty(command, controls)?,
             created: false,

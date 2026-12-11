@@ -74,9 +74,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use crate::app::{CassieError, CatalogObjectKind};
-use crate::catalog::{
-    is_reserved_namespace, local_name, virtual_views, Catalog, CollectionSchema, IndexMeta,
-};
+use crate::catalog::{virtual_views, Catalog, CollectionSchema, IndexMeta};
 use crate::embeddings::DistanceMetric;
 use crate::search::bm25;
 use crate::sql::ast::{
@@ -84,12 +82,11 @@ use crate::sql::ast::{
     AlterSequenceStatement, AlterTableOperation, AlterTableStatement, BinaryOp,
     CallProcedureStatement, CatalogStatement, CommonTableExpression, CopyStatement,
     CreateDatabaseStatement, CreateFunctionStatement, CreateProcedureStatement,
-    CreateSchemaStatement, CreateSequenceStatement, CreateViewStatement, CteQuery,
-    DatabaseConnectPrivilegeStatement, DropDatabaseStatement, DropFunctionStatement,
-    DropIndexStatement, DropProcedureStatement, DropSchemaStatement, DropSequenceStatement,
-    DropViewStatement, Expr, FunctionCall, InsertSource, OrderExpr, ParsedStatement, QuerySource,
-    QueryStatement, ReindexStatement, ReindexTarget, RuntimeStatement, SelectItem, SelectSet,
-    SelectStatement, StatementRoute,
+    CreateSequenceStatement, CreateViewStatement, CteQuery, DatabaseConnectPrivilegeStatement,
+    DropDatabaseStatement, DropFunctionStatement, DropIndexStatement, DropProcedureStatement,
+    DropSchemaStatement, DropSequenceStatement, DropViewStatement, Expr, FunctionCall,
+    InsertSource, OrderExpr, ParsedStatement, QuerySource, QueryStatement, ReindexStatement,
+    ReindexTarget, RuntimeStatement, SelectItem, SelectSet, SelectStatement, StatementRoute,
 };
 use crate::types::{DataType, FieldSchema, Schema};
 
@@ -202,8 +199,8 @@ pub(crate) use context::normalize_relation_name;
 pub(crate) use context::resolve_existing_name;
 pub use context::resolve_relation_name;
 pub(crate) use context::resolve_relation_path;
+use context::resolve_schema_name;
 pub use context::BindingContext;
-use context::{normalize_schema_name, resolve_schema_name};
 pub(crate) use inference::common_case_type;
 pub(crate) use inference::cte_collection_schema_with_functions;
 pub(crate) use inference::infer_projection_expr_type;
@@ -638,9 +635,11 @@ fn bind_catalog_definition_route(
         CatalogStatement::DropDatabase(statement) => {
             bind_drop_database_statement(statement, catalog, raw_sql)
         }
-        CatalogStatement::CreateSchema(statement) => {
-            bind_create_schema_statement(statement, catalog, raw_sql, context)
-        }
+        CatalogStatement::CreateSchema(statement) => bind_catalog_statement(
+            raw_sql,
+            schema::bind_create_schema(statement, catalog, context),
+            QueryStatement::CreateSchema,
+        ),
         CatalogStatement::DropSchema(statement) => bind_catalog_statement(
             raw_sql,
             bind_drop_schema(statement, catalog, context),
@@ -896,40 +895,6 @@ fn bind_set_statement(statement: crate::sql::ast::SetStatement, raw_sql: &str) -
     statement.variable = statement.variable.trim().to_string();
     statement.value = statement.value.map(|value| value.trim().to_string());
     parsed_statement(raw_sql, QueryStatement::Set(statement))
-}
-
-fn bind_create_schema_statement(
-    statement: CreateSchemaStatement,
-    catalog: &Catalog,
-    raw_sql: &str,
-    context: &BindingContext,
-) -> Result<ParsedStatement, CassieError> {
-    let CreateSchemaStatement {
-        schema,
-        if_not_exists,
-    } = statement;
-    let schema = normalize_schema_name(schema.trim(), context)?;
-    if schema.is_empty() {
-        return Err(CassieError::Planner("CREATE SCHEMA requires a name".into()));
-    }
-    if is_reserved_namespace(&local_name(&schema)) {
-        return Err(CassieError::Unsupported(format!(
-            "namespace '{schema}' is reserved"
-        )));
-    }
-    if !if_not_exists && catalog.namespace_exists(&schema) {
-        return Err(CassieError::Planner(format!(
-            "namespace '{schema}' already exists"
-        )));
-    }
-
-    Ok(parsed_statement(
-        raw_sql,
-        QueryStatement::CreateSchema(CreateSchemaStatement {
-            schema,
-            if_not_exists,
-        }),
-    ))
 }
 
 fn parsed_statement(raw_sql: &str, statement: QueryStatement) -> ParsedStatement {

@@ -58,6 +58,13 @@ pub(crate) fn source_field_type_map_with_parameters(
                     );
                     fields.insert(format!("{qualifier}.{physical}"), field.data_type);
                 }
+            } else if column_aliases.is_empty() {
+                if let ast::QuerySource::Collection(collection) = source.as_ref() {
+                    for (field, data_type) in pg_catalog_view_field_type_map(collection) {
+                        fields.insert(format!("{visible_qualifier}.{field}"), data_type.clone());
+                        fields.insert(format!("{qualifier}.{field}"), data_type);
+                    }
+                }
             }
             fields
         }

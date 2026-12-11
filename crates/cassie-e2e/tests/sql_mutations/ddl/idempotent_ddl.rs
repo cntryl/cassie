@@ -57,6 +57,104 @@ fn should_preserve_table_given_mismatched_if_not_exists_definition() {
 }
 
 #[test]
+fn should_skip_existing_public_schema_if_not_exists_without_changing_identity_or_contents() {
+    // Arrange
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
+        cassie.startup().unwrap();
+        let session = cassie.create_session("tester", None);
+        cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE public_schema_sentinel (value INT)",
+                vec![],
+            )
+            .unwrap();
+        cassie
+            .execute_sql(
+                &session,
+                "INSERT INTO public_schema_sentinel VALUES (7)",
+                vec![],
+            )
+            .unwrap();
+        let identity_before = cassie
+            .execute_sql(
+                &session,
+                "SELECT namespace.oid FROM pg_catalog.pg_namespace AS namespace \
+                 WHERE namespace.nspname = 'public'",
+                vec![],
+            )
+            .unwrap();
+        let contents_before = cassie
+            .execute_sql(
+                &session,
+                "SELECT relation.relname FROM pg_catalog.pg_class AS relation \
+                 INNER JOIN pg_catalog.pg_namespace AS namespace \
+                   ON namespace.oid = relation.relnamespace \
+                 WHERE namespace.nspname = 'public' ORDER BY relation.relname",
+                vec![],
+            )
+            .unwrap();
+        let rows_before = cassie
+            .execute_sql(&session, "SELECT value FROM public_schema_sentinel", vec![])
+            .unwrap();
+        let epoch_before = cassie.midge.schema_epoch().unwrap();
+
+        // Act
+        let no_op = cassie
+            .execute_sql(&session, "CREATE SCHEMA IF NOT EXISTS \"public\"", vec![])
+            .unwrap();
+        let epoch_after_no_op = cassie.midge.schema_epoch().unwrap();
+        let identity_after = cassie
+            .execute_sql(
+                &session,
+                "SELECT namespace.oid FROM pg_catalog.pg_namespace AS namespace \
+                 WHERE namespace.nspname = 'public'",
+                vec![],
+            )
+            .unwrap();
+        let contents_after = cassie
+            .execute_sql(
+                &session,
+                "SELECT relation.relname FROM pg_catalog.pg_class AS relation \
+                 INNER JOIN pg_catalog.pg_namespace AS namespace \
+                   ON namespace.oid = relation.relnamespace \
+                 WHERE namespace.nspname = 'public' ORDER BY relation.relname",
+                vec![],
+            )
+            .unwrap();
+        let rows_after = cassie
+            .execute_sql(&session, "SELECT value FROM public_schema_sentinel", vec![])
+            .unwrap();
+        let public_reserved_create = cassie.execute_sql(&session, "CREATE SCHEMA public", vec![]);
+        let other_reserved_schema =
+            cassie.execute_sql(&session, "CREATE SCHEMA pg_catalog", vec![]);
+
+        // Assert
+        assert_eq!(no_op.command(), "CREATE SCHEMA");
+        assert_eq!(
+            identity_before.rows().len(),
+            1,
+            "default public schema exists"
+        );
+        assert!(contents_before
+            .rows()
+            .contains(&vec![Value::String("public_schema_sentinel".into())]));
+        assert_eq!(identity_after.rows(), identity_before.rows());
+        assert_eq!(contents_after.rows(), contents_before.rows());
+        assert_eq!(rows_after.rows(), rows_before.rows());
+        assert_eq!(rows_after.rows(), &[vec![Value::Int64(7)]]);
+        assert_eq!(epoch_after_no_op, epoch_before);
+        assert!(public_reserved_create.is_err());
+        assert!(other_reserved_schema.is_err());
+    });
+}
+
+#[test]
 fn should_preserve_idempotent_ddl_given_repeated_create_index_if_not_exists() {
     // Arrange
     let path = data_dir("index");

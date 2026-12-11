@@ -1,0 +1,183 @@
+use std::collections::HashSet;
+
+use super::{BindingContext, CassieError, Catalog};
+use crate::sql::ast::{CteQuery, ParsedStatement, QuerySource, QueryStatement, SelectStatement};
+
+pub(in crate::sql::binder) fn resolve_nested_sources(
+    select: &mut SelectStatement,
+    outer: &HashSet<String>,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    let mut names = outer.clone();
+    for cte in &mut select.ctes {
+        match &mut cte.query {
+            CteQuery::Simple(statement) => {
+                resolve_nested_statement_sources(statement, &names, catalog, context)?;
+            }
+            CteQuery::Recursive {
+                base, recursive, ..
+            } => {
+                resolve_nested_statement_sources(base, &names, catalog, context)?;
+                let mut recursive_names = names.clone();
+                recursive_names.insert(cte.name.clone());
+                resolve_nested_statement_sources(recursive, &recursive_names, catalog, context)?;
+            }
+        }
+        names.insert(cte.name.clone());
+    }
+    resolve_nested_source(&mut select.source, &names, catalog, context)?;
+    if let Some(set) = &mut select.set {
+        resolve_nested_sources(&mut set.right, &names, catalog, context)?;
+    }
+    Ok(())
+}
+
+fn resolve_nested_statement_sources(
+    statement: &mut ParsedStatement,
+    names: &HashSet<String>,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    if let QueryStatement::Select(select) = &mut statement.statement {
+        resolve_nested_sources(select, names, catalog, context)?;
+    }
+    Ok(())
+}
+
+fn resolve_nested_source(
+    source: &mut QuerySource,
+    names: &HashSet<String>,
+    catalog: &Catalog,
+    context: &BindingContext,
+) -> Result<(), CassieError> {
+    match source {
+        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
+            resolve_nested_source(source, names, catalog, context)?;
+        }
+        QuerySource::Collection(name) => {
+            if let Some(local) = crate::sql::cte_identity::reference_name(name)
+                .filter(|local| names.contains(*local))
+            {
+                *source = QuerySource::Cte(local.to_owned());
+            } else if !(name.components().len() == 3
+                && name.components()[0]
+                    .value()
+                    .eq_ignore_ascii_case(&context.database)
+                && catalog.relation_exists(name))
+            {
+                let resolved = super::super::resolve_relation_path(name, catalog, context)?;
+                *name = crate::sql::ast::IdentifierPath::parse(&resolved)
+                    .map_err(CassieError::Planner)?;
+            }
+        }
+        QuerySource::Subquery { select, .. } => {
+            resolve_nested_sources(select, names, catalog, context)?;
+        }
+        QuerySource::Join { left, right, .. } => {
+            resolve_nested_source(left, names, catalog, context)?;
+            resolve_nested_source(right, names, catalog, context)?;
+        }
+        QuerySource::Cte(_)
+        | QuerySource::Values { .. }
+        | QuerySource::SingleRow
+        | QuerySource::TableFunction { .. } => {}
+    }
+    Ok(())
+}
+
+/// Copy canonical virtual-view paths without persisting context-scoped table names.
+pub(super) fn retain_resolved_virtual_views(
+    original: &mut SelectStatement,
+    resolved: &SelectStatement,
+) {
+    retain_source(&mut original.source, &resolved.source);
+    for (original_cte, resolved_cte) in original.ctes.iter_mut().zip(&resolved.ctes) {
+        match (&mut original_cte.query, &resolved_cte.query) {
+            (CteQuery::Simple(original), CteQuery::Simple(resolved)) => {
+                retain_statement(original, resolved);
+            }
+            (
+                CteQuery::Recursive {
+                    base: original_base,
+                    recursive: original_recursive,
+                    ..
+                },
+                CteQuery::Recursive {
+                    base: resolved_base,
+                    recursive: resolved_recursive,
+                    ..
+                },
+            ) => {
+                retain_statement(original_base, resolved_base);
+                retain_statement(original_recursive, resolved_recursive);
+            }
+            _ => {}
+        }
+    }
+    if let (Some(original_set), Some(resolved_set)) = (&mut original.set, &resolved.set) {
+        retain_select(&mut original_set.right, &resolved_set.right);
+    }
+}
+
+fn retain_statement(original: &mut ParsedStatement, resolved: &ParsedStatement) {
+    if let (QueryStatement::Select(original), QueryStatement::Select(resolved)) =
+        (&mut original.statement, &resolved.statement)
+    {
+        retain_select(original, resolved);
+    }
+}
+
+fn retain_select(original: &mut SelectStatement, resolved: &SelectStatement) {
+    retain_resolved_virtual_views(original, resolved);
+}
+
+fn retain_source(original: &mut QuerySource, resolved: &QuerySource) {
+    match (original, resolved) {
+        (QuerySource::Collection(original), QuerySource::Collection(resolved))
+            if crate::catalog::virtual_views::schema(resolved.as_str()).is_some() =>
+        {
+            *original = resolved.clone();
+        }
+        (
+            QuerySource::Aliased {
+                source: original, ..
+            },
+            QuerySource::Aliased {
+                source: resolved, ..
+            },
+        )
+        | (
+            QuerySource::TableSample {
+                source: original, ..
+            },
+            QuerySource::TableSample {
+                source: resolved, ..
+            },
+        ) => retain_source(original, resolved),
+        (
+            QuerySource::Subquery {
+                select: original, ..
+            },
+            QuerySource::Subquery {
+                select: resolved, ..
+            },
+        ) => retain_select(original, resolved),
+        (
+            QuerySource::Join {
+                left: original_left,
+                right: original_right,
+                ..
+            },
+            QuerySource::Join {
+                left: resolved_left,
+                right: resolved_right,
+                ..
+            },
+        ) => {
+            retain_source(original_left, resolved_left);
+            retain_source(original_right, resolved_right);
+        }
+        _ => {}
+    }
+}

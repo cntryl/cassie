@@ -1,3 +1,6 @@
+#[path = "nested_catalog_sources.rs"]
+mod nested_catalog_sources;
+pub(super) use nested_catalog_sources::resolve_nested_sources;
 #[path = "null_safe_comparison.rs"]
 mod null_safe_comparison;
 #[path = "predicate_operands.rs"]
@@ -922,90 +925,8 @@ fn validate_nested_statement(
         if correlated {
             types = types.with_outer_fields(outer);
         }
+        nested_catalog_sources::retain_resolved_virtual_views(select, &scoped);
         validate_select_with_types(select, &types, catalog, context)?;
-    }
-    Ok(())
-}
-
-pub(super) fn resolve_nested_sources(
-    select: &mut SelectStatement,
-    outer: &super::HashSet<String>,
-    catalog: &Catalog,
-    context: &BindingContext,
-) -> Result<(), CassieError> {
-    let mut names = outer.clone();
-    for cte in &mut select.ctes {
-        match &mut cte.query {
-            super::CteQuery::Simple(statement) => {
-                resolve_nested_statement_sources(statement, &names, catalog, context)?;
-            }
-            super::CteQuery::Recursive {
-                base, recursive, ..
-            } => {
-                resolve_nested_statement_sources(base, &names, catalog, context)?;
-                let mut recursive_names = names.clone();
-                recursive_names.insert(cte.name.clone());
-                resolve_nested_statement_sources(recursive, &recursive_names, catalog, context)?;
-            }
-        }
-        names.insert(cte.name.clone());
-    }
-    resolve_nested_source(&mut select.source, &names, catalog, context)?;
-    if let Some(set) = &mut select.set {
-        resolve_nested_sources(&mut set.right, &names, catalog, context)?;
-    }
-    Ok(())
-}
-
-fn resolve_nested_statement_sources(
-    statement: &mut super::ParsedStatement,
-    names: &super::HashSet<String>,
-    catalog: &Catalog,
-    context: &BindingContext,
-) -> Result<(), CassieError> {
-    if let super::QueryStatement::Select(select) = &mut statement.statement {
-        resolve_nested_sources(select, names, catalog, context)?;
-    }
-    Ok(())
-}
-
-fn resolve_nested_source(
-    source: &mut QuerySource,
-    names: &super::HashSet<String>,
-    catalog: &Catalog,
-    context: &BindingContext,
-) -> Result<(), CassieError> {
-    match source {
-        QuerySource::Aliased { source, .. } | QuerySource::TableSample { source, .. } => {
-            resolve_nested_source(source, names, catalog, context)?;
-        }
-        QuerySource::Collection(name) => {
-            if let Some(local) = crate::sql::cte_identity::reference_name(name)
-                .filter(|local| names.contains(*local))
-            {
-                *source = QuerySource::Cte(local.to_owned());
-            } else if !(name.components().len() == 3
-                && name.components()[0]
-                    .value()
-                    .eq_ignore_ascii_case(&context.database)
-                && catalog.relation_exists(name))
-            {
-                let resolved = super::resolve_relation_path(name, catalog, context)?;
-                *name = crate::sql::ast::IdentifierPath::parse(&resolved)
-                    .map_err(CassieError::Planner)?;
-            }
-        }
-        QuerySource::Subquery { select, .. } => {
-            resolve_nested_sources(select, names, catalog, context)?;
-        }
-        QuerySource::Join { left, right, .. } => {
-            resolve_nested_source(left, names, catalog, context)?;
-            resolve_nested_source(right, names, catalog, context)?;
-        }
-        QuerySource::Cte(_)
-        | QuerySource::Values { .. }
-        | QuerySource::SingleRow
-        | QuerySource::TableFunction { .. } => {}
     }
     Ok(())
 }

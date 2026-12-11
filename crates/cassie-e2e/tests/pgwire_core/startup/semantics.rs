@@ -98,6 +98,117 @@ async fn read_startup_error(addr: std::net::SocketAddr, startup: &[u8]) -> Vec<(
     parse_error_fields(&payload)
 }
 
+struct JitOffStartupEvidence {
+    authentication: (i32, i32),
+    startup_frames: Vec<(u8, i32, Vec<u8>)>,
+    query: Vec<(u8, Vec<u8>)>,
+}
+
+type RejectedStartup = (&'static str, &'static str, Vec<(char, String)>);
+
+async fn exercise_jit_off_startup(
+    addr: std::net::SocketAddr,
+    password: &str,
+) -> (JitOffStartupEvidence, tokio::net::TcpStream) {
+    let mut socket = tokio::net::TcpStream::connect(addr)
+        .await
+        .expect("connect pgwire");
+    let evidence = {
+        let (read_half, mut write_half) = socket.split();
+        let mut reader = tokio::io::BufReader::new(read_half);
+        let startup = startup_frame_with_params(
+            "root",
+            "postgres",
+            &[("options", "-c TimeZone=UTC -c jit=off")],
+        );
+        tokio::io::AsyncWriteExt::write_all(&mut write_half, &startup)
+            .await
+            .expect("write startup packet");
+        let authentication =
+            complete_password_authentication(&mut reader, &mut write_half, password).await;
+        let mut startup_frames = Vec::new();
+        loop {
+            let frame = read_wire_frame(&mut reader).await;
+            let ready = frame.0 == b'Z';
+            startup_frames.push(frame);
+            if ready {
+                break;
+            }
+        }
+        tokio::io::AsyncWriteExt::write_all(
+            &mut write_half,
+            &pgwire_support::simple_query_frame(
+                "SELECT current_setting('jit'), current_setting('TimeZone'), \
+                 pg_catalog.pg_jit_available()",
+            ),
+        )
+        .await
+        .expect("write capability query");
+        let query =
+            pgwire_support::read_frames_until_ready_within(&mut reader, Duration::from_secs(5))
+                .await;
+        JitOffStartupEvidence {
+            authentication,
+            startup_frames,
+            query,
+        }
+    };
+    (evidence, socket)
+}
+
+async fn exercise_rejected_jit_startups(addr: std::net::SocketAddr) -> Vec<RejectedStartup> {
+    let options = [
+        ("-c jit=on", "jit", "on"),
+        ("-c jit=invalid", "jit", "invalid"),
+        (
+            "-c cassie_unknown_startup=off",
+            "cassie_unknown_startup",
+            "",
+        ),
+    ];
+    let mut rejected = Vec::new();
+    for (options, setting, value) in options {
+        let startup = startup_frame_with_params("root", "postgres", &[("options", options)]);
+        rejected.push((setting, value, read_startup_error(addr, &startup).await));
+    }
+    rejected
+}
+
+fn assert_jit_off_startup(evidence: &JitOffStartupEvidence) {
+    assert_eq!(evidence.authentication, (3, 0));
+    assert!(evidence
+        .startup_frames
+        .iter()
+        .any(|(tag, _, _)| *tag == b'Z'));
+    assert_eq!(pgwire_support::error_code(&evidence.query), None);
+    assert_eq!(
+        pgwire_support::data_rows(&evidence.query),
+        vec![vec![
+            Some("off".to_owned()),
+            Some("UTC".to_owned()),
+            Some("f".to_owned()),
+        ]]
+    );
+}
+
+fn assert_rejected_jit_startups(rejected: &[RejectedStartup]) {
+    for (setting, value, fields) in rejected {
+        let code = fields
+            .iter()
+            .find(|(field, _)| *field == 'C')
+            .map(|(_, code)| code.as_str());
+        let message = fields
+            .iter()
+            .find(|(field, _)| *field == 'M')
+            .map_or_default(|(_, message)| message.as_str());
+        assert_eq!(code, Some("08P01"));
+        assert!(message.contains(*setting));
+        if !value.is_empty() {
+            assert!(message.contains(*value));
+        }
+    }
+}
+
 fn read_cstring(payload: &[u8], cursor: &mut usize) -> String {
     let tail = payload
         .get(*cursor..)
@@ -422,6 +533,44 @@ fn should_accept_libpq_startup_hints_with_password_authentication() {
         server.abort();
         let _ = server.await;
         let _ = std::fs::remove_dir_all(path);
+    });
+}
+
+#[test]
+fn should_accept_only_jit_off_as_a_startup_compatibility_noop() {
+    // Arrange
+    let password = fixture_password();
+    let config = authenticated_config(&password);
+    let cassie = Cassie::new_in_memory_with_config(config.clone())
+        .expect("create an ephemeral startup fixture");
+    cassie.startup().expect("startup fixture");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind listener");
+        let addr = listener.local_addr().expect("listener address");
+        let server = tokio::spawn(cassie::pgwire::server::run_with_listener(
+            listener,
+            std::sync::Arc::new(cassie.clone()),
+            config.clone(),
+        ));
+
+        // Act
+        let (accepted, socket) = exercise_jit_off_startup(addr, &password).await;
+        let rejected = exercise_rejected_jit_startups(addr).await;
+
+        // Assert
+        assert_jit_off_startup(&accepted);
+        assert_rejected_jit_startups(&rejected);
+
+        drop(socket);
+        server.abort();
+        let _ = server.await;
     });
 }
 

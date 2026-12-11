@@ -186,9 +186,9 @@
     ],
     "files": 1945,
     "rust_files": 1906,
-    "rust_test_declarations": 12197,
+    "rust_test_declarations": 12204,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12224,
+    "registered_rust_instances": 12231,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -34811,6 +34811,130 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::exclusion_constraints::constraint_control::should_drop_unique_constraint_backing_index_with_constraint"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/constraints",
+        "directory": "tests/compatibility/lifecycle/constraints",
+        "file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/constraints/constraint_control.rs::should_accept_explicit_not_deferrable_on_added_named_unique_constraints",
+      "name": "should_accept_explicit_not_deferrable_on_added_named_unique_constraints",
+      "current_file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+      "line": 380,
+      "end_line": 440,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::exclusion_constraints::constraint_control::should_accept_explicit_not_deferrable_on_added_named_unique_constraints"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/constraints",
+        "directory": "tests/compatibility/lifecycle/constraints",
+        "file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/constraints/constraint_control.rs::should_accept_initially_immediate_on_added_named_unique_constraints",
+      "name": "should_accept_initially_immediate_on_added_named_unique_constraints",
+      "current_file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+      "line": 443,
+      "end_line": 522,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::exclusion_constraints::constraint_control::should_accept_initially_immediate_on_added_named_unique_constraints"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/constraints",
+        "directory": "tests/compatibility/lifecycle/constraints",
+        "file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/constraints/constraint_control.rs::should_accept_immediate_unique_timing_before_a_comment_with_timing_words",
+      "name": "should_accept_immediate_unique_timing_before_a_comment_with_timing_words",
+      "current_file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+      "line": 525,
+      "end_line": 601,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::exclusion_constraints::constraint_control::should_accept_immediate_unique_timing_before_a_comment_with_timing_words"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/constraints",
+        "directory": "tests/compatibility/lifecycle/constraints",
+        "file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/constraints/constraint_control.rs::should_accept_immediate_unique_timing_after_a_comment_separator",
+      "name": "should_accept_immediate_unique_timing_after_a_comment_separator",
+      "current_file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+      "line": 604,
+      "end_line": 680,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::exclusion_constraints::constraint_control::should_accept_immediate_unique_timing_after_a_comment_separator"
         }
       ],
       "attributes": [
@@ -114359,8 +114483,8 @@
       "id": "tests/pgwire_core/startup/semantics.rs::should_validate_every_startup_parameter_regardless_of_user_value",
       "name": "should_validate_every_startup_parameter_regardless_of_user_value",
       "current_file": "tests/pgwire_core/startup/semantics.rs",
-      "line": 122,
-      "end_line": 184,
+      "line": 233,
+      "end_line": 295,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114390,8 +114514,8 @@
       "id": "tests/pgwire_core/startup/semantics.rs::should_support_binary_startup_with_password_authentication",
       "name": "should_support_binary_startup_with_password_authentication",
       "current_file": "tests/pgwire_core/startup/semantics.rs",
-      "line": 187,
-      "end_line": 235,
+      "line": 298,
+      "end_line": 346,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114421,8 +114545,8 @@
       "id": "tests/pgwire_core/startup/semantics.rs::should_emit_startup_parameter_statuses_after_password_authentication",
       "name": "should_emit_startup_parameter_statuses_after_password_authentication",
       "current_file": "tests/pgwire_core/startup/semantics.rs",
-      "line": 238,
-      "end_line": 303,
+      "line": 349,
+      "end_line": 414,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114452,8 +114576,8 @@
       "id": "tests/pgwire_core/startup/semantics.rs::should_emit_backend_key_data_after_authentication",
       "name": "should_emit_backend_key_data_after_authentication",
       "current_file": "tests/pgwire_core/startup/semantics.rs",
-      "line": 306,
-      "end_line": 363,
+      "line": 417,
+      "end_line": 474,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114483,8 +114607,8 @@
       "id": "tests/pgwire_core/startup/semantics.rs::should_accept_libpq_startup_hints_with_password_authentication",
       "name": "should_accept_libpq_startup_hints_with_password_authentication",
       "current_file": "tests/pgwire_core/startup/semantics.rs",
-      "line": 366,
-      "end_line": 426,
+      "line": 477,
+      "end_line": 537,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114511,11 +114635,42 @@
       }
     },
     {
+      "id": "tests/pgwire_core/startup/semantics.rs::should_accept_only_jit_off_as_a_startup_compatibility_noop",
+      "name": "should_accept_only_jit_off_as_a_startup_compatibility_noop",
+      "current_file": "tests/pgwire_core/startup/semantics.rs",
+      "line": 540,
+      "end_line": 575,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_core",
+          "name": "pgwire_startup::should_accept_only_jit_off_as_a_startup_compatibility_noop"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_core",
+        "category": "startup",
+        "directory": "tests/pgwire_core/startup",
+        "file": "tests/pgwire_core/startup/semantics.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_core/startup/semantics.rs::should_return_not_supported_for_ssl_request",
       "name": "should_return_not_supported_for_ssl_request",
       "current_file": "tests/pgwire_core/startup/semantics.rs",
-      "line": 429,
-      "end_line": 477,
+      "line": 578,
+      "end_line": 626,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -114545,8 +114700,8 @@
       "id": "tests/pgwire_core/startup/semantics.rs::should_error_when_password_does_not_match_for_cleartext_auth",
       "name": "should_error_when_password_does_not_match_for_cleartext_auth",
       "current_file": "tests/pgwire_core/startup/semantics.rs",
-      "line": 480,
-      "end_line": 557,
+      "line": 629,
+      "end_line": 706,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -208720,6 +208875,37 @@
       }
     },
     {
+      "id": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs::should_infer_prisma_namespace_discovery_parameter_type",
+      "name": "should_infer_prisma_namespace_discovery_parameter_type",
+      "current_file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
+      "line": 686,
+      "end_line": 752,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "pgwire_types",
+          "name": "pgwire_extended::type_resolution_prepared_descriptors::should_infer_prisma_namespace_discovery_parameter_type"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "pgwire_types",
+        "category": "type_resolution",
+        "directory": "tests/pgwire_extended/type_resolution",
+        "file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/pgwire_extended/type_resolution/quoted_regclass_output.rs::should_preserve_quoted_regclass_output_across_wire_formats",
       "name": "should_preserve_quoted_regclass_output_across_wire_formats",
       "current_file": "tests/pgwire_extended/type_resolution/quoted_regclass_output.rs",
@@ -274774,11 +274960,42 @@
       }
     },
     {
+      "id": "tests/sql_mutations/ddl/idempotent_ddl.rs::should_skip_existing_public_schema_if_not_exists_without_changing_identity_or_contents",
+      "name": "should_skip_existing_public_schema_if_not_exists_without_changing_identity_or_contents",
+      "current_file": "tests/sql_mutations/ddl/idempotent_ddl.rs",
+      "line": 60,
+      "end_line": 155,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "sql_mutations",
+          "name": "integration_sql_idempotent_ddl::should_skip_existing_public_schema_if_not_exists_without_changing_identity_or_contents"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "sql_mutations",
+        "category": "ddl",
+        "directory": "tests/sql_mutations/ddl",
+        "file": "tests/sql_mutations/ddl/idempotent_ddl.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/sql_mutations/ddl/idempotent_ddl.rs::should_preserve_idempotent_ddl_given_repeated_create_index_if_not_exists",
       "name": "should_preserve_idempotent_ddl_given_repeated_create_index_if_not_exists",
       "current_file": "tests/sql_mutations/ddl/idempotent_ddl.rs",
-      "line": 60,
-      "end_line": 117,
+      "line": 158,
+      "end_line": 215,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -274808,8 +275025,8 @@
       "id": "tests/sql_mutations/ddl/idempotent_ddl.rs::should_validate_columns_before_skipping_an_existing_index",
       "name": "should_validate_columns_before_skipping_an_existing_index",
       "current_file": "tests/sql_mutations/ddl/idempotent_ddl.rs",
-      "line": 120,
-      "end_line": 174,
+      "line": 218,
+      "end_line": 272,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -274839,8 +275056,8 @@
       "id": "tests/sql_mutations/ddl/idempotent_ddl.rs::should_preserve_missing_column_diagnostics_for_nonduplicate_indexes",
       "name": "should_preserve_missing_column_diagnostics_for_nonduplicate_indexes",
       "current_file": "tests/sql_mutations/ddl/idempotent_ddl.rs",
-      "line": 177,
-      "end_line": 195,
+      "line": 275,
+      "end_line": 293,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -274870,8 +275087,8 @@
       "id": "tests/sql_mutations/ddl/idempotent_ddl.rs::should_report_predicate_then_key_then_include_for_invalid_duplicate_indexes",
       "name": "should_report_predicate_then_key_then_include_for_invalid_duplicate_indexes",
       "current_file": "tests/sql_mutations/ddl/idempotent_ddl.rs",
-      "line": 198,
-      "end_line": 219,
+      "line": 296,
+      "end_line": 317,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -274901,8 +275118,8 @@
       "id": "tests/sql_mutations/ddl/idempotent_ddl.rs::should_preserve_duplicate_index_skip_validation_order",
       "name": "should_preserve_duplicate_index_skip_validation_order",
       "current_file": "tests/sql_mutations/ddl/idempotent_ddl.rs",
-      "line": 222,
-      "end_line": 253,
+      "line": 320,
+      "end_line": 351,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -274932,8 +275149,8 @@
       "id": "tests/sql_mutations/ddl/idempotent_ddl.rs::should_report_missing_unqualified_predicate_columns_on_either_side",
       "name": "should_report_missing_unqualified_predicate_columns_on_either_side",
       "current_file": "tests/sql_mutations/ddl/idempotent_ddl.rs",
-      "line": 256,
-      "end_line": 278,
+      "line": 354,
+      "end_line": 376,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -382187,9 +382404,9 @@
       "current_file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 195,
-      "sha256": "1fde2dbe39224fbc2df74856d16b5268bc6258fe57432523ca3df5fa67d4123a",
-      "test_declarations": 3,
+      "lines": 680,
+      "sha256": "18c9a6c79cd46fdcff1f25125f552110017a7b8975cba1a6bcdfcc35bbcab71e",
+      "test_declarations": 7,
       "registered_suites": [
         "compatibility"
       ],
@@ -389462,9 +389679,9 @@
       "current_file": "tests/pgwire_core/startup/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 557,
-      "sha256": "f56e9ae818bf2bea545b0c07728bcdedc21372a1f17cad9e746633c6d40f5fd8",
-      "test_declarations": 7,
+      "lines": 706,
+      "sha256": "6414b83784f0b6c08d3642c892b3208992a3366328e6c6b8a6db87e44aabda3a",
+      "test_declarations": 8,
       "registered_suites": [
         "pgwire_core"
       ],
@@ -394954,9 +395171,9 @@
       "current_file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 549,
-      "sha256": "1ab804796f2b14c43849d736dc125d41d87a40695344b4948bc7e01577bd7203",
-      "test_declarations": 4,
+      "lines": 752,
+      "sha256": "9a62ad6c7b1d02c5b94bb603e316d83855cf95a2d8066c66e244efa83b97b04c",
+      "test_declarations": 5,
       "registered_suites": [
         "pgwire_types"
       ],
@@ -400411,9 +400628,9 @@
       "current_file": "tests/sql_mutations/ddl/idempotent_ddl.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 278,
-      "sha256": "a9fefc0c2d78fe708da815d4519a6d6791088f2153b31d9ba16d26f334e8a7a4",
-      "test_declarations": 7,
+      "lines": 376,
+      "sha256": "e30e026034f0b647c923930eb6d108b8d6ea9156774616966b496a0d493b73c4",
+      "test_declarations": 8,
       "registered_suites": [
         "sql_mutations"
       ],

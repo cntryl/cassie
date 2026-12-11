@@ -223,14 +223,14 @@ fn split_constraint_name(raw: &str) -> Result<(String, &str), SqlError> {
 fn parse_table_constraint_body(
     raw: &str,
     constraint_name: Option<&str>,
-    allow_explicit_immediate_primary_key: bool,
+    allow_explicit_immediate_timing: bool,
 ) -> Result<Vec<FieldConstraint>, SqlError> {
     let raw = raw.trim();
     if starts_with_keyword(raw, "primary key") {
         let (fields, rest) =
             parse_parenthesized_field_list_with_rest(raw["primary key".len()..].trim_start())?;
         if !(rest.trim().is_empty()
-            || allow_explicit_immediate_primary_key && is_immediate_primary_key_timing(rest))
+            || allow_explicit_immediate_timing && is_explicit_not_deferrable_timing(rest))
         {
             return Err(SqlError::new("unsupported tokens after field list".into()));
         }
@@ -253,7 +253,8 @@ fn parse_table_constraint_body(
         let (nulls_not_distinct, rest) =
             parse_unique_nulls_policy(raw["unique".len()..].trim_start())?;
         let (fields, rest) = parse_parenthesized_field_list_with_rest(rest)?;
-        let (include_fields, options) = parse_constraint_index_parameters(rest)?;
+        let rest = strip_explicit_immediate_timing(rest, allow_explicit_immediate_timing);
+        let (include_fields, options) = parse_constraint_index_parameters(&rest)?;
         validate_constraint_include_fields(&fields, &include_fields)?;
         let mut constraints = fields
             .into_iter()
@@ -314,11 +315,60 @@ fn parse_table_constraint_body(
     Err(SqlError::new("unsupported table constraint".into()))
 }
 
-// The explicit default produces the same constraint declaration as an omitted suffix.
-fn is_immediate_primary_key_timing(raw: &str) -> bool {
+// `NOT DEFERRABLE` is the explicit immediate timing mode for these constraints.
+fn is_explicit_not_deferrable_timing(raw: &str) -> bool {
     let start = crate::parser::lexical::separator_end(raw, 0);
     crate::parser::lexical::pattern_end(raw, start, "not deferrable")
         .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len())
+}
+
+fn is_explicit_immediate_timing(raw: &str) -> bool {
+    if is_explicit_not_deferrable_timing(raw) {
+        return true;
+    }
+    let start = crate::parser::lexical::separator_end(raw, 0);
+    let Some(end) = crate::parser::lexical::pattern_end(raw, start, "not deferrable") else {
+        return false;
+    };
+    let initially = crate::parser::lexical::separator_end(raw, end);
+    crate::parser::lexical::pattern_end(raw, initially, "initially immediate")
+        .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len())
+}
+
+fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> std::borrow::Cow<'_, str> {
+    if !allowed {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+    let trimmed = raw.trim_end();
+    let uncommented = crate::parser::lexical::without_comments(trimmed);
+    let lowered = uncommented.to_ascii_lowercase();
+    let Some(start) = lowered.rfind("not") else {
+        return std::borrow::Cow::Borrowed(raw);
+    };
+    let Some(suffix) = trimmed.get(start..) else {
+        return std::borrow::Cow::Borrowed(raw);
+    };
+    if !is_explicit_immediate_timing(suffix) {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+    let Some(prefix) = trimmed.get(..start) else {
+        return std::borrow::Cow::Borrowed(raw);
+    };
+    let Some(uncommented_prefix) = uncommented.get(..start) else {
+        return std::borrow::Cow::Borrowed(raw);
+    };
+    if start > 0
+        && !uncommented_prefix
+            .chars()
+            .last()
+            .is_some_and(char::is_whitespace)
+    {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+    match crate::parser::lexical::without_comments(prefix) {
+        std::borrow::Cow::Borrowed(prefix) => std::borrow::Cow::Borrowed(prefix.trim_end()),
+        std::borrow::Cow::Owned(prefix) => std::borrow::Cow::Owned(prefix.trim_end().to_owned()),
+    }
 }
 
 fn parse_unique_nulls_policy(raw: &str) -> Result<(bool, &str), SqlError> {

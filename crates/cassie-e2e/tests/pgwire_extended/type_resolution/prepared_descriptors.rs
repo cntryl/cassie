@@ -547,3 +547,206 @@ fn assert_rollback_restores_prepared_resolution(batches: &[Vec<(u8, Vec<u8>)>]) 
         error_response_fields(&batches[10])
     );
 }
+
+fn prisma_namespace_preflight_steps() -> Vec<Step> {
+    let direct = "SELECT nspname, nspname = $1 AS found \
+                  FROM pg_namespace WHERE nspname = $1";
+    let prisma_preflight = "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = $1), \
+                            version(), \
+                            current_setting('server_version_num')::integer AS numeric_version;";
+    let prisma_namespace_discovery = "SELECT tbl.relname AS table_name, \
+        namespace.nspname AS table_namespace FROM pg_class AS tbl \
+        INNER JOIN pg_namespace AS namespace ON namespace.oid = tbl.relnamespace \
+        WHERE tbl.relkind = 'r' AND namespace.nspname = ANY ($1)";
+    vec![
+        Step::ThroughReady(vec![
+            wire::parse_frame("namespace_direct", direct),
+            wire::describe_statement_frame("namespace_direct"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::bind_frame_with_formats(
+                "namespace_direct_text",
+                "namespace_direct",
+                &[0],
+                &[Some(b"public")],
+                &[],
+            ),
+            wire::describe_portal_frame("namespace_direct_text"),
+            wire::execute_frame("namespace_direct_text"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::bind_frame_with_formats(
+                "namespace_direct_binary",
+                "namespace_direct",
+                &[1],
+                &[Some(b"cassie_missing_schema")],
+                &[],
+            ),
+            wire::describe_portal_frame("namespace_direct_binary"),
+            wire::execute_frame("namespace_direct_binary"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::parse_frame("prisma_preflight", prisma_preflight),
+            wire::describe_statement_frame("prisma_preflight"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::bind_frame_with_formats(
+                "prisma_preflight_text",
+                "prisma_preflight",
+                &[0],
+                &[Some(b"public")],
+                &[],
+            ),
+            wire::describe_portal_frame("prisma_preflight_text"),
+            wire::execute_frame("prisma_preflight_text"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::bind_frame_with_formats(
+                "prisma_preflight_binary",
+                "prisma_preflight",
+                &[1],
+                &[Some(b"cassie_missing_schema")],
+                &[],
+            ),
+            wire::describe_portal_frame("prisma_preflight_binary"),
+            wire::execute_frame("prisma_preflight_binary"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![wire::simple_query_frame(
+            "CREATE TABLE \"PrismaPreflightModel\" (\
+               \"id\" INTEGER NOT NULL, \
+               CONSTRAINT \"PrismaPreflightModel_pkey\" PRIMARY KEY (\"id\"));",
+        )]),
+        Step::ThroughReady(vec![
+            wire::parse_frame("prisma_namespace_discovery", prisma_namespace_discovery),
+            wire::describe_statement_frame("prisma_namespace_discovery"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::bind_frame(
+                "prisma_namespace_discovery_portal",
+                "prisma_namespace_discovery",
+                &[r#"{"public"}"#],
+            ),
+            wire::describe_portal_frame("prisma_namespace_discovery_portal"),
+            wire::execute_frame("prisma_namespace_discovery_portal"),
+            wire::sync_frame(),
+        ]),
+        Step::ThroughReady(vec![
+            wire::parse_frame("ambiguous_parameter", "SELECT $1 IS NULL"),
+            wire::describe_statement_frame("ambiguous_parameter"),
+            wire::sync_frame(),
+        ]),
+    ]
+}
+
+fn assert_namespace_migration_discovery(
+    parse_frames: &[(u8, Vec<u8>)],
+    bind_frames: &[(u8, Vec<u8>)],
+) {
+    assert_eq!(
+        wire::error_code(parse_frames),
+        None,
+        "namespace discovery Parse"
+    );
+    let parameters = parse_frames
+        .iter()
+        .find(|(tag, _)| *tag == b't')
+        .expect("namespace discovery ParameterDescription");
+    assert_eq!(wire::parse_parameter_description(&parameters.1), vec![1003]);
+    let description = parse_frames
+        .iter()
+        .find(|(tag, _)| *tag == b'T')
+        .expect("namespace discovery RowDescription");
+    // pg_class.relname is text; pg_namespace.nspname is name.
+    assert_eq!(
+        wire::parse_row_description(&description.1)
+            .iter()
+            .map(|column| column.type_oid)
+            .collect::<Vec<_>>(),
+        [25, 19]
+    );
+    assert_eq!(
+        wire::error_code(bind_frames),
+        None,
+        "namespace discovery Bind"
+    );
+    assert!(wire::data_rows(bind_frames).contains(&vec![
+        Some("PrismaPreflightModel".to_owned()),
+        Some("public".to_owned()),
+    ]));
+}
+
+#[test]
+fn should_infer_prisma_namespace_discovery_parameter_type() {
+    // Arrange
+    let steps = prisma_namespace_preflight_steps();
+
+    // Act
+    let batches = run_script("prisma-namespace-preflight", steps);
+
+    // Assert
+    for (index, label) in [(0, "direct Parse"), (3, "Prisma preflight Parse")] {
+        let frames = &batches[index];
+        assert_eq!(wire::error_code(frames), None, "{label}: {frames:?}");
+        let parameters = frames
+            .iter()
+            .find(|(tag, _)| *tag == b't')
+            .expect("ParameterDescription");
+        assert_eq!(wire::parse_parameter_description(&parameters.1), [19]);
+    }
+    let direct_description = batches[0]
+        .iter()
+        .find(|(tag, _)| *tag == b'T')
+        .expect("direct result description");
+    assert_eq!(
+        wire::parse_row_description(&direct_description.1)
+            .iter()
+            .map(|column| column.type_oid)
+            .collect::<Vec<_>>(),
+        [19, 16]
+    );
+    let preflight_description = batches[3]
+        .iter()
+        .find(|(tag, _)| *tag == b'T')
+        .expect("Prisma preflight result description");
+    assert_eq!(
+        wire::parse_row_description(&preflight_description.1)
+            .iter()
+            .map(|column| column.type_oid)
+            .collect::<Vec<_>>(),
+        [16, 25, 23]
+    );
+    assert_eq!(
+        wire::data_rows(&batches[1]),
+        vec![vec![Some("public".to_owned()), Some("t".to_owned())]]
+    );
+    assert_eq!(
+        wire::error_code(&batches[2]),
+        None,
+        "direct binary Bind for an absent schema should complete successfully"
+    );
+    assert_eq!(
+        wire::data_rows(&batches[2]),
+        Vec::<Vec<Option<String>>>::new(),
+        "direct binary Bind for an absent schema should return no rows"
+    );
+    for (index, expected_exists) in [(4, "t"), (5, "f")] {
+        assert_eq!(wire::error_code(&batches[index]), None, "batch {index}");
+        let rows = wire::data_rows(&batches[index]);
+        assert_eq!(rows.len(), 1, "preflight row for batch {index}");
+        assert_eq!(rows[0][0].as_deref(), Some(expected_exists));
+        assert!(rows[0][1]
+            .as_deref()
+            .is_some_and(|version| version.starts_with("PostgreSQL 16.0 compatible Cassie ")));
+        assert_eq!(rows[0][2].as_deref(), Some("160000"));
+    }
+    assert_eq!(wire::error_code(&batches[6]), None, "one-model migration");
+    assert_namespace_migration_discovery(&batches[7], &batches[8]);
+    assert_eq!(wire::error_code(&batches[9]).as_deref(), Some("42P18"));
+}

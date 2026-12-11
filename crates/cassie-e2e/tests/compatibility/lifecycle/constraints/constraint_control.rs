@@ -312,11 +312,19 @@ fn should_accept_explicit_not_deferrable_on_added_named_unique_constraints() {
             None
         };
         client
+            .batch_execute("BEGIN")
+            .await
+            .expect("begin the explicit-immediate constraint rollback");
+        client
             .batch_execute(
-                "BEGIN; ALTER TABLE compat_alter_unique_rollback \
-                   ADD CONSTRAINT compat_alter_unique_rollback_key \
-                   UNIQUE (scope_id) NOT DEFERRABLE; ROLLBACK",
+                "ALTER TABLE compat_alter_unique_rollback \
+                 ADD CONSTRAINT compat_alter_unique_rollback_key \
+                 UNIQUE (scope_id) NOT DEFERRABLE",
             )
+            .await
+            .expect("add a valid explicit-immediate constraint before rollback");
+        client
+            .batch_execute("ROLLBACK")
             .await
             .expect("roll back a valid explicit-immediate constraint");
         let rolled_back_count = client

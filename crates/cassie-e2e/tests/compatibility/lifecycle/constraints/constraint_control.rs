@@ -203,18 +203,36 @@ fn should_accept_explicit_not_deferrable_on_added_named_unique_constraints() {
         let (client, connection) = server.connect().await;
         client
             .batch_execute(
-                "CREATE TABLE compat_alter_unique_plain (scope_id INT, external_id TEXT); \
-                 ALTER TABLE compat_alter_unique_plain \
-                   ADD CONSTRAINT compat_alter_unique_plain_key \
-                   UNIQUE (scope_id, external_id) NOT DEFERRABLE; \
-                 CREATE TABLE compat_alter_unique_nnd (value INT); \
-                 ALTER TABLE compat_alter_unique_nnd \
-                   ADD CONSTRAINT compat_alter_unique_nnd_key \
-                   UNIQUE NULLS NOT DISTINCT (value) NOT DEFERRABLE; \
-                 CREATE TABLE compat_alter_unique_rollback (scope_id INT, external_id TEXT);",
+                "CREATE TABLE compat_alter_unique_plain (scope_id INT, external_id TEXT)",
             )
             .await
-            .expect("add explicitly immediate named unique constraints");
+            .expect("create ordinary unique constraint table");
+        client
+            .batch_execute(
+                "ALTER TABLE compat_alter_unique_plain \
+                 ADD CONSTRAINT compat_alter_unique_plain_key \
+                 UNIQUE (scope_id, external_id) NOT DEFERRABLE",
+            )
+            .await
+            .expect("add explicitly immediate ordinary unique constraint");
+        client
+            .batch_execute("CREATE TABLE compat_alter_unique_nnd (value INT)")
+            .await
+            .expect("create NULLS NOT DISTINCT table");
+        client
+            .batch_execute(
+                "ALTER TABLE compat_alter_unique_nnd \
+                 ADD CONSTRAINT compat_alter_unique_nnd_key \
+                 UNIQUE NULLS NOT DISTINCT (value) NOT DEFERRABLE",
+            )
+            .await
+            .expect("add explicitly immediate NULLS NOT DISTINCT constraint");
+        client
+            .batch_execute(
+                "CREATE TABLE compat_alter_unique_rollback (scope_id INT, external_id TEXT)",
+            )
+            .await
+            .expect("create rollback constraint table");
 
         // Act
         let plain_timing = client
@@ -393,12 +411,20 @@ fn should_accept_initially_immediate_on_added_named_unique_constraints() {
         let (client, connection) = server.connect().await;
         client
             .batch_execute(
-                "CREATE TABLE compat_alter_unique_initially_immediate_plain (value INT); \
-                 CREATE TABLE compat_alter_unique_initially_immediate_nnd (value INT); \
-                 CREATE TABLE compat_alter_unique_initially_deferred (value INT)",
+                "CREATE TABLE compat_alter_unique_initially_immediate_plain (value INT)",
             )
             .await
-            .expect("create constraints' tables");
+            .expect("create ordinary unique table");
+        client
+            .batch_execute(
+                "CREATE TABLE compat_alter_unique_initially_immediate_nnd (value INT)",
+            )
+            .await
+            .expect("create NULLS NOT DISTINCT table");
+        client
+            .batch_execute("CREATE TABLE compat_alter_unique_initially_deferred (value INT)")
+            .await
+            .expect("create initially-deferred constraint table");
 
         // Act
         let plain_added = client
@@ -466,12 +492,13 @@ fn should_accept_immediate_unique_timing_before_a_comment_with_timing_words() {
         let server = CompatibilityServer::start("alter_unique_timing_comment").await;
         let (client, connection) = server.connect().await;
         client
-            .batch_execute(
-                "CREATE TABLE compat_alter_unique_comment_plain (value INT); \
-                 CREATE TABLE compat_alter_unique_comment_nnd (value INT)",
-            )
+            .batch_execute("CREATE TABLE compat_alter_unique_comment_plain (value INT)")
             .await
-            .expect("create tables for comment-aware timing clauses");
+            .expect("create ordinary unique table");
+        client
+            .batch_execute("CREATE TABLE compat_alter_unique_comment_nnd (value INT)")
+            .await
+            .expect("create NULLS NOT DISTINCT table");
 
         // Act
         let plain_added = client
@@ -544,12 +571,13 @@ fn should_accept_immediate_unique_timing_after_a_comment_separator() {
         let server = CompatibilityServer::start("alter_unique_comment_boundary").await;
         let (client, connection) = server.connect().await;
         client
-            .batch_execute(
-                "CREATE TABLE compat_alter_unique_boundary_plain (value INT); \
-                 CREATE TABLE compat_alter_unique_boundary_nnd (value INT)",
-            )
+            .batch_execute("CREATE TABLE compat_alter_unique_boundary_plain (value INT)")
             .await
-            .expect("create tables for comment-separated timing clauses");
+            .expect("create ordinary unique table");
+        client
+            .batch_execute("CREATE TABLE compat_alter_unique_boundary_nnd (value INT)")
+            .await
+            .expect("create NULLS NOT DISTINCT table");
 
         // Act
         let plain_added = client

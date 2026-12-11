@@ -4,6 +4,9 @@
 #[path = "../../../benches/support/embedding_workloads.rs"]
 mod workloads;
 
+#[path = "../../../benches/support/embedding_workloads/post_index_update.rs"]
+mod post_index_update;
+
 use workloads::ground_truth::{
     decode_truths, distance, encode_truths, exact_top_k, recall_at_k, Metric, Truth,
 };
@@ -38,6 +41,120 @@ fn should_select_exactly_one_product_vector_configuration() {
     assert!(product_selection::configuration("all").is_err());
     assert!(product_selection::configuration("hnsw-3").is_err());
     assert!(product_selection::configuration("ivfflat-0").is_err());
+}
+
+#[test]
+fn should_split_selected_updates_into_ordered_bounded_batches() {
+    // Arrange
+    let selected = post_index_update::ordinals(100_000);
+
+    // Act
+    let ranges = post_index_update::batch_ranges(selected.len());
+    let batches: Vec<_> = ranges
+        .iter()
+        .map(|range| selected[range.clone()].to_vec())
+        .collect();
+    let flattened: Vec<_> = batches.into_iter().flatten().collect();
+
+    // Assert
+    assert_eq!(selected.len(), 1_000);
+    assert_eq!(ranges.len(), 10);
+    assert!(ranges
+        .iter()
+        .all(|range| range.len() <= post_index_update::MAX_BATCH_ROWS));
+    assert_eq!(ranges.first().map(|range| range.start), Some(0));
+    assert_eq!(ranges.last().map(|range| range.end), Some(selected.len()));
+    assert_eq!(flattened, selected);
+    assert_eq!(flattened.first(), Some(&0));
+    assert_eq!(flattened.last(), Some(&99_999));
+}
+
+#[test]
+fn should_report_deterministic_post_index_updates_for_every_configuration() {
+    // Arrange
+    let selected = post_index_update::ordinals(1_000);
+    let stats = post_index_update::Stats {
+        document_count: 1_000,
+        row_count: selected.len(),
+        elapsed_ms: 12.5,
+        vector_sha256: "a".repeat(64),
+        updated_documents_sha256: "d".repeat(64),
+    };
+    let configurations = ["exact", "hnsw-1", "hnsw-2", "ivfflat-1", "ivfflat-2"];
+
+    // Act
+    let reports: Vec<_> = configurations
+        .iter()
+        .map(|configuration| {
+            let mut report = serde_json::json!({"algorithm": configuration});
+            post_index_update::attach(&mut report, &stats);
+            report
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(
+        selected,
+        vec![0, 111, 222, 333, 444, 555, 666, 777, 888, 999]
+    );
+    assert_eq!(selected.first(), Some(&0));
+    assert_eq!(selected.last(), Some(&999));
+    for (configuration, report) in configurations.iter().zip(reports) {
+        assert_eq!(report["algorithm"], *configuration);
+        assert_eq!(
+            report["post_index_update"]["selection"],
+            "endpoint_inclusive_evenly_spaced_ceil_1_percent"
+        );
+        assert_eq!(report["post_index_update"]["target_fraction_percent"], 1);
+        assert_eq!(report["post_index_update"]["document_count"], 1_000);
+        assert_eq!(report["post_index_update"]["fraction_percent"], 1.0);
+        assert_eq!(report["post_index_update"]["row_count"], 10);
+        assert_eq!(report["post_index_update"]["elapsed_ms"], 12.5);
+        assert_eq!(report["post_index_update"]["vector_sha256"], "a".repeat(64));
+        assert_eq!(
+            report["post_index_update"]["updated_documents_sha256"],
+            "d".repeat(64)
+        );
+    }
+}
+
+#[test]
+fn should_bind_post_index_updates_to_the_ingested_ordinal_keys() {
+    // Arrange
+    // build_base stores ordinal strings as `_id`; these semantic IDs deliberately differ.
+    let ordinals = post_index_update::ordinals(1_000);
+    let vectors: Vec<_> = ordinals
+        .iter()
+        .map(|ordinal| {
+            vec![
+                -f32::from(u16::try_from(*ordinal).expect("ordinal fits u16")),
+                -1.0,
+            ]
+        })
+        .collect();
+
+    // Act
+    let (sql, params) = post_index_update::statement(post_index_update::TABLE, &ordinals, &vectors)
+        .expect("matching update plan lengths");
+
+    // Assert
+    assert!(sql.starts_with(
+        "UPDATE embedding_docs SET embedding = CASE _id WHEN $1 THEN $2 WHEN $3 THEN $4"
+    ));
+    assert!(
+        sql.ends_with("WHERE _id IN ($1, $3, $5, $7, $9, $11, $13, $15, $17, $19) RETURNING _id")
+    );
+    for (index, ordinal) in ordinals.iter().enumerate() {
+        assert_eq!(
+            params[index * 2],
+            cassie::types::Value::String(ordinal.to_string())
+        );
+        assert_eq!(
+            params[index * 2 + 1],
+            cassie::types::Value::Vector(cassie::types::Vector::new(vectors[index].clone()))
+        );
+    }
+    assert!(post_index_update::statement("embedding_docs", &ordinals, &[]).is_err());
 }
 
 #[test]

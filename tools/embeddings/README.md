@@ -47,8 +47,10 @@ target/embeddings/venv/bin/python tools/embeddings/generate.py \
 ```
 
 Pass `--threads N` (and `OMP_NUM_THREADS=N`) to cap the torch CPU threads on a shared
-machine. Thread count can change the last bits of the vectors, so a regenerated set records
-its own checksums.
+machine. `--device` accepts `cpu` (the default) or an available accelerator such as `cuda`.
+Thread count, device, and library versions can change the last bits of the vectors, so a regenerated
+set records its own checksums. When regenerating only one model on a different device, pass
+`--models <model>` and `--update-manifest` so the other model's recorded files remain intact.
 
 Expected cost on a 10-core Apple-silicon laptop CPU (device `cpu`): about 3.5 minutes for
 `bge-small` and 5 to 6 minutes for `bge-base` per 10k documents, so roughly 35 and 60
@@ -81,6 +83,29 @@ results, including per-query recall and latency, are written to
 `target/embeddings/results/*.json`. ANN rows and exact or exact-fallback rows are reported
 separately and exact fallbacks never count as ANN evidence. Peak query memory is the
 process peak of one configuration (index plus metric), shared by its filter rows.
+
+After each configuration's index build and before query warmup, the runner performs one
+deterministic post-index maintenance update on local disk. It negates the vector for an evenly
+spaced 1% of document ordinals in sequential committed SQL `UPDATE` transactions of at most 100 rows each (rounded up for small smoke fixtures); the
+selected ordinals are spread evenly from the first through the last document when more than one
+row is selected. Update predicates use the ordinal-string `_id` keys written during fixture
+ingestion. The runner verifies each statement's returned row count and records the total count; `elapsed_ms` is the sum of time spent across all batches. It then records
+`post_index_update.selection`, target and actual fraction, document and updated row counts, elapsed
+time, and the SHA-256 of the replacement vectors in every result row for that configuration. The
+exact top-20 oracle uses the correspondingly updated in-memory corpus, so recall continues to
+compare against the data actually queried. This elapsed time is separate from `build_ms`, warmup,
+and measured query latency. Results also record `post_index_update.updated_documents_sha256` so the
+updated corpus used by query execution and exact ground truth can be identified independently of
+the original manifest corpus.
+
+For an exact-versus-ANN p95 comparison, use an otherwise idle machine and run at least five
+independent exact/ANN pairs for the same corpus, model, metric, filter, tuning point, and held-out
+query IDs. Start a fresh runner process for each side of a pair, keep each process's work/results
+directory separate, and alternate which side runs first between pairs. Retain every raw JSON file.
+Report each pair's p95 and the paired ANN-minus-exact p95 difference. Estimate a 95% interval with
+10,000 paired bootstrap resamples: resample run pairs and held-out query IDs, using the same
+resampled IDs for exact and ANN within each pair. Claim an ANN p95 improvement only when the
+interval's upper bound is below zero; retain noisy or mixed outcomes as inconclusive.
 
 ## Synthetic control and tuning points
 

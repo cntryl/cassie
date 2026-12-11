@@ -219,42 +219,42 @@
     },
     {
       "name": "cqadupstack-bge-base-en-v1.5-100k.f32",
-      "sha256": "72cf48dc0d460f92e2056ffd2154bdc226105111de69d2656891db210d00758f",
+      "sha256": "851247d4b2a07279bed7d75a3186a64b6ad59968929504b7c544996e75b233d5",
       "bytes": 307200000,
       "rows": 100000,
       "dimensions": 768
     },
     {
       "name": "cqadupstack-bge-base-en-v1.5-10k.f32",
-      "sha256": "11ffdb22c1fa2c0754a6dc6ae53742ac23718064ae0afb59c56d1b88c781d884",
+      "sha256": "c8ef0a700797e6ad5b4e628fea3a42ba322909b06c8846db8a7e5f8885257560",
       "bytes": 30720000,
       "rows": 10000,
       "dimensions": 768
     },
     {
       "name": "cqadupstack-bge-base-en-v1.5-queries.f32",
-      "sha256": "d9f9dc4d32d0f60044e12e5f3500ff18b25a8a72eae7da691f706ad309cd5762",
+      "sha256": "168ab3e116a5dc784ac5586c0cd608d4ab29e83033b2b437993fab9d5ab8f109",
       "bytes": 6144000,
       "rows": 2000,
       "dimensions": 768
     },
     {
       "name": "cqadupstack-bge-small-en-v1.5-100k.f32",
-      "sha256": "1eaf0299153a352f70671ecb39e8a9e85e90a5a86da6dbe315f107a8148139e2",
+      "sha256": "0984437d3c1ef6bef045ead451447d7707abb2e5bfda4cd2d505a4b554c703e5",
       "bytes": 153600000,
       "rows": 100000,
       "dimensions": 384
     },
     {
       "name": "cqadupstack-bge-small-en-v1.5-10k.f32",
-      "sha256": "1b8c3d42986d78f49076505ea724f868ce0cd24c366a07d69ebdbc73ddef83b4",
+      "sha256": "66f89f6c30102c8b9aa5d2817f7f5adfd90c5735cd0a40574c7ce45b10ffbfbf",
       "bytes": 15360000,
       "rows": 10000,
       "dimensions": 384
     },
     {
       "name": "cqadupstack-bge-small-en-v1.5-queries.f32",
-      "sha256": "e5516f317c34544335318f5ad57c442ea836517edb6e3a1172f54f93ebaec04d",
+      "sha256": "40a49660ee22b23a025725fb46677025ee0b01c8a58fa0f6fd395c29160b0aff",
       "bytes": 3072000,
       "rows": 2000,
       "dimensions": 384

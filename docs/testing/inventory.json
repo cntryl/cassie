@@ -186,9 +186,9 @@
     ],
     "files": 1945,
     "rust_files": 1906,
-    "rust_test_declarations": 12202,
+    "rust_test_declarations": 12203,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12229,
+    "registered_rust_instances": 12230,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -34904,6 +34904,37 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::exclusion_constraints::constraint_control::should_accept_immediate_unique_timing_before_a_comment_with_timing_words"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/constraints",
+        "directory": "tests/compatibility/lifecycle/constraints",
+        "file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/constraints/constraint_control.rs::should_accept_immediate_unique_timing_after_a_comment_separator",
+      "name": "should_accept_immediate_unique_timing_after_a_comment_separator",
+      "current_file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
+      "line": 540,
+      "end_line": 615,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::exclusion_constraints::constraint_control::should_accept_immediate_unique_timing_after_a_comment_separator"
         }
       ],
       "attributes": [
@@ -382342,9 +382373,9 @@
       "current_file": "tests/compatibility/lifecycle/constraints/constraint_control.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 537,
-      "sha256": "109c72eccba73c71d170790a36ca1577c2544eb5c4e7f0f5c46555807fd33acf",
-      "test_declarations": 6,
+      "lines": 615,
+      "sha256": "9961734c06ab60fa30b72f5e6f62a04461d3dca61b714307f6706bcdfd5879cc",
+      "test_declarations": 7,
       "registered_suites": [
         "compatibility"
       ],

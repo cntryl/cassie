@@ -21,7 +21,7 @@ fn reserved(cassie: &Cassie, schema: &str) -> bool {
         .is_reserved_graph_schema(&cassie.default_database, schema)
 }
 
-pub(super) fn create_schema(
+pub(in crate::executor::execution) fn create_schema(
     cassie: &Cassie,
     statement: &CreateSchemaStatement,
     controls: &QueryExecutionControls,

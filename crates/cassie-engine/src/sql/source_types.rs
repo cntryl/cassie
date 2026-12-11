@@ -1,8 +1,8 @@
 //! Type lookup for visible source namespaces and lowered physical references.
 
 use super::{
-    ast, binder, field_type_map, infer_projected_field_types, source_field_type_map, FieldTypeMap,
-    HashMap,
+    FieldTypeMap, HashMap, ast, binder, field_type_map, infer_projected_field_types,
+    source_field_type_map,
 };
 
 /// Maps each column a `FROM` source exposes to its declared type. A derived
@@ -57,6 +57,13 @@ pub(crate) fn source_field_type_map_with_parameters(
                         field.data_type.clone(),
                     );
                     fields.insert(format!("{qualifier}.{physical}"), field.data_type);
+                }
+            } else if column_aliases.is_empty() {
+                if let ast::QuerySource::Collection(collection) = source.as_ref() {
+                    for (field, data_type) in pg_catalog_view_field_type_map(collection) {
+                        fields.insert(format!("{visible_qualifier}.{field}"), data_type.clone());
+                        fields.insert(format!("{qualifier}.{field}"), data_type);
+                    }
                 }
             }
             fields

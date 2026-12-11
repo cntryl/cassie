@@ -17,6 +17,7 @@ use crate::sql::SubqueryExprWidthError;
 
 struct Scope<'a> {
     catalog: &'a Catalog,
+    context: &'a BindingContext,
     functions: HashMap<String, crate::catalog::FunctionMeta>,
     /// The bound pass checks widths; the earlier pass only supplies types to
     /// the binder's own typing of the enclosing expressions.
@@ -54,6 +55,7 @@ fn annotate_with(
     let scope = Scope {
         bound,
         catalog,
+        context,
         functions: crate::catalog::function_resolution::functions_for_scope(
             &catalog.list_functions(),
             &context.database,
@@ -262,7 +264,22 @@ impl Scope<'_> {
                 }
                 Ok(())
             }
-            QuerySource::Collection(_) | QuerySource::Cte(_) | QuerySource::SingleRow => Ok(()),
+            QuerySource::Collection(name) => {
+                let is_cte = crate::sql::cte_identity::reference_name(name)
+                    .is_some_and(|local| ctes.contains_key(local));
+                if self.bound && !is_cte {
+                    if let Ok(resolved) =
+                        super::resolve_relation_path(name, self.catalog, self.context)
+                    {
+                        if crate::catalog::virtual_views::schema(&resolved).is_some() {
+                            *name = crate::sql::ast::IdentifierPath::parse(&resolved)
+                                .map_err(CassieError::Planner)?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            QuerySource::Cte(_) | QuerySource::SingleRow => Ok(()),
         }
     }
 

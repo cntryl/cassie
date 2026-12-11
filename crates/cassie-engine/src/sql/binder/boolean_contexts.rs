@@ -922,7 +922,6 @@ fn validate_nested_statement(
         if correlated {
             types = types.with_outer_fields(outer);
         }
-        *select = scoped;
         validate_select_with_types(select, &types, catalog, context)?;
     }
     Ok(())

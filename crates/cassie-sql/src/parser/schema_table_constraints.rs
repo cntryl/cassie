@@ -335,7 +335,7 @@ fn is_explicit_immediate_timing(raw: &str) -> bool {
         .is_some_and(|end| crate::parser::lexical::separator_end(raw, end) == raw.len())
 }
 
-fn strip_explicit_immediate_timing<'a>(raw: &'a str, allowed: bool) -> std::borrow::Cow<'a, str> {
+fn strip_explicit_immediate_timing(raw: &str, allowed: bool) -> std::borrow::Cow<'_, str> {
     if !allowed {
         return std::borrow::Cow::Borrowed(raw);
     }

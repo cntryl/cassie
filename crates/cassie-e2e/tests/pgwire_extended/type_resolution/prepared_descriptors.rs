@@ -554,7 +554,7 @@ fn prisma_namespace_preflight_steps() -> Vec<Step> {
     let prisma_preflight = "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = $1), \
                             version(), \
                             current_setting('server_version_num')::integer AS numeric_version;";
-    let steps = vec![
+    vec![
         Step::ThroughReady(vec![
             wire::parse_frame("namespace_direct", direct),
             wire::describe_statement_frame("namespace_direct"),
@@ -623,8 +623,7 @@ fn prisma_namespace_preflight_steps() -> Vec<Step> {
             wire::describe_statement_frame("ambiguous_parameter"),
             wire::sync_frame(),
         ]),
-    ];
-    steps
+    ]
 }
 
 #[test]

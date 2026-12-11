@@ -110,6 +110,7 @@ fn should_skip_existing_public_schema_if_not_exists_without_changing_identity_or
         let no_op = cassie
             .execute_sql(&session, "CREATE SCHEMA IF NOT EXISTS \"public\"", vec![])
             .unwrap();
+        let epoch_after_no_op = cassie.midge.schema_epoch().unwrap();
         let identity_after = cassie
             .execute_sql(
                 &session,
@@ -151,7 +152,7 @@ fn should_skip_existing_public_schema_if_not_exists_without_changing_identity_or
         assert_eq!(contents_after.rows(), contents_before.rows());
         assert_eq!(rows_after.rows(), rows_before.rows());
         assert_eq!(rows_after.rows(), &[vec![Value::Int64(7)]]);
-        assert_eq!(cassie.midge.schema_epoch().unwrap(), epoch_before);
+        assert_eq!(epoch_after_no_op, epoch_before);
         assert!(public_reserved_create.is_err());
         assert!(other_reserved_schema.is_err());
     });

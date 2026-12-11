@@ -1,6 +1,7 @@
 use super::super::command_output::empty as empty_command;
+use super::super::schema_creation::CreationOutcome;
 use super::super::schema_sql_rewrite::rewrite_schema_qualified_sql;
-use super::super::{catalog, Cassie, QueryError, QueryResult};
+use super::super::{Cassie, QueryError, QueryResult, catalog};
 use super::{schema_foreign_keys, schema_sequence_rename};
 use crate::app::CassieSession;
 use crate::runtime::QueryExecutionControls;
@@ -20,19 +21,19 @@ fn reserved(cassie: &Cassie, schema: &str) -> bool {
         .is_reserved_graph_schema(&cassie.default_database, schema)
 }
 
-pub(crate) fn create_schema(
+pub(super) fn create_schema(
     cassie: &Cassie,
     statement: &CreateSchemaStatement,
     controls: &QueryExecutionControls,
-) -> Result<QueryResult, QueryError> {
+) -> Result<CreationOutcome, QueryError> {
     if reserved(cassie, &statement.schema) {
         if statement.if_not_exists {
-            return empty_command("CREATE SCHEMA", controls);
+            return CreationOutcome::unchanged("CREATE SCHEMA", controls);
         }
         return Err(crate::catalog::graph_schema::reserved_schema_error("create a schema").into());
     }
     if statement.if_not_exists && cassie.catalog.namespace_exists(&statement.schema) {
-        return empty_command("CREATE SCHEMA", controls);
+        return CreationOutcome::unchanged("CREATE SCHEMA", controls);
     }
 
     let output = empty_command("CREATE SCHEMA", controls)?;
@@ -42,7 +43,7 @@ pub(crate) fn create_schema(
         .map_err(|error| QueryError::General(error.to_string()))?;
     cassie.catalog.register_namespace_meta(namespace);
 
-    Ok(output)
+    Ok(CreationOutcome::created(output))
 }
 
 pub(crate) fn create_database(

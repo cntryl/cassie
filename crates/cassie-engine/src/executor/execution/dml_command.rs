@@ -1,6 +1,6 @@
 use super::{
-    catalog, check_timeout, filter, Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand,
-    ProcedureMeta, QueryError, QueryExecutionControls, QueryResult, Value, Volatility,
+    Cassie, CassieSession, FunctionMeta, HashMap, LogicalCommand, ProcedureMeta, QueryError,
+    QueryExecutionControls, QueryResult, Value, Volatility, catalog, check_timeout, filter,
 };
 
 #[path = "dml_unique_wait.rs"]
@@ -357,7 +357,7 @@ fn execute_schema_object_group(
         LogicalCommand::AlterTable(statement) => Some(CommandExecution::invalidating(
             super::schema_command::alter_table(cassie, session, statement, controls),
         )),
-        LogicalCommand::CreateSchema(statement) => Some(CommandExecution::invalidating(
+        LogicalCommand::CreateSchema(statement) => Some(CommandExecution::creation(
             super::schema_command::create_schema(cassie, statement, controls),
         )),
         LogicalCommand::DropSchema(statement) => Some(CommandExecution::invalidating(

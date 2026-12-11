@@ -208878,8 +208878,8 @@
       "id": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs::should_infer_prisma_namespace_discovery_parameter_type",
       "name": "should_infer_prisma_namespace_discovery_parameter_type",
       "current_file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
-      "line": 689,
-      "end_line": 757,
+      "line": 690,
+      "end_line": 758,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -395171,8 +395171,8 @@
       "current_file": "tests/pgwire_extended/type_resolution/prepared_descriptors.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 757,
-      "sha256": "a59e42e934b4512b310ed8dde25070822b87df3c84d3a3e28adf8ec915bbe2dd",
+      "lines": 758,
+      "sha256": "31465571e87e86e2e63d4f4e690649c7c73eeabf9fe5083ce1ceb95d204a839e",
       "test_declarations": 5,
       "registered_suites": [
         "pgwire_types"

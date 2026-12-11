@@ -667,12 +667,13 @@ fn assert_namespace_migration_discovery(
         .iter()
         .find(|(tag, _)| *tag == b'T')
         .expect("namespace discovery RowDescription");
+    // pg_class.relname is text; pg_namespace.nspname is name.
     assert_eq!(
         wire::parse_row_description(&description.1)
             .iter()
             .map(|column| column.type_oid)
             .collect::<Vec<_>>(),
-        [19, 19]
+        [25, 19]
     );
     assert_eq!(
         wire::error_code(bind_frames),

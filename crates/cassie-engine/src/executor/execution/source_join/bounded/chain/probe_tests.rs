@@ -22,12 +22,14 @@ fn fixture(layout: &str) -> (Cassie, CassieSession) {
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
     cassie.startup().expect("bootstrap");
     let session = cassie.create_session("root", None);
-    for sql in [
-        &format!("CREATE TABLE probe_facts (id INT PRIMARY KEY, k INT) USING {layout}"),
-        &format!(
-            "CREATE TABLE probe_dim (
+    let facts = format!("CREATE TABLE probe_facts (id INT PRIMARY KEY, k INT) USING {layout}");
+    let dimension = format!(
+        "CREATE TABLE probe_dim (
             id INT PRIMARY KEY, k INT, active INT, label TEXT) USING {layout}"
-        ),
+    );
+    for sql in [
+        facts.as_str(),
+        dimension.as_str(),
         "CREATE UNIQUE INDEX dim_key ON probe_dim (k)",
         "INSERT INTO probe_dim VALUES
             (1, 3, 1, 'a'), (2, 5, 0, 'b'), (3, 7, 1, 'c'),

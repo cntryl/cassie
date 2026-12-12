@@ -60,7 +60,7 @@ fn should_read_only_demanded_column_fields_for_an_indexed_join() {
 }
 
 #[test]
-fn should_keep_nullable_values_and_fields_used_only_for_predicates() {
+fn should_preserve_nullable_aggregate_inputs_after_filtering_on_an_unselected_field() {
     // Arrange
     let (cassie, session) = fixture();
 

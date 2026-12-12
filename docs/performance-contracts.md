@@ -126,14 +126,33 @@ without `ORDER BY` do not promise the earlier modern-first visitation order.
 Filtered aliased integer join chains may use a nonunique leading prefix or a
 composite range to collect candidate row IDs. They charge the directory to
 the request, restore lexical row-ID order with interruption checks, and
-recheck the predicates against authoritative rows. If the request or shared
-budget refuses memory during optional index verification, projection,
-collection or replay, the executor discards the optional index state,
-directory and any unpublished join rows. It verifies the driver schema
-again and scans once under the same statement snapshot. Cancellation,
-deadlines, unrelated errors and failures of that scan propagate to the
-caller. A search score or snippet
+recheck the predicates against authoritative rows. A search score or snippet
 that needs the joined corpus uses the ordinary join before filtering.
+
+An inner join step can reuse a completed integer equality probe within one
+statement after verifying the schema, relation and exact index descriptor
+against the pinned snapshot. The bound scalar index must be unique on that
+one field, with no predicate or expression. Nullable keys are eligible for
+non-NULL equality. NULL inputs skip the probe. A composite prefix or
+nonunique step still visits every candidate for every input.
+
+Each eligible step owns its own directory, even for aliases of one table.
+Only a complete cursor can establish a miss, an authoritative row that
+fails a dimension-only predicate, or a qualified row whose key matches.
+Stale or ambiguous hits never populate the directory. The directory,
+keys, outcomes, growth overlap and retained rows stay charged to the
+request. Each replay checks interruption, preserves driver order and
+repeats downstream work, including admission of combined and output rows.
+Index seek counters count storage probes. Replays can add output rows
+without adding seeks.
+
+The optional driver directory and probe reuse share one retry. A fresh
+request or shared memory refusal during the optional attempt discards
+both directories, projections, scratch and unpublished join rows. The
+executor verifies the driver again under the same statement snapshot
+and uses ordinary probes once, keeping a unique equality anchor or
+scanning without the optional driver index. Cancellation, deadlines,
+independent errors and a second refusal propagate to the caller.
 
 When collecting field demand, an indexed join chain can borrow both parts
 of a bound `qualifier.field` reference if each part matches

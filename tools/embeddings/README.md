@@ -96,6 +96,9 @@ different fixed cap. Keep the cap and memory budgets identical across algorithms
 comparison. At 100k, 25 means 40 statements and 500 means two. Bulk HNSW maintenance can
 rebuild the graph, while IVFFlat can refresh every membership even for a small change.
 Changing the cap changes the work. There is no adaptive retry or index removal.
+A failed index build stops the run with its SQLSTATE and original error. The runner
+never substitutes another metric. A query against a successfully built index can still
+take the planner's labelled exact fallback.
 
 Each row's `post_index_update` object records the selection, document count, target and
 actual fractions, verified `row_count`, `batch_row_cap`, `batch_count`, and `elapsed_ms`.

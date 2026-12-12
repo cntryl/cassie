@@ -240,9 +240,7 @@ fn should_reject_misidentified_replacement_vectors_despite_correct_counts() {
     assert!(check(&[first]).is_err());
 }
 
-#[test]
-fn should_verify_committed_vectors_after_index_creation() {
-    // Arrange
+fn embedding_fixture() -> cassie::app::Cassie {
     use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig};
     let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
     config.embeddings = EmbeddingsRuntimeConfig::Local(LocalRuntimeConfig {
@@ -252,13 +250,49 @@ fn should_verify_committed_vectors_after_index_creation() {
     let cassie = cassie::app::Cassie::new_in_memory_with_config(config).expect("memory fixture");
     cassie.startup().expect("startup");
     crate::support_sql::install_vector_extension(&cassie);
+    cassie
+        .execute_sql(
+            &cassie.create_session("root", None),
+            "CREATE TABLE embedding_docs (content TEXT, embedding VECTOR(3))",
+            vec![],
+        )
+        .expect("vector table");
+    cassie
+}
+
+#[test]
+fn should_preserve_the_first_index_error_without_metric_substitution() {
+    // Arrange
+    let cassie = embedding_fixture();
+    let invalid = "CREATE INDEX embedding_docs_vec ON embedding_docs USING vector (embedding) WITH (source_field = content, metric = invalid_metric, index_type = hnsw)";
+    let original = cassie
+        .execute_sql(&cassie.create_session("root", None), invalid, vec![])
+        .expect_err("unsupported metric");
+
+    // Act
+    let failure = post_index_update::create_index(&cassie, "invalid_metric", "index_type = hnsw")
+        .expect_err("index metric is part of workload identity");
+    let index = cassie
+        .midge
+        .get_vector_index_definition(post_index_update::TABLE, "embedding")
+        .expect("check index metadata");
+
+    // Assert
+    assert!(failure.contains(&format!("SQLSTATE {}", original.sql_state())));
+    assert!(failure.contains(&original.to_string()));
+    assert!(index.is_none());
+}
+
+#[test]
+fn should_verify_committed_vectors_after_index_creation() {
+    // Arrange
+    let cassie = embedding_fixture();
     let session = cassie.create_session("root", None);
     let sql = |statement: &str| {
         cassie
             .execute_sql(&session, statement, vec![])
             .expect("fixture SQL")
     };
-    sql("CREATE TABLE embedding_docs (content TEXT, embedding VECTOR(3))");
     let base = [
         vec![1.0_f32, 0.0, 0.0],
         vec![0.0, 1.0, 0.0],
@@ -278,7 +312,7 @@ fn should_verify_committed_vectors_after_index_creation() {
         .midge
         .put_fresh_documents(post_index_update::TABLE, docs)
         .expect("fresh load");
-    sql("CREATE INDEX embedding_docs_vec ON embedding_docs USING vector (embedding) WITH (source_field = content)");
+    post_index_update::create_index(&cassie, "cosine", "index_type = hnsw").expect("vector index");
     let cap = post_index_update::BatchRows::parse(Some("1")).expect("one per transaction");
     let changes = [vec![-1.0, -0.0, -0.0], vec![-0.0, -0.0, -1.0]];
 
@@ -315,6 +349,7 @@ fn should_identify_the_refused_update_batch() {
 
     // Assert
     assert!(error.contains("phase=post_index_update"));
+    assert!(error.contains("SQLSTATE "));
     assert!(error.contains("batch=1/2"));
     assert!(error.contains("batch_row_cap=1"));
     assert!(error.contains("selected=0..1"));

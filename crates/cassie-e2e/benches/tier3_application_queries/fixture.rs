@@ -11,10 +11,20 @@ use cassie_core::types::{
     typed::TypedValue,
 };
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use super::fixture_dir::FixtureDir;
 
 const INSERT_BATCH: usize = 250;
+
+pub(super) fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut out, byte| {
+            write!(out, "{byte:02x}").expect("write to String");
+            out
+        })
+}
 
 pub(super) fn select(
     mut workloads: Vec<Workload>,

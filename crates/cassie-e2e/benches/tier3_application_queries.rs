@@ -4,7 +4,6 @@ use std::process::Command;
 use std::time::Instant;
 
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 #[path = "tier3_application_queries/fixture.rs"]
 mod fixture;
@@ -78,7 +77,7 @@ fn workloads(filter: Option<&str>) -> Vec<Workload> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
-        format!("{:x}", Sha256::digest(&output.stdout)),
+        fixture::sha256(&output.stdout),
         FIXTURE_SHA256,
         "application fixture differs from the seed 42 comparison"
     );

@@ -84,19 +84,50 @@ results, including per-query recall and latency, are written to
 separately and exact fallbacks never count as ANN evidence. Peak query memory is the
 process peak of one configuration (index plus metric), shared by its filter rows.
 
-After each configuration's index build and before query warmup, the runner performs one
-deterministic post-index maintenance update on local disk. It negates the vector for an evenly
-spaced 1% of document ordinals in sequential committed SQL `UPDATE` transactions of at most 100 rows each (rounded up for small smoke fixtures); the
-selected ordinals are spread evenly from the first through the last document when more than one
-row is selected. Update predicates use the ordinal-string `_id` keys written during fixture
-ingestion. The runner verifies each statement's returned row count and records the total count; `elapsed_ms` is the sum of time spent across all batches. It then records
-`post_index_update.selection`, target and actual fraction, document and updated row counts, elapsed
-time, and the SHA-256 of the replacement vectors in every result row for that configuration. The
-exact top-20 oracle uses the correspondingly updated in-memory corpus, so recall continues to
-compare against the data actually queried. This elapsed time is separate from `build_ms`, warmup,
-and measured query latency. Results also record `post_index_update.updated_documents_sha256` so the
-updated corpus used by query execution and exact ground truth can be identified independently of
-the original manifest corpus.
+### Post-index maintenance
+
+Each configuration starts from a fresh copy of the same local-disk base. After index
+creation (or immediately for exact search), before warmup, the runner negates an evenly
+spaced 1% of document vectors. It rounds the count up and includes both endpoints when
+selecting more than one row. The runner commits sequential SQL `UPDATE` batches over the
+original ordinal-string `_id` keys. The default cap is 25 rows. Set
+`CASSIE_BENCH_EMBEDDING_UPDATE_BATCH_ROWS` to an integer from 1 through 500 to select a
+different fixed cap. Keep the cap and memory budgets identical across algorithms in a
+comparison. At 100k, 25 means 40 statements and 500 means two. Bulk HNSW maintenance can
+rebuild the graph, while IVFFlat can refresh every membership even for a small change.
+Changing the cap changes the work. There is no adaptive retry or index removal.
+
+Each row's `post_index_update` object records the selection, document count, target and
+actual fractions, verified `row_count`, `batch_row_cap`, `batch_count`, and `elapsed_ms`.
+This time sums execution of the committed statements including `RETURNING _id, embedding`.
+SQL construction and verification are outside the timer. Every batch must return each
+requested ID exactly once with its exact replacement components, in any order. A failure
+identifies the configuration, phase and affected batch and stops the run. Build, warmup
+and measured queries remain separate. The exact top-20 oracle uses the same updated
+in-memory corpus. Retain `vector_sha256` and `updated_documents_sha256` alongside the
+original model revision, document and query hashes. Keep CPU regenerations with different
+hashes separate from the pinned results.
+
+The runner records the requested native storage budget (null for automatic sizing),
+Midge's actual local configuration including its transaction pool, and effective query
+limits under `post_index_update.memory`. The query budget and the native storage budget
+are independent. Midge can spill local transaction operations when its resident pool
+fills. A small batch alone does not guarantee admission. These are **trial settings** for
+a single model, metric and tuning point, with one query per split. They do not establish
+successful spill, recall or latency qualification. Repeat with all three algorithms
+using the same settings and separate output directories.
+
+```sh
+# Use the manifest-verified files under target/embeddings.
+CASSIE_BENCH_EMBEDDING_WORKLOADS=1 CASSIE_BENCH_EMBEDDING_SETS=10k \
+  CASSIE_BENCH_EMBEDDING_MODELS=bge-base CASSIE_BENCH_EMBEDDING_METRICS=cosine \
+  CASSIE_BENCH_EMBEDDING_ALGORITHMS=ivfflat CASSIE_BENCH_EMBEDDING_TUNING_POINTS=1 \
+  CASSIE_BENCH_EMBEDDING_QUERY_LIMIT=1 CASSIE_STORAGE_MEMORY_BUDGET_BYTES=67108864 \
+  CASSIE_BENCH_EMBEDDING_QUERY_MEMORY_BUDGET_BYTES=34359738368 \
+  cargo bench --locked -p cassie-e2e --bench tier5_embedding_workloads
+# For 100k use CASSIE_BENCH_EMBEDDING_SETS=100k and CASSIE_STORAGE_MEMORY_BUDGET_BYTES=536870912.
+# To test two bulk commits at 100k also set CASSIE_BENCH_EMBEDDING_UPDATE_BATCH_ROWS=500.
+```
 
 For an exact-versus-ANN p95 comparison, use an otherwise idle machine and run at least five
 independent exact/ANN pairs for the same corpus, model, metric, filter, tuning point, and held-out

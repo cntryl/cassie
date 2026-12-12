@@ -1,3 +1,6 @@
+#[path = "support/sales_rows.rs"]
+mod sales_rows;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -17,6 +20,7 @@ fn main() {
         "tier1_hotpath_row_codec",
     );
     measure_rows(&mut runner);
+    measure_sales_rows(&mut runner);
 
     for (workload, logical_type, values) in [
         (
@@ -125,6 +129,62 @@ fn measure_rows(runner: &mut stress::CassieStressRunner) {
                 ROWS_PER_SAMPLE
             },
         );
+    }
+}
+
+type SalesFold = fn(&sales_rows::SalesRows, usize, usize) -> (i64, u64);
+
+fn measure_sales_rows(runner: &mut stress::CassieStressRunner) {
+    let kernels: [(&str, SalesFold); 4] = [
+        (
+            "sales_row_projected_document",
+            sales_rows::SalesRows::fold_projected_document,
+        ),
+        (
+            "sales_row_planned_document",
+            sales_rows::SalesRows::fold_planned_document,
+        ),
+        (
+            "sales_row_full_document",
+            sales_rows::SalesRows::fold_full_document,
+        ),
+        (
+            "sales_row_record_fields",
+            sales_rows::SalesRows::fold_record_fields,
+        ),
+    ];
+    let cases = kernels.map(|(workload, kernel)| {
+        let case = stress::StressCase::new(workload, "micro").runtime_contract(
+            stress::FixtureDeclaration::new(
+                performance_benchmarks::FixtureClass::Kernel,
+                0,
+                "tier1_hotpath_row_codec/sales_rows_12k",
+            ),
+            stress::OperationUnit::Row,
+        );
+        (case, kernel)
+    });
+    if !cases.iter().any(|(case, _)| runner.is_enabled(case)) {
+        return;
+    }
+    let started = Instant::now();
+    let sales = sales_rows::SalesRows::generate();
+    let setup_time_ns = started.elapsed().as_nanos().max(1).to_string();
+    let encoded_bytes = sales.encoded_bytes().to_string();
+    let rows = u64::try_from(sales_rows::ROWS).expect("row count fits u64");
+    for (case, kernel) in cases {
+        if runner.is_enabled(&case) {
+            runner.measure_micro_batch(
+                case.metadata("setup_time_ns", setup_time_ns.clone())
+                    .parameter("encoded_bytes", encoded_bytes.clone()),
+                rows,
+                || {
+                    let (sum, matched) = kernel(&sales, 0, sales_rows::ROWS);
+                    std::hint::black_box(sum);
+                    matched
+                },
+            );
+        }
     }
 }
 

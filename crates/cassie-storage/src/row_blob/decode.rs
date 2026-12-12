@@ -11,6 +11,9 @@ use super::{
 };
 use crate::StorageCodecError;
 
+mod plan;
+pub use plan::RowDecodePlan;
+
 #[derive(Debug)]
 pub enum RowBlobDecodeError<E> {
     Codec(StorageCodecError),
@@ -81,12 +84,7 @@ pub fn decode_projected_row_matching<E>(
         |_| filter_field.to_ascii_lowercase(),
         |path| path.field_lookup_key(),
     );
-    let active = schema
-        .fields
-        .iter()
-        .filter(|field| !field.retired)
-        .map(|field| ColumnIdentifierPath::from_field_name(&field.name).lookup_key())
-        .collect::<HashSet<_>>();
+    let active = active_lookup_keys(schema);
     let mut object = serde_json::Map::new();
     let mut saw_filter = false;
     let mut matched_filter = false;
@@ -161,26 +159,17 @@ fn decode_with_projection<E, S: BuildHasher>(
     aliases: bool,
     decode_json: &impl Fn(&[u8]) -> Result<serde_json::Value, E>,
 ) -> Result<serde_json::Value, RowBlobDecodeError<E>> {
-    let record = RowBlobRecord::parse(row)?;
-    let active = schema
+    RowDecodePlan::new(schema, projection, aliases).decode(row, decode_json)
+}
+
+/// Lookup keys of every active field. Historical aliases never shadow these.
+fn active_lookup_keys(schema: &RowSchema) -> HashSet<String> {
+    schema
         .fields
         .iter()
         .filter(|field| !field.retired)
         .map(|field| ColumnIdentifierPath::from_field_name(&field.name).lookup_key())
-        .collect::<HashSet<_>>();
-    let mut object = serde_json::Map::new();
-    for field in &schema.fields {
-        let names = names_for_field(field, projection, aliases, &active);
-        if names.is_empty() {
-            continue;
-        }
-        if let Some(value) = decode_field(&record, field, decode_json)? {
-            for name in names {
-                object.insert(name, value.clone());
-            }
-        }
-    }
-    Ok(serde_json::Value::Object(object))
+        .collect()
 }
 
 fn decode_field<E>(

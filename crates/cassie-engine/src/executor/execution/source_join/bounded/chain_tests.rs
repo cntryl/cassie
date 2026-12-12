@@ -105,8 +105,9 @@ fn should_skip_unrelated_grants_for_a_missing_or_empty_anchor() {
     let after = cassie.runtime.snapshot().read_paths;
 
     // Assert
-    assert_eq!(missing.rows(), []);
-    assert_eq!(empty.rows(), []);
+    let expected: &[Vec<Value>] = &[];
+    assert_eq!(missing.rows(), expected);
+    assert_eq!(empty.rows(), expected);
     assert_eq!(after.collection_scan_rows, before.collection_scan_rows);
 }
 

@@ -27,6 +27,9 @@ pub(super) fn directories(
     probes: &[Probe<'_>],
     admission: &QueryMemoryReservation,
 ) -> Result<Accounted<Vec<Directory>>, CassieError> {
+    #[cfg(test)]
+    let _pressure =
+        super::control_tests::at(env.controls, super::control_tests::Step::Directories)?;
     let (mut slots, memory) = try_reserve_vec(probes.len(), admission)?;
     for probe in probes {
         slots.push(if probe.unique_key() {

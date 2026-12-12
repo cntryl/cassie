@@ -1,0 +1,481 @@
+//! Stream filtered, aliased inner joins through exact integer index prefixes.
+//! A probe may yield multiple rows. Only completed paths own output slots.
+
+use std::mem::size_of;
+
+use crate::catalog::{CollectionSchema, IndexMeta};
+use crate::midge::adapter::{DocumentRef, RowDecode, RowTraversal, ScalarIndexScanRequest};
+use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
+use crate::runtime::ExplainPhase;
+use crate::sql::ast::{BinaryOp, TransactionIsolation};
+use crate::sql::numeric_comparison::NumericComparisonDomain;
+use crate::sql::ColumnIdentifierPath;
+
+use super::super::{combined_row_bytes, finish_retained_join, Batch};
+use super::{
+    check_timeout, combine_rows, filter, has_session_changes, project_source_row,
+    reserve_probe_key, usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult,
+    JoinRetentionContext, JoinRetentionPhase, JoinRows, PendingJoinDiagnostic, QueryError,
+    QuerySource, SourceExecutionEnv, SourceRowShape, Value,
+};
+
+#[cfg(test)]
+#[path = "chain_tests.rs"]
+mod tests;
+
+const MAX_RELATIONS: usize = 8;
+
+struct Relation<'a> {
+    collection: &'a str,
+    qualifier: String,
+    schema: CollectionSchema,
+    fields: Vec<String>,
+    predicates: Vec<&'a Expr>,
+}
+
+impl<'a> Relation<'a> {
+    fn from_source(env: &SourceExecutionEnv<'_>, source: &'a QuerySource) -> Option<Self> {
+        let QuerySource::Aliased {
+            source,
+            alias,
+            column_aliases,
+        } = source
+        else {
+            return None;
+        };
+        let QuerySource::Collection(collection) = source.as_ref() else {
+            return None;
+        };
+        if !column_aliases.is_empty()
+            || env.cassie.catalog.get_view(collection).is_some()
+            || env.cassie.catalog.is_materialized_projection(collection)
+            || has_session_changes(env, collection)
+        {
+            return None;
+        }
+        let schema = env.cassie.catalog.get_schema(collection)?;
+        let fields = schema
+            .fields
+            .iter()
+            .map(|field| field.name.clone())
+            .collect();
+        Some(Self {
+            collection,
+            qualifier: crate::sql::binder::alias_row_qualifier(alias),
+            schema,
+            fields,
+            predicates: Vec::new(),
+        })
+    }
+
+    fn key_type(&self, field: &str) -> Option<&DataType> {
+        self.schema.fields.iter().find_map(|candidate| {
+            (ColumnIdentifierPath::matches_stored_field(field, &candidate.name)
+                && integer_type(&candidate.data_type))
+            .then_some(&candidate.data_type)
+        })
+    }
+
+    fn index(&self, env: &SourceExecutionEnv<'_>, field: &str) -> Option<IndexMeta> {
+        let index = usable_scalar_join_index(env, self.collection, field)?;
+        (index
+            .normalized_fields()
+            .iter()
+            .all(|field| self.key_type(field).is_some())
+            && env.session.is_none_or(|session| {
+                session.transaction_index_visible(&index, &env.cassie.catalog)
+            }))
+        .then_some(index)
+    }
+
+    fn project(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        document: &DocumentRef,
+    ) -> Result<BatchRow, QueryError> {
+        project_source_row(
+            env,
+            document,
+            SourceRowShape {
+                collection: &self.qualifier,
+                fields: &self.fields,
+                schema: Some(&self.schema),
+            },
+            JoinRetentionPhase::BoundedSource,
+            &JoinRetentionContext::default(),
+        )
+    }
+
+    fn accepts(&self, env: &SourceExecutionEnv<'_>, row: &BatchRow) -> Result<bool, QueryError> {
+        for predicate in &self.predicates {
+            if !filter::eval_scalar(
+                row,
+                predicate,
+                env.params,
+                None,
+                env.user_functions,
+                None,
+                env.session,
+            )?
+            .is_true()?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+const fn integer_type(kind: &DataType) -> bool {
+    matches!(kind, DataType::SmallInt | DataType::Int | DataType::BigInt)
+}
+
+struct Probe<'a> {
+    relation: Relation<'a>,
+    index: IndexMeta,
+    left: &'a str,
+    right: &'a str,
+}
+
+struct Chain<'a> {
+    first: Relation<'a>,
+    anchor: Option<(IndexMeta, i64)>,
+    probes: Vec<Probe<'a>>,
+}
+
+impl<'a> Chain<'a> {
+    fn from_plan(env: &SourceExecutionEnv<'_>, plan: &'a LogicalPlan) -> Option<Self> {
+        if plan.limit.is_some() || plan.offset.is_some() || plan.set.is_some() {
+            return None;
+        }
+
+        let mut edges = Vec::new();
+        let first = split_chain(&plan.source, &mut edges)?;
+        if edges.is_empty() {
+            return None;
+        }
+        let first = Relation::from_source(env, first)?;
+        let mut relations = vec![first];
+        let mut steps = Vec::new();
+        for (source, on) in edges.into_iter().rev() {
+            let relation = Relation::from_source(env, source)?;
+            if relations
+                .iter()
+                .any(|prior| prior.qualifier == relation.qualifier)
+            {
+                return None;
+            }
+            steps.push(bind_probe(env, &relations, &relation, on)?);
+            relations.push(relation);
+        }
+        let mut terms = Vec::new();
+        conjuncts(plan.filter.as_ref()?, &mut terms);
+        let mut anchor = None;
+        for term in terms {
+            let (column, equality) = integer_predicate(term)?;
+            let (position, field) = locate_column(&relations, column)?;
+            let relation = &mut relations[position];
+            relation.key_type(&field)?;
+            if position == 0 && anchor.is_none() {
+                anchor = equality
+                    .zip(
+                        relation
+                            .index(env, &field)
+                            .filter(|index| index.unique && index.normalized_fields().len() == 1),
+                    )
+                    .map(|(value, index)| (index, value));
+            }
+            relation.predicates.push(term);
+        }
+        let mut relations = relations.into_iter();
+        let first = relations.next()?;
+        let probes = steps
+            .into_iter()
+            .zip(relations)
+            .map(|((index, left, right), relation)| Probe {
+                relation,
+                index,
+                left,
+                right,
+            })
+            .collect();
+        Some(Self {
+            first,
+            anchor,
+            probes,
+        })
+    }
+
+    fn uses_statement_snapshot(&self, env: &SourceExecutionEnv<'_>) -> Result<bool, QueryError> {
+        let Some(owner) = env.controls.statement_read() else {
+            return Ok(false);
+        };
+        let Some(database) = crate::catalog::relation_database_name(self.first.collection) else {
+            return Ok(false);
+        };
+        if self.probes.iter().any(|probe| {
+            crate::catalog::relation_database_name(probe.relation.collection).as_deref()
+                != Some(&database)
+        }) {
+            return Ok(false);
+        }
+        if let Some(session) = env.session {
+            if session.transaction_catalog_overlay().is_some()
+                || matches!(
+                    session.transaction_characteristics().0,
+                    Some(TransactionIsolation::RepeatableRead | TransactionIsolation::Serializable)
+                )
+                || session.transaction_storage_overlay()?.lock().has_changes()
+            {
+                return Ok(false);
+            }
+        }
+        env.cassie.check_storage_recovery_required()?;
+        Ok(owner.matches_current_family(&env.cassie.midge, &database)?)
+    }
+}
+
+fn split_chain<'a>(
+    mut source: &'a QuerySource,
+    edges: &mut Vec<(&'a QuerySource, &'a Expr)>,
+) -> Option<&'a QuerySource> {
+    while let QuerySource::Join {
+        left,
+        right,
+        kind,
+        on,
+        using,
+    } = source
+    {
+        if !matches!(kind, JoinKind::Inner) || !using.is_empty() || edges.len() == MAX_RELATIONS - 1
+        {
+            return None;
+        }
+        edges.push((right, on));
+        source = left;
+    }
+    Some(source)
+}
+
+fn locate_column(relations: &[Relation<'_>], column: &str) -> Option<(usize, String)> {
+    let path = ColumnIdentifierPath::parse(column).ok()?;
+    let qualifier = path.namespace_qualifier()?;
+    let position = relations
+        .iter()
+        .position(|relation| relation.qualifier == qualifier)?;
+    Some((position, path.field_lookup_key()))
+}
+
+fn bind_probe<'a>(
+    env: &SourceExecutionEnv<'_>,
+    left_relations: &[Relation<'_>],
+    right_relation: &Relation<'_>,
+    on: &'a Expr,
+) -> Option<(IndexMeta, &'a str, &'a str)> {
+    let Expr::Binary {
+        left,
+        op: BinaryOp::Eq,
+        right,
+    } = on
+    else {
+        return None;
+    };
+    let (Expr::Column(left), Expr::Column(right)) = (left.as_ref(), right.as_ref()) else {
+        return None;
+    };
+    for (prior, incoming) in [(left, right), (right, left)] {
+        let Some((position, prior_field)) = locate_column(left_relations, prior) else {
+            continue;
+        };
+        let (_, incoming_field) = locate_column(std::slice::from_ref(right_relation), incoming)?;
+        if left_relations[position].key_type(&prior_field)?
+            != right_relation.key_type(&incoming_field)?
+        {
+            return None;
+        }
+        return Some((right_relation.index(env, &incoming_field)?, prior, incoming));
+    }
+    None
+}
+
+/// No early evaluation of volatile, correlated, casted or type-coercing terms.
+fn integer_predicate(expr: &Expr) -> Option<(&str, Option<i64>)> {
+    match expr {
+        Expr::Binary { left, op, right }
+            if matches!(
+                op,
+                BinaryOp::Eq | BinaryOp::Lt | BinaryOp::Lte | BinaryOp::Gt | BinaryOp::Gte
+            ) =>
+        {
+            let (column, value) = match (left.as_ref(), right.as_ref()) {
+                (Expr::Column(column), Expr::IntegerLiteral(value))
+                | (Expr::IntegerLiteral(value), Expr::Column(column)) => (column, value),
+                _ => return None,
+            };
+            Some((column, matches!(op, BinaryOp::Eq).then_some(*value)))
+        }
+        Expr::Between {
+            expr,
+            low,
+            high,
+            negated: false,
+            symmetric: false,
+        } if matches!(
+            (low.as_ref(), high.as_ref()),
+            (Expr::IntegerLiteral(_), Expr::IntegerLiteral(_))
+        ) =>
+        {
+            let Expr::Column(column) = expr.as_ref() else {
+                return None;
+            };
+            Some((column, None))
+        }
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct ReadCounts {
+    first: usize,
+    probes: usize,
+}
+
+fn visit_index(
+    env: &SourceExecutionEnv<'_>,
+    relation: &Relation<'_>,
+    index: &IndexMeta,
+    key: i64,
+    mut visit: impl FnMut(BatchRow) -> Result<(), QueryError>,
+) -> Result<usize, QueryError> {
+    let _key_memory = env
+        .controls
+        .reserve_query_memory(size_of::<serde_json::Value>())?;
+    let request = ScalarIndexScanRequest {
+        equality_prefix: vec![key.into()],
+        ..Default::default()
+    };
+    let mut entries = 0;
+    env.cassie.midge.visit_scalar_index_documents(
+        index,
+        &request,
+        &env.controls.storage_request(),
+        |hit| {
+            entries += 1;
+            if let Some(source) = env.cassie.midge.get_retrieval_document_controlled(
+                relation.collection,
+                &hit.id,
+                env.controls,
+            )? {
+                let (document, _memory) = source.into_parts();
+                let row = relation.project(env, &document)?;
+                if relation.accepts(env, &row)? {
+                    visit(row)?;
+                }
+            }
+            Ok::<_, QueryError>(true)
+        },
+    )?;
+    env.cassie
+        .runtime
+        .record_read_path_index_seek(relation.collection, entries, &index.name);
+    Ok(entries)
+}
+
+fn join_probes(
+    env: &SourceExecutionEnv<'_>,
+    probes: &[Probe<'_>],
+    row: &BatchRow,
+    output: &mut JoinRows,
+    counts: &mut ReadCounts,
+) -> Result<(), QueryError> {
+    check_timeout(env.controls)?;
+    let (probe, remaining) = probes
+        .split_first()
+        .expect("chain includes at least one probe");
+    let _left_key = reserve_probe_key(env, row, probe.left, NumericComparisonDomain::Exact)?;
+    let Some(&Value::Int64(key)) = row.get(probe.left) else {
+        return Ok(());
+    };
+    let entries = visit_index(env, &probe.relation, &probe.index, key, |right| {
+        // The base row is authoritative. NULL or a stale indexed key cannot match.
+        let _right_key =
+            reserve_probe_key(env, &right, probe.right, NumericComparisonDomain::Exact)?;
+        if !matches!(right.get(probe.right), Some(Value::Int64(rhs)) if *rhs == key) {
+            return Ok(());
+        }
+        if remaining.is_empty() {
+            output.try_push_combined(row, &right, || combine_rows(row, &right).map(Some))?;
+        } else {
+            let _memory = env
+                .controls
+                .reserve_query_memory(combined_row_bytes(row, &right)?)?;
+            let combined = combine_rows(row, &right)?;
+            join_probes(env, remaining, &combined, output, counts)?;
+        }
+        Ok(())
+    })?;
+    counts.probes += entries;
+    Ok(())
+}
+
+fn execute(env: &SourceExecutionEnv<'_>, chain: &Chain<'_>) -> Result<JoinResult, QueryError> {
+    let mut output = JoinRows::try_new(env.controls)?;
+    let mut counts = ReadCounts::default();
+    let mut consume =
+        |row: BatchRow| join_probes(env, &chain.probes, &row, &mut output, &mut counts);
+    counts.first = if let Some((index, value)) = &chain.anchor {
+        visit_index(env, &chain.first, index, *value, consume)?
+    } else {
+        let rows = env.cassie.midge.scan_rows_until_with_traversal(
+            chain.first.collection,
+            RowDecode::Full,
+            RowTraversal::CompleteSource,
+            &env.controls.storage_request(),
+            |document| {
+                let row = chain.first.project(env, &document)?;
+                if chain.first.accepts(env, &row)? {
+                    consume(row)?;
+                }
+                Ok::<_, QueryError>(true)
+            },
+        )?;
+        env.cassie.runtime.record_read_path_collection_scan(
+            chain.first.collection,
+            chain.first.fields.len(),
+            rows,
+        );
+        rows
+    };
+    let matched_rows = output.len();
+    Ok(JoinResult::new(
+        output,
+        PendingJoinDiagnostic::Scalar {
+            operator: "indexed_join_chain",
+            left_rows: counts.first,
+            right_rows: counts.probes,
+            matched_rows,
+        },
+    ))
+}
+
+type ChainedSource = Result<Option<(Vec<Batch>, Vec<String>)>, QueryError>;
+
+pub(in super::super::super) fn try_execute_indexed_join_chain(
+    env: &SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+) -> ChainedSource {
+    let limits = env.cassie.runtime.limits();
+    if limits.vectorized_joins_enabled || limits.operator_switching_enabled.is_enabled() {
+        return Ok(None);
+    }
+    let Some(chain) = Chain::from_plan(env, plan) else {
+        return Ok(None);
+    };
+    if !chain.uses_statement_snapshot(env)? {
+        return Ok(None);
+    }
+    let joined = env
+        .controls
+        .with_explain_phase(ExplainPhase::JoinExecute, None, || execute(env, &chain))?;
+    finish_retained_join(env, joined).map(Some)
+}

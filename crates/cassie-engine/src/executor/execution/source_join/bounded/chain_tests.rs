@@ -1,0 +1,158 @@
+use crate::app::{Cassie, CassieSession};
+use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use crate::types::Value;
+
+const FORWARD: &str = "
+    SELECT DISTINCT p.id, p.code
+    FROM chain_users AS u
+    JOIN chain_memberships AS m ON m.user_id = u.id
+    JOIN chain_group_roles AS g ON g.group_id = m.group_id
+    JOIN chain_grants AS a ON a.role_id = g.role_id
+    JOIN chain_permissions AS p ON p.id = a.permission_id
+    WHERE u.id = 1
+    ORDER BY p.id, p.code";
+
+const REVERSE: &str = "
+    SELECT DISTINCT u.id, u.name
+    FROM chain_permissions AS p
+    JOIN chain_grants AS a ON a.permission_id = p.id
+    JOIN chain_group_roles AS g ON g.role_id = a.role_id
+    JOIN chain_memberships AS m ON m.group_id = g.group_id
+    JOIN chain_users AS u ON u.id = m.user_id
+    WHERE p.id = 101
+    ORDER BY u.id, u.name";
+
+fn fixture() -> (Cassie, CassieSession) {
+    let mut config = CassieRuntimeConfig::default();
+    config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    cassie.startup().expect("bootstrap");
+    let session = cassie.create_session("root", None);
+
+    for sql in [
+        "CREATE TABLE chain_users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+        "CREATE TABLE chain_memberships (
+            user_id INTEGER NOT NULL, group_id INTEGER NOT NULL, PRIMARY KEY (user_id, group_id))",
+        "CREATE INDEX chain_membership_groups ON chain_memberships (group_id)",
+        "CREATE TABLE chain_group_roles (
+            group_id INTEGER NOT NULL, role_id INTEGER NOT NULL, PRIMARY KEY (group_id, role_id))",
+        "CREATE INDEX chain_role_groups ON chain_group_roles (role_id)",
+        "CREATE TABLE chain_permissions (id INTEGER PRIMARY KEY, code TEXT NOT NULL)",
+        "CREATE TABLE chain_grants (
+            role_id INTEGER NOT NULL, permission_id INTEGER NOT NULL,
+            PRIMARY KEY (role_id, permission_id))",
+        "CREATE INDEX chain_permission_roles ON chain_grants (permission_id)",
+        "INSERT INTO chain_users VALUES (1, 'Ada'), (2, 'Bea'), (3, 'Cam')",
+        "INSERT INTO chain_memberships VALUES (1, 10), (1, 20), (2, 10)",
+        "INSERT INTO chain_group_roles VALUES (10, 30), (20, 40)",
+        "INSERT INTO chain_permissions VALUES (101, 'read'), (102, 'list'), (103, 'admin')",
+        "INSERT INTO chain_grants VALUES (30, 101), (40, 101), (40, 102)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("seed");
+    }
+    (cassie, session)
+}
+
+#[test]
+fn should_seek_both_directions_through_aliased_integer_join_chains() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let forward = cassie
+        .execute_sql(&session, FORWARD, vec![])
+        .expect("forward");
+    let reverse = cassie
+        .execute_sql(&session, REVERSE, vec![])
+        .expect("reverse");
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(
+        forward.rows(),
+        &[
+            vec![Value::Int64(101), Value::String("read".into())],
+            vec![Value::Int64(102), Value::String("list".into())],
+        ]
+    );
+    assert_eq!(
+        reverse.rows(),
+        &[
+            vec![Value::Int64(1), Value::String("Ada".into())],
+            vec![Value::Int64(2), Value::String("Bea".into())],
+        ]
+    );
+    assert!(after.index_seek_scans > before.index_seek_scans);
+    assert_eq!(after.collection_scan_rows, before.collection_scan_rows);
+}
+
+#[test]
+fn should_skip_unrelated_grants_for_a_missing_or_empty_anchor() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let missing = FORWARD.replace("u.id = 1", "u.id = 999");
+    let no_memberships = FORWARD.replace("u.id = 1", "u.id = 3");
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let missing = cassie
+        .execute_sql(&session, &missing, vec![])
+        .expect("missing");
+    let empty = cassie
+        .execute_sql(&session, &no_memberships, vec![])
+        .expect("empty");
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert!(missing.rows().is_empty());
+    assert!(empty.rows().is_empty());
+    assert_eq!(after.collection_scan_rows, before.collection_scan_rows);
+}
+
+#[test]
+fn should_prune_indexed_dimensions_before_grouping_the_joined_facts() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE chain_facts (id INTEGER PRIMARY KEY, day_id INTEGER, region_id INTEGER, net INTEGER)",
+        "CREATE TABLE chain_days (id INTEGER PRIMARY KEY, month_id INTEGER)",
+        "CREATE TABLE chain_regions (id INTEGER PRIMARY KEY, label TEXT)",
+        "INSERT INTO chain_facts VALUES
+            (1, 10, 20, 5), (2, 11, 20, 7), (3, 10, 21, 17),
+            (4, 12, 20, 8), (5, NULL, 20, 30), (6, 13, 20, 50)",
+        "INSERT INTO chain_days VALUES (10, 4), (11, 6), (12, 7)",
+        "INSERT INTO chain_regions VALUES (20, 'north'), (21, 'south')",
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("seed facts and dimensions");
+    }
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let report = cassie
+        .execute_sql(
+            &session,
+            "SELECT r.label, SUM(f.net)
+             FROM chain_facts AS f
+             JOIN chain_days AS d ON d.id = f.day_id
+             JOIN chain_regions AS r ON r.id = f.region_id
+             WHERE d.month_id BETWEEN 4 AND 6
+             GROUP BY r.label ORDER BY r.label",
+            vec![],
+        )
+        .expect("grouped report");
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(
+        report.rows(),
+        &[
+            vec![Value::String("north".into()), Value::Int64(12)],
+            vec![Value::String("south".into()), Value::Int64(17)],
+        ]
+    );
+    assert_eq!(after.collection_scan_rows - before.collection_scan_rows, 6);
+    assert_eq!(after.index_seek_scans - before.index_seek_scans, 8);
+}

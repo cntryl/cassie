@@ -1,0 +1,276 @@
+//! Collect exact bound field demand for the ordinary aliased join chain.
+//! Unsupported references leave the existing full-row representation in place.
+
+use std::collections::HashSet;
+use std::mem::size_of;
+
+use crate::executor::retained_memory::{add, hash_table_bytes, mul};
+use crate::midge::adapter::RowDecode;
+use crate::planner::logical::LogicalPlan;
+use crate::runtime::QueryMemoryReservation;
+use crate::sql::ast::{FunctionCall, SelectItem};
+
+use super::{
+    scan, BatchRow, Chain, ColumnIdentifierPath, DataType, Expr, QueryError, Relation,
+    SourceExecutionEnv,
+};
+
+#[cfg(test)]
+#[path = "projection_tests.rs"]
+mod tests;
+
+pub(super) struct FieldProjection {
+    pub(super) fields: Vec<String>,
+    storage_fields: HashSet<String>,
+    _memory: QueryMemoryReservation,
+}
+
+struct Demand<'a, 'plan> {
+    relation: &'a Relation<'plan>,
+    fields: Vec<&'a str>,
+}
+
+impl FieldProjection {
+    fn prepare(
+        env: &SourceExecutionEnv<'_>,
+        demand: Demand<'_, '_>,
+    ) -> Result<Option<Self>, QueryError> {
+        let count = demand.fields.len();
+        if count == 0 || count == demand.relation.schema.fields.len() {
+            return Ok(None);
+        }
+        let names_bytes = demand
+            .fields
+            .iter()
+            .try_fold(0, |bytes, name| add(bytes, name.len()))?;
+        // The field list and point selection stay live through execution.
+        // The driver scan may also clone the list and build a cursor's set.
+        let copies = add(
+            mul(2, mul(count, size_of::<String>())?)?,
+            mul(2, hash_table_bytes::<String>(count)?)?,
+        )?;
+        let memory = env
+            .controls
+            .reserve_query_memory(add(copies, mul(4, names_bytes)?)?)?;
+        let fields: Vec<_> = demand.fields.into_iter().map(str::to_owned).collect();
+        let storage_fields = fields.iter().cloned().collect();
+        Ok(Some(Self {
+            fields,
+            storage_fields,
+            _memory: memory,
+        }))
+    }
+}
+
+impl Relation<'_> {
+    pub(super) fn decode(&self) -> RowDecode {
+        self.projection
+            .as_ref()
+            .map_or(RowDecode::Full, |projection| {
+                RowDecode::Projected(projection.fields.clone())
+            })
+    }
+
+    pub(super) fn scan_field_count(&self) -> usize {
+        self.projection
+            .as_ref()
+            .map_or(self.schema.fields.len(), |projection| {
+                projection.fields.len()
+            })
+    }
+
+    pub(super) fn read_indexed(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        id: &str,
+        visit: impl FnOnce(BatchRow) -> Result<(), QueryError>,
+    ) -> Result<(), QueryError> {
+        let midge = &env.cassie.midge;
+        let controls = env.controls.storage_request();
+        let source = if let Some(projection) = &self.projection {
+            midge.get_projected_retrieval_document_with_request(
+                self.collection,
+                id,
+                &projection.storage_fields,
+                &controls,
+            )?
+        } else {
+            midge.get_retrieval_document_with_request(self.collection, id, &controls)?
+        };
+        if let Some(source) = source {
+            let (document, _memory) = source.into_parts();
+            let row = self.project(env, &document)?;
+            if self.accepts(env, &row)? {
+                visit(row)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Chain<'_> {
+    pub(super) fn project_fields(
+        &mut self,
+        env: &SourceExecutionEnv<'_>,
+        plan: &LogicalPlan,
+    ) -> Result<(), QueryError> {
+        if !plan.distinct_on.is_empty() {
+            return Ok(());
+        }
+        let relations =
+            std::iter::once(&self.first).chain(self.probes.iter().map(|probe| &probe.relation));
+        let bookkeeping = relations.clone().try_fold(0, |bytes, relation| {
+            add(
+                bytes,
+                add(
+                    size_of::<Demand<'_, '_>>() + size_of::<Option<FieldProjection>>(),
+                    mul(relation.schema.fields.len(), size_of::<&str>())?,
+                )?,
+            )
+        })?;
+        let _scratch = env.controls.reserve_query_memory(bookkeeping)?;
+        let mut demand: Vec<_> = relations
+            .map(|relation| Demand {
+                relation,
+                fields: Vec::with_capacity(relation.schema.fields.len()),
+            })
+            .collect();
+        let mut require = |column: &str| require_field(env, &mut demand, column);
+        for probe in &self.probes {
+            if !require(probe.left)? || !require(probe.right)? {
+                return Ok(());
+            }
+        }
+        if !query_fields(plan, &mut require)? {
+            return Ok(());
+        }
+        let mut projections = demand
+            .into_iter()
+            .map(|fields| FieldProjection::prepare(env, fields))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter();
+        self.first.projection = projections.next().flatten();
+        for (probe, projection) in self.probes.iter_mut().zip(projections) {
+            probe.relation.projection = projection;
+        }
+        Ok(())
+    }
+}
+
+fn require_field(
+    env: &SourceExecutionEnv<'_>,
+    demand: &mut [Demand<'_, '_>],
+    column: &str,
+) -> Result<bool, QueryError> {
+    let _scratch = env
+        .controls
+        .reserve_query_memory(scan::identifier_scratch_bytes(column.len(), None)?)?;
+    let Ok(path) = ColumnIdentifierPath::parse(column) else {
+        return Ok(false);
+    };
+    let Some(qualifier) = path.namespace_qualifier() else {
+        return Ok(false);
+    };
+    let Some(input) = demand
+        .iter_mut()
+        .find(|input| input.relation.qualifier == qualifier)
+    else {
+        return Ok(false);
+    };
+    let key = path.field_lookup_key();
+    let Some(field) = input.relation.schema.fields.iter().find(|field| {
+        field.name == key && ColumnIdentifierPath::stored_field_key(&field.name) == key
+    }) else {
+        return Ok(false);
+    };
+    if !matches!(
+        field.data_type,
+        DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Boolean | DataType::Text
+    ) {
+        return Ok(false);
+    }
+    if !input.fields.contains(&field.name.as_str()) {
+        input.fields.push(&field.name);
+    }
+    Ok(true)
+}
+
+fn query_fields(
+    plan: &LogicalPlan,
+    require: &mut impl FnMut(&str) -> Result<bool, QueryError>,
+) -> Result<bool, QueryError> {
+    for item in &plan.projection {
+        let supported = match item {
+            SelectItem::Column { name, .. } => require(name)?,
+            SelectItem::Function { function, .. } => function_fields(function, require)?,
+            SelectItem::Expr { expr, .. } => expression_fields(expr, require)?,
+            SelectItem::Wildcard | SelectItem::WindowFunction { .. } => false,
+        };
+        if !supported {
+            return Ok(false);
+        }
+    }
+    for expression in plan
+        .filter
+        .iter()
+        .chain(&plan.group_by)
+        .chain(plan.having.iter())
+    {
+        if !expression_fields(expression, require)? {
+            return Ok(false);
+        }
+    }
+    for order in &plan.order {
+        // The sorter resolves an output alias before consulting base rows.
+        // The matching select item was already inspected above.
+        if crate::executor::sort::alias_item(&order.expr, &plan.projection).is_none()
+            && !expression_fields(&order.expr, require)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn function_fields(
+    function: &FunctionCall,
+    require: &mut impl FnMut(&str) -> Result<bool, QueryError>,
+) -> Result<bool, QueryError> {
+    let count_star = function.name.eq_ignore_ascii_case("count")
+        && matches!(function.args.as_slice(), [Expr::Column(field)] if field == "*");
+    let args = if count_star {
+        &[]
+    } else {
+        function.args.as_slice()
+    };
+    for expression in args
+        .iter()
+        .chain(function.filter.as_deref())
+        .chain(function.order_by.iter().map(|order| &order.expr))
+    {
+        if !expression_fields(expression, require)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn expression_fields(
+    expression: &Expr,
+    require: &mut impl FnMut(&str) -> Result<bool, QueryError>,
+) -> Result<bool, QueryError> {
+    match expression {
+        Expr::Column(name) => require(name),
+        Expr::Function(function) => function_fields(function, require),
+        Expr::Exists(_) | Expr::Subquery(_) => Ok(false),
+        _ => {
+            let mut result = Ok(true);
+            expression.for_each_child(|child| {
+                if matches!(result, Ok(true)) {
+                    result = expression_fields(child, require);
+                }
+            });
+            result
+        }
+    }
+}

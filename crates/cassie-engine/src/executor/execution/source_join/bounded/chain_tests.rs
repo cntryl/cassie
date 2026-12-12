@@ -158,6 +158,150 @@ fn should_prune_indexed_dimensions_before_grouping_the_joined_facts() {
     assert_eq!(after.index_seek_scans - before.index_seek_scans, 8);
 }
 
+fn indexed_facts_fixture() -> (Cassie, CassieSession) {
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE chain_indexed_facts (
+            id INTEGER PRIMARY KEY, region_id INTEGER NOT NULL,
+            day_id INTEGER NOT NULL, category_id INTEGER NOT NULL, net INTEGER NOT NULL)",
+        "CREATE TABLE chain_categories (id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
+        "CREATE INDEX chain_fact_region_day ON chain_indexed_facts (region_id, day_id)",
+        "INSERT INTO chain_categories VALUES (1, 'hardware'), (2, 'services')",
+        "INSERT INTO chain_indexed_facts VALUES
+            (1, 1, 9, 1, 101), (2, 1, 10, 1, 5), (3, 1, 10, 1, 7),
+            (4, 1, 12, 2, 11), (5, 1, 13, 2, 103), (6, 2, 11, 1, 107)",
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("seed indexed facts");
+    }
+    (cassie, session)
+}
+
+#[test]
+fn should_read_only_the_composite_integer_range_in_an_aliased_grouped_join() {
+    // Arrange
+    let (cassie, session) = indexed_facts_fixture();
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE INDEX chain_fact_region ON chain_indexed_facts (region_id)",
+            vec![],
+        )
+        .expect("competing leading-key index");
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            "SELECT c.label, SUM(f.net)
+             FROM chain_indexed_facts AS f
+             JOIN chain_categories AS c ON c.id = f.category_id
+             WHERE f.region_id = 1 AND f.day_id BETWEEN 10 AND 12
+             GROUP BY c.label ORDER BY c.label",
+            vec![],
+        )
+        .expect("category report");
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![Value::String("hardware".into()), Value::Int64(12)],
+            vec![Value::String("services".into()), Value::Int64(11)],
+        ]
+    );
+    assert_eq!(after.range_scans - before.range_scans, 1);
+    assert_eq!(after.last_index_scan_rows, 3);
+    assert_eq!(after.collection_scan_rows, before.collection_scan_rows);
+}
+
+#[test]
+fn should_read_only_the_nonunique_integer_prefix_in_an_aliased_grouped_join() {
+    // Arrange
+    let (cassie, session) = indexed_facts_fixture();
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            "SELECT c.label, SUM(f.net)
+             FROM chain_indexed_facts AS f
+             JOIN chain_categories AS c ON c.id = f.category_id
+             WHERE f.region_id = 1
+             GROUP BY c.label ORDER BY c.label",
+            vec![],
+        )
+        .expect("region report");
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![Value::String("hardware".into()), Value::Int64(113)],
+            vec![Value::String("services".into()), Value::Int64(114)],
+        ]
+    );
+    assert_eq!(after.prefix_scans - before.prefix_scans, 1);
+    assert_eq!(after.last_index_scan_rows, 5);
+    assert_eq!(after.collection_scan_rows, before.collection_scan_rows);
+}
+
+#[test]
+fn should_keep_floating_sum_in_source_row_order_when_anchored_by_a_range() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE chain_float_facts (
+            id INTEGER PRIMARY KEY, region_id INTEGER NOT NULL,
+            day_id INTEGER NOT NULL, category_id INTEGER NOT NULL, amount FLOAT NOT NULL)",
+        "CREATE TABLE chain_float_categories (id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
+        "INSERT INTO chain_float_categories VALUES (1, 'hardware')",
+        "INSERT INTO chain_float_facts VALUES
+            (1, 1, 10, 1, 1e20), (2, 1, 12, 1, -1e20), (3, 1, 11, 1, 1)",
+    ] {
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("seed floats");
+    }
+    let query = "SELECT c.label, SUM(f.amount)
+                 FROM chain_float_facts AS f
+                 JOIN chain_float_categories AS c ON c.id = f.category_id
+                 WHERE f.region_id = 1 AND f.day_id BETWEEN 10 AND 12
+                 GROUP BY c.label ORDER BY c.label";
+    let scanned = cassie
+        .execute_sql(&session, query, vec![])
+        .expect("source scan");
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE INDEX chain_float_range ON chain_float_facts (region_id, day_id)",
+            vec![],
+        )
+        .expect("publish composite index");
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let indexed = cassie
+        .execute_sql(&session, query, vec![])
+        .expect("indexed source");
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(
+        scanned.rows(),
+        &[vec![Value::String("hardware".into()), Value::Float64(1.0)]]
+    );
+    assert_eq!(indexed.rows(), scanned.rows());
+    assert_eq!(after.range_scans - before.range_scans, 1);
+    assert_eq!(after.last_index_scan_rows, 3);
+    assert_eq!(after.collection_scan_rows, before.collection_scan_rows);
+}
+
 #[test]
 fn should_leave_sessionless_executor_calls_on_the_ordinary_join_path() {
     // Arrange

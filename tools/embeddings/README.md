@@ -84,6 +84,11 @@ results, including per-query recall and latency, are written to
 separately and exact fallbacks never count as ANN evidence. Peak query memory is the
 process peak of one configuration (index plus metric), shared by its filter rows.
 
+The JSON and console `fallback_rate` is zero for a requested `exact` search. For an
+indexed configuration it is the fraction of queries in the filter and split that used
+exact search. Both `ann` and `exact_fallback` rows report that same fraction. A plan that
+uses exact search for every query reports one, even when no ANN execution was attempted.
+
 ### Post-index maintenance
 
 Each configuration starts from a fresh copy of the same local-disk base. After index

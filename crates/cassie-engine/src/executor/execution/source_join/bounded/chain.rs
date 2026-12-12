@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::catalog::{CollectionSchema, IndexMeta};
 use crate::executor::retained_memory::add;
 use crate::midge::adapter::{DocumentRef, RowDecode, RowTraversal, ScalarIndexScanRequest};
+use crate::midge::fulltext::FulltextRequestReads;
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
 use crate::runtime::{ExplainPhase, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, TransactionIsolation};

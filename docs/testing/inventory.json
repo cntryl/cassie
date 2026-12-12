@@ -408021,7 +408021,7 @@
       "role": "test_module",
       "action": "split_by_contract",
       "lines": 998,
-      "sha256": "dd07011ac59a8710d90bdef843245f18ed351327c129ad11914ab0b8039cbf45",
+      "sha256": "3e69fa25c2e162669540b85c1bf7844964767af6d00e982e7bb6560cfc83460c",
       "test_declarations": 39,
       "registered_suites": [
         "vector_embeddings"

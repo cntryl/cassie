@@ -8,6 +8,7 @@ use cassie_core::types::{DataType, FieldSchema, Schema};
 use super::{CassieError, Midge, RowDecode};
 
 mod row_store;
+mod typed_pages;
 
 #[test]
 fn should_reserve_sparse_column_store_json_before_decoding_a_compact_field() {

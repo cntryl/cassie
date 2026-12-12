@@ -245,12 +245,172 @@ mod tests {
 
     use crate::config::CassieRuntimeLimits;
     use crate::midge::adapter::query_scan_control_test_guard;
-    use crate::types::Schema;
+    use crate::runtime::QueryCancellationHandle;
+    use crate::types::{DataType, FieldSchema, Schema};
 
     use super::{
-        staged_document_retained_bytes, AccountedDocument, CassieError, DocumentRef, Midge,
-        QueryExecutionControls, RowDecode, SessionRowCursor, StagedProjection,
+        staged_document_retained_bytes, AccountedDocument, CassieError, CassieSession, DocumentRef,
+        Midge, QueryExecutionControls, RowDecode, SessionRowCursor, StagedProjection,
     };
+
+    const TABLE: &str = "typed_session";
+
+    fn typed_fixture() -> Midge {
+        let midge = Midge::new_in_memory("postgres").expect("memory fixture");
+        midge.ensure_families_ready().expect("families");
+        midge
+            .create_collection(
+                TABLE,
+                Schema {
+                    fields: vec![FieldSchema {
+                        name: "label".to_owned(),
+                        data_type: DataType::Text,
+                        nullable: true,
+                    }],
+                },
+            )
+            .expect("table");
+        for (id, value) in [("b", "before"), ("c", "removed"), ("z", "last")] {
+            midge
+                .put_document(
+                    TABLE,
+                    Some(id.to_owned()),
+                    serde_json::json!({"label":value}),
+                )
+                .expect("persisted");
+        }
+        midge
+    }
+
+    fn typed_cursor(
+        midge: &Midge,
+        session: Option<&CassieSession>,
+        controls: &QueryExecutionControls,
+    ) -> SessionRowCursor {
+        let decode = RowDecode::ProjectedHistorical(vec!["label".to_owned()]);
+        let source = midge
+            .open_row_cursor(TABLE, decode.clone())
+            .expect("open")
+            .expect("heap");
+        SessionRowCursor::new(session, TABLE, source, decode, controls).expect("session cursor")
+    }
+
+    #[test]
+    fn should_merge_the_original_staged_changes_across_typed_page_requests() {
+        // Arrange
+        let _guard = query_scan_control_test_guard();
+        let midge = typed_fixture();
+        let controls =
+            QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+        let session = CassieSession::new("postgres".to_owned(), None);
+        session.begin_transaction(None).expect("transaction");
+        for (id, value) in [("a", "earlier"), ("b", "updated"), ("d", "later")] {
+            session
+                .stage_document_write(
+                    TABLE,
+                    id.to_owned(),
+                    serde_json::json!({"label":value, "other":1}),
+                )
+                .expect("stage");
+        }
+        session
+            .stage_document_delete(TABLE, "c".to_owned())
+            .expect("delete");
+        let mut cursor = typed_cursor(&midge, Some(&session), &controls);
+
+        // Act
+        let first = cursor
+            .next_typed_documents(&midge, 1, &controls)
+            .expect("first");
+        let pending = cursor
+            .persisted_pending
+            .as_ref()
+            .map(|row| row.id().to_owned());
+        session
+            .stage_document_delete(TABLE, "b".to_owned())
+            .expect("later change");
+        let rest = cursor
+            .next_typed_documents(&midge, 4, &controls)
+            .expect("rest");
+        let end = cursor
+            .next_typed_documents(&midge, 1, &controls)
+            .expect("EOF");
+
+        // Assert
+        assert_eq!(pending.as_deref(), Some("b"));
+        assert_eq!((first.len(), rest.len(), end.len()), (1, 3, 0));
+        for (row, (id, value)) in first.iter().chain(&rest).zip([
+            ("a", "earlier"),
+            ("b", "updated"),
+            ("d", "later"),
+            ("z", "last"),
+        ]) {
+            assert_eq!(row.id(), id);
+            assert_eq!(row.document().payload, serde_json::json!({"label":value}));
+        }
+        drop((cursor, first, rest));
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    #[test]
+    fn should_consume_a_pending_session_row_before_a_direct_typed_batch() {
+        // Arrange
+        let _guard = query_scan_control_test_guard();
+        let midge = typed_fixture();
+        let controls =
+            QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+        let mut cursor = typed_cursor(&midge, None, &controls);
+        cursor.persisted_pending = cursor
+            .persisted
+            .next_accounted_document(&midge, &controls.storage_request())
+            .expect("lookahead");
+        let before = midge.query_scan_entries_for_diagnostics();
+
+        // Act
+        let first = cursor
+            .next_typed_documents(&midge, 1, &controls)
+            .expect("pending");
+        let visits = midge.query_scan_entries_for_diagnostics() - before;
+        let tail = cursor
+            .next_typed_documents(&midge, 2, &controls)
+            .expect("remaining");
+
+        // Assert
+        assert_eq!(first[0].id(), "b");
+        assert_eq!(visits, 0);
+        assert_eq!([tail[0].id(), tail[1].id()], ["c", "z"]);
+        drop((cursor, first, tail));
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    #[test]
+    fn should_leave_zero_typed_demand_untouched_even_after_cancellation() {
+        // Arrange
+        let _guard = query_scan_control_test_guard();
+        let midge = typed_fixture();
+        let handle = QueryCancellationHandle::new();
+        let controls = QueryExecutionControls::with_cancellation(
+            &CassieRuntimeLimits::default(),
+            Instant::now(),
+            handle.clone(),
+        );
+        let mut cursor = typed_cursor(&midge, None, &controls);
+        let before = midge.query_scan_entries_for_diagnostics();
+        handle.cancel();
+
+        // Act
+        let empty = cursor
+            .next_typed_documents(&midge, 0, &controls)
+            .expect("no-op");
+        let positive = cursor.next_typed_documents(&midge, 1, &controls);
+
+        // Assert
+        assert_eq!(empty.len(), 0);
+        assert!(matches!(positive, Err(CassieError::QueryCanceled)));
+        assert_eq!(midge.query_scan_entries_for_diagnostics(), before);
+        drop(cursor);
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
 
     #[test]
     fn should_return_session_cursor_pages_without_unaccounted_spare_document_slots() {

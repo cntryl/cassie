@@ -404,6 +404,78 @@ mod tests {
     use crate::types::{FieldSchema, Schema};
 
     #[test]
+    fn should_bound_heap_transport_by_typed_demand_before_converting_rows() {
+        // Arrange
+        let _guard = crate::midge::adapter::query_scan_control_test_guard();
+        let cassie =
+            Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
+                .expect("memory fixture");
+        cassie.startup().expect("bootstrap");
+        let session = cassie.create_session("root", None);
+        cassie
+            .execute_sql(
+                &session,
+                "CREATE TABLE typed_demand (id TEXT PRIMARY KEY, n BIGINT) USING heap",
+                vec![],
+            )
+            .expect("create");
+        let values = (0..=256)
+            .map(|row| format!("('{row:03}',{row})"))
+            .collect::<Vec<_>>()
+            .join(",");
+        cassie
+            .execute_sql(
+                &session,
+                &format!("INSERT INTO typed_demand VALUES {values}"),
+                vec![],
+            )
+            .expect("seed");
+        let controls = cassie.runtime.query_controls(std::time::Instant::now());
+        let mut stream = TypedScanStream::open(
+            &cassie,
+            Some(&session),
+            "typed_demand",
+            &["n".to_owned()],
+            &controls,
+        )
+        .expect("open")
+        .expect("typed");
+        let visits = cassie.midge.query_scan_entries_for_diagnostics();
+        let reads = cassie.runtime.snapshot().storage.data.reads;
+
+        // Act
+        let zero = stream.next_batch_bounded(0).expect("zero");
+        let first = stream
+            .next_batch_bounded(257)
+            .expect("bounded")
+            .expect("first");
+        let first_visits = cassie.midge.query_scan_entries_for_diagnostics() - visits;
+        let last = stream.next_batch_bounded(1).expect("single").expect("last");
+        let end = stream.next_batch_bounded(256).expect("end");
+
+        // Assert
+        assert!(zero.is_none());
+        assert_eq!(first_visits, 256);
+        assert_eq!(first.len(), 256);
+        for row in 0..first.len() {
+            assert_eq!(
+                first.value(0, row).expect("value"),
+                Value::Int64(i64::try_from(row).expect("index"))
+            );
+        }
+        assert_eq!(last.len(), 1);
+        assert_eq!(last.value(0, 0).expect("tail"), Value::Int64(256));
+        assert!(end.is_none());
+        assert_eq!(
+            cassie.midge.query_scan_entries_for_diagnostics() - visits,
+            257
+        );
+        assert_eq!(cassie.runtime.snapshot().storage.data.reads - reads, 2);
+        drop((first, last, stream));
+        assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+
+    #[test]
     fn should_retain_validated_encoded_backing_after_advancing_the_scan() {
         // Arrange
         let _scan_control_guard = crate::midge::adapter::query_scan_control_test_guard();

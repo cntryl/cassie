@@ -91,8 +91,8 @@ respectively.
 
 The registry classifies `relevance_cranfield`, `tier3_application_queries`,
 `tier3_replay_durability` and `tier4_pgwire_fixture_profile` as diagnostics.
-The smoke workflow compiles
-those targets and the measurement workflows leave them for direct Cargo runs.
+The smoke workflow compiles those targets and the measurement workflows
+leave them for direct Cargo runs.
 
 The product workflow is manually dispatched from `main` on the same Linux
 arm64 runner. It runs non-vector owners serially. A vector run selects one of
@@ -139,7 +139,8 @@ Compare `first_work` and `repeat_work` for the first request and final warm
 sample. `sample_work` follows the order of `samples_ns`. The benchmark
 captures access, plan-cache, join and storage counters immediately around
 each statement, outside the timer. A join strategy requires a positive
-execution delta. Memory comes from that request's tracker. Storage reads
+execution delta and reports the last strategy within that statement.
+Memory comes from that request's tracker. Storage reads
 count runtime storage operations. SQL result caching is disabled.
 
 Use the same filter, storage mode, budget and sample counts before and

@@ -12,7 +12,7 @@ use workloads::ground_truth::{
 };
 use workloads::manifest::{embeddings_dir, in_tenant, tenant_bucket, Manifest, README_HINT};
 use workloads::product_selection;
-use workloads::statistics::{mean, percentile};
+use workloads::statistics::{fallback_rate, mean, percentile};
 use workloads::vector_file::{
     decode_f32_rows, hex, read_f32_rows, read_lines, sha256_file, verify_checksum,
 };
@@ -822,6 +822,22 @@ fn should_round_trip_ground_truth_through_its_cache_text() {
     // Assert
     assert_eq!(decoded, truths);
     assert!(decode_truths("not-a-number 1 2").is_err());
+}
+
+#[test]
+fn should_report_zero_fallback_for_requested_exact_search() {
+    // Arrange
+    let rate = |kind, count| fallback_rate(kind, count, 3);
+
+    // Act
+    let no_fallback = [rate("exact", 3), rate("ann", 3)];
+    let mixed = [rate("ann", 2), rate("exact_fallback", 1)];
+    let planned = rate("exact_fallback", 3);
+
+    // Assert
+    assert_eq!(no_fallback.map(f64::to_bits), [0; 2]);
+    assert_eq!(mixed.map(f64::to_bits), [(1.0_f64 / 3.0).to_bits(); 2]);
+    assert!((planned - 1.0).abs() < f64::EPSILON);
 }
 
 #[test]

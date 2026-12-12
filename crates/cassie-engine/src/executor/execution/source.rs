@@ -642,6 +642,9 @@ fn load_source_batches(
         {
             return Ok(joined);
         }
+        if let Some(joined) = source_join::try_execute_indexed_join_chain(env, plan)? {
+            return Ok(joined);
+        }
     }
     // A lateral body keeps its own qualifiers (the binder only strips them
     // when no outer row is combined in), so its rows need qualified aliases.

@@ -256,6 +256,11 @@ name = "vector_embeddings"
 path = "tests/vector_embeddings.rs"
 
 [[bench]]
+name = "tier3_application_queries"
+harness = false
+path = "benches/tier3_application_queries.rs"
+
+[[bench]]
 name = "tier3_replay_durability"
 harness = false
 path = "benches/tier3_replay_durability.rs"

@@ -30,6 +30,31 @@ pub(super) fn decode_covering_fields(
     Ok(fields)
 }
 
+// An ID-only visitor has already preflighted the complete record size. The
+// size walk alone does not validate UTF-8 or floats. Leave anything other
+// than complete integer fields to the ordinary decoder.
+pub(super) fn integer_covering_fields(bytes: &[u8]) -> bool {
+    let mut cursor = Cursor::new(bytes);
+    if cursor.expect(MAGIC).is_err() {
+        return false;
+    }
+    let Ok(count) = cursor.usize() else {
+        return false;
+    };
+    for _ in 0..count {
+        let Ok(name) = cursor.usize().and_then(|len| cursor.take(len)) else {
+            return false;
+        };
+        if std::str::from_utf8(name).is_err()
+            || !matches!(cursor.byte(), Ok(3 | 4))
+            || cursor.take(size_of::<u64>()).is_err()
+        {
+            return false;
+        }
+    }
+    cursor.finish().is_ok()
+}
+
 pub(super) fn covering_fields_retained_bytes(bytes: &[u8]) -> Result<usize, CassieError> {
     let mut cursor = Cursor::new(bytes);
     cursor.expect(MAGIC)?;
@@ -259,6 +284,33 @@ fn checked_retained_add(left: usize, right: usize) -> Result<usize, CassieError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_recognize_only_fully_validated_integer_covering_fields() {
+        // Arrange
+        let signed = encode_covering_fields(&BTreeMap::from([
+            ("é".repeat(70), serde_json::json!(i64::MIN)),
+            ("count".into(), serde_json::json!(u64::MAX)),
+        ]));
+        let mut trailing = signed.clone();
+        trailing.push(0);
+        let other: &[&[u8]] = &[
+            b"SIC1\x01\x01\xff\x03\x00\x00\x00\x00\x00\x00\x00\x00",
+            b"SIC1\x01\x01n\x05\x40\x00\x00\x00\x00\x00\x00\x00",
+            b"SIC1\x01\x01n\x07\x00",
+            b"SIC1\x01\x01n\x00",
+            &signed[..signed.len() - 1],
+            &trailing,
+        ];
+
+        // Act
+        let accepted = integer_covering_fields(&signed);
+        let admitted_other = other.iter().any(|record| integer_covering_fields(record));
+
+        // Assert
+        assert!(accepted);
+        assert!(!admitted_other);
+    }
 
     #[test]
     fn should_roundtrip_compact_covering_values_without_row_identity() {

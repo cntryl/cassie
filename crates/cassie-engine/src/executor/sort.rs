@@ -336,7 +336,7 @@ pub(crate) fn maintain_top_k_kernel(
 
 /// Resolves an ORDER BY reference to a projection alias into the aliased
 /// expression.
-fn alias_item<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Option<&'a SelectItem> {
+pub(crate) fn alias_item<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Option<&'a SelectItem> {
     let Expr::Column(alias) = expr else {
         return None;
     };

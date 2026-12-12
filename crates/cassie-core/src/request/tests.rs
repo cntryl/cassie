@@ -129,6 +129,73 @@ fn should_keep_shared_memory_charged_until_its_retained_lease_drops() {
 }
 
 #[test]
+fn should_count_only_final_budget_refusals_on_the_owning_request() {
+    // Arrange
+    use super::MemoryDenialObservation;
+    use std::sync::Arc;
+
+    let pool = RequestMemory::new(7);
+    let request = RequestMemory::with_shared_budget(6, &pool);
+    let other = RequestMemory::with_shared_budget(7, &pool);
+    let observation = Arc::new(MemoryDenialObservation::default());
+    request.observe_denials(&observation);
+    let mut lease = request.reserve(4).expect("initial admission");
+    let held = other.reserve(3).expect("fill pool");
+    let initial = request.budget_refusal_revision();
+
+    // Act
+    other.reserve(1).expect_err("unrelated request");
+    let unaffected = request.budget_refusal_revision();
+    lease.try_grow(1).expect_err("shared refusal");
+    let shared = request.budget_refusal_revision();
+    drop(held);
+    lease.try_grow(2).expect("remaining local allowance");
+    let admitted = request.budget_refusal_revision();
+    let local = lease.try_sibling(1).expect_err("local refusal");
+    let final_revision = request.budget_refusal_revision();
+
+    // Assert
+    assert_eq!(initial, unaffected);
+    assert_eq!(shared, initial + 1);
+    assert_eq!(admitted, shared);
+    assert_eq!(final_revision, shared + 1);
+    assert_eq!(observation.snapshot().expect("EXPLAIN denial").error, local);
+    assert_eq!(other.budget_refusal_revision(), 1);
+    assert_eq!(pool.budget_refusal_revision(), 0);
+    drop(lease);
+    assert_eq!(pool.current_bytes(), 0);
+}
+
+#[test]
+fn should_exclude_arithmetic_overflow_from_budget_refusals() {
+    // Arrange
+    use super::RequestMemoryRefusal;
+
+    let pool = RequestMemory::new(usize::MAX);
+    let request = RequestMemory::with_shared_budget(usize::MAX, &pool);
+    let held = pool.reserve(1).expect("one byte");
+
+    // Act
+    let shared = request.reserve_classified(usize::MAX);
+    let local = pool.reserve_classified(usize::MAX);
+    drop(held);
+
+    // Assert
+    assert!(matches!(
+        shared,
+        Err(RequestMemoryRefusal::ArithmeticOverflow(_))
+    ));
+    assert!(matches!(
+        local,
+        Err(RequestMemoryRefusal::ArithmeticOverflow(_))
+    ));
+    assert_eq!(pool.budget_refusal_revision(), 0);
+    assert_eq!(request.budget_refusal_revision(), 0);
+    assert_eq!(request.current_bytes(), 0);
+    assert_eq!(pool.current_bytes(), 0);
+}
+
+#[test]
 fn should_leave_reservation_totals_unchanged_on_refused_growth() {
     // Arrange
     let shared = RequestMemory::new(9);
@@ -232,6 +299,7 @@ fn should_reclaim_optional_owners_only_on_shared_budget_pressure() {
     assert!(cached.lock().expect("cache lock").is_none());
     assert_eq!(shared.current_bytes(), 5);
     assert_eq!(query.current_bytes(), admitted.bytes());
+    assert_eq!(query.budget_refusal_revision(), 0);
 }
 
 #[test]

@@ -256,6 +256,7 @@ pub struct RequestMemoryTracker {
     used: AtomicUsize,
     admitted: AtomicUsize,
     peak: AtomicUsize,
+    budget_refusals: AtomicUsize,
     shared: Option<Arc<RequestMemoryTracker>>,
     pressure_reclaimer: std::sync::OnceLock<MemoryPressureReclaimer>,
     denial: std::sync::OnceLock<std::sync::Mutex<std::sync::Weak<MemoryDenialObservation>>>,
@@ -307,6 +308,7 @@ impl RequestMemory {
             used: AtomicUsize::new(0),
             admitted: AtomicUsize::new(0),
             peak: AtomicUsize::new(0),
+            budget_refusals: AtomicUsize::new(0),
             shared,
             pressure_reclaimer: std::sync::OnceLock::new(),
             denial: std::sync::OnceLock::new(),
@@ -332,6 +334,15 @@ impl RequestMemory {
             .get_or_init(std::sync::Mutex::default)
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::downgrade(observation);
+    }
+
+    /// Changes on a final local or shared lease refusal for this request.
+    /// A serial operator can compare revisions across its own fallible work
+    /// without replacing the statement's optional diagnostic observer.
+    #[must_use]
+    #[doc(hidden)]
+    pub fn budget_refusal_revision(&self) -> usize {
+        self.0.budget_refusals.load(Ordering::Acquire)
     }
 
     /// Creates a standalone lease, used when a bounded owner outlives its request controls.
@@ -613,6 +624,12 @@ fn reserve_tracker_memory(
     bytes: usize,
 ) -> Result<(), RequestMemoryRefusal> {
     try_reserve_tracker_memory(tracker, bytes).inspect_err(|refusal| {
+        if matches!(
+            refusal,
+            RequestMemoryRefusal::LocalLimit(_) | RequestMemoryRefusal::Shared(_)
+        ) {
+            tracker.budget_refusals.fetch_add(1, Ordering::Release);
+        }
         if let Some(observation) = tracker.denial.get().and_then(|slot| {
             slot.lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -652,7 +669,10 @@ fn try_reserve_tracker_memory(
         .map(|shared| try_reserve_tracker_memory(shared, bytes))
     {
         tracker.used.fetch_sub(bytes, Ordering::AcqRel);
-        return Err(RequestMemoryRefusal::Shared(error.into_budget_error()));
+        return Err(match error {
+            RequestMemoryRefusal::LocalLimit(limit) => RequestMemoryRefusal::Shared(limit),
+            other => other,
+        });
     }
     Ok(())
 }

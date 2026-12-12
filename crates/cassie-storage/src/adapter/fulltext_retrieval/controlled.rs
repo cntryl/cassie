@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cntryl_midge::Query;
 
@@ -518,6 +518,33 @@ impl Midge {
         id: &str,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
+        self.get_retrieval_document_projecting(collection, id, None, controls)
+    }
+
+    /// Read only the selected plain storage field names from an indexed row.
+    /// Uses the same statement view, row marker and legacy key fallback as the
+    /// full retrieval read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an interruption, resource-limit, or storage error when the requested read fails.
+    pub fn get_projected_retrieval_document_with_request(
+        &self,
+        collection: &str,
+        id: &str,
+        fields: &HashSet<String>,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
+        self.get_retrieval_document_projecting(collection, id, Some(fields), controls)
+    }
+
+    fn get_retrieval_document_projecting(
+        &self,
+        collection: &str,
+        id: &str,
+        projection: Option<&HashSet<String>>,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
         controls.check_interruption()?;
         let collection = self.canonical_collection_name(collection);
         let row_schema = self.row_schema(&collection)?;
@@ -537,7 +564,9 @@ impl Midge {
             )?;
             let mut memory = controls.reserve(initial_bytes)?;
             let mut payload = serde_json::Map::new();
-            for field in row_schema.fields.iter().filter(|field| !field.retired) {
+            for field in row_schema.fields.iter().filter(|field| {
+                !field.retired && projection.is_none_or(|fields| fields.contains(&field.name))
+            }) {
                 controls.check_interruption()?;
                 let field_key = super::super::key_encoding::column_store_field_key(
                     row_schema.relation_id,
@@ -585,7 +614,7 @@ impl Midge {
         }
 
         let tx = self.begin_data_readonly_tx_for(&collection)?;
-        self.read_row_store_document(&tx, &collection, &row_schema, id, controls)
+        self.read_row_store_document(&tx, &collection, &row_schema, id, projection, controls)
     }
 
     fn read_row_store_document(
@@ -594,6 +623,7 @@ impl Midge {
         collection: &str,
         row_schema: &RowSchema,
         id: &str,
+        projection: Option<&HashSet<String>>,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
         let row_key = Self::row_key(row_schema.relation_id, id);
@@ -612,13 +642,21 @@ impl Midge {
         };
         let retained_bytes = super::super::streaming_scans::provisional_controlled_document_bytes(
             row_schema,
-            None,
+            projection,
             false,
             raw_key_bytes,
             raw.len(),
         )?;
         let memory = controls.reserve(retained_bytes)?;
-        let payload = super::decode_row_with_hooks(row_schema, &raw, tx.value_hooks())?;
+        let payload = match projection {
+            Some(fields) => super::super::decode_projected_row_with_hooks(
+                row_schema,
+                &raw,
+                fields,
+                tx.value_hooks(),
+            )?,
+            None => super::decode_row_with_hooks(row_schema, &raw, tx.value_hooks())?,
+        };
         controls.check_interruption()?;
         Ok(Some(ControlledRetrievalDocument {
             document: DocumentRef {
@@ -648,6 +686,7 @@ impl StatementRowStoreIndex<'_> {
             self.collection,
             &self.schema.value,
             id,
+            None,
             controls,
         )
     }

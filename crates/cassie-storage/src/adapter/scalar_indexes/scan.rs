@@ -4,7 +4,9 @@ use crate::adapter::StorageRequestContext;
 use crate::catalog::IndexMeta;
 use cassie_core::request::accounted::AccountedVec;
 
-use super::codec::{covering_fields_retained_bytes, decode_covering_fields};
+use super::codec::{
+    covering_fields_retained_bytes, decode_covering_fields, integer_covering_fields,
+};
 use super::{CassieError, Midge, ScalarIndexScanHit, ScalarIndexScanRequest};
 use crate::adapter::key_encoding;
 
@@ -51,6 +53,29 @@ impl Midge {
                 id: hit.id,
                 payload: serde_json::Value::Object(hit.fields),
             })
+        })
+    }
+
+    /// Visit only row IDs, keeping the ordinary hit charge and validation order.
+    ///
+    /// # Errors
+    /// Returns index read, request-control, decoding, or visitor errors.
+    #[doc(hidden)]
+    pub fn visit_scalar_index_ids<E: From<CassieError>>(
+        &self,
+        index: &IndexMeta,
+        request: &ScalarIndexScanRequest,
+        controls: &StorageRequestContext<'_>,
+        mut visit: impl FnMut(String) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        self.visit_scalar_entries(index, request, controls, |index, key, raw_value| {
+            let _memory =
+                controls.reserve_query_memory(scalar_index_hit_variable_bytes(key, raw_value)?)?;
+            let id = decode_scalar_index_id(index, key)?;
+            if !raw_value.is_empty() && !integer_covering_fields(raw_value) {
+                decode_covering_fields(raw_value)?;
+            }
+            visit(id)
         })
     }
 
@@ -152,14 +177,17 @@ impl Midge {
     }
 }
 
+fn decode_scalar_index_id(index: &IndexMeta, key: &[u8]) -> Result<String, CassieError> {
+    key_encoding::utf8_last_component(key)
+        .ok_or_else(|| CassieError::Parse(format!("invalid scalar index key for '{}'", index.name)))
+}
+
 fn decode_scalar_index_hit(
     index: &IndexMeta,
     key: &[u8],
     raw_value: &[u8],
 ) -> Result<ScalarIndexScanHit, CassieError> {
-    let id = key_encoding::utf8_last_component(key).ok_or_else(|| {
-        CassieError::Parse(format!("invalid scalar index key for '{}'", index.name))
-    })?;
+    let id = decode_scalar_index_id(index, key)?;
     let fields = if raw_value.is_empty() {
         serde_json::Map::new()
     } else {

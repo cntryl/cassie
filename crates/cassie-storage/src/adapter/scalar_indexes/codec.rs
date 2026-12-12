@@ -30,6 +30,31 @@ pub(super) fn decode_covering_fields(
     Ok(fields)
 }
 
+// An ID-only visitor has already preflighted the complete record size. The
+// size walk alone does not validate UTF-8 or floats. Leave anything other
+// than complete integer fields to the ordinary decoder.
+pub(super) fn integer_covering_fields(bytes: &[u8]) -> bool {
+    let mut cursor = Cursor::new(bytes);
+    if cursor.expect(MAGIC).is_err() {
+        return false;
+    }
+    let Ok(count) = cursor.usize() else {
+        return false;
+    };
+    for _ in 0..count {
+        let Ok(name) = cursor.usize().and_then(|len| cursor.take(len)) else {
+            return false;
+        };
+        if std::str::from_utf8(name).is_err()
+            || !matches!(cursor.byte(), Ok(3 | 4))
+            || cursor.take(size_of::<u64>()).is_err()
+        {
+            return false;
+        }
+    }
+    cursor.finish().is_ok()
+}
+
 pub(super) fn covering_fields_retained_bytes(bytes: &[u8]) -> Result<usize, CassieError> {
     let mut cursor = Cursor::new(bytes);
     cursor.expect(MAGIC)?;

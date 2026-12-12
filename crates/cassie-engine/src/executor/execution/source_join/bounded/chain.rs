@@ -423,13 +423,13 @@ fn visit_index(
     let _key_memory = env.controls.reserve_query_memory(seek.scratch_bytes())?;
     let request = seek.request();
     let mut entries = 0;
-    env.cassie.midge.visit_scalar_index_documents(
+    env.cassie.midge.visit_scalar_index_ids(
         index,
         &request,
         &env.controls.storage_request(),
-        |hit| {
+        |id| {
             entries += 1;
-            relation.read_indexed(env, &hit.id, &mut visit)?;
+            relation.read_indexed(env, &id, &mut visit)?;
             Ok::<_, QueryError>(true)
         },
     )?;

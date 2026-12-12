@@ -108,17 +108,17 @@ impl Anchor {
             .controls
             .reserve_query_memory(self.seek.scratch_bytes())?;
         let mut ids = AccountedVec::<String>::try_new(memory).map_err(CassieError::from)?;
-        env.cassie.midge.visit_scalar_index_documents(
+        env.cassie.midge.visit_scalar_index_ids(
             &self.index,
             &self.seek.request(),
             &env.controls.storage_request(),
-            |hit| {
+            |id| {
                 #[cfg(test)]
                 let _pressure = super::control_tests::at(
                     env.controls,
                     super::control_tests::Step::Collect(ids.len()),
                 )?;
-                ids.try_push_with(hit.id.capacity(), || hit.id)
+                ids.try_push_with(id.capacity(), || id)
                     .map_err(CassieError::from)?;
                 Ok::<_, QueryError>(true)
             },

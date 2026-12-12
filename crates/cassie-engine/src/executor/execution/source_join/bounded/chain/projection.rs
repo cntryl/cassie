@@ -178,11 +178,27 @@ impl Chain<'_> {
     }
 }
 
+// Simple bound identifiers already have their namespace and stored spelling.
+fn simple_qualified_field(column: &str) -> Option<(&str, &str)> {
+    let (qualifier, field) = column.split_once('.')?;
+    let simple = |name: &str| {
+        let mut bytes = name.bytes();
+        bytes
+            .next()
+            .is_some_and(|byte| byte == b'_' || byte.is_ascii_lowercase())
+            && bytes.all(|byte| byte == b'_' || byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    };
+    (simple(qualifier) && simple(field)).then_some((qualifier, field))
+}
+
 fn require_field(
     env: &SourceExecutionEnv<'_>,
     demand: &mut [Demand<'_, '_>],
     column: &str,
 ) -> Result<bool, QueryError> {
+    if let Some((qualifier, key)) = simple_qualified_field(column) {
+        return Ok(include_field(demand, qualifier, key));
+    }
     let _scratch = env
         .controls
         .reserve_query_memory(scan::identifier_scratch_bytes(column.len(), None)?)?;
@@ -192,28 +208,31 @@ fn require_field(
     let Some(qualifier) = path.namespace_qualifier() else {
         return Ok(false);
     };
+    let key = path.field_lookup_key();
+    Ok(ColumnIdentifierPath::stored_field_key(&key) == key
+        && include_field(demand, &qualifier, &key))
+}
+
+fn include_field(demand: &mut [Demand<'_, '_>], qualifier: &str, key: &str) -> bool {
     let Some(input) = demand
         .iter_mut()
         .find(|input| input.relation.qualifier == qualifier)
     else {
-        return Ok(false);
+        return false;
     };
-    let key = path.field_lookup_key();
-    let Some(field) = input.relation.schema.fields.iter().find(|field| {
-        field.name == key && ColumnIdentifierPath::stored_field_key(&field.name) == key
-    }) else {
-        return Ok(false);
+    let Some(field) = input.relation.schema.field(key) else {
+        return false;
     };
     if !matches!(
         field.data_type,
         DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Boolean | DataType::Text
     ) {
-        return Ok(false);
+        return false;
     }
     if !input.fields.contains(&field.name.as_str()) {
         input.fields.push(&field.name);
     }
-    Ok(true)
+    true
 }
 
 fn query_fields(

@@ -158,7 +158,7 @@ fn should_prune_indexed_dimensions_before_grouping_the_joined_facts() {
     assert_eq!(after.index_seek_scans - before.index_seek_scans, 8);
 }
 
-fn indexed_facts_fixture() -> (Cassie, CassieSession) {
+pub(super) fn indexed_facts_fixture() -> (Cassie, CassieSession) {
     let (cassie, session) = fixture();
     for sql in [
         "CREATE TABLE chain_indexed_facts (

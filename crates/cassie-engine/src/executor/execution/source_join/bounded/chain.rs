@@ -33,6 +33,14 @@ use projection::FieldProjection;
 #[path = "chain_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "chain/search_tests.rs"]
+mod search_tests;
+
+#[cfg(test)]
+#[path = "chain/control_tests.rs"]
+mod control_tests;
+
 const MAX_RELATIONS: usize = 8;
 const RESERVATION_OWNER_BYTES: usize = size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>();
 // Same bound as the staged scalar probe: a 64-byte two-ID frame plus one

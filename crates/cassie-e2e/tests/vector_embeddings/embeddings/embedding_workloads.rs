@@ -49,7 +49,8 @@ fn should_split_selected_updates_into_ordered_bounded_batches() {
     let selected = post_index_update::ordinals(100_000);
 
     // Act
-    let ranges = post_index_update::batch_ranges(selected.len());
+    let cap = post_index_update::BatchRows::parse(None).expect("default");
+    let ranges = cap.ranges(selected.len());
     let batches: Vec<_> = ranges
         .iter()
         .map(|range| selected[range.clone()].to_vec())
@@ -58,10 +59,8 @@ fn should_split_selected_updates_into_ordered_bounded_batches() {
 
     // Assert
     assert_eq!(selected.len(), 1_000);
-    assert_eq!(ranges.len(), 10);
-    assert!(ranges
-        .iter()
-        .all(|range| range.len() <= post_index_update::MAX_BATCH_ROWS));
+    assert_eq!(ranges.len(), 40);
+    assert!(ranges.iter().all(|range| range.len() == 25));
     assert_eq!(ranges.first().map(|range| range.start), Some(0));
     assert_eq!(ranges.last().map(|range| range.end), Some(selected.len()));
     assert_eq!(flattened, selected);
@@ -75,8 +74,18 @@ fn should_report_deterministic_post_index_updates_for_every_configuration() {
     let selected = post_index_update::ordinals(1_000);
     let stats = post_index_update::Stats {
         document_count: 1_000,
-        row_count: selected.len(),
-        elapsed_ms: 12.5,
+        execution: post_index_update::Execution {
+            row_count: selected.len(),
+            batch_row_cap: 4,
+            batch_count: 3,
+            elapsed_ms: 12.5,
+        },
+        memory: post_index_update::Memory {
+            configured_storage_memory_budget_bytes: Some(64 << 20),
+            native_memory_configuration: local_memory(),
+            query_memory_budget_bytes: 32 << 30,
+            shared_query_memory_budget_bytes: None,
+        },
         vector_sha256: "a".repeat(64),
         updated_documents_sha256: "d".repeat(64),
     };
@@ -110,6 +119,17 @@ fn should_report_deterministic_post_index_updates_for_every_configuration() {
         assert_eq!(report["post_index_update"]["fraction_percent"], 1.0);
         assert_eq!(report["post_index_update"]["row_count"], 10);
         assert_eq!(report["post_index_update"]["elapsed_ms"], 12.5);
+        assert_eq!(report["post_index_update"]["batch_count"], 3);
+        assert_eq!(report["post_index_update"]["batch_row_cap"], 4);
+        let memory = &report["post_index_update"]["memory"];
+        assert_eq!(memory["configured_storage_memory_budget_bytes"], 64 << 20);
+        assert_eq!(memory["query_memory_budget_bytes"], 32_u64 << 30);
+        assert_eq!(memory["native_memory_configuration"]["mode"], "local");
+        assert_eq!(memory["native_memory_configuration"]["total"], 64 << 20);
+        assert_eq!(
+            memory["native_memory_configuration"]["transaction_pool"],
+            6_710_886
+        );
         assert_eq!(report["post_index_update"]["vector_sha256"], "a".repeat(64));
         assert_eq!(
             report["post_index_update"]["updated_documents_sha256"],
@@ -141,9 +161,9 @@ fn should_bind_post_index_updates_to_the_ingested_ordinal_keys() {
     assert!(sql.starts_with(
         "UPDATE embedding_docs SET embedding = CASE _id WHEN $1 THEN $2 WHEN $3 THEN $4"
     ));
-    assert!(
-        sql.ends_with("WHERE _id IN ($1, $3, $5, $7, $9, $11, $13, $15, $17, $19) RETURNING _id")
-    );
+    assert!(sql.ends_with(
+        "WHERE _id IN ($1, $3, $5, $7, $9, $11, $13, $15, $17, $19) RETURNING _id, embedding"
+    ));
     for (index, ordinal) in ordinals.iter().enumerate() {
         assert_eq!(
             params[index * 2],
@@ -155,6 +175,149 @@ fn should_bind_post_index_updates_to_the_ingested_ordinal_keys() {
         );
     }
     assert!(post_index_update::statement("embedding_docs", &ordinals, &[]).is_err());
+}
+
+fn local_memory() -> cassie_storage::adapter::NativeMemoryConfiguration {
+    cassie_storage::adapter::NativeMemoryConfiguration {
+        mode: "local",
+        total: 64 << 20,
+        memtable_limit: 4 << 20,
+        flush_threshold: 2 << 20,
+        transaction_pool: 6_710_886,
+        cloud_wal_recovery_budget_bytes: None,
+    }
+}
+
+#[test]
+fn should_keep_the_selected_batch_cap_through_the_tail() {
+    // Arrange
+    let bulk = post_index_update::BatchRows::parse(Some("500")).expect("bulk cap");
+    let single = post_index_update::BatchRows::parse(Some("1")).expect("minimum cap");
+
+    // Act
+    let ranges = bulk.ranges(1_000);
+    let partial = bulk.ranges(501);
+
+    // Assert
+    assert_eq!(ranges, [0..500, 500..1_000]);
+    assert_eq!(partial, [0..500, 500..501]);
+    assert_eq!(single.ranges(2), [0..1, 1..2]);
+    assert_eq!(single.ranges(0), []);
+    for invalid in ["", "0", "501", "-1", "25.0", " 25", "auto"] {
+        assert!(post_index_update::BatchRows::parse(Some(invalid)).is_err());
+    }
+}
+
+#[test]
+fn should_reject_misidentified_replacement_vectors_despite_correct_counts() {
+    // Arrange
+    use cassie::types::Value;
+    let ordinals = [0, 99];
+    let vectors = [vec![-0.25, 0.5], vec![0.75, -0.0]];
+    let row = |id: &str, components| vec![Value::String(id.to_owned()), Value::Json(components)];
+    let first = row("0", serde_json::json!(vectors[0]));
+    let last = row("99", serde_json::json!(vectors[1]));
+    let check = |rows: &[Vec<Value>]| post_index_update::verify(rows, &ordinals, &vectors);
+
+    // Act
+    let reordered = check(&[last.clone(), first.clone()]);
+    let incorrect = [
+        first.clone(),
+        row("099", serde_json::json!(vectors[1])),
+        row("99", serde_json::json!(vectors[0])),
+        row("99", serde_json::json!([0.75])),
+        row("99", serde_json::json!([0.75, 0.0])),
+        row("99", serde_json::json!([0.75, null])),
+        vec![Value::Int64(99), Value::Json(serde_json::json!(vectors[1]))],
+        vec![Value::String("99".into())],
+    ];
+
+    // Assert
+    assert_eq!(reordered, Ok(()));
+    for wrong in incorrect {
+        assert!(check(&[first.clone(), wrong]).is_err());
+    }
+    assert!(check(&[first]).is_err());
+}
+
+#[test]
+fn should_verify_committed_vectors_after_index_creation() {
+    // Arrange
+    use cassie::config::{CassieRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig};
+    let mut config = CassieRuntimeConfig::from_env().expect("runtime config");
+    config.embeddings = EmbeddingsRuntimeConfig::Local(LocalRuntimeConfig {
+        model: "deterministic-test".to_string(),
+        dimensions: 3,
+    });
+    let cassie = cassie::app::Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    cassie.startup().expect("startup");
+    crate::support_sql::install_vector_extension(&cassie);
+    let session = cassie.create_session("root", None);
+    let sql = |statement: &str| {
+        cassie
+            .execute_sql(&session, statement, vec![])
+            .expect("fixture SQL")
+    };
+    sql("CREATE TABLE embedding_docs (content TEXT, embedding VECTOR(3))");
+    let base = [
+        vec![1.0_f32, 0.0, 0.0],
+        vec![0.0, 1.0, 0.0],
+        vec![0.0, 0.0, 1.0],
+    ];
+    let docs = base
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            (
+                Some(i.to_string()),
+                serde_json::json!({"content":i.to_string(),"embedding":v}),
+            )
+        })
+        .collect();
+    cassie
+        .midge
+        .put_fresh_documents(post_index_update::TABLE, docs)
+        .expect("fresh load");
+    sql("CREATE INDEX embedding_docs_vec ON embedding_docs USING vector (embedding) WITH (source_field = content)");
+    let cap = post_index_update::BatchRows::parse(Some("1")).expect("one per transaction");
+    let changes = [vec![-1.0, -0.0, -0.0], vec![-0.0, -0.0, -1.0]];
+
+    // Act
+    let update = post_index_update::run(&cassie, &[0, 2], &changes, cap).expect("checked update");
+    let stored = sql("SELECT _id, embedding FROM embedding_docs ORDER BY _id");
+
+    // Assert
+    assert_eq!(update.row_count, 2);
+    assert_eq!(update.batch_row_cap, 1);
+    assert_eq!(update.batch_count, 2);
+    let expected = [&changes[0], &base[1], &changes[1]];
+    assert_eq!(stored.rows().len(), 3);
+    for (ordinal, (row, vector)) in stored.rows().iter().zip(expected).enumerate() {
+        assert_eq!(row[0], cassie::types::Value::String(ordinal.to_string()));
+        assert_eq!(
+            row[1],
+            cassie::types::Value::Vector(cassie::types::Vector::new(vector.clone()))
+        );
+    }
+}
+
+#[test]
+fn should_identify_the_refused_update_batch() {
+    // Arrange
+    let config = cassie::config::CassieRuntimeConfig::from_env().expect("runtime config");
+    let cassie = cassie::app::Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let cap = post_index_update::BatchRows::parse(Some("1")).expect("one per transaction");
+
+    // Act
+    let error = post_index_update::run(&cassie, &[0, 1], &[vec![1.0], vec![-1.0]], cap)
+        .expect_err("the indexed table is absent");
+
+    // Assert
+    assert!(error.contains("phase=post_index_update"));
+    assert!(error.contains("batch=1/2"));
+    assert!(error.contains("batch_row_cap=1"));
+    assert!(error.contains("selected=0..1"));
 }
 
 #[test]

@@ -102,6 +102,40 @@ ordered row-only shortcuts continue to decline ColumnStore. Staged replacements 
 merge through the existing session cursor. These are bounds on accounted query-owned state;
 planning, storage caches and total process RSS are separate observations.
 
+The typed document reader can fill its requested RowStore batch directly
+from the pinned cursor when the session has no staged changes and neither
+cursor holds a pending row. Zero demand leaves the cursor untouched. Each
+Midge scan requests at most 256 entries and never exceeds the remaining
+document demand. A full page does not probe the next key to establish
+exhaustion. Staged changes, either pending row and column sources retain
+the ordinary session merge. Other cursor callers retain their existing
+read behavior.
+
+The direct batch keeps per-entry interruption checks, scan hooks, historical
+field projection and admission before decoding. Once the iterator owns
+its bounds, the temporary query can release its separate resume-key copy.
+The shared prefix stays charged through iteration. The cursor retains the
+last key and admits its replacement before releasing that key. Each
+document covers its page slot through conversion. Midge applies its
+ordinary bounded scan cache policy. Report scan starts, visited keys and
+completed typed batches separately for first and repeated reads.
+
+Each heap page computes the projection's expansion factor and field
+overhead when its first row needs a provisional reservation. The page
+can reuse those two values while the schema, projection and alias mode
+stay fixed. Each row still checks its own key and payload sizes, reserves
+memory before decoding and adjusts the charge to the decoded size.
+
+After admission and a valid document ID, a typed heap page can resolve
+one to eight requested `INT` fields once for that page. Direct decoding
+requires a current schema of at most 64 contiguous fields with unique
+names, no aliases and no retired fields. Each row must prove full presence,
+no nulls, the current schema version and an ordered directory covering
+the payload exactly. Only the selected values are interpreted. Each must
+be a stored integer in the SQL `INT` range. If any check fails, the
+ordinary projected decoder handles the original bytes with the same
+historical alias policy, hooks and error behavior.
+
 Full-shape RowStore scans use the controlled source cursor before conversion with any configured
 worker count. Source reservations overlap converted row buffers, lookup state and type metadata;
 parallel conversion uses the shared worker permits and joins every admitted worker on failure.
@@ -126,14 +160,45 @@ without `ORDER BY` do not promise the earlier modern-first visitation order.
 Filtered aliased integer join chains may use a nonunique leading prefix or a
 composite range to collect candidate row IDs. They charge the directory to
 the request, restore lexical row-ID order with interruption checks, and
-recheck the predicates against authoritative rows. If the request or shared
-budget refuses memory during optional index verification, projection,
-collection or replay, the executor discards the optional index state,
-directory and any unpublished join rows. It verifies the driver schema
-again and scans once under the same statement snapshot. Cancellation,
-deadlines, unrelated errors and failures of that scan propagate to the
-caller. A search score or snippet
+recheck the predicates against authoritative rows. A search score or snippet
 that needs the joined corpus uses the ordinary join before filtering.
+
+An inner join step can reuse a completed integer equality probe within one
+statement after verifying the schema, relation and exact index descriptor
+against the pinned snapshot. The bound scalar index must be unique on that
+one field, with no predicate or expression. Nullable keys are eligible for
+non-NULL equality. NULL inputs skip the probe. A composite prefix or
+nonunique step still visits every candidate for every input.
+
+Each eligible step owns its own directory, even for aliases of one table.
+Only a complete cursor can establish a miss, an authoritative row that
+fails a dimension-only predicate, or a qualified row whose key matches.
+Stale or ambiguous hits never populate the directory. The directory,
+keys, outcomes, growth overlap and retained rows stay charged to the
+request. Each replay checks interruption, preserves driver order and
+repeats downstream work, including admission of combined and output rows.
+Index seek counters count storage probes. Replays can add output rows
+without adding seeks.
+
+After allocation of the probe directories begins, a fresh local or
+shared memory refusal permits one deterministic rerun of the ordinary
+join without probe reuse. The serial executor discards both directories,
+projections, scratch and unpublished output, checks interruption and
+verifies the original driver on the same pinned statement snapshot.
+Rebuilding the original driver keeps an affordable selective range
+available even when an off-range row would exceed the budget.
+
+The ordinary join retains its own one-way fallback. If an optional
+prefix or range encounters a separate fresh memory refusal, it drops
+its unpublished work and uses a verified scan with ordinary probes.
+A refusal before probe directory allocation starts goes directly to
+this driver fallback when eligible. At most three physical traversals
+can begin, one with reuse, one with the ordinary indexed driver and
+one final scan. A unique equality driver keeps its index. An initially
+unanchored driver stays a scan. Every transition checks interruption
+and requires its own fresh request refusal. Cancellation, deadlines,
+independent errors and final scan failures propagate. Only the
+successful join publishes rows.
 
 When collecting field demand, an indexed join chain can borrow both parts
 of a bound `qualifier.field` reference if each part matches

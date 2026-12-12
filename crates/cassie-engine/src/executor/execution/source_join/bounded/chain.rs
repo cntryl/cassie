@@ -4,6 +4,8 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use cassie_core::request::accounted::AccountedVec;
+
 use crate::app::CassieError;
 use crate::catalog::{CollectionSchema, IndexMeta};
 use crate::executor::execution::plan_inspection::SearchFields;
@@ -31,6 +33,9 @@ use anchor::{Anchor, Seek};
 mod projection;
 use projection::FieldProjection;
 
+#[path = "chain/probe.rs"]
+mod probe;
+
 #[cfg(test)]
 #[path = "chain_tests.rs"]
 mod tests;
@@ -42,6 +47,10 @@ mod search_tests;
 #[cfg(test)]
 #[path = "chain/control_tests.rs"]
 mod control_tests;
+
+#[cfg(test)]
+#[path = "chain/demand_tests.rs"]
+mod demand_tests;
 
 const MAX_RELATIONS: usize = 8;
 // Two fixed identity option keys/decimal values per descriptor, with map node growth.
@@ -418,7 +427,7 @@ fn visit_index(
     relation: &Relation<'_>,
     index: &IndexMeta,
     seek: Seek,
-    mut visit: impl FnMut(BatchRow) -> Result<(), QueryError>,
+    mut visit: impl FnMut(BatchRow, bool) -> Result<(), QueryError>,
 ) -> Result<usize, QueryError> {
     let _key_memory = env.controls.reserve_query_memory(seek.scratch_bytes())?;
     let request = seek.request();
@@ -441,12 +450,14 @@ fn visit_anchor(
     env: &SourceExecutionEnv<'_>,
     relation: &Relation<'_>,
     anchor: &Anchor,
+    candidates: Option<AccountedVec<String>>,
     mut visit: impl FnMut(BatchRow) -> Result<(), QueryError>,
 ) -> Result<usize, QueryError> {
+    let mut accepted = |row, matches| if matches { visit(row) } else { Ok(()) };
     if matches!(anchor.seek, Seek::Equality(_)) {
-        return visit_index(env, relation, &anchor.index, anchor.seek, visit);
+        return visit_index(env, relation, &anchor.index, anchor.seek, accepted);
     }
-    let (mut ids, _memory) = anchor.row_ids(env)?.into_parts();
+    let (mut ids, _memory) = candidates.expect("collected prefix or range").into_parts();
     let entries = ids.len();
     // Heap and column source cursors enumerate lexical row IDs. The index
     // orders by indexed columns first, which can change order-sensitive
@@ -459,7 +470,7 @@ fn visit_anchor(
         if position > 0 && ids[position - 1] == *id {
             continue;
         }
-        relation.read_indexed(env, id, &mut visit)?;
+        relation.read_indexed(env, id, &mut accepted)?;
     }
     anchor.seek.record(env, relation, &anchor.index, entries);
     Ok(entries)
@@ -468,6 +479,7 @@ fn visit_anchor(
 fn join_probes(
     env: &SourceExecutionEnv<'_>,
     probes: &[Probe<'_>],
+    directories: &mut [probe::Directory],
     row: &BatchRow,
     output: &mut JoinRows,
     counts: &mut ReadCounts,
@@ -480,30 +492,22 @@ fn join_probes(
     let Some(&Value::Int64(key)) = row.get(probe.left) else {
         return Ok(());
     };
-    let entries = visit_index(
-        env,
-        &probe.relation,
-        &probe.index,
-        Seek::Equality(key),
-        |right| {
-            // The base row is authoritative. NULL or a stale indexed key cannot match.
-            let _right_key =
-                reserve_probe_key(env, &right, probe.right, NumericComparisonDomain::Exact)?;
-            if !matches!(right.get(probe.right), Some(Value::Int64(rhs)) if *rhs == key) {
-                return Ok(());
-            }
-            if remaining.is_empty() {
-                output.try_push_combined(row, &right, || combine_rows(row, &right).map(Some))?;
-            } else {
-                let _memory = env
-                    .controls
-                    .reserve_query_memory(combined_row_bytes(row, &right)?)?;
-                let combined = combine_rows(row, &right)?;
-                join_probes(env, remaining, &combined, output, counts)?;
-            }
-            Ok(())
-        },
-    )?;
+    let (directory, tail) = match directories.split_first_mut() {
+        Some((slot, tail)) => (slot.as_mut(), tail),
+        None => (None, &mut [][..]),
+    };
+    let entries = probe.visit(env, key, directory, |right| {
+        if remaining.is_empty() {
+            output.try_push_combined(row, right, || combine_rows(row, right).map(Some))?;
+        } else {
+            let _memory = env
+                .controls
+                .reserve_query_memory(combined_row_bytes(row, right)?)?;
+            let combined = combine_rows(row, right)?;
+            join_probes(env, remaining, tail, &combined, output, counts)?;
+        }
+        Ok(())
+    })?;
     counts.probes += entries;
     Ok(())
 }
@@ -511,14 +515,24 @@ fn join_probes(
 fn execute_driver(
     env: &SourceExecutionEnv<'_>,
     chain: &Chain<'_>,
+    directories: &mut [probe::Directory],
+    candidates: Option<AccountedVec<String>>,
 ) -> Result<JoinResult, QueryError> {
     let anchor = chain.anchor.as_ref();
     let mut output = JoinRows::try_new(env.controls)?;
     let mut counts = ReadCounts::default();
-    let mut consume =
-        |row: BatchRow| join_probes(env, &chain.probes, &row, &mut output, &mut counts);
+    let mut consume = |row: BatchRow| {
+        join_probes(
+            env,
+            &chain.probes,
+            directories,
+            &row,
+            &mut output,
+            &mut counts,
+        )
+    };
     counts.first = if let Some(anchor) = anchor {
-        visit_anchor(env, &chain.first, anchor, &mut consume)?
+        visit_anchor(env, &chain.first, anchor, candidates, &mut consume)?
     } else {
         #[cfg(test)]
         let _pressure = control_tests::at(env.controls, control_tests::Step::Scan)?;
@@ -555,13 +569,21 @@ fn execute_driver(
 }
 
 impl Chain<'_> {
+    fn optional_anchor(&self) -> Option<&Anchor> {
+        self.anchor
+            .as_ref()
+            .filter(|anchor| !matches!(anchor.seek, Seek::Equality(_)))
+    }
+
     fn try_driver(
         &mut self,
         env: &SourceExecutionEnv<'_>,
         plan: &LogicalPlan,
         locators: &mut QueryMemoryReservation,
+        reuse_started: Option<&mut bool>,
     ) -> Result<Option<JoinResult>, QueryError> {
-        if self.anchor.is_some() {
+        // The retained descriptor owns its locator lease until removed.
+        if self.anchor.is_some() && locators.bytes() == self.probes.len() * LOCATOR_BYTES {
             locators.try_grow(LOCATOR_BYTES)?;
         }
         if !self
@@ -573,9 +595,30 @@ impl Chain<'_> {
         self.project_fields(env, plan)?;
         env.controls
             .with_explain_phase(ExplainPhase::JoinExecute, None, || {
-                execute_driver(env, self)
+                let candidates = self
+                    .optional_anchor()
+                    .map(|anchor| anchor.row_ids(env))
+                    .transpose()?;
+                if let Some(started) = reuse_started {
+                    *started = true;
+                    let mut directories = probe::directories(env, &self.probes, locators)?;
+                    execute_driver(env, self, directories.get_mut(), candidates)
+                } else {
+                    execute_driver(env, self, &mut [], candidates)
+                }
             })
             .map(Some)
+    }
+
+    fn prepare_retry(&mut self, env: &SourceExecutionEnv<'_>) -> Result<(), QueryError> {
+        self.first.projection = None;
+        for probe in &mut self.probes {
+            probe.relation.projection = None;
+        }
+        #[cfg(test)]
+        let _pressure = control_tests::at(env.controls, control_tests::Step::Retry)?;
+        env.controls.check_interruption()?;
+        Ok(())
     }
 
     fn execute(
@@ -593,35 +636,36 @@ impl Chain<'_> {
                 return Ok(None);
             }
         }
-        if self
-            .anchor
-            .as_ref()
-            .is_none_or(|anchor| matches!(anchor.seek, Seek::Equality(_)))
-        {
-            return self.try_driver(env, plan, &mut locators);
+        let mut reuse_started = self.probes.iter().any(Probe::unique_key).then_some(false);
+        if reuse_started.is_none() && self.optional_anchor().is_none() {
+            return self.try_driver(env, plan, &mut locators, None);
         }
 
-        // The serial attempt propagates its lease refusals. It owns the ID
-        // directory and all unpublished output, so both drop on error.
+        // Each serial attempt owns its IDs, optional probe directories and
+        // unpublished output. Only a fresh refusal permits a transition.
         let memory = env.controls.request_memory();
-        let before = memory.budget_refusal_revision();
-        match self.try_driver(env, plan, &mut locators) {
-            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
-                if memory.budget_refusal_revision() != before =>
-            {
-                env.controls.check_interruption()?;
-                self.anchor = None;
-                self.first.projection = None;
-                for probe in &mut self.probes {
-                    probe.relation.projection = None;
-                }
-                locators.shrink_to(probe_bytes);
-                // Recheck the driver without its optional index constraints.
-                // Retain the verified probes and the same statement snapshot.
-                self.try_driver(env, plan, &mut locators)
-            }
-            result => result,
+        let refused = |result: &Result<_, QueryError>, before| {
+            matches!(
+                result,
+                Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+            ) && memory.budget_refusal_revision() != before
+        };
+        let mut before = memory.budget_refusal_revision();
+        let mut result = self.try_driver(env, plan, &mut locators, reuse_started.as_mut());
+        if reuse_started == Some(true) && refused(&result, before) {
+            // Restore the ordinary join once, including the original bounds.
+            self.prepare_retry(env)?;
+            before = memory.budget_refusal_revision();
+            result = self.try_driver(env, plan, &mut locators, None);
         }
+        if self.optional_anchor().is_some() && refused(&result, before) {
+            // The ordinary driver's independent fallback never enables reuse.
+            self.anchor = None;
+            locators.shrink_to(probe_bytes);
+            self.prepare_retry(env)?;
+            return self.try_driver(env, plan, &mut locators, None);
+        }
+        result
     }
 }
 

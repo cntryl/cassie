@@ -8,6 +8,7 @@ use cassie_core::request::accounted::Accounted;
 
 mod accounted_page;
 mod column_store;
+mod projection;
 #[cfg(test)]
 mod tests;
 mod vector_rows;
@@ -125,6 +126,12 @@ enum CursorStorage {
     ColumnVisited,
 }
 
+#[derive(Clone, Copy)]
+enum PageRead {
+    Ordinary,
+    Typed,
+}
+
 impl CursorStorage {
     fn new(column_store: bool, traversal: RowTraversal) -> Self {
         match (column_store, traversal) {
@@ -183,7 +190,8 @@ impl MidgeRowCursor {
         midge: &Midge,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Option<AccountedDocument>, CassieError> {
-        let mut documents = self.next_accounted_documents(midge, 1, controls)?;
+        let mut documents =
+            self.next_accounted_documents(midge, 1, controls, PageRead::Ordinary)?;
         Ok(documents.pop())
     }
 
@@ -196,7 +204,7 @@ impl MidgeRowCursor {
         limit: usize,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Vec<DocumentRef>, CassieError> {
-        let page = self.next_accounted_documents(midge, limit, controls)?;
+        let page = self.next_accounted_documents(midge, limit, controls, PageRead::Ordinary)?;
         Ok(page
             .into_iter()
             .map(AccountedDocument::into_unaccounted_document)
@@ -214,7 +222,8 @@ impl MidgeRowCursor {
     ) -> Result<AccountedDocumentPage, CassieError> {
         check_controls(controls)?;
         let fetch_rows = max_rows.saturating_add(1);
-        let mut documents = self.next_accounted_documents(midge, fetch_rows, controls)?;
+        let mut documents =
+            self.next_accounted_documents(midge, fetch_rows, controls, PageRead::Ordinary)?;
         let has_more = documents.len() > max_rows;
         if has_more {
             self.pending = documents.pop();
@@ -222,11 +231,31 @@ impl MidgeRowCursor {
         Ok(AccountedDocumentPage::from_documents(documents, has_more))
     }
 
+    /// Reads only the requested typed input, without a lookahead. Declines
+    /// without advancing when the regular cursor must handle pending state.
+    ///
+    /// # Errors
+    /// Propagates storage, decoding, interruption and admission failures.
+    #[doc(hidden)]
+    pub fn try_next_typed_documents(
+        &mut self,
+        midge: &Midge,
+        limit: usize,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<Vec<AccountedDocument>>, CassieError> {
+        if self.storage != CursorStorage::Row || self.pending.is_some() {
+            return Ok(None);
+        }
+        self.next_accounted_documents(midge, limit, controls, PageRead::Typed)
+            .map(Some)
+    }
+
     fn next_accounted_documents(
         &mut self,
         midge: &Midge,
         limit: usize,
         controls: &StorageRequestContext<'_>,
+        read: PageRead,
     ) -> Result<Vec<AccountedDocument>, CassieError> {
         check_controls(controls)?;
         if limit == 0 {
@@ -248,7 +277,7 @@ impl MidgeRowCursor {
             push_accounted_document(&mut documents, pending)?;
         }
         while !self.exhausted && documents.len() < limit {
-            self.read_storage_page(midge, limit, controls, &mut documents)?;
+            self.read_storage_page(midge, limit, controls, &mut documents, read)?;
         }
         Ok(documents)
     }
@@ -259,13 +288,24 @@ impl MidgeRowCursor {
         result_limit: usize,
         controls: &StorageRequestContext<'_>,
         documents: &mut Vec<AccountedDocument>,
+        read: PageRead,
     ) -> Result<(), CassieError> {
         check_controls(controls)?;
         let remaining = result_limit.saturating_sub(documents.len());
         let storage_limit = remaining.clamp(1, STORAGE_SCAN_PAGE_ENTRIES);
-        let (_query_key_memory, query) = self.query_for_next_page(controls, storage_limit)?;
+        let (mut query_key_memory, query) = self.query_for_next_page(controls, storage_limit)?;
         let mut scan = self.tx.scan(&query).map_err(CassieError::from)?;
+        if matches!(read, PageRead::Typed) {
+            // Midge owns its start bound but shares the query's prefix.
+            // Retain that charge until the iterator drops.
+            drop(query);
+            query_key_memory.shrink_to(self.prefix.len());
+        }
         let mut scanned_entries = 0usize;
+        // The schema, projection and alias mode stay fixed for this page.
+        // Resolve their charge only when a heap row reaches admission.
+        let mut terms = None;
+        let integers = projection::PageIntegers::default();
 
         while documents.len() < result_limit {
             check_controls(controls)?;
@@ -305,7 +345,8 @@ impl MidgeRowCursor {
                 continue;
             }
 
-            let retained_bytes = provisional_document_bytes(
+            let retained_bytes = accounted_page::provisional_page_bytes(
+                &mut terms,
                 &self.row_schema,
                 self.projection.as_ref(),
                 self.include_historical_aliases,
@@ -323,27 +364,13 @@ impl MidgeRowCursor {
                     if id.is_empty() {
                         return Ok(None);
                     }
-                    let payload = match self.projection.as_ref() {
-                        Some(projection) if self.include_historical_aliases => {
-                            crate::adapter::decode_projected_row_with_aliases_and_hooks(
-                                &self.row_schema,
-                                &raw_value,
-                                projection,
-                                self.tx.value_hooks(),
-                            )?
+                    if let (PageRead::Typed, Some(fields)) = (read, self.projection.as_ref()) {
+                        if let Some(payload) = integers.decode(&self.row_schema, fields, &raw_value)
+                        {
+                            return Ok(Some(DocumentRef { id, payload }));
                         }
-                        Some(projection) => crate::adapter::decode_projected_row_with_hooks(
-                            &self.row_schema,
-                            &raw_value,
-                            projection,
-                            self.tx.value_hooks(),
-                        )?,
-                        None => super::decode_row_with_hooks(
-                            &self.row_schema,
-                            &raw_value,
-                            self.tx.value_hooks(),
-                        )?,
-                    };
+                    }
+                    let payload = self.decode_heap_payload(&raw_value)?;
                     Ok(Some(DocumentRef { id, payload }))
                 },
             )?
@@ -353,6 +380,28 @@ impl MidgeRowCursor {
             push_accounted_document(documents, document)?;
         }
         Ok(())
+    }
+
+    fn decode_heap_payload(&self, raw_value: &[u8]) -> Result<serde_json::Value, CassieError> {
+        match self.projection.as_ref() {
+            Some(projection) if self.include_historical_aliases => {
+                super::decode_projected_row_with_aliases_and_hooks(
+                    &self.row_schema,
+                    raw_value,
+                    projection,
+                    self.tx.value_hooks(),
+                )
+            }
+            Some(projection) => super::decode_projected_row_with_hooks(
+                &self.row_schema,
+                raw_value,
+                projection,
+                self.tx.value_hooks(),
+            ),
+            None => {
+                super::decode_row_with_hooks(&self.row_schema, raw_value, self.tx.value_hooks())
+            }
+        }
     }
 
     fn query_for_next_page(
@@ -370,7 +419,8 @@ impl MidgeRowCursor {
             .prefix(self.prefix.clone().into())
             .limit(storage_limit);
         if let Some(last_key) = self.last_key.as_ref() {
-            let mut next_key = last_key.clone();
+            let mut next_key = Vec::with_capacity(last_key.len() + 1);
+            next_key.extend_from_slice(last_key);
             next_key.push(0);
             query = query.start_key(next_key.into());
         }

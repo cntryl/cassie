@@ -13,8 +13,14 @@ mod replay_index_metadata;
 #[path = "bench_diagnostics/graph_topology.rs"]
 mod graph_topology;
 
+#[path = "../benches/tier3_application_queries/tests.rs"]
+mod application_queries;
+
 #[path = "../benches/tier3_system_storage_modes/profiles.rs"]
 pub mod column_profiles;
+
+#[path = "../benches/support/fixture_dir.rs"]
+mod fixture_dir;
 
 #[path = "../benches/support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;

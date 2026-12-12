@@ -84,7 +84,7 @@ impl Relation<'_> {
         &self,
         env: &SourceExecutionEnv<'_>,
         id: &str,
-        visit: impl FnOnce(BatchRow) -> Result<(), QueryError>,
+        visit: impl FnOnce(BatchRow, bool) -> Result<(), QueryError>,
     ) -> Result<(), QueryError> {
         let midge = &env.cassie.midge;
         let controls = env.controls.storage_request();
@@ -101,9 +101,8 @@ impl Relation<'_> {
         if let Some(source) = source {
             let (document, _memory) = source.into_parts();
             let row = self.project(env, &document)?;
-            if self.accepts(env, &row)? {
-                visit(row)?;
-            }
+            let accepted = self.accepts(env, &row)?;
+            visit(row, accepted)?;
         }
         Ok(())
     }

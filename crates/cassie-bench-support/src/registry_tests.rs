@@ -116,6 +116,29 @@ fn should_match_workspace_cargo_benchmark_targets() {
 }
 
 #[test]
+fn should_register_application_queries_as_a_tier_three_diagnostic() {
+    // Arrange
+    let owner = "tier3_application_queries";
+    let manifest = expected_complete_benchmark_manifest().expect("complete owner manifest");
+
+    // Act
+    let targets = registered_targets()
+        .into_iter()
+        .filter(|target| target.target == owner)
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(targets.len(), 1);
+    let target = &targets[0];
+    assert_eq!(target.package, "cassie-e2e");
+    assert_eq!(target.tier, BenchmarkTier::Tier3);
+    assert_eq!(target.category, RunCategory::Diagnostic);
+    assert_eq!(target.required_features, Vec::<String>::new());
+    assert!(target.required_deployment_profile_id.is_none());
+    assert!(!manifest.contains_key(owner));
+}
+
+#[test]
 fn should_register_each_server_protocol_case() {
     // Arrange
     let cases = [

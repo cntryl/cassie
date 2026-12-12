@@ -156,3 +156,29 @@ fn should_prune_indexed_dimensions_before_grouping_the_joined_facts() {
     assert_eq!(after.collection_scan_rows - before.collection_scan_rows, 6);
     assert_eq!(after.index_seek_scans - before.index_seek_scans, 8);
 }
+
+#[test]
+fn should_leave_sessionless_executor_calls_on_the_ordinary_join_path() {
+    // Arrange
+    let (cassie, _session) = fixture();
+    let parsed = crate::sql::parse_statement(FORWARD).expect("aliased join");
+    let bound = crate::sql::bind(parsed, &cassie.catalog).expect("bind aliased join");
+    let logical = crate::planner::logical::plan(&bound).expect("logical plan");
+    let plan = crate::planner::physical::build(logical);
+
+    // Act
+    let result = crate::executor::run(&cassie, plan, vec![]).expect("sessionless execution");
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![Value::Int64(101), Value::String("read".into())],
+            vec![Value::Int64(102), Value::String("list".into())],
+        ]
+    );
+    assert_ne!(
+        cassie.runtime.snapshot().joins.last_strategy,
+        "indexed_join_chain"
+    );
+}

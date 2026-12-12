@@ -464,6 +464,11 @@ pub(in super::super::super) fn try_execute_indexed_join_chain(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
 ) -> ChainedSource {
+    // The public sessionless executors can hold a data snapshot without the
+    // statement's catalog publication guard used to select physical indexes.
+    if env.session.is_none() {
+        return Ok(None);
+    }
     let limits = env.cassie.runtime.limits();
     if limits.vectorized_joins_enabled || limits.operator_switching_enabled.is_enabled() {
         return Ok(None);

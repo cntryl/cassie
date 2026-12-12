@@ -1,6 +1,146 @@
-use crate::app::{Cassie, CassieSession};
-use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
+use std::collections::HashMap;
+use std::time::Instant;
+
+use super::{require_field, scan, Chain, Demand, QueryError};
+use crate::app::{Cassie, CassieError, CassieSession};
+use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
+use crate::executor::execution::source::source_execution_env;
 use crate::types::Value;
+
+#[test]
+fn should_borrow_only_canonical_qualified_identifiers() {
+    // Arrange
+    let plain = ["f.id", "__cassie_relation_alias_75._k2", "a1.b_0"];
+    let general = [
+        "",
+        "x",
+        ".a",
+        "f.",
+        "a.b.c",
+        "1f.id",
+        "f.1id",
+        "F.id",
+        "f.Id",
+        "ß.id",
+        "f.é",
+        "f. id",
+        "x.y$",
+        r#""a.b".id"#,
+        r#"f."a""b""#,
+    ];
+
+    // Act
+    let borrowed = plain.map(super::simple_qualified_field);
+    let rejected = general.map(super::simple_qualified_field);
+
+    // Assert
+    for (column, parts) in plain.into_iter().zip(borrowed) {
+        let (qualifier, field) = parts.expect("simple qualified field");
+        let path = crate::sql::ColumnIdentifierPath::parse(column).expect("canonical parse");
+        assert_eq!(Some(qualifier), path.namespace_qualifier().as_deref());
+        assert_eq!(field, path.field_lookup_key());
+        assert_eq!(
+            field,
+            crate::sql::ColumnIdentifierPath::stored_field_key(field)
+        );
+    }
+    assert!(rejected.iter().all(Option::is_none));
+}
+
+#[test]
+fn should_charge_parser_scratch_only_for_general_field_spellings() {
+    // Arrange
+    let (cassie, session) = fixture_with_access_method("heap");
+    let controls = crate::runtime::QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits {
+            query_memory_budget_bytes: 8192,
+            ..CassieRuntimeLimits::default()
+        },
+        Instant::now(),
+    );
+    let functions = HashMap::new();
+    let env = source_execution_env(&cassie, Some(&session), &functions, &[], &controls);
+    let parsed = crate::sql::parse_statement(
+        "SELECT d.category FROM projected_facts AS f
+         JOIN projected_products AS d ON d.id = f.product_id WHERE f.id = 1",
+    )
+    .expect("parse");
+    let bound = crate::sql::bind(parsed, &cassie.catalog).expect("bind");
+    let plan = crate::planner::logical::plan(&bound).expect("plan");
+    let chain = Chain::from_plan(&env, &plan).expect("indexed join");
+    let mut demand = [Demand {
+        relation: &chain.first,
+        fields: Vec::with_capacity(chain.first.schema.fields.len()),
+    }];
+    let plain = chain.probes[0].left;
+    let quoted = format!(r#"{}."product_id""#, chain.first.qualifier);
+    let scratch = scan::identifier_scratch_bytes(quoted.len(), None).expect("scratch");
+    let budget = controls.query_memory_budget_bytes;
+    let mut pressure = controls.reserve_query_memory(budget).expect("fill budget");
+
+    // Act
+    let borrowed = require_field(&env, &mut demand, plain);
+    let wrong_alias = require_field(&env, &mut demand, chain.probes[0].right);
+    pressure.shrink_to(budget - scratch + 1);
+    let short = require_field(&env, &mut demand, &quoted);
+    pressure.shrink_to(budget - scratch);
+    let admitted = require_field(&env, &mut demand, &quoted);
+    drop(pressure);
+
+    // Assert
+    assert!(borrowed.expect("bound alias needs no parser"));
+    assert!(!wrong_alias.expect("unrelated qualifier"));
+    assert!(matches!(
+        short,
+        Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+    ));
+    assert!(admitted.expect("exact parser budget"));
+    assert_eq!(demand[0].fields, ["product_id"]);
+    assert_eq!(controls.request_memory().budget_refusal_revision(), 1);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_omit_unused_text_from_a_unique_heap_driver_before_fanout() {
+    // Arrange
+    let (cassie, session) = fixture_with_access_method("heap");
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE INDEX facts_by_product ON projected_facts(product_id)",
+            vec![],
+        )
+        .expect("probe index");
+    let controls = cassie.runtime.query_controls(Instant::now());
+    let functions = HashMap::new();
+    let env = source_execution_env(&cassie, Some(&session), &functions, &[], &controls);
+    let parsed = crate::sql::parse_statement(
+        "SELECT f.id FROM projected_products AS d
+         JOIN projected_facts AS f ON d.id = f.product_id WHERE d.id = 10",
+    )
+    .expect("parse");
+    let bound = crate::sql::bind(parsed, &cassie.catalog).expect("bind");
+    let plan = crate::planner::logical::plan(&bound).expect("plan");
+    let mut chain = Chain::from_plan(&env, &plan).expect("indexed join");
+
+    // Act
+    chain.project_fields(&env, &plan).expect("field demand");
+
+    // Assert
+    assert!(chain.anchor.is_some());
+    assert_eq!(
+        chain
+            .first
+            .projection
+            .as_ref()
+            .expect("omit category")
+            .fields,
+        ["id"]
+    );
+    assert!(controls.current_query_memory_bytes() > 0);
+    drop(chain);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
 
 fn fixture() -> (Cassie, CassieSession) {
     fixture_with_access_method("columnar")

@@ -8,6 +8,10 @@ use super::codec::{covering_fields_retained_bytes, decode_covering_fields};
 use super::{CassieError, Midge, ScalarIndexScanHit, ScalarIndexScanRequest};
 use crate::adapter::key_encoding;
 
+#[cfg(test)]
+#[path = "scan_tests.rs"]
+mod tests;
+
 impl Midge {
     ///
     /// # Errors

@@ -261,6 +261,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn should_recognize_only_fully_validated_integer_covering_fields() {
+        // Arrange
+        let signed = encode_covering_fields(&BTreeMap::from([
+            ("é".repeat(70), serde_json::json!(i64::MIN)),
+            ("count".into(), serde_json::json!(u64::MAX)),
+        ]));
+        let mut trailing = signed.clone();
+        trailing.push(0);
+        let other: &[&[u8]] = &[
+            b"SIC1\x01\x01\xff\x03\x00\x00\x00\x00\x00\x00\x00\x00",
+            b"SIC1\x01\x01n\x05\x40\x00\x00\x00\x00\x00\x00\x00",
+            b"SIC1\x01\x01n\x07\x00",
+            b"SIC1\x01\x01n\x00",
+            &signed[..signed.len() - 1],
+            &trailing,
+        ];
+
+        // Act
+        let accepted = integer_covering_fields(&signed);
+        let admitted_other = other.iter().any(|record| integer_covering_fields(record));
+
+        // Assert
+        assert!(accepted);
+        assert!(!admitted_other);
+    }
+
+    #[test]
     fn should_roundtrip_compact_covering_values_without_row_identity() {
         // Arrange
         let fields = BTreeMap::from([

@@ -19,6 +19,9 @@ mod application_queries;
 #[path = "../benches/tier3_system_storage_modes/profiles.rs"]
 pub mod column_profiles;
 
+#[path = "../benches/support/fixture_dir.rs"]
+mod fixture_dir;
+
 #[path = "../benches/support/performance_benchmarks.rs"]
 pub mod performance_benchmarks;
 

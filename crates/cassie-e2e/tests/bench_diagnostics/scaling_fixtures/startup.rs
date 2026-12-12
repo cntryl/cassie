@@ -10,9 +10,7 @@ use super::workloads::{
     benchmark_data_dir, prepare_startup_context, publish_startup_cardinality, BenchContext,
     ANALYTICAL_BENCHMARK_QUERY_MEMORY_BYTES,
 };
-
-#[path = "../../../benches/support/fixture_dir.rs"]
-mod fixture_dir;
+use crate::fixture_dir;
 
 fn start_local(path: &Path) -> BenchContext {
     let mut config = CassieRuntimeConfig::default();

@@ -155,7 +155,8 @@ fn should_prune_indexed_dimensions_before_grouping_the_joined_facts() {
         ]
     );
     assert_eq!(after.collection_scan_rows - before.collection_scan_rows, 6);
-    assert_eq!(after.index_seek_scans - before.index_seek_scans, 8);
+    // Four distinct non-NULL days, then two regions for the accepted days.
+    assert_eq!(after.index_seek_scans - before.index_seek_scans, 6);
 }
 
 pub(super) fn indexed_facts_fixture() -> (Cassie, CassieSession) {

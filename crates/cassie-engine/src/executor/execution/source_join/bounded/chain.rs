@@ -31,6 +31,9 @@ use anchor::{Anchor, Seek};
 mod projection;
 use projection::FieldProjection;
 
+#[path = "chain/probe.rs"]
+mod probe;
+
 #[cfg(test)]
 #[path = "chain_tests.rs"]
 mod tests;

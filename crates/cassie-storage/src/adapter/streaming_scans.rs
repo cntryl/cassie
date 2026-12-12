@@ -301,6 +301,9 @@ impl MidgeRowCursor {
             query_key_memory.shrink_to(self.prefix.len());
         }
         let mut scanned_entries = 0usize;
+        // The schema, projection and alias mode stay fixed for this page.
+        // Resolve their charge only when a heap row reaches admission.
+        let mut terms = None;
 
         while documents.len() < result_limit {
             check_controls(controls)?;
@@ -340,7 +343,8 @@ impl MidgeRowCursor {
                 continue;
             }
 
-            let retained_bytes = provisional_document_bytes(
+            let retained_bytes = accounted_page::provisional_page_bytes(
+                &mut terms,
                 &self.row_schema,
                 self.projection.as_ref(),
                 self.include_historical_aliases,

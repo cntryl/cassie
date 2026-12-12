@@ -67,6 +67,52 @@ fn read(
 }
 
 #[test]
+fn should_build_provisional_terms_once_per_reached_heap_page() {
+    // Arrange
+    use super::super::accounted_page::TERM_BUILDS;
+
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture(CollectionStorageMode::RowStore);
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut empty = cursor(&midge);
+    put(&midge, "a", "small");
+    put(&midge, "b-long", "a wider value");
+    put(&midge, "c", "last");
+    let mut source = cursor(&midge);
+    let mut cancelled = cursor(&midge);
+    let mut denied = cursor(&midge);
+    let prefix_only = TestRequest::with_budget(denied.prefix.len());
+    TERM_BUILDS.set(0);
+
+    // Act
+    let none = read(&mut empty, &midge, 2, &request).expect("empty");
+    set_query_scan_cancellation_after_entries(Some(1));
+    let interrupted = read(&mut cancelled, &midge, 2, &request);
+    set_query_scan_cancellation_after_entries(None);
+    let refusal = read(&mut denied, &midge, 2, &prefix_only.context());
+    let skipped = TERM_BUILDS.take();
+    let first = read(&mut source, &midge, 2, &request).expect("first page");
+    let first_builds = TERM_BUILDS.take();
+    let tail = read(&mut source, &midge, 2, &request).expect("fresh page");
+    let tail_builds = TERM_BUILDS.take();
+
+    // Assert
+    assert_eq!((none.len(), first.len(), tail.len()), (0, 2, 1));
+    assert!(matches!(interrupted, Err(CassieError::QueryCanceled)));
+    assert!(matches!(refusal, Err(CassieError::ResourceLimit(_))));
+    assert_eq!((skipped, first_builds, tail_builds), (0, 1, 1));
+    assert_eq!(
+        (first[0].id(), first[1].id(), tail[0].id()),
+        ("a", "b-long", "c")
+    );
+    assert_eq!(first[1].document().payload["label"], "a wider value");
+    drop((empty, source, cancelled, denied, first, tail));
+    assert_eq!(prefix_only.current_query_memory_bytes(), 0);
+    assert_eq!(owner.current_query_memory_bytes(), 0);
+}
+
+#[test]
 fn should_stop_at_the_requested_key_before_a_malformed_next_row() {
     // Arrange
     let _guard = query_scan_control_test_guard();

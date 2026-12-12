@@ -172,6 +172,41 @@ pub(crate) fn provisional_document_bytes(
     raw_key_bytes: usize,
     raw_value_bytes: usize,
 ) -> Result<usize, CassieError> {
+    provisional_page_bytes(
+        &mut None,
+        row_schema,
+        projection,
+        include_historical_aliases,
+        raw_key_bytes,
+        raw_value_bytes,
+    )
+}
+
+pub(super) struct ProvisionalTerms {
+    expansion_factor: usize,
+    field_overhead: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TERM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn provisional_page_bytes(
+    terms: &mut Option<ProvisionalTerms>,
+    row_schema: &RowSchema,
+    projection: Option<&HashSet<String>>,
+    include_historical_aliases: bool,
+    raw_key_bytes: usize,
+    raw_value_bytes: usize,
+) -> Result<usize, CassieError> {
+    if let Some(terms) = terms {
+        let decoded_payload = checked_mul(raw_value_bytes, terms.expansion_factor)?;
+        return provisional_total(raw_key_bytes, decoded_payload, terms.field_overhead);
+    }
+    #[cfg(test)]
+    TERM_BUILDS.set(TERM_BUILDS.get() + 1);
+
     let expansion_factor = row_schema
         .fields
         .iter()
@@ -215,6 +250,19 @@ pub(crate) fn provisional_document_bytes(
                 .saturating_add(aliases),
         )
     })?;
+    let total = provisional_total(raw_key_bytes, decoded_payload, field_overhead)?;
+    *terms = Some(ProvisionalTerms {
+        expansion_factor,
+        field_overhead,
+    });
+    Ok(total)
+}
+
+fn provisional_total(
+    raw_key_bytes: usize,
+    decoded_payload: usize,
+    field_overhead: usize,
+) -> Result<usize, CassieError> {
     checked_sum(&[
         size_of::<AccountedDocument>(),
         raw_key_bytes,
@@ -307,6 +355,7 @@ fn accounting_overflow() -> CassieError {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::mem::size_of;
 
     use serde_json::json;
 
@@ -316,6 +365,108 @@ mod tests {
 
     fn controls_with_budget(query_memory_budget_bytes: usize) -> TestRequest {
         TestRequest::with_budget(query_memory_budget_bytes)
+    }
+
+    #[test]
+    fn should_charge_each_raw_size_for_the_selected_field_names() {
+        // Arrange
+        use cassie_core::types::{DataType, FieldSchema, Schema};
+        use std::collections::HashSet;
+
+        let mut schema = super::RowSchema::from_schema(&Schema {
+            fields: vec![
+                FieldSchema {
+                    name: "Old.Dot".into(),
+                    data_type: DataType::Bytea,
+                    nullable: true,
+                },
+                FieldSchema {
+                    name: "gone".into(),
+                    data_type: DataType::Text,
+                    nullable: true,
+                },
+            ],
+        });
+        schema.rename_field("Old.Dot", "live").expect("rename");
+        assert!(schema.retire_field("gone"));
+        let old = HashSet::from([r#""Old.Dot""#.to_owned()]);
+        let retired = HashSet::from(["gone".to_owned()]);
+        let all = HashSet::from([
+            "live".to_owned(),
+            r#""Old.Dot""#.to_owned(),
+            "gone".to_owned(),
+        ]);
+        let entry = super::json::JSON_MAP_ENTRY_BYTES;
+        let base = size_of::<AccountedDocument>() + size_of::<serde_json::Value>();
+        // Each selected field charges its current name once plus projected aliases.
+        // Retirement records the retired spelling itself as a historical alias.
+        for (projection, historical, factor, overhead) in [
+            (None, false, 3, entry + 4),
+            (Some(&all), false, 3, entry + 4),
+            (Some(&all), true, 6, 3 * entry + 4 + 7 + 4 + 4),
+            (Some(&old), true, 3, entry + 4 + 7),
+            (Some(&old), false, 0, 0),
+            (Some(&retired), true, 2, entry + 4 + 4),
+            (Some(&retired), false, 0, 0),
+        ] {
+            let mut terms = None;
+            for (key, value) in [(7, 9), (101, 9), (7, 302), (1, 0)] {
+                // Act
+                let page = super::provisional_page_bytes(
+                    &mut terms, &schema, projection, historical, key, value,
+                );
+                let single =
+                    super::provisional_document_bytes(&schema, projection, historical, key, value);
+
+                // Assert
+                let expected = base + key + factor * value + overhead;
+                assert_eq!(page.expect("page"), expected);
+                assert_eq!(single.expect("single"), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn should_check_each_product_or_sum_after_the_first_row() {
+        // Arrange
+        use cassie_core::types::{DataType, FieldSchema, Schema};
+        let schema = super::RowSchema::from_schema(&Schema {
+            fields: vec![FieldSchema {
+                name: "a".into(),
+                data_type: DataType::Text,
+                nullable: false,
+            }],
+        });
+        let fixed = size_of::<AccountedDocument>()
+            + size_of::<serde_json::Value>()
+            + super::json::JSON_MAP_ENTRY_BYTES
+            + 1;
+        let mut terms = None;
+
+        // Act
+        let first = super::provisional_page_bytes(&mut terms, &schema, None, false, 0, usize::MAX);
+        let incomplete = terms.is_none();
+        let first_sum =
+            super::provisional_page_bytes(&mut terms, &schema, None, false, usize::MAX, 0);
+        let after_sum = terms.is_none();
+        let mut charge = |key, value| {
+            super::provisional_page_bytes(&mut terms, &schema, None, false, key, value)
+        };
+        let small = charge(7, 9);
+        let product = charge(0, usize::MAX / 2 + 1);
+        let edge = charge(usize::MAX - fixed, 0);
+        let sum = charge(usize::MAX - fixed + 1, 0);
+
+        // Assert
+        assert!(incomplete && after_sum);
+        assert_eq!(small.expect("narrow"), fixed + 7 + 18);
+        assert_eq!(edge.expect("last fitting charge"), usize::MAX);
+        for result in [first, first_sum, product, sum] {
+            assert!(
+                matches!(result, Err(super::CassieError::ResourceLimit(message))
+                if message == "controlled storage row accounting overflow")
+            );
+        }
     }
 
     #[test]

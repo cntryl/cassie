@@ -2,21 +2,23 @@
 //! A probe may yield multiple rows. Only completed paths own output slots.
 
 use std::mem::size_of;
+use std::sync::Arc;
 
 use crate::catalog::{CollectionSchema, IndexMeta};
+use crate::executor::retained_memory::add;
 use crate::midge::adapter::{DocumentRef, RowDecode, RowTraversal, ScalarIndexScanRequest};
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
-use crate::runtime::ExplainPhase;
+use crate::runtime::{ExplainPhase, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, TransactionIsolation};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 
+use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
 use super::super::{combined_row_bytes, finish_retained_join, Batch};
 use super::{
-    check_timeout, combine_rows, filter, has_session_changes, project_source_row,
-    reserve_probe_key, usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult,
-    JoinRetentionContext, JoinRetentionPhase, JoinRows, PendingJoinDiagnostic, QueryError,
-    QuerySource, SourceExecutionEnv, SourceRowShape, Value,
+    check_timeout, combine_rows, filter, has_session_changes, qualify_row, reserve_probe_key, scan,
+    usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows,
+    PendingJoinDiagnostic, QueryError, QuerySource, SourceExecutionEnv, Value,
 };
 
 #[cfg(test)]
@@ -24,13 +26,17 @@ use super::{
 mod tests;
 
 const MAX_RELATIONS: usize = 8;
+const RESERVATION_OWNER_BYTES: usize = size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>();
+// Same bound as the staged scalar probe: a 64-byte two-ID frame plus one
+// 10-byte integer component. Account for seek capacity, both bounds, codec
+// scratch and the JSON number's owned decimal spelling.
+const INTEGER_PROBE_BYTES: usize = (64 + 10) * 4 + 512 + size_of::<serde_json::Value>() + 32;
 
 struct Relation<'a> {
     collection: &'a str,
     qualifier: String,
     schema: CollectionSchema,
-    fields: Vec<String>,
-    predicates: Vec<&'a Expr>,
+    predicates: Vec<(&'a Expr, &'a str)>,
 }
 
 impl<'a> Relation<'a> {
@@ -54,16 +60,10 @@ impl<'a> Relation<'a> {
             return None;
         }
         let schema = env.cassie.catalog.get_schema(collection)?;
-        let fields = schema
-            .fields
-            .iter()
-            .map(|field| field.name.clone())
-            .collect();
         Some(Self {
             collection,
             qualifier: crate::sql::binder::alias_row_qualifier(alias),
             schema,
-            fields,
             predicates: Vec::new(),
         })
     }
@@ -93,32 +93,39 @@ impl<'a> Relation<'a> {
         env: &SourceExecutionEnv<'_>,
         document: &DocumentRef,
     ) -> Result<BatchRow, QueryError> {
-        project_source_row(
-            env,
-            document,
-            SourceRowShape {
-                collection: &self.qualifier,
-                fields: &self.fields,
-                schema: Some(&self.schema),
-            },
-            JoinRetentionPhase::BoundedSource,
-            &JoinRetentionContext::default(),
-        )
+        // Use the full document's exact field spelling, including identifiers
+        // whose stored name does not itself parse as a SQL column reference.
+        let (mut memory, row) =
+            scan::own_full_document(document, Some(&self.schema), env.controls)?;
+        memory.try_grow(add(
+            row_qualification_bytes(&self.qualifier, &row)?,
+            RESERVATION_OWNER_BYTES,
+        )?)?;
+        let _scratch = qualification_scratch(env, &self.qualifier)?;
+        let row = qualify_row(row, &self.qualifier).with_query_memory(Some(Arc::new(memory)));
+        check_timeout(env.controls)?;
+        Ok(row)
     }
 
     fn accepts(&self, env: &SourceExecutionEnv<'_>, row: &BatchRow) -> Result<bool, QueryError> {
-        for predicate in &self.predicates {
-            if !filter::eval_scalar(
+        for (predicate, reference) in &self.predicates {
+            let _lookup_scratch =
+                env.controls
+                    .reserve_query_memory(scan::identifier_scratch_bytes(
+                        reference.len(),
+                        Some(&self.schema),
+                    )?)?;
+            let memory = filter::EvaluationMemory::new(env.controls)?;
+            let value = filter::evaluate_source_argument(
                 row,
                 predicate,
                 env.params,
-                None,
                 env.user_functions,
-                None,
                 env.session,
-            )?
-            .is_true()?
-            {
+                env.controls,
+                &memory,
+            )?;
+            if !matches!(value, Value::Bool(true)) {
                 return Ok(false);
             }
         }
@@ -185,7 +192,7 @@ impl<'a> Chain<'a> {
                     )
                     .map(|(value, index)| (index, value));
             }
-            relation.predicates.push(term);
+            relation.predicates.push((term, column));
         }
         let mut relations = relations.into_iter();
         let first = relations.next()?;
@@ -347,9 +354,7 @@ fn visit_index(
     key: i64,
     mut visit: impl FnMut(BatchRow) -> Result<(), QueryError>,
 ) -> Result<usize, QueryError> {
-    let _key_memory = env
-        .controls
-        .reserve_query_memory(size_of::<serde_json::Value>())?;
+    let _key_memory = env.controls.reserve_query_memory(INTEGER_PROBE_BYTES)?;
     let request = ScalarIndexScanRequest {
         equality_prefix: vec![key.into()],
         ..Default::default()
@@ -441,7 +446,7 @@ fn execute(env: &SourceExecutionEnv<'_>, chain: &Chain<'_>) -> Result<JoinResult
         )?;
         env.cassie.runtime.record_read_path_collection_scan(
             chain.first.collection,
-            chain.first.fields.len(),
+            chain.first.schema.fields.len(),
             rows,
         );
         rows

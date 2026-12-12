@@ -37,7 +37,7 @@ fn fixture() -> (Cassie, CassieSession) {
         "CREATE TABLE chain_group_roles (
             group_id INTEGER NOT NULL, role_id INTEGER NOT NULL, PRIMARY KEY (group_id, role_id))",
         "CREATE INDEX chain_role_groups ON chain_group_roles (role_id)",
-        "CREATE TABLE chain_permissions (id INTEGER PRIMARY KEY, code TEXT NOT NULL)",
+        r#"CREATE TABLE chain_permissions (id INTEGER PRIMARY KEY, code TEXT NOT NULL, "note""text" TEXT)"#,
         "CREATE TABLE chain_grants (
             role_id INTEGER NOT NULL, permission_id INTEGER NOT NULL,
             PRIMARY KEY (role_id, permission_id))",
@@ -45,7 +45,7 @@ fn fixture() -> (Cassie, CassieSession) {
         "INSERT INTO chain_users VALUES (1, 'Ada'), (2, 'Bea'), (3, 'Cam')",
         "INSERT INTO chain_memberships VALUES (1, 10), (1, 20), (2, 10)",
         "INSERT INTO chain_group_roles VALUES (10, 30), (20, 40)",
-        "INSERT INTO chain_permissions VALUES (101, 'read'), (102, 'list'), (103, 'admin')",
+        "INSERT INTO chain_permissions VALUES (101, 'read', 'reader'), (102, 'list', 'lister'), (103, 'admin', NULL)",
         "INSERT INTO chain_grants VALUES (30, 101), (40, 101), (40, 102)",
     ] {
         cassie.execute_sql(&session, sql, vec![]).expect("seed");
@@ -181,4 +181,28 @@ fn should_leave_sessionless_executor_calls_on_the_ordinary_join_path() {
         cassie.runtime.snapshot().joins.last_strategy,
         "indexed_join_chain"
     );
+}
+
+#[test]
+fn should_preserve_exact_quoted_field_values_in_indexed_join_output() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let query = FORWARD.replace("p.code", r#"p."note""text""#);
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let result = cassie
+        .execute_sql(&session, &query, vec![])
+        .expect("quoted field join");
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![Value::Int64(101), Value::String("reader".into())],
+            vec![Value::Int64(102), Value::String("lister".into())],
+        ]
+    );
+    assert!(after.index_seek_scans > before.index_seek_scans);
 }

@@ -365,10 +365,11 @@ fn integer_predicate(expr: &Expr) -> Option<(&str, Option<i64>)> {
                 BinaryOp::Eq | BinaryOp::Lt | BinaryOp::Lte | BinaryOp::Gt | BinaryOp::Gte
             ) =>
         {
-            let (column, value) = match (left.as_ref(), right.as_ref()) {
-                (Expr::Column(column), Expr::IntegerLiteral(value))
-                | (Expr::IntegerLiteral(value), Expr::Column(column)) => (column, value),
-                _ => return None,
+            let ((Expr::Column(column), Expr::IntegerLiteral(value))
+            | (Expr::IntegerLiteral(value), Expr::Column(column))) =
+                (left.as_ref(), right.as_ref())
+            else {
+                return None;
             };
             Some((column, matches!(op, BinaryOp::Eq).then_some(*value)))
         }

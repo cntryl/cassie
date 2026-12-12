@@ -79,6 +79,17 @@ impl BatchRows {
     }
 }
 
+/// The index metric belongs to the configuration. Preserve the first build refusal.
+pub(super) fn create_index(cassie: &Cassie, metric: &str, options: &str) -> Result<(), String> {
+    let sql = format!(
+        "CREATE INDEX {TABLE}_vec ON {TABLE} USING vector (embedding) WITH (source_field = content, metric = {metric}, {options})"
+    );
+    cassie
+        .execute_sql(&cassie.create_session("root", None), &sql, vec![])
+        .map_err(|error| format!("{sql}: SQLSTATE {}: {error}", error.sql_state()))?;
+    Ok(())
+}
+
 /// Build an update keyed by the ordinal-string `_id` values used during ingestion.
 pub(super) fn statement(
     table: &str,
@@ -170,7 +181,9 @@ pub(super) fn run(
         let started = Instant::now();
         let result = cassie.execute_sql(&cassie.create_session("root", None), &sql, params);
         execution.elapsed_ms += started.elapsed().as_secs_f64() * 1e3;
-        let result = result.map_err(|error| format!("{context} execute: {error}"))?;
+        let result = result.map_err(|error| {
+            format!("{context} execute: SQLSTATE {}: {error}", error.sql_state())
+        })?;
         verify(result.rows(), ids, replacements)
             .map_err(|error| format!("{context} verify: {error}"))?;
         execution.row_count += result.rows().len();

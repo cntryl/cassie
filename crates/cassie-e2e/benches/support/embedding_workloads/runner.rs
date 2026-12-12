@@ -5,7 +5,6 @@
 //! the ingested data directory with a fresh Cassie instance, so its counters and peak
 //! accounted query memory belong to that configuration alone.
 
-use std::fmt::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -165,7 +164,13 @@ fn open(dir: &Path, dimensions: usize, memory_budget: usize) -> Result<(Cassie, 
 fn run_sql(cassie: &Cassie, sql: &str) -> Result<cassie::executor::QueryResult, String> {
     cassie
         .execute_sql(&cassie.create_session("root", None), sql, Vec::new())
-        .map_err(|error| format!("{}: {error}", sql.chars().take(160).collect::<String>()))
+        .map_err(|error| {
+            format!(
+                "{}: SQLSTATE {}: {error}",
+                sql.chars().take(160).collect::<String>(),
+                error.sql_state()
+            )
+        })
 }
 
 fn literal(vector: &[f32]) -> String {
@@ -572,8 +577,7 @@ struct IndexStats {
     artifact_bytes: u64,
 }
 
-/// Builds the vector index (timed, outside every measured query). Falls back to an L2
-/// index, noted in the options text, when the algorithm does not serve `metric`.
+/// Builds the requested vector index outside every measured query.
 fn build_index(
     cassie: &Cassie,
     plan: Option<&IndexPlan>,
@@ -586,27 +590,8 @@ fn build_index(
             artifact_bytes: 0,
         });
     };
-    let mut options = plan.options.clone();
-    let sql = |metric_name: &str| {
-        format!(
-            "CREATE INDEX {TABLE}_vec ON {TABLE} USING vector (embedding) WITH (source_field = content, metric = {metric_name}, {})",
-            plan.options
-        )
-    };
     let started = Instant::now();
-    if let Err(error) = run_sql(cassie, &sql(metric.name())) {
-        eprintln!(
-            "embedding_workloads: {} index with metric {} unsupported ({error}); building l2 so queries show the labelled fallback",
-            plan.algorithm,
-            metric.name()
-        );
-        run_sql(cassie, &sql("l2"))?;
-        let _ = write!(
-            options,
-            " [metric {} unsupported by this index; l2 index built]",
-            metric.name()
-        );
-    }
+    post_index_update::create_index(cassie, metric.name(), &plan.options)?;
     let build_ms = started.elapsed().as_secs_f64() * 1e3;
     let artifact_bytes = cassie
         .midge
@@ -615,7 +600,7 @@ fn build_index(
             footprint["total_bytes"].as_u64().unwrap_or(0)
         });
     Ok(IndexStats {
-        options,
+        options: plan.options.clone(),
         build_ms,
         artifact_bytes,
     })

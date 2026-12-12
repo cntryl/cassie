@@ -6,9 +6,9 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 | --- | ---: |
 | Files under `tests/` | 1945 |
 | Rust files | 1906 |
-| Rust test declarations | 12204 |
+| Rust test declarations | 12213 |
 | Python test declarations | 22 |
-| Static Rust registration instances | 12231 |
+| Static Rust registration instances | 12240 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -73,7 +73,7 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [temporal_predicate_literals](inventory/temporal_predicate_literals.md) | 1 | 0 |
 | [test_inventory](inventory/test_inventory.md) | 6 | 0 |
 | [time_series_float_partitions](inventory/time_series_float_partitions.md) | 1 | 0 |
-| [vector_embeddings](inventory/vector_embeddings.md) | 311 | 0 |
+| [vector_embeddings](inventory/vector_embeddings.md) | 320 | 0 |
 
 ## Cargo targets
 
@@ -161,6 +161,7 @@ These groups already exceed 800 lines of test bodies, before imports and helpers
 | `tests/sql_queries/functions/math/math_functions.rs` | 854 | 57 |
 | `tests/sql_queries/functions/temporal/temporal_functions.rs` | 816 | 58 |
 | `tests/sql_queries/joins/semantics.rs` | 827 | 13 |
+| `tests/vector_embeddings/embeddings/embedding_workloads.rs` | 821 | 38 |
 
 ## Backfill authoring status
 

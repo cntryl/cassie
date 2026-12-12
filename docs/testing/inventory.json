@@ -186,9 +186,9 @@
     ],
     "files": 1945,
     "rust_files": 1906,
-    "rust_test_declarations": 12204,
+    "rust_test_declarations": 12213,
     "python_test_declarations": 22,
-    "registered_rust_instances": 12231,
+    "registered_rust_instances": 12240,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -306,6 +306,11 @@
         "file": "tests/sql_queries/joins/semantics.rs",
         "test_body_lines": 827,
         "test_declarations": 13
+      },
+      {
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "test_body_lines": 821,
+        "test_declarations": 38
       }
     ],
     "reviewed_layout_files": 1263,
@@ -370503,8 +370508,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_select_exactly_one_product_vector_configuration",
       "name": "should_select_exactly_one_product_vector_configuration",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 20,
-      "end_line": 41,
+      "line": 23,
+      "end_line": 44,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370531,11 +370536,259 @@
       }
     },
     {
+      "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_split_selected_updates_into_ordered_bounded_batches",
+      "name": "should_split_selected_updates_into_ordered_bounded_batches",
+      "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+      "line": 47,
+      "end_line": 69,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "embedding_workloads::should_split_selected_updates_into_ordered_bounded_batches"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "embeddings",
+        "directory": "tests/vector_embeddings/embeddings",
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_report_deterministic_post_index_updates_for_every_configuration",
+      "name": "should_report_deterministic_post_index_updates_for_every_configuration",
+      "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+      "line": 72,
+      "end_line": 139,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "embedding_workloads::should_report_deterministic_post_index_updates_for_every_configuration"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "embeddings",
+        "directory": "tests/vector_embeddings/embeddings",
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_bind_post_index_updates_to_the_ingested_ordinal_keys",
+      "name": "should_bind_post_index_updates_to_the_ingested_ordinal_keys",
+      "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+      "line": 142,
+      "end_line": 178,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "embedding_workloads::should_bind_post_index_updates_to_the_ingested_ordinal_keys"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "embeddings",
+        "directory": "tests/vector_embeddings/embeddings",
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_keep_the_selected_batch_cap_through_the_tail",
+      "name": "should_keep_the_selected_batch_cap_through_the_tail",
+      "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+      "line": 192,
+      "end_line": 209,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "embedding_workloads::should_keep_the_selected_batch_cap_through_the_tail"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "embeddings",
+        "directory": "tests/vector_embeddings/embeddings",
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_reject_misidentified_replacement_vectors_despite_correct_counts",
+      "name": "should_reject_misidentified_replacement_vectors_despite_correct_counts",
+      "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+      "line": 212,
+      "end_line": 241,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "embedding_workloads::should_reject_misidentified_replacement_vectors_despite_correct_counts"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "embeddings",
+        "directory": "tests/vector_embeddings/embeddings",
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_preserve_the_first_index_error_without_metric_substitution",
+      "name": "should_preserve_the_first_index_error_without_metric_substitution",
+      "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+      "line": 264,
+      "end_line": 284,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "embedding_workloads::should_preserve_the_first_index_error_without_metric_substitution"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "embeddings",
+        "directory": "tests/vector_embeddings/embeddings",
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_verify_committed_vectors_after_index_creation",
+      "name": "should_verify_committed_vectors_after_index_creation",
+      "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+      "line": 287,
+      "end_line": 336,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "embedding_workloads::should_verify_committed_vectors_after_index_creation"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "embeddings",
+        "directory": "tests/vector_embeddings/embeddings",
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_identify_the_refused_update_batch",
+      "name": "should_identify_the_refused_update_batch",
+      "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+      "line": 339,
+      "end_line": 356,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "embedding_workloads::should_identify_the_refused_update_batch"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "embeddings",
+        "directory": "tests/vector_embeddings/embeddings",
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_accept_only_one_quarter_query_shards_within_a_split",
       "name": "should_accept_only_one_quarter_query_shards_within_a_split",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 44,
-      "end_line": 69,
+      "line": 359,
+      "end_line": 384,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370565,8 +370818,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_separate_cached_truth_for_equal_sized_query_shards",
       "name": "should_separate_cached_truth_for_equal_sized_query_shards",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 72,
-      "end_line": 83,
+      "line": 387,
+      "end_line": 398,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370596,8 +370849,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_encode_truth_cache_key_as_lowercase_sha256",
       "name": "should_encode_truth_cache_key_as_lowercase_sha256",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 86,
-      "end_line": 98,
+      "line": 401,
+      "end_line": 413,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370627,8 +370880,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_apply_each_query_shard_relative_to_its_own_split",
       "name": "should_apply_each_query_shard_relative_to_its_own_split",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 101,
-      "end_line": 112,
+      "line": 416,
+      "end_line": 427,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370658,8 +370911,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_validate_the_committed_manifest",
       "name": "should_validate_the_committed_manifest",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 141,
-      "end_line": 159,
+      "line": 456,
+      "end_line": 474,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370689,8 +370942,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_pin_two_models_with_licenses_revisions",
       "name": "should_pin_two_models_with_licenses_revisions",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 162,
-      "end_line": 196,
+      "line": 477,
+      "end_line": 511,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370720,8 +370973,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_keep_tuning_held_out_queries_disjoint_with_declared_counts",
       "name": "should_keep_tuning_held_out_queries_disjoint_with_declared_counts",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 199,
-      "end_line": 211,
+      "line": 514,
+      "end_line": 526,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370751,8 +371004,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_reject_a_manifest_whose_query_splits_overlap",
       "name": "should_reject_a_manifest_whose_query_splits_overlap",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 214,
-      "end_line": 228,
+      "line": 529,
+      "end_line": 543,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370782,8 +371035,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_reject_a_file_entry_whose_byte_count_disagrees_with_its_shape",
       "name": "should_reject_a_file_entry_whose_byte_count_disagrees_with_its_shape",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 231,
-      "end_line": 250,
+      "line": 546,
+      "end_line": 565,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370813,8 +371066,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_reject_a_recorded_file_with_the_wrong_row_count_for_its_set",
       "name": "should_reject_a_recorded_file_with_the_wrong_row_count_for_its_set",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 253,
-      "end_line": 272,
+      "line": 568,
+      "end_line": 587,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370844,8 +371097,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_name_the_four_files_of_one_model_set_pair",
       "name": "should_name_the_four_files_of_one_model_set_pair",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 275,
-      "end_line": 294,
+      "line": 590,
+      "end_line": 609,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370875,8 +371128,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_assign_tenants_by_document_id_hash_with_nested_selectivities",
       "name": "should_assign_tenants_by_document_id_hash_with_nested_selectivities",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 297,
-      "end_line": 323,
+      "line": 612,
+      "end_line": 638,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370906,8 +371159,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_round_trip_f32_rows_through_a_verified_checksum",
       "name": "should_round_trip_f32_rows_through_a_verified_checksum",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 326,
-      "end_line": 343,
+      "line": 641,
+      "end_line": 658,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370937,8 +371190,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_match_a_known_sha256_of_a_known_file",
       "name": "should_match_a_known_sha256_of_a_known_file",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 346,
-      "end_line": 360,
+      "line": 661,
+      "end_line": 675,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370968,8 +371221,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_fail_with_a_readme_pointer_when_a_file_is_missing_or_changed",
       "name": "should_fail_with_a_readme_pointer_when_a_file_is_missing_or_changed",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 363,
-      "end_line": 390,
+      "line": 678,
+      "end_line": 705,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -370999,8 +371252,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_reject_bytes_that_are_not_whole_rows",
       "name": "should_reject_bytes_that_are_not_whole_rows",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 393,
-      "end_line": 407,
+      "line": 708,
+      "end_line": 722,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371030,8 +371283,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_break_exact_ties_by_row_ordinal_with_boundary_ties_correct",
       "name": "should_break_exact_ties_by_row_ordinal_with_boundary_ties_correct",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 410,
-      "end_line": 424,
+      "line": 725,
+      "end_line": 739,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371061,8 +371314,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_rank_only_the_tenant_subset_when_one_is_given",
       "name": "should_rank_only_the_tenant_subset_when_one_is_given",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 427,
-      "end_line": 438,
+      "line": 742,
+      "end_line": 753,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371092,8 +371345,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_compute_cosine_distance_with_a_zero_operand_defined_as_one",
       "name": "should_compute_cosine_distance_with_a_zero_operand_defined_as_one",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 441,
-      "end_line": 459,
+      "line": 756,
+      "end_line": 774,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371123,8 +371376,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_compute_recall_at_k_from_a_hand_counted_example",
       "name": "should_compute_recall_at_k_from_a_hand_counted_example",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 462,
-      "end_line": 488,
+      "line": 777,
+      "end_line": 803,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371154,8 +371407,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_round_trip_ground_truth_through_its_cache_text",
       "name": "should_round_trip_ground_truth_through_its_cache_text",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 491,
-      "end_line": 510,
+      "line": 806,
+      "end_line": 825,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371182,11 +371435,42 @@
       }
     },
     {
+      "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_report_zero_fallback_for_requested_exact_search",
+      "name": "should_report_zero_fallback_for_requested_exact_search",
+      "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+      "line": 828,
+      "end_line": 841,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "vector_embeddings",
+          "name": "embedding_workloads::should_report_zero_fallback_for_requested_exact_search"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "vector_embeddings",
+        "category": "embeddings",
+        "directory": "tests/vector_embeddings/embeddings",
+        "file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_report_nearest_rank_percentiles_with_means",
       "name": "should_report_nearest_rank_percentiles_with_means",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 513,
-      "end_line": 531,
+      "line": 844,
+      "end_line": 862,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371216,8 +371500,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_generate_the_synthetic_control_bit_identically_on_every_call",
       "name": "should_generate_the_synthetic_control_bit_identically_on_every_call",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 534,
-      "end_line": 547,
+      "line": 865,
+      "end_line": 878,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371247,8 +371531,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_generate_unit_length_synthetic_vectors",
       "name": "should_generate_unit_length_synthetic_vectors",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 550,
-      "end_line": 563,
+      "line": 881,
+      "end_line": 894,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371278,8 +371562,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_generate_synthetic_queries_from_a_stream_other_than_the_documents",
       "name": "should_generate_synthetic_queries_from_a_stream_other_than_the_documents",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 566,
-      "end_line": 576,
+      "line": 897,
+      "end_line": 907,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371309,8 +371593,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_match_the_recorded_synthetic_checksums_of_the_10k_set",
       "name": "should_match_the_recorded_synthetic_checksums_of_the_10k_set",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 579,
-      "end_line": 598,
+      "line": 910,
+      "end_line": 929,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371340,8 +371624,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_reject_a_tuning_point_outside_the_swept_candidates",
       "name": "should_reject_a_tuning_point_outside_the_swept_candidates",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 601,
-      "end_line": 614,
+      "line": 932,
+      "end_line": 945,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371371,8 +371655,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_require_at_least_two_tuning_points_per_index",
       "name": "should_require_at_least_two_tuning_points_per_index",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 617,
-      "end_line": 628,
+      "line": 948,
+      "end_line": 959,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -371402,8 +371686,8 @@
       "id": "tests/vector_embeddings/embeddings/embedding_workloads.rs::should_keep_product_vector_scratch_outside_published_output",
       "name": "should_keep_product_vector_scratch_outside_published_output",
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
-      "line": 634,
-      "end_line": 667,
+      "line": 965,
+      "end_line": 998,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -384952,7 +385236,7 @@
       "role": "oracle_data",
       "action": "keep",
       "lines": 269,
-      "sha256": "4044eb79a8676bd629254ac586d9ff38109d5bab15d6af9a2a800fc95622142e",
+      "sha256": "b72d2ec22a2bc633ce6900d062ec40e8f6e519f54f45a93c45905228dce36b5b",
       "test_declarations": 0,
       "registered_suites": [],
       "destinations": [
@@ -407736,9 +408020,9 @@
       "current_file": "tests/vector_embeddings/embeddings/embedding_workloads.rs",
       "role": "test_module",
       "action": "split_by_contract",
-      "lines": 667,
-      "sha256": "ce8809215be89fdf236ccfe972a5aa6ab6e8d5586b6aee17a305d45a54a56676",
-      "test_declarations": 30,
+      "lines": 998,
+      "sha256": "dd07011ac59a8710d90bdef843245f18ed351327c129ad11914ab0b8039cbf45",
+      "test_declarations": 39,
       "registered_suites": [
         "vector_embeddings"
       ],

@@ -96,6 +96,27 @@ impl SessionRowCursor {
         })
     }
 
+    pub(crate) fn next_typed_documents(
+        &mut self,
+        midge: &Midge,
+        limit: usize,
+        controls: &QueryExecutionControls,
+    ) -> Result<Vec<AccountedDocument>, CassieError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        if self.persisted_pending.is_none() && self.staged_changes.get().is_empty() {
+            if let Some(page) = self.persisted.try_next_typed_documents(
+                midge,
+                limit,
+                &controls.storage_request(),
+            )? {
+                return Ok(page);
+            }
+        }
+        self.next_accounted_documents(midge, limit, controls)
+    }
+
     pub(crate) fn next_accounted_documents(
         &mut self,
         midge: &Midge,

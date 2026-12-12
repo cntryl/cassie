@@ -273,7 +273,7 @@ impl<'a> TypedScanStream<'a> {
             .cursor
             .as_mut()
             .expect("row source exists without encoded source")
-            .next_accounted_documents(
+            .next_typed_documents(
                 &self.cassie.midge,
                 DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows),
                 self.controls,

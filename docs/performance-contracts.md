@@ -146,13 +146,25 @@ repeats downstream work, including admission of combined and output rows.
 Index seek counters count storage probes. Replays can add output rows
 without adding seeks.
 
-The optional driver directory and probe reuse share one retry. A fresh
-request or shared memory refusal during the optional attempt discards
-both directories, projections, scratch and unpublished join rows. The
-executor verifies the driver again under the same statement snapshot
-and uses ordinary probes once, keeping a unique equality anchor or
-scanning without the optional driver index. Cancellation, deadlines,
-independent errors and a second refusal propagate to the caller.
+After allocation of the probe directories begins, a fresh local or
+shared memory refusal permits one deterministic rerun of the ordinary
+join without probe reuse. The serial executor discards both directories,
+projections, scratch and unpublished output, checks interruption and
+verifies the original driver on the same pinned statement snapshot.
+Rebuilding the original driver keeps an affordable selective range
+available even when an off-range row would exceed the budget.
+
+The ordinary join retains its own one-way fallback. If an optional
+prefix or range encounters a separate fresh memory refusal, it drops
+its unpublished work and uses a verified scan with ordinary probes.
+A refusal before probe directory allocation starts goes directly to
+this driver fallback when eligible. At most three physical traversals
+can begin, one with reuse, one with the ordinary indexed driver and
+one final scan. A unique equality driver keeps its index. An initially
+unanchored driver stays a scan. Every transition checks interruption
+and requires its own fresh request refusal. Cancellation, deadlines,
+independent errors and final scan failures propagate. Only the
+successful join publishes rows.
 
 When collecting field demand, an indexed join chain can borrow both parts
 of a bound `qualifier.field` reference if each part matches

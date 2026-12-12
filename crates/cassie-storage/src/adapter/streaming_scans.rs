@@ -370,27 +370,7 @@ impl MidgeRowCursor {
                             return Ok(Some(DocumentRef { id, payload }));
                         }
                     }
-                    let payload = match self.projection.as_ref() {
-                        Some(projection) if self.include_historical_aliases => {
-                            crate::adapter::decode_projected_row_with_aliases_and_hooks(
-                                &self.row_schema,
-                                &raw_value,
-                                projection,
-                                self.tx.value_hooks(),
-                            )?
-                        }
-                        Some(projection) => crate::adapter::decode_projected_row_with_hooks(
-                            &self.row_schema,
-                            &raw_value,
-                            projection,
-                            self.tx.value_hooks(),
-                        )?,
-                        None => super::decode_row_with_hooks(
-                            &self.row_schema,
-                            &raw_value,
-                            self.tx.value_hooks(),
-                        )?,
-                    };
+                    let payload = self.decode_heap_payload(&raw_value)?;
                     Ok(Some(DocumentRef { id, payload }))
                 },
             )?
@@ -400,6 +380,28 @@ impl MidgeRowCursor {
             push_accounted_document(documents, document)?;
         }
         Ok(())
+    }
+
+    fn decode_heap_payload(&self, raw_value: &[u8]) -> Result<serde_json::Value, CassieError> {
+        match self.projection.as_ref() {
+            Some(projection) if self.include_historical_aliases => {
+                super::decode_projected_row_with_aliases_and_hooks(
+                    &self.row_schema,
+                    raw_value,
+                    projection,
+                    self.tx.value_hooks(),
+                )
+            }
+            Some(projection) => super::decode_projected_row_with_hooks(
+                &self.row_schema,
+                raw_value,
+                projection,
+                self.tx.value_hooks(),
+            ),
+            None => {
+                super::decode_row_with_hooks(&self.row_schema, raw_value, self.tx.value_hooks())
+            }
+        }
     }
 
     fn query_for_next_page(

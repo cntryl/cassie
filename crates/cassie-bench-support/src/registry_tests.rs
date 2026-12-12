@@ -133,7 +133,7 @@ fn should_register_application_queries_as_a_tier_three_diagnostic() {
     assert_eq!(target.package, "cassie-e2e");
     assert_eq!(target.tier, BenchmarkTier::Tier3);
     assert_eq!(target.category, RunCategory::Diagnostic);
-    assert!(target.required_features.is_empty());
+    assert_eq!(target.required_features, Vec::<String>::new());
     assert!(target.required_deployment_profile_id.is_none());
     assert!(!manifest.contains_key(owner));
 }

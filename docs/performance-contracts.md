@@ -123,6 +123,30 @@ source and point readers, retaining source decode guards through projected and q
 RowStore probe cursors merge authoritative rows and legacy documents by row identity; queries
 without `ORDER BY` do not promise the earlier modern-first visitation order.
 
+Filtered aliased integer join chains may use a nonunique leading prefix or a
+composite range to collect candidate row IDs. They charge the directory to
+the request, restore lexical row-ID order with interruption checks, and
+recheck the predicates against authoritative rows. If the request or shared
+budget refuses memory during optional index verification, projection,
+collection or replay, the executor discards the optional index state,
+directory and any unpublished join rows. It verifies the driver schema
+again and scans once under the same statement snapshot. Cancellation,
+deadlines, unrelated errors and failures of that scan propagate to the
+caller. A search score or snippet
+that needs the joined corpus uses the ordinary join before filtering.
+
+When collecting field demand, an indexed join chain can borrow both parts
+of a bound `qualifier.field` reference if each part matches
+`[a-z_][a-z_0-9]*`. Other spellings use the charged identifier parser.
+Both paths check the stored field name and type and keep the same
+full-row fallback. The chain consumes only row IDs from scalar index hits.
+Each hit retains its full memory charge during the visit. The reader may
+skip building a covering map only after validating every field name as
+UTF-8, every value as a complete signed or unsigned integer, and the end
+of the record. Other covering values use the ordinary decoder. The
+statement snapshot, cursor controls and authoritative row checks still
+apply to every probe.
+
 Scalar sorting accounts owned semantic keys, copied type metadata, tie strings, run and heap
 backing, and actual output batch slots. Key admission starts after scalar expression evaluation;
 the typed expression pipeline has its own roadmap acceptance. Simultaneous build/replacement

@@ -72,14 +72,14 @@ fn should_charge_parser_scratch_only_for_general_field_spellings() {
         relation: &chain.first,
         fields: Vec::with_capacity(chain.first.schema.fields.len()),
     }];
-    let plain = chain.probes[0].left;
+    let probe_column = chain.probes[0].left;
     let quoted = format!(r#"{}."product_id""#, chain.first.qualifier);
     let scratch = scan::identifier_scratch_bytes(quoted.len(), None).expect("scratch");
     let budget = controls.query_memory_budget_bytes;
     let mut pressure = controls.reserve_query_memory(budget).expect("fill budget");
 
     // Act
-    let borrowed = require_field(&env, &mut demand, plain);
+    let borrowed = require_field(&env, &mut demand, probe_column);
     let wrong_alias = require_field(&env, &mut demand, chain.probes[0].right);
     pressure.shrink_to(budget - scratch + 1);
     let short = require_field(&env, &mut demand, &quoted);

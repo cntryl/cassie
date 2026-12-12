@@ -3,15 +3,22 @@ use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::types::Value;
 
 fn fixture() -> (Cassie, CassieSession) {
+    fixture_with_access_method("columnar")
+}
+
+fn fixture_with_access_method(access_method: &str) -> (Cassie, CassieSession) {
     let mut config = CassieRuntimeConfig::default();
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
     cassie.startup().expect("bootstrap");
     let session = cassie.create_session("root", None);
-    for sql in [
+    let create_facts = format!(
         "CREATE TABLE projected_facts (
             id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL, amount INTEGER, padding INTEGER
-        ) USING columnar",
+        ) USING {access_method}"
+    );
+    for sql in [
+        create_facts.as_str(),
         "CREATE TABLE projected_products (id INTEGER PRIMARY KEY, category TEXT NOT NULL)",
         "INSERT INTO projected_facts VALUES (1, 10, 20, 55), (2, 10, NULL, 60)",
         "INSERT INTO projected_products VALUES (10, 'tools')",
@@ -125,5 +132,46 @@ fn should_prune_join_fields_when_order_ordinals_reference_projection_aliases() {
     assert_eq!(
         after.collection_scan_fields - before.collection_scan_fields,
         3
+    );
+}
+
+#[test]
+fn should_decode_all_fields_for_an_unanchored_heap_rollup() {
+    // Arrange
+    let (cassie, session) = fixture_with_access_method("heap");
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let result = cassie
+        .execute_sql(
+            &session,
+            "SELECT d.category, GROUPING(d.category) AS is_total, SUM(f.amount)
+             FROM projected_facts AS f JOIN projected_products AS d ON d.id = f.product_id
+             WHERE f.padding BETWEEN 55 AND 60
+             GROUP BY ROLLUP(d.category) ORDER BY 2, 1 NULLS LAST",
+            vec![],
+        )
+        .expect("heap rollup");
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![
+                Value::String("tools".into()),
+                Value::Int64(0),
+                Value::Int64(20)
+            ],
+            vec![Value::Null, Value::Int64(1), Value::Int64(20)]
+        ]
+    );
+    assert_eq!(
+        cassie.runtime.snapshot().joins.last_strategy,
+        "indexed_join_chain"
+    );
+    assert_eq!(
+        after.collection_scan_fields - before.collection_scan_fields,
+        4
     );
 }

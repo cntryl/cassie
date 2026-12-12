@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::mem::size_of;
 
+use crate::catalog::collections::CollectionStorageMode;
 use crate::executor::retained_memory::{add, hash_table_bytes, mul};
 use crate::midge::adapter::RowDecode;
 use crate::planner::logical::LogicalPlan;
@@ -117,8 +118,22 @@ impl Chain<'_> {
         if !plan.distinct_on.is_empty() {
             return Ok(());
         }
+        let anchored = self.anchor.is_some();
+        let can_project = |relation: &Relation<'_>| {
+            anchored
+                || env
+                    .cassie
+                    .catalog
+                    .collection_storage_mode(relation.collection)
+                    .is_some_and(CollectionStorageMode::uses_column_store_storage)
+        };
         let relations =
             std::iter::once(&self.first).chain(self.probes.iter().map(|probe| &probe.relation));
+        // Heap projection still traverses each row blob. Keep the full-row
+        // conversion when an unanchored chain has no column-authoritative input.
+        if !relations.clone().any(can_project) {
+            return Ok(());
+        }
         let bookkeeping = relations.clone().try_fold(0, |bytes, relation| {
             add(
                 bytes,
@@ -146,7 +161,13 @@ impl Chain<'_> {
         }
         let mut projections = demand
             .into_iter()
-            .map(|fields| FieldProjection::prepare(env, fields))
+            .map(|fields| {
+                if can_project(fields.relation) {
+                    FieldProjection::prepare(env, fields)
+                } else {
+                    Ok(None)
+                }
+            })
             .collect::<Result<Vec<_>, _>>()?
             .into_iter();
         self.first.projection = projections.next().flatten();

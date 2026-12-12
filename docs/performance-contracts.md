@@ -102,6 +102,24 @@ ordered row-only shortcuts continue to decline ColumnStore. Staged replacements 
 merge through the existing session cursor. These are bounds on accounted query-owned state;
 planning, storage caches and total process RSS are separate observations.
 
+The typed document reader can fill its requested RowStore batch directly
+from the pinned cursor when the session has no staged changes and neither
+cursor holds a pending row. Zero demand leaves the cursor untouched. Each
+Midge scan requests at most 256 entries and never exceeds the remaining
+document demand. A full page does not probe the next key to establish
+exhaustion. Staged changes, either pending row and column sources retain
+the ordinary session merge. Other cursor callers retain their existing
+read behavior.
+
+The direct batch keeps per-entry interruption checks, scan hooks, historical
+field projection and admission before decoding. Once the iterator owns
+its bounds, the temporary query can release its separate resume-key copy.
+The shared prefix stays charged through iteration. The cursor retains the
+last key and admits its replacement before releasing that key. Each
+document covers its page slot through conversion. Midge applies its
+ordinary bounded scan cache policy. Report scan starts, visited keys and
+completed typed batches separately for first and repeated reads.
+
 Full-shape RowStore scans use the controlled source cursor before conversion with any configured
 worker count. Source reservations overlap converted row buffers, lookup state and type metadata;
 parallel conversion uses the shared worker permits and joins every admitted worker on failure.

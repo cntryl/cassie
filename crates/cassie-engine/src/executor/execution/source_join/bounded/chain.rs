@@ -4,7 +4,9 @@
 use std::mem::size_of;
 use std::sync::Arc;
 
+use crate::app::CassieError;
 use crate::catalog::{CollectionSchema, IndexMeta};
+use crate::executor::execution::plan_inspection::SearchFields;
 use crate::executor::retained_memory::add;
 use crate::midge::adapter::{DocumentRef, RowTraversal};
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
@@ -42,6 +44,8 @@ mod search_tests;
 mod control_tests;
 
 const MAX_RELATIONS: usize = 8;
+// Two fixed identity option keys/decimal values per descriptor, with map node growth.
+const LOCATOR_BYTES: usize = 1_536;
 const RESERVATION_OWNER_BYTES: usize = size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>();
 // Same bound as the staged scalar probe: a 64-byte two-ID frame plus one
 // 10-byte integer component. Account for seek capacity, both bounds, codec
@@ -107,6 +111,44 @@ impl<'a> Relation<'a> {
             && env
                 .session
                 .is_none_or(|session| session.transaction_index_visible(index, &env.cassie.catalog))
+    }
+
+    fn verify_index_locator(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        index: Option<&mut IndexMeta>,
+    ) -> Result<bool, QueryError> {
+        let controls = env.controls.storage_request();
+        let Some(relation_id) = env.cassie.catalog.collection_storage_id(self.collection) else {
+            return Ok(false);
+        };
+        let suffix = index
+            .as_ref()
+            .and_then(|index| index.fields.get(1..))
+            .unwrap_or_default();
+        if !env.cassie.midge.statement_scalar_join_schema_matches(
+            self.collection,
+            relation_id,
+            self.schema
+                .fields
+                .iter()
+                .map(|field| (field.name.as_str(), &field.data_type)),
+            suffix,
+            &controls,
+        )? {
+            return Ok(false);
+        }
+        if let Some(index) = index {
+            let Some((relation_id, storage_id)) =
+                env.cassie
+                    .midge
+                    .statement_scalar_index_locator(index, relation_id, &controls)?
+            else {
+                return Ok(false);
+            };
+            index.set_storage_ids(relation_id, storage_id);
+        }
+        Ok(true)
     }
 
     fn project(
@@ -187,7 +229,10 @@ impl<'a> Chain<'a> {
 
         let mut edges = Vec::new();
         let first = split_chain(&plan.source, &mut edges)?;
-        if edges.is_empty() {
+        // The ordinary source builds the search corpus from all joined rows
+        // before applying WHERE. Pushing predicates into either input would
+        // change BM25 statistics and the vocabulary used for expansion.
+        if edges.is_empty() || SearchFields::for_plan(plan, env.params).needs_corpus() {
             return None;
         }
         let first = Relation::from_source(env, first)?;
@@ -231,59 +276,6 @@ impl<'a> Chain<'a> {
             anchor,
             probes,
         })
-    }
-
-    fn verify_index_locators(&mut self, env: &SourceExecutionEnv<'_>) -> Result<bool, QueryError> {
-        let verify = |relation: &Relation<'_>, index: Option<&mut IndexMeta>| {
-            let controls = env.controls.storage_request();
-            let Some(relation_id) = env
-                .cassie
-                .catalog
-                .collection_storage_id(relation.collection)
-            else {
-                return Ok(false);
-            };
-            let suffix = index
-                .as_ref()
-                .and_then(|index| index.fields.get(1..))
-                .unwrap_or_default();
-            if !env.cassie.midge.statement_scalar_join_schema_matches(
-                relation.collection,
-                relation_id,
-                relation
-                    .schema
-                    .fields
-                    .iter()
-                    .map(|field| (field.name.as_str(), &field.data_type)),
-                suffix,
-                &controls,
-            )? {
-                return Ok(false);
-            }
-            if let Some(index) = index {
-                let Some((relation_id, storage_id)) = env
-                    .cassie
-                    .midge
-                    .statement_scalar_index_locator(index, relation_id, &controls)?
-                else {
-                    return Ok(false);
-                };
-                index.set_storage_ids(relation_id, storage_id);
-            }
-            Ok::<_, QueryError>(true)
-        };
-        if !verify(
-            &self.first,
-            self.anchor.as_mut().map(|anchor| &mut anchor.index),
-        )? {
-            return Ok(false);
-        }
-        for probe in &mut self.probes {
-            if !verify(&probe.relation, Some(&mut probe.index))? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     fn uses_statement_snapshot(&self, env: &SourceExecutionEnv<'_>) -> Result<bool, QueryError> {
@@ -450,28 +442,27 @@ fn visit_anchor(
     relation: &Relation<'_>,
     anchor: &Anchor,
     mut visit: impl FnMut(BatchRow) -> Result<(), QueryError>,
-) -> Result<Option<usize>, QueryError> {
+) -> Result<usize, QueryError> {
     if matches!(anchor.seek, Seek::Equality(_)) {
-        return visit_index(env, relation, &anchor.index, anchor.seek, visit).map(Some);
+        return visit_index(env, relation, &anchor.index, anchor.seek, visit);
     }
-    let Some(ids) = anchor.row_ids(env)? else {
-        return Ok(None);
-    };
-    let (mut ids, _memory) = ids.into_parts();
+    let (mut ids, _memory) = anchor.row_ids(env)?.into_parts();
     let entries = ids.len();
     // Heap and column source cursors enumerate lexical row IDs. The index
     // orders by indexed columns first, which can change order-sensitive
     // aggregates such as SUM(float). Restore source order with IDs alone.
-    check_timeout(env.controls)?;
-    ids.sort_unstable();
-    ids.dedup();
-    check_timeout(env.controls)?;
-    for id in &ids {
-        check_timeout(env.controls)?;
+    anchor::restore_order(&mut ids, env.controls)?;
+    for (position, id) in ids.iter().enumerate() {
+        #[cfg(test)]
+        let _pressure = control_tests::at(env.controls, control_tests::Step::Replay(position))?;
+        env.controls.check_interruption()?;
+        if position > 0 && ids[position - 1] == *id {
+            continue;
+        }
         relation.read_indexed(env, id, &mut visit)?;
     }
     anchor.seek.record(env, relation, &anchor.index, entries);
-    Ok(Some(entries))
+    Ok(entries)
 }
 
 fn join_probes(
@@ -517,20 +508,20 @@ fn join_probes(
     Ok(())
 }
 
-fn execute(env: &SourceExecutionEnv<'_>, chain: &Chain<'_>) -> Result<JoinResult, QueryError> {
+fn execute_driver(
+    env: &SourceExecutionEnv<'_>,
+    chain: &Chain<'_>,
+) -> Result<JoinResult, QueryError> {
+    let anchor = chain.anchor.as_ref();
     let mut output = JoinRows::try_new(env.controls)?;
     let mut counts = ReadCounts::default();
     let mut consume =
         |row: BatchRow| join_probes(env, &chain.probes, &row, &mut output, &mut counts);
-    let anchor_entries = chain
-        .anchor
-        .as_ref()
-        .map(|anchor| visit_anchor(env, &chain.first, anchor, &mut consume))
-        .transpose()?
-        .flatten();
-    counts.first = if let Some(entries) = anchor_entries {
-        entries
+    counts.first = if let Some(anchor) = anchor {
+        visit_anchor(env, &chain.first, anchor, &mut consume)?
     } else {
+        #[cfg(test)]
+        let _pressure = control_tests::at(env.controls, control_tests::Step::Scan)?;
         let rows = env.cassie.midge.scan_rows_until_with_traversal(
             chain.first.collection,
             chain.first.decode(),
@@ -563,6 +554,77 @@ fn execute(env: &SourceExecutionEnv<'_>, chain: &Chain<'_>) -> Result<JoinResult
     ))
 }
 
+impl Chain<'_> {
+    fn try_driver(
+        &mut self,
+        env: &SourceExecutionEnv<'_>,
+        plan: &LogicalPlan,
+        locators: &mut QueryMemoryReservation,
+    ) -> Result<Option<JoinResult>, QueryError> {
+        if self.anchor.is_some() {
+            locators.try_grow(LOCATOR_BYTES)?;
+        }
+        if !self
+            .first
+            .verify_index_locator(env, self.anchor.as_mut().map(|anchor| &mut anchor.index))?
+        {
+            return Ok(None);
+        }
+        self.project_fields(env, plan)?;
+        env.controls
+            .with_explain_phase(ExplainPhase::JoinExecute, None, || {
+                execute_driver(env, self)
+            })
+            .map(Some)
+    }
+
+    fn execute(
+        mut self,
+        env: &SourceExecutionEnv<'_>,
+        plan: &LogicalPlan,
+    ) -> Result<Option<JoinResult>, QueryError> {
+        let probe_bytes = self.probes.len() * LOCATOR_BYTES;
+        let mut locators = env.controls.reserve_query_memory(probe_bytes)?;
+        for probe in &mut self.probes {
+            if !probe
+                .relation
+                .verify_index_locator(env, Some(&mut probe.index))?
+            {
+                return Ok(None);
+            }
+        }
+        if self
+            .anchor
+            .as_ref()
+            .is_none_or(|anchor| matches!(anchor.seek, Seek::Equality(_)))
+        {
+            return self.try_driver(env, plan, &mut locators);
+        }
+
+        // The serial attempt propagates its lease refusals. It owns the ID
+        // directory and all unpublished output, so both drop on error.
+        let memory = env.controls.request_memory();
+        let before = memory.budget_refusal_revision();
+        match self.try_driver(env, plan, &mut locators) {
+            Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
+                if memory.budget_refusal_revision() != before =>
+            {
+                env.controls.check_interruption()?;
+                self.anchor = None;
+                self.first.projection = None;
+                for probe in &mut self.probes {
+                    probe.relation.projection = None;
+                }
+                locators.shrink_to(probe_bytes);
+                // Recheck the driver without its optional index constraints.
+                // Retain the verified probes and the same statement snapshot.
+                self.try_driver(env, plan, &mut locators)
+            }
+            result => result,
+        }
+    }
+}
+
 type ChainedSource = Result<Option<(Vec<Batch>, Vec<String>)>, QueryError>;
 
 pub(in super::super::super) fn try_execute_indexed_join_chain(
@@ -578,22 +640,14 @@ pub(in super::super::super) fn try_execute_indexed_join_chain(
     if limits.vectorized_joins_enabled || limits.operator_switching_enabled.is_enabled() {
         return Ok(None);
     }
-    let Some(mut chain) = Chain::from_plan(env, plan) else {
+    let Some(chain) = Chain::from_plan(env, plan) else {
         return Ok(None);
     };
     if !chain.uses_statement_snapshot(env)? {
         return Ok(None);
     }
-    // Two fixed identity option keys/decimal values per descriptor, with map
-    // node growth. Keep their lease through all cursor probes.
-    let locator_count = chain.probes.len() + usize::from(chain.anchor.is_some());
-    let _locators = env.controls.reserve_query_memory(locator_count * 1_536)?;
-    if !chain.verify_index_locators(env)? {
+    let Some(joined) = chain.execute(env, plan)? else {
         return Ok(None);
-    }
-    chain.project_fields(env, plan)?;
-    let joined = env
-        .controls
-        .with_explain_phase(ExplainPhase::JoinExecute, None, || execute(env, &chain))?;
+    };
     finish_retained_join(env, joined).map(Some)
 }

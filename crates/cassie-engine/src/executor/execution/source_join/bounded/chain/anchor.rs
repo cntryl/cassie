@@ -1,11 +1,12 @@
 //! Choose exact integer index bounds for the first relation in a join chain.
 
-use cassie_core::request::accounted::{AccountedVec, AccountingError};
+use cassie_core::request::accounted::AccountedVec;
 
 use crate::app::CassieError;
 use crate::catalog::{IndexKind, IndexMeta};
 use crate::executor::execution::index_read::index_trailing_keys_not_null;
 use crate::midge::adapter::{ScalarIndexBound, ScalarIndexScanRequest};
+use crate::runtime::QueryExecutionControls;
 use crate::sql::ColumnIdentifierPath;
 
 use super::{
@@ -101,34 +102,67 @@ impl Anchor {
     pub(super) fn row_ids(
         &self,
         env: &SourceExecutionEnv<'_>,
-    ) -> Result<Option<AccountedVec<String>>, QueryError> {
+    ) -> Result<AccountedVec<String>, QueryError> {
         let memory = env.controls.request_memory();
-        let Ok(_probe_memory) = memory.reserve(self.seek.scratch_bytes()) else {
-            return Ok(None);
-        };
+        let _probe_memory = env
+            .controls
+            .reserve_query_memory(self.seek.scratch_bytes())?;
         let mut ids = AccountedVec::<String>::try_new(memory).map_err(CassieError::from)?;
-        let mut admitted = true;
-        let scan = env.cassie.midge.visit_scalar_index_documents(
+        env.cassie.midge.visit_scalar_index_documents(
             &self.index,
             &self.seek.request(),
             &env.controls.storage_request(),
-            |hit| match ids.try_push_with(hit.id.capacity(), || hit.id) {
-                Ok(()) => Ok::<_, QueryError>(true),
-                Err(AccountingError::Budget(_)) => {
-                    admitted = false;
-                    Ok(false)
-                }
-                Err(error) => Err(CassieError::from(error).into()),
+            |hit| {
+                #[cfg(test)]
+                let _pressure = super::control_tests::at(
+                    env.controls,
+                    super::control_tests::Step::Collect(ids.len()),
+                )?;
+                ids.try_push_with(hit.id.capacity(), || hit.id)
+                    .map_err(CassieError::from)?;
+                Ok::<_, QueryError>(true)
             },
-        );
-        // An incomplete candidate directory cannot drive the join. Budget
-        // refusal can also happen in storage before it calls the visitor.
-        match scan {
-            Ok(()) => Ok(admitted.then_some(ids)),
-            Err(error) if super::super::is_temp_budget_error(&error) => Ok(None),
-            Err(error) => Err(error),
-        }
+        )?;
+        Ok(ids)
     }
+}
+
+/// An in-place heap sort needs no second directory and can stop mid-sift.
+pub(super) fn restore_order(
+    ids: &mut [String],
+    controls: &QueryExecutionControls,
+) -> Result<(), QueryError> {
+    for root in (0..ids.len() / 2).rev() {
+        sift(ids, root, controls)?;
+    }
+    for end in (1..ids.len()).rev() {
+        ids.swap(0, end);
+        #[cfg(test)]
+        let _pressure = super::control_tests::at(controls, super::control_tests::Step::Order)?;
+        controls.check_interruption()?;
+        sift(&mut ids[..end], 0, controls)?;
+    }
+    Ok(())
+}
+
+fn sift(
+    ids: &mut [String],
+    mut root: usize,
+    controls: &QueryExecutionControls,
+) -> Result<(), QueryError> {
+    while root < ids.len() / 2 {
+        controls.check_interruption()?;
+        let mut child = 2 * root + 1;
+        if child + 1 < ids.len() && ids[child] < ids[child + 1] {
+            child += 1;
+        }
+        if ids[root] >= ids[child] {
+            break;
+        }
+        ids.swap(root, child);
+        root = child;
+    }
+    Ok(())
 }
 
 fn match_index(

@@ -167,7 +167,7 @@ fn should_count_only_final_budget_refusals_on_the_owning_request() {
 }
 
 #[test]
-fn should_exclude_local_and_shared_arithmetic_overflow_from_budget_refusals() {
+fn should_exclude_arithmetic_overflow_from_budget_refusals() {
     // Arrange
     use super::RequestMemoryRefusal;
 

@@ -13,13 +13,16 @@ fn fixture(layout: &str) -> (Cassie, CassieSession) {
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
     cassie.startup().expect("bootstrap");
     let session = cassie.create_session("root", None);
-    for statement in [
-        &format!(
-            "CREATE TABLE scored_facts (
+    let facts = format!(
+        "CREATE TABLE scored_facts (
             id INTEGER PRIMARY KEY, key_id INTEGER NOT NULL, body TEXT
         ) USING {layout}"
-        ),
-        &format!("CREATE TABLE scored_dims (lookup_id INTEGER NOT NULL, body TEXT) USING {layout}"),
+    );
+    let dimensions =
+        format!("CREATE TABLE scored_dims (lookup_id INTEGER NOT NULL, body TEXT) USING {layout}");
+    for statement in [
+        facts.as_str(),
+        dimensions.as_str(),
         "INSERT INTO scored_facts VALUES (1, 10, 'alpha alpha'), (2, 20, 'beta')",
         "INSERT INTO scored_dims VALUES (10, 'omega'), (20, 'omega gamma')",
     ] {
@@ -31,7 +34,7 @@ fn fixture(layout: &str) -> (Cassie, CassieSession) {
 }
 
 #[test]
-fn should_preserve_scores_for_overlapping_join_fields_across_index_and_corpus_changes() {
+fn should_preserve_join_scores_for_overlapping_fields_across_corpus_updates() {
     for layout in ["heap", "columnar"] {
         // Arrange
         let (cassie, session) = fixture(layout);

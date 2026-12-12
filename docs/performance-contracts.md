@@ -127,10 +127,12 @@ Filtered aliased integer join chains may use a nonunique leading prefix or a
 composite range to collect candidate row IDs. They charge the directory to
 the request, restore lexical row-ID order with interruption checks, and
 recheck the predicates against authoritative rows. If the request or shared
-budget refuses memory during collection or replay, the executor discards the
-directory and any unpublished join rows before scanning the driver once
-under the same statement snapshot. Cancellation, deadlines, unrelated errors
-and failures of that scan propagate to the caller. A search score or snippet
+budget refuses memory during optional index verification, projection,
+collection or replay, the executor discards the optional index state,
+directory and any unpublished join rows. It verifies the driver schema
+again and scans once under the same statement snapshot. Cancellation,
+deadlines, unrelated errors and failures of that scan propagate to the
+caller. A search score or snippet
 that needs the joined corpus uses the ordinary join before filtering.
 
 Scalar sorting accounts owned semantic keys, copied type metadata, tie strings, run and heap

@@ -77,7 +77,7 @@ fn run(
 }
 
 #[test]
-fn should_cancel_while_ordering_or_replaying_and_release_candidate_and_output_memory() {
+fn should_release_join_memory_when_cancelled_during_candidate_ordering_or_replay() {
     for step in [Step::Order, Step::Replay(1)] {
         // Arrange
         let (cassie, session) = indexed_facts_fixture();
@@ -113,7 +113,7 @@ fn should_cancel_while_ordering_or_replaying_and_release_candidate_and_output_me
 }
 
 #[test]
-fn should_discard_incomplete_candidates_and_partial_replay_before_retrying_the_pinned_scan() {
+fn should_retry_the_pinned_scan_after_discarding_an_incomplete_join_attempt() {
     for step in [Step::Collect(1), Step::Replay(1)] {
         // Arrange
         let (cassie, session) = indexed_facts_fixture();
@@ -160,8 +160,70 @@ fn should_discard_incomplete_candidates_and_partial_replay_before_retrying_the_p
             after.read_paths.collection_scan_rows - before.read_paths.collection_scan_rows,
             6
         );
+        assert_eq!(
+            after.read_paths.collection_scan_fields - before.read_paths.collection_scan_fields,
+            5,
+            "the heap scan must drop the optional index projection"
+        );
         assert_eq!(controls.request_memory().budget_refusal_revision(), 1);
         assert_eq!(controls.current_query_memory_bytes(), 0);
+    }
+}
+
+#[test]
+fn should_keep_a_filtered_report_available_when_composite_index_verification_does_not_fit() {
+    for layout in ["heap", "columnar"] {
+        for (budget, ranges) in [(256 * 1024, 0), (1024 * 1024, 1)] {
+            // Arrange
+            let mut config = crate::config::CassieRuntimeConfig::default();
+            config.limits.query_memory_budget_bytes = budget;
+            config.limits.execution_result_cache_enabled =
+                crate::config::ExecutionResultCacheEnabled::disabled();
+            let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
+            cassie.startup().expect("bootstrap");
+            let session = cassie.create_session("root", None);
+            let sql = |query: &str| cassie.execute_sql(&session, query, vec![]).expect("SQL");
+            sql(&format!(
+                "CREATE TABLE fact (id TEXT PRIMARY KEY, region INT NOT NULL,
+                day INT NOT NULL, k INT, net INT) USING {layout}"
+            ));
+            sql(&format!(
+                "CREATE TABLE dim (id INT PRIMARY KEY, label TEXT) USING {layout}"
+            ));
+            sql("INSERT INTO dim VALUES (1, 'one')");
+            sql("INSERT INTO fact VALUES
+                ('iii1',1,1,1,1), ('iii2',1,2,1,2), ('iii3',1,0,1,3)");
+            let query = "SELECT d.label, SUM(f.net) FROM fact AS f JOIN dim AS d ON f.k=d.id
+                WHERE f.region=1 AND f.day BETWEEN 0 AND 2 GROUP BY d.label";
+            let expected = sql(query);
+            sql("CREATE INDEX fr ON fact(region,day)");
+            let before = cassie.runtime.snapshot();
+
+            // Act
+            let result = sql(query);
+            let after = cassie.runtime.snapshot();
+
+            // Assert
+            assert_eq!(
+                expected.rows(),
+                &[vec![Value::String("one".into()), Value::Int64(6)]]
+            );
+            assert_eq!(result.rows(), expected.rows());
+            assert_eq!(after.joins.executions - before.joins.executions, 1);
+            assert_eq!(after.joins.last_strategy, "indexed_join_chain");
+            assert_eq!(
+                after.read_paths.range_scans - before.read_paths.range_scans,
+                ranges
+            );
+            assert_eq!(
+                after.read_paths.collection_scans - before.read_paths.collection_scans,
+                1 - ranges
+            );
+            assert_eq!(
+                after.read_paths.index_seek_scans - before.read_paths.index_seek_scans,
+                3
+            );
+        }
     }
 }
 

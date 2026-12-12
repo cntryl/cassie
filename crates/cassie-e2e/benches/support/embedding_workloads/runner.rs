@@ -21,7 +21,7 @@ use serde_json::{json, Value as Json};
 use crate::embedding_workloads::ground_truth::{distance, recall_at_k, Metric, Truth};
 use crate::embedding_workloads::manifest::{IndexTuning, Manifest};
 use crate::embedding_workloads::product_selection::Configuration;
-use crate::embedding_workloads::statistics::{mean, percentile};
+use crate::embedding_workloads::statistics::{fallback_rate, mean, percentile};
 use crate::loader::{Workload, SPLITS};
 
 #[path = "post_index_update.rs"]
@@ -518,7 +518,6 @@ pub(super) fn summarize(
         *reasons.entry(reason.clone()).or_default() += 1;
     }
     let count = lossy(group.len());
-    let total = lossy(cell.outcomes.len());
     let mut report = json!({
         "model": context.workload.model_key,
         "set": context.workload.set,
@@ -536,7 +535,7 @@ pub(super) fn summarize(
         "counts_as_ann_evidence": kind == "ann",
         "queries": group.len(),
         "queries_in_group": cell.outcomes.len(),
-        "fallback_rate": if kind == "ann" { 1.0 - count / total } else { count / total },
+        "fallback_rate": fallback_rate(kind, group.len(), cell.outcomes.len()),
         "recall_at_20_mean": mean(&recalls),
         "recall_at_20_min": recalls.iter().copied().fold(f64::INFINITY, f64::min),
         "latency_p50_us": percentile(&micros, 50),

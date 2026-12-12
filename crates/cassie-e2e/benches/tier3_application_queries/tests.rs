@@ -2,11 +2,10 @@
 
 #[path = "fixture.rs"]
 mod fixture;
-#[path = "../support/fixture_dir.rs"]
-mod fixture_dir;
 #[path = "work.rs"]
 mod work;
 
+use crate::fixture_dir;
 use cassie::runtime::RuntimeMetricsSnapshot;
 use cassie_core::request::RequestMemory;
 use fixture::{select, Database, Workload};

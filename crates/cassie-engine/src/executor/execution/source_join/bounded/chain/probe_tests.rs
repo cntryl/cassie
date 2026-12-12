@@ -117,7 +117,7 @@ fn should_keep_opposite_predicates_independent_for_same_table_aliases() {
     let after = cassie.runtime.snapshot().read_paths;
 
     // Assert
-    assert!(result.rows().is_empty());
+    assert_eq!(result.rows(), &[] as &[Vec<Value>]);
     assert_eq!(after.index_seek_scans - before.index_seek_scans, 6);
 }
 

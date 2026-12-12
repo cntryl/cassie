@@ -8,6 +8,7 @@ use cassie_core::request::accounted::Accounted;
 
 mod accounted_page;
 mod column_store;
+mod projection;
 #[cfg(test)]
 mod tests;
 mod vector_rows;
@@ -304,6 +305,7 @@ impl MidgeRowCursor {
         // The schema, projection and alias mode stay fixed for this page.
         // Resolve their charge only when a heap row reaches admission.
         let mut terms = None;
+        let integers = projection::PageIntegers::default();
 
         while documents.len() < result_limit {
             check_controls(controls)?;
@@ -361,6 +363,12 @@ impl MidgeRowCursor {
                     };
                     if id.is_empty() {
                         return Ok(None);
+                    }
+                    if let (PageRead::Typed, Some(fields)) = (read, self.projection.as_ref()) {
+                        if let Some(payload) = integers.decode(&self.row_schema, fields, &raw_value)
+                        {
+                            return Ok(Some(DocumentRef { id, payload }));
+                        }
                     }
                     let payload = match self.projection.as_ref() {
                         Some(projection) if self.include_historical_aliases => {

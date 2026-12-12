@@ -213,6 +213,36 @@ impl<'a> Chain<'a> {
         })
     }
 
+    fn verify_index_locators(&mut self, env: &SourceExecutionEnv<'_>) -> Result<bool, QueryError> {
+        let controls = env.controls.storage_request();
+        let inputs = self
+            .anchor
+            .iter_mut()
+            .map(|(index, _)| (&self.first, index));
+        let probes = self
+            .probes
+            .iter_mut()
+            .map(|probe| (&probe.relation, &mut probe.index));
+        for (relation, index) in inputs.chain(probes) {
+            let Some(relation_id) = env
+                .cassie
+                .catalog
+                .collection_storage_id(relation.collection)
+            else {
+                return Ok(false);
+            };
+            let Some((relation_id, storage_id)) =
+                env.cassie
+                    .midge
+                    .statement_scalar_index_locator(index, relation_id, &controls)?
+            else {
+                return Ok(false);
+            };
+            index.set_storage_ids(relation_id, storage_id);
+        }
+        Ok(true)
+    }
+
     fn uses_statement_snapshot(&self, env: &SourceExecutionEnv<'_>) -> Result<bool, QueryError> {
         let Some(owner) = env.controls.statement_read() else {
             return Ok(false);
@@ -478,10 +508,17 @@ pub(in super::super::super) fn try_execute_indexed_join_chain(
     if limits.vectorized_joins_enabled || limits.operator_switching_enabled.is_enabled() {
         return Ok(None);
     }
-    let Some(chain) = Chain::from_plan(env, plan) else {
+    let Some(mut chain) = Chain::from_plan(env, plan) else {
         return Ok(None);
     };
     if !chain.uses_statement_snapshot(env)? {
+        return Ok(None);
+    }
+    // Two fixed identity option keys/decimal values per descriptor, with map
+    // node growth. Keep their lease through all cursor probes.
+    let locator_count = chain.probes.len() + usize::from(chain.anchor.is_some());
+    let _locators = env.controls.reserve_query_memory(locator_count * 1_536)?;
+    if !chain.verify_index_locators(env)? {
         return Ok(None);
     }
     let joined = env

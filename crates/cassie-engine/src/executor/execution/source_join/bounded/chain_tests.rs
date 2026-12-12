@@ -206,3 +206,55 @@ fn should_preserve_exact_quoted_field_values_in_indexed_join_output() {
     );
     assert!(after.index_seek_scans > before.index_seek_scans);
 }
+
+#[test]
+fn should_decline_a_scalar_index_published_after_the_statement_snapshot() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let controls = cassie.runtime.query_controls(std::time::Instant::now());
+    let before = crate::midge::adapter::StatementDataRead::capture(
+        &cassie.midge,
+        &cassie.default_database,
+        &controls,
+    )
+    .expect("pin statement before CREATE INDEX");
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE INDEX chain_late_grants ON chain_grants (permission_id)",
+            vec![],
+        )
+        .expect("publish index");
+    let table = crate::catalog::canonical_relation_name("postgres", "public", "chain_grants");
+    let index = cassie
+        .catalog
+        .list_query_indexes(&table)
+        .into_iter()
+        .find(|index| index.name == "chain_late_grants")
+        .expect("published index");
+    let relation_id = cassie
+        .catalog
+        .collection_storage_id(&table)
+        .expect("relation identity");
+    let after = crate::midge::adapter::StatementDataRead::capture(
+        &cassie.midge,
+        &cassie.default_database,
+        &controls,
+    )
+    .expect("pin statement after CREATE INDEX");
+
+    // Act
+    let lookup = |owner| {
+        let _scope = crate::midge::adapter::StatementReadScope::enter(Some(owner));
+        cassie
+            .midge
+            .statement_scalar_index_locator(&index, relation_id, &controls.storage_request())
+            .expect("validate the pinned index descriptor")
+    };
+    let absent = lookup(&before);
+    let present = lookup(&after);
+
+    // Assert
+    assert_eq!(absent, None);
+    assert!(present.is_some_and(|(relation, locator)| relation == relation_id && locator != 0));
+}

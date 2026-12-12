@@ -1,4 +1,4 @@
-//! Resolve exact `RowStore` index authority from the pinned statement snapshot.
+//! Resolve exact scalar index authority from the pinned statement snapshot.
 use super::{CassieError, FieldConstraint, IndexKind, IndexMeta, Midge};
 use crate::adapter::schema_cleanup::guard_decode;
 use crate::adapter::{
@@ -50,28 +50,102 @@ impl Midge {
         required_keys: &[(&str, &DataType)],
         controls: &StorageRequestContext<'_>,
     ) -> Result<Option<StatementRowStoreIndex<'a>>, CassieError> {
+        let Some(tx) = self.statement_index_read(expected, controls)? else {
+            return Ok(None);
+        };
+        let Some(record) = Self::pinned_scalar_index_record(&tx, expected, relation_id, controls)?
+        else {
+            return Ok(None);
+        };
+        let collection = expected.collection.as_str();
+        let Some(schema) = Self::pinned_row_store_index_schema(
+            &tx,
+            collection,
+            relation_id,
+            primary_key,
+            required_keys,
+            controls,
+        )?
+        else {
+            return Ok(None);
+        };
+        controls.check_interruption()?;
+        Ok(Some(StatementRowStoreIndex {
+            midge: self,
+            collection,
+            tx,
+            schema,
+            index: record,
+        }))
+    }
+
+    /// Verifies that a scalar index locator belongs to the installed statement snapshot.
+    /// Both row and column layouts use the same durable scalar index descriptor.
+    ///
+    /// # Errors
+    /// Returns storage, descriptor, or request errors while reading the exact key.
+    #[doc(hidden)]
+    pub fn statement_scalar_index_locator(
+        &self,
+        expected: &IndexMeta,
+        relation_id: u64,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<(u64, u64)>, CassieError> {
+        let Some(tx) = self.statement_index_read(expected, controls)? else {
+            return Ok(None);
+        };
+        let Some(record) = Self::pinned_scalar_index_record(&tx, expected, relation_id, controls)?
+        else {
+            return Ok(None);
+        };
+        controls.check_interruption()?;
+        Ok(record.value.relation_id().zip(record.value.storage_id()))
+    }
+
+    fn statement_index_read(
+        &self,
+        expected: &IndexMeta,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<DataReadTransaction>, CassieError> {
         controls.check_interruption()?;
         self.publication.ensure_recovered()?;
+        if self.has_staged_transactional_ddl_scope() {
+            return Ok(None);
+        }
+        let Some(database) = crate::catalog::relation_database_name(&expected.collection) else {
+            return Ok(None);
+        };
+        Ok(self
+            .statement_data_read(&database)
+            .filter(|tx| !tx.uses_current_descriptors()))
+    }
+
+    fn pinned_scalar_index_record(
+        tx: &AdapterTransaction,
+        expected: &IndexMeta,
+        relation_id: u64,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<guard_decode::Decoded<IndexMeta>>, CassieError> {
         let Some(catalog_oid) = expected.catalog_oid().filter(|oid| *oid != 0) else {
             return Ok(None);
         };
         if expected.kind != IndexKind::Scalar
             || relation_id == 0
             || expected.relation_id().is_some_and(|id| id != relation_id)
-            || self.has_staged_transactional_ddl_scope()
         {
             return Ok(None);
         }
         let collection = expected.collection.as_str();
-        let Some(database) = crate::catalog::relation_database_name(collection) else {
-            return Ok(None);
-        };
-        let Some(tx) = self
-            .statement_data_read(&database)
-            .filter(|tx| !tx.uses_current_descriptors())
-        else {
-            return Ok(None);
-        };
+        // The exact metadata key is bounded by escaped identifiers plus framing.
+        let key_bytes = collection
+            .len()
+            .checked_add(expected.name.len())
+            .and_then(|size| size.checked_mul(4))
+            .and_then(|size| size.checked_add(128))
+            .ok_or_else(|| {
+                CassieError::ResourceLimit("index descriptor key size overflow".to_owned())
+            })?;
+        let _key_memory = controls.reserve_query_memory(key_bytes)?;
         let Some(raw) = tx
             .get(&Self::index_key(collection, &expected.name))
             .map_err(CassieError::from)?
@@ -97,25 +171,7 @@ impl Midge {
         {
             return Ok(None);
         }
-        let Some(schema) = Self::pinned_row_store_index_schema(
-            &tx,
-            collection,
-            relation_id,
-            primary_key,
-            required_keys,
-            controls,
-        )?
-        else {
-            return Ok(None);
-        };
-        controls.check_interruption()?;
-        Ok(Some(StatementRowStoreIndex {
-            midge: self,
-            collection,
-            tx,
-            schema,
-            index: record,
-        }))
+        Ok(Some(record))
     }
 
     fn pinned_row_store_index_schema(

@@ -202,7 +202,7 @@ fn should_keep_the_selected_batch_cap_through_the_tail() {
     assert_eq!(ranges, [0..500, 500..1_000]);
     assert_eq!(partial, [0..500, 500..501]);
     assert_eq!(single.ranges(2), [0..1, 1..2]);
-    assert_eq!(single.ranges(0), []);
+    assert_eq!(single.ranges(0), Vec::<std::ops::Range<usize>>::new());
     for invalid in ["", "0", "501", "-1", "25.0", " 25", "auto"] {
         assert!(post_index_update::BatchRows::parse(Some(invalid)).is_err());
     }

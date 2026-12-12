@@ -120,6 +120,22 @@ document covers its page slot through conversion. Midge applies its
 ordinary bounded scan cache policy. Report scan starts, visited keys and
 completed typed batches separately for first and repeated reads.
 
+Each heap page computes the projection's expansion factor and field
+overhead when its first row needs a provisional reservation. The page
+can reuse those two values while the schema, projection and alias mode
+stay fixed. Each row still checks its own key and payload sizes, reserves
+memory before decoding and adjusts the charge to the decoded size.
+
+After admission and a valid document ID, a typed heap page can resolve
+one to eight requested `INT` fields once for that page. Direct decoding
+requires a current schema of at most 64 contiguous fields with unique
+names, no aliases and no retired fields. Each row must prove full presence,
+no nulls, the current schema version and an ordered directory covering
+the payload exactly. Only the selected values are interpreted. Each must
+be a stored integer in the SQL `INT` range. If any check fails, the
+ordinary projected decoder handles the original bytes with the same
+historical alias policy, hooks and error behavior.
+
 Full-shape RowStore scans use the controlled source cursor before conversion with any configured
 worker count. Source reservations overlap converted row buffers, lookup state and type metadata;
 parallel conversion uses the shared worker permits and joins every admitted worker on failure.

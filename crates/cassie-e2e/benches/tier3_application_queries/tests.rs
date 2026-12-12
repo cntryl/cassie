@@ -12,6 +12,21 @@ use cassie_core::request::RequestMemory;
 use fixture::{select, Database, Workload};
 use serde_json::json;
 
+#[test]
+fn should_encode_each_fixture_digest_byte_with_two_lowercase_digits() {
+    // Arrange
+    let input = b"abc";
+
+    // Act
+    let encoded = fixture::sha256(input);
+
+    // Assert
+    assert_eq!(
+        encoded,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
 fn tiny() -> Workload {
     serde_json::from_value(json!({
         "name": "orders",

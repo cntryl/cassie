@@ -214,16 +214,8 @@ impl<'a> Chain<'a> {
     }
 
     fn verify_index_locators(&mut self, env: &SourceExecutionEnv<'_>) -> Result<bool, QueryError> {
-        let controls = env.controls.storage_request();
-        let inputs = self
-            .anchor
-            .iter_mut()
-            .map(|(index, _)| (&self.first, index));
-        let probes = self
-            .probes
-            .iter_mut()
-            .map(|probe| (&probe.relation, &mut probe.index));
-        for (relation, index) in inputs.chain(probes) {
+        let verify = |relation: &Relation<'_>, index: Option<&mut IndexMeta>| {
+            let controls = env.controls.storage_request();
             let Some(relation_id) = env
                 .cassie
                 .catalog
@@ -231,14 +223,42 @@ impl<'a> Chain<'a> {
             else {
                 return Ok(false);
             };
-            let Some((relation_id, storage_id)) =
-                env.cassie
+            let suffix = index
+                .as_ref()
+                .and_then(|index| index.fields.get(1..))
+                .unwrap_or_default();
+            if !env.cassie.midge.statement_scalar_join_schema_matches(
+                relation.collection,
+                relation_id,
+                relation
+                    .schema
+                    .fields
+                    .iter()
+                    .map(|field| (field.name.as_str(), &field.data_type)),
+                suffix,
+                &controls,
+            )? {
+                return Ok(false);
+            }
+            if let Some(index) = index {
+                let Some((relation_id, storage_id)) = env
+                    .cassie
                     .midge
                     .statement_scalar_index_locator(index, relation_id, &controls)?
-            else {
+                else {
+                    return Ok(false);
+                };
+                index.set_storage_ids(relation_id, storage_id);
+            }
+            Ok::<_, QueryError>(true)
+        };
+        if !verify(&self.first, self.anchor.as_mut().map(|(index, _)| index))? {
+            return Ok(false);
+        }
+        for probe in &mut self.probes {
+            if !verify(&probe.relation, Some(&mut probe.index))? {
                 return Ok(false);
-            };
-            index.set_storage_ids(relation_id, storage_id);
+            }
         }
         Ok(true)
     }

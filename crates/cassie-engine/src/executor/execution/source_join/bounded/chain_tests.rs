@@ -230,7 +230,7 @@ fn should_decline_a_scalar_index_published_after_the_statement_snapshot() {
         .catalog
         .list_query_indexes(&table)
         .into_iter()
-        .find(|index| index.name == "chain_late_grants")
+        .find(|index| crate::catalog::local_name(&index.name) == "chain_late_grants")
         .expect("published index");
     let relation_id = cassie
         .catalog
@@ -257,4 +257,63 @@ fn should_decline_a_scalar_index_published_after_the_statement_snapshot() {
     // Assert
     assert_eq!(absent, None);
     assert!(present.is_some_and(|(relation, locator)| relation == relation_id && locator != 0));
+}
+
+#[test]
+fn should_decline_prefix_proofs_based_on_newer_suffix_constraints() {
+    // Arrange
+    let (cassie, session) = fixture();
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE TABLE chain_pending (join_key INTEGER, suffix INTEGER)",
+            vec![],
+        )
+        .expect("nullable suffix");
+    let controls = cassie.runtime.query_controls(std::time::Instant::now());
+    let pin = || {
+        crate::midge::adapter::StatementDataRead::capture(
+            &cassie.midge,
+            &cassie.default_database,
+            &controls,
+        )
+        .expect("pin statement")
+    };
+    let before = pin();
+    cassie
+        .execute_sql(
+            &session,
+            "ALTER TABLE chain_pending ALTER COLUMN suffix SET NOT NULL",
+            vec![],
+        )
+        .expect("publish not-null suffix");
+    let after = pin();
+    let table = crate::catalog::canonical_relation_name("postgres", "public", "chain_pending");
+    let relation_id = cassie
+        .catalog
+        .collection_storage_id(&table)
+        .expect("relation identity");
+
+    // Act
+    let check = |owner, data_type| {
+        let _scope = crate::midge::adapter::StatementReadScope::enter(Some(owner));
+        cassie
+            .midge
+            .statement_scalar_join_schema_matches(
+                &table,
+                relation_id,
+                [("join_key", data_type)],
+                &[String::from("suffix")],
+                &controls.storage_request(),
+            )
+            .expect("check field and suffix")
+    };
+    let nullable = check(&before, &crate::types::DataType::Int);
+    let not_null = check(&after, &crate::types::DataType::Int);
+    let wrong_type = check(&after, &crate::types::DataType::BigInt);
+
+    // Assert
+    assert!(!nullable);
+    assert!(not_null);
+    assert!(!wrong_type);
 }

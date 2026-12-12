@@ -89,8 +89,9 @@ Existing benchmark target names and artifact identities are preserved. The
 internal registry tiers 4, 5, and 6 map to Integration, Endurance, and Soak,
 respectively.
 
-The registry classifies `relevance_cranfield`, `tier3_replay_durability`, and
-`tier4_pgwire_fixture_profile` as diagnostics. The smoke workflow compiles
+The registry classifies `relevance_cranfield`, `tier3_application_queries`,
+`tier3_replay_durability` and `tier4_pgwire_fixture_profile` as diagnostics.
+The smoke workflow compiles
 those targets and the measurement workflows leave them for direct Cargo runs.
 
 The product workflow is manually dispatched from `main` on the same Linux
@@ -103,3 +104,46 @@ the benchmark owner. Corpus inputs and the downloaded archive are never
 uploaded as workflow artifacts; only product results are retained. Missing
 private input blocks hosted full vector measurement without affecting other
 product or timed runs.
+
+## Find application query hotspots
+
+Run one embedded row-store query from the repository root with Python 3.10+
+and the Rust toolchain. The [fixture builders](../crates/cassie-e2e/benches/tier3_application_queries/)
+use only the Python standard library. The benchmark verifies the seed 42,
+scale 1 inputs, SQL and ordered answers against the SHA-256 of the 14-query
+comparison fixture before creating a database. It needs no exported file,
+PostgreSQL server or downloaded data.
+
+```sh
+BENCH_APPLICATION_FILTER=regional_quarter_rollup BENCH_APPLICATION_QUERY_MIB=256 BENCH_APPLICATION_WARMUPS=2 BENCH_APPLICATION_SAMPLES=5 CASSIE_STORAGE_MODE=memory cargo bench --locked -p cassie-e2e --bench tier3_application_queries
+```
+
+Use `BENCH_APPLICATION_FILTER=sales` for the quarterly rollup, monthly trend,
+category sales and the fact scan control together. A filter matches a
+case-sensitive substring of `workload/query`. Omit it to run all 14 requests
+across Sales, RBAC and Accounting. An empty or unmatched filter fails. Only
+selected workloads load tables. Each uses a fresh database with the original
+keys and indexes. Storage defaults to memory. Set `CASSIE_STORAGE_MODE=local`
+for an isolated temporary disk database. Defaults are 256 MiB of query
+memory, three warmups and 20 measured repetitions.
+
+The benchmark writes JSON lines for the profile, setup and each verified
+query. `first_ns` measures the first execution of that SQL after setup.
+The warm `samples_ns`, median `p50_ns` and nearest-rank `p95_ns` exclude
+that first execution and warmups. Each timer covers embedded SQL execution
+through materialized result delivery. Every request checks the complete
+ordered answer outside the timer, including empty result sets. A fixture
+error, result mismatch or SQL result-cache hit fails the run.
+
+Compare `first_work` and `repeat_work` for the first request and final warm
+sample. `sample_work` follows the order of `samples_ns`. The benchmark
+captures access, plan-cache, join and storage counters immediately around
+each statement, outside the timer. A join strategy requires a positive
+execution delta. Memory comes from that request's tracker. Storage reads
+count runtime storage operations. SQL result caching is disabled.
+
+Use the same filter, storage mode, budget and sample counts before and
+after a change. Repeat the unchanged binary first to estimate local
+variation. Check exact answers, physical work and the scan control before
+starting longer comparisons. The separate matched PostgreSQL wire runs
+determine client latency and parity.

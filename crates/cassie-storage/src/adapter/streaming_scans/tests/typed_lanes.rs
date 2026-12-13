@@ -295,3 +295,38 @@ fn should_bound_a_lane_page_by_the_requested_rows() {
     assert_eq!(lane(&first, "day"), [1, 2]);
     assert_eq!(lane(&second, "day"), [3]);
 }
+
+#[test]
+fn should_share_one_field_name_list_across_the_pages_of_a_cursor() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    for (id, day) in [("a", 1), ("b", 2), ("c", 3)] {
+        put(
+            &midge,
+            id,
+            json!({"day": day, "qty": day, "note": "x", "flag": true, "born": "2025-01-01", "total": day, "price": 1.0}),
+        );
+    }
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut source = cursor(&midge, &["qty", "day"]);
+
+    // Act
+    let first = source
+        .try_next_lanes(&midge, 2, &request)
+        .expect("first")
+        .expect("eligible");
+    let second = source
+        .try_next_lanes(&midge, 2, &request)
+        .expect("second")
+        .expect("eligible");
+
+    // Assert
+    assert_eq!(first.fields(), ["day", "qty"]);
+    assert!(std::sync::Arc::ptr_eq(
+        first.shared_fields(),
+        second.shared_fields()
+    ));
+    assert_eq!(lane(&second, "qty"), [3]);
+}

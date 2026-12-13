@@ -40,6 +40,8 @@ enum Kind {
 pub(super) struct LaneProof {
     /// Selected schema positions, ascending, with their lane kinds.
     selected: Vec<(usize, Kind)>,
+    /// The selected fields' stored names, in lane order, shared by every page.
+    names: std::sync::Arc<[String]>,
     width: usize,
     /// The exact frame bytes every proven row starts with, through the presence bitmap.
     prefix: Vec<u8>,
@@ -90,8 +92,13 @@ impl LaneProof {
         prefix.extend_from_slice(&count.to_be_bytes());
         prefix.extend_from_slice(&count.div_ceil(8).to_be_bytes());
         prefix.extend_from_slice(&presence);
+        let names = selected
+            .iter()
+            .map(|(index, _)| schema.fields[*index].name.clone())
+            .collect();
         Some(Self {
             selected,
+            names,
             width,
             prefix,
             bitmap,
@@ -100,10 +107,8 @@ impl LaneProof {
     }
 
     /// The stored names of the selected fields, in lane order.
-    pub(super) fn names<'a>(&'a self, schema: &'a RowSchema) -> impl Iterator<Item = &'a str> {
-        self.selected
-            .iter()
-            .map(|(index, _)| schema.fields[*index].name.as_str())
+    pub(super) fn names(&self) -> &std::sync::Arc<[String]> {
+        &self.names
     }
 
     /// Empty lane builders, one per selected field, for up to `capacity` rows.

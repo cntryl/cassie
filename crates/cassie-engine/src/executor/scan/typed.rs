@@ -22,6 +22,9 @@ pub(crate) struct TypedScanStream<'a> {
     authoritative: Option<authoritative::AuthoritativeSource>,
     encoded: Option<crate::midge::adapter::EncodedSource>,
     encoded_position: usize,
+    /// Each schema column's lane, matched once against a cursor's shared
+    /// field names.
+    lane_slots: Option<(std::sync::Arc<[String]>, Vec<usize>)>,
     schema: Vec<(String, DataType)>,
     controls: &'a QueryExecutionControls,
     _schema_memory: QueryMemoryReservation,
@@ -150,6 +153,7 @@ impl<'a> TypedScanStream<'a> {
                         authoritative: None,
                         encoded: Some(source),
                         encoded_position: 0,
+                        lane_slots: None,
                         schema,
                         controls,
                         _schema_memory: memory,
@@ -173,6 +177,7 @@ impl<'a> TypedScanStream<'a> {
                 authoritative: Some(source),
                 encoded: None,
                 encoded_position: 0,
+                lane_slots: None,
                 schema,
                 controls,
                 _schema_memory: memory,
@@ -200,6 +205,7 @@ impl<'a> TypedScanStream<'a> {
             authoritative: None,
             encoded: None,
             encoded_position: 0,
+            lane_slots: None,
             schema,
             controls,
             _schema_memory: memory,
@@ -275,6 +281,33 @@ impl<'a> TypedScanStream<'a> {
         self.next_document_batch(max_rows)
     }
 
+    /// Each output column names exactly one selected stored field. Pages of
+    /// one cursor share their names, so the match is made once per cursor.
+    fn lane_slots(&mut self, fields: &std::sync::Arc<[String]>) -> Result<Vec<usize>, QueryError> {
+        if let Some((names, slots)) = &self.lane_slots {
+            if std::sync::Arc::ptr_eq(names, fields) {
+                return Ok(slots.clone());
+            }
+        }
+        let _memory = self
+            .controls
+            .reserve_query_memory(mul(self.schema.len(), size_of::<usize>())?)?;
+        let mut slots = Vec::with_capacity(self.schema.len());
+        for (name, _) in &self.schema {
+            let mut matches = fields.iter().enumerate().filter(|(_, field)| {
+                crate::sql::ColumnIdentifierPath::matches_stored_field(name, field)
+            });
+            let (Some((index, _)), None) = (matches.next(), matches.next()) else {
+                return Err(QueryError::General(
+                    "lane field does not match the scan schema".to_owned(),
+                ));
+            };
+            slots.push(index);
+        }
+        self.lane_slots = Some((std::sync::Arc::clone(fields), slots.clone()));
+        Ok(slots)
+    }
+
     /// A declined read leaves the next row for the document batch.
     fn next_lane_batch(&mut self, max_rows: usize) -> Result<LaneRead, QueryError> {
         let admitted = self.schema.iter().all(|(name, data_type)| {
@@ -309,19 +342,7 @@ impl<'a> TypedScanStream<'a> {
             return Ok(LaneRead::Exhausted);
         }
         let rows = page.rows();
-        // Each output column names exactly one selected stored field.
-        let mut slots = Vec::with_capacity(self.schema.len());
-        for (name, _) in &self.schema {
-            let mut matches = page.fields().iter().enumerate().filter(|(_, field)| {
-                crate::sql::ColumnIdentifierPath::matches_stored_field(name, field)
-            });
-            let (Some((index, _)), None) = (matches.next(), matches.next()) else {
-                return Err(QueryError::General(
-                    "lane field does not match the scan schema".to_owned(),
-                ));
-            };
-            slots.push(index);
-        }
+        let slots = self.lane_slots(page.shared_fields())?;
         let mut lanes = page.take_lanes().into_iter().map(Some).collect::<Vec<_>>();
         let mut columns = Vec::with_capacity(self.schema.len());
         let mut profile = ProfileLanes::default();

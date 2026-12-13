@@ -20,7 +20,7 @@ use cassie_core::request::accounted::retained::{add, mul};
 
 /// Column-major typed lanes for consecutive visible heap rows.
 pub struct LanePage {
-    fields: Vec<String>,
+    fields: std::sync::Arc<[String]>,
     lanes: Vec<RawLanes>,
     rows: usize,
     _memory: QueryMemoryReservation,
@@ -30,6 +30,12 @@ impl LanePage {
     /// The stored names of the selected fields, in lane order.
     #[must_use]
     pub fn fields(&self) -> &[String] {
+        &self.fields
+    }
+
+    /// The same names as [`Self::fields`], shared by every page of one cursor.
+    #[must_use]
+    pub fn shared_fields(&self) -> &std::sync::Arc<[String]> {
         &self.fields
     }
 
@@ -99,10 +105,7 @@ impl MidgeRowCursor {
         controls: &StorageRequestContext<'_>,
         proof: &lane_proof::LaneProof,
     ) -> Result<Option<LanePage>, CassieError> {
-        let names = proof
-            .names(&self.row_schema)
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
+        let names = std::sync::Arc::clone(proof.names());
         // One storage page at most, so the fixed lane slots never outgrow their charge.
         let limit = limit.min(super::STORAGE_SCAN_PAGE_ENTRIES);
         let slot = add(size_of::<i64>(), size_of::<bool>())?;

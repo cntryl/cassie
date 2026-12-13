@@ -86,7 +86,7 @@ fn selected(batch: &TypedBatch, expression: &Expr) -> Vec<usize> {
 }
 
 #[test]
-fn should_select_inclusive_between_bounds_and_skip_nulls() {
+fn should_select_only_non_null_lanes_within_inclusive_between_bounds() {
     // Arrange
     let controls = super::controls();
     let source = batch(&controls);
@@ -220,7 +220,7 @@ fn should_take_the_kernel_only_for_integer_range_predicates() {
 }
 
 #[test]
-fn should_select_either_threshold_and_skip_lanes_unknown_on_both_sides() {
+fn should_select_lanes_meeting_either_threshold_unless_unknown_on_both_sides() {
     // Arrange
     let controls = super::controls();
     let source = batch(&controls);

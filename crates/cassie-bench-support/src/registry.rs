@@ -199,7 +199,8 @@ fn package_for_target(target: &str) -> &'static str {
         | "tier2_subsystem_hybrid"
         | "tier2_subsystem_ingest"
         | "tier2_subsystem_plan_cache"
-        | "tier2_subsystem_sql_planning" => "cassie-engine",
+        | "tier2_subsystem_sql_planning"
+        | "tier2_subsystem_statement_pipeline" => "cassie-engine",
         "tier1_hotpath_pgwire" | "tier2_subsystem_protocol_handlers" => "cassie",
         _ => "cassie-e2e",
     }

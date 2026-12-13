@@ -4,7 +4,7 @@
 use super::{Cell, QueryError};
 use crate::sql::ast::Expr;
 use crate::types::integer::{self, IntegerArithmeticError};
-use crate::types::temporal::timestamp_order_text;
+use crate::types::temporal::{is_canonical_timestamp_text, timestamp_order_text};
 use crate::types::{DataType, IntegerOperation, IntegerWidth, Value};
 
 pub(super) fn integer_arithmetic(
@@ -45,9 +45,17 @@ pub(super) fn text_equality(
             "native text comparison requires text operands".into(),
         ));
     };
-    Ok(Cell::Boolean(
-        (timestamp_order_text(left) == timestamp_order_text(right)) != negated,
-    ))
+    Ok(Cell::Boolean(text_equals(left, right) != negated))
+}
+
+/// Equality of text ordered by instant. Only canonical timestamps are
+/// rewritten before comparing, and only into canonical timestamps, so
+/// unequal text of which either side has another shape is never equal.
+fn text_equals(left: &str, right: &str) -> bool {
+    left == right
+        || (is_canonical_timestamp_text(left)
+            && is_canonical_timestamp_text(right)
+            && timestamp_order_text(left) == timestamp_order_text(right))
 }
 
 /// A literal list holds no NULL, so a non-NULL probe is TRUE or FALSE.
@@ -64,10 +72,9 @@ pub(super) fn in_list(
             .iter()
             .any(|value| matches!(value, Expr::IntegerLiteral(literal) if *literal == probe))
     } else if let Some(probe) = text_value(probe) {
-        let probe = timestamp_order_text(probe);
-        values.iter().any(|value| {
-            matches!(value, Expr::StringLiteral(literal) if timestamp_order_text(literal) == probe)
-        })
+        values.iter().any(
+            |value| matches!(value, Expr::StringLiteral(literal) if text_equals(probe, literal)),
+        )
     } else {
         return Err(QueryError::General(
             "native list membership requires an integer or text operand".into(),

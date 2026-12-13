@@ -88,7 +88,7 @@ fn expressions() -> Vec<Expr> {
 }
 
 #[test]
-fn should_answer_arithmetic_case_text_and_lists_natively_like_the_scalar_evaluator() {
+fn should_answer_every_admitted_native_form_like_the_scalar_evaluator() {
     // Arrange
     let controls =
         QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());

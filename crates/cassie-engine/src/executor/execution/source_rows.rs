@@ -210,40 +210,56 @@ pub(in crate::executor::execution) fn combine_rows(
     left: &BatchRow,
     right: &BatchRow,
 ) -> Result<BatchRow, QueryError> {
-    let width = left.entries().len().saturating_add(right.entries().len());
-    let data_types = (!left.data_types().is_empty() || !right.data_types().is_empty()).then(|| {
-        let mut types = Vec::with_capacity(width);
-        for row in [left, right] {
-            for index in 0..row.entries().len() {
-                types.push(
-                    row.data_types()
-                        .get(index)
-                        .cloned()
-                        .unwrap_or(crate::types::DataType::Null),
-                );
-            }
-        }
-        types.into()
+    combine_all(&[left, right])
+}
+
+/// The rows' entries and aliases side by side, exactly as folding
+/// [`combine_rows`] over them from the left builds them, in one pass.
+pub(in crate::executor::execution) fn combine_all(
+    rows: &[&BatchRow],
+) -> Result<BatchRow, QueryError> {
+    let width = rows.iter().fold(0_usize, |width, row| {
+        width.saturating_add(row.entries().len())
     });
+    let data_types = rows
+        .iter()
+        .any(|row| !row.data_types().is_empty())
+        .then(|| {
+            let mut types = Vec::with_capacity(width);
+            for row in rows {
+                for index in 0..row.entries().len() {
+                    types.push(
+                        row.data_types()
+                            .get(index)
+                            .cloned()
+                            .unwrap_or(crate::types::DataType::Null),
+                    );
+                }
+            }
+            types.into()
+        });
     let mut values = Vec::with_capacity(width);
-    values.extend(left.entries().iter().cloned());
-    let left_width = values.len();
-    values.extend(right.entries().iter().cloned());
-    let mut aliases =
-        Vec::with_capacity(left.aliases().len().saturating_add(right.aliases().len()));
-    aliases.extend(left.aliases().iter().cloned());
-    aliases.extend(
-        right
-            .aliases()
-            .iter()
-            .map(|(name, index)| (name.clone(), left_width + index)),
-    );
+    let mut aliases = Vec::with_capacity(rows.iter().fold(0_usize, |count, row| {
+        count.saturating_add(row.aliases().len())
+    }));
+    let mut operator_memory = None;
+    for (position, row) in rows.iter().enumerate() {
+        let offset = values.len();
+        values.extend(row.entries().iter().cloned());
+        aliases.extend(
+            row.aliases()
+                .iter()
+                .map(|(name, index)| (name.clone(), offset + index)),
+        );
+        operator_memory = if position == 0 {
+            row.operator_memory()
+        } else {
+            crate::executor::batch::OperatorMemory::merge(operator_memory, row.operator_memory())?
+        };
+    }
     Ok(BatchRow::with_aliases(values, aliases)
         .with_optional_data_types(data_types)
-        .with_operator_memory(crate::executor::batch::OperatorMemory::merge(
-            left.operator_memory(),
-            right.operator_memory(),
-        )?))
+        .with_operator_memory(operator_memory))
 }
 
 pub(in crate::executor::execution) fn row_columns(rows: &[BatchRow]) -> Vec<String> {

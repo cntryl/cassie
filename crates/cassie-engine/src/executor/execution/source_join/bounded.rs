@@ -1,6 +1,6 @@
 use super::{
     accounting, catalog, check_timeout, collection_join_columns, collection_scan_fields,
-    combine_rows, estimate_vectorized_join_bytes, filter, join_field_for_collection,
+    combine_all, combine_rows, estimate_vectorized_join_bytes, filter, join_field_for_collection,
     merge_join_keys, qualify_row, qualify_row_with, row_join_key, scan, BatchRow, CteContext,
     EquiJoinKeys, Expr, JoinExecutionSpec, JoinKind, JoinResult, JoinRetentionContext,
     JoinRetentionPhase, JoinRows, PendingJoinDiagnostic, QueryError, QuerySource,

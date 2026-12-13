@@ -18,9 +18,9 @@ use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 
 use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
-use super::super::{combined_row_bytes, finish_retained_join, Batch};
+use super::super::{finish_retained_join, Batch};
 use super::{
-    check_timeout, combine_rows, filter, has_session_changes, qualify_row_with, reserve_probe_key,
+    check_timeout, combine_all, filter, has_session_changes, qualify_row_with, reserve_probe_key,
     scan, usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows,
     PendingJoinDiagnostic, QueryError, QuerySource, SourceExecutionEnv, Value,
 };
@@ -229,6 +229,8 @@ const fn integer_type(kind: &DataType) -> bool {
 struct Probe<'a> {
     relation: Relation<'a>,
     index: IndexMeta,
+    /// The relation, counted from the first, whose row holds the `left` key.
+    source: usize,
     /// `index` resolved once for the statement snapshot, on the first probe.
     prepared: std::cell::OnceCell<PreparedScalarIndexScan>,
     left: &'a str,
@@ -266,7 +268,9 @@ impl<'a> Chain<'a> {
             {
                 return None;
             }
-            steps.push(bind_probe(env, &relations, &relation, on)?);
+            let (index, left, right) = bind_probe(env, &relations, &relation, on)?;
+            let (source, _) = locate_column(&relations, left)?;
+            steps.push((index, source, left, right));
             relations.push(relation);
         }
         let mut terms = Vec::new();
@@ -278,15 +282,30 @@ impl<'a> Chain<'a> {
             relation.key_type(&field)?;
             relation.predicates.push((term, column));
         }
+        // Each probe reads its key from its source relation's row alone. A
+        // combined row would resolve the qualified key name the same way unless
+        // some relation stores a field under exactly that name.
+        if steps.iter().any(|(_, _, left, _)| {
+            relations.iter().any(|relation| {
+                relation
+                    .schema
+                    .fields
+                    .iter()
+                    .any(|field| field.name == *left)
+            })
+        }) {
+            return None;
+        }
         let mut relations = relations.into_iter();
         let first = relations.next()?;
         let anchor = Anchor::select(env, &first);
         let probes = steps
             .into_iter()
             .zip(relations)
-            .map(|((index, left, right), relation)| Probe {
+            .map(|((index, source, left, right), relation)| Probe {
                 relation,
                 index,
+                source,
                 prepared: std::cell::OnceCell::new(),
                 left,
                 right,
@@ -486,7 +505,7 @@ fn join_probes(
     env: &SourceExecutionEnv<'_>,
     probes: &[Probe<'_>],
     directories: &mut [probe::Directory],
-    row: &BatchRow,
+    rows: &[&BatchRow],
     output: &mut JoinRows,
     counts: &mut ReadCounts,
 ) -> Result<(), QueryError> {
@@ -494,23 +513,30 @@ fn join_probes(
     let (probe, remaining) = probes
         .split_first()
         .expect("chain includes at least one probe");
-    let _left_key = reserve_probe_key(env, row, probe.left, NumericComparisonDomain::Exact)?;
-    let Some(&Value::Int64(key)) = row.get(probe.left) else {
+    let source = rows
+        .get(probe.source)
+        .ok_or_else(|| QueryError::General("join chain probe source is missing".to_owned()))?;
+    let _left_key = reserve_probe_key(env, source, probe.left, NumericComparisonDomain::Exact)?;
+    let Some(&Value::Int64(key)) = source.get(probe.left) else {
         return Ok(());
     };
     let (directory, tail) = match directories.split_first_mut() {
         Some((slot, tail)) => (slot.as_mut(), tail),
         None => (None, &mut [][..]),
     };
+    // Rows are combined once, at the last probe; earlier probes pass the
+    // matched rows down by reference.
+    let _stack = env
+        .controls
+        .reserve_query_memory(size_of::<&BatchRow>() * (rows.len() + 1))?;
     let entries = probe.visit(env, key, directory, |right| {
+        let mut joined = Vec::with_capacity(rows.len() + 1);
+        joined.extend_from_slice(rows);
+        joined.push(right);
         if remaining.is_empty() {
-            output.try_push_combined(row, right, || combine_rows(row, right).map(Some))?;
+            output.try_push_joined(&joined, || combine_all(&joined).map(Some))?;
         } else {
-            let _memory = env
-                .controls
-                .reserve_query_memory(combined_row_bytes(row, right)?)?;
-            let combined = combine_rows(row, right)?;
-            join_probes(env, remaining, tail, &combined, output, counts)?;
+            join_probes(env, remaining, tail, &joined, output, counts)?;
         }
         Ok(())
     })?;
@@ -532,7 +558,7 @@ fn execute_driver(
             env,
             &chain.probes,
             directories,
-            &row,
+            &[&row],
             &mut output,
             &mut counts,
         )

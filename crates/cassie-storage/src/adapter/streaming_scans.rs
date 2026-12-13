@@ -150,6 +150,9 @@ pub struct MidgeRowCursor {
     tx: crate::adapter::DataReadTransaction,
     prefix: Vec<u8>,
     last_key: Option<Vec<u8>>,
+    /// The next page starts at `last_key` itself rather than after it: the
+    /// key of an unconsumed row the lane reader stopped before.
+    resume_at_last_key: bool,
     row_schema: crate::row_blob::RowSchema,
     projection: Option<HashSet<String>>,
     column_fields: super::ColumnFieldSelection,
@@ -172,6 +175,7 @@ impl std::fmt::Debug for MidgeRowCursor {
             .debug_struct("MidgeRowCursor")
             .field("prefix", &self.prefix)
             .field("last_key", &self.last_key)
+            .field("resume_at_last_key", &self.resume_at_last_key)
             .field("exhausted", &self.exhausted)
             .field("storage", &self.storage)
             .field("has_pending", &self.pending.is_some())
@@ -331,6 +335,7 @@ impl MidgeRowCursor {
                     let memory = controls.reserve_query_memory(last_skipped.len())?;
                     self.last_key = Some(last_skipped);
                     self.last_key_memory = Some(memory);
+                    self.resume_at_last_key = false;
                     break;
                 }
             }
@@ -340,9 +345,9 @@ impl MidgeRowCursor {
             }
 
             let next_key_memory = controls.reserve_query_memory(raw_key.len())?;
-            let next_key = raw_key.to_vec();
-            self.last_key = Some(next_key);
+            self.last_key = Some(raw_key.to_vec());
             self.last_key_memory = Some(next_key_memory);
+            self.resume_at_last_key = false;
 
             if self.storage != CursorStorage::Row {
                 if let Some(document) =
@@ -413,10 +418,26 @@ impl MidgeRowCursor {
         if let Some(last_key) = self.last_key.as_ref() {
             let mut next_key = Vec::with_capacity(last_key.len() + 1);
             next_key.extend_from_slice(last_key);
-            next_key.push(0);
+            if !self.resume_at_last_key {
+                next_key.push(0);
+            }
             query = query.start_key(next_key.into());
         }
         Ok((memory, query))
+    }
+
+    /// The next page starts after `key`, the last row consumed.
+    fn remember_last_key(&mut self, key: Vec<u8>, memory: QueryMemoryReservation) {
+        self.last_key = Some(key);
+        self.last_key_memory = Some(memory);
+        self.resume_at_last_key = false;
+    }
+
+    /// The next page starts at `key`, a row left unconsumed.
+    fn resume_at(&mut self, key: Vec<u8>, memory: QueryMemoryReservation) {
+        self.last_key = Some(key);
+        self.last_key_memory = Some(memory);
+        self.resume_at_last_key = true;
     }
 }
 
@@ -498,6 +519,7 @@ impl Midge {
             tx: self.begin_data_readonly_tx_for(&collection)?,
             prefix,
             last_key: None,
+            resume_at_last_key: false,
             row_schema,
             projection,
             column_fields,

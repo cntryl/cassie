@@ -40,6 +40,8 @@ enum Kind {
 pub(super) struct LaneProof {
     /// Selected schema positions, ascending, with their lane kinds.
     selected: Vec<(usize, Kind)>,
+    /// For each schema position, its lane and kind when selected.
+    slots: Vec<Option<(usize, Kind)>>,
     /// The selected fields' stored names, in lane order, shared by every page.
     names: std::sync::Arc<[String]>,
     width: usize,
@@ -96,8 +98,13 @@ impl LaneProof {
             .iter()
             .map(|(index, _)| schema.fields[*index].name.clone())
             .collect();
+        let mut slots = vec![None; width];
+        for (lane, (index, kind)) in selected.iter().enumerate() {
+            slots[*index] = Some((lane, *kind));
+        }
         Some(Self {
             selected,
+            slots,
             names,
             width,
             prefix,
@@ -138,7 +145,6 @@ impl LaneProof {
         let directory_bytes = self.width.checked_mul(ENTRY_BYTES)?;
         let directory = frame.get(..directory_bytes)?;
         let payload = &frame[directory_bytes..];
-        let mut selected = self.selected.iter().zip(lanes.iter_mut()).peekable();
         let mut covered = 0;
         for (index, entry) in directory.as_chunks::<ENTRY_BYTES>().0.iter().enumerate() {
             let word = |at: usize| {
@@ -158,15 +164,18 @@ impl LaneProof {
             if null != (tag == TYPE_NULL) || (null && len != 0) {
                 return None;
             }
-            if let Some(((_, kind), lane)) = selected.next_if(|((at, _), _)| *at == index) {
+            if let Some((lane, kind)) = self.slots[index] {
+                let lane = lanes.get_mut(lane)?;
                 if null {
                     lane.push_null();
                 } else {
-                    lane.push(*kind, tag, bytes)?;
+                    lane.push(kind, tag, bytes)?;
                 }
             }
         }
-        (selected.next().is_none() && covered == payload.len()).then_some(())
+        // The directory holds exactly `width` entries, so every selected
+        // position was visited.
+        (covered == payload.len()).then_some(())
     }
 }
 
@@ -191,14 +200,44 @@ fn kind(data_type: &DataType) -> Option<Kind> {
     })
 }
 
+/// Per-row validity, recorded only once a lane holds a NULL.
+#[derive(Default)]
+pub(super) struct Validity(Option<Vec<bool>>);
+
+impl Validity {
+    fn push_valid(&mut self) {
+        if let Some(valid) = &mut self.0 {
+            valid.push(true);
+        }
+    }
+
+    /// Records a NULL after `rows` earlier rows, all valid unless recorded.
+    fn push_null(&mut self, rows: usize) {
+        self.0.get_or_insert_with(|| vec![true; rows]).push(false);
+    }
+
+    fn truncate(&mut self, rows: usize) {
+        if let Some(valid) = &mut self.0 {
+            valid.truncate(rows);
+        }
+    }
+
+    fn finish(self) -> LaneValidity {
+        match self.0 {
+            Some(valid) if valid.iter().any(|valid| !*valid) => LaneValidity::Flags(valid),
+            _ => LaneValidity::AllValid,
+        }
+    }
+}
+
 /// One selected field's lane under construction.
 pub(super) enum LaneBuilder {
-    Integer(Vec<i64>, Vec<bool>),
-    Boolean(Vec<u8>, Vec<bool>),
+    Integer(Vec<i64>, Validity),
+    Boolean(Vec<u8>, Validity),
     Text {
         bytes: String,
         offsets: Vec<usize>,
-        valid: Vec<bool>,
+        valid: Validity,
     },
 }
 
@@ -206,18 +245,16 @@ impl LaneBuilder {
     fn new(kind: Kind, capacity: usize) -> Self {
         match kind {
             Kind::Integer { .. } => {
-                Self::Integer(Vec::with_capacity(capacity), Vec::with_capacity(capacity))
+                Self::Integer(Vec::with_capacity(capacity), Validity::default())
             }
-            Kind::Boolean => {
-                Self::Boolean(Vec::with_capacity(capacity), Vec::with_capacity(capacity))
-            }
+            Kind::Boolean => Self::Boolean(Vec::with_capacity(capacity), Validity::default()),
             Kind::Text { .. } => {
                 let mut offsets = Vec::with_capacity(capacity + 1);
                 offsets.push(0);
                 Self::Text {
                     bytes: String::new(),
                     offsets,
-                    valid: Vec::with_capacity(capacity),
+                    valid: Validity::default(),
                 }
             }
         }
@@ -226,20 +263,20 @@ impl LaneBuilder {
     fn push_null(&mut self) {
         match self {
             Self::Integer(values, valid) => {
+                valid.push_null(values.len());
                 values.push(0);
-                valid.push(false);
             }
             Self::Boolean(values, valid) => {
+                valid.push_null(values.len());
                 values.push(0);
-                valid.push(false);
             }
             Self::Text {
                 bytes,
                 offsets,
                 valid,
             } => {
+                valid.push_null(offsets.len() - 1);
                 offsets.push(bytes.len());
-                valid.push(false);
             }
         }
     }
@@ -252,14 +289,14 @@ impl LaneBuilder {
                     return None;
                 }
                 values.push(value);
-                valid.push(true);
+                valid.push_valid();
             }
             (Self::Boolean(values, valid), Kind::Boolean) if tag == TYPE_BOOL => {
                 let [byte] = payload else {
                     return None;
                 };
                 values.push(u8::from(*byte != 0));
-                valid.push(true);
+                valid.push_valid();
             }
             (
                 Self::Text {
@@ -271,7 +308,7 @@ impl LaneBuilder {
             ) if tag == expected => {
                 bytes.push_str(std::str::from_utf8(payload).ok()?);
                 offsets.push(bytes.len());
-                valid.push(true);
+                valid.push_valid();
             }
             _ => return None,
         }
@@ -310,21 +347,14 @@ impl LaneBuilder {
     }
 
     pub(super) fn finish(self) -> RawLanes {
-        let validity = |valid: Vec<bool>| {
-            if valid.iter().all(|valid| *valid) {
-                LaneValidity::AllValid
-            } else {
-                LaneValidity::Flags(valid)
-            }
-        };
         match self {
             Self::Integer(values, valid) => RawLanes::I64 {
                 values,
-                validity: validity(valid),
+                validity: valid.finish(),
             },
             Self::Boolean(values, valid) => RawLanes::Bool {
                 values,
-                validity: validity(valid),
+                validity: valid.finish(),
             },
             Self::Text {
                 bytes,
@@ -333,7 +363,7 @@ impl LaneBuilder {
             } => RawLanes::Utf8 {
                 bytes,
                 offsets,
-                validity: validity(valid),
+                validity: valid.finish(),
             },
         }
     }

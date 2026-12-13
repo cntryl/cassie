@@ -51,13 +51,12 @@ impl BatchRow {
     }
 
     pub(crate) fn with_aliases(values: RowEntries, aliases: RowAliases) -> Self {
-        let lookup = OnceLock::new();
-        let _ = lookup.set(build_lookup(values.as_slice(), aliases.as_slice()));
-
+        // The name lookup is built on the first named read: many joined rows
+        // are only aggregated, projected by position or dropped by a filter.
         Self {
             values,
             aliases,
-            lookup,
+            lookup: OnceLock::new(),
             outer_scope: None,
             data_types: None,
             query_memory: None,

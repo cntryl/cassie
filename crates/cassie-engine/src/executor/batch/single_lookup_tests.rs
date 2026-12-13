@@ -101,3 +101,32 @@ fn should_resolve_exact_names_before_qualified_candidates() {
     assert_eq!(scoped.get("d"), Some(&Value::Int64(5)));
     assert_eq!(scoped.get("u.d"), Some(&Value::Int64(9)));
 }
+
+#[test]
+fn should_build_an_aliased_row_lookup_on_its_first_named_read() {
+    // Arrange
+    let row = BatchRow::with_aliases(
+        vec![
+            ("u.id".into(), Value::Int64(1)),
+            ("u.id".into(), Value::Int64(2)),
+            ("p.code".into(), Value::String("read".into())),
+        ],
+        vec![("id".into(), 1), ("code".into(), 2)],
+    );
+    let built_before_read = row.lookup_initialized();
+
+    // Act
+    let values = [row.get("u.id"), row.get("id"), row.get("code")];
+
+    // Assert
+    assert!(!built_before_read);
+    assert_eq!(
+        values,
+        [
+            Some(&Value::Int64(1)),
+            Some(&Value::Int64(2)),
+            Some(&Value::String("read".into()))
+        ]
+    );
+    assert!(row.lookup_initialized());
+}

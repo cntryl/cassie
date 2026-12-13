@@ -14,6 +14,9 @@ use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
 
+#[path = "operations/lanewise.rs"]
+mod lanewise;
+
 fn projection_width(projection: &[SelectItem], schema_width: usize) -> usize {
     projection
         .iter()
@@ -234,6 +237,18 @@ impl TypedBatch {
             return Ok(false);
         }
         let (date_literals, literal_memory) = prepared_date_literals(controls, expr, self, true)?;
+        // A node at a time over the whole batch when that succeeds. Any error
+        // replays the batch a lane at a time, before any lane was visited, so
+        // errors and their order are the row evaluator's own.
+        if let Ok(cells) = lanewise::evaluate(controls, self, expr, params, &date_literals) {
+            for (lane, cell) in cells.iter().enumerate() {
+                visit(lane, *cell)?;
+            }
+            drop(cells);
+            drop(date_literals);
+            drop(literal_memory);
+            return Ok(true);
+        }
         for lane in 0..self.len() {
             visit(
                 lane,
@@ -256,6 +271,19 @@ impl TypedBatch {
             |positions| column.gather(controls, positions.get()),
         )
     }
+}
+
+/// Every lane's value of `expr` from the node-at-a-time evaluator alone.
+#[cfg(test)]
+pub(super) fn lanewise_values(
+    controls: &QueryExecutionControls,
+    batch: &TypedBatch,
+    expr: &Expr,
+    params: &[Value],
+) -> Result<Vec<Value>, QueryError> {
+    let (prepared, _memory) = prepared_date_literals(controls, expr, batch, true)?;
+    let cells = lanewise::evaluate(controls, batch, expr, params, &prepared)?;
+    Ok(cells.iter().map(|cell| Cell::to_owned(*cell)).collect())
 }
 
 #[cfg(test)]
@@ -329,18 +357,7 @@ fn native_value_with_date_literals<'a>(
         Expr::Binary { left, op, right } => {
             let left = native_value_with_date_literals(batch, lane, left, params, date_literals)?;
             let right = native_value_with_date_literals(batch, lane, right, params, date_literals)?;
-            match op {
-                BinaryOp::Integer { operation, width } => {
-                    super::native_scalar::integer_arithmetic(*operation, *width, left, right)
-                }
-                BinaryOp::Eq | BinaryOp::NotEq
-                    if super::native_scalar::is_text_cell(left)
-                        || super::native_scalar::is_text_cell(right) =>
-                {
-                    super::native_scalar::text_equality(matches!(op, BinaryOp::NotEq), left, right)
-                }
-                _ => native_binary(op, left, right),
-            }
+            native_operator(op, left, right)
         }
         Expr::Case {
             operand: None,
@@ -373,6 +390,26 @@ fn native_value_with_date_literals<'a>(
             super::native_scalar::in_list(probe, values, *negated)
         }
         _ => Err(invalid("unqualified native expression kernel")),
+    }
+}
+
+/// A non-logical binary operator applied to evaluated operands.
+fn native_operator<'a>(
+    op: &BinaryOp,
+    left: Cell<'a>,
+    right: Cell<'a>,
+) -> Result<Cell<'a>, QueryError> {
+    match op {
+        BinaryOp::Integer { operation, width } => {
+            super::native_scalar::integer_arithmetic(*operation, *width, left, right)
+        }
+        BinaryOp::Eq | BinaryOp::NotEq
+            if super::native_scalar::is_text_cell(left)
+                || super::native_scalar::is_text_cell(right) =>
+        {
+            super::native_scalar::text_equality(matches!(op, BinaryOp::NotEq), left, right)
+        }
+        _ => native_binary(op, left, right),
     }
 }
 

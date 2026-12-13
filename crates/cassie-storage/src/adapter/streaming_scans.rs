@@ -8,6 +8,7 @@ use cassie_core::request::accounted::Accounted;
 
 mod accounted_page;
 mod column_store;
+mod integer_lanes;
 mod projection;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ pub(super) use accounted_page::decode_expansion_factor;
 use accounted_page::provisional_document_bytes;
 pub(crate) use accounted_page::provisional_document_bytes as provisional_controlled_document_bytes;
 pub use accounted_page::{AccountedDocument, AccountedDocumentPage};
+pub use integer_lanes::IntegerLanePage;
 
 const STORAGE_SCAN_PAGE_ENTRIES: usize = 256;
 

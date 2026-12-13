@@ -117,6 +117,22 @@ impl SessionRowCursor {
         self.next_accounted_documents(midge, limit, controls)
     }
 
+    /// Integer lanes straight from persisted row blobs, only while no staged
+    /// change or lookahead could interleave. `None` declines without advancing.
+    pub(crate) fn try_next_integer_lanes(
+        &mut self,
+        midge: &Midge,
+        limit: usize,
+        controls: &QueryExecutionControls,
+    ) -> Result<Option<crate::midge::adapter::IntegerLanePage>, CassieError> {
+        if self.persisted_pending.is_some() || !self.staged_changes.get().is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .persisted
+            .try_next_integer_lanes(midge, limit, &controls.storage_request())?)
+    }
+
     pub(crate) fn next_accounted_documents(
         &mut self,
         midge: &Midge,

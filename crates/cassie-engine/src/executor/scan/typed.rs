@@ -265,7 +265,90 @@ impl<'a> TypedScanStream<'a> {
         if let Some(source) = self.authoritative.as_mut() {
             return source.next_batch(self.cassie, &self.schema, max_rows, self.controls);
         }
+        match self.next_integer_lane_batch(max_rows)? {
+            LaneRead::Batch(batch) => return Ok(Some(batch)),
+            LaneRead::Exhausted => return Ok(None),
+            LaneRead::Declined => {}
+        }
         self.next_document_batch(max_rows)
+    }
+
+    /// A declined read leaves the next row for the document batch.
+    fn next_integer_lane_batch(&mut self, max_rows: usize) -> Result<LaneRead, QueryError> {
+        let integer_only = self.schema.iter().all(|(name, data_type)| {
+            !is_row_identity_column(name)
+                && matches!(
+                    data_type,
+                    DataType::SmallInt | DataType::Int | DataType::BigInt
+                )
+        });
+        if !integer_only {
+            return Ok(LaneRead::Declined);
+        }
+        let Some(mut page) = self
+            .cursor
+            .as_mut()
+            .expect("row source exists without encoded source")
+            .try_next_integer_lanes(
+                &self.cassie.midge,
+                DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows),
+                self.controls,
+            )
+            .map_err(|error| controlled_storage_error(self.cassie, error))?
+        else {
+            return Ok(LaneRead::Declined);
+        };
+        if page.rows() == 0 {
+            return Ok(LaneRead::Exhausted);
+        }
+        let rows = page.rows();
+        // Each output column names exactly one selected stored field.
+        let mut slots = Vec::with_capacity(self.schema.len());
+        for (name, _) in &self.schema {
+            let mut matches = page.fields().iter().enumerate().filter(|(_, field)| {
+                crate::sql::ColumnIdentifierPath::matches_stored_field(name, field)
+            });
+            let (Some((index, _)), None) = (matches.next(), matches.next()) else {
+                return Err(QueryError::General(
+                    "integer lane field does not match the scan schema".to_owned(),
+                ));
+            };
+            slots.push(index);
+        }
+        let mut lanes = page.take_lanes().into_iter().map(Some).collect::<Vec<_>>();
+        let mut columns = Vec::with_capacity(self.schema.len());
+        for ((_, data_type), &index) in self.schema.iter().zip(&slots) {
+            let shared = slots.iter().filter(|&&slot| slot == index).count() > 1;
+            let values = if shared {
+                lanes[index].clone()
+            } else {
+                lanes[index].take()
+            }
+            .ok_or_else(|| QueryError::General("integer lane reused".to_owned()))?;
+            columns.push(crate::executor::typed_batch::Column::from_lanes(
+                self.controls,
+                data_type,
+                crate::types::lanes::RawLanes::I64 {
+                    values,
+                    validity: crate::types::lanes::LaneValidity::AllValid,
+                },
+            )?);
+        }
+        drop(lanes);
+        drop(page);
+        let batch = TypedBatch::from_views(self.controls, &self.schema, &columns, rows, None)?;
+        self.cassie
+            .runtime
+            .record_storage_access("data", false, true);
+        profile_batch(
+            "integer_lanes",
+            &batch,
+            ProfileLanes {
+                numeric: rows.saturating_mul(self.schema.len()),
+                ..ProfileLanes::default()
+            },
+        );
+        Ok(LaneRead::Batch(batch))
     }
 
     fn next_document_batch(&mut self, max_rows: usize) -> Result<Option<TypedBatch>, QueryError> {
@@ -340,6 +423,15 @@ impl<'a> TypedScanStream<'a> {
         profile_batch("documents", &batch, lanes);
         Ok(Some(batch))
     }
+}
+
+/// The outcome of one integer lane read.
+enum LaneRead {
+    /// The next row is outside the lane proof or the scan is not integer-only.
+    Declined,
+    /// The source has no more rows.
+    Exhausted,
+    Batch(TypedBatch),
 }
 
 #[derive(Clone, Copy, Default)]

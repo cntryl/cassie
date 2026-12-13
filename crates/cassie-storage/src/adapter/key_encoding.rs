@@ -777,6 +777,15 @@ pub(super) fn utf8_suffix_after_prefix(key: &[u8], prefix: &[u8]) -> Option<Stri
     Some(parts.join("."))
 }
 
+/// Whether `utf8_suffix_after_prefix` would name a non-empty row ID, without
+/// building it. The separator is ASCII, so the parts are valid UTF-8 exactly
+/// when the whole suffix is, and the joined ID is empty only for an empty suffix.
+pub(super) fn has_utf8_suffix_after_prefix(key: &[u8], prefix: &[u8]) -> bool {
+    const _: () = assert!(LexKey::SEPARATOR.is_ascii());
+    key.strip_prefix(prefix)
+        .is_some_and(|suffix| !suffix.is_empty() && std::str::from_utf8(suffix).is_ok())
+}
+
 pub(super) fn utf8_first_component_after_prefix(key: &[u8], prefix: &[u8]) -> Option<String> {
     let suffix = key.strip_prefix(prefix)?;
     let component = suffix.split(|byte| *byte == LexKey::SEPARATOR).next()?;

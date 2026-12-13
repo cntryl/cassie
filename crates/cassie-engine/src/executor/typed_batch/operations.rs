@@ -48,6 +48,26 @@ impl TypedBatch {
         let bytes = owner_bytes::<Vec<usize>>(mul(self.len(), size_of::<usize>())?)?;
         let memory = controls.reserve_query_memory(bytes)?;
         let mut positions = Vec::with_capacity(self.len());
+        if let Some(ranges) = super::integer_filter::compile(self, expression, params) {
+            for lane in 0..self.len() {
+                if lane % 1024 == 0 {
+                    check_controls(controls)?;
+                }
+                let position = self.position(lane)?;
+                if super::integer_filter::selects(&ranges, position) {
+                    positions.push(position);
+                }
+            }
+            drop(ranges);
+            drop(date_literals);
+            drop(literal_memory);
+            return Ok(Self {
+                schema: Arc::clone(&self.schema),
+                columns: Arc::clone(&self.columns),
+                domain: self.domain,
+                selection: Some(Arc::new(super::admitted(positions, memory))),
+            });
+        }
         for lane in 0..self.len() {
             check_controls(controls)?;
             let selected = if native {

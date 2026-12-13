@@ -140,6 +140,17 @@ impl Column {
         &self.0.get().data_type
     }
 
+    /// The integer lanes and validity when they are stored directly.
+    pub(super) fn integer_lanes(&self) -> Option<(&[i64], &Validity)> {
+        let data = self.0.get();
+        match &data.storage {
+            Storage::Integer(values) if values.len() >= data.domain => {
+                Some((values, &data.validity))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn cell(&self, lane: usize) -> Result<Cell<'_>, QueryError> {
         let data = self.0.get();
         if lane >= data.domain {

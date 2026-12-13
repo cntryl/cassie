@@ -13,6 +13,7 @@ use crate::types::{DataType, Value};
 pub(crate) mod capability;
 mod column;
 pub(crate) mod column_vector_eligibility;
+mod integer_filter;
 pub(crate) mod join;
 mod operations;
 pub(crate) mod relational;

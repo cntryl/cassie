@@ -19,7 +19,7 @@ thread_local! {
     static DECODED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-const MAX_SELECTED: usize = 8;
+pub(super) const MAX_SELECTED: usize = 8;
 const MAX_FIELDS: usize = 64;
 const ENTRY_BYTES: usize = 13; // ID, tag, offset, length
 
@@ -35,14 +35,22 @@ impl PageIntegers {
         fields: &HashSet<String>,
         raw: &[u8],
     ) -> Option<Value> {
+        self.selection(schema, fields)?.decode(schema, raw)
+    }
+
+    /// The page's proven selection, resolved once.
+    pub(super) fn selection(
+        &self,
+        schema: &RowSchema,
+        fields: &HashSet<String>,
+    ) -> Option<&Selection> {
         self.0
             .get_or_init(|| Selection::resolve(schema, fields))
-            .as_ref()?
-            .decode(schema, raw)
+            .as_ref()
     }
 }
 
-struct Selection {
+pub(super) struct Selection {
     positions: [usize; MAX_SELECTED],
     len: usize,
     presence: [u8; MAX_FIELDS / 8],
@@ -94,7 +102,39 @@ impl Selection {
         Some(selection)
     }
 
+    /// Selected values in schema field order; the first `len()` are set.
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// The stored names of the selected fields, in lane order.
+    pub(super) fn names<'a>(&'a self, schema: &'a RowSchema) -> impl Iterator<Item = &'a str> {
+        self.positions[..self.len]
+            .iter()
+            .map(|&index| schema.fields[index].name.as_str())
+    }
+
     fn decode(&self, schema: &RowSchema, raw: &[u8]) -> Option<Value> {
+        let values = self.decode_values(schema, raw)?;
+        let mut object = Map::new();
+        for (&index, value) in self.positions[..self.len].iter().zip(values) {
+            object.insert(
+                schema.fields[index].name.clone(),
+                Value::Number(value.into()),
+            );
+        }
+        #[cfg(test)]
+        DECODED_ROWS.set(DECODED_ROWS.get() + 1);
+        Some(Value::Object(object))
+    }
+
+    /// The selected integers of one row, or `None` when the frame is not
+    /// proven dense, current and non-NULL.
+    pub(super) fn decode_values(
+        &self,
+        schema: &RowSchema,
+        raw: &[u8],
+    ) -> Option<[i64; MAX_SELECTED]> {
         let mut frame = Cursor::new(raw);
         frame.expect_bytes(MAGIC).ok()?;
         let count = u32::try_from(schema.fields.len()).ok()?;
@@ -114,18 +154,25 @@ impl Selection {
         // without sorting or allocating a directory. As in projected reads, only
         // requested fields have their payloads interpreted.
         let directory_bytes = schema.fields.len().checked_mul(ENTRY_BYTES)?;
-        let mut entries = Cursor::new(frame.read_exact(directory_bytes).ok()?);
+        let directory = frame.read_exact(directory_bytes).ok()?;
         let payload = frame.remaining();
         let positions = &self.positions[..self.len];
         let mut values = [0_i64; MAX_SELECTED];
         let mut selected = 0;
         let mut covered = 0;
-        for (index, field) in schema.fields.iter().enumerate() {
-            let id = entries.read_u32().ok()?;
-            let tag = entries.read_u8().ok()?;
-            let offset = usize::try_from(entries.read_u32().ok()?).ok()?;
-            let len = usize::try_from(entries.read_u32().ok()?).ok()?;
-            if id != field.field_id || tag == TYPE_NULL || offset != covered {
+        for ((index, field), entry) in schema
+            .fields
+            .iter()
+            .enumerate()
+            .zip(directory.as_chunks::<ENTRY_BYTES>().0)
+        {
+            let word = |at: usize| {
+                u32::from_be_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]])
+            };
+            let tag = entry[4];
+            let offset = usize::try_from(word(5)).ok()?;
+            let len = usize::try_from(word(9)).ok()?;
+            if word(0) != field.field_id || tag == TYPE_NULL || offset != covered {
                 return None;
             }
             covered = offset.checked_add(len)?;
@@ -140,19 +187,9 @@ impl Selection {
                 selected += 1;
             }
         }
-        if selected != self.len || covered != payload.len() || !entries.remaining().is_empty() {
+        if selected != self.len || covered != payload.len() {
             return None;
         }
-
-        let mut object = Map::new();
-        for (&index, value) in positions.iter().zip(values) {
-            object.insert(
-                schema.fields[index].name.clone(),
-                Value::Number(value.into()),
-            );
-        }
-        #[cfg(test)]
-        DECODED_ROWS.set(DECODED_ROWS.get() + 1);
-        Some(Value::Object(object))
+        Some(values)
     }
 }

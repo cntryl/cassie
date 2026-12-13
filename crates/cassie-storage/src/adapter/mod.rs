@@ -518,7 +518,9 @@ mod row_id;
 mod schema_ops_tests;
 mod sequences;
 mod streaming_scans;
-pub use streaming_scans::{AccountedDocument, AccountedDocumentPage, MidgeRowCursor, RowTraversal};
+pub use streaming_scans::{
+    AccountedDocument, AccountedDocumentPage, IntegerLanePage, MidgeRowCursor, RowTraversal,
+};
 pub mod time_series_indexes;
 mod vector_indexes;
 pub use vector_indexes::PersistedIvfFlatTrainingSnapshot;

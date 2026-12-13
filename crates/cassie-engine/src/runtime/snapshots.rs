@@ -9,6 +9,8 @@ pub struct RuntimeSnapshot {
     pub query_admission_permits: u64,
     pub query_admission_rejections: u64,
     pub sql_parse_total: u64,
+    pub statement_cache_hits: u64,
+    pub statement_cache_misses: u64,
     pub startup_total: u64,
     pub startup_ms_total: u64,
     pub shutdown_total: u64,

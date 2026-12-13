@@ -51,6 +51,7 @@ fn should_persist_runtime_feedback_delta_without_replacing_unrelated_records() {
                 vec![cassie::types::Value::String("beta".to_string())],
             )
             .unwrap();
+        assert!(cassie.flush_runtime_feedback().is_ok(), "flush queued feedback");
         let persisted = cassie.midge.list_runtime_feedback_records().unwrap();
 
         // Assert
@@ -90,14 +91,18 @@ fn should_reconcile_runtime_feedback_after_delta_persistence_failure() {
 
         // Act
         cassie.execute_sql(&session, first_sql, vec![]).unwrap();
+        let failed_flush = cassie.flush_runtime_feedback().is_err();
         let after_failure = cassie.midge.list_runtime_feedback_records().unwrap();
         cassie.execute_sql(&session, second_sql, vec![]).unwrap();
+        let reconciled_flush = cassie.flush_runtime_feedback().is_ok();
         let after_reconciliation = cassie.midge.list_runtime_feedback_records().unwrap();
         let after_errors = cassie.metrics()["storage"]["schema"]["errors"]
             .as_u64()
             .unwrap_or_default();
 
         // Assert
+        assert!(failed_flush, "the failpoint must reject the first flush");
+        assert!(reconciled_flush, "the next flush must reconcile");
         assert!(cassie.feedback_record_for_diagnostics(&first_key).is_some());
         assert!(
             after_failure
@@ -155,6 +160,7 @@ fn should_ignore_malformed_persisted_feedback_after_restart() {
                     vec![],
                 )
                 .unwrap();
+            assert!(cassie.flush_runtime_feedback().is_ok(), "flush queued feedback");
             let feedback_storage_key = cassie
                 .midge
                 .raw_scan_prefix(StorageFamily::Schema, b"")
@@ -247,6 +253,7 @@ fn should_hydrate_persisted_operator_feedback_from_storage() {
                 )
                 .unwrap();
         }
+        assert!(cassie.flush_runtime_feedback().is_ok(), "flush queued feedback");
         assert!(
             !cassie
                 .midge

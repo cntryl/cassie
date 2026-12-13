@@ -124,6 +124,7 @@ impl RuntimeState {
         cache.entries.clear();
         cache.order.clear();
         drop(cache);
+        self.invalidate_statement_cache();
         self.fulltext_index_options
             .lock()
             .expect("fulltext index options")

@@ -110,7 +110,9 @@ pub(super) async fn handle_simple_query(
         }
     };
 
-    if let Some(step) = handle_simple_query_copy_candidate(
+    // Boxed: the COPY candidate future holds a `Cassie` and would otherwise
+    // inline past the large-future limit into every simple query.
+    if let Some(step) = Box::pin(handle_simple_query_copy_candidate(
         cassie.clone(),
         runtime,
         state,
@@ -118,7 +120,7 @@ pub(super) async fn handle_simple_query(
         &statements,
         (reader, admission),
         write_half,
-    )
+    ))
     .await
     {
         return step;

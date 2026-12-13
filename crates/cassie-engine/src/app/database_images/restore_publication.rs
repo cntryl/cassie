@@ -26,6 +26,7 @@ impl Cassie {
                 return Err(error);
             }
         };
+        self.feedback_pending.lock().discard();
         let cleared = self.midge.clear_runtime_feedback_records();
         self.runtime
             .record_storage_access("schema", true, cleared.is_ok());

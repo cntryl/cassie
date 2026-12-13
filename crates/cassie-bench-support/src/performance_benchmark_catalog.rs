@@ -38,6 +38,8 @@ macro_rules! scenario {
 mod tier1;
 #[path = "performance_benchmark_catalog_tier2.rs"]
 mod tier2;
+#[path = "performance_benchmark_catalog_tier2_application.rs"]
+mod tier2_application;
 #[path = "performance_benchmark_catalog_tier3.rs"]
 mod tier3;
 #[path = "performance_benchmark_catalog_tier4.rs"]
@@ -51,6 +53,7 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
     tier1::SCENARIOS
         .iter()
         .chain(tier2::SCENARIOS)
+        .chain(tier2_application::SCENARIOS)
         .chain(tier3::SCENARIOS)
         .chain(tier4::SCENARIOS)
         .chain(tier5::SCENARIOS)

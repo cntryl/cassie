@@ -160,8 +160,34 @@ async fn run(
         config.admin_ui_dir.clone().into(),
     ));
 
+    let feedback = tokio::spawn(publish_runtime_feedback(cassie.clone(), shutdown.clone()));
+
     let result = supervise_listeners(&shutdown, pgwire, rest, stop, Some(lease_lost)).await;
+    // The publisher holds a server handle; it exits once the drain is requested.
+    if feedback.await.is_err() {
+        tracing::warn!("Operator feedback publisher task failed");
+    }
     finish_server(cassie, result).await
+}
+
+/// How often the server persists operator feedback queued by reads.
+const FEEDBACK_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Persists queued operator feedback off the request path until shutdown is
+/// requested; `Cassie::shutdown` performs the final flush.
+async fn publish_runtime_feedback(cassie: Arc<Cassie>, shutdown: Arc<Shutdown>) {
+    loop {
+        tokio::select! {
+            () = shutdown.wait() => return,
+            () = tokio::time::sleep(FEEDBACK_FLUSH_INTERVAL) => {}
+        }
+        let flushing = Arc::clone(&cassie);
+        match tokio::task::spawn_blocking(move || flushing.flush_runtime_feedback()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "Operator feedback flush failed"),
+            Err(error) => tracing::warn!(%error, "Operator feedback flush task failed"),
+        }
+    }
 }
 
 fn start_with_lease_authority(cassie: &Cassie, lease_lost: &Shutdown) -> Result<(), ServerFailure> {

@@ -31,6 +31,7 @@ impl Cassie {
             .bump_schema_epoch()
             .map_err(|error| CassieError::Storage(format!("bump schema epoch: {error}")))?;
         self.runtime.record_storage_access("schema", true, true);
+        self.feedback_pending.lock().discard();
         self.midge
             .clear_runtime_feedback_records()
             .map_err(|error| CassieError::Storage(format!("clear operator feedback: {error}")))?;

@@ -305,7 +305,48 @@ fn native_value_with_date_literals<'a>(
         Expr::Binary { left, op, right } => {
             let left = native_value_with_date_literals(batch, lane, left, params, date_literals)?;
             let right = native_value_with_date_literals(batch, lane, right, params, date_literals)?;
-            native_binary(op, left, right)
+            match op {
+                BinaryOp::Integer { operation, width } => {
+                    super::native_scalar::integer_arithmetic(*operation, *width, left, right)
+                }
+                BinaryOp::Eq | BinaryOp::NotEq
+                    if super::native_scalar::is_text_cell(left)
+                        || super::native_scalar::is_text_cell(right) =>
+                {
+                    super::native_scalar::text_equality(matches!(op, BinaryOp::NotEq), left, right)
+                }
+                _ => native_binary(op, left, right),
+            }
+        }
+        Expr::Case {
+            operand: None,
+            branches,
+            else_expr,
+        } => {
+            for (condition, value) in branches {
+                let condition =
+                    native_value_with_date_literals(batch, lane, condition, params, date_literals)?;
+                if truth(condition)? == Some(true) {
+                    return native_value_with_date_literals(
+                        batch,
+                        lane,
+                        value,
+                        params,
+                        date_literals,
+                    );
+                }
+            }
+            else_expr.as_deref().map_or(Ok(Cell::Null), |value| {
+                native_value_with_date_literals(batch, lane, value, params, date_literals)
+            })
+        }
+        Expr::InList {
+            expr,
+            values,
+            negated,
+        } => {
+            let probe = native_value_with_date_literals(batch, lane, expr, params, date_literals)?;
+            super::native_scalar::in_list(probe, values, *negated)
         }
         _ => Err(invalid("unqualified native expression kernel")),
     }

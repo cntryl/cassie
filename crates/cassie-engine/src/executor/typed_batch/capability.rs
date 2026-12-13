@@ -54,6 +54,17 @@ pub(crate) fn expression(
                 return Capability::BoundedScalarExpression;
             }
             match op {
+                BinaryOp::Integer { .. }
+                    if integer_type(left, schema, params)
+                        && integer_type(right, schema, params) =>
+                {
+                    Capability::NativeTyped
+                }
+                BinaryOp::Eq | BinaryOp::NotEq
+                    if text_type(left, schema, params) && text_type(right, schema, params) =>
+                {
+                    Capability::NativeTyped
+                }
                 BinaryOp::And | BinaryOp::Or
                     if boolean_type(left, schema, params)
                         && boolean_type(right, schema, params) =>
@@ -77,9 +88,59 @@ pub(crate) fn expression(
                 _ => Capability::BoundedScalarExpression,
             }
         }
+        Expr::Case {
+            operand: None,
+            branches,
+            else_expr,
+        } => {
+            let conditions = branches.iter().all(|(condition, _)| {
+                expression(condition, schema, params) == Capability::NativeTyped
+                    && boolean_type(condition, schema, params)
+            });
+            let values = branches
+                .iter()
+                .map(|(_, value)| value)
+                .chain(else_expr.as_deref())
+                .all(|value| {
+                    expression(value, schema, params) == Capability::NativeTyped
+                        && integer_type(value, schema, params)
+                });
+            if conditions && values {
+                Capability::NativeTyped
+            } else {
+                Capability::BoundedScalarExpression
+            }
+        }
+        Expr::InList { expr, values, .. }
+            if expression(expr, schema, params) == Capability::NativeTyped
+                && ((integer_type(expr, schema, params)
+                    && values
+                        .iter()
+                        .all(|value| matches!(value, Expr::IntegerLiteral(_))))
+                    || (text_type(expr, schema, params)
+                        && values
+                            .iter()
+                            .all(|value| matches!(value, Expr::StringLiteral(_))))) =>
+        {
+            Capability::NativeTyped
+        }
         Expr::Exists(_) | Expr::Subquery(_) => Capability::ExistingUnsupported,
         _ => Capability::BoundedScalarExpression,
     }
+}
+
+fn integer_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {
+    matches!(
+        operand_type(expr, schema, params),
+        Some(DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Null)
+    )
+}
+
+/// Only TEXT columns and literals: other string types carry their own equality.
+fn text_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {
+    matches!(expr, Expr::StringLiteral(_))
+        || matches!(expr, Expr::Column(_))
+            && operand_type(expr, schema, params) == Some(DataType::Text)
 }
 
 fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> Option<DataType> {
@@ -89,6 +150,21 @@ fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
             .find(|(column, _)| column == name)
             .map(|(_, data_type)| data_type.clone()),
         Expr::IntegerLiteral(_) => Some(DataType::BigInt),
+        Expr::Binary {
+            op: BinaryOp::Integer { width, .. },
+            ..
+        } => Some(super::native_scalar::integer_width_type(*width)),
+        Expr::Case {
+            operand: None,
+            branches,
+            else_expr,
+        } => branches
+            .iter()
+            .map(|(_, value)| value)
+            .chain(else_expr.as_deref())
+            .filter_map(|value| operand_type(value, schema, params))
+            .find(|data_type| *data_type != DataType::Null)
+            .or(Some(DataType::Null)),
         Expr::NumberLiteral(_) => Some(DataType::Float),
         Expr::Null => Some(DataType::Null),
         Expr::Param(index) => match params.get(*index) {
@@ -100,6 +176,7 @@ fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
             _ => None,
         },
         Expr::BoolLiteral(_)
+        | Expr::InList { .. }
         | Expr::Not { .. }
         | Expr::IsNull { .. }
         | Expr::TruthTest { .. }

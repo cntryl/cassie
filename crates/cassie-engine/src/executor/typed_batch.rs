@@ -15,6 +15,7 @@ mod column;
 pub(crate) mod column_vector_eligibility;
 mod integer_filter;
 pub(crate) mod join;
+mod native_scalar;
 mod operations;
 pub(crate) mod relational;
 pub(crate) mod relational_diagnostics;

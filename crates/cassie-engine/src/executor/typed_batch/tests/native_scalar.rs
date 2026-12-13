@@ -1,0 +1,160 @@
+use super::super::capability::Capability;
+use super::super::{capability, operations, TypedBatch};
+use crate::config::CassieRuntimeLimits;
+use crate::runtime::QueryExecutionControls;
+use crate::sql::ast::{BinaryOp, Expr};
+use crate::types::{DataType, Value};
+use cassie_core::types::{IntegerOperation, IntegerWidth};
+use std::collections::HashMap;
+use std::time::Instant;
+
+fn column(name: &str) -> Expr {
+    Expr::Column(name.to_owned())
+}
+
+fn text(value: &str) -> Expr {
+    Expr::StringLiteral(value.to_owned())
+}
+
+fn binary(left: Expr, op: BinaryOp, right: Expr) -> Expr {
+    Expr::Binary {
+        left: Box::new(left),
+        op,
+        right: Box::new(right),
+    }
+}
+
+fn integer(operation: IntegerOperation, width: IntegerWidth, left: Expr, right: Expr) -> Expr {
+    binary(left, BinaryOp::Integer { operation, width }, right)
+}
+
+fn case(branches: Vec<(Expr, Expr)>, else_expr: Option<Expr>) -> Expr {
+    Expr::Case {
+        operand: None,
+        branches,
+        else_expr: else_expr.map(Box::new),
+    }
+}
+
+fn list(expr: Expr, values: Vec<Expr>, negated: bool) -> Expr {
+    Expr::InList {
+        expr: Box::new(expr),
+        values,
+        negated,
+    }
+}
+
+fn expressions() -> Vec<Expr> {
+    use IntegerOperation::{Add, Mul, Sub};
+    use IntegerWidth::{I32, I64};
+    let revenue = || binary(column("t"), BinaryOp::Eq, text("revenue"));
+    vec![
+        integer(Sub, I64, column("i"), column("j")),
+        integer(Add, I32, column("i"), Expr::IntegerLiteral(1)),
+        integer(Mul, I32, column("i"), column("i")),
+        case(
+            vec![(
+                revenue(),
+                integer(Sub, I32, column("i"), Expr::IntegerLiteral(0)),
+            )],
+            Some(Expr::IntegerLiteral(0)),
+        ),
+        case(vec![(revenue(), column("i"))], None),
+        case(
+            vec![
+                (
+                    binary(column("i"), BinaryOp::Gt, Expr::IntegerLiteral(0)),
+                    Expr::IntegerLiteral(1),
+                ),
+                (
+                    binary(column("t"), BinaryOp::Eq, text("expense")),
+                    Expr::IntegerLiteral(2),
+                ),
+            ],
+            None,
+        ),
+        revenue(),
+        binary(column("t"), BinaryOp::NotEq, text("revenue")),
+        binary(column("t"), BinaryOp::Eq, text("2025-01-01T00:00:00")),
+        list(column("t"), vec![text("revenue"), text("expense")], false),
+        list(column("t"), vec![text("revenue")], true),
+        list(
+            column("i"),
+            vec![Expr::IntegerLiteral(5), Expr::IntegerLiteral(0)],
+            false,
+        ),
+        list(column("i"), vec![Expr::IntegerLiteral(5)], true),
+    ]
+}
+
+#[test]
+fn should_answer_arithmetic_case_text_and_lists_natively_like_the_scalar_evaluator() {
+    // Arrange
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let functions = HashMap::new();
+    let params = [];
+    let environment = super::super::scalar::Environment {
+        controls: &controls,
+        params: &params,
+        functions: &functions,
+        session: None,
+    };
+    let batch = TypedBatch::from_columns(
+        &controls,
+        &[
+            ("i".to_owned(), DataType::Int),
+            ("j".to_owned(), DataType::BigInt),
+            ("t".to_owned(), DataType::Text),
+        ],
+        &[
+            vec![
+                Value::Int64(5),
+                Value::Int64(-3),
+                Value::Null,
+                Value::Int64(i64::from(i32::MAX)),
+                Value::Int64(0),
+            ],
+            vec![
+                Value::Int64(2),
+                Value::Null,
+                Value::Int64(7),
+                Value::Int64(1),
+                Value::Int64(i64::MIN),
+            ],
+            vec![
+                Value::String("revenue".to_owned()),
+                Value::String("expense".to_owned()),
+                Value::Null,
+                Value::String("2025-01-01 00:00:00".to_owned()),
+                Value::String("Revenue".to_owned()),
+            ],
+        ],
+        5,
+        None,
+    )
+    .expect("mixed columns");
+
+    for expression in expressions() {
+        // Act
+        let capability = capability::expression(&expression, batch.schema(), &params);
+        let lanes = (0..batch.len())
+            .map(|lane| {
+                let native = operations::native_value(&batch, lane, &expression, &params)
+                    .map(super::super::Cell::to_owned)
+                    .map_err(|error| error.to_string());
+                let scalar = environment
+                    .evaluate(&batch, lane, &expression)
+                    .map(|value| value.get().clone())
+                    .map_err(|error| error.to_string());
+                (native, scalar)
+            })
+            .collect::<Vec<_>>();
+
+        // Assert
+        assert_eq!(capability, Capability::NativeTyped);
+        for (native, scalar) in lanes {
+            assert_eq!(native, scalar);
+        }
+    }
+}

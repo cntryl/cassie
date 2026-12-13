@@ -1,4 +1,5 @@
 use cntryl_midge::Query;
+use std::ops::ControlFlow;
 
 use crate::adapter::StorageRequestContext;
 use crate::catalog::IndexMeta;
@@ -166,22 +167,23 @@ impl Midge {
         }
 
         let query = Self::scalar_index_query(index, request)?;
-        let mut scan = tx.scan(&query).map_err(CassieError::from)?;
-        loop {
-            check_controls(controls)?;
-            let Some(entry) = scan.next() else {
-                break;
-            };
-            check_controls(controls)?;
-            let (key, raw_value) = entry.map_err(CassieError::from)?;
+        check_controls(controls)?;
+        tx.try_fold_scan(&query, (), |(), key, raw_value| {
+            check_controls(controls).map_err(Folded::Storage)?;
             self.record_query_scan_entry();
             if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
-                return Err(CassieError::QueryCanceled.into());
+                return Err(Folded::Storage(CassieError::QueryCanceled));
             }
-            if !visit(index, &key, &raw_value)? {
-                break;
-            }
-        }
+            Ok(if visit(index, key, raw_value).map_err(Folded::Visit)? {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            })
+        })
+        .map_err(|error| match error {
+            Folded::Storage(error) => E::from(error),
+            Folded::Visit(error) => error,
+        })?;
         check_controls(controls)?;
         Ok(())
     }
@@ -286,4 +288,16 @@ fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieErro
         return Err(CassieError::DeadlineExceeded);
     }
     Ok(())
+}
+
+/// A folded index scan's error: storage and controls, or the visitor's own.
+enum Folded<E> {
+    Storage(CassieError),
+    Visit(E),
+}
+
+impl<E> From<cntryl_midge::MidgeError> for Folded<E> {
+    fn from(error: cntryl_midge::MidgeError) -> Self {
+        Self::Storage(CassieError::from(error))
+    }
 }

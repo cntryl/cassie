@@ -219,6 +219,23 @@ fn consume_spec(
     } else {
         batch
     };
+    if let Some(expression) = spec.expression.as_ref() {
+        let (state, distinct) = (&mut spec.state, &mut spec.distinct);
+        let native = input.visit_native(controls, expression, params, |lane, cell| {
+            check_lane_controls(controls, lane)?;
+            if let Some(distinct) = distinct.as_mut() {
+                if !distinct.insert(cell, controls)? {
+                    return Ok(());
+                }
+            }
+            state.update(cell)?;
+            controls.aggregate_input_retained()?;
+            check_lane_controls(controls, lane.saturating_add(1))
+        })?;
+        if native {
+            return check_controls(controls);
+        }
+    }
     let projected;
     let (batch, column) = if let Some(expression) = spec.expression.as_ref() {
         projected = input.project(

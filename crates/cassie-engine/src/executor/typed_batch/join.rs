@@ -2,7 +2,7 @@
 use crate::types::semantic_index::KeyedMap;
 use std::mem::size_of;
 
-use super::{check_controls, invalid, Column, QueryError, TypedBatch};
+use super::{check_controls, check_lane_controls, invalid, Column, QueryError, TypedBatch};
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::semantic::SemanticValue;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
@@ -140,9 +140,9 @@ impl<'a> HashJoinBuild<'a> {
         next.resize(right.len(), None);
         let mut build_rows = 0;
         for lane in 0..right.len() {
-            check_controls(controls)?;
+            check_lane_controls(controls, lane)?;
             build_probe(lane)?;
-            check_controls(controls)?;
+            check_lane_controls(controls, lane.saturating_add(1))?;
             if let Some(key) = key(right.cell(right_key, lane)?, domain, null_equality)? {
                 build_rows += 1;
                 if let Some((_, tail)) = build.get_mut(&key) {
@@ -222,7 +222,7 @@ impl<'a> HashJoinBuild<'a> {
             .map_err(|error| allocation_error(&error))?;
         while left.len() < count && cursor.left_lane < left_batch.len() {
             probe();
-            check_controls(&self.controls)?;
+            check_lane_controls(&self.controls, cursor.left_lane)?;
             if !cursor.probing {
                 cursor.right_lane = key(
                     left_batch.cell(left_key, cursor.left_lane)?,

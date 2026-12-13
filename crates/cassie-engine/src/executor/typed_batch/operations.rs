@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use super::capability::{self, Capability};
 use super::scalar::Environment;
-use super::{check_controls, invalid, owner_bytes, Cell, Column, QueryError, TypedBatch};
+use super::{
+    check_controls, check_lane_controls, invalid, owner_bytes, Cell, Column, QueryError, TypedBatch,
+};
 use crate::app::CassieSession;
 use crate::catalog::FunctionMeta;
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
@@ -69,7 +71,7 @@ impl TypedBatch {
             });
         }
         for lane in 0..self.len() {
-            check_controls(controls)?;
+            check_lane_controls(controls, lane)?;
             let selected = if native {
                 truth(native_value_with_date_literals(
                     self,
@@ -201,7 +203,7 @@ impl TypedBatch {
         let (date_literals, literal_memory) =
             prepared_date_literals(controls, expr, self.schema(), native)?;
         for lane in 0..self.len() {
-            check_controls(controls)?;
+            check_lane_controls(controls, lane)?;
             if native {
                 let value =
                     native_value_with_date_literals(self, lane, expr, params, &date_literals)?;
@@ -218,6 +220,31 @@ impl TypedBatch {
         let column = Column::from_values(controls, type_owner.get(), &values)?;
         let label = alias.map_or_else(|| expr.implicit_output_name(), str::to_owned);
         Ok((column, label, type_owner.get().clone()))
+    }
+
+    /// Hands each lane's value of a natively evaluable `expr` to `visit` without building a
+    /// column. Returns `Ok(false)`, visiting nothing, when `expr` is not native.
+    pub(crate) fn visit_native(
+        &self,
+        controls: &QueryExecutionControls,
+        expr: &Expr,
+        params: &[Value],
+        mut visit: impl FnMut(usize, Cell<'_>) -> Result<(), QueryError>,
+    ) -> Result<bool, QueryError> {
+        if capability::expression(expr, self.schema(), params) != Capability::NativeTyped {
+            return Ok(false);
+        }
+        let (date_literals, literal_memory) =
+            prepared_date_literals(controls, expr, self.schema(), true)?;
+        for lane in 0..self.len() {
+            visit(
+                lane,
+                native_value_with_date_literals(self, lane, expr, params, &date_literals)?,
+            )?;
+        }
+        drop(date_literals);
+        drop(literal_memory);
+        Ok(true)
     }
 
     fn project_column(

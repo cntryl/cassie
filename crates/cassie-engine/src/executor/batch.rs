@@ -98,18 +98,17 @@ impl BatchRow {
         let lookup = self
             .lookup
             .get_or_init(|| build_lookup(self.values.as_slice(), self.aliases.as_slice()));
-        let column = crate::sql::ColumnIdentifierPath::parse(name).ok();
+        // Only a name with no exact entry needs its parsed candidates.
         let index = lookup.get(name).copied().or_else(|| {
-            column.as_ref().and_then(|column| {
-                let candidates = column.row_lookup_candidates();
-                let candidate_count = candidates.len().saturating_sub(usize::from(
-                    self.outer_scope.is_some() && column.is_qualified(),
-                ));
-                candidates
-                    .iter()
-                    .take(candidate_count)
-                    .find_map(|candidate| lookup.get(candidate).copied())
-            })
+            let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
+            let candidates = column.row_lookup_candidates();
+            let candidate_count = candidates.len().saturating_sub(usize::from(
+                self.outer_scope.is_some() && column.is_qualified(),
+            ));
+            candidates
+                .iter()
+                .take(candidate_count)
+                .find_map(|candidate| lookup.get(candidate).copied())
         });
         let Some(index) = index else {
             return self.outer_scope.as_ref()?.get(name);
@@ -275,18 +274,16 @@ impl BatchRow {
         let lookup = self
             .lookup
             .get_or_init(|| build_lookup(&self.values, &self.aliases));
-        let column = crate::sql::ColumnIdentifierPath::parse(name).ok();
         let index = lookup.get(name).copied().or_else(|| {
-            column.as_ref().and_then(|column| {
-                let candidates = column.row_lookup_candidates();
-                let candidate_count = candidates.len().saturating_sub(usize::from(
-                    self.outer_scope.is_some() && column.is_qualified(),
-                ));
-                candidates
-                    .iter()
-                    .take(candidate_count)
-                    .find_map(|candidate| lookup.get(candidate).copied())
-            })
+            let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
+            let candidates = column.row_lookup_candidates();
+            let candidate_count = candidates.len().saturating_sub(usize::from(
+                self.outer_scope.is_some() && column.is_qualified(),
+            ));
+            candidates
+                .iter()
+                .take(candidate_count)
+                .find_map(|candidate| lookup.get(candidate).copied())
         });
         if let Some(index) = index {
             self.data_types().get(index)
@@ -401,17 +398,15 @@ impl RowAccess for [(String, Value)] {
 
 /// Looks a canonical SQL column reference up in row entries.
 fn entry_value<'a>(entries: &'a [(String, Value)], name: &str) -> Option<&'a Value> {
-    let column = crate::sql::ColumnIdentifierPath::parse(name).ok();
     let exact = entries
         .iter()
         .find(|(column, _)| column == name)
         .or_else(|| {
-            column.as_ref().and_then(|column| {
-                column
-                    .row_lookup_candidates()
-                    .iter()
-                    .find_map(|candidate| entries.iter().find(|(entry, _)| entry == candidate))
-            })
+            crate::sql::ColumnIdentifierPath::parse(name)
+                .ok()?
+                .row_lookup_candidates()
+                .iter()
+                .find_map(|candidate| entries.iter().find(|(entry, _)| entry == candidate))
         });
     exact.map(|(_, value)| value)
 }

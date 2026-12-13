@@ -66,3 +66,38 @@ fn should_leave_empty_with_multi_entry_rows_on_the_existing_lookup_path() {
     assert_eq!(many.get("a"), Some(&Value::Int64(1)));
     assert!(many.lookup_initialized());
 }
+
+#[test]
+fn should_resolve_exact_names_before_qualified_candidates() {
+    // Arrange
+    let row = BatchRow::with_aliases(
+        vec![
+            ("t.a".into(), Value::Int64(1)),
+            ("a".into(), Value::Int64(2)),
+            ("t.a".into(), Value::Int64(3)),
+            ("b".into(), Value::Int64(4)),
+        ],
+        vec![("b".into(), 0), ("c".into(), 2)],
+    );
+    let outer = Arc::new(BatchRow::new(vec![("u.d".into(), Value::Int64(9))]));
+    let scoped = BatchRow::new(vec![("d".into(), Value::Int64(5))]).with_outer_scope(outer);
+
+    // Act
+    let resolved = ["t.a", "a", "b", "c", "\"a\"", "T.A", "missing"].map(|name| row.get(name));
+
+    // Assert
+    assert_eq!(
+        resolved,
+        [
+            Some(&Value::Int64(1)),
+            Some(&Value::Int64(2)),
+            Some(&Value::Int64(4)),
+            Some(&Value::Int64(3)),
+            Some(&Value::Int64(2)),
+            None,
+            None,
+        ]
+    );
+    assert_eq!(scoped.get("d"), Some(&Value::Int64(5)));
+    assert_eq!(scoped.get("u.d"), Some(&Value::Int64(9)));
+}

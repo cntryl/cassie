@@ -127,6 +127,28 @@ impl Anchor {
     }
 }
 
+impl Anchor {
+    /// Whether the seek visits fewer than `limit` index entries. The visit
+    /// stops at `limit`, so the answer costs at most that many entries.
+    pub(super) fn visits_fewer_than(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        limit: u64,
+    ) -> Result<bool, QueryError> {
+        let mut entries = 0_u64;
+        env.cassie.midge.visit_scalar_index_ids(
+            &self.index,
+            &self.seek.request(),
+            &env.controls.storage_request(),
+            |_| {
+                entries += 1;
+                Ok::<_, QueryError>(entries < limit)
+            },
+        )?;
+        Ok(entries < limit)
+    }
+}
+
 /// An in-place heap sort needs no second directory and can stop mid-sift.
 pub(super) fn restore_order(
     ids: &mut [String],

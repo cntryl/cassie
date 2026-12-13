@@ -658,8 +658,15 @@ impl Chain<'_> {
 
 type ChainedSource = Result<Option<(Vec<Batch>, Vec<String>)>, QueryError>;
 
+/// Fewest anchor entries that still make a whole-table scan worth weighing.
+const SCAN_WEIGH_FLOOR: u64 = 64;
+/// A point read per anchored row costs about this many sequential lane rows.
+const POINT_READ_SCAN_RATIO: u64 = 64;
+
 /// Whether [`try_execute_indexed_join_chain`] would take this plan and read its
-/// first relation through an index anchor, decided without reading rows.
+/// first relation through a selective index anchor: one that visits fewer
+/// entries than a whole typed scan of the relation costs in point reads.
+/// Reads index entries only, never rows.
 pub(in super::super::super) fn indexed_join_chain_anchors(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
@@ -671,10 +678,22 @@ pub(in super::super::super) fn indexed_join_chain_anchors(
     {
         return Ok(false);
     }
-    match Chain::from_plan(env, plan) {
-        Some(chain) if chain.anchor.is_some() => chain.uses_statement_snapshot(env),
-        _ => Ok(false),
+    let Some(chain) = Chain::from_plan(env, plan) else {
+        return Ok(false);
+    };
+    let Some(anchor) = chain.anchor.as_ref() else {
+        return Ok(false);
+    };
+    if !chain.uses_statement_snapshot(env)? {
+        return Ok(false);
     }
+    let rows = env
+        .cassie
+        .catalog
+        .get_cardinality_stats(chain.first.collection)
+        .filter(|stats| stats.hydrated)
+        .map_or(0, |stats| stats.row_count);
+    anchor.visits_fewer_than(env, SCAN_WEIGH_FLOOR.max(rows / POINT_READ_SCAN_RATIO))
 }
 
 pub(in super::super::super) fn try_execute_indexed_join_chain(

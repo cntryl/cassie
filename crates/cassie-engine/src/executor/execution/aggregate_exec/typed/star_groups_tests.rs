@@ -190,3 +190,63 @@ fn should_count_nullable_inputs_after_filtering_on_an_unselected_field() {
     );
     assert_eq!(joins, 0);
 }
+
+/// 200 facts, 199 in region 1 and one in region 2, behind a region index.
+fn regional_facts() -> (crate::app::Cassie, crate::app::CassieSession) {
+    let (cassie, session) = ledger();
+    let facts = (1..=200)
+        .map(|id| format!("({id}, {}, {})", if id == 200 { 2 } else { 1 }, id % 3))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for sql in [
+        "CREATE TABLE regional (id INTEGER PRIMARY KEY, region INTEGER NOT NULL, kind INTEGER NOT NULL)"
+            .to_owned(),
+        "CREATE TABLE kinds (id INTEGER PRIMARY KEY, label TEXT NOT NULL)".to_owned(),
+        "INSERT INTO kinds VALUES (0, 'zero'), (1, 'one'), (2, 'two')".to_owned(),
+        format!("INSERT INTO regional VALUES {facts}"),
+        "CREATE INDEX regional_region ON regional (region)".to_owned(),
+    ] {
+        cassie.execute_sql(&session, &sql, vec![]).expect("fixture");
+    }
+    (cassie, session)
+}
+
+const REGIONAL: &str = "SELECT k.label, COUNT(*) FROM regional r \
+    JOIN kinds k ON k.id = r.kind WHERE r.region = $1 GROUP BY k.label ORDER BY k.label";
+
+#[test]
+fn should_scan_instead_of_seeking_an_index_anchor_that_selects_most_rows() {
+    // Arrange
+    let (cassie, session) = regional_facts();
+    let sql = REGIONAL.replace("$1", "1");
+
+    // Act
+    let (rows, joins) = answer(&cassie, &session, &sql);
+
+    // Assert
+    assert_eq!(
+        rows,
+        [
+            vec![text("one"), Value::Int64(67)],
+            vec![text("two"), Value::Int64(66)],
+            vec![text("zero"), Value::Int64(66)],
+        ]
+    );
+    assert_eq!(joins, 0);
+}
+
+#[test]
+fn should_keep_a_selective_index_anchor_on_the_indexed_chain() {
+    // Arrange
+    let (cassie, session) = regional_facts();
+    let sql = REGIONAL.replace("$1", "2");
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let (rows, _) = answer(&cassie, &session, &sql);
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(rows, [vec![text("two"), Value::Int64(1)]]);
+    assert_eq!(after.collection_scan_rows, before.collection_scan_rows);
+}

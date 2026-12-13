@@ -84,8 +84,8 @@ fn sort_rows_by_key<R: RowAccess>(
     let run_memory = workspace::reserve(controls, add(slots, headers)?)?;
     retention.before(SortRetentionPhase::RunBacking)?;
     let mut runs = Vec::with_capacity(rows.len());
-    for row in rows {
-        check_query_controls(controls)?;
+    for (lane, row) in rows.into_iter().enumerate() {
+        check_query_controls_at(controls, lane)?;
         let key = key(&row)?;
         runs.push(VecDeque::from([(key, row)]));
     }
@@ -147,8 +147,10 @@ fn merge_sorted_runs<R>(
     if let Some(backing) = backing {
         retention.observe_run_merge(backing, &left, &right, &merged)?;
     }
+    let mut lane = 0_usize;
     while !left.is_empty() && !right.is_empty() {
-        check_query_controls(controls)?;
+        check_query_controls_at(controls, lane)?;
+        lane += 1;
         if compare_row_keys(&left[0].0, &right[0].0) == Ordering::Greater {
             merged.push_back(right.pop_front().expect("right run is nonempty"));
         } else {
@@ -158,6 +160,30 @@ fn merge_sorted_runs<R>(
     merged.append(&mut left);
     merged.append(&mut right);
     Ok(merged)
+}
+
+/// [`check_query_controls`] for lane `lane` of a sort loop: cancellation on
+/// every lane, the deadline when it is due.
+fn check_query_controls_at(
+    controls: &QueryExecutionControls,
+    lane: usize,
+) -> Result<(), crate::executor::QueryError> {
+    if controls.deadline_due(lane) {
+        check_query_controls(controls)
+    } else {
+        check_query_cancellation(controls)
+    }
+}
+
+fn check_query_cancellation(
+    controls: &QueryExecutionControls,
+) -> Result<(), crate::executor::QueryError> {
+    if controls.is_canceled() {
+        return Err(crate::executor::QueryError::General(
+            "query canceled".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn check_query_controls(
@@ -238,8 +264,8 @@ fn top_k_by_key(
 ) -> Result<Vec<Batch>, crate::executor::QueryError> {
     let mut top = BinaryHeap::new();
     let mut backing_memory = controls.reserve_query_memory(0)?;
-    for row in batches.into_iter().flatten() {
-        check_query_controls(controls)?;
+    for (lane, row) in batches.into_iter().flatten().enumerate() {
+        check_query_controls_at(controls, lane)?;
         let candidate = TopCandidate {
             key: key(&row)?,
             row,
@@ -494,7 +520,8 @@ impl EvalInput<'_> {
                     }
                     expr => {
                         let value = evaluate(row, expr)?;
-                        check_query_controls(controls)?;
+                        // The row loop checks the deadline; one key checks cancellation.
+                        check_query_cancellation(controls)?;
                         key_part::convert(
                             row,
                             expr,
@@ -545,7 +572,7 @@ impl EvalInput<'_> {
             row_tie_key(row)
         };
         if let Some(controls) = controls {
-            check_query_controls(controls)?;
+            check_query_cancellation(controls)?;
         }
         Ok(RowKey {
             parts,

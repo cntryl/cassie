@@ -20,8 +20,8 @@ use crate::sql::ColumnIdentifierPath;
 use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
 use super::super::{finish_retained_join, Batch};
 use super::{
-    check_timeout, combine_all, filter, has_session_changes, qualify_row_with, reserve_probe_key,
-    scan, usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows,
+    combine_all, filter, has_session_changes, qualify_row_with, reserve_probe_key, scan,
+    usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows,
     PendingJoinDiagnostic, QueryError, QuerySource, SourceExecutionEnv, Value,
 };
 
@@ -200,7 +200,8 @@ impl<'a> Relation<'a> {
         )?)?;
         let _scratch = qualification_scratch(env, &self.qualifier)?;
         let row = qualify_row_with(row, &self.qualifiers).with_query_memory(Some(Arc::new(memory)));
-        check_timeout(env.controls)?;
+        // One row of a driver or probe loop, which checks the deadline.
+        env.controls.check_canceled()?;
         Ok(row)
     }
 
@@ -502,7 +503,7 @@ fn visit_anchor(
     for (position, id) in ids.iter().enumerate() {
         #[cfg(test)]
         let _pressure = control_tests::at(env.controls, control_tests::Step::Replay(position))?;
-        env.controls.check_interruption()?;
+        env.controls.check_interruption_at(position)?;
         if position > 0 && ids[position - 1] == *id {
             continue;
         }
@@ -520,7 +521,8 @@ fn join_probes(
     output: &mut JoinRows,
     counts: &mut ReadCounts,
 ) -> Result<(), QueryError> {
-    check_timeout(env.controls)?;
+    // Called once per driver row: the driver loop checks the deadline.
+    env.controls.check_canceled()?;
     let (probe, remaining) = probes
         .split_first()
         .expect("chain includes at least one probe");

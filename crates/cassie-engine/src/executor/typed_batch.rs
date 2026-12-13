@@ -53,7 +53,9 @@ impl TypedBatch {
         let _memory = controls.reserve_query_memory(mul(values.len(), size_of::<Column>())?)?;
         let mut columns = Vec::with_capacity(values.len());
         for ((_, data_type), values) in schema.iter().zip(values) {
-            columns.push(Column::from_values(controls, data_type, values)?);
+            // `from_views` checks the deadline once for the whole batch.
+            check_cancellation(controls)?;
+            columns.push(Column::from_batch_values(controls, data_type, values)?);
         }
         Self::from_views(controls, schema, &columns, domain, selection)
     }
@@ -221,19 +223,26 @@ pub(super) fn invalid(message: &str) -> QueryError {
     QueryError::General(format!("invalid typed batch: {message}"))
 }
 
-/// Lanes between deadline checks in per-lane loops.
-const DEADLINE_CHECK_LANES: usize = 256;
-
-/// Per-lane interruption check: cancellation on every lane, the deadline (a
-/// clock read) every `DEADLINE_CHECK_LANES` lanes, starting with the first.
+/// Per-lane interruption check for typed operator loops: cancellation on
+/// every lane, the deadline when [`QueryExecutionControls::deadline_due`].
 pub(super) fn check_lane_controls(
     controls: &QueryExecutionControls,
     lane: usize,
 ) -> Result<(), QueryError> {
     if controls.is_canceled() {
         Err(CassieError::QueryCanceled.into())
-    } else if lane.is_multiple_of(DEADLINE_CHECK_LANES) && controls.is_timed_out() {
+    } else if controls.deadline_due(lane) && controls.is_timed_out() {
         Err(CassieError::DeadlineExceeded.into())
+    } else {
+        Ok(())
+    }
+}
+
+/// Cancellation only, for work bounded by one batch whose operator checks the
+/// deadline for the batch.
+pub(super) fn check_cancellation(controls: &QueryExecutionControls) -> Result<(), QueryError> {
+    if controls.is_canceled() {
+        Err(CassieError::QueryCanceled.into())
     } else {
         Ok(())
     }

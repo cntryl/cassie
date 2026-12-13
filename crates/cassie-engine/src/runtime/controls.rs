@@ -1,5 +1,8 @@
+#[path = "controls/lane_checks.rs"]
+mod lane_checks;
 #[path = "controls/partial_explain.rs"]
 mod partial_explain;
+
 pub(crate) use partial_explain::ExplainPhase;
 
 use super::{Arc, CassieError, CassieRuntimeLimits, Duration, Instant, RuntimeState};
@@ -416,12 +419,6 @@ impl QueryExecutionControls {
             .and_then(|slot| slot.lock().join)
     }
 
-    /// Whether [`Self::aggregate_input_retained`] can pause this query: a
-    /// test boundary after which its caller checks the deadline exactly.
-    pub(crate) fn aggregate_pause_configured(&self) -> bool {
-        self.cancellation.3.is_some()
-    }
-
     pub(crate) fn aggregate_input_retained(&self) -> Result<(), CassieError> {
         if let Some(pause) = self.cancellation.3.as_deref() {
             pause.reach()?;
@@ -467,6 +464,8 @@ impl QueryExecutionControls {
     /// Returns the cancellation or deadline error when execution should stop.
     #[doc(hidden)]
     pub fn check_interruption(&self) -> Result<(), CassieError> {
+        #[cfg(test)]
+        Self::record_deadline_read();
         let interruption = self.interruption();
         interruption.check().map_err(|error| match error {
             InterruptionError::Canceled if interruption.canceled_after_retired_rest_deadline() => {
@@ -709,6 +708,8 @@ impl QueryExecutionControls {
 
     #[must_use]
     pub fn is_timed_out(&self) -> bool {
+        #[cfg(test)]
+        Self::record_deadline_read();
         self.interruption()
             .deadline()
             .is_some_and(|deadline| Instant::now() >= deadline)

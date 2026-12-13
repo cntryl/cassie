@@ -80,8 +80,9 @@ impl<'a> Having<'a> {
         Self { filter, fast }
     }
 
-    /// Whether `row` satisfies the predicate (SQL true; false and NULL drop it).
-    pub(super) fn keeps(&self, row: &BatchRow) -> Result<bool, QueryError> {
+    /// Whether `row`, group `position` of the output, satisfies the predicate
+    /// (SQL true; false and NULL drop it).
+    pub(super) fn keeps(&self, row: &BatchRow, position: usize) -> Result<bool, QueryError> {
         if let Some((left, comparison, right)) = self.fast {
             let entries = row.entries();
             let integer = |operand| match operand {
@@ -95,7 +96,7 @@ impl<'a> Having<'a> {
                 return Ok(comparison.holds(left.cmp(&right)));
             }
         }
-        self.filter.matches(row)
+        self.filter.matches_at(row, position)
     }
 
     #[cfg(test)]

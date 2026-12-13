@@ -3,7 +3,9 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use super::validity::Validity;
-use super::{check_controls, invalid, owner_bytes, QueryError};
+use super::{
+    check_cancellation, check_controls, check_lane_controls, invalid, owner_bytes, QueryError,
+};
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
 use crate::runtime::accounted::Accounted;
 use crate::runtime::QueryExecutionControls;
@@ -85,6 +87,19 @@ impl Column {
         values: &[Value],
     ) -> Result<Self, QueryError> {
         check_controls(controls)?;
+        let column = Self::from_batch_values(controls, data_type, values)?;
+        check_controls(controls)?;
+        Ok(column)
+    }
+
+    /// [`Self::from_values`] for one column of a batch whose builder checks
+    /// the deadline once for the batch; checks cancellation only.
+    pub(super) fn from_batch_values(
+        controls: &QueryExecutionControls,
+        data_type: &DataType,
+        values: &[Value],
+    ) -> Result<Self, QueryError> {
+        check_cancellation(controls)?;
         validate_values(data_type, values)?;
         if let Some(first) = values.first() {
             if values.iter().all(|value| same_carrier(first, value)) {
@@ -128,7 +143,7 @@ impl Column {
             storage: build_storage(data_type, values),
             validity: Validity::from_values(values),
         })?;
-        check_controls(controls)?;
+        check_cancellation(controls)?;
         Ok(Self(Arc::new(owner)))
     }
 
@@ -418,8 +433,8 @@ impl Column {
         let mut entries = Vec::<&Value>::with_capacity(values.len());
         let mut codes = Vec::with_capacity(values.len());
         let mut flags = Vec::with_capacity(values.len());
-        for value in values {
-            check_controls(controls)?;
+        for (lane, value) in values.iter().enumerate() {
+            check_lane_controls(controls, lane)?;
             let code =
                 if let Some(code) = entries.iter().position(|entry| same_carrier(entry, value)) {
                     code

@@ -630,15 +630,17 @@ fn concat(
         .controls
         .reserve_query_memory(mul(mul(rows, schema.len())?, size_of::<Value>())?)?;
     let mut columns = vec![Vec::with_capacity(rows); schema.len()];
+    let mut lane = 0_usize;
     for part in parts {
         let positions = schema
             .iter()
             .map(|(name, _)| part.column_index(name).ok_or_else(missing_key))
             .collect::<Result<Vec<_>, _>>()?;
-        for lane in 0..part.len() {
-            check_controls(env.controls)?;
+        for part_lane in 0..part.len() {
+            env.controls.check_interruption_at(lane)?;
+            lane += 1;
             for (column, position) in columns.iter_mut().zip(&positions) {
-                let value = part.cell(*position, lane)?.to_owned();
+                let value = part.cell(*position, part_lane)?.to_owned();
                 scratch.try_grow(value_clone_bytes(&value)?)?;
                 column.push(value);
             }

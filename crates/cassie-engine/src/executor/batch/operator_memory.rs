@@ -34,11 +34,9 @@ impl OperatorMemory {
         reservation: Arc<QueryMemoryReservation>,
         parents: [Option<Arc<Self>>; 2],
     ) -> Result<Arc<Self>, CassieError> {
+        // One merge per combined row: the join loop checks the deadline.
         if controls.is_canceled() {
             return Err(CassieError::QueryCanceled);
-        }
-        if controls.is_timed_out() {
-            return Err(CassieError::DeadlineExceeded);
         }
         let metadata = controls.reserve_query_memory(size_of::<Self>() + 2 * size_of::<usize>())?;
         Ok(Arc::new(Self {

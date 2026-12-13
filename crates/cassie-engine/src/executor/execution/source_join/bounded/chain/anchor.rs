@@ -161,7 +161,7 @@ pub(super) fn restore_order(
         ids.swap(0, end);
         #[cfg(test)]
         let _pressure = super::control_tests::at(controls, super::control_tests::Step::Order)?;
-        controls.check_interruption()?;
+        controls.check_interruption_at(ids.len() - end)?;
         sift(&mut ids[..end], 0, controls)?;
     }
     Ok(())
@@ -173,7 +173,7 @@ fn sift(
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     while root < ids.len() / 2 {
-        controls.check_interruption()?;
+        controls.check_canceled()?;
         let mut child = 2 * root + 1;
         if child + 1 < ids.len() && ids[child] < ids[child + 1] {
             child += 1;

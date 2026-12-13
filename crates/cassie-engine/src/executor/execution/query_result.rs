@@ -389,14 +389,16 @@ impl QueryResultBuilder<'_> {
     where
         I: Iterator<Item = &'v Value> + Clone,
     {
-        self.controls.check_interruption()?;
+        // Output rows are lanes: the deadline once per `DEADLINE_CHECK_LANES`
+        // rows, cancellation on every row and value.
+        self.controls.check_interruption_at(self.rows.len())?;
         let temporal = crate::executor::filter::temporal::session_of(Some(self.controls));
         let _rendering_memory = rendering::admit(values.clone(), self.controls, &temporal)?;
         let (count, variable_bytes, real_nans) =
             values
                 .clone()
                 .try_fold((0, 0, 0), |(count, bytes, real_nans), value| {
-                    self.controls.check_interruption()?;
+                    self.controls.check_canceled()?;
                     let value_bytes = match value {
                         Value::Typed(typed) => rendering::format(typed, &temporal).capacity(),
                         other => value_clone_bytes(other)?,
@@ -416,7 +418,7 @@ impl QueryResultBuilder<'_> {
             heap: variable_memory,
         };
         for value in values.clone() {
-            self.controls.check_interruption()?;
+            self.controls.check_canceled()?;
             // Natively represented types publish their PostgreSQL text output.
             pending.values.push(match value {
                 Value::Typed(typed) => Value::String(rendering::format(typed, &temporal)),

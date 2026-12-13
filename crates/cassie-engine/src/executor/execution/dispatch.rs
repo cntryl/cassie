@@ -1171,7 +1171,7 @@ pub(super) fn estimate_batch_bytes(batches: &[batch::Batch]) -> usize {
     batches
         .iter()
         .flat_map(|batch| batch.iter())
-        .flat_map(|row| row.entries())
+        .flat_map(batch::BatchRow::entries)
         // The entries' retained bytes, sized structurally rather than by
         // serializing every row.
         .map(|(name, value)| {

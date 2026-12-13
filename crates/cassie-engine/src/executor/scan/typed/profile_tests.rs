@@ -57,8 +57,9 @@ fn fixture_with_result_limit(
     cassie.startup().expect("startup");
     let session = cassie.create_session("tester", None);
     for sql in [
-        "CREATE TABLE profile_lanes (n BIGINT, b BOOLEAN)",
-        "INSERT INTO profile_lanes VALUES (9007199254740993,TRUE),(NULL,TRUE),(7,NULL),(-2,FALSE)",
+        // FLOAT has no lane carrier, so reads that select `r` stay on documents.
+        "CREATE TABLE profile_lanes (n BIGINT, b BOOLEAN, r FLOAT)",
+        "INSERT INTO profile_lanes VALUES (9007199254740993,TRUE,0.5),(NULL,TRUE,NULL),(7,NULL,1.5),(-2,FALSE,2.5)",
     ] {
         cassie.execute_sql(&session, sql, vec![]).expect("fixture");
     }
@@ -93,7 +94,7 @@ fn should_observe_document_carriers_at_the_completed_batch_boundary() {
             &cassie,
             Some(&session),
             "profile_lanes",
-            &["n".into(), "b".into()],
+            &["n".into(), "r".into()],
             &controls,
         )
         .expect("open")
@@ -456,7 +457,7 @@ fn should_preserve_staged_visibility_outside_native_boolean_acceleration() {
     for sql in [
         "BEGIN",
         "UPDATE profile_lanes SET b=TRUE WHERE n=7",
-        "INSERT INTO profile_lanes VALUES (5,TRUE)",
+        "INSERT INTO profile_lanes (n,b) VALUES (5,TRUE)",
         "DELETE FROM profile_lanes WHERE n=9007199254740993",
     ] {
         cassie
@@ -580,7 +581,7 @@ fn should_read_integer_projections_as_lanes_without_value_carriers() {
     let records = capture.records();
 
     // Assert
-    assert_eq!(sources, ["integer_lanes"]);
+    assert_eq!(sources, ["lanes"]);
     assert_eq!(number(&records[0], "value_carrier_slots"), 0);
     assert_eq!(
         rows,
@@ -593,7 +594,7 @@ fn should_read_integer_projections_as_lanes_without_value_carriers() {
 }
 
 #[test]
-fn should_read_a_null_row_through_documents_between_integer_lanes() {
+fn should_read_null_integers_as_invalid_lanes_without_leaving_the_lane_page() {
     // Arrange
     let (cassie, session) = integer_fixture("(1,10,-1,'a'),(2,NULL,-2,'b'),(3,30,-3,'c')");
     let capture = Capture::default();
@@ -602,8 +603,7 @@ fn should_read_a_null_row_through_documents_between_integer_lanes() {
     let (sources, rows) = integer_scan(&cassie, &session, &capture);
 
     // Assert
-    assert_eq!(sources.first().map(String::as_str), Some("integer_lanes"));
-    assert!(sources.iter().any(|source| source == "documents"));
+    assert_eq!(sources, ["lanes"]);
     assert_eq!(
         rows,
         [
@@ -612,6 +612,65 @@ fn should_read_a_null_row_through_documents_between_integer_lanes() {
             (Value::Int64(30), Value::Int64(-3)),
         ]
     );
+}
+
+#[test]
+fn should_read_every_lane_carrier_type_like_the_document_path() {
+    // Arrange
+    let mut config = crate::config::CassieRuntimeConfig::default();
+    config.limits.execution_result_cache_enabled =
+        crate::config::ExecutionResultCacheEnabled::disabled();
+    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    for sql in [
+        "CREATE TABLE mixed_lanes (id INTEGER PRIMARY KEY, note TEXT, flag BOOLEAN, born DATE)",
+        "INSERT INTO mixed_lanes VALUES (1,'caf\u{e9}',TRUE,'2025-07-01'),\
+         (2,NULL,NULL,NULL),(3,'',FALSE,'1999-12-31')",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("fixture");
+    }
+    let controls = QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits::default(),
+        std::time::Instant::now(),
+    );
+    let scan = |fields: &[&str], skip: usize| {
+        let fields = fields
+            .iter()
+            .map(|field| (*field).to_owned())
+            .collect::<Vec<_>>();
+        let mut stream =
+            TypedScanStream::open(&cassie, Some(&session), "mixed_lanes", &fields, &controls)
+                .expect("open")
+                .expect("typed");
+        let mut rows = Vec::new();
+        while let Some(batch) = stream.next_batch().expect("batch") {
+            for lane in 0..batch.len() {
+                rows.push(
+                    (skip..fields.len())
+                        .map(|column| batch.value(column, lane).expect("value"))
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+        rows
+    };
+    // The row identity keeps the oracle scan on documents.
+    let expected = scan(&["_id", "note", "flag", "born"], 1);
+    let capture = Capture::default();
+
+    // Act
+    let rows = capture.run(|| scan(&["note", "flag", "born"], 0));
+    let sources = capture
+        .records()
+        .iter()
+        .map(|record| record["source"].clone())
+        .collect::<Vec<_>>();
+
+    // Assert
+    assert_eq!(sources, ["lanes"]);
+    assert_eq!(rows, expected);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
 #[test]

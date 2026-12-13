@@ -68,9 +68,13 @@ pub(crate) fn expression(
                 {
                     Capability::NativeTyped
                 }
+                // A constant operand is pruned by the scalar evaluator before
+                // either side runs, which can skip an erroring operand.
                 BinaryOp::And | BinaryOp::Or
                     if boolean_type(left, schema, params)
-                        && boolean_type(right, schema, params) =>
+                        && boolean_type(right, schema, params)
+                        && reads_column(left)
+                        && reads_column(right) =>
                 {
                     Capability::NativeTyped
                 }
@@ -130,6 +134,10 @@ pub(crate) fn expression(
         Expr::Exists(_) | Expr::Subquery(_) => Capability::ExistingUnsupported,
         _ => Capability::BoundedScalarExpression,
     }
+}
+
+fn reads_column(expr: &Expr) -> bool {
+    expr.any_descendant_or_self(&mut |node| matches!(node, Expr::Column(_)))
 }
 
 fn integer_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {

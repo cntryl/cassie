@@ -7,9 +7,11 @@ use super::{
 };
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::typed_batch::TypedBatch;
+use crate::types::lanes::RawLanes;
 use std::mem::size_of;
 
 mod authoritative;
+mod lanes;
 pub(crate) use authoritative::{PartitionBatches, PartitionedScan, Partitioning};
 
 const DOCUMENT_BATCH_ROWS: usize = 256;
@@ -265,7 +267,7 @@ impl<'a> TypedScanStream<'a> {
         if let Some(source) = self.authoritative.as_mut() {
             return source.next_batch(self.cassie, &self.schema, max_rows, self.controls);
         }
-        match self.next_integer_lane_batch(max_rows)? {
+        match self.next_lane_batch(max_rows)? {
             LaneRead::Batch(batch) => return Ok(Some(batch)),
             LaneRead::Exhausted => return Ok(None),
             LaneRead::Declined => {}
@@ -274,22 +276,27 @@ impl<'a> TypedScanStream<'a> {
     }
 
     /// A declined read leaves the next row for the document batch.
-    fn next_integer_lane_batch(&mut self, max_rows: usize) -> Result<LaneRead, QueryError> {
-        let integer_only = self.schema.iter().all(|(name, data_type)| {
+    fn next_lane_batch(&mut self, max_rows: usize) -> Result<LaneRead, QueryError> {
+        let admitted = self.schema.iter().all(|(name, data_type)| {
             !is_row_identity_column(name)
                 && matches!(
                     data_type,
-                    DataType::SmallInt | DataType::Int | DataType::BigInt
+                    DataType::SmallInt
+                        | DataType::Int
+                        | DataType::BigInt
+                        | DataType::Boolean
+                        | DataType::Text
+                        | DataType::Date
                 )
         });
-        if !integer_only {
+        if !admitted {
             return Ok(LaneRead::Declined);
         }
         let Some(mut page) = self
             .cursor
             .as_mut()
             .expect("row source exists without encoded source")
-            .try_next_integer_lanes(
+            .try_next_lanes(
                 &self.cassie.midge,
                 DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows),
                 self.controls,
@@ -310,29 +317,33 @@ impl<'a> TypedScanStream<'a> {
             });
             let (Some((index, _)), None) = (matches.next(), matches.next()) else {
                 return Err(QueryError::General(
-                    "integer lane field does not match the scan schema".to_owned(),
+                    "lane field does not match the scan schema".to_owned(),
                 ));
             };
             slots.push(index);
         }
         let mut lanes = page.take_lanes().into_iter().map(Some).collect::<Vec<_>>();
         let mut columns = Vec::with_capacity(self.schema.len());
+        let mut profile = ProfileLanes::default();
         for ((_, data_type), &index) in self.schema.iter().zip(&slots) {
             let shared = slots.iter().filter(|&&slot| slot == index).count() > 1;
-            let values = if shared {
+            let raw = if shared {
                 lanes[index].clone()
             } else {
                 lanes[index].take()
             }
-            .ok_or_else(|| QueryError::General("integer lane reused".to_owned()))?;
-            columns.push(crate::executor::typed_batch::Column::from_lanes(
-                self.controls,
-                data_type,
-                crate::types::lanes::RawLanes::I64 {
-                    values,
-                    validity: crate::types::lanes::LaneValidity::AllValid,
-                },
-            )?);
+            .ok_or_else(|| QueryError::General("lane reused".to_owned()))?;
+            match raw {
+                RawLanes::Bool { .. } => profile.boolean = profile.boolean.saturating_add(rows),
+                RawLanes::I64 { .. } => profile.numeric = profile.numeric.saturating_add(rows),
+                _ => {}
+            }
+            columns.push(if *data_type == DataType::Date {
+                profile.values = profile.values.saturating_add(rows);
+                lanes::date_column(self.controls, data_type, &raw)?
+            } else {
+                crate::executor::typed_batch::Column::from_lanes(self.controls, data_type, raw)?
+            });
         }
         drop(lanes);
         drop(page);
@@ -340,14 +351,7 @@ impl<'a> TypedScanStream<'a> {
         self.cassie
             .runtime
             .record_storage_access("data", false, true);
-        profile_batch(
-            "integer_lanes",
-            &batch,
-            ProfileLanes {
-                numeric: rows.saturating_mul(self.schema.len()),
-                ..ProfileLanes::default()
-            },
-        );
+        profile_batch("lanes", &batch, profile);
         Ok(LaneRead::Batch(batch))
     }
 

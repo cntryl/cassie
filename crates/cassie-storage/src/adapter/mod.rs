@@ -519,7 +519,7 @@ mod schema_ops_tests;
 mod sequences;
 mod streaming_scans;
 pub use streaming_scans::{
-    AccountedDocument, AccountedDocumentPage, IntegerLanePage, MidgeRowCursor, RowTraversal,
+    AccountedDocument, AccountedDocumentPage, LanePage, MidgeRowCursor, RowTraversal,
 };
 pub mod time_series_indexes;
 mod vector_indexes;

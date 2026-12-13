@@ -158,3 +158,97 @@ fn should_answer_every_admitted_native_form_like_the_scalar_evaluator() {
         }
     }
 }
+
+#[test]
+fn should_skip_the_right_operand_once_the_left_decides_a_logical_operator() {
+    // Arrange
+    use IntegerOperation::Div;
+    use IntegerWidth::I32;
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let functions = HashMap::new();
+    let params = [];
+    let environment = super::super::scalar::Environment {
+        controls: &controls,
+        params: &params,
+        functions: &functions,
+        session: None,
+    };
+    let batch = TypedBatch::from_columns(
+        &controls,
+        &[("i".to_owned(), DataType::Int)],
+        &[vec![Value::Int64(0), Value::Int64(4), Value::Null]],
+        3,
+        None,
+    )
+    .expect("integer column");
+    let divides = || {
+        binary(
+            integer(Div, I32, Expr::IntegerLiteral(100), column("i")),
+            BinaryOp::Gt,
+            Expr::IntegerLiteral(1),
+        )
+    };
+    let expressions = [
+        binary(
+            binary(column("i"), BinaryOp::NotEq, Expr::IntegerLiteral(0)),
+            BinaryOp::And,
+            divides(),
+        ),
+        binary(
+            binary(column("i"), BinaryOp::Eq, Expr::IntegerLiteral(0)),
+            BinaryOp::Or,
+            divides(),
+        ),
+    ];
+
+    for expression in expressions {
+        // Act
+        let capability = capability::expression(&expression, batch.schema(), &params);
+        let lanes = (0..batch.len())
+            .map(|lane| {
+                let native = operations::native_value(&batch, lane, &expression, &params)
+                    .map(super::super::Cell::to_owned)
+                    .map_err(|error| error.to_string());
+                let scalar = environment
+                    .evaluate(&batch, lane, &expression)
+                    .map(|value| value.get().clone())
+                    .map_err(|error| error.to_string());
+                (native, scalar)
+            })
+            .collect::<Vec<_>>();
+
+        // Assert
+        assert_eq!(capability, Capability::NativeTyped);
+        for (native, scalar) in lanes {
+            assert_eq!(native, scalar);
+        }
+    }
+}
+
+#[test]
+fn should_leave_a_constant_logical_operand_to_scalar_constant_pruning() {
+    // Arrange
+    use IntegerOperation::Div;
+    use IntegerWidth::I32;
+    let schema = [("i".to_owned(), DataType::Int)];
+    let divides = || {
+        binary(
+            integer(Div, I32, Expr::IntegerLiteral(1), column("i")),
+            BinaryOp::Eq,
+            Expr::IntegerLiteral(0),
+        )
+    };
+    let expressions = [
+        binary(divides(), BinaryOp::And, Expr::BoolLiteral(false)),
+        binary(divides(), BinaryOp::Or, Expr::BoolLiteral(true)),
+    ];
+
+    for expression in expressions {
+        // Act
+        let capability = capability::expression(&expression, &schema, &[]);
+
+        // Assert
+        assert_eq!(capability, Capability::BoundedScalarExpression);
+    }
+}

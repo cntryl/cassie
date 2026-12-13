@@ -97,14 +97,32 @@ fn should_keep_peak_query_memory_independent_of_input_rows_with_constant_groups(
 #[test]
 fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
     // Arrange
+    // Enough groups that the kernel's peak clears its one-batch admission floor,
+    // so one byte less is a memory refusal and not a decline.
+    const WIDE_GROUPS: usize = 512;
     let (cassie, session) = fixture();
-    insert_rows(
-        &cassie,
-        &session,
-        0..3 * crate::executor::batch::DEFAULT_BATCH_SIZE,
-    );
-    let needed = peak_for(&cassie, &session, SUMMARY);
+    cassie
+        .midge
+        .put_fresh_documents(
+            "facts",
+            (0..3 * crate::executor::batch::DEFAULT_BATCH_SIZE)
+                .map(|row| {
+                    (
+                        Some(format!("{row:08}")),
+                        serde_json::json!({"g": row % WIDE_GROUPS, "v": row, "f": row % 7}),
+                    )
+                })
+                .collect(),
+        )
+        .expect("rows");
     let plan = plan(&cassie, &session, SUMMARY);
+    let measured = controls(&cassie);
+    let rows = try_execute(&cassie, Some(&session), &plan, &[], &measured)
+        .expect("grouped run")
+        .expect("grouped kernel serves the query");
+    assert_eq!(rows.len(), WIDE_GROUPS);
+    drop(rows);
+    let needed = measured.peak_query_memory_bytes();
     let below = controls_with_budget(&cassie, needed - 1);
     let exact = controls_with_budget(&cassie, needed);
     // Act
@@ -116,7 +134,10 @@ fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
         Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
     ));
     assert_eq!(below.current_query_memory_bytes(), 0);
-    assert_eq!(admitted.expect("admitted").expect("served").len(), GROUPS);
+    assert_eq!(
+        admitted.expect("admitted").expect("served").len(),
+        WIDE_GROUPS
+    );
 }
 
 #[test]

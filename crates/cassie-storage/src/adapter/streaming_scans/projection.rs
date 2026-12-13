@@ -50,15 +50,6 @@ impl PageIntegers {
     }
 }
 
-/// The cursor's integer lane proof, resolved on first use.
-#[derive(Default)]
-pub(super) enum LaneSelection {
-    #[default]
-    Unresolved,
-    Declined,
-    Proven(Selection),
-}
-
 pub(super) struct Selection {
     positions: [usize; MAX_SELECTED],
     len: usize,
@@ -115,18 +106,6 @@ impl Selection {
         Some(selection)
     }
 
-    /// Selected values in schema field order; the first `len()` are set.
-    pub(super) fn len(&self) -> usize {
-        self.len
-    }
-
-    /// The stored names of the selected fields, in lane order.
-    pub(super) fn names<'a>(&'a self, schema: &'a RowSchema) -> impl Iterator<Item = &'a str> {
-        self.positions[..self.len]
-            .iter()
-            .map(|&index| schema.fields[index].name.as_str())
-    }
-
     fn decode(&self, schema: &RowSchema, raw: &[u8]) -> Option<Value> {
         let values = self.decode_values(schema, raw)?;
         let mut object = Map::new();
@@ -143,11 +122,7 @@ impl Selection {
 
     /// The selected integers of one row, or `None` when the frame is not
     /// proven dense, current and non-NULL.
-    pub(super) fn decode_values(
-        &self,
-        schema: &RowSchema,
-        raw: &[u8],
-    ) -> Option<[i64; MAX_SELECTED]> {
+    fn decode_values(&self, schema: &RowSchema, raw: &[u8]) -> Option<[i64; MAX_SELECTED]> {
         // One comparison proves magic, version, schema version, field
         // counts, full presence and an all-clear NULL bitmap.
         let frame = raw.strip_prefix(self.header.as_slice())?;

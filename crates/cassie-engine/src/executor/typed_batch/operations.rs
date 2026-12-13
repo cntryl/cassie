@@ -278,12 +278,7 @@ fn native_value_with_date_literals<'a>(
     date_literals: &'a [(usize, Value)],
 ) -> Result<Cell<'a>, QueryError> {
     match expr {
-        Expr::Column(name) => batch.cell(
-            batch
-                .column_index(name)
-                .ok_or_else(|| invalid("native column is absent"))?,
-            lane,
-        ),
+        Expr::Column(name) => native_column(batch, name, lane),
         Expr::Param(index) => Ok(params.get(*index).map_or(Cell::Null, Cell::Scalar)),
         Expr::IntegerLiteral(value) => Ok(Cell::Integer(*value)),
         Expr::NumberLiteral(value) => Ok(Cell::Float(*value)),
@@ -325,6 +320,11 @@ fn native_value_with_date_literals<'a>(
             date_literals,
         )?)?
         .map_or(Cell::Null, |value| Cell::Boolean(!value))),
+        Expr::Binary {
+            left,
+            op: op @ (BinaryOp::And | BinaryOp::Or),
+            right,
+        } => native_logical(batch, lane, (left, op, right), params, date_literals),
         Expr::Binary { left, op, right } => {
             let left = native_value_with_date_literals(batch, lane, left, params, date_literals)?;
             let right = native_value_with_date_literals(batch, lane, right, params, date_literals)?;
@@ -373,6 +373,33 @@ fn native_value_with_date_literals<'a>(
         }
         _ => Err(invalid("unqualified native expression kernel")),
     }
+}
+
+fn native_column<'a>(
+    batch: &'a TypedBatch,
+    name: &str,
+    lane: usize,
+) -> Result<Cell<'a>, QueryError> {
+    let index = batch
+        .column_index(name)
+        .ok_or_else(|| invalid("native column is absent"))?;
+    batch.cell(index, lane)
+}
+
+/// As the scalar evaluator does, a deciding left operand skips the right one.
+fn native_logical<'a>(
+    batch: &'a TypedBatch,
+    lane: usize,
+    (left, op, right): (&'a Expr, &BinaryOp, &'a Expr),
+    params: &'a [Value],
+    date_literals: &'a [(usize, Value)],
+) -> Result<Cell<'a>, QueryError> {
+    let left = native_value_with_date_literals(batch, lane, left, params, date_literals)?;
+    if truth(left)? == Some(matches!(op, BinaryOp::Or)) {
+        return Ok(left);
+    }
+    let right = native_value_with_date_literals(batch, lane, right, params, date_literals)?;
+    native_binary(op, left, right)
 }
 
 fn native_binary<'a>(

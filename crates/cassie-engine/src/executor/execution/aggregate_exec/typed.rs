@@ -643,6 +643,12 @@ fn eligible(plan: &LogicalPlan) -> bool {
         && plan.ctes.is_empty()
         && !plan.grouping_subtotal
         && (plan.having.is_none() || !plan.group_by.is_empty())
+        // The batch HAVING filter has no subquery resolver.
+        && plan.having.as_ref().is_none_or(|having| {
+            !having.any_descendant_or_self(&mut |node| {
+                matches!(node, Expr::Exists(_) | Expr::Subquery(_))
+            })
+        })
         && (plan.order.is_empty() || projected_group_order(plan))
         && plan.limit.is_none()
         && plan.offset.is_none()

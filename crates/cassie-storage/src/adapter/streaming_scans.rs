@@ -8,10 +8,11 @@ use cassie_core::request::accounted::Accounted;
 
 mod accounted_page;
 mod column_store;
-mod integer_lanes;
+mod lane_proof;
 mod projection;
 #[cfg(test)]
 mod tests;
+mod typed_lanes;
 mod vector_rows;
 
 pub(super) use accounted_page::decode_expansion_factor;
@@ -19,7 +20,7 @@ use accounted_page::provisional_document_bytes;
 pub(crate) use accounted_page::provisional_document_bytes as provisional_controlled_document_bytes;
 pub(crate) use accounted_page::{provisional_page_bytes, ProvisionalTerms};
 pub use accounted_page::{AccountedDocument, AccountedDocumentPage};
-pub use integer_lanes::IntegerLanePage;
+pub use typed_lanes::LanePage;
 
 const STORAGE_SCAN_PAGE_ENTRIES: usize = 256;
 
@@ -160,7 +161,7 @@ pub struct MidgeRowCursor {
     collection: String,
     pruning: Option<super::ColumnPruning>,
     /// The integer lane proof, resolved once: schema and projection are fixed.
-    lane_selection: projection::LaneSelection,
+    lane_selection: lane_proof::LaneSelection,
     /// The heap payload decode, planned once for the same reason.
     decode_plan: crate::row_blob::RowDecodePlan,
 }
@@ -507,7 +508,7 @@ impl Midge {
             storage: CursorStorage::new(column_store, traversal),
             collection,
             pruning: None,
-            lane_selection: projection::LaneSelection::Unresolved,
+            lane_selection: lane_proof::LaneSelection::Unresolved,
             decode_plan,
         })
     }

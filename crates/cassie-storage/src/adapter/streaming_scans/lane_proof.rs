@@ -1,0 +1,335 @@
+//! The page proof for typed lanes: a dense, current, alias-free schema whose
+//! selected fields all have a native lane carrier, and frames that carry
+//! every field in strict order. A selected field may be SQL NULL. Any row
+//! outside the proof is left to the document cursor, with its own hooks,
+//! errors and NULL semantics.
+
+use std::collections::HashSet;
+
+use cassie_core::types::lanes::{LaneValidity, RawLanes};
+use cassie_core::types::DataType;
+use cassie_sql::column_identifier::ColumnIdentifierPath;
+
+use crate::row_blob::{
+    RowSchema, FORMAT_VERSION, MAGIC, TYPE_BOOL, TYPE_DATE, TYPE_I64, TYPE_NULL, TYPE_STRING,
+};
+
+const MAX_FIELDS: usize = 64;
+const ENTRY_BYTES: usize = 13; // ID, tag, offset, length
+
+/// The cursor's lane proof, resolved on first use.
+#[derive(Default)]
+pub(super) enum LaneSelection {
+    #[default]
+    Unresolved,
+    Declined,
+    Proven(LaneProof),
+}
+
+/// How one selected field's stored payload becomes a lane.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// `TYPE_I64`, eight bytes, within the declared integer width.
+    Integer { min: i64, max: i64 },
+    /// `TYPE_BOOL`, one byte; any non-zero byte is true, as the row decoder reads it.
+    Boolean,
+    /// UTF-8 text under the declared type tag.
+    Text { tag: u8 },
+}
+
+pub(super) struct LaneProof {
+    /// Selected schema positions, ascending, with their lane kinds.
+    selected: Vec<(usize, Kind)>,
+    width: usize,
+    /// The exact frame bytes every proven row starts with, through the presence bitmap.
+    prefix: Vec<u8>,
+    bitmap: usize,
+    count: [u8; 4],
+}
+
+impl LaneProof {
+    pub(super) fn resolve(schema: &RowSchema, projection: &HashSet<String>) -> Option<Self> {
+        let width = schema.fields.len();
+        if width > MAX_FIELDS
+            || projection.is_empty()
+            || schema.next_field_id != u32::try_from(width + 1).ok()?
+        {
+            return None;
+        }
+        let mut keys = Vec::with_capacity(width);
+        let mut selected = Vec::with_capacity(projection.len());
+        for (index, field) in schema.fields.iter().enumerate() {
+            if field.retired
+                || !field.aliases.is_empty()
+                || field.name.is_empty()
+                || field.field_id != u32::try_from(index + 1).ok()?
+                || !(1..=schema.schema_version).contains(&field.added_version)
+                || field.normalized_name != ColumnIdentifierPath::stored_field_key(&field.name)
+            {
+                return None;
+            }
+            keys.push(field.normalized_name.as_str());
+            if projection.contains(&field.normalized_name) {
+                selected.push((index, kind(&field.data_type)?));
+            }
+        }
+        keys.sort_unstable();
+        if selected.len() != projection.len() || keys.windows(2).any(|pair| pair[0] == pair[1]) {
+            return None;
+        }
+        let count = u32::try_from(width).ok()?;
+        let bitmap = width.div_ceil(8);
+        let mut presence = vec![0_u8; bitmap];
+        for index in 0..width {
+            presence[index / 8] |= 1 << (index % 8);
+        }
+        let mut prefix = Vec::with_capacity(MAGIC.len() + 13 + bitmap);
+        prefix.extend_from_slice(MAGIC);
+        prefix.push(FORMAT_VERSION);
+        prefix.extend_from_slice(&schema.schema_version.to_be_bytes());
+        prefix.extend_from_slice(&count.to_be_bytes());
+        prefix.extend_from_slice(&count.div_ceil(8).to_be_bytes());
+        prefix.extend_from_slice(&presence);
+        Some(Self {
+            selected,
+            width,
+            prefix,
+            bitmap,
+            count: count.to_be_bytes(),
+        })
+    }
+
+    /// The stored names of the selected fields, in lane order.
+    pub(super) fn names<'a>(&'a self, schema: &'a RowSchema) -> impl Iterator<Item = &'a str> {
+        self.selected
+            .iter()
+            .map(|(index, _)| schema.fields[*index].name.as_str())
+    }
+
+    /// Empty lane builders, one per selected field, for up to `capacity` rows.
+    pub(super) fn builders(&self, capacity: usize) -> Vec<LaneBuilder> {
+        self.selected
+            .iter()
+            .map(|(_, kind)| LaneBuilder::new(*kind, capacity))
+            .collect()
+    }
+
+    /// Appends one row's selected values, or leaves every lane unchanged and
+    /// returns `false` when the frame is outside the proof.
+    pub(super) fn push_row(&self, raw: &[u8], lanes: &mut [LaneBuilder], rows: usize) -> bool {
+        if self.decode_into(raw, lanes).is_some() {
+            return true;
+        }
+        for lane in lanes {
+            lane.truncate(rows);
+        }
+        false
+    }
+
+    fn decode_into(&self, raw: &[u8], lanes: &mut [LaneBuilder]) -> Option<()> {
+        let frame = raw.strip_prefix(self.prefix.as_slice())?;
+        let (nulls, frame) = frame.split_at_checked(self.bitmap)?;
+        let frame = frame.strip_prefix(self.count.as_slice())?;
+        let directory_bytes = self.width.checked_mul(ENTRY_BYTES)?;
+        let directory = frame.get(..directory_bytes)?;
+        let payload = &frame[directory_bytes..];
+        let mut selected = self.selected.iter().zip(lanes.iter_mut()).peekable();
+        let mut covered = 0;
+        for (index, entry) in directory.as_chunks::<ENTRY_BYTES>().0.iter().enumerate() {
+            let word = |at: usize| {
+                u32::from_be_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]])
+            };
+            let tag = entry[4];
+            let offset = usize::try_from(word(5)).ok()?;
+            let len = usize::try_from(word(9)).ok()?;
+            if word(0) != u32::try_from(index + 1).ok()? || offset != covered {
+                return None;
+            }
+            covered = offset.checked_add(len)?;
+            let bytes = payload.get(offset..covered)?;
+            let null = nulls[index / 8] & (1 << (index % 8)) != 0;
+            // The row decoder reads a NULL bit before the tag; only agreeing
+            // frames are proven, so a disagreement keeps its document error.
+            if null != (tag == TYPE_NULL) || (null && len != 0) {
+                return None;
+            }
+            if let Some(((_, kind), lane)) = selected.next_if(|((at, _), _)| *at == index) {
+                if null {
+                    lane.push_null();
+                } else {
+                    lane.push(*kind, tag, bytes)?;
+                }
+            }
+        }
+        (selected.next().is_none() && covered == payload.len()).then_some(())
+    }
+}
+
+fn kind(data_type: &DataType) -> Option<Kind> {
+    Some(match data_type {
+        DataType::SmallInt => Kind::Integer {
+            min: i16::MIN.into(),
+            max: i16::MAX.into(),
+        },
+        DataType::Int => Kind::Integer {
+            min: i32::MIN.into(),
+            max: i32::MAX.into(),
+        },
+        DataType::BigInt => Kind::Integer {
+            min: i64::MIN,
+            max: i64::MAX,
+        },
+        DataType::Boolean => Kind::Boolean,
+        DataType::Text => Kind::Text { tag: TYPE_STRING },
+        DataType::Date => Kind::Text { tag: TYPE_DATE },
+        _ => return None,
+    })
+}
+
+/// One selected field's lane under construction.
+pub(super) enum LaneBuilder {
+    Integer(Vec<i64>, Vec<bool>),
+    Boolean(Vec<u8>, Vec<bool>),
+    Text {
+        bytes: String,
+        offsets: Vec<usize>,
+        valid: Vec<bool>,
+    },
+}
+
+impl LaneBuilder {
+    fn new(kind: Kind, capacity: usize) -> Self {
+        match kind {
+            Kind::Integer { .. } => {
+                Self::Integer(Vec::with_capacity(capacity), Vec::with_capacity(capacity))
+            }
+            Kind::Boolean => {
+                Self::Boolean(Vec::with_capacity(capacity), Vec::with_capacity(capacity))
+            }
+            Kind::Text { .. } => {
+                let mut offsets = Vec::with_capacity(capacity + 1);
+                offsets.push(0);
+                Self::Text {
+                    bytes: String::new(),
+                    offsets,
+                    valid: Vec::with_capacity(capacity),
+                }
+            }
+        }
+    }
+
+    fn push_null(&mut self) {
+        match self {
+            Self::Integer(values, valid) => {
+                values.push(0);
+                valid.push(false);
+            }
+            Self::Boolean(values, valid) => {
+                values.push(0);
+                valid.push(false);
+            }
+            Self::Text {
+                bytes,
+                offsets,
+                valid,
+            } => {
+                offsets.push(bytes.len());
+                valid.push(false);
+            }
+        }
+    }
+
+    fn push(&mut self, kind: Kind, tag: u8, payload: &[u8]) -> Option<()> {
+        match (self, kind) {
+            (Self::Integer(values, valid), Kind::Integer { min, max }) if tag == TYPE_I64 => {
+                let value = i64::from_be_bytes(payload.try_into().ok()?);
+                if !(min..=max).contains(&value) {
+                    return None;
+                }
+                values.push(value);
+                valid.push(true);
+            }
+            (Self::Boolean(values, valid), Kind::Boolean) if tag == TYPE_BOOL => {
+                let [byte] = payload else {
+                    return None;
+                };
+                values.push(u8::from(*byte != 0));
+                valid.push(true);
+            }
+            (
+                Self::Text {
+                    bytes,
+                    offsets,
+                    valid,
+                },
+                Kind::Text { tag: expected },
+            ) if tag == expected => {
+                bytes.push_str(std::str::from_utf8(payload).ok()?);
+                offsets.push(bytes.len());
+                valid.push(true);
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    /// Drops lanes past `rows`, undoing a partially decoded row.
+    fn truncate(&mut self, rows: usize) {
+        match self {
+            Self::Integer(values, valid) => {
+                values.truncate(rows);
+                valid.truncate(rows);
+            }
+            Self::Boolean(values, valid) => {
+                values.truncate(rows);
+                valid.truncate(rows);
+            }
+            Self::Text {
+                bytes,
+                offsets,
+                valid,
+            } => {
+                offsets.truncate(rows + 1);
+                bytes.truncate(offsets[rows]);
+                valid.truncate(rows);
+            }
+        }
+    }
+
+    /// Text bytes held so far, beyond the fixed per-lane slots.
+    pub(super) fn text_bytes(&self) -> usize {
+        match self {
+            Self::Text { bytes, .. } => bytes.len(),
+            _ => 0,
+        }
+    }
+
+    pub(super) fn finish(self) -> RawLanes {
+        let validity = |valid: Vec<bool>| {
+            if valid.iter().all(|valid| *valid) {
+                LaneValidity::AllValid
+            } else {
+                LaneValidity::Flags(valid)
+            }
+        };
+        match self {
+            Self::Integer(values, valid) => RawLanes::I64 {
+                values,
+                validity: validity(valid),
+            },
+            Self::Boolean(values, valid) => RawLanes::Bool {
+                values,
+                validity: validity(valid),
+            },
+            Self::Text {
+                bytes,
+                offsets,
+                valid,
+            } => RawLanes::Utf8 {
+                bytes,
+                offsets,
+                validity: validity(valid),
+            },
+        }
+    }
+}

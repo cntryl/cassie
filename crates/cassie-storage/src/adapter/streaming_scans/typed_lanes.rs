@@ -1,31 +1,32 @@
-//! Integer lanes decoded straight from heap row blobs, without building a
+//! Typed lanes decoded straight from heap row blobs, without building a
 //! JSON document or carrier value per row.
 //!
-//! The page proof is the one typed document reads already use
-//! (`projection::Selection`): a dense, current, alias-free schema whose
-//! selected fields are all `INTEGER`, and frames that carry every field
-//! non-NULL in strict order. A row outside that proof ends the page before
-//! it is consumed, so the document cursor reads it next with its ordinary
-//! hooks, errors and NULL semantics.
+//! [`lane_proof::LaneProof`] decides which rows qualify: a dense, current,
+//! alias-free schema whose selected fields all have a native carrier, and
+//! frames that carry every field in strict order. A row outside that proof
+//! ends the page before it is consumed, so the document cursor reads it next
+//! with its ordinary hooks, errors and NULL semantics.
 
 use std::mem::size_of;
 
-use super::{check_controls, key_encoding, projection, CursorStorage, MidgeRowCursor};
+use cassie_core::types::lanes::RawLanes;
+
+use super::{check_controls, key_encoding, lane_proof, CursorStorage, MidgeRowCursor};
 
 /// Rows between deadline checks; cancellation is checked on every row.
 const DEADLINE_CHECK_ROWS: usize = 64;
 use crate::adapter::{CassieError, Midge, QueryMemoryReservation, StorageRequestContext};
 use cassie_core::request::accounted::retained::{add, mul};
 
-/// Column-major integer lanes for consecutive visible heap rows.
-pub struct IntegerLanePage {
+/// Column-major typed lanes for consecutive visible heap rows.
+pub struct LanePage {
     fields: Vec<String>,
-    lanes: Vec<Vec<i64>>,
+    lanes: Vec<RawLanes>,
     rows: usize,
     _memory: QueryMemoryReservation,
 }
 
-impl IntegerLanePage {
+impl LanePage {
     /// The stored names of the selected fields, in lane order.
     #[must_use]
     pub fn fields(&self) -> &[String] {
@@ -34,12 +35,12 @@ impl IntegerLanePage {
 
     /// One lane per selected field, each `rows()` long.
     #[must_use]
-    pub fn lanes(&self) -> &[Vec<i64>] {
+    pub fn lanes(&self) -> &[RawLanes] {
         &self.lanes
     }
 
     /// Takes the lanes; the page's charge is released when the page drops.
-    pub fn take_lanes(&mut self) -> Vec<Vec<i64>> {
+    pub fn take_lanes(&mut self) -> Vec<RawLanes> {
         std::mem::take(&mut self.lanes)
     }
 
@@ -51,20 +52,20 @@ impl IntegerLanePage {
 }
 
 impl MidgeRowCursor {
-    /// Decodes up to `limit` visible rows into integer lanes.
+    /// Decodes up to `limit` visible rows into typed lanes.
     ///
-    /// `Ok(None)` declines without consuming anything: the selection is not
-    /// provably integer-only, the cursor holds a lookahead, or the next row
+    /// `Ok(None)` declines without consuming anything: the selection has no
+    /// proven lane carrier, the cursor holds a lookahead, or the next row
     /// is outside the page proof. A page with rows stops before such a row.
     ///
     /// # Errors
     /// Propagates storage, interruption and admission failures.
-    pub fn try_next_integer_lanes(
+    pub fn try_next_lanes(
         &mut self,
         midge: &Midge,
         limit: usize,
         controls: &StorageRequestContext<'_>,
-    ) -> Result<Option<IntegerLanePage>, CassieError> {
+    ) -> Result<Option<LanePage>, CassieError> {
         check_controls(controls)?;
         if self.storage != CursorStorage::Row || self.pending.is_some() || limit == 0 {
             return Ok(None);
@@ -73,17 +74,17 @@ impl MidgeRowCursor {
             return Ok(None);
         };
         let resolved = match std::mem::take(&mut self.lane_selection) {
-            projection::LaneSelection::Unresolved => {
-                projection::Selection::resolve(&self.row_schema, fields).map_or(
-                    projection::LaneSelection::Declined,
-                    projection::LaneSelection::Proven,
+            lane_proof::LaneSelection::Unresolved => {
+                lane_proof::LaneProof::resolve(&self.row_schema, fields).map_or(
+                    lane_proof::LaneSelection::Declined,
+                    lane_proof::LaneSelection::Proven,
                 )
             }
             resolved => resolved,
         };
         let result = match &resolved {
-            projection::LaneSelection::Proven(selection) => {
-                self.read_integer_lanes(midge, limit, controls, selection)
+            lane_proof::LaneSelection::Proven(proof) => {
+                self.read_lanes(midge, limit, controls, proof)
             }
             _ => Ok(None),
         };
@@ -91,53 +92,66 @@ impl MidgeRowCursor {
         result
     }
 
-    fn read_integer_lanes(
+    fn read_lanes(
         &mut self,
         midge: &Midge,
         limit: usize,
         controls: &StorageRequestContext<'_>,
-        selection: &projection::Selection,
-    ) -> Result<Option<IntegerLanePage>, CassieError> {
-        let width = selection.len();
-        let names = selection
+        proof: &lane_proof::LaneProof,
+    ) -> Result<Option<LanePage>, CassieError> {
+        let names = proof
             .names(&self.row_schema)
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        // One storage page at most, so the lanes never outgrow their charge.
+        // One storage page at most, so the fixed lane slots never outgrow their charge.
         let limit = limit.min(super::STORAGE_SCAN_PAGE_ENTRIES);
-        let capacity = limit;
+        let slot = add(size_of::<i64>(), size_of::<bool>())?;
         let bytes = add(
-            mul(width, size_of::<Vec<i64>>())?,
-            mul(mul(width, capacity)?, size_of::<i64>())?,
+            mul(names.len(), size_of::<RawLanes>())?,
+            mul(mul(names.len(), add(limit, 1)?)?, slot)?,
         )?;
-        let memory = controls.reserve_query_memory(bytes)?;
-        let mut lanes = vec![Vec::with_capacity(capacity); width];
+        let mut memory = controls.reserve_query_memory(bytes)?;
+        let mut lanes = proof.builders(limit);
         let mut rows = 0usize;
         let mut stopped = false;
         while !self.exhausted && !stopped && rows < limit {
-            stopped = self.read_lane_page(midge, limit - rows, controls, selection, &mut lanes)?;
-            rows = lanes.first().map_or(0, Vec::len);
+            let (page_stopped, page_rows) =
+                self.read_lane_page(midge, limit - rows, controls, proof, &mut lanes, rows)?;
+            stopped = page_stopped;
+            rows += page_rows;
+            let text = lanes
+                .iter()
+                .map(lane_proof::LaneBuilder::text_bytes)
+                .try_fold(0usize, add)?;
+            if let Some(grow) = text.checked_sub(memory.bytes().saturating_sub(bytes)) {
+                memory.try_grow(grow).map_err(CassieError::from)?;
+            }
         }
         if rows == 0 && stopped {
             return Ok(None);
         }
-        Ok(Some(IntegerLanePage {
+        Ok(Some(LanePage {
             fields: names,
-            lanes,
+            lanes: lanes
+                .into_iter()
+                .map(lane_proof::LaneBuilder::finish)
+                .collect(),
             rows,
             _memory: memory,
         }))
     }
 
-    /// Reads one storage page; `true` when it stopped before an unproven row.
+    /// Reads one storage page after `rows` already decoded; returns whether it
+    /// stopped before an unproven row, and the rows it decoded.
     fn read_lane_page(
         &mut self,
         midge: &Midge,
         remaining: usize,
         controls: &StorageRequestContext<'_>,
-        selection: &projection::Selection,
-        lanes: &mut [Vec<i64>],
-    ) -> Result<bool, CassieError> {
+        proof: &lane_proof::LaneProof,
+        lanes: &mut [lane_proof::LaneBuilder],
+        rows: usize,
+    ) -> Result<(bool, usize), CassieError> {
         let storage_limit = remaining.clamp(1, super::STORAGE_SCAN_PAGE_ENTRIES);
         let (mut query_key_memory, query) = self.query_for_next_page(controls, storage_limit)?;
         let mut scan = self.tx.scan(&query).map_err(CassieError::from)?;
@@ -166,12 +180,9 @@ impl MidgeRowCursor {
             let (raw_key, raw_value) = entry.map_err(CassieError::from)?;
             scanned = scanned.saturating_add(1);
             if key_encoding::has_utf8_suffix_after_prefix(&raw_key, &self.prefix) {
-                let Some(values) = selection.decode_values(&self.row_schema, &raw_value) else {
+                if !proof.push_row(&raw_value, lanes, rows + decoded) {
                     // Leave this row unconsumed for the document cursor.
                     break true;
-                };
-                for (lane, value) in lanes.iter_mut().zip(values) {
-                    lane.push(value);
                 }
                 decoded += 1;
             }
@@ -186,6 +197,6 @@ impl MidgeRowCursor {
             self.last_key = Some(key.to_vec());
             self.last_key_memory = Some(key_memory);
         }
-        Ok(stopped)
+        Ok((stopped, decoded))
     }
 }

@@ -7,8 +7,8 @@ use cassie_core::types::{DataType, FieldSchema, Schema};
 
 use super::{CassieError, Midge, RowDecode};
 
-mod integer_lanes;
 mod row_store;
+mod typed_lanes;
 mod typed_pages;
 
 #[test]

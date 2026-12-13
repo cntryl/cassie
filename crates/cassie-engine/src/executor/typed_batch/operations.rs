@@ -262,14 +262,10 @@ fn native_value_with_date_literals<'a>(
         Expr::NumberLiteral(value) => Ok(Cell::Float(*value)),
         Expr::BoolLiteral(value) => Ok(Cell::Boolean(*value)),
         Expr::StringLiteral(value) => {
-            let identity = std::ptr::from_ref(expr) as usize;
-            Ok(date_literals
-                .binary_search_by_key(&identity, |(key, _)| *key)
-                .ok()
-                .map_or(Cell::Text(value), |index| {
-                    Cell::Scalar(&date_literals[index].1)
-                }))
+            Ok(prepared_date_literal(expr, date_literals).unwrap_or(Cell::Text(value)))
         }
+        Expr::Cast { .. } => prepared_date_literal(expr, date_literals)
+            .ok_or_else(|| invalid("native DATE literal was not prepared")),
         Expr::Null => Ok(Cell::Null),
         Expr::TruthTest {
             expr,
@@ -395,6 +391,14 @@ fn native_binary<'a>(
         BinaryOp::Gte => !order.is_lt(),
         _ => return Err(invalid("unqualified native binary kernel")),
     }))
+}
+
+fn prepared_date_literal<'a>(expr: &Expr, date_literals: &'a [(usize, Value)]) -> Option<Cell<'a>> {
+    let identity = std::ptr::from_ref(expr) as usize;
+    date_literals
+        .binary_search_by_key(&identity, |(key, _)| *key)
+        .ok()
+        .map(|index| Cell::Scalar(&date_literals[index].1))
 }
 
 fn date_literal_count(expr: &Expr, schema: &[(String, crate::types::DataType)]) -> usize {

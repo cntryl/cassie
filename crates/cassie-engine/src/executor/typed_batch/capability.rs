@@ -48,6 +48,9 @@ pub(crate) fn expression(
             expression(expr, schema, params)
         }
         Expr::Binary { left, op, right } => {
+            if is_comparison(op) && date_cast_comparison(left, right, schema) {
+                return Capability::NativeTyped;
+            }
             if expression(left, schema, params) != Capability::NativeTyped
                 || expression(right, schema, params) != Capability::NativeTyped
             {
@@ -243,26 +246,49 @@ pub(crate) fn date_literal_pair<'a>(
 ) -> Option<(&'a Expr, &'a str)> {
     // The binder canonicalizes only a direct DATE-column/string-literal pair.
     // `date_comparison` admits the pair only when that canonical form is stable.
-    let (literal, text) = if date_column(left, schema) {
-        (
-            right,
-            match right {
-                Expr::StringLiteral(text) => text,
-                _ => return None,
-            },
-        )
+    // A typed `DATE '...'` literal is the same constant, resolved once per batch.
+    let literal = if date_column(left, schema) {
+        right
     } else if date_column(right, schema) {
-        (
-            left,
-            match left {
-                Expr::StringLiteral(text) => text,
-                _ => return None,
-            },
-        )
+        left
     } else {
         return None;
     };
-    Some((literal, text))
+    literal_date_text(literal).map(|text| (literal, text))
+}
+
+fn literal_date_text(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::StringLiteral(text) => Some(text),
+        Expr::Cast {
+            expr, data_type, ..
+        } if is_date_type(data_type) => match expr.as_ref() {
+            Expr::StringLiteral(text) => Some(text),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn date_cast_comparison(left: &Expr, right: &Expr, schema: &[(String, DataType)]) -> bool {
+    date_literal_pair(left, right, schema).is_some_and(|(literal, text)| {
+        matches!(literal, Expr::Cast { .. })
+            && crate::types::temporal::canonical_date(text).is_ok_and(|canonical| canonical == text)
+    })
+}
+
+const fn is_comparison(op: &BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Eq
+            | BinaryOp::NotEq
+            | BinaryOp::IsDistinctFrom
+            | BinaryOp::IsNotDistinctFrom
+            | BinaryOp::Lt
+            | BinaryOp::Lte
+            | BinaryOp::Gt
+            | BinaryOp::Gte
+    )
 }
 
 fn is_date_type(data_type: &DataType) -> bool {

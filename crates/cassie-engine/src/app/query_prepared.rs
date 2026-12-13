@@ -290,8 +290,8 @@ impl Cassie {
                     return Err(CassieError::DeadlineExceeded);
                 }
                 self.runtime.record_sql_parse();
-                let parsed = self.parse_statement_for_session(Some(session), sql)?;
-                let sql_fingerprint = crate::runtime::sql_fingerprint(&parsed);
+                let (parsed, sql_fingerprint) =
+                    self.parse_statement_with_fingerprint_for_session(Some(session), sql)?;
                 self.execute_pgwire_statement_core_for_operation(
                     session,
                     parsed,

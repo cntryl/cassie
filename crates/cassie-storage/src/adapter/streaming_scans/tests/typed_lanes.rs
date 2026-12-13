@@ -1,0 +1,332 @@
+//! Typed lanes decoded straight from heap row blobs match the document
+//! cursor, stop before any row they cannot prove, and decline without
+//! consuming that row.
+
+use cassie_core::types::lanes::{LaneValidity, RawLanes};
+use cassie_core::types::{DataType, FieldSchema, Schema};
+use serde_json::json;
+
+use crate::adapter::request_test_support::TestRequest;
+use crate::adapter::{query_scan_control_test_guard, LanePage, MidgeRowCursor};
+
+use super::{Midge, RowDecode};
+
+const TABLE: &str = "typed_lanes";
+
+fn fixture() -> Midge {
+    let midge = Midge::new_in_memory("postgres").expect("memory fixture");
+    midge.ensure_families_ready().expect("families");
+    let fields = [
+        ("day", DataType::Int),
+        ("qty", DataType::Int),
+        ("note", DataType::Text),
+        ("flag", DataType::Boolean),
+        ("born", DataType::Date),
+        ("total", DataType::BigInt),
+        ("price", DataType::Float),
+    ]
+    .into_iter()
+    .map(|(name, data_type)| FieldSchema {
+        name: name.to_owned(),
+        data_type,
+        nullable: true,
+    })
+    .collect();
+    midge
+        .create_collection(TABLE, Schema { fields })
+        .expect("heap");
+    midge
+}
+
+fn put(midge: &Midge, id: &str, document: serde_json::Value) {
+    midge
+        .put_document(TABLE, Some(id.to_owned()), document)
+        .expect("row");
+}
+
+fn cursor(midge: &Midge, fields: &[&str]) -> MidgeRowCursor {
+    midge
+        .open_row_cursor(
+            TABLE,
+            RowDecode::ProjectedHistorical(fields.iter().map(|f| (*f).to_owned()).collect()),
+        )
+        .expect("open")
+        .expect("cursor")
+}
+
+fn raw<'a>(page: &'a LanePage, field: &str) -> &'a RawLanes {
+    let index = page
+        .fields()
+        .iter()
+        .position(|name| name == field)
+        .expect("selected field");
+    &page.lanes()[index]
+}
+
+fn lane<'a>(page: &'a LanePage, field: &str) -> &'a [i64] {
+    match raw(page, field) {
+        RawLanes::I64 {
+            values,
+            validity: LaneValidity::AllValid,
+        } => values,
+        other => panic!("not a NULL-free integer lane: {other:?}"),
+    }
+}
+
+fn is_valid(validity: &LaneValidity, lane: usize) -> bool {
+    match validity {
+        LaneValidity::AllValid => true,
+        LaneValidity::Flags(flags) => flags[lane],
+        LaneValidity::Words(words) => words[lane / 64] & (1 << (lane % 64)) != 0,
+    }
+}
+
+/// The JSON value a lane holds, as the document cursor would show it.
+fn lane_json(lanes: &RawLanes, lane: usize) -> serde_json::Value {
+    match lanes {
+        RawLanes::I64 { values, validity } if is_valid(validity, lane) => json!(values[lane]),
+        RawLanes::Bool { values, validity } if is_valid(validity, lane) => json!(values[lane] == 1),
+        RawLanes::Utf8 {
+            bytes,
+            offsets,
+            validity,
+        } if is_valid(validity, lane) => json!(&bytes[offsets[lane]..offsets[lane + 1]]),
+        _ => serde_json::Value::Null,
+    }
+}
+
+#[test]
+fn should_decode_selected_integer_fields_into_lanes_in_key_order() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    for (id, day, qty) in [("a", 1, -5), ("b", i32::MAX, i32::MIN), ("c", 3, 0)] {
+        put(
+            &midge,
+            id,
+            json!({"day": day, "qty": qty, "note": "x", "flag": true, "born": "2025-01-01", "total": 0, "price": 1.0}),
+        );
+    }
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut source = cursor(&midge, &["qty", "day"]);
+
+    // Act
+    let page = source
+        .try_next_lanes(&midge, 10, &request)
+        .expect("read")
+        .expect("eligible");
+    let end = source
+        .try_next_lanes(&midge, 10, &request)
+        .expect("read end")
+        .expect("eligible end");
+
+    // Assert
+    assert_eq!(page.rows(), 3);
+    assert_eq!(lane(&page, "day"), [1, i64::from(i32::MAX), 3]);
+    assert_eq!(lane(&page, "qty"), [-5, i64::from(i32::MIN), 0]);
+    assert_eq!(end.rows(), 0);
+    drop((page, end, source));
+    assert_eq!(owner.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_decode_every_nullable_lane_carrier_like_the_document_cursor() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    let rows = [
+        (
+            "a",
+            json!({"day": 1, "qty": 10, "note": "x\u{e9}", "flag": true, "born": "2025-07-01", "total": i64::MAX, "price": 1.5}),
+        ),
+        (
+            "b",
+            json!({"day": null, "qty": 20, "note": null, "flag": false, "born": null, "total": null, "price": null}),
+        ),
+        (
+            "c",
+            json!({"day": 3, "qty": 30, "note": "", "flag": null, "born": "1999-12-31", "total": i64::MIN, "price": 0.0}),
+        ),
+    ];
+    for (id, row) in &rows {
+        put(&midge, id, row.clone());
+    }
+    let selected = ["day", "note", "flag", "born", "total"];
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut documents = cursor(&midge, &selected);
+    let expected = documents
+        .try_next_typed_documents(&midge, 10, &request)
+        .expect("documents")
+        .expect("typed documents")
+        .iter()
+        .map(|row| row.document().payload.clone())
+        .collect::<Vec<_>>();
+    let mut source = cursor(&midge, &selected);
+
+    // Act
+    let page = source
+        .try_next_lanes(&midge, 10, &request)
+        .expect("read")
+        .expect("eligible");
+
+    // Assert
+    assert_eq!(page.rows(), 3);
+    for (lane, document) in expected.iter().enumerate() {
+        for field in selected {
+            assert_eq!(
+                lane_json(raw(&page, field), lane),
+                document[field],
+                "{field}, lane {lane}"
+            );
+        }
+    }
+    drop((page, source, documents, expected));
+    assert_eq!(owner.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_leave_a_row_missing_a_field_for_the_document_cursor() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    put(
+        &midge,
+        "a",
+        json!({"day": 1, "qty": 10, "note": "x", "flag": true, "born": "2025-01-01", "total": 1, "price": 1.0}),
+    );
+    put(&midge, "b", json!({"qty": 20}));
+    put(
+        &midge,
+        "c",
+        json!({"day": 3, "qty": 30, "note": "z", "flag": true, "born": "2025-01-03", "total": 3, "price": 3.0}),
+    );
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut source = cursor(&midge, &["day", "qty"]);
+
+    // Act
+    let head = source
+        .try_next_lanes(&midge, 10, &request)
+        .expect("head")
+        .expect("eligible head");
+    let declined = source
+        .try_next_lanes(&midge, 10, &request)
+        .expect("decline")
+        .is_none();
+    let partial_row = source
+        .try_next_typed_documents(&midge, 1, &request)
+        .expect("document")
+        .expect("typed document");
+    let tail = source
+        .try_next_lanes(&midge, 10, &request)
+        .expect("tail")
+        .expect("eligible tail");
+
+    // Assert
+    assert_eq!((head.rows(), lane(&head, "day")), (1, &[1][..]));
+    assert!(declined);
+    assert_eq!(partial_row[0].id(), "b");
+    assert_eq!(partial_row[0].document().payload, json!({"qty": 20}));
+    assert_eq!((tail.rows(), lane(&tail, "qty")), (1, &[30][..]));
+}
+
+#[test]
+fn should_decline_selections_with_a_field_that_has_no_lane_carrier() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    put(
+        &midge,
+        "a",
+        json!({"day": 1, "qty": 10, "note": "x", "flag": true, "born": "2025-01-01", "total": 1, "price": 2.5}),
+    );
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut source = cursor(&midge, &["day", "price"]);
+
+    // Act
+    let declined = source
+        .try_next_lanes(&midge, 10, &request)
+        .expect("decline")
+        .is_none();
+    let document = source
+        .try_next_typed_documents(&midge, 10, &request)
+        .expect("document")
+        .expect("typed document");
+
+    // Assert
+    assert!(declined);
+    assert_eq!(document.len(), 1);
+    assert_eq!(
+        document[0].document().payload,
+        json!({"day": 1, "price": 2.5})
+    );
+}
+
+#[test]
+fn should_bound_a_lane_page_by_the_requested_rows() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    for (id, day) in [("a", 1), ("b", 2), ("c", 3)] {
+        put(
+            &midge,
+            id,
+            json!({"day": day, "qty": day, "note": "x", "flag": true, "born": "2025-01-01", "total": day, "price": 1.0}),
+        );
+    }
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut source = cursor(&midge, &["day"]);
+
+    // Act
+    let first = source
+        .try_next_lanes(&midge, 2, &request)
+        .expect("first")
+        .expect("eligible");
+    let second = source
+        .try_next_lanes(&midge, 2, &request)
+        .expect("second")
+        .expect("eligible");
+
+    // Assert
+    assert_eq!(lane(&first, "day"), [1, 2]);
+    assert_eq!(lane(&second, "day"), [3]);
+}
+
+#[test]
+fn should_share_one_field_name_list_across_the_pages_of_a_cursor() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    for (id, day) in [("a", 1), ("b", 2), ("c", 3)] {
+        put(
+            &midge,
+            id,
+            json!({"day": day, "qty": day, "note": "x", "flag": true, "born": "2025-01-01", "total": day, "price": 1.0}),
+        );
+    }
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut source = cursor(&midge, &["qty", "day"]);
+
+    // Act
+    let first = source
+        .try_next_lanes(&midge, 2, &request)
+        .expect("first")
+        .expect("eligible");
+    let second = source
+        .try_next_lanes(&midge, 2, &request)
+        .expect("second")
+        .expect("eligible");
+
+    // Assert
+    assert_eq!(first.fields(), ["day", "qty"]);
+    assert!(std::sync::Arc::ptr_eq(
+        first.shared_fields(),
+        second.shared_fields()
+    ));
+    assert_eq!(lane(&second, "qty"), [3]);
+}

@@ -59,6 +59,28 @@ fn main() {
             );
         }
     }
+    for (name, sql) in cassie_bench_support::application_statements::STATEMENTS {
+        let case = stress::StressCase::new("sql_parser_application", name)
+            .parameter("statement_bytes", sql.len().to_string())
+            .runtime_contract(
+                stress::FixtureDeclaration::new(
+                    performance_benchmarks::FixtureClass::Subsystem,
+                    1,
+                    format!("tier2_subsystem_parser/application/{name}"),
+                ),
+                stress::OperationUnit::Statement,
+            );
+        if runner.is_enabled(&case) {
+            parse_statement(sql).expect("application statement should parse");
+            runner.measure_counted_batch(case, PARSER_INVOCATIONS_PER_SAMPLE, || {
+                std::hint::black_box(
+                    parse_statement(std::hint::black_box(sql))
+                        .expect("application statement should parse"),
+                );
+                1
+            });
+        }
+    }
     runner.finish();
 }
 

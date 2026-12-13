@@ -36,9 +36,11 @@ pub(crate) use conversion::{
     full_row_bytes, identifier_scratch_bytes, own_full_document, own_projected_document,
     projected_document_to_row, projected_lookup_bytes, projected_row_bytes,
 };
+mod field_lookup;
 mod ordered_projection_accounting;
 mod stream_open;
 mod typed;
+pub(crate) use field_lookup::field_data_type;
 #[cfg(test)]
 pub(crate) use stream_open::projected_scan_stream;
 pub(crate) use stream_open::{projected_scan_stream_with_traversal, visit_complete_full_rows};
@@ -733,18 +735,6 @@ pub(crate) fn attach_row_types(row: &mut BatchRow, schema: Option<&CollectionSch
         .collect::<Vec<_>>()
         .into();
     row.set_data_types(types);
-}
-
-pub(crate) fn field_data_type<'a>(
-    schema: Option<&'a CollectionSchema>,
-    field: &str,
-) -> Option<&'a DataType> {
-    let reference = crate::sql::ColumnIdentifierPath::parse(field).ok()?;
-    schema?
-        .fields
-        .iter()
-        .find(|entry| reference.matches_field_name(&entry.name))
-        .map(|entry| &entry.data_type)
 }
 
 fn projected_document_matches(

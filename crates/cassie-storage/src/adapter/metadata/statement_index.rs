@@ -1,4 +1,6 @@
 //! Resolve exact scalar index authority from the pinned statement snapshot.
+use std::sync::Arc;
+
 use super::{CassieError, FieldConstraint, IndexKind, IndexMeta, Midge};
 use crate::adapter::schema_cleanup::guard_decode;
 use crate::adapter::{
@@ -12,8 +14,8 @@ pub struct StatementRowStoreIndex<'a> {
     pub(in crate::adapter) midge: &'a Midge,
     pub(in crate::adapter) collection: &'a str,
     pub(in crate::adapter) tx: DataReadTransaction,
-    pub(in crate::adapter) schema: guard_decode::Decoded<RowSchema>,
-    index: guard_decode::Decoded<IndexMeta>,
+    pub(in crate::adapter) schema: guard_decode::Decoded<Arc<RowSchema>>,
+    index: guard_decode::Decoded<Arc<IndexMeta>>,
 }
 
 impl StatementRowStoreIndex<'_> {
@@ -170,7 +172,7 @@ impl Midge {
         expected: &IndexMeta,
         relation_id: u64,
         controls: &StorageRequestContext<'_>,
-    ) -> Result<Option<guard_decode::Decoded<IndexMeta>>, CassieError> {
+    ) -> Result<Option<guard_decode::Decoded<Arc<IndexMeta>>>, CassieError> {
         let Some(catalog_oid) = expected.catalog_oid().filter(|oid| *oid != 0) else {
             return Ok(None);
         };
@@ -197,7 +199,8 @@ impl Midge {
         else {
             return Ok(None);
         };
-        let record = guard_decode::decode::<IndexMeta>(&raw, Some(controls), "index metadata")?;
+        let record =
+            guard_decode::decode_shared::<IndexMeta>(&raw, Some(controls), "index metadata")?;
         let actual = &record.value;
         cassie_sql::definition_guard::version(actual.definition_semantics_version)?;
         cassie_sql::definition_guard::index(
@@ -226,7 +229,7 @@ impl Midge {
         primary_key: &str,
         required_keys: &[(&str, &DataType)],
         controls: &StorageRequestContext<'_>,
-    ) -> Result<Option<guard_decode::Decoded<RowSchema>>, CassieError> {
+    ) -> Result<Option<guard_decode::Decoded<Arc<RowSchema>>>, CassieError> {
         let Some(raw) = tx
             .get(&key_encoding::collection_metadata_key(collection))
             .map_err(CassieError::from)?
@@ -277,10 +280,10 @@ impl Midge {
         tx: &AdapterTransaction,
         collection: &str,
         controls: &StorageRequestContext<'_>,
-    ) -> Result<Option<guard_decode::Decoded<RowSchema>>, CassieError> {
+    ) -> Result<Option<guard_decode::Decoded<Arc<RowSchema>>>, CassieError> {
         tx.get(&Self::row_schema_key(collection))
             .map_err(CassieError::from)?
-            .map(|raw| guard_decode::decode(&raw, Some(controls), "row schema"))
+            .map(|raw| guard_decode::decode_shared(&raw, Some(controls), "row schema"))
             .transpose()
     }
 
@@ -288,19 +291,19 @@ impl Midge {
         tx: &AdapterTransaction,
         collection: &str,
         controls: &StorageRequestContext<'_>,
-    ) -> Result<Option<guard_decode::Decoded<Vec<FieldConstraint>>>, CassieError> {
+    ) -> Result<Option<guard_decode::Decoded<Arc<Vec<FieldConstraint>>>>, CassieError> {
         let Some(raw) = tx
             .get(&Self::constraints_key(collection))
             .map_err(CassieError::from)?
         else {
             return Ok(None);
         };
-        let constraints = guard_decode::decode::<Vec<FieldConstraint>>(
+        let constraints = guard_decode::decode_shared::<Vec<FieldConstraint>>(
             &raw,
             Some(controls),
             "constraint metadata",
         )?;
-        for constraint in &constraints.value {
+        for constraint in constraints.value.iter() {
             cassie_sql::definition_guard::version(constraint.definition_semantics_version)?;
         }
         Ok(Some(constraints))

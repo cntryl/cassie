@@ -212,10 +212,12 @@ fn should_preserve_nullable_aggregate_inputs_after_filtering_on_an_unselected_fi
     let (cassie, session) = fixture();
 
     // Act
+    // A computed aggregate input keeps this join on the chain: the typed
+    // star folds plain column inputs only.
     let result = cassie
         .execute_sql(
             &session,
-            "SELECT d.category, COUNT(*), COUNT(f.amount)
+            "SELECT d.category, COUNT(*), COUNT(f.amount + 0)
              FROM projected_facts AS f JOIN projected_products AS d ON d.id = f.product_id
              WHERE f.padding BETWEEN 55 AND 60
              GROUP BY d.category HAVING COUNT(*) > 1 ORDER BY d.category",
@@ -245,10 +247,12 @@ fn should_prune_join_fields_when_order_ordinals_reference_projection_aliases() {
     let before = cassie.runtime.snapshot().read_paths;
 
     // Act
+    // A computed aggregate input keeps this join on the chain: the typed
+    // star folds plain column inputs only.
     let result = cassie
         .execute_sql(
             &session,
-            "SELECT d.category, GROUPING(d.category) AS is_total, SUM(f.amount)
+            "SELECT d.category, GROUPING(d.category) AS is_total, SUM(f.amount + 0)
              FROM projected_facts AS f JOIN projected_products AS d ON d.id = f.product_id
              WHERE f.padding BETWEEN 55 AND 60
              GROUP BY ROLLUP(d.category) ORDER BY 2, 1 NULLS LAST",
@@ -282,10 +286,12 @@ fn should_decode_all_fields_for_an_unanchored_heap_rollup() {
     let before = cassie.runtime.snapshot().read_paths;
 
     // Act
+    // A computed aggregate input keeps this join on the chain: the typed
+    // star folds plain column inputs only.
     let result = cassie
         .execute_sql(
             &session,
-            "SELECT d.category, GROUPING(d.category) AS is_total, SUM(f.amount)
+            "SELECT d.category, GROUPING(d.category) AS is_total, SUM(f.amount + 0)
              FROM projected_facts AS f JOIN projected_products AS d ON d.id = f.product_id
              WHERE f.padding BETWEEN 55 AND 60
              GROUP BY ROLLUP(d.category) ORDER BY 2, 1 NULLS LAST",

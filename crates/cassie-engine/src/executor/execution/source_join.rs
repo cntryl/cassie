@@ -1,8 +1,8 @@
 use super::{
-    batch, catalog, check_timeout, combine_rows, execute_query_source_in_scope, filter,
-    qualify_row, row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow, CteContext,
-    Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution, SourceExecutionEnv,
-    SourceRowScope, Value,
+    batch, catalog, check_timeout, combine_all, combine_rows, execute_query_source_in_scope,
+    filter, qualify_row, qualify_row_with, row_lookup_columns, scan, source_contains_lateral,
+    Batch, BatchRow, CteContext, Expr, JoinKind, LogicalPlan, QueryError, QuerySource,
+    SourceExecution, SourceExecutionEnv, SourceRowScope, Value,
 };
 use crate::app::CassieSession;
 use crate::executor::semantic::SemanticKey;
@@ -20,7 +20,9 @@ const VECTOR_TO_MERGE_SWITCH_PAIR: &str = "vectorized_join_to_merge_join";
 #[path = "source_join/bounded.rs"]
 mod bounded;
 pub(in crate::executor::execution) use bounded::try_execute_indexed_owner_top_k;
-pub(super) use bounded::{try_execute_indexed_join_chain, try_execute_selective_indexed_join};
+pub(super) use bounded::{
+    indexed_join_chain_anchors, try_execute_indexed_join_chain, try_execute_selective_indexed_join,
+};
 
 #[path = "source_join/merge.rs"]
 mod merge;

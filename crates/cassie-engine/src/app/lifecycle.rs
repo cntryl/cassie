@@ -274,6 +274,7 @@ impl Cassie {
             embedding_provider,
             runtime,
             feedback_persistence_lock: Arc::new(Mutex::new(())),
+            feedback_pending: Arc::default(),
             feedback_reconciliation_required: Arc::new(AtomicBool::new(false)),
             normalized_vector_cache: Arc::new(Mutex::new(BTreeMap::new())),
             query_embedding_cache: Arc::new(Mutex::new(BTreeMap::new())),
@@ -462,6 +463,8 @@ impl Cassie {
 
     pub fn shutdown(&self) {
         if self.started.swap(false, Ordering::SeqCst) {
+            // Feedback is advisory: a failed final flush leaves it to be relearned.
+            let _ = self.flush_runtime_feedback();
             self.runtime.record_shutdown();
             self.runtime.mark_shutdown();
         }

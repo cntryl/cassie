@@ -120,6 +120,7 @@ mod schema_epochs;
 mod snapshot_metrics;
 #[path = "runtime/snapshots.rs"]
 mod snapshots;
+pub(crate) mod statement_cache;
 #[path = "runtime/time_series_metrics.rs"]
 mod time_series_metrics;
 #[path = "runtime/vector_filtered_metrics.rs"]
@@ -229,6 +230,7 @@ pub struct RuntimeState {
     metrics: Mutex<RuntimeMetricsState>,
     query_memory_observation: Mutex<controls::QueryMemoryObservation>,
     plan_cache: Mutex<PlanCacheState>,
+    statement_cache: Mutex<statement_cache::StatementCacheState>,
     feedback: Mutex<RuntimeFeedbackState>,
     execution_result_cache: Mutex<ExecutionResultCacheState>,
     fulltext_index_options: Mutex<HashMap<FulltextIndexOptionsCacheKey, FulltextIndexOptions>>,
@@ -278,6 +280,7 @@ impl RuntimeState {
             metrics: Mutex::new(metrics),
             query_memory_observation: Mutex::new(controls::QueryMemoryObservation::default()),
             plan_cache: Mutex::new(PlanCacheState::default()),
+            statement_cache: Mutex::new(statement_cache::StatementCacheState::default()),
             feedback: Mutex::new(RuntimeFeedbackState::default()),
             execution_result_cache: Mutex::new(ExecutionResultCacheState::default()),
             fulltext_index_options: Mutex::new(HashMap::new()),
@@ -380,6 +383,20 @@ impl RuntimeState {
     pub fn record_sql_parse(&self) {
         let mut metrics = self.metrics.lock().expect("runtime metrics");
         metrics.runtime.sql_parse_total += 1;
+    }
+
+    fn record_parameter_admission_reuse(&self) {
+        let mut metrics = self.metrics.lock().expect("runtime metrics");
+        metrics.runtime.parameter_admission_reuses += 1;
+    }
+
+    fn record_statement_cache_lookup(&self, hit: bool) {
+        let mut metrics = self.metrics.lock().expect("runtime metrics");
+        if hit {
+            metrics.runtime.statement_cache_hits += 1;
+        } else {
+            metrics.runtime.statement_cache_misses += 1;
+        }
     }
 
     /// # Panics

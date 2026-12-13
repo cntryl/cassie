@@ -10,18 +10,18 @@ use crate::app::CassieError;
 use crate::catalog::{CollectionSchema, IndexMeta};
 use crate::executor::execution::plan_inspection::SearchFields;
 use crate::executor::retained_memory::add;
-use crate::midge::adapter::{DocumentRef, RowTraversal};
+use crate::midge::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
 use crate::runtime::{ExplainPhase, QueryMemoryReservation};
-use crate::sql::ast::{BinaryOp, TransactionIsolation};
+use crate::sql::ast::BinaryOp;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 
 use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
-use super::super::{combined_row_bytes, finish_retained_join, Batch};
+use super::super::{finish_retained_join, Batch};
 use super::{
-    check_timeout, combine_rows, filter, has_session_changes, qualify_row, reserve_probe_key, scan,
-    usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows,
+    check_timeout, combine_all, filter, has_session_changes, qualify_row_with, reserve_probe_key,
+    scan, usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows,
     PendingJoinDiagnostic, QueryError, QuerySource, SourceExecutionEnv, Value,
 };
 
@@ -31,6 +31,7 @@ use anchor::{Anchor, Seek};
 
 #[path = "chain/projection.rs"]
 mod projection;
+use crate::midge::adapter::fulltext_retrieval::RelationPointReader;
 use projection::FieldProjection;
 
 #[path = "chain/probe.rs"]
@@ -64,9 +65,14 @@ const INTEGER_PROBE_BYTES: usize = (64 + 10) * 4 + 512 + size_of::<serde_json::V
 struct Relation<'a> {
     collection: &'a str,
     qualifier: String,
+    /// [`qualifier_variants`](cassie_core::catalog::scope::qualifier_variants)
+    /// of `qualifier`, computed once for every row this relation qualifies.
+    qualifiers: Vec<String>,
     schema: CollectionSchema,
     predicates: Vec<(&'a Expr, &'a str)>,
     projection: Option<FieldProjection>,
+    /// Opened on the first indexed read, after the projection is settled.
+    point_reader: std::cell::OnceCell<RelationPointReader>,
 }
 
 impl<'a> Relation<'a> {
@@ -90,12 +96,15 @@ impl<'a> Relation<'a> {
             return None;
         }
         let schema = env.cassie.catalog.get_schema(collection)?;
+        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
         Some(Self {
             collection,
-            qualifier: crate::sql::binder::alias_row_qualifier(alias),
+            qualifiers: cassie_core::catalog::scope::qualifier_variants(&qualifier),
+            qualifier,
             schema,
             predicates: Vec::new(),
             projection: None,
+            point_reader: std::cell::OnceCell::new(),
         })
     }
 
@@ -182,7 +191,7 @@ impl<'a> Relation<'a> {
             RESERVATION_OWNER_BYTES,
         )?)?;
         let _scratch = qualification_scratch(env, &self.qualifier)?;
-        let row = qualify_row(row, &self.qualifier).with_query_memory(Some(Arc::new(memory)));
+        let row = qualify_row_with(row, &self.qualifiers).with_query_memory(Some(Arc::new(memory)));
         check_timeout(env.controls)?;
         Ok(row)
     }
@@ -220,6 +229,10 @@ const fn integer_type(kind: &DataType) -> bool {
 struct Probe<'a> {
     relation: Relation<'a>,
     index: IndexMeta,
+    /// The relation, counted from the first, whose row holds the `left` key.
+    source: usize,
+    /// `index` resolved once for the statement snapshot, on the first probe.
+    prepared: std::cell::OnceCell<PreparedScalarIndexScan>,
     left: &'a str,
     right: &'a str,
 }
@@ -255,7 +268,9 @@ impl<'a> Chain<'a> {
             {
                 return None;
             }
-            steps.push(bind_probe(env, &relations, &relation, on)?);
+            let (index, left, right) = bind_probe(env, &relations, &relation, on)?;
+            let (source, _) = locate_column(&relations, left)?;
+            steps.push((index, source, left, right));
             relations.push(relation);
         }
         let mut terms = Vec::new();
@@ -267,15 +282,31 @@ impl<'a> Chain<'a> {
             relation.key_type(&field)?;
             relation.predicates.push((term, column));
         }
+        // Each probe reads its key from its source relation's row alone. A
+        // combined row would resolve the qualified key name the same way unless
+        // some relation stores a field under exactly that name.
+        if steps.iter().any(|(_, _, left, _)| {
+            relations.iter().any(|relation| {
+                relation
+                    .schema
+                    .fields
+                    .iter()
+                    .any(|field| field.name == *left)
+            })
+        }) {
+            return None;
+        }
         let mut relations = relations.into_iter();
         let first = relations.next()?;
         let anchor = Anchor::select(env, &first);
         let probes = steps
             .into_iter()
             .zip(relations)
-            .map(|((index, left, right), relation)| Probe {
+            .map(|((index, source, left, right), relation)| Probe {
                 relation,
                 index,
+                source,
+                prepared: std::cell::OnceCell::new(),
                 left,
                 right,
             })
@@ -288,31 +319,11 @@ impl<'a> Chain<'a> {
     }
 
     fn uses_statement_snapshot(&self, env: &SourceExecutionEnv<'_>) -> Result<bool, QueryError> {
-        let Some(owner) = env.controls.statement_read() else {
-            return Ok(false);
-        };
-        let Some(database) = crate::catalog::relation_database_name(self.first.collection) else {
-            return Ok(false);
-        };
-        if self.probes.iter().any(|probe| {
-            crate::catalog::relation_database_name(probe.relation.collection).as_deref()
-                != Some(&database)
-        }) {
-            return Ok(false);
-        }
-        if let Some(session) = env.session {
-            if session.transaction_catalog_overlay().is_some()
-                || matches!(
-                    session.transaction_characteristics().0,
-                    Some(TransactionIsolation::RepeatableRead | TransactionIsolation::Serializable)
-                )
-                || session.transaction_storage_overlay()?.lock().has_changes()
-            {
-                return Ok(false);
-            }
-        }
-        env.cassie.check_storage_recovery_required()?;
-        Ok(owner.matches_current_family(&env.cassie.midge, &database)?)
+        crate::executor::execution::statement_snapshot::covers(
+            env,
+            std::iter::once(self.first.collection)
+                .chain(self.probes.iter().map(|probe| probe.relation.collection)),
+        )
     }
 }
 
@@ -425,15 +436,22 @@ struct ReadCounts {
 fn visit_index(
     env: &SourceExecutionEnv<'_>,
     relation: &Relation<'_>,
-    index: &IndexMeta,
+    (index, prepared): (&IndexMeta, &std::cell::OnceCell<PreparedScalarIndexScan>),
     seek: Seek,
     mut visit: impl FnMut(BatchRow, bool) -> Result<(), QueryError>,
 ) -> Result<usize, QueryError> {
     let _key_memory = env.controls.reserve_query_memory(seek.scratch_bytes())?;
     let request = seek.request();
     let mut entries = 0;
-    env.cassie.midge.visit_scalar_index_ids(
-        index,
+    if prepared.get().is_none() {
+        let resolved = env.cassie.midge.prepare_scalar_index_scan(index)?;
+        prepared.get_or_init(|| resolved);
+    }
+    let prepared = prepared
+        .get()
+        .ok_or_else(|| QueryError::General("prepared join index scan is missing".to_owned()))?;
+    env.cassie.midge.visit_prepared_scalar_index_ids(
+        prepared,
         &request,
         &env.controls.storage_request(),
         |id| {
@@ -455,7 +473,14 @@ fn visit_anchor(
 ) -> Result<usize, QueryError> {
     let mut accepted = |row, matches| if matches { visit(row) } else { Ok(()) };
     if matches!(anchor.seek, Seek::Equality(_)) {
-        return visit_index(env, relation, &anchor.index, anchor.seek, accepted);
+        let prepared = std::cell::OnceCell::new();
+        return visit_index(
+            env,
+            relation,
+            (&anchor.index, &prepared),
+            anchor.seek,
+            accepted,
+        );
     }
     let (mut ids, _memory) = candidates.expect("collected prefix or range").into_parts();
     let entries = ids.len();
@@ -480,7 +505,7 @@ fn join_probes(
     env: &SourceExecutionEnv<'_>,
     probes: &[Probe<'_>],
     directories: &mut [probe::Directory],
-    row: &BatchRow,
+    rows: &[&BatchRow],
     output: &mut JoinRows,
     counts: &mut ReadCounts,
 ) -> Result<(), QueryError> {
@@ -488,23 +513,30 @@ fn join_probes(
     let (probe, remaining) = probes
         .split_first()
         .expect("chain includes at least one probe");
-    let _left_key = reserve_probe_key(env, row, probe.left, NumericComparisonDomain::Exact)?;
-    let Some(&Value::Int64(key)) = row.get(probe.left) else {
+    let source = rows
+        .get(probe.source)
+        .ok_or_else(|| QueryError::General("join chain probe source is missing".to_owned()))?;
+    let _left_key = reserve_probe_key(env, source, probe.left, NumericComparisonDomain::Exact)?;
+    let Some(&Value::Int64(key)) = source.get(probe.left) else {
         return Ok(());
     };
     let (directory, tail) = match directories.split_first_mut() {
         Some((slot, tail)) => (slot.as_mut(), tail),
         None => (None, &mut [][..]),
     };
+    // Rows are combined once, at the last probe; earlier probes pass the
+    // matched rows down by reference.
+    let _stack = env
+        .controls
+        .reserve_query_memory(size_of::<&BatchRow>() * (rows.len() + 1))?;
     let entries = probe.visit(env, key, directory, |right| {
+        let mut joined = Vec::with_capacity(rows.len() + 1);
+        joined.extend_from_slice(rows);
+        joined.push(right);
         if remaining.is_empty() {
-            output.try_push_combined(row, right, || combine_rows(row, right).map(Some))?;
+            output.try_push_joined(&joined, || combine_all(&joined).map(Some))?;
         } else {
-            let _memory = env
-                .controls
-                .reserve_query_memory(combined_row_bytes(row, right)?)?;
-            let combined = combine_rows(row, right)?;
-            join_probes(env, remaining, tail, &combined, output, counts)?;
+            join_probes(env, remaining, tail, &joined, output, counts)?;
         }
         Ok(())
     })?;
@@ -526,7 +558,7 @@ fn execute_driver(
             env,
             &chain.probes,
             directories,
-            &row,
+            &[&row],
             &mut output,
             &mut counts,
         )
@@ -611,9 +643,13 @@ impl Chain<'_> {
     }
 
     fn prepare_retry(&mut self, env: &SourceExecutionEnv<'_>) -> Result<(), QueryError> {
+        // A cached point reader decodes the projection it was opened with.
         self.first.projection = None;
+        self.first.point_reader = std::cell::OnceCell::new();
         for probe in &mut self.probes {
+            probe.prepared = std::cell::OnceCell::new();
             probe.relation.projection = None;
+            probe.relation.point_reader = std::cell::OnceCell::new();
         }
         #[cfg(test)]
         let _pressure = control_tests::at(env.controls, control_tests::Step::Retry)?;
@@ -670,6 +706,44 @@ impl Chain<'_> {
 }
 
 type ChainedSource = Result<Option<(Vec<Batch>, Vec<String>)>, QueryError>;
+
+/// Fewest anchor entries that still make a whole-table scan worth weighing.
+const SCAN_WEIGH_FLOOR: u64 = 64;
+/// A point read per anchored row costs about this many sequential lane rows.
+const POINT_READ_SCAN_RATIO: u64 = 64;
+
+/// Whether [`try_execute_indexed_join_chain`] would take this plan and read its
+/// first relation through a selective index anchor: one that visits fewer
+/// entries than a whole typed scan of the relation costs in point reads.
+/// Reads index entries only, never rows.
+pub(in super::super::super) fn indexed_join_chain_anchors(
+    env: &SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+) -> Result<bool, QueryError> {
+    let limits = env.cassie.runtime.limits();
+    if env.session.is_none()
+        || limits.vectorized_joins_enabled
+        || limits.operator_switching_enabled.is_enabled()
+    {
+        return Ok(false);
+    }
+    let Some(chain) = Chain::from_plan(env, plan) else {
+        return Ok(false);
+    };
+    let Some(anchor) = chain.anchor.as_ref() else {
+        return Ok(false);
+    };
+    if !chain.uses_statement_snapshot(env)? {
+        return Ok(false);
+    }
+    let rows = env
+        .cassie
+        .catalog
+        .get_cardinality_stats(chain.first.collection)
+        .filter(|stats| stats.hydrated)
+        .map_or(0, |stats| stats.row_count);
+    anchor.visits_fewer_than(env, SCAN_WEIGH_FLOOR.max(rows / POINT_READ_SCAN_RATIO))
+}
 
 pub(in super::super::super) fn try_execute_indexed_join_chain(
     env: &SourceExecutionEnv<'_>,

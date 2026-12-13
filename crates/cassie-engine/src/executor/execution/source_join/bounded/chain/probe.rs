@@ -75,7 +75,7 @@ impl Probe<'_> {
         let entries = visit_index(
             env,
             &self.relation,
-            &self.index,
+            (&self.index, &self.prepared),
             Seek::Equality(key),
             |row, accepted| {
                 if !accepted && directory.is_none() {

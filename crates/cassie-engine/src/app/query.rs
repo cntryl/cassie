@@ -299,8 +299,8 @@ impl Cassie {
         }
 
         self.runtime.record_sql_parse();
-        let parsed = self.parse_statement_for_session(None, sql)?;
-        let sql_fingerprint = crate::runtime::sql_fingerprint(&parsed);
+        let (parsed, sql_fingerprint) =
+            self.parse_statement_with_fingerprint_for_session(None, sql)?;
         self.describe_parsed_statement(parsed, sql_fingerprint)
     }
 
@@ -431,8 +431,8 @@ impl Cassie {
         let execution_session = session.with_statement_text(sql, controls)?;
         let session = &execution_session;
         self.runtime.record_sql_parse();
-        let parsed = self.parse_statement_for_session(Some(session), sql)?;
-        let sql_fingerprint = crate::runtime::sql_fingerprint(&parsed);
+        let (parsed, sql_fingerprint) =
+            self.parse_statement_with_fingerprint_for_session(Some(session), sql)?;
         self.execute_parsed_statement_with_view_rename_transaction(
             session,
             parsed,

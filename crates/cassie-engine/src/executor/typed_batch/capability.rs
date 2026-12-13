@@ -48,15 +48,33 @@ pub(crate) fn expression(
             expression(expr, schema, params)
         }
         Expr::Binary { left, op, right } => {
+            if is_comparison(op) && date_cast_comparison(left, right, schema) {
+                return Capability::NativeTyped;
+            }
             if expression(left, schema, params) != Capability::NativeTyped
                 || expression(right, schema, params) != Capability::NativeTyped
             {
                 return Capability::BoundedScalarExpression;
             }
             match op {
+                BinaryOp::Integer { .. }
+                    if integer_type(left, schema, params)
+                        && integer_type(right, schema, params) =>
+                {
+                    Capability::NativeTyped
+                }
+                BinaryOp::Eq | BinaryOp::NotEq
+                    if text_type(left, schema, params) && text_type(right, schema, params) =>
+                {
+                    Capability::NativeTyped
+                }
+                // A constant operand is pruned by the scalar evaluator before
+                // either side runs, which can skip an erroring operand.
                 BinaryOp::And | BinaryOp::Or
                     if boolean_type(left, schema, params)
-                        && boolean_type(right, schema, params) =>
+                        && boolean_type(right, schema, params)
+                        && reads_column(left)
+                        && reads_column(right) =>
                 {
                     Capability::NativeTyped
                 }
@@ -77,9 +95,63 @@ pub(crate) fn expression(
                 _ => Capability::BoundedScalarExpression,
             }
         }
+        Expr::Case {
+            operand: None,
+            branches,
+            else_expr,
+        } => {
+            let conditions = branches.iter().all(|(condition, _)| {
+                expression(condition, schema, params) == Capability::NativeTyped
+                    && boolean_type(condition, schema, params)
+            });
+            let values = branches
+                .iter()
+                .map(|(_, value)| value)
+                .chain(else_expr.as_deref())
+                .all(|value| {
+                    expression(value, schema, params) == Capability::NativeTyped
+                        && integer_type(value, schema, params)
+                });
+            if conditions && values {
+                Capability::NativeTyped
+            } else {
+                Capability::BoundedScalarExpression
+            }
+        }
+        Expr::InList { expr, values, .. }
+            if expression(expr, schema, params) == Capability::NativeTyped
+                && ((integer_type(expr, schema, params)
+                    && values
+                        .iter()
+                        .all(|value| matches!(value, Expr::IntegerLiteral(_))))
+                    || (text_type(expr, schema, params)
+                        && values
+                            .iter()
+                            .all(|value| matches!(value, Expr::StringLiteral(_))))) =>
+        {
+            Capability::NativeTyped
+        }
         Expr::Exists(_) | Expr::Subquery(_) => Capability::ExistingUnsupported,
         _ => Capability::BoundedScalarExpression,
     }
+}
+
+fn reads_column(expr: &Expr) -> bool {
+    expr.any_descendant_or_self(&mut |node| matches!(node, Expr::Column(_)))
+}
+
+fn integer_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {
+    matches!(
+        operand_type(expr, schema, params),
+        Some(DataType::SmallInt | DataType::Int | DataType::BigInt | DataType::Null)
+    )
+}
+
+/// Only TEXT columns and literals: other string types carry their own equality.
+fn text_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> bool {
+    matches!(expr, Expr::StringLiteral(_))
+        || matches!(expr, Expr::Column(_))
+            && operand_type(expr, schema, params) == Some(DataType::Text)
 }
 
 fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) -> Option<DataType> {
@@ -89,6 +161,21 @@ fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
             .find(|(column, _)| column == name)
             .map(|(_, data_type)| data_type.clone()),
         Expr::IntegerLiteral(_) => Some(DataType::BigInt),
+        Expr::Binary {
+            op: BinaryOp::Integer { width, .. },
+            ..
+        } => Some(super::native_scalar::integer_width_type(*width)),
+        Expr::Case {
+            operand: None,
+            branches,
+            else_expr,
+        } => branches
+            .iter()
+            .map(|(_, value)| value)
+            .chain(else_expr.as_deref())
+            .filter_map(|value| operand_type(value, schema, params))
+            .find(|data_type| *data_type != DataType::Null)
+            .or(Some(DataType::Null)),
         Expr::NumberLiteral(_) => Some(DataType::Float),
         Expr::Null => Some(DataType::Null),
         Expr::Param(index) => match params.get(*index) {
@@ -100,6 +187,7 @@ fn operand_type(expr: &Expr, schema: &[(String, DataType)], params: &[Value]) ->
             _ => None,
         },
         Expr::BoolLiteral(_)
+        | Expr::InList { .. }
         | Expr::Not { .. }
         | Expr::IsNull { .. }
         | Expr::TruthTest { .. }
@@ -166,26 +254,49 @@ pub(crate) fn date_literal_pair<'a>(
 ) -> Option<(&'a Expr, &'a str)> {
     // The binder canonicalizes only a direct DATE-column/string-literal pair.
     // `date_comparison` admits the pair only when that canonical form is stable.
-    let (literal, text) = if date_column(left, schema) {
-        (
-            right,
-            match right {
-                Expr::StringLiteral(text) => text,
-                _ => return None,
-            },
-        )
+    // A typed `DATE '...'` literal is the same constant, resolved once per batch.
+    let literal = if date_column(left, schema) {
+        right
     } else if date_column(right, schema) {
-        (
-            left,
-            match left {
-                Expr::StringLiteral(text) => text,
-                _ => return None,
-            },
-        )
+        left
     } else {
         return None;
     };
-    Some((literal, text))
+    literal_date_text(literal).map(|text| (literal, text))
+}
+
+fn literal_date_text(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::StringLiteral(text) => Some(text),
+        Expr::Cast {
+            expr, data_type, ..
+        } if is_date_type(data_type) => match expr.as_ref() {
+            Expr::StringLiteral(text) => Some(text),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn date_cast_comparison(left: &Expr, right: &Expr, schema: &[(String, DataType)]) -> bool {
+    date_literal_pair(left, right, schema).is_some_and(|(literal, text)| {
+        matches!(literal, Expr::Cast { .. })
+            && crate::types::temporal::canonical_date(text).is_ok_and(|canonical| canonical == text)
+    })
+}
+
+const fn is_comparison(op: &BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Eq
+            | BinaryOp::NotEq
+            | BinaryOp::IsDistinctFrom
+            | BinaryOp::IsNotDistinctFrom
+            | BinaryOp::Lt
+            | BinaryOp::Lte
+            | BinaryOp::Gt
+            | BinaryOp::Gte
+    )
 }
 
 fn is_date_type(data_type: &DataType) -> bool {

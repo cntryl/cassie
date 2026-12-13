@@ -384,8 +384,61 @@ pub enum RowBlobField<'a> {
 pub struct RowBlobRecord<'a> {
     presence: &'a [u8],
     nulls: &'a [u8],
-    entries: HashMap<u32, (u8, usize, usize)>,
+    directory: Directory<'a>,
     payload: &'a [u8],
+}
+
+/// Bytes in one directory entry: field id, type tag, offset and length.
+const ENTRY_BYTES: usize = 4 + 1 + 4 + 4;
+
+enum Directory<'a> {
+    /// Entries in strictly increasing field-id order whose ranges are contiguous in that order
+    /// and cover the payload exactly. Every row the encoder writes has this layout, so it is
+    /// validated in one pass and read in place without allocating.
+    Ordered(&'a [u8]),
+    /// Any other valid layout keeps the general partition check and the last entry for a
+    /// repeated field id.
+    Mapped(HashMap<u32, (u8, usize, usize)>),
+}
+
+impl Directory<'_> {
+    fn entry(raw: &[u8], index: usize) -> (u32, u8, usize, usize) {
+        let entry = &raw[index * ENTRY_BYTES..(index + 1) * ENTRY_BYTES];
+        let word = |at: usize| {
+            u32::from_be_bytes([entry[at], entry[at + 1], entry[at + 2], entry[at + 3]])
+        };
+        // A u32 always fits usize on supported targets; the range check happens at parse time.
+        (word(0), entry[4], word(5) as usize, word(9) as usize)
+    }
+
+    fn get(&self, field_id: u32) -> Option<(u8, usize, usize)> {
+        match self {
+            Self::Ordered(raw) => {
+                let count = raw.len() / ENTRY_BYTES;
+                // Dense ids are the common case: entry i holds field id i + 1.
+                if let Some(index) = field_id.checked_sub(1).map(|i| i as usize) {
+                    if index < count {
+                        let (id, tag, offset, len) = Self::entry(raw, index);
+                        if id == field_id {
+                            return Some((tag, offset, len));
+                        }
+                    }
+                }
+                let (mut low, mut high) = (0, count);
+                while low < high {
+                    let middle = low + (high - low) / 2;
+                    let (id, tag, offset, len) = Self::entry(raw, middle);
+                    match id.cmp(&field_id) {
+                        std::cmp::Ordering::Equal => return Some((tag, offset, len)),
+                        std::cmp::Ordering::Less => low = middle + 1,
+                        std::cmp::Ordering::Greater => high = middle,
+                    }
+                }
+                None
+            }
+            Self::Mapped(entries) => entries.get(&field_id).copied(),
+        }
+    }
 }
 
 impl<'a> RowBlobRecord<'a> {
@@ -406,43 +459,22 @@ impl<'a> RowBlobRecord<'a> {
             .map_err(|_| invalid("row blob bitmap length overflow"))?;
         let presence = cursor.read_exact(bitmap_len)?;
         let nulls = cursor.read_exact(bitmap_len)?;
-        let field_count = cursor.read_u32()?;
-        let mut entries = HashMap::new();
-        for _ in 0..field_count {
-            let field_id = cursor.read_u32()?;
-            let type_tag = cursor.read_u8()?;
-            let offset = usize::try_from(cursor.read_u32()?)
-                .map_err(|_| invalid("row blob field offset overflow"))?;
-            let len = usize::try_from(cursor.read_u32()?)
-                .map_err(|_| invalid("row blob field length overflow"))?;
-            entries.insert(field_id, (type_tag, offset, len));
-        }
+        let field_count = usize::try_from(cursor.read_u32()?)
+            .map_err(|_| invalid("row blob field count overflow"))?;
+        let directory_len = field_count
+            .checked_mul(ENTRY_BYTES)
+            .ok_or_else(|| invalid("row blob offset overflow"))?;
+        let raw = cursor.read_exact(directory_len)?;
         let payload = cursor.remaining();
-        let mut ranges = Vec::with_capacity(entries.len());
-        for (_, offset, len) in entries.values() {
-            let Some(end) = offset.checked_add(*len) else {
-                return Err(invalid("invalid row blob field bounds"));
-            };
-            if end > payload.len() {
-                return Err(invalid("invalid row blob field bounds"));
-            }
-            ranges.push((*offset, end));
-        }
-        ranges.sort_unstable();
-        let mut covered = 0usize;
-        for (start, end) in ranges {
-            if start != covered {
-                return Err(invalid("row blob field ranges must partition the payload"));
-            }
-            covered = end;
-        }
-        if covered != payload.len() {
-            return Err(invalid("row blob contains trailing bytes"));
-        }
+        let directory = if is_ordered(raw, field_count, payload.len()) {
+            Directory::Ordered(raw)
+        } else {
+            Directory::Mapped(mapped_directory(raw, field_count, payload.len())?)
+        };
         Ok(Self {
             presence,
             nulls,
-            entries,
+            directory,
             payload,
         })
     }
@@ -457,9 +489,8 @@ impl<'a> RowBlobRecord<'a> {
             return Ok(Some(RowBlobField::SqlNull));
         }
         let (type_tag, offset, len) = self
-            .entries
-            .get(&field_id)
-            .copied()
+            .directory
+            .get(field_id)
             .ok_or_else(|| invalid("row blob field missing directory entry"))?;
         let end = offset
             .checked_add(len)
@@ -470,6 +501,60 @@ impl<'a> RowBlobRecord<'a> {
             .ok_or_else(|| invalid("invalid row blob field bounds"))?;
         Ok(Some(RowBlobField::Encoded { type_tag, bytes }))
     }
+}
+
+/// One pass: strictly increasing ids, each range starting where the previous ended, ending at
+/// the payload length. Such a directory is a valid partition with no repeated ids.
+fn is_ordered(raw: &[u8], field_count: usize, payload_len: usize) -> bool {
+    let mut previous = 0_u32;
+    let mut covered = 0_usize;
+    for index in 0..field_count {
+        let (id, _, offset, len) = Directory::entry(raw, index);
+        if (index > 0 && id <= previous) || offset != covered {
+            return false;
+        }
+        let Some(end) = offset.checked_add(len) else {
+            return false;
+        };
+        previous = id;
+        covered = end;
+    }
+    covered == payload_len
+}
+
+/// The general partition check for any other layout, with its original errors.
+fn mapped_directory(
+    raw: &[u8],
+    field_count: usize,
+    payload_len: usize,
+) -> Result<HashMap<u32, (u8, usize, usize)>, StorageCodecError> {
+    let mut entries = HashMap::with_capacity(field_count);
+    for index in 0..field_count {
+        let (id, type_tag, offset, len) = Directory::entry(raw, index);
+        entries.insert(id, (type_tag, offset, len));
+    }
+    let mut ranges = Vec::with_capacity(entries.len());
+    for (_, offset, len) in entries.values() {
+        let Some(end) = offset.checked_add(*len) else {
+            return Err(invalid("invalid row blob field bounds"));
+        };
+        if end > payload_len {
+            return Err(invalid("invalid row blob field bounds"));
+        }
+        ranges.push((*offset, end));
+    }
+    ranges.sort_unstable();
+    let mut covered = 0usize;
+    for (start, end) in ranges {
+        if start != covered {
+            return Err(invalid("row blob field ranges must partition the payload"));
+        }
+        covered = end;
+    }
+    if covered != payload_len {
+        return Err(invalid("row blob contains trailing bytes"));
+    }
+    Ok(entries)
 }
 
 #[must_use]
@@ -598,10 +683,14 @@ pub use decode::{
     decode_compact_field_value, decode_compact_scalar, decode_projected_row,
     decode_projected_row_matching, decode_projected_row_with_aliases, decode_row,
     encode_compact_sql_null, split_vector_row, CompactScalar, PackedVector, RowBlobDecodeError,
-    VectorColumn, VectorRowParts,
+    RowDecodePlan, VectorColumn, VectorRowParts,
 };
 pub use encode::{canonical_bytea_text, encode_compact_value};
 
 #[cfg(test)]
 #[path = "row_blob_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "row_blob_record_tests.rs"]
+mod record_tests;

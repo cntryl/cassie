@@ -373,3 +373,31 @@ fn should_round_trip_time_series_bucket_count_partitions() {
         .collect::<Vec<_>>();
     assert_eq!(decoded, expected);
 }
+
+#[test]
+fn should_agree_with_the_suffix_builder_on_row_id_visibility() {
+    // Arrange
+    let prefix = b"p/".as_slice();
+    let keys: [&[u8]; 8] = [
+        b"p/a",
+        b"p/",
+        b"q/a",
+        b"p/a\x00b",
+        b"p/\x00",
+        b"p/\xff",
+        b"p/a\x00\xc3",
+        "p/\u{e9}t\u{e9}".as_bytes(),
+    ];
+
+    // Act
+    let mismatches = keys
+        .iter()
+        .filter(|key| {
+            let built = utf8_suffix_after_prefix(key, prefix).is_some_and(|id| !id.is_empty());
+            built != has_utf8_suffix_after_prefix(key, prefix)
+        })
+        .count();
+
+    // Assert
+    assert_eq!(mismatches, 0);
+}

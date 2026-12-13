@@ -128,6 +128,8 @@ impl Cassie {
     }
 
     pub(crate) fn persist_runtime_feedback(&self) {
+        // Every in-memory record is written, so nothing queued remains.
+        self.feedback_pending.lock().discard();
         let records = self.runtime.feedback_records_for_persistence();
         let persisted = self.midge.replace_runtime_feedback_records(&records);
         self.feedback_reconciliation_required
@@ -136,7 +138,7 @@ impl Cassie {
             .record_storage_access("schema", true, persisted.is_ok());
     }
 
-    fn persist_runtime_feedback_mutation(
+    pub(super) fn persist_runtime_feedback_mutation(
         &self,
         mutation: &RuntimeFeedbackMutation,
     ) -> Result<(), CassieError> {
@@ -163,12 +165,12 @@ impl Cassie {
         keys: Vec<RuntimeFeedbackKey>,
         observation: &RuntimeFeedbackObservation,
     ) {
-        let _persistence = self.feedback_persistence_lock.lock();
-        let mut mutation = RuntimeFeedbackMutation::default();
+        // Recording and queueing under one guard keeps a key's queued record
+        // in the order its in-memory record changed. Storage is not touched.
+        let mut pending = self.feedback_pending.lock();
         for key in keys {
-            mutation.merge(self.runtime.record_feedback_mutation(&key, observation));
+            pending.queue(self.runtime.record_feedback_mutation(&key, observation));
         }
-        let _ = self.persist_runtime_feedback_mutation(&mutation);
     }
 
     fn feedback_planned_candidate(
@@ -468,6 +470,7 @@ impl Cassie {
     #[doc(hidden)]
     pub fn clear_feedback_for_diagnostics(&self) {
         let _persistence = self.feedback_persistence_lock.lock();
+        self.feedback_pending.lock().discard();
         self.runtime.clear_feedback();
     }
 

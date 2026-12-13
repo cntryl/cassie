@@ -13,7 +13,9 @@ use crate::types::{DataType, Value};
 pub(crate) mod capability;
 mod column;
 pub(crate) mod column_vector_eligibility;
+mod integer_filter;
 pub(crate) mod join;
+mod native_scalar;
 mod operations;
 pub(crate) mod relational;
 pub(crate) mod relational_diagnostics;
@@ -96,6 +98,31 @@ impl TypedBatch {
             domain,
             selection,
         })
+    }
+
+    /// The same lanes under new column names, given in column order.
+    pub(crate) fn renamed(
+        &self,
+        controls: &QueryExecutionControls,
+        names: Vec<String>,
+    ) -> Result<Self, QueryError> {
+        if names.len() != self.schema().len() {
+            return Err(invalid("renamed schema width differs from the batch"));
+        }
+        let schema = names
+            .into_iter()
+            .zip(self.schema())
+            .map(|(name, (_, data_type))| (name, data_type.clone()))
+            .collect::<Vec<_>>();
+        Self::from_views(
+            controls,
+            &schema,
+            self.columns.get(),
+            self.domain,
+            self.selection
+                .as_ref()
+                .map(|selection| selection.get().as_slice()),
+        )
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -192,6 +219,24 @@ pub(super) fn owner_bytes<T>(heap: usize) -> Result<usize, CassieError> {
 
 pub(super) fn invalid(message: &str) -> QueryError {
     QueryError::General(format!("invalid typed batch: {message}"))
+}
+
+/// Lanes between deadline checks in per-lane loops.
+const DEADLINE_CHECK_LANES: usize = 256;
+
+/// Per-lane interruption check: cancellation on every lane, the deadline (a
+/// clock read) every `DEADLINE_CHECK_LANES` lanes, starting with the first.
+pub(super) fn check_lane_controls(
+    controls: &QueryExecutionControls,
+    lane: usize,
+) -> Result<(), QueryError> {
+    if controls.is_canceled() {
+        Err(CassieError::QueryCanceled.into())
+    } else if lane.is_multiple_of(DEADLINE_CHECK_LANES) && controls.is_timed_out() {
+        Err(CassieError::DeadlineExceeded.into())
+    } else {
+        Ok(())
+    }
 }
 
 pub(super) fn check_controls(controls: &QueryExecutionControls) -> Result<(), QueryError> {

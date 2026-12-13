@@ -89,6 +89,11 @@ harness = false
 path = "benches/tier2_subsystem_plan_cache.rs"
 
 [[bench]]
+name = "tier2_subsystem_statement_pipeline"
+harness = false
+path = "benches/tier2_subsystem_statement_pipeline.rs"
+
+[[bench]]
 name = "tier2_subsystem_executor"
 harness = false
 path = "benches/tier2_subsystem_executor.rs"

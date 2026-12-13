@@ -48,6 +48,7 @@ pub(in crate::app) fn prepare_bound_parameters(
     statement: &mut ParsedStatement,
     params: &mut [crate::types::Value],
     declared_oids: &[i32],
+    sql_fingerprint: u64,
     controls: &QueryExecutionControls,
 ) -> Result<(BoundParameterTypes, bool), CassieError> {
     let database = session
@@ -61,16 +62,31 @@ pub(in crate::app) fn prepare_bound_parameters(
     );
     crate::app::enum_parameters::coerce_declared(&cassie.catalog, database, declared_oids, params)?;
     let effective = super::effective_parameter_type_oids(params, &inference_oids);
-    let admitted = admit_parameter_types(
-        cassie,
-        Some(session),
-        statement,
-        PrivateParameterTypeInput::Embedded {
-            effective: &effective,
-            values: params,
-        },
-        controls,
-    )?;
+    let reuse = (params.is_empty() && declared_oids.is_empty())
+        .then(|| admission_context(cassie, session, sql_fingerprint));
+    let admitted = if reuse
+        .as_ref()
+        .is_some_and(|context| cassie.runtime.clean_admission_seen(context))
+    {
+        Some(AdmittedParameterTypes::reused_empty(controls).map_err(project_error)?)
+    } else {
+        let admitted = admit_parameter_types(
+            cassie,
+            Some(session),
+            statement,
+            PrivateParameterTypeInput::Embedded {
+                effective: &effective,
+                values: params,
+            },
+            controls,
+        )?;
+        if let (Some(context), Some(clean)) = (reuse, admitted.as_ref()) {
+            if !clean.requires_binding() && clean.types().is_empty() {
+                cassie.runtime.record_clean_admission(context);
+            }
+        }
+        admitted
+    };
     super::canonicalize_string_parameters(statement, cassie, session, params);
     let bound =
         crate::sql::pagination::resolve_statement(statement, params, &inference_oids, controls)?;
@@ -82,6 +98,34 @@ pub(in crate::app) fn prepare_bound_parameters(
         bound,
     ))
 }
+
+/// The inputs of a parameterless admission besides the statement, which
+/// `sql_fingerprint` identifies as it does for the plan cache.
+fn admission_context(
+    cassie: &Cassie,
+    session: &CassieSession,
+    sql_fingerprint: u64,
+) -> crate::runtime::statement_cache::AdmissionContext {
+    // Read the revisions first: a concurrent catalog change then leaves this
+    // admission under the older key, which no later lookup produces.
+    let binding_revision = cassie.catalog.binding_revision();
+    let schema_epoch = cassie.runtime.schema_epoch();
+    crate::runtime::statement_cache::AdmissionContext {
+        sql_fingerprint,
+        user: session.user.clone(),
+        database: session
+            .current_database()
+            .unwrap_or(&cassie.default_database)
+            .to_owned(),
+        search_path: session.with_search_path(<[String]>::to_vec),
+        binding_revision,
+        schema_epoch,
+    }
+}
+
+#[cfg(test)]
+#[path = "admission_reuse_tests.rs"]
+mod reuse_tests;
 
 pub(in crate::app) fn admit_parameter_types(
     cassie: &Cassie,

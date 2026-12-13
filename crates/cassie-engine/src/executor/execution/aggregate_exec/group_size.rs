@@ -289,12 +289,11 @@ pub(super) fn escaped_payload_bytes_observing(
     controls: &QueryExecutionControls,
     mut after_chunk: impl FnMut(),
 ) -> Result<usize, QueryError> {
+    // A value within one chunk is covered by the caller's per-entry check.
     let mut length = 0_usize;
     for (index, byte) in value.bytes().enumerate() {
-        if index.is_multiple_of(1024) {
-            if index != 0 {
-                after_chunk();
-            }
+        if index != 0 && index.is_multiple_of(1024) {
+            after_chunk();
             controls.check_interruption()?;
         }
         let encoded = match byte {
@@ -304,6 +303,8 @@ pub(super) fn escaped_payload_bytes_observing(
         };
         length = crate::executor::retained_memory::add(length, encoded)?;
     }
-    controls.check_interruption()?;
+    if value.len() > 1024 {
+        controls.check_interruption()?;
+    }
     Ok(length)
 }

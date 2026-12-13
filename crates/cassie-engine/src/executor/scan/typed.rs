@@ -7,9 +7,11 @@ use super::{
 };
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::typed_batch::TypedBatch;
+use crate::types::lanes::RawLanes;
 use std::mem::size_of;
 
 mod authoritative;
+mod lanes;
 pub(crate) use authoritative::{PartitionBatches, PartitionedScan, Partitioning};
 
 const DOCUMENT_BATCH_ROWS: usize = 256;
@@ -20,6 +22,9 @@ pub(crate) struct TypedScanStream<'a> {
     authoritative: Option<authoritative::AuthoritativeSource>,
     encoded: Option<crate::midge::adapter::EncodedSource>,
     encoded_position: usize,
+    /// Each schema column's lane, matched once against a cursor's shared
+    /// field names.
+    lane_slots: Option<(std::sync::Arc<[String]>, Vec<usize>)>,
     schema: Vec<(String, DataType)>,
     controls: &'a QueryExecutionControls,
     _schema_memory: QueryMemoryReservation,
@@ -148,6 +153,7 @@ impl<'a> TypedScanStream<'a> {
                         authoritative: None,
                         encoded: Some(source),
                         encoded_position: 0,
+                        lane_slots: None,
                         schema,
                         controls,
                         _schema_memory: memory,
@@ -171,6 +177,7 @@ impl<'a> TypedScanStream<'a> {
                 authoritative: Some(source),
                 encoded: None,
                 encoded_position: 0,
+                lane_slots: None,
                 schema,
                 controls,
                 _schema_memory: memory,
@@ -198,6 +205,7 @@ impl<'a> TypedScanStream<'a> {
             authoritative: None,
             encoded: None,
             encoded_position: 0,
+            lane_slots: None,
             schema,
             controls,
             _schema_memory: memory,
@@ -265,7 +273,107 @@ impl<'a> TypedScanStream<'a> {
         if let Some(source) = self.authoritative.as_mut() {
             return source.next_batch(self.cassie, &self.schema, max_rows, self.controls);
         }
+        match self.next_lane_batch(max_rows)? {
+            LaneRead::Batch(batch) => return Ok(Some(batch)),
+            LaneRead::Exhausted => return Ok(None),
+            LaneRead::Declined => {}
+        }
         self.next_document_batch(max_rows)
+    }
+
+    /// Each output column names exactly one selected stored field. Pages of
+    /// one cursor share their names, so the match is made once per cursor.
+    fn lane_slots(&mut self, fields: &std::sync::Arc<[String]>) -> Result<Vec<usize>, QueryError> {
+        if let Some((names, slots)) = &self.lane_slots {
+            if std::sync::Arc::ptr_eq(names, fields) {
+                return Ok(slots.clone());
+            }
+        }
+        let _memory = self
+            .controls
+            .reserve_query_memory(mul(self.schema.len(), size_of::<usize>())?)?;
+        let mut slots = Vec::with_capacity(self.schema.len());
+        for (name, _) in &self.schema {
+            let mut matches = fields.iter().enumerate().filter(|(_, field)| {
+                crate::sql::ColumnIdentifierPath::matches_stored_field(name, field)
+            });
+            let (Some((index, _)), None) = (matches.next(), matches.next()) else {
+                return Err(QueryError::General(
+                    "lane field does not match the scan schema".to_owned(),
+                ));
+            };
+            slots.push(index);
+        }
+        self.lane_slots = Some((std::sync::Arc::clone(fields), slots.clone()));
+        Ok(slots)
+    }
+
+    /// A declined read leaves the next row for the document batch.
+    fn next_lane_batch(&mut self, max_rows: usize) -> Result<LaneRead, QueryError> {
+        let admitted = self.schema.iter().all(|(name, data_type)| {
+            !is_row_identity_column(name)
+                && matches!(
+                    data_type,
+                    DataType::SmallInt
+                        | DataType::Int
+                        | DataType::BigInt
+                        | DataType::Boolean
+                        | DataType::Text
+                        | DataType::Date
+                )
+        });
+        if !admitted {
+            return Ok(LaneRead::Declined);
+        }
+        let Some(mut page) = self
+            .cursor
+            .as_mut()
+            .expect("row source exists without encoded source")
+            .try_next_lanes(
+                &self.cassie.midge,
+                DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows),
+                self.controls,
+            )
+            .map_err(|error| controlled_storage_error(self.cassie, error))?
+        else {
+            return Ok(LaneRead::Declined);
+        };
+        if page.rows() == 0 {
+            return Ok(LaneRead::Exhausted);
+        }
+        let rows = page.rows();
+        let slots = self.lane_slots(page.shared_fields())?;
+        let mut lanes = page.take_lanes().into_iter().map(Some).collect::<Vec<_>>();
+        let mut columns = Vec::with_capacity(self.schema.len());
+        let mut profile = ProfileLanes::default();
+        for ((_, data_type), &index) in self.schema.iter().zip(&slots) {
+            let shared = slots.iter().filter(|&&slot| slot == index).count() > 1;
+            let raw = if shared {
+                lanes[index].clone()
+            } else {
+                lanes[index].take()
+            }
+            .ok_or_else(|| QueryError::General("lane reused".to_owned()))?;
+            match raw {
+                RawLanes::Bool { .. } => profile.boolean = profile.boolean.saturating_add(rows),
+                RawLanes::I64 { .. } => profile.numeric = profile.numeric.saturating_add(rows),
+                _ => {}
+            }
+            columns.push(if *data_type == DataType::Date {
+                profile.values = profile.values.saturating_add(rows);
+                lanes::date_column(self.controls, data_type, &raw)?
+            } else {
+                crate::executor::typed_batch::Column::from_lanes(self.controls, data_type, raw)?
+            });
+        }
+        drop(lanes);
+        drop(page);
+        let batch = TypedBatch::from_views(self.controls, &self.schema, &columns, rows, None)?;
+        self.cassie
+            .runtime
+            .record_storage_access("data", false, true);
+        profile_batch("lanes", &batch, profile);
+        Ok(LaneRead::Batch(batch))
     }
 
     fn next_document_batch(&mut self, max_rows: usize) -> Result<Option<TypedBatch>, QueryError> {
@@ -340,6 +448,15 @@ impl<'a> TypedScanStream<'a> {
         profile_batch("documents", &batch, lanes);
         Ok(Some(batch))
     }
+}
+
+/// The outcome of one integer lane read.
+enum LaneRead {
+    /// The next row is outside the lane proof or the scan is not integer-only.
+    Declined,
+    /// The source has no more rows.
+    Exhausted,
+    Batch(TypedBatch),
 }
 
 #[derive(Clone, Copy, Default)]

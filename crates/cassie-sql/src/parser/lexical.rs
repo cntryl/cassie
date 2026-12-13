@@ -10,6 +10,49 @@ pub(super) fn identifier_character(character: char) -> bool {
         || !character.is_ascii() && !character.is_whitespace()
 }
 
+/// Bytes that can open a quoted literal or a dollar quote.
+fn may_open_quote(byte: u8) -> bool {
+    matches!(byte, b'\'' | b'"' | b'$')
+}
+
+/// Bytes that can open a comment.
+fn may_open_comment(byte: u8) -> bool {
+    matches!(byte, b'-' | b'/')
+}
+
+/// `quoted_end` or `comment_end` at `index`, skipping both calls for bytes that open neither.
+fn skipped_end(input: &str, index: usize) -> Option<usize> {
+    let byte = input.as_bytes()[index];
+    if may_open_quote(byte) {
+        if let Some(end) = quoted_end(input, index) {
+            return Some(end);
+        }
+    }
+    if may_open_comment(byte) {
+        return comment_end(input, index);
+    }
+    None
+}
+
+/// The byte index of the next character, without decoding ASCII.
+fn next_char(input: &str, index: usize) -> usize {
+    let byte = input.as_bytes()[index];
+    if byte.is_ascii() {
+        index + 1
+    } else {
+        index + input[index..].chars().next().map_or(0, char::len_utf8)
+    }
+}
+
+/// Tracks CASE nesting the way the top-level scanners do, testing only `c` and `e` bytes.
+fn case_delta(input: &str, index: usize) -> Option<bool> {
+    match input.as_bytes()[index] {
+        b'c' | b'C' => pattern_end(input, index, "case").map(|_| true),
+        b'e' | b'E' => pattern_end(input, index, "end").map(|_| false),
+        _ => None,
+    }
+}
+
 fn word_boundary(input: &str, index: usize) -> bool {
     input[index..]
         .chars()
@@ -174,7 +217,7 @@ pub(super) fn matching_paren(input: &str, open_at: usize) -> Option<usize> {
     let mut depth = 1usize;
     let mut index = open_at + 1;
     while index < input.len() {
-        if let Some(end) = quoted_end(input, index).or_else(|| comment_end(input, index)) {
+        if let Some(end) = skipped_end(input, index) {
             index = end;
             continue;
         }
@@ -188,7 +231,7 @@ pub(super) fn matching_paren(input: &str, open_at: usize) -> Option<usize> {
             }
             _ => {}
         }
-        index += input[index..].chars().next().map_or(0, char::len_utf8);
+        index = next_char(input, index);
     }
     None
 }
@@ -200,7 +243,7 @@ pub(super) fn matching_bracket(input: &str, open_at: usize) -> Option<usize> {
     let mut depth = 1usize;
     let mut index = open_at + 1;
     while index < input.len() {
-        if let Some(end) = quoted_end(input, index).or_else(|| comment_end(input, index)) {
+        if let Some(end) = skipped_end(input, index) {
             index = end;
             continue;
         }
@@ -214,7 +257,7 @@ pub(super) fn matching_bracket(input: &str, open_at: usize) -> Option<usize> {
             }
             _ => {}
         }
-        index += input[index..].chars().next().map_or(0, char::len_utf8);
+        index = next_char(input, index);
     }
     None
 }
@@ -348,11 +391,31 @@ pub(super) fn pattern_end(input: &str, start: usize, pattern: &str) -> Option<us
             return None;
         }
     }
+    let leading_separator = pattern.starts_with(char::is_whitespace);
+    // With a leading separator, an ASCII byte that is neither whitespace nor a comment opener
+    // cannot start one, so the match needs a closing delimiter just before `start`.
+    if leading_separator {
+        if let Some(&byte) = bytes.get(start) {
+            if byte.is_ascii()
+                && !char::from(byte).is_whitespace()
+                && !may_open_comment(byte)
+                && !closing_delimiter_before(input, start)
+            {
+                return None;
+            }
+        }
+    }
     let trimmed = pattern.trim();
     let mut index = start;
-    if pattern.starts_with(char::is_whitespace) {
+    if leading_separator {
         index = separator_end(input, index);
         if index == start && !closing_delimiter_before(input, start) {
+            return None;
+        }
+    }
+    // The first word compares case-insensitively from `index`; an ASCII mismatch ends it here.
+    if let (Some(&expected), Some(&actual)) = (trimmed.as_bytes().first(), bytes.get(index)) {
+        if expected.is_ascii() && !expected.eq_ignore_ascii_case(&actual) {
             return None;
         }
     }
@@ -410,32 +473,37 @@ pub(super) fn find_top_level_span(
     let mut brackets = 0usize;
     let mut cases = 0usize;
     while index < input.len() {
-        if let Some(end) = quoted_end(input, index) {
-            index = end;
-            continue;
+        let byte = input.as_bytes()[index];
+        if may_open_quote(byte) {
+            if let Some(end) = quoted_end(input, index) {
+                index = end;
+                continue;
+            }
         }
         if cases == 0 && depth == 0 && brackets == 0 && index >= start {
             if let Some(end) = pattern_end(input, index, pattern) {
                 return Some((index, end));
             }
         }
-        if let Some(end) = comment_end(input, index) {
-            index = end;
-            continue;
+        if may_open_comment(byte) {
+            if let Some(end) = comment_end(input, index) {
+                index = end;
+                continue;
+            }
         }
-        if pattern_end(input, index, "case").is_some() {
-            cases += 1;
-        } else if pattern_end(input, index, "end").is_some() {
-            cases = cases.saturating_sub(1);
+        match case_delta(input, index) {
+            Some(true) => cases += 1,
+            Some(false) => cases = cases.saturating_sub(1),
+            None => {}
         }
-        match input.as_bytes()[index] {
+        match byte {
             b'(' => depth += 1,
             b')' => depth = depth.saturating_sub(1),
             b'[' => brackets += 1,
             b']' => brackets = brackets.saturating_sub(1),
             _ => {}
         }
-        index += input[index..].chars().next().map_or(0, char::len_utf8);
+        index = next_char(input, index);
     }
     None
 }
@@ -447,7 +515,7 @@ pub(super) fn top_level_cast_positions(input: &str) -> impl Iterator<Item = usiz
     let mut cases = 0usize;
     std::iter::from_fn(move || {
         while index < input.len() {
-            if let Some(end) = quoted_end(input, index).or_else(|| comment_end(input, index)) {
+            if let Some(end) = skipped_end(input, index) {
                 index = end;
                 continue;
             }
@@ -456,10 +524,10 @@ pub(super) fn top_level_cast_positions(input: &str) -> impl Iterator<Item = usiz
                 index += 2;
                 return Some(position);
             }
-            if pattern_end(input, index, "case").is_some() {
-                cases += 1;
-            } else if pattern_end(input, index, "end").is_some() {
-                cases = cases.saturating_sub(1);
+            match case_delta(input, index) {
+                Some(true) => cases += 1,
+                Some(false) => cases = cases.saturating_sub(1),
+                None => {}
             }
             match input.as_bytes()[index] {
                 b'(' => depth += 1,
@@ -468,7 +536,7 @@ pub(super) fn top_level_cast_positions(input: &str) -> impl Iterator<Item = usiz
                 b']' => brackets = brackets.saturating_sub(1),
                 _ => {}
             }
-            index += input[index..].chars().next().map_or(0, char::len_utf8);
+            index = next_char(input, index);
         }
         None
     })

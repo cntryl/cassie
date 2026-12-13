@@ -4,11 +4,23 @@ use std::rc::Rc;
 
 use super::{Cassie, CassieError, CassieSession};
 use crate::catalog::UserType;
+use crate::runtime::statement_cache::StatementContext;
 use crate::sql::ast::ParsedStatement;
 use crate::sql::{
     parse_statement, with_domain_scope, with_enum_scope, with_type_scope, TypeResolver,
 };
 use crate::types::CompositeRef;
+
+/// A parse served from, or retained in, the statement cache; or one made
+/// under a transaction-local catalog, which the cache never holds.
+enum Reused {
+    Cached(std::sync::Arc<crate::runtime::statement_cache::CachedStatement>),
+    Uncached(Box<ParsedStatement>),
+}
+
+#[cfg(test)]
+#[path = "statement_cache_tests.rs"]
+mod statement_cache_tests;
 
 impl Cassie {
     /// The catalog `session` reads types from: a type created inside its open
@@ -56,6 +68,82 @@ impl Cassie {
     /// # Errors
     /// Returns an error when the syntax or session-scoped type names cannot be resolved.
     pub fn parse_statement_for_session(
+        &self,
+        session: Option<&CassieSession>,
+        sql: &str,
+    ) -> Result<ParsedStatement, CassieError> {
+        Ok(match self.parse_statement_reusing(session, sql)? {
+            Reused::Cached(entry) => entry.parsed().clone(),
+            Reused::Uncached(parsed) => *parsed,
+        })
+    }
+
+    /// Parses `sql` as [`Self::parse_statement_for_session`] does and returns
+    /// its plan-cache fingerprint. Repeated text in the same parse context
+    /// reuses the earlier parse and fingerprint.
+    ///
+    /// # Errors
+    /// Returns an error when the syntax or session-scoped type names cannot be resolved.
+    pub fn parse_statement_with_fingerprint_for_session(
+        &self,
+        session: Option<&CassieSession>,
+        sql: &str,
+    ) -> Result<(ParsedStatement, u64), CassieError> {
+        Ok(match self.parse_statement_reusing(session, sql)? {
+            Reused::Cached(entry) => (entry.parsed().clone(), entry.fingerprint()),
+            Reused::Uncached(parsed) => {
+                let fingerprint = crate::runtime::sql_fingerprint(&parsed);
+                (*parsed, fingerprint)
+            }
+        })
+    }
+
+    fn parse_statement_reusing(
+        &self,
+        session: Option<&CassieSession>,
+        sql: &str,
+    ) -> Result<Reused, CassieError> {
+        let Some(context) = self.statement_context(session) else {
+            return Ok(Reused::Uncached(Box::new(
+                self.parse_statement_uncached(session, sql)?,
+            )));
+        };
+        if let Some(entry) = self.runtime.statement_cache_lookup(sql, &context) {
+            return Ok(Reused::Cached(entry));
+        }
+        let parsed = self.parse_statement_uncached(session, sql)?;
+        Ok(Reused::Cached(
+            self.runtime.statement_cache_store(sql, context, parsed),
+        ))
+    }
+
+    /// Everything a parse of `session`'s text reads besides the text itself,
+    /// or `None` while a transaction-local catalog or snapshot is in effect.
+    fn statement_context(&self, session: Option<&CassieSession>) -> Option<StatementContext> {
+        if session.is_some_and(|session| {
+            session.transaction_catalog_overlay().is_some()
+                || session.transaction_catalog_snapshot().is_some()
+        }) {
+            return None;
+        }
+        // Read the revisions first: a concurrent catalog change then leaves
+        // this parse under the older key, which no later lookup produces.
+        let binding_revision = self.catalog.binding_revision();
+        let schema_epoch = self.runtime.schema_epoch();
+        let bindings = self.binding_context_for_session(session);
+        Some(StatementContext {
+            search_path: bindings
+                .relation_search_order()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            database: bindings.database,
+            binding_revision,
+            schema_epoch,
+        })
+    }
+
+    fn parse_statement_uncached(
         &self,
         session: Option<&CassieSession>,
         sql: &str,

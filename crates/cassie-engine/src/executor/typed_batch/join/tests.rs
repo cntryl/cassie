@@ -484,3 +484,82 @@ fn should_keep_every_typed_payload_family_alive_after_join_inputs_drop() {
 
 #[path = "numeric_probe_tests.rs"]
 mod numeric_probe_tests;
+
+fn key_batch(
+    controls: &QueryExecutionControls,
+    data_type: DataType,
+    keys: Vec<Value>,
+) -> TypedBatch {
+    let rows = keys.len();
+    TypedBatch::from_columns(
+        controls,
+        &[("key".to_owned(), data_type)],
+        &[keys],
+        rows,
+        None,
+    )
+    .expect("key batch")
+}
+
+fn matched_lanes(build: &HashJoinBuild<'_>, left: &TypedBatch) -> Vec<(usize, Option<usize>)> {
+    let mut probe = build.probe_batch(left, 0, false, 64).expect("probe");
+    let mut pairs = Vec::new();
+    while let Some(batch) = probe.next_batch(usize::MAX).expect("match batch") {
+        pairs.extend(batch.left.iter().copied().zip(batch.right.iter().copied()));
+    }
+    pairs
+}
+
+#[test]
+fn should_match_integer_build_keys_exactly_for_every_numeric_probe() {
+    // Arrange
+    let limits = crate::config::CassieRuntimeLimits::default();
+    let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let right = key_batch(
+        &controls,
+        DataType::BigInt,
+        vec![
+            Value::Int64(3),
+            Value::Null,
+            Value::Int64(3),
+            Value::Int64(7),
+        ],
+    );
+    let integers = key_batch(
+        &controls,
+        DataType::Int,
+        vec![
+            Value::Int64(3),
+            Value::Null,
+            Value::Int64(8),
+            Value::Int64(7),
+        ],
+    );
+    let floats = key_batch(
+        &controls,
+        DataType::Float,
+        vec![
+            Value::Float64(3.0),
+            Value::Float64(3.5),
+            Value::Float64(7.0),
+        ],
+    );
+    let build = HashJoinBuild::new(
+        &controls,
+        &right,
+        0,
+        NumericComparisonDomain::Exact,
+        false,
+        |_| Ok(()),
+    )
+    .expect("integer build");
+
+    // Act
+    let from_integers = matched_lanes(&build, &integers);
+    let from_floats = matched_lanes(&build, &floats);
+
+    // Assert
+    assert_eq!(build.build_rows(), 3);
+    assert_eq!(from_integers, [(0, Some(0)), (0, Some(2)), (3, Some(3))]);
+    assert_eq!(from_floats, [(0, Some(0)), (0, Some(2)), (2, Some(3))]);
+}

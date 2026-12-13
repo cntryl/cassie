@@ -132,10 +132,12 @@ fn should_prune_indexed_dimensions_before_grouping_the_joined_facts() {
     let before = cassie.runtime.snapshot().read_paths;
 
     // Act
+    // A computed aggregate input keeps this report on the chain: the typed
+    // star folds plain column inputs only.
     let report = cassie
         .execute_sql(
             &session,
-            "SELECT r.label, SUM(f.net)
+            "SELECT r.label, SUM(f.net + 0)
              FROM chain_facts AS f
              JOIN chain_days AS d ON d.id = f.day_id
              JOIN chain_regions AS r ON r.id = f.region_id
@@ -462,4 +464,43 @@ fn should_decline_prefix_proofs_based_on_newer_suffix_constraints() {
     assert!(!nullable);
     assert!(not_null);
     assert!(!wrong_type);
+}
+
+#[test]
+fn should_probe_with_a_key_from_an_earlier_relation_than_the_last_matched() {
+    // Arrange
+    let (cassie, session) = fixture();
+    cassie
+        .execute_sql(
+            &session,
+            "CREATE INDEX chain_grant_roles ON chain_grants (role_id)",
+            vec![],
+        )
+        .expect("grant role index");
+    let query = "SELECT m.user_id, a.permission_id
+        FROM chain_group_roles AS g
+        JOIN chain_memberships AS m ON m.group_id = g.group_id
+        JOIN chain_grants AS a ON a.role_id = g.role_id
+        WHERE g.group_id >= 10
+        ORDER BY m.user_id, a.permission_id";
+
+    // Act
+    let result = cassie
+        .execute_sql(&session, query, vec![])
+        .expect("star-shaped chain");
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![Value::Int64(1), Value::Int64(101)],
+            vec![Value::Int64(1), Value::Int64(101)],
+            vec![Value::Int64(1), Value::Int64(102)],
+            vec![Value::Int64(2), Value::Int64(101)],
+        ]
+    );
+    assert_eq!(
+        cassie.runtime.snapshot().joins.last_strategy,
+        "indexed_join_chain"
+    );
 }

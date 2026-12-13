@@ -431,6 +431,20 @@ impl AdapterTransaction {
         self.inner().scan(query)
     }
 
+    /// Folds the rows [`Self::scan`] would return, in order, lending each key
+    /// and value to `step` for that call only.
+    ///
+    /// # Errors
+    /// Returns the first scan or `step` error.
+    pub fn try_fold_scan<A, E: From<cntryl_midge::MidgeError>>(
+        &self,
+        query: &Query,
+        init: A,
+        step: impl FnMut(A, &[u8], &[u8]) -> Result<std::ops::ControlFlow<A, A>, E>,
+    ) -> Result<A, E> {
+        self.inner().try_fold_scan(query, init, step)
+    }
+
     pub fn set_conflict_policy(&mut self, policy: ConflictPolicy) {
         self.inner_mut().set_conflict_policy(policy);
     }

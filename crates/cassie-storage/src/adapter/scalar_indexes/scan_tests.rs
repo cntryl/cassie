@@ -263,3 +263,89 @@ fn should_stop_row_id_visits_at_the_controlled_cursor_boundary() {
     assert_eq!(ids, ["a"]);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_visit_the_same_row_ids_through_a_prepared_index_scan() {
+    // Arrange
+    let (midge, index) = fixture();
+    for id in ["a", "b", "c"] {
+        midge
+            .raw_put(StorageFamily::Data, &key(&index, id), b"")
+            .expect("store entry");
+    }
+    let controls = TestRequest::default();
+    let prepared = midge
+        .prepare_scalar_index_scan(&index)
+        .expect("prepared scan");
+    let requests = [
+        ScalarIndexScanRequest::default(),
+        ScalarIndexScanRequest {
+            limit: Some(0),
+            ..ScalarIndexScanRequest::default()
+        },
+    ];
+
+    for request in &requests {
+        // Act
+        let mut expected = Vec::new();
+        midge
+            .visit_scalar_index_ids(&index, request, &controls.context(), |id| {
+                expected.push(id);
+                Ok::<_, CassieError>(true)
+            })
+            .expect("ordinary visit");
+        let mut visited = Vec::new();
+        midge
+            .visit_prepared_scalar_index_ids(&prepared, request, &controls.context(), |id| {
+                visited.push(id);
+                Ok::<_, CassieError>(true)
+            })
+            .expect("prepared visit");
+
+        // Assert
+        assert_eq!(visited, expected);
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct VisitorStop(String);
+
+impl From<CassieError> for VisitorStop {
+    fn from(error: CassieError) -> Self {
+        Self(format!("storage: {error}"))
+    }
+}
+
+#[test]
+fn should_stop_an_index_visit_where_its_visitor_decides() {
+    // Arrange
+    let (midge, index) = fixture();
+    for id in ["a", "b", "c"] {
+        midge
+            .raw_put(StorageFamily::Data, &key(&index, id), b"")
+            .expect("store entry");
+    }
+    let controls = TestRequest::default();
+    let request = ScalarIndexScanRequest::default();
+
+    // Act
+    let mut stopped = Vec::new();
+    midge
+        .visit_scalar_index_ids(&index, &request, &controls.context(), |id| {
+            stopped.push(id);
+            Ok::<_, VisitorStop>(stopped.len() < 2)
+        })
+        .expect("stopped visit");
+    let mut failed = Vec::new();
+    let error = midge
+        .visit_scalar_index_ids(&index, &request, &controls.context(), |id| {
+            failed.push(id.clone());
+            Err::<bool, _>(VisitorStop(id))
+        })
+        .expect_err("visitor error");
+
+    // Assert
+    assert_eq!(stopped, ["a", "b"]);
+    assert_eq!(failed, ["a"]);
+    assert_eq!(error, VisitorStop("a".to_owned()));
+}

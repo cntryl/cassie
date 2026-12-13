@@ -1,6 +1,6 @@
 //! Immutable fingerprint indexes whose values retain leased semantic records.
 use std::collections::{hash_map::RandomState, HashMap};
-use std::hash::{BuildHasher, Hash};
+use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 use std::mem::size_of;
 
 use crate::app::CassieError;
@@ -13,6 +13,30 @@ pub(crate) use entry::Entry;
 use entry::{OccupiedEntry, VacantEntry};
 pub(crate) use ordered::OrderedEntries;
 
+/// Passes a key's fingerprint through as its bucket hash. The fingerprint is
+/// already the randomly seeded `hasher` output, so hashing it again would only
+/// repeat the work.
+#[derive(Default)]
+struct Fingerprint(u64);
+
+impl Hasher for Fingerprint {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
+        }
+    }
+
+    fn write_u64(&mut self, fingerprint: u64) {
+        self.0 = fingerprint;
+    }
+}
+
+type Buckets<K, V> = HashMap<u64, Bucket<K, V>, BuildHasherDefault<Fingerprint>>;
+
 #[derive(Debug)]
 struct Bucket<K, V> {
     values: Vec<(K, V)>,
@@ -21,7 +45,7 @@ struct Bucket<K, V> {
 
 #[derive(Debug)]
 pub(crate) struct KeyedMap<K, V> {
-    buckets: HashMap<u64, Bucket<K, V>>,
+    buckets: Buckets<K, V>,
     memory: Option<QueryMemoryReservation>,
     prepaid: Option<(usize, QueryMemoryReservation)>,
     hasher: RandomState,
@@ -31,7 +55,7 @@ pub(crate) struct KeyedMap<K, V> {
 impl<K, V> Default for KeyedMap<K, V> {
     fn default() -> Self {
         Self {
-            buckets: HashMap::new(),
+            buckets: Buckets::default(),
             memory: None,
             prepaid: None,
             hasher: RandomState::new(),
@@ -43,7 +67,7 @@ impl<K, V> Default for KeyedMap<K, V> {
 impl<K: Eq + Hash, V> KeyedMap<K, V> {
     pub(crate) fn new(controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
         Ok(Self {
-            buckets: HashMap::new(),
+            buckets: Buckets::default(),
             memory: controls
                 .map(|controls| controls.reserve_query_memory(0))
                 .transpose()?,
@@ -108,7 +132,7 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
             .as_ref()
             .map(|memory| memory.try_sibling(bound))
             .transpose()?;
-        let mut replacement = HashMap::new();
+        let mut replacement = Buckets::default();
         replacement
             .try_reserve(needed)
             .map_err(|error| allocation(&error))?;

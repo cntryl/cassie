@@ -78,6 +78,7 @@ pub mod copy_decode;
 #[doc(hidden)]
 pub mod enum_parameters;
 mod error;
+mod feedback_pending;
 pub mod network_sessions;
 mod session;
 mod session_objects;

@@ -48,10 +48,17 @@ impl JoinRows {
         right: &BatchRow,
         build: impl FnOnce() -> Result<Option<BatchRow>, QueryError>,
     ) -> Result<bool, QueryError> {
+        self.try_push_joined(&[left, right], build)
+    }
+
+    /// [`Self::try_push_combined`] for a row combined from every row of `rows`.
+    pub(super) fn try_push_joined(
+        &mut self,
+        rows: &[&BatchRow],
+        build: impl FnOnce() -> Result<Option<BatchRow>, QueryError>,
+    ) -> Result<bool, QueryError> {
         check_timeout(&self.controls)?;
-        let candidate_memory = self
-            .memory
-            .try_sibling(combined_payload_bytes(left, right)?)?;
+        let candidate_memory = self.memory.try_sibling(combined_payload_bytes(rows)?)?;
         let candidate = build()?;
         check_timeout(&self.controls)?;
         let Some(candidate) = candidate else {
@@ -79,25 +86,31 @@ pub(in crate::executor::execution) fn combined_row_bytes(
     left: &BatchRow,
     right: &BatchRow,
 ) -> Result<usize, CassieError> {
-    add(size_of::<BatchRow>(), combined_payload_bytes(left, right)?)
+    add(
+        size_of::<BatchRow>(),
+        combined_payload_bytes(&[left, right])?,
+    )
 }
 
-fn combined_payload_bytes(left: &BatchRow, right: &BatchRow) -> Result<usize, CassieError> {
-    let entries = add(left.entries().len(), right.entries().len())?;
-    let aliases = add(left.aliases().len(), right.aliases().len())?;
+fn combined_payload_bytes(rows: &[&BatchRow]) -> Result<usize, CassieError> {
+    let (mut entries, mut aliases) = (0, 0);
+    for row in rows {
+        entries = add(entries, row.entries().len())?;
+        aliases = add(aliases, row.aliases().len())?;
+    }
     let mut names = 0;
     let mut bytes = add(
         mul(entries, size_of::<(String, Value)>())?,
         mul(aliases, size_of::<(String, usize)>())?,
     )?;
-    for row in [left, right] {
+    for row in rows {
         bytes = add(bytes, entries_heap(row)?)?;
         names = add(names, row_names_bytes(row)?)?;
     }
     bytes = add(bytes, lookup_bytes(add(entries, aliases)?, names)?)?;
-    if !left.data_types().is_empty() || !right.data_types().is_empty() {
+    if rows.iter().any(|row| !row.data_types().is_empty()) {
         bytes = add(bytes, type_arc_bytes(entries)?)?;
-        for row in [left, right] {
+        for row in rows {
             for data_type in row.data_types().iter().take(row.entries().len()) {
                 bytes = add(bytes, data_type_clone_bytes(data_type)?)?;
             }

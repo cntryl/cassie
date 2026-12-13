@@ -459,6 +459,16 @@ pub fn parameter_from_text(
     Some(parsed)
 }
 
+/// A stored DATE column text as its typed value, exactly as [`column_value`]
+/// reads it from a JSON string.
+#[must_use]
+pub fn date_column_value(text: &str) -> Option<TypedValue> {
+    crate::types::temporal::parse_date(text)
+        .ok()
+        .map(|date| TypedValue::Date(legacy_days(date)))
+        .or_else(|| parse_text(ExtendedType::Date, text, temporal::default_session()).ok())
+}
+
 /// Reads a stored `date`/`time`/`timestamp` column value natively; the
 /// fixed-width canonical forms take a fast path.
 #[must_use]
@@ -469,10 +479,7 @@ pub fn column_value(
     use crate::types::DataType;
     let text = value.as_str()?;
     match data_type {
-        DataType::Date => crate::types::temporal::parse_date(text)
-            .ok()
-            .map(|date| TypedValue::Date(legacy_days(date)))
-            .or_else(|| parse_text(ExtendedType::Date, text, temporal::default_session()).ok()),
+        DataType::Date => date_column_value(text),
         DataType::Time => crate::types::temporal::parse_time(text)
             .ok()
             .map(|time| TypedValue::Time(legacy_micros(time)))

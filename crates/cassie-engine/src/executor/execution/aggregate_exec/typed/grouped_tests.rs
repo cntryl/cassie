@@ -97,14 +97,32 @@ fn should_keep_peak_query_memory_independent_of_input_rows_with_constant_groups(
 #[test]
 fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
     // Arrange
+    // Enough groups that the kernel's peak clears its one-batch admission floor,
+    // so one byte less is a memory refusal and not a decline.
+    const WIDE_GROUPS: usize = 512;
     let (cassie, session) = fixture();
-    insert_rows(
-        &cassie,
-        &session,
-        0..3 * crate::executor::batch::DEFAULT_BATCH_SIZE,
-    );
-    let needed = peak_for(&cassie, &session, SUMMARY);
+    cassie
+        .midge
+        .put_fresh_documents(
+            "facts",
+            (0..3 * crate::executor::batch::DEFAULT_BATCH_SIZE)
+                .map(|row| {
+                    (
+                        Some(format!("{row:08}")),
+                        serde_json::json!({"g": row % WIDE_GROUPS, "v": row, "f": row % 7}),
+                    )
+                })
+                .collect(),
+        )
+        .expect("rows");
     let plan = plan(&cassie, &session, SUMMARY);
+    let measured = controls(&cassie);
+    let rows = try_execute(&cassie, Some(&session), &plan, &[], &measured)
+        .expect("grouped run")
+        .expect("grouped kernel serves the query");
+    assert_eq!(rows.len(), WIDE_GROUPS);
+    drop(rows);
+    let needed = measured.peak_query_memory_bytes();
     let below = controls_with_budget(&cassie, needed - 1);
     let exact = controls_with_budget(&cassie, needed);
     // Act
@@ -116,7 +134,10 @@ fn should_admit_the_grouped_query_at_exactly_its_peak_bytes() {
         Err(QueryError::Cassie(CassieError::ResourceLimit(_)))
     ));
     assert_eq!(below.current_query_memory_bytes(), 0);
-    assert_eq!(admitted.expect("admitted").expect("served").len(), GROUPS);
+    assert_eq!(
+        admitted.expect("admitted").expect("served").len(),
+        WIDE_GROUPS
+    );
 }
 
 #[test]
@@ -566,5 +587,53 @@ fn should_preserve_the_session_in_an_ordered_aggregate_filter() {
             vec![Value::Int64(2), Value::Bool(true)],
         ]
     );
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_order_groups_that_pass_a_having_on_a_hidden_aggregate() {
+    // Arrange
+    let (cassie, session, _) = nullable_ordered_fixture();
+    let every = plan(
+        &cassie,
+        &session,
+        "SELECT g FROM facts GROUP BY g HAVING COUNT(*) >= 1 ORDER BY g DESC NULLS FIRST",
+    );
+    let repeated = plan(
+        &cassie,
+        &session,
+        "SELECT g FROM facts GROUP BY g HAVING COUNT(*) > 1 ORDER BY g",
+    );
+    let controls = controls(&cassie);
+
+    // Act
+    let every = try_execute(&cassie, Some(&session), &every, &[], &controls)
+        .expect("ordered having query")
+        .expect("typed grouped output");
+    let repeated = try_execute(&cassie, Some(&session), &repeated, &[], &controls)
+        .expect("filtered having query")
+        .expect("typed grouped output");
+
+    // Assert
+    let keys = |rows: &[BatchRow]| {
+        rows.iter()
+            .map(|row| {
+                row.entries()
+                    .iter()
+                    .map(|(_, value)| value.clone())
+                    .collect()
+            })
+            .collect::<Vec<Vec<Value>>>()
+    };
+    assert_eq!(
+        keys(&every),
+        [
+            vec![Value::Null],
+            vec![Value::Int64(2)],
+            vec![Value::Int64(1)]
+        ]
+    );
+    assert_eq!(keys(&repeated), [vec![Value::Int64(1)]]);
+    drop((every, repeated));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

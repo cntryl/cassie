@@ -84,6 +84,8 @@ mod exists_projection_phase;
 
 #[path = "source_phases.rs"]
 mod phases;
+#[path = "source_star_groups.rs"]
+mod star_groups;
 
 type SourceExecution = Result<(Vec<Batch>, Vec<String>), QueryError>;
 
@@ -483,8 +485,8 @@ use source_rows::{
     source_row_budget,
 };
 pub(super) use source_rows::{
-    combine_rows, qualify_row, row_lookup_columns, slice_rows, source_contains_lateral,
-    source_traversal,
+    combine_all, combine_rows, qualify_row, qualify_row_with, row_lookup_columns, slice_rows,
+    source_contains_lateral, source_traversal,
 };
 pub(super) use source_rows::{legacy_rollup_aggregate_alias, legacy_rollup_expression_key};
 
@@ -492,6 +494,9 @@ fn try_typed_aggregate(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    if let Some(rows) = aggregate_exec::typed::try_execute_star(env, plan)? {
+        return Ok(Some(rows));
+    }
     aggregate_exec::typed::try_execute(env.cassie, env.session, plan, env.params, env.controls)
 }
 
@@ -527,6 +532,11 @@ pub(super) fn execute_source_query_with_outer_row(
     if outer_row.is_none() {
         if let Some(rows) = try_typed_aggregate(env, plan)? {
             return Ok(super::owned_rows::OwnedRows::untracked(rows));
+        }
+    }
+    if outer_row.is_none() {
+        if let Some(rows) = star_groups::try_execute(env, plan, cte_context)? {
+            return Ok(rows);
         }
     }
     let loaded = source_vector_exact::load(env, plan, cte_context, outer_row)?;

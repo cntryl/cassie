@@ -67,6 +67,8 @@ pub struct Cassie {
     pub embedding_provider: Arc<dyn EmbeddingProvider>,
     pub(crate) runtime: Arc<RuntimeState>,
     pub(super) feedback_persistence_lock: Arc<Mutex<()>>,
+    /// Feedback changed by reads and not yet persisted; see `feedback_pending`.
+    pub(super) feedback_pending: Arc<Mutex<super::feedback_pending::PendingFeedback>>,
     pub(super) feedback_reconciliation_required: Arc<AtomicBool>,
     pub(super) normalized_vector_cache:
         Arc<Mutex<BTreeMap<NormalizedVectorCacheKey, Arc<NormalizedVectorCacheEntry>>>>,

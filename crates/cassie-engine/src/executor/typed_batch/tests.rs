@@ -19,6 +19,12 @@ mod null_safe;
 #[path = "tests/date_predicates.rs"]
 mod date_predicates;
 
+#[path = "tests/integer_filter.rs"]
+mod integer_filter;
+
+#[path = "tests/native_scalar.rs"]
+mod native_scalar;
+
 use super::TypedBatch;
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;

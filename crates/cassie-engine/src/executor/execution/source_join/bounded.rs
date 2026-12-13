@@ -1,9 +1,10 @@
 use super::{
     accounting, catalog, check_timeout, collection_join_columns, collection_scan_fields,
-    combine_rows, estimate_vectorized_join_bytes, filter, join_field_for_collection,
-    merge_join_keys, qualify_row, row_join_key, scan, BatchRow, CteContext, EquiJoinKeys, Expr,
-    JoinExecutionSpec, JoinKind, JoinResult, JoinRetentionContext, JoinRetentionPhase, JoinRows,
-    PendingJoinDiagnostic, QueryError, QuerySource, SourceExecutionEnv, Value,
+    combine_all, combine_rows, estimate_vectorized_join_bytes, filter, join_field_for_collection,
+    merge_join_keys, qualify_row, qualify_row_with, row_join_key, scan, BatchRow, CteContext,
+    EquiJoinKeys, Expr, JoinExecutionSpec, JoinKind, JoinResult, JoinRetentionContext,
+    JoinRetentionPhase, JoinRows, PendingJoinDiagnostic, QueryError, QuerySource,
+    SourceExecutionEnv, Value,
 };
 use crate::executor::semantic::SemanticKey;
 use crate::types::semantic_index::KeyedMap;
@@ -34,7 +35,7 @@ pub(in super::super) use selective::try_execute_selective_indexed_join;
 
 #[path = "bounded/chain.rs"]
 mod chain;
-pub(in super::super) use chain::try_execute_indexed_join_chain;
+pub(in super::super) use chain::{indexed_join_chain_anchors, try_execute_indexed_join_chain};
 
 #[cfg(test)]
 #[path = "bounded/tests.rs"]

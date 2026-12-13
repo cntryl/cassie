@@ -1,4 +1,5 @@
 use cntryl_midge::Query;
+use std::ops::ControlFlow;
 
 use crate::adapter::StorageRequestContext;
 use crate::catalog::IndexMeta;
@@ -13,6 +14,29 @@ use crate::adapter::key_encoding;
 #[cfg(test)]
 #[path = "scan_tests.rs"]
 mod tests;
+
+/// A scalar index resolved once for one statement snapshot.
+pub struct PreparedScalarIndexScan {
+    database: String,
+    index: IndexMeta,
+}
+
+/// Charges one index hit, validates its covering fields and passes its row ID on.
+fn id_hit<E: From<CassieError>>(
+    controls: &StorageRequestContext<'_>,
+    index: &IndexMeta,
+    key: &[u8],
+    raw_value: &[u8],
+    visit: &mut impl FnMut(String) -> Result<bool, E>,
+) -> Result<bool, E> {
+    let _memory =
+        controls.reserve_query_memory(scalar_index_hit_variable_bytes(key, raw_value)?)?;
+    let id = decode_scalar_index_id(index, key)?;
+    if !raw_value.is_empty() && !integer_covering_fields(raw_value) {
+        decode_covering_fields(raw_value)?;
+    }
+    visit(id)
+}
 
 impl Midge {
     ///
@@ -69,14 +93,51 @@ impl Midge {
         mut visit: impl FnMut(String) -> Result<bool, E>,
     ) -> Result<(), E> {
         self.visit_scalar_entries(index, request, controls, |index, key, raw_value| {
-            let _memory =
-                controls.reserve_query_memory(scalar_index_hit_variable_bytes(key, raw_value)?)?;
-            let id = decode_scalar_index_id(index, key)?;
-            if !raw_value.is_empty() && !integer_covering_fields(raw_value) {
-                decode_covering_fields(raw_value)?;
-            }
-            visit(id)
+            id_hit(controls, index, key, raw_value, &mut visit)
         })
+    }
+
+    /// Resolves `index` once for repeated [`Self::visit_prepared_scalar_index_ids`]
+    /// calls that read one statement snapshot, so each visit skips the name,
+    /// catalog and row-schema lookups.
+    ///
+    /// # Errors
+    /// Returns catalog, schema or unsupported-index errors.
+    #[doc(hidden)]
+    pub fn prepare_scalar_index_scan(
+        &self,
+        index: &IndexMeta,
+    ) -> Result<PreparedScalarIndexScan, CassieError> {
+        let collection = self.canonical_collection_name(&index.collection);
+        let tx = self.begin_data_readonly_tx_for(&collection)?;
+        let index = self.resolve_scalar_scan_index(index, &collection, &tx)?;
+        let database = crate::catalog::relation_database_name(&collection)
+            .unwrap_or_else(|| self.default_database.clone());
+        Ok(PreparedScalarIndexScan { database, index })
+    }
+
+    /// [`Self::visit_scalar_index_ids`] over an index resolved by
+    /// [`Self::prepare_scalar_index_scan`] for the same statement snapshot.
+    ///
+    /// # Errors
+    /// Returns index read, request-control, decoding, or visitor errors.
+    #[doc(hidden)]
+    pub fn visit_prepared_scalar_index_ids<E: From<CassieError>>(
+        &self,
+        prepared: &PreparedScalarIndexScan,
+        request: &ScalarIndexScanRequest,
+        controls: &StorageRequestContext<'_>,
+        mut visit: impl FnMut(String) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        check_controls(controls)?;
+        let tx = self.begin_database_readonly_tx(&prepared.database)?;
+        self.scan_resolved_entries(
+            &tx,
+            &prepared.index,
+            request,
+            controls,
+            |index, key, raw_value| id_hit(controls, index, key, raw_value, &mut visit),
+        )
     }
 
     fn visit_scalar_entries<E: From<CassieError>>(
@@ -84,33 +145,45 @@ impl Midge {
         index: &IndexMeta,
         request: &ScalarIndexScanRequest,
         controls: &StorageRequestContext<'_>,
-        mut visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
+        visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
     ) -> Result<(), E> {
         check_controls(controls)?;
         let collection = self.canonical_collection_name(&index.collection);
         let tx = self.begin_data_readonly_tx_for(&collection)?;
         let index = self.resolve_scalar_scan_index(index, &collection, &tx)?;
+        self.scan_resolved_entries(&tx, &index, request, controls, visit)
+    }
+
+    fn scan_resolved_entries<E: From<CassieError>>(
+        &self,
+        tx: &crate::adapter::AdapterTransaction,
+        index: &IndexMeta,
+        request: &ScalarIndexScanRequest,
+        controls: &StorageRequestContext<'_>,
+        mut visit: impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
+    ) -> Result<(), E> {
         if request.limit == Some(0) {
             return Ok(());
         }
 
-        let query = Self::scalar_index_query(&index, request)?;
-        let mut scan = tx.scan(&query).map_err(CassieError::from)?;
-        loop {
-            check_controls(controls)?;
-            let Some(entry) = scan.next() else {
-                break;
-            };
-            check_controls(controls)?;
-            let (key, raw_value) = entry.map_err(CassieError::from)?;
+        let query = Self::scalar_index_query(index, request)?;
+        check_controls(controls)?;
+        tx.try_fold_scan(&query, (), |(), key, raw_value| {
+            check_controls(controls).map_err(Folded::Storage)?;
             self.record_query_scan_entry();
             if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
-                return Err(CassieError::QueryCanceled.into());
+                return Err(Folded::Storage(CassieError::QueryCanceled));
             }
-            if !visit(&index, &key, &raw_value)? {
-                break;
-            }
-        }
+            Ok(if visit(index, key, raw_value).map_err(Folded::Visit)? {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            })
+        })
+        .map_err(|error| match error {
+            Folded::Storage(error) => E::from(error),
+            Folded::Visit(error) => error,
+        })?;
         check_controls(controls)?;
         Ok(())
     }
@@ -215,4 +288,16 @@ fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieErro
         return Err(CassieError::DeadlineExceeded);
     }
     Ok(())
+}
+
+/// A folded index scan's error: storage and controls, or the visitor's own.
+enum Folded<E> {
+    Storage(CassieError),
+    Visit(E),
+}
+
+impl<E> From<cntryl_midge::MidgeError> for Folded<E> {
+    fn from(error: cntryl_midge::MidgeError) -> Self {
+        Self::Storage(CassieError::from(error))
+    }
 }

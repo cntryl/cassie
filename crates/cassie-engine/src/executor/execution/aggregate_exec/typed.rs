@@ -6,7 +6,7 @@ use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan;
-use crate::executor::typed_batch::{check_controls, Cell, TypedBatch};
+use crate::executor::typed_batch::{check_controls, check_lane_controls, Cell, TypedBatch};
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
@@ -21,8 +21,13 @@ mod group_key;
 mod grouped;
 mod partials;
 mod predicate;
+mod star;
+mod star_groups;
 mod vector_waves;
 mod workers;
+
+pub(in crate::executor::execution) use star::try_execute as try_execute_star;
+pub(in crate::executor::execution) use star_groups::try_execute as try_execute_star_groups;
 
 pub(super) enum State {
     Boolean(BooleanState),
@@ -194,11 +199,11 @@ fn consume(
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     for lane in 0..batch.len() {
-        check_controls(controls)?;
+        check_lane_controls(controls, lane)?;
         let cell = column.map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
         state.update(cell)?;
         controls.aggregate_input_retained()?;
-        check_controls(controls)?;
+        check_lane_controls(controls, lane.saturating_add(1))?;
     }
     Ok(())
 }
@@ -216,6 +221,23 @@ fn consume_spec(
     } else {
         batch
     };
+    if let Some(expression) = spec.expression.as_ref() {
+        let (state, distinct) = (&mut spec.state, &mut spec.distinct);
+        let native = input.visit_native(controls, expression, params, |lane, cell| {
+            check_lane_controls(controls, lane)?;
+            if let Some(distinct) = distinct.as_mut() {
+                if !distinct.insert(cell, controls)? {
+                    return Ok(());
+                }
+            }
+            state.update(cell)?;
+            controls.aggregate_input_retained()?;
+            check_lane_controls(controls, lane.saturating_add(1))
+        })?;
+        if native {
+            return check_controls(controls);
+        }
+    }
     let projected;
     let (batch, column) = if let Some(expression) = spec.expression.as_ref() {
         projected = input.project(
@@ -233,7 +255,7 @@ fn consume_spec(
         (input, spec.column)
     };
     for lane in 0..batch.len() {
-        check_controls(controls)?;
+        check_lane_controls(controls, lane)?;
         let cell = column.map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
         if let Some(distinct) = spec.distinct.as_mut() {
             if !distinct.insert(cell, controls)? {
@@ -242,8 +264,9 @@ fn consume_spec(
         }
         spec.state.update(cell)?;
         controls.aggregate_input_retained()?;
-        check_controls(controls)?;
+        check_lane_controls(controls, lane.saturating_add(1))?;
     }
+    check_controls(controls)?;
     Ok(())
 }
 
@@ -622,6 +645,12 @@ fn eligible(plan: &LogicalPlan) -> bool {
         && plan.ctes.is_empty()
         && !plan.grouping_subtotal
         && (plan.having.is_none() || !plan.group_by.is_empty())
+        // The batch HAVING filter has no subquery resolver.
+        && plan.having.as_ref().is_none_or(|having| {
+            !having.any_descendant_or_self(&mut |node| {
+                matches!(node, Expr::Exists(_) | Expr::Subquery(_))
+            })
+        })
         && (plan.order.is_empty() || projected_group_order(plan))
         && plan.limit.is_none()
         && plan.offset.is_none()
@@ -635,8 +664,7 @@ fn projected_group_order(plan: &LogicalPlan) -> bool {
     let ([Expr::Column(key)], [order]) = (&plan.group_by[..], &plan.order[..]) else {
         return false;
     };
-    if plan.having.is_some()
-        || !matches!(&order.expr, Expr::Column(name) if name == key)
+    if !matches!(&order.expr, Expr::Column(name) if name == key)
         || !key
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
@@ -653,6 +681,14 @@ fn projected_group_order(plan: &LogicalPlan) -> bool {
         Some(SelectItem::Column { name, alias: None }) if name == key
     ) && matching.next().is_none()
 }
+
+#[cfg(test)]
+#[path = "typed/star_tests.rs"]
+mod star_tests;
+
+#[cfg(test)]
+#[path = "typed/star_groups_tests.rs"]
+mod star_groups_tests;
 
 #[cfg(test)]
 fn fold_sum(batch: &TypedBatch, controls: &QueryExecutionControls) -> Result<Value, QueryError> {

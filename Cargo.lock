@@ -1024,9 +1024,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge"
-version = "0.11.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5ba54e0bce00f9722b4f55a387e271d2db9d9a5f7183d0b1f180e4347a476e0"
+checksum = "2aca430ff04638ee981dc640c8a0757e0a12c7c1c1cfa13ff2321aea34259d53"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -1054,9 +1054,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-core"
-version = "0.11.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "730ecfc845a042c947ec1e48087c427aa4b45ef309985f1185a3574104157174"
+checksum = "799f5fc3a714787d4e2f90aa93a91d34ca22bdb13835232ee65b27e04fa7ada3"
 dependencies = [
  "bytes",
  "crc32c",
@@ -1073,9 +1073,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-durability"
-version = "0.11.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87e19123470f9ee1469ac24c7f9e889e7f27d4f89def5e7a0410de0a2898ab79"
+checksum = "05d595248fa14e94d6ad27fbfdd0ad11784a9b896dabc71975f50b7334d1eca5"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -1101,9 +1101,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-storage"
-version = "0.11.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f033c01fc6214ca0c452889f0ba3d0ddcbc393556fea9c7f716450d5f1d87f0"
+checksum = "83001ace46d5e0b08d52d582c9c057d224ec61a37e2be3f54a5e22cbf9e8c627"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -1135,9 +1135,9 @@ dependencies = [
 
 [[package]]
 name = "cntryl-midge-table"
-version = "0.11.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8626e28e8f60c6e7c492ecc429a06603554f3747c1a3408214f1b7d3368fe35"
+checksum = "901ccb22a6987220acba3a37a52c3622a792744fadc06188a2ab41a9dabf086a"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -3947,7 +3947,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

@@ -498,7 +498,9 @@ mod scalar_indexes;
 pub use scalar_indexes::exact_jsonb_index_key;
 pub use scalar_indexes::{canonical_field_value, index_key_field_value};
 mod storage_config;
-pub use scalar_indexes::{ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest};
+pub use scalar_indexes::{
+    PreparedScalarIndexScan, ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest,
+};
 mod namespaces;
 mod scan_types;
 mod schema_cleanup;
@@ -518,7 +520,9 @@ mod row_id;
 mod schema_ops_tests;
 mod sequences;
 mod streaming_scans;
-pub use streaming_scans::{AccountedDocument, AccountedDocumentPage, MidgeRowCursor, RowTraversal};
+pub use streaming_scans::{
+    AccountedDocument, AccountedDocumentPage, LanePage, MidgeRowCursor, RowTraversal,
+};
 pub mod time_series_indexes;
 mod vector_indexes;
 pub use vector_indexes::PersistedIvfFlatTrainingSnapshot;

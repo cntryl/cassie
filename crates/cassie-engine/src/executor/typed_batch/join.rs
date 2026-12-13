@@ -2,12 +2,23 @@
 use crate::types::semantic_index::KeyedMap;
 use std::mem::size_of;
 
-use super::{check_controls, invalid, Column, QueryError, TypedBatch};
-use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
+use super::{check_controls, check_lane_controls, invalid, Column, QueryError, TypedBatch};
+use crate::executor::retained_memory::{add, data_type_clone_bytes, hash_table_bytes, mul};
 use crate::executor::semantic::SemanticValue;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::{DataType, Value};
+
+type Semantic = KeyedMap<SemanticValue, (usize, usize)>;
+type Integers = std::collections::HashMap<i64, (usize, usize)>;
+
+/// Each distinct build key's first and last lane; `next` chains the rest.
+enum Index {
+    Semantic(Semantic),
+    /// Integer build keys compared exactly with NULL never equal: an integer
+    /// probe key finds its lanes without building a semantic key.
+    Integer(Integers),
+}
 
 #[derive(Clone, Copy)]
 enum NullEquality {
@@ -27,7 +38,10 @@ pub(crate) struct HashJoinBuild<'a> {
     domain: NumericComparisonDomain,
     null_equality: NullEquality,
     controls: QueryExecutionControls,
-    build: KeyedMap<SemanticValue, (usize, usize)>,
+    build: Index,
+    /// The semantic index of an integer build, made on the first probe whose
+    /// key is not an integer.
+    semantic: std::cell::OnceCell<(Semantic, QueryMemoryReservation)>,
     next: Vec<Option<usize>>,
     build_rows: usize,
     _memory: QueryMemoryReservation,
@@ -129,30 +143,58 @@ impl<'a> HashJoinBuild<'a> {
         // One key is normalized at a time. This live scratch reservation also
         // covers temporary FLOAT8 integer formatting before the inline semantic key.
         let bytes = add(64, mul(right.len(), size_of::<Option<usize>>())?)?;
-        let memory = controls.reserve_query_memory(bytes)?;
-        let mut build = KeyedMap::<SemanticValue, (usize, usize)>::with_prepaid_capacity(
-            controls,
-            right.len(),
-        )?;
+        let mut memory = controls.reserve_query_memory(bytes)?;
+        let integer = domain == NumericComparisonDomain::Exact
+            && matches!(null_equality, NullEquality::Distinct)
+            && right.schema().get(right_key).is_some_and(|(_, data_type)| {
+                matches!(
+                    data_type,
+                    DataType::SmallInt | DataType::Int | DataType::BigInt
+                )
+            });
         let mut next = Vec::new();
         next.try_reserve_exact(right.len())
             .map_err(|error| allocation_error(&error))?;
         next.resize(right.len(), None);
         let mut build_rows = 0;
-        for lane in 0..right.len() {
-            check_controls(controls)?;
-            build_probe(lane)?;
-            check_controls(controls)?;
-            if let Some(key) = key(right.cell(right_key, lane)?, domain, null_equality)? {
-                build_rows += 1;
-                if let Some((_, tail)) = build.get_mut(&key) {
-                    next[*tail] = Some(lane);
-                    *tail = lane;
-                } else {
-                    build.insert(key, (lane, lane))?;
+        let (build, memory) = if integer {
+            memory.try_grow(hash_table_bytes::<(i64, (usize, usize))>(right.len())?)?;
+            let mut map = Integers::default();
+            map.try_reserve(right.len())
+                .map_err(|error| allocation_error(&error))?;
+            for lane in 0..right.len() {
+                check_lane_controls(controls, lane)?;
+                build_probe(lane)?;
+                check_lane_controls(controls, lane.saturating_add(1))?;
+                if let Some(key) = integer_key(right.cell(right_key, lane)?) {
+                    build_rows += 1;
+                    map.entry(key)
+                        .and_modify(|(_, tail)| {
+                            next[*tail] = Some(lane);
+                            *tail = lane;
+                        })
+                        .or_insert((lane, lane));
                 }
             }
-        }
+            (Index::Integer(map), memory)
+        } else {
+            let mut build = Semantic::with_prepaid_capacity(controls, right.len())?;
+            for lane in 0..right.len() {
+                check_lane_controls(controls, lane)?;
+                build_probe(lane)?;
+                check_lane_controls(controls, lane.saturating_add(1))?;
+                if let Some(key) = key(right.cell(right_key, lane)?, domain, null_equality)? {
+                    build_rows += 1;
+                    if let Some((_, tail)) = build.get_mut(&key) {
+                        next[*tail] = Some(lane);
+                        *tail = lane;
+                    } else {
+                        build.insert(key, (lane, lane))?;
+                    }
+                }
+            }
+            (Index::Semantic(build), memory)
+        };
         Ok(Self {
             right,
             right_key,
@@ -160,6 +202,7 @@ impl<'a> HashJoinBuild<'a> {
             null_equality,
             controls: controls.clone(),
             build,
+            semantic: std::cell::OnceCell::new(),
             next,
             build_rows,
             _memory: memory,
@@ -168,6 +211,45 @@ impl<'a> HashJoinBuild<'a> {
 
     pub(crate) const fn build_rows(&self) -> usize {
         self.build_rows
+    }
+
+    /// The first build lane whose key equals the probe `cell`.
+    fn head(&self, cell: super::Cell<'_>) -> Result<Option<usize>, QueryError> {
+        let semantic = match &self.build {
+            Index::Semantic(build) => build,
+            Index::Integer(build) => {
+                if let Some(key) = integer_key(cell) {
+                    return Ok(build.get(&key).map(|(head, _)| *head));
+                }
+                if matches!(cell, super::Cell::Null | super::Cell::Scalar(Value::Null)) {
+                    return Ok(None);
+                }
+                self.semantic_index()?
+            }
+        };
+        Ok(key(cell, self.domain, self.null_equality)?
+            .and_then(|key| semantic.get(&key).map(|(head, _)| *head)))
+    }
+
+    fn semantic_index(&self) -> Result<&Semantic, QueryError> {
+        if self.semantic.get().is_none() {
+            let memory = self.controls.reserve_query_memory(0)?;
+            let mut build = Semantic::with_prepaid_capacity(&self.controls, self.right.len())?;
+            for lane in 0..self.right.len() {
+                check_lane_controls(&self.controls, lane)?;
+                let cell = self.right.cell(self.right_key, lane)?;
+                if let Some(key) = key(cell, self.domain, self.null_equality)? {
+                    if build.get(&key).is_none() {
+                        build.insert(key, (lane, lane))?;
+                    }
+                }
+            }
+            self.semantic.get_or_init(|| (build, memory));
+        }
+        self.semantic
+            .get()
+            .map(|(build, _)| build)
+            .ok_or_else(|| invalid("typed join semantic index is missing"))
     }
 
     pub(crate) fn probe_batch<'build>(
@@ -222,14 +304,9 @@ impl<'a> HashJoinBuild<'a> {
             .map_err(|error| allocation_error(&error))?;
         while left.len() < count && cursor.left_lane < left_batch.len() {
             probe();
-            check_controls(&self.controls)?;
+            check_lane_controls(&self.controls, cursor.left_lane)?;
             if !cursor.probing {
-                cursor.right_lane = key(
-                    left_batch.cell(left_key, cursor.left_lane)?,
-                    self.domain,
-                    self.null_equality,
-                )?
-                .and_then(|key| self.build.get(&key).map(|(head, _)| *head));
+                cursor.right_lane = self.head(left_batch.cell(left_key, cursor.left_lane)?)?;
                 cursor.probing = true;
                 cursor.matched = cursor.right_lane.is_some();
             }
@@ -289,6 +366,13 @@ pub(crate) fn supports_keys(left: &TypedBatch, right: &TypedBatch, keys: (usize,
     domains.is_some_and(|((_, left), (_, right))| {
         super::capability::join_keys(left, right) == super::capability::Capability::NativeTyped
     })
+}
+
+fn integer_key(cell: super::Cell<'_>) -> Option<i64> {
+    match cell {
+        super::Cell::Integer(value) | super::Cell::Scalar(&Value::Int64(value)) => Some(value),
+        _ => None,
+    }
 }
 
 fn key(

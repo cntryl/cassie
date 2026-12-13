@@ -66,3 +66,67 @@ fn should_leave_empty_with_multi_entry_rows_on_the_existing_lookup_path() {
     assert_eq!(many.get("a"), Some(&Value::Int64(1)));
     assert!(many.lookup_initialized());
 }
+
+#[test]
+fn should_resolve_exact_names_before_qualified_candidates() {
+    // Arrange
+    let row = BatchRow::with_aliases(
+        vec![
+            ("t.a".into(), Value::Int64(1)),
+            ("a".into(), Value::Int64(2)),
+            ("t.a".into(), Value::Int64(3)),
+            ("b".into(), Value::Int64(4)),
+        ],
+        vec![("b".into(), 0), ("c".into(), 2)],
+    );
+    let outer = Arc::new(BatchRow::new(vec![("u.d".into(), Value::Int64(9))]));
+    let scoped = BatchRow::new(vec![("d".into(), Value::Int64(5))]).with_outer_scope(outer);
+
+    // Act
+    let resolved = ["t.a", "a", "b", "c", "\"a\"", "T.A", "missing"].map(|name| row.get(name));
+
+    // Assert
+    assert_eq!(
+        resolved,
+        [
+            Some(&Value::Int64(1)),
+            Some(&Value::Int64(2)),
+            Some(&Value::Int64(4)),
+            Some(&Value::Int64(3)),
+            Some(&Value::Int64(2)),
+            None,
+            None,
+        ]
+    );
+    assert_eq!(scoped.get("d"), Some(&Value::Int64(5)));
+    assert_eq!(scoped.get("u.d"), Some(&Value::Int64(9)));
+}
+
+#[test]
+fn should_build_an_aliased_row_lookup_on_its_first_named_read() {
+    // Arrange
+    let row = BatchRow::with_aliases(
+        vec![
+            ("u.id".into(), Value::Int64(1)),
+            ("u.id".into(), Value::Int64(2)),
+            ("p.code".into(), Value::String("read".into())),
+        ],
+        vec![("id".into(), 1), ("code".into(), 2)],
+    );
+    let built_before_read = row.lookup_initialized();
+
+    // Act
+    let values = [row.get("u.id"), row.get("id"), row.get("code")];
+
+    // Assert
+    assert!(!built_before_read);
+    assert_eq!(
+        values,
+        [
+            Some(&Value::Int64(1)),
+            Some(&Value::Int64(2)),
+            Some(&Value::String("read".into()))
+        ]
+    );
+    assert!(row.lookup_initialized());
+}

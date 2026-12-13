@@ -206,8 +206,72 @@ fn should_take_the_kernel_only_for_integer_range_predicates() {
     let eligible = integer_filter::compile(&source, &between(10, 20, false, false), &[]);
     let float_literal = integer_filter::compile(&source, &float, &[]);
     let or = integer_filter::compile(&source, &disjunction, &[]);
+    let not = integer_filter::compile(
+        &source,
+        &Expr::Not {
+            expr: Box::new(between(10, 20, false, false)),
+        },
+        &[],
+    );
 
     // Assert
-    assert!(eligible.is_some());
-    assert!(float_literal.is_none() && or.is_none());
+    assert!(eligible.is_some() && or.is_some());
+    assert!(float_literal.is_none() && not.is_none());
+}
+
+#[test]
+fn should_select_either_threshold_and_skip_lanes_unknown_on_both_sides() {
+    // Arrange
+    let controls = super::controls();
+    let source = batch(&controls);
+    let expression = compare(
+        compare(column("day"), BinaryOp::Gte, int(30)),
+        BinaryOp::Or,
+        compare(column("qty"), BinaryOp::Gte, int(5)),
+    );
+
+    // Act
+    let lanes = selected(&source, &expression);
+
+    // Assert
+    assert_eq!(lanes, [3, 4, 5]);
+}
+
+#[test]
+fn should_select_true_disjuncts_even_when_the_other_side_is_null() {
+    // Arrange
+    let controls = super::controls();
+    let source = batch(&controls);
+    let expression = compare(
+        compare(column("day"), BinaryOp::Eq, int(20)),
+        BinaryOp::Or,
+        compare(column("qty"), BinaryOp::Eq, int(2)),
+    );
+
+    // Act
+    let lanes = selected(&source, &expression);
+
+    // Assert
+    assert_eq!(lanes, [1, 2]);
+}
+
+#[test]
+fn should_nest_conjunctions_inside_disjunctions() {
+    // Arrange
+    let controls = super::controls();
+    let source = batch(&controls);
+    let expression = compare(
+        and(
+            between(10, 20, false, false),
+            compare(column("qty"), BinaryOp::Lt, int(3)),
+        ),
+        BinaryOp::Or,
+        compare(column("day"), BinaryOp::Eq, int(i64::MAX)),
+    );
+
+    // Act
+    let lanes = selected(&source, &expression);
+
+    // Assert
+    assert_eq!(lanes, [0, 5]);
 }

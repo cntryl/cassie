@@ -1,12 +1,15 @@
-//! Vectorized selection for conjunctions of integer range predicates.
+//! Vectorized selection for `AND`/`OR` trees of integer range predicates.
 //!
-//! A predicate qualifies when every `AND`ed leaf compares one SQL integer
-//! column with an integer literal or parameter (`=`, `<>`, `<`, `<=`, `>`,
-//! `>=`, with the literal on either side) or is a `BETWEEN` over such
-//! operands. Each leaf becomes an inclusive range, possibly negated. A lane
-//! is selected only when every leaf is TRUE, so a NULL lane never matches,
-//! exactly as the scalar interpreter's three-valued result is filtered.
-//! Anything else returns `None` and keeps the interpreter.
+//! A predicate qualifies when every leaf compares one SQL integer column
+//! with an integer literal or parameter (`=`, `<>`, `<`, `<=`, `>`, `>=`,
+//! with the literal on either side) or is a `BETWEEN` over such operands,
+//! and leaves combine only through `AND` and `OR`. Each leaf becomes an
+//! inclusive range, possibly negated, that is TRUE only for a non-NULL lane.
+//! A filter keeps exactly the TRUE lanes, and under three-valued logic
+//! `AND` is TRUE iff both sides are TRUE and `OR` iff either side is, so
+//! plain boolean evaluation of "is TRUE" matches the scalar interpreter.
+//! `NOT` would map UNKNOWN to UNKNOWN, not to TRUE, so it is declined, as
+//! is anything else; the interpreter then keeps the filter.
 
 use super::validity::Validity;
 use super::TypedBatch;
@@ -34,22 +37,77 @@ impl IntegerRange<'_> {
     }
 }
 
-/// The ranges of `expression` over `batch`, or `None` when any leaf falls
-/// outside the supported forms.
+/// A compiled predicate: whether it is TRUE for a lane.
+pub(super) enum IntegerPredicate<'a> {
+    /// Every range is TRUE (a flattened conjunction of leaves).
+    All(Vec<IntegerRange<'a>>),
+    /// Every branch is TRUE.
+    Both(Box<IntegerPredicate<'a>>, Box<IntegerPredicate<'a>>),
+    /// Either branch is TRUE.
+    Either(Box<IntegerPredicate<'a>>, Box<IntegerPredicate<'a>>),
+}
+
+impl IntegerPredicate<'_> {
+    fn is_true(&self, position: usize) -> bool {
+        match self {
+            Self::All(ranges) => ranges.iter().all(|range| range.matches(position)),
+            Self::Both(left, right) => left.is_true(position) && right.is_true(position),
+            Self::Either(left, right) => left.is_true(position) || right.is_true(position),
+        }
+    }
+}
+
+/// The predicate tree of `expression` over `batch`, or `None` when any part
+/// falls outside the supported forms.
 pub(super) fn compile<'a>(
     batch: &'a TypedBatch,
     expression: &Expr,
     params: &[Value],
-) -> Option<Vec<IntegerRange<'a>>> {
-    let mut ranges = Vec::new();
-    collect(batch, expression, params, &mut ranges).then_some(ranges)
+) -> Option<IntegerPredicate<'a>> {
+    match expression {
+        Expr::Binary {
+            left,
+            op: BinaryOp::Or,
+            right,
+        } => Some(IntegerPredicate::Either(
+            Box::new(compile(batch, left, params)?),
+            Box::new(compile(batch, right, params)?),
+        )),
+        Expr::Binary {
+            left,
+            op: BinaryOp::And,
+            right,
+        } if contains_or(left) || contains_or(right) => Some(IntegerPredicate::Both(
+            Box::new(compile(batch, left, params)?),
+            Box::new(compile(batch, right, params)?),
+        )),
+        _ => {
+            let mut ranges = Vec::new();
+            collect(batch, expression, params, &mut ranges).then_some(IntegerPredicate::All(ranges))
+        }
+    }
 }
 
-/// Whether every range selects the lane at `position`.
-pub(super) fn selects(ranges: &[IntegerRange<'_>], position: usize) -> bool {
-    ranges.iter().all(|range| range.matches(position))
+/// Whether the predicate is TRUE for the lane at `position`.
+pub(super) fn selects(predicate: &IntegerPredicate<'_>, position: usize) -> bool {
+    predicate.is_true(position)
 }
 
+fn contains_or(expression: &Expr) -> bool {
+    match expression {
+        Expr::Binary {
+            op: BinaryOp::Or, ..
+        } => true,
+        Expr::Binary {
+            left,
+            op: BinaryOp::And,
+            right,
+        } => contains_or(left) || contains_or(right),
+        _ => false,
+    }
+}
+
+/// Collects a conjunction of leaves; `OR` inside it is not a leaf.
 fn collect<'a>(
     batch: &'a TypedBatch,
     expression: &Expr,

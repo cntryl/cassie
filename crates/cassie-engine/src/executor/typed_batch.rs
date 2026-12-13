@@ -195,6 +195,24 @@ pub(super) fn invalid(message: &str) -> QueryError {
     QueryError::General(format!("invalid typed batch: {message}"))
 }
 
+/// Lanes between deadline checks in per-lane loops.
+const DEADLINE_CHECK_LANES: usize = 256;
+
+/// Per-lane interruption check: cancellation on every lane, the deadline (a
+/// clock read) every `DEADLINE_CHECK_LANES` lanes, starting with the first.
+pub(super) fn check_lane_controls(
+    controls: &QueryExecutionControls,
+    lane: usize,
+) -> Result<(), QueryError> {
+    if controls.is_canceled() {
+        Err(CassieError::QueryCanceled.into())
+    } else if lane.is_multiple_of(DEADLINE_CHECK_LANES) && controls.is_timed_out() {
+        Err(CassieError::DeadlineExceeded.into())
+    } else {
+        Ok(())
+    }
+}
+
 pub(super) fn check_controls(controls: &QueryExecutionControls) -> Result<(), QueryError> {
     if controls.is_canceled() {
         Err(CassieError::QueryCanceled.into())

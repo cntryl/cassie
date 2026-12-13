@@ -6,7 +6,7 @@ use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan;
-use crate::executor::typed_batch::{check_controls, Cell, TypedBatch};
+use crate::executor::typed_batch::{check_controls, check_lane_controls, Cell, TypedBatch};
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
@@ -194,11 +194,11 @@ fn consume(
     controls: &QueryExecutionControls,
 ) -> Result<(), QueryError> {
     for lane in 0..batch.len() {
-        check_controls(controls)?;
+        check_lane_controls(controls, lane)?;
         let cell = column.map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
         state.update(cell)?;
         controls.aggregate_input_retained()?;
-        check_controls(controls)?;
+        check_lane_controls(controls, lane.saturating_add(1))?;
     }
     Ok(())
 }
@@ -233,7 +233,7 @@ fn consume_spec(
         (input, spec.column)
     };
     for lane in 0..batch.len() {
-        check_controls(controls)?;
+        check_lane_controls(controls, lane)?;
         let cell = column.map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
         if let Some(distinct) = spec.distinct.as_mut() {
             if !distinct.insert(cell, controls)? {
@@ -242,8 +242,9 @@ fn consume_spec(
         }
         spec.state.update(cell)?;
         controls.aggregate_input_retained()?;
-        check_controls(controls)?;
+        check_lane_controls(controls, lane.saturating_add(1))?;
     }
+    check_controls(controls)?;
     Ok(())
 }
 

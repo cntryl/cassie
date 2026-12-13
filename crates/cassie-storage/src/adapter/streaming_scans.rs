@@ -158,6 +158,8 @@ pub struct MidgeRowCursor {
     storage: CursorStorage,
     collection: String,
     pruning: Option<super::ColumnPruning>,
+    /// The integer lane proof, resolved once: schema and projection are fixed.
+    lane_selection: projection::LaneSelection,
 }
 
 impl std::fmt::Debug for MidgeRowCursor {
@@ -512,6 +514,7 @@ impl Midge {
             storage: CursorStorage::new(column_store, traversal),
             collection,
             pruning: None,
+            lane_selection: projection::LaneSelection::Unresolved,
         })
     }
 

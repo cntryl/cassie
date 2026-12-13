@@ -72,10 +72,32 @@ impl MidgeRowCursor {
         let Some(fields) = self.projection.as_ref() else {
             return Ok(None);
         };
-        let integers = projection::PageIntegers::default();
-        let Some(selection) = integers.selection(&self.row_schema, fields) else {
-            return Ok(None);
+        let resolved = match std::mem::take(&mut self.lane_selection) {
+            projection::LaneSelection::Unresolved => {
+                projection::Selection::resolve(&self.row_schema, fields).map_or(
+                    projection::LaneSelection::Declined,
+                    projection::LaneSelection::Proven,
+                )
+            }
+            resolved => resolved,
         };
+        let result = match &resolved {
+            projection::LaneSelection::Proven(selection) => {
+                self.read_integer_lanes(midge, limit, controls, selection)
+            }
+            _ => Ok(None),
+        };
+        self.lane_selection = resolved;
+        result
+    }
+
+    fn read_integer_lanes(
+        &mut self,
+        midge: &Midge,
+        limit: usize,
+        controls: &StorageRequestContext<'_>,
+        selection: &projection::Selection,
+    ) -> Result<Option<IntegerLanePage>, CassieError> {
         let width = selection.len();
         let names = selection
             .names(&self.row_schema)

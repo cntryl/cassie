@@ -8,7 +8,7 @@ use cassie_core::types::DataType;
 use cassie_sql::column_identifier::ColumnIdentifierPath;
 use serde_json::{Map, Value};
 
-use crate::row_blob::{Cursor, RowSchema, FORMAT_VERSION, MAGIC, TYPE_I64, TYPE_NULL};
+use crate::row_blob::{RowSchema, FORMAT_VERSION, MAGIC, TYPE_I64, TYPE_NULL};
 
 #[cfg(test)]
 mod tests;
@@ -50,14 +50,25 @@ impl PageIntegers {
     }
 }
 
+/// The cursor's integer lane proof, resolved on first use.
+#[derive(Default)]
+pub(super) enum LaneSelection {
+    #[default]
+    Unresolved,
+    Declined,
+    Proven(Selection),
+}
+
 pub(super) struct Selection {
     positions: [usize; MAX_SELECTED],
     len: usize,
     presence: [u8; MAX_FIELDS / 8],
+    /// The exact frame header every proven row carries, up to the directory.
+    header: Vec<u8>,
 }
 
 impl Selection {
-    fn resolve(schema: &RowSchema, projection: &HashSet<String>) -> Option<Self> {
+    pub(super) fn resolve(schema: &RowSchema, projection: &HashSet<String>) -> Option<Self> {
         #[cfg(test)]
         COMPILES.set(COMPILES.get() + 1);
 
@@ -73,6 +84,7 @@ impl Selection {
             positions: [0; MAX_SELECTED],
             len: 0,
             presence: [0; MAX_FIELDS / 8],
+            header: Vec::new(),
         };
         for (index, field) in schema.fields.iter().enumerate() {
             if field.retired
@@ -99,6 +111,7 @@ impl Selection {
         if selection.len != projection.len() || keys.windows(2).any(|pair| pair[0] == pair[1]) {
             return None;
         }
+        selection.header = frame_header(schema, selection.presence)?;
         Some(selection)
     }
 
@@ -135,27 +148,16 @@ impl Selection {
         schema: &RowSchema,
         raw: &[u8],
     ) -> Option<[i64; MAX_SELECTED]> {
-        let mut frame = Cursor::new(raw);
-        frame.expect_bytes(MAGIC).ok()?;
-        let count = u32::try_from(schema.fields.len()).ok()?;
-        let bitmap = schema.fields.len().div_ceil(8);
-        if frame.read_u8().ok()? != FORMAT_VERSION
-            || frame.read_u32().ok()? != schema.schema_version
-            || frame.read_u32().ok()? != count
-            || frame.read_u32().ok()? != count.div_ceil(8)
-            || frame.read_exact(bitmap).ok()? != self.presence.get(..bitmap)?
-            || frame.read_exact(bitmap).ok()?.iter().any(|byte| *byte != 0)
-            || frame.read_u32().ok()? != count
-        {
-            return None;
-        }
+        // One comparison proves magic, version, schema version, field
+        // counts, full presence and an all-clear NULL bitmap.
+        let frame = raw.strip_prefix(self.header.as_slice())?;
 
         // Strict field order and contiguous ranges prove the complete partition
         // without sorting or allocating a directory. As in projected reads, only
         // requested fields have their payloads interpreted.
         let directory_bytes = schema.fields.len().checked_mul(ENTRY_BYTES)?;
-        let directory = frame.read_exact(directory_bytes).ok()?;
-        let payload = frame.remaining();
+        let directory = frame.get(..directory_bytes)?;
+        let payload = &frame[directory_bytes..];
         let positions = &self.positions[..self.len];
         let mut values = [0_i64; MAX_SELECTED];
         let mut selected = 0;
@@ -192,4 +194,21 @@ impl Selection {
         }
         Some(values)
     }
+}
+
+/// The header bytes a dense, current, NULL-free frame of `schema` starts with,
+/// in the order the row codec writes them.
+fn frame_header(schema: &RowSchema, presence: [u8; MAX_FIELDS / 8]) -> Option<Vec<u8>> {
+    let count = u32::try_from(schema.fields.len()).ok()?;
+    let bitmap = schema.fields.len().div_ceil(8);
+    let mut header = Vec::with_capacity(MAGIC.len() + 1 + 16 + 2 * bitmap);
+    header.extend_from_slice(MAGIC);
+    header.push(FORMAT_VERSION);
+    header.extend_from_slice(&schema.schema_version.to_be_bytes());
+    header.extend_from_slice(&count.to_be_bytes());
+    header.extend_from_slice(&count.div_ceil(8).to_be_bytes());
+    header.extend_from_slice(presence.get(..bitmap)?);
+    header.resize(header.len() + bitmap, 0);
+    header.extend_from_slice(&count.to_be_bytes());
+    Some(header)
 }

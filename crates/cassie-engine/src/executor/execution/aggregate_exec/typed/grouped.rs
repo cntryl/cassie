@@ -217,6 +217,33 @@ fn finish_outputs(
     session: Option<&CassieSession>,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, QueryError> {
+    let rows = having_rows(rows, plan, public_output_count, params, session, controls)?;
+    if plan.order.is_empty() {
+        return Ok(rows);
+    }
+    // The admitted order reads a projected key, which HAVING never hides.
+    sort::sort_rows_with_controls(
+        rows,
+        &sort::EvalInput {
+            order: &plan.order,
+            projection: &[],
+            params,
+            search_context: None,
+            user_functions: &std::collections::HashMap::new(),
+            session,
+        },
+        controls,
+    )
+}
+
+fn having_rows(
+    rows: Vec<BatchRow>,
+    plan: &LogicalPlan,
+    public_output_count: usize,
+    params: &[Value],
+    session: Option<&CassieSession>,
+    controls: &QueryExecutionControls,
+) -> Result<Vec<BatchRow>, QueryError> {
     if let Some(having) = &plan.having {
         let having = super::super::rewrite_aggregate_expr(having, &plan.group_by);
         let filtered = crate::executor::filter::filter_batches_with_controls(
@@ -232,21 +259,8 @@ fn finish_outputs(
             filtered.into_iter().flatten().collect(),
             public_output_count,
         ))
-    } else if plan.order.is_empty() {
-        Ok(rows)
     } else {
-        sort::sort_rows_with_controls(
-            rows,
-            &sort::EvalInput {
-                order: &plan.order,
-                projection: &[],
-                params,
-                search_context: None,
-                user_functions: &std::collections::HashMap::new(),
-                session,
-            },
-            controls,
-        )
+        Ok(rows)
     }
 }
 

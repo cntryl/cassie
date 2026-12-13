@@ -161,6 +161,8 @@ pub struct MidgeRowCursor {
     pruning: Option<super::ColumnPruning>,
     /// The integer lane proof, resolved once: schema and projection are fixed.
     lane_selection: projection::LaneSelection,
+    /// The heap payload decode, planned once for the same reason.
+    decode_plan: crate::row_blob::RowDecodePlan,
 }
 
 impl std::fmt::Debug for MidgeRowCursor {
@@ -388,25 +390,9 @@ impl MidgeRowCursor {
     }
 
     fn decode_heap_payload(&self, raw_value: &[u8]) -> Result<serde_json::Value, CassieError> {
-        match self.projection.as_ref() {
-            Some(projection) if self.include_historical_aliases => {
-                super::decode_projected_row_with_aliases_and_hooks(
-                    &self.row_schema,
-                    raw_value,
-                    projection,
-                    self.tx.value_hooks(),
-                )
-            }
-            Some(projection) => super::decode_projected_row_with_hooks(
-                &self.row_schema,
-                raw_value,
-                projection,
-                self.tx.value_hooks(),
-            ),
-            None => {
-                super::decode_row_with_hooks(&self.row_schema, raw_value, self.tx.value_hooks())
-            }
-        }
+        self.decode_plan
+            .decode(raw_value, &self.tx.value_hooks().decode_json)
+            .map_err(Into::into)
     }
 
     fn query_for_next_page(
@@ -501,6 +487,12 @@ impl Midge {
         } else {
             super::ColumnFieldSelection::default()
         };
+        // Aliases only widen a projected decode; a complete decode reads active fields.
+        let decode_plan = crate::row_blob::RowDecodePlan::new(
+            &row_schema,
+            projection.as_ref(),
+            projection.is_some() && include_historical_aliases,
+        );
         Ok(MidgeRowCursor {
             tx: self.begin_data_readonly_tx_for(&collection)?,
             prefix,
@@ -516,6 +508,7 @@ impl Midge {
             collection,
             pruning: None,
             lane_selection: projection::LaneSelection::Unresolved,
+            decode_plan,
         })
     }
 

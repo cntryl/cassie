@@ -568,3 +568,51 @@ fn should_preserve_the_session_in_an_ordered_aggregate_filter() {
     );
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_order_groups_that_pass_a_having_on_a_hidden_aggregate() {
+    // Arrange
+    let (cassie, session, _) = nullable_ordered_fixture();
+    let every = plan(
+        &cassie,
+        &session,
+        "SELECT g FROM facts GROUP BY g HAVING COUNT(*) >= 1 ORDER BY g DESC NULLS FIRST",
+    );
+    let repeated = plan(
+        &cassie,
+        &session,
+        "SELECT g FROM facts GROUP BY g HAVING COUNT(*) > 1 ORDER BY g",
+    );
+    let controls = controls(&cassie);
+
+    // Act
+    let every = try_execute(&cassie, Some(&session), &every, &[], &controls)
+        .expect("ordered having query")
+        .expect("typed grouped output");
+    let repeated = try_execute(&cassie, Some(&session), &repeated, &[], &controls)
+        .expect("filtered having query")
+        .expect("typed grouped output");
+
+    // Assert
+    let keys = |rows: &[BatchRow]| {
+        rows.iter()
+            .map(|row| {
+                row.entries()
+                    .iter()
+                    .map(|(_, value)| value.clone())
+                    .collect()
+            })
+            .collect::<Vec<Vec<Value>>>()
+    };
+    assert_eq!(
+        keys(&every),
+        [
+            vec![Value::Null],
+            vec![Value::Int64(2)],
+            vec![Value::Int64(1)]
+        ]
+    );
+    assert_eq!(keys(&repeated), [vec![Value::Int64(1)]]);
+    drop((every, repeated));
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

@@ -636,8 +636,7 @@ fn projected_group_order(plan: &LogicalPlan) -> bool {
     let ([Expr::Column(key)], [order]) = (&plan.group_by[..], &plan.order[..]) else {
         return false;
     };
-    if plan.having.is_some()
-        || !matches!(&order.expr, Expr::Column(name) if name == key)
+    if !matches!(&order.expr, Expr::Column(name) if name == key)
         || !key
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')

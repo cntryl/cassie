@@ -24,6 +24,7 @@ Other documents may explain subsystem design or operator workflows. They must de
 - [v0.6 Graph Qualification](graph-v060-qualification.md)
 - [Scoped SQL Dialect Profile](sql-dialect-profile.md)
 - [Internal Typed Batch Contract](typed-batch-contract.md)
+- [Query Execution Architecture: Assessment and Target](query-execution-architecture.md)
 - [First Typed Pipeline Acceptance](typed-pipeline-acceptance.md)
 - [PostgreSQL Wire Transaction Boundaries](pgwire-transaction-contract.md)
 - [Query Qualification Evidence](query-promotion-evidence.md)

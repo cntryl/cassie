@@ -64,7 +64,6 @@ impl CassieSession {
         let Some(text) = &self.statement_text else {
             return Ok(None);
         };
-        text.controls.check_interruption()?;
         let mut count = 0_usize;
         expression.any_descendant_or_self(&mut |expr| {
             if matches!(expr, Expr::Function(_)) {
@@ -72,6 +71,11 @@ impl CassieSession {
             }
             false
         });
+        // Without a function node there is nothing to admit for this node.
+        if count == 0 {
+            return Ok(None);
+        }
+        text.controls.check_interruption()?;
         let bytes = text
             .sql
             .len()

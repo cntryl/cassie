@@ -182,7 +182,8 @@ pub(crate) fn provisional_document_bytes(
     )
 }
 
-pub(super) struct ProvisionalTerms {
+#[derive(Clone, Copy)]
+pub(crate) struct ProvisionalTerms {
     expansion_factor: usize,
     field_overhead: usize,
 }
@@ -192,7 +193,7 @@ thread_local! {
     pub(super) static TERM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(super) fn provisional_page_bytes(
+pub(crate) fn provisional_page_bytes(
     terms: &mut Option<ProvisionalTerms>,
     row_schema: &RowSchema,
     projection: Option<&HashSet<String>>,

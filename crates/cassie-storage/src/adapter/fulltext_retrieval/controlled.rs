@@ -36,6 +36,19 @@ impl ControlledRetrievalDocument {
     }
 }
 
+#[path = "controlled/point_reader.rs"]
+mod point_reader;
+pub use point_reader::RelationPointReader;
+
+/// The heap row one authoritative point read targets.
+#[derive(Clone, Copy)]
+struct HeapRowRead<'a> {
+    tx: &'a AdapterTransaction,
+    collection: &'a str,
+    row_schema: &'a RowSchema,
+    id: &'a str,
+}
+
 const BTREE_ENTRY_OVERHEAD: usize = 4 * std::mem::size_of::<usize>();
 
 fn retained_string_bytes(value: &str) -> usize {
@@ -626,6 +639,54 @@ impl Midge {
         projection: Option<&HashSet<String>>,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
+        self.read_row_store_document_with(
+            &HeapRowRead {
+                tx,
+                collection,
+                row_schema,
+                id,
+            },
+            controls,
+            |raw_key_bytes, raw_value_bytes| {
+                super::super::streaming_scans::provisional_controlled_document_bytes(
+                    row_schema,
+                    projection,
+                    false,
+                    raw_key_bytes,
+                    raw_value_bytes,
+                )
+            },
+            |raw| match projection {
+                Some(fields) => Ok(super::super::decode_projected_row_with_hooks(
+                    row_schema,
+                    raw,
+                    fields,
+                    tx.value_hooks(),
+                )?),
+                None => Ok(super::decode_row_with_hooks(
+                    row_schema,
+                    raw,
+                    tx.value_hooks(),
+                )?),
+            },
+        )
+    }
+
+    /// One authoritative heap row, with the legacy-key fallback, sized and
+    /// decoded by the caller's prepared terms.
+    fn read_row_store_document_with(
+        &self,
+        target: &HeapRowRead<'_>,
+        controls: &StorageRequestContext<'_>,
+        retained: impl FnOnce(usize, usize) -> Result<usize, CassieError>,
+        decode: impl FnOnce(&[u8]) -> Result<serde_json::Value, CassieError>,
+    ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
+        let HeapRowRead {
+            tx,
+            collection,
+            row_schema,
+            id,
+        } = *target;
         let row_key = Self::row_key(row_schema.relation_id, id);
         let mut raw = tx.get(&row_key).map_err(CassieError::from)?;
         record_controlled_read(self, controls)?;
@@ -640,23 +701,9 @@ impl Midge {
         let Some(raw) = raw else {
             return Ok(None);
         };
-        let retained_bytes = super::super::streaming_scans::provisional_controlled_document_bytes(
-            row_schema,
-            projection,
-            false,
-            raw_key_bytes,
-            raw.len(),
-        )?;
+        let retained_bytes = retained(raw_key_bytes, raw.len())?;
         let memory = controls.reserve(retained_bytes)?;
-        let payload = match projection {
-            Some(fields) => super::super::decode_projected_row_with_hooks(
-                row_schema,
-                &raw,
-                fields,
-                tx.value_hooks(),
-            )?,
-            None => super::decode_row_with_hooks(row_schema, &raw, tx.value_hooks())?,
-        };
+        let payload = decode(&raw)?;
         controls.check_interruption()?;
         Ok(Some(ControlledRetrievalDocument {
             document: DocumentRef {

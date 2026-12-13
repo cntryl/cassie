@@ -17,6 +17,7 @@ mod vector_rows;
 pub(super) use accounted_page::decode_expansion_factor;
 use accounted_page::provisional_document_bytes;
 pub(crate) use accounted_page::provisional_document_bytes as provisional_controlled_document_bytes;
+pub(crate) use accounted_page::{provisional_page_bytes, ProvisionalTerms};
 pub use accounted_page::{AccountedDocument, AccountedDocumentPage};
 pub use integer_lanes::IntegerLanePage;
 

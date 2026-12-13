@@ -31,6 +31,7 @@ use anchor::{Anchor, Seek};
 
 #[path = "chain/projection.rs"]
 mod projection;
+use crate::midge::adapter::fulltext_retrieval::RelationPointReader;
 use projection::FieldProjection;
 
 #[path = "chain/probe.rs"]
@@ -67,6 +68,8 @@ struct Relation<'a> {
     schema: CollectionSchema,
     predicates: Vec<(&'a Expr, &'a str)>,
     projection: Option<FieldProjection>,
+    /// Opened on the first indexed read, after the projection is settled.
+    point_reader: std::cell::OnceCell<RelationPointReader>,
 }
 
 impl<'a> Relation<'a> {
@@ -96,6 +99,7 @@ impl<'a> Relation<'a> {
             schema,
             predicates: Vec::new(),
             projection: None,
+            point_reader: std::cell::OnceCell::new(),
         })
     }
 
@@ -611,9 +615,12 @@ impl Chain<'_> {
     }
 
     fn prepare_retry(&mut self, env: &SourceExecutionEnv<'_>) -> Result<(), QueryError> {
+        // A cached point reader decodes the projection it was opened with.
         self.first.projection = None;
+        self.first.point_reader = std::cell::OnceCell::new();
         for probe in &mut self.probes {
             probe.relation.projection = None;
+            probe.relation.point_reader = std::cell::OnceCell::new();
         }
         #[cfg(test)]
         let _pressure = control_tests::at(env.controls, control_tests::Step::Retry)?;

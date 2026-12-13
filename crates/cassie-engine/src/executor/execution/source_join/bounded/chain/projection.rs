@@ -13,7 +13,7 @@ use crate::sql::ast::{FunctionCall, SelectItem};
 
 use super::{
     scan, BatchRow, Chain, ColumnIdentifierPath, DataType, Expr, QueryError, Relation,
-    SourceExecutionEnv,
+    RelationPointReader, SourceExecutionEnv,
 };
 
 #[cfg(test)]
@@ -80,24 +80,34 @@ impl Relation<'_> {
             })
     }
 
+    /// The point reader every indexed read of this relation shares, opened
+    /// on first use with the relation's settled projection.
+    fn point_reader(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+    ) -> Result<&RelationPointReader, QueryError> {
+        if let Some(reader) = self.point_reader.get() {
+            return Ok(reader);
+        }
+        let projection = self
+            .projection
+            .as_ref()
+            .map(|projection| projection.storage_fields.clone());
+        let reader = env
+            .cassie
+            .midge
+            .open_relation_point_reader(self.collection, projection)?;
+        Ok(self.point_reader.get_or_init(|| reader))
+    }
+
     pub(super) fn read_indexed(
         &self,
         env: &SourceExecutionEnv<'_>,
         id: &str,
         visit: impl FnOnce(BatchRow, bool) -> Result<(), QueryError>,
     ) -> Result<(), QueryError> {
-        let midge = &env.cassie.midge;
         let controls = env.controls.storage_request();
-        let source = if let Some(projection) = &self.projection {
-            midge.get_projected_retrieval_document_with_request(
-                self.collection,
-                id,
-                &projection.storage_fields,
-                &controls,
-            )?
-        } else {
-            midge.get_retrieval_document_with_request(self.collection, id, &controls)?
-        };
+        let source = self.point_reader(env)?.read(id, &controls)?;
         if let Some(source) = source {
             let (document, _memory) = source.into_parts();
             let row = self.project(env, &document)?;

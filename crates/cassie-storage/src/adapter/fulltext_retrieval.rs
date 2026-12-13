@@ -27,7 +27,9 @@ mod staged_rebuild;
 #[path = "fulltext_retrieval/vocabulary.rs"]
 mod vocabulary;
 
-pub use controlled::{ControlledFulltextCandidateSet, ControlledRetrievalDocument};
+pub use controlled::{
+    ControlledFulltextCandidateSet, ControlledRetrievalDocument, RelationPointReader,
+};
 pub(crate) use incremental::FulltextCommitChanges;
 pub(crate) use metrics::{FulltextMaintenanceMetrics, FulltextWriteTally};
 

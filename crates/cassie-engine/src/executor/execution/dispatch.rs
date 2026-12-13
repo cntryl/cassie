@@ -1171,10 +1171,17 @@ pub(super) fn estimate_batch_bytes(batches: &[batch::Batch]) -> usize {
     batches
         .iter()
         .flat_map(|batch| batch.iter())
-        .map(|row| {
-            cassie_core::request::accounted::retained::serialized_json_bytes(row.entries())
-                .unwrap_or_default()
+        .flat_map(|row| row.entries())
+        // The entries' retained bytes, sized structurally rather than by
+        // serializing every row.
+        .map(|(name, value)| {
+            std::mem::size_of::<(String, Value)>()
+                .saturating_add(name.capacity())
+                .saturating_add(
+                    cassie_core::request::accounted::retained::value_clone_bytes(value)
+                        .unwrap_or(usize::MAX),
+                )
         })
-        .sum::<usize>()
+        .fold(0_usize, usize::saturating_add)
         .saturating_add(batch::row_type_bytes(batches.iter().flatten()))
 }

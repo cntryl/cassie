@@ -22,7 +22,7 @@ const REVERSE: &str = "
     WHERE p.id = 101
     ORDER BY u.id, u.name";
 
-fn fixture() -> (Cassie, CassieSession) {
+pub(super) fn fixture() -> (Cassie, CassieSession) {
     let mut config = CassieRuntimeConfig::default();
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
     let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");

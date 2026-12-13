@@ -393,7 +393,7 @@ fn filtered(
         Predicate::Ready { expression, .. } => (batches, expression.as_ref()),
         Predicate::Correlated => {
             let (batches, _) =
-                super::resolve_filter_or_correlate(env, plan, ctes, batches, snippet)?;
+                super::resolve_filter_or_correlate(env, plan, ctes, (batches, false), snippet)?;
             return Ok(batches);
         }
     };

@@ -22,6 +22,8 @@ pub(super) struct LoadedSource {
     pub(super) batches: Vec<Batch>,
     pub(super) text_fields: Vec<String>,
     pub(super) scanned_rows: Option<usize>,
+    /// Whether the source already applied the plan's whole `WHERE`.
+    pub(super) filter_applied: bool,
 }
 
 /// Loads the plan's source rows: the exact vector candidates when the plan orders a plain table
@@ -32,17 +34,28 @@ pub(super) fn load(
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
 ) -> Result<LoadedSource, QueryError> {
+    let loaded = |(batches, text_fields), filter_applied| LoadedSource {
+        batches,
+        text_fields,
+        scanned_rows: None,
+        filter_applied,
+    };
     if outer_row.is_none() {
         if let Some(loaded) = try_candidate_batches(env, plan, cte_context)? {
             return Ok(loaded);
         }
+        if let Some(joined) =
+            super::source_join::try_execute_selective_indexed_join(env, plan, cte_context)?
+        {
+            return Ok(loaded(joined, false));
+        }
+        // The chain evaluates every `WHERE` term on the relation it names.
+        if let Some(joined) = super::source_join::try_execute_indexed_join_chain(env, plan)? {
+            return Ok(loaded(joined, true));
+        }
     }
-    let (batches, text_fields) = load_source_batches(env, plan, cte_context, outer_row)?;
-    Ok(LoadedSource {
-        batches,
-        text_fields,
-        scanned_rows: None,
-    })
+    let source = load_source_batches(env, plan, cte_context, outer_row)?;
+    Ok(loaded(source, false))
 }
 
 /// The exact candidate rows of a vector-distance ordering and the rows scanned to find them, or
@@ -114,6 +127,7 @@ fn try_candidate_batches(
         batches,
         text_fields: env.cassie.catalog.text_fields(collection),
         scanned_rows: Some(scanned_rows),
+        filter_applied: false,
     }))
 }
 

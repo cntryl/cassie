@@ -197,7 +197,12 @@ pub(in crate::executor::execution) fn qualify_row_with(
     let (values, mut aliases) = row.into_parts();
     for (index, (name, _)) in values.iter().enumerate() {
         for qualifier in qualifiers {
-            aliases.push((format!("{qualifier}.{name}"), index));
+            // `format!` costs more than the copy itself on this per-row path.
+            let mut alias = String::with_capacity(qualifier.len() + 1 + name.len());
+            alias.push_str(qualifier);
+            alias.push('.');
+            alias.push_str(name);
+            aliases.push((alias, index));
         }
     }
     BatchRow::with_aliases(values, aliases)

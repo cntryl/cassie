@@ -549,8 +549,9 @@ pub(super) fn execute_source_query_with_outer_row(
         source_search_context::build(env, plan, &batches, &text_fields, &fulltext_fields)?;
     let phase_env = env.phase_env(search_context.as_ref());
     let resolved_filter;
+    let rows = (batches, loaded.filter_applied);
     (batches, resolved_filter) =
-        resolve_filter_or_correlate(env, plan, cte_context, batches, search_context.as_ref())?;
+        resolve_filter_or_correlate(env, plan, cte_context, rows, search_context.as_ref())?;
     batches = apply_filter_phase(
         batches,
         resolved_filter.as_ref(),
@@ -646,16 +647,6 @@ fn load_source_batches(
     cte_context: &mut CteContext,
     outer_row: Option<&BatchRow>,
 ) -> SourceExecution {
-    if outer_row.is_none() {
-        if let Some(joined) =
-            source_join::try_execute_selective_indexed_join(env, plan, cte_context)?
-        {
-            return Ok(joined);
-        }
-        if let Some(joined) = source_join::try_execute_indexed_join_chain(env, plan)? {
-            return Ok(joined);
-        }
-    }
     // A lateral body keeps its own qualifiers (the binder only strips them
     // when no outer row is combined in), so its rows need qualified aliases.
     // Every plan reaches its source here, so a WHERE conjunct that guards a lateral
@@ -697,9 +688,13 @@ fn resolve_filter_or_correlate(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
     cte_context: &mut CteContext,
-    batches: Vec<Batch>,
+    (batches, filter_applied): (Vec<Batch>, bool),
     search_context: Option<&filter::SearchContext>,
 ) -> Result<(Vec<Batch>, Option<Expr>), QueryError> {
+    // A join chain applied every `WHERE` term to its relations already.
+    if filter_applied {
+        return Ok((batches, None));
+    }
     match resolve_plan_filter(&env.plan_env(), plan, cte_context) {
         Ok(filter)
             if !filter.as_ref().is_some_and(|expr| {

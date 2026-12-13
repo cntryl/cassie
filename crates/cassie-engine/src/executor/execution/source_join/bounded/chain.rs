@@ -37,6 +37,10 @@ use projection::FieldProjection;
 #[path = "chain/probe.rs"]
 mod probe;
 
+#[path = "chain/output.rs"]
+mod output;
+use output::{combine_output, ChainOutput};
+
 #[cfg(test)]
 #[path = "chain_tests.rs"]
 mod tests;
@@ -52,6 +56,10 @@ mod control_tests;
 #[cfg(test)]
 #[path = "chain/demand_tests.rs"]
 mod demand_tests;
+
+#[cfg(test)]
+#[path = "chain/output_tests.rs"]
+mod output_tests;
 
 const MAX_RELATIONS: usize = 8;
 // Two fixed identity option keys/decimal values per descriptor, with map node growth.
@@ -241,6 +249,8 @@ struct Chain<'a> {
     first: Relation<'a>,
     anchor: Option<Anchor>,
     probes: Vec<Probe<'a>>,
+    /// The fields joined rows keep for the phases after `WHERE`.
+    output: Option<ChainOutput>,
 }
 
 impl<'a> Chain<'a> {
@@ -315,6 +325,7 @@ impl<'a> Chain<'a> {
             first,
             anchor,
             probes,
+            output: None,
         })
     }
 
@@ -503,7 +514,7 @@ fn visit_anchor(
 
 fn join_probes(
     env: &SourceExecutionEnv<'_>,
-    probes: &[Probe<'_>],
+    (probes, kept): (&[Probe<'_>], Option<&ChainOutput>),
     directories: &mut [probe::Directory],
     rows: &[&BatchRow],
     output: &mut JoinRows,
@@ -534,9 +545,9 @@ fn join_probes(
         joined.extend_from_slice(rows);
         joined.push(right);
         if remaining.is_empty() {
-            output.try_push_joined(&joined, || combine_all(&joined).map(Some))?;
+            output.try_push_joined(&joined, || combine_output(&joined, kept).map(Some))?;
         } else {
-            join_probes(env, remaining, tail, &joined, output, counts)?;
+            join_probes(env, (remaining, kept), tail, &joined, output, counts)?;
         }
         Ok(())
     })?;
@@ -556,7 +567,7 @@ fn execute_driver(
     let mut consume = |row: BatchRow| {
         join_probes(
             env,
-            &chain.probes,
+            (&chain.probes, chain.output.as_ref()),
             directories,
             &[&row],
             &mut output,
@@ -625,6 +636,7 @@ impl Chain<'_> {
             return Ok(None);
         }
         self.project_fields(env, plan)?;
+        self.output = self.output_fields(env, plan)?;
         env.controls
             .with_explain_phase(ExplainPhase::JoinExecute, None, || {
                 let candidates = self

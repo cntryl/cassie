@@ -782,8 +782,9 @@ pub(super) fn utf8_suffix_after_prefix(key: &[u8], prefix: &[u8]) -> Option<Stri
 /// when the whole suffix is, and the joined ID is empty only for an empty suffix.
 pub(super) fn has_utf8_suffix_after_prefix(key: &[u8], prefix: &[u8]) -> bool {
     const _: () = assert!(LexKey::SEPARATOR.is_ascii());
-    key.strip_prefix(prefix)
-        .is_some_and(|suffix| !suffix.is_empty() && std::str::from_utf8(suffix).is_ok())
+    key.strip_prefix(prefix).is_some_and(|suffix| {
+        !suffix.is_empty() && (suffix.is_ascii() || std::str::from_utf8(suffix).is_ok())
+    })
 }
 
 pub(super) fn utf8_first_component_after_prefix(key: &[u8], prefix: &[u8]) -> Option<String> {

@@ -637,3 +637,65 @@ fn should_order_groups_that_pass_a_having_on_a_hidden_aggregate() {
     drop((every, repeated));
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_fold_runs_of_repeated_keys_into_the_groups_they_revisit() {
+    // Arrange
+    let (cassie, session) = fixture();
+    // Runs of one key, a key revisited after another, and runs of NULL keys.
+    let keys = [
+        Some(1),
+        Some(1),
+        Some(2),
+        Some(1),
+        None,
+        None,
+        Some(2),
+        Some(2),
+    ];
+    cassie
+        .midge
+        .put_fresh_documents(
+            "facts",
+            keys.into_iter()
+                .enumerate()
+                .map(|(index, group)| {
+                    (
+                        Some(format!("{index:02}")),
+                        serde_json::json!({"g": group, "v": index}),
+                    )
+                })
+                .collect(),
+        )
+        .expect("runs of keys");
+    let summed = plan(
+        &cassie,
+        &session,
+        "SELECT g, COUNT(*), SUM(v) FROM facts GROUP BY g ORDER BY g NULLS FIRST",
+    );
+    let controls = controls(&cassie);
+
+    // Act
+    let rows = try_execute(&cassie, Some(&session), &summed, &[], &controls)
+        .expect("grouped runs")
+        .expect("typed grouped output");
+
+    // Assert
+    let groups = rows
+        .iter()
+        .map(|row| {
+            row.entries()
+                .iter()
+                .map(|(_, value)| value.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        groups,
+        [
+            vec![Value::Null, Value::Int64(2), Value::Int64(9)],
+            vec![Value::Int64(1), Value::Int64(3), Value::Int64(4)],
+            vec![Value::Int64(2), Value::Int64(3), Value::Int64(15)],
+        ]
+    );
+}

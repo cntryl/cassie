@@ -7,7 +7,7 @@
 use std::mem::size_of;
 
 use super::{
-    check_controls, key_encoding, CassieError, CursorStorage, Midge, MidgeRowCursor, Query,
+    check_controls, key_encoding, CassieError, CursorStorage, Midge, MidgeRowCursor,
     STORAGE_SCAN_PAGE_ENTRIES,
 };
 use crate::adapter::{QueryMemoryReservation, StorageRequestContext, StorageValueHooks};
@@ -66,20 +66,7 @@ impl MidgeRowCursor {
         let storage_limit = result_limit
             .saturating_sub(rows.len())
             .clamp(1, STORAGE_SCAN_PAGE_ENTRIES);
-        let query_key_bytes = self.prefix.len().saturating_add(
-            self.last_key
-                .as_ref()
-                .map_or(0, |key| key.len().saturating_add(1)),
-        );
-        let _query_key_memory = controls.reserve_query_memory(query_key_bytes)?;
-        let mut query = Query::new()
-            .prefix(self.prefix.clone().into())
-            .limit(storage_limit);
-        if let Some(last_key) = self.last_key.as_ref() {
-            let mut next_key = last_key.clone();
-            next_key.push(0);
-            query = query.start_key(next_key.into());
-        }
+        let (_query_key_memory, query) = self.query_for_next_page(controls, storage_limit)?;
         let mut scan = self.tx.scan(&query).map_err(CassieError::from)?;
         let mut scanned_entries = 0usize;
         while rows.len() < result_limit {
@@ -99,6 +86,7 @@ impl MidgeRowCursor {
             let next_key_memory = controls.reserve_query_memory(raw_key.len())?;
             self.last_key = Some(raw_key.to_vec());
             self.last_key_memory = Some(next_key_memory);
+            self.resume_at_last_key = false;
             let Some(id) = key_encoding::utf8_suffix_after_prefix(&raw_key, &self.prefix) else {
                 continue;
             };

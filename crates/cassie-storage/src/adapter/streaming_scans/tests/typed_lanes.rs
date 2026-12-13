@@ -330,3 +330,34 @@ fn should_share_one_field_name_list_across_the_pages_of_a_cursor() {
     ));
     assert_eq!(lane(&second, "qty"), [3]);
 }
+
+#[test]
+fn should_drop_the_null_of_a_row_left_for_the_document_cursor() {
+    // Arrange
+    let _guard = query_scan_control_test_guard();
+    let midge = fixture();
+    put(
+        &midge,
+        "a",
+        json!({"day": 1, "qty": 10, "note": "x", "flag": true, "born": "2025-01-01", "total": 1, "price": 1.0}),
+    );
+    put(&midge, "b", json!({"day": null}));
+    let owner = TestRequest::default();
+    let request = owner.context();
+    let mut source = cursor(&midge, &["day", "qty"]);
+
+    // Act
+    let head = source
+        .try_next_lanes(&midge, 10, &request)
+        .expect("head")
+        .expect("eligible head");
+    let partial_row = source
+        .try_next_typed_documents(&midge, 1, &request)
+        .expect("document")
+        .expect("typed document");
+
+    // Assert
+    assert_eq!((head.rows(), lane(&head, "day")), (1, &[1][..]));
+    assert_eq!(lane(&head, "qty"), [10]);
+    assert_eq!(partial_row[0].id(), "b");
+}

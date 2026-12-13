@@ -160,9 +160,10 @@ impl MidgeRowCursor {
         let (mut query_key_memory, query) = self.query_for_next_page(controls, storage_limit)?;
         let mut scanned = 0usize;
         let mut decoded = 0usize;
-        // The last consumed key, copied into one buffer as the page advances.
-        let mut consumed = Vec::new();
-        let mut consumed_any = false;
+        // Where the next page starts, copied only on the row a page ends on:
+        // after the last row consumed, or at a row left for the document
+        // cursor. A page that runs out below its limit exhausts the cursor.
+        let mut resume: Option<(Vec<u8>, bool)> = None;
         let prefix = &self.prefix;
         // `None` while the page reads on; `Some(stopped)` once it ends early.
         let ended = self
@@ -178,6 +179,7 @@ impl MidgeRowCursor {
                 if key_encoding::has_utf8_suffix_after_prefix(raw_key, prefix) {
                     if !proof.push_row(raw_value, lanes, rows + decoded) {
                         // Leave this row unconsumed for the document cursor.
+                        resume = Some((raw_key.to_vec(), true));
                         return Ok(ControlFlow::Break(Some(true)));
                     }
                     decoded += 1;
@@ -186,10 +188,11 @@ impl MidgeRowCursor {
                 if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
                     return Err(CassieError::QueryCanceled);
                 }
-                consumed.clear();
-                consumed.extend_from_slice(raw_key);
-                consumed_any = true;
-                Ok(if decoded >= remaining {
+                let done = decoded >= remaining;
+                if done || scanned == storage_limit {
+                    resume = Some((raw_key.to_vec(), false));
+                }
+                Ok(if done {
                     ControlFlow::Break(Some(false))
                 } else {
                     ControlFlow::Continue(None)
@@ -203,10 +206,13 @@ impl MidgeRowCursor {
             }
             false
         });
-        if consumed_any {
-            let key_memory = controls.reserve_query_memory(consumed.len())?;
-            self.last_key = Some(consumed);
-            self.last_key_memory = Some(key_memory);
+        if let Some((key, at)) = resume {
+            let key_memory = controls.reserve_query_memory(key.len())?;
+            if at {
+                self.resume_at(key, key_memory);
+            } else {
+                self.remember_last_key(key, key_memory);
+            }
         }
         Ok((stopped, decoded))
     }

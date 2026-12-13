@@ -208,18 +208,30 @@ fn require_field(
     if let Some((qualifier, key)) = simple_qualified_field(column) {
         return Ok(include_field(demand, qualifier, key));
     }
+    Ok(qualified_field(env, column)?
+        .is_some_and(|(qualifier, key)| include_field(demand, &qualifier, &key)))
+}
+
+/// The qualifier and stored field key a bound column names, or `None` when
+/// it is not a plain qualified field.
+pub(super) fn qualified_field(
+    env: &SourceExecutionEnv<'_>,
+    column: &str,
+) -> Result<Option<(String, String)>, QueryError> {
+    if let Some((qualifier, key)) = simple_qualified_field(column) {
+        return Ok(Some((qualifier.to_owned(), key.to_owned())));
+    }
     let _scratch = env
         .controls
         .reserve_query_memory(scan::identifier_scratch_bytes(column.len(), None)?)?;
     let Ok(path) = ColumnIdentifierPath::parse(column) else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(qualifier) = path.namespace_qualifier() else {
-        return Ok(false);
+        return Ok(None);
     };
     let key = path.field_lookup_key();
-    Ok(ColumnIdentifierPath::stored_field_key(&key) == key
-        && include_field(demand, &qualifier, &key))
+    Ok((ColumnIdentifierPath::stored_field_key(&key) == key).then_some((qualifier, key)))
 }
 
 fn include_field(demand: &mut [Demand<'_, '_>], qualifier: &str, key: &str) -> bool {
@@ -244,8 +256,27 @@ fn include_field(demand: &mut [Demand<'_, '_>], qualifier: &str, key: &str) -> b
     true
 }
 
+/// Fields the plan reads from joined rows, `WHERE` included. Once the
+/// chain has applied `WHERE` itself, [`after_filter_fields`] is the demand.
 fn query_fields(
     plan: &LogicalPlan,
+    require: &mut impl FnMut(&str) -> Result<bool, QueryError>,
+) -> Result<bool, QueryError> {
+    plan_fields(plan, true, require)
+}
+
+/// Fields the phases after `WHERE` read: projection, grouping, `HAVING`
+/// and ordering. `DISTINCT ON` is not inspected, so it is unsupported.
+pub(super) fn after_filter_fields(
+    plan: &LogicalPlan,
+    require: &mut impl FnMut(&str) -> Result<bool, QueryError>,
+) -> Result<bool, QueryError> {
+    Ok(plan.distinct_on.is_empty() && plan_fields(plan, false, require)?)
+}
+
+fn plan_fields(
+    plan: &LogicalPlan,
+    with_filter: bool,
     require: &mut impl FnMut(&str) -> Result<bool, QueryError>,
 ) -> Result<bool, QueryError> {
     for item in &plan.projection {
@@ -262,6 +293,7 @@ fn query_fields(
     for expression in plan
         .filter
         .iter()
+        .filter(|_| with_filter)
         .chain(&plan.group_by)
         .chain(plan.having.iter())
     {

@@ -416,6 +416,12 @@ impl QueryExecutionControls {
             .and_then(|slot| slot.lock().join)
     }
 
+    /// Whether [`Self::aggregate_input_retained`] can pause this query: a
+    /// test boundary after which its caller checks the deadline exactly.
+    pub(crate) fn aggregate_pause_configured(&self) -> bool {
+        self.cancellation.3.is_some()
+    }
+
     pub(crate) fn aggregate_input_retained(&self) -> Result<(), CassieError> {
         if let Some(pause) = self.cancellation.3.as_deref() {
             pause.reach()?;

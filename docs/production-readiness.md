@@ -279,7 +279,7 @@ workload and frozen revision.
 | [#1752](https://github.com/cntryl/cassie/issues/1752) | Retain complete native Tier 1–6 capacity and soak evidence after both Tier 5 fixture repairs. |
 | [#1753](https://github.com/cntryl/cassie/issues/1753) | Retain separate recovery rehearsals for native Linux amd64 and arm64. |
 
-Cassie uses published Midge 0.11.1 and supports separate cloud runtime and
+Cassie uses published Midge 0.11.2 and supports separate cloud runtime and
 startup WAL replay allowances. On a finite Linux cgroup, the server caps
 automatic cloud runtime at the same share used for local storage. It preserves
 the original automatic replay allowance when the cap reduces runtime and replay

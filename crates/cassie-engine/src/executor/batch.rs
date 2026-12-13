@@ -32,6 +32,10 @@ use crate::types::{DataType, Value};
 pub(crate) type RowEntries = Vec<(String, Value)>;
 pub(crate) type RowAliases = Vec<(String, usize)>;
 
+/// Rows with at most this many entry and alias names resolve a name by
+/// scanning them; larger rows build a hash lookup on their first named read.
+const LINEAR_LOOKUP_NAMES: usize = 12;
+
 #[derive(Debug, Clone)]
 pub(crate) struct BatchRow {
     values: RowEntries,
@@ -91,25 +95,7 @@ impl BatchRow {
                 .positional_index(&slot)
                 .map(|index| &self.values[index].1);
         }
-        if self.aliases.is_empty() && self.values.len() == 1 && self.values[0].0 == name {
-            return Some(&self.values[0].1);
-        }
-        let lookup = self
-            .lookup
-            .get_or_init(|| build_lookup(self.values.as_slice(), self.aliases.as_slice()));
-        // Only a name with no exact entry needs its parsed candidates.
-        let index = lookup.get(name).copied().or_else(|| {
-            let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
-            let candidates = column.row_lookup_candidates();
-            let candidate_count = candidates.len().saturating_sub(usize::from(
-                self.outer_scope.is_some() && column.is_qualified(),
-            ));
-            candidates
-                .iter()
-                .take(candidate_count)
-                .find_map(|candidate| lookup.get(candidate).copied())
-        });
-        let Some(index) = index else {
+        let Some(index) = self.named_index(name) else {
             return self.outer_scope.as_ref()?.get(name);
         };
         let entry = &self.values[index];
@@ -267,13 +253,17 @@ impl BatchRow {
                 .positional_index(&slot)
                 .and_then(|index| self.data_types().get(index));
         }
-        if self.aliases.is_empty() && self.values.len() == 1 && self.values[0].0 == name {
-            return self.data_types().first();
+        if let Some(index) = self.named_index(name) {
+            self.data_types().get(index)
+        } else {
+            self.outer_scope.as_ref()?.column_type(name)
         }
-        let lookup = self
-            .lookup
-            .get_or_init(|| build_lookup(&self.values, &self.aliases));
-        let index = lookup.get(name).copied().or_else(|| {
+    }
+
+    /// The entry `name` resolves to in this row, before any outer scope.
+    fn named_index(&self, name: &str) -> Option<usize> {
+        // Only a name with no exact entry needs its parsed candidates.
+        self.exact_index(name).or_else(|| {
             let column = crate::sql::ColumnIdentifierPath::parse(name).ok()?;
             let candidates = column.row_lookup_candidates();
             let candidate_count = candidates.len().saturating_sub(usize::from(
@@ -282,13 +272,32 @@ impl BatchRow {
             candidates
                 .iter()
                 .take(candidate_count)
-                .find_map(|candidate| lookup.get(candidate).copied())
-        });
-        if let Some(index) = index {
-            self.data_types().get(index)
-        } else {
-            self.outer_scope.as_ref()?.column_type(name)
+                .find_map(|candidate| self.exact_index(candidate))
+        })
+    }
+
+    /// The first entry named `name`, else the first such alias, as
+    /// [`build_lookup`] records them. A row with at most
+    /// [`LINEAR_LOOKUP_NAMES`] names is searched in place and builds no map.
+    fn exact_index(&self, name: &str) -> Option<usize> {
+        if let Some(lookup) = self.lookup.get() {
+            return lookup.get(name).copied();
         }
+        if self.values.len() + self.aliases.len() <= LINEAR_LOOKUP_NAMES {
+            return self
+                .values
+                .iter()
+                .position(|(entry, _)| entry == name)
+                .or_else(|| {
+                    self.aliases
+                        .iter()
+                        .find_map(|(alias, index)| (alias == name).then_some(*index))
+                });
+        }
+        self.lookup
+            .get_or_init(|| build_lookup(&self.values, &self.aliases))
+            .get(name)
+            .copied()
     }
 
     pub(crate) fn lookup_initialized(&self) -> bool {

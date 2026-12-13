@@ -37,9 +37,17 @@ pub(super) fn date_column(
                 .is_some_and(|word| word & (1 << (lane % 64)) != 0),
         };
         values.push(if valid {
-            let text =
-                serde_json::Value::String(bytes[offsets[lane]..offsets[lane + 1]].to_owned());
-            super::super::try_json_to_typed_value(&text, data_type)?
+            let text = &bytes[offsets[lane]..offsets[lane + 1]];
+            match (
+                data_type,
+                crate::types::extended::temporal_date_column_value(text),
+            ) {
+                (DataType::Date, Some(date)) => Value::Typed(date),
+                _ => super::super::try_json_to_typed_value(
+                    &serde_json::Value::String(text.to_owned()),
+                    data_type,
+                )?,
+            }
         } else {
             Value::Null
         });

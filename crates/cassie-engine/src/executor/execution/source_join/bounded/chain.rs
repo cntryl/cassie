@@ -10,7 +10,7 @@ use crate::app::CassieError;
 use crate::catalog::{CollectionSchema, IndexMeta};
 use crate::executor::execution::plan_inspection::SearchFields;
 use crate::executor::retained_memory::add;
-use crate::midge::adapter::{DocumentRef, RowTraversal};
+use crate::midge::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
 use crate::runtime::{ExplainPhase, QueryMemoryReservation};
 use crate::sql::ast::BinaryOp;
@@ -20,8 +20,8 @@ use crate::sql::ColumnIdentifierPath;
 use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
 use super::super::{combined_row_bytes, finish_retained_join, Batch};
 use super::{
-    check_timeout, combine_rows, filter, has_session_changes, qualify_row, reserve_probe_key, scan,
-    usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows,
+    check_timeout, combine_rows, filter, has_session_changes, qualify_row_with, reserve_probe_key,
+    scan, usable_scalar_join_index, BatchRow, DataType, Expr, JoinKind, JoinResult, JoinRows,
     PendingJoinDiagnostic, QueryError, QuerySource, SourceExecutionEnv, Value,
 };
 
@@ -65,6 +65,9 @@ const INTEGER_PROBE_BYTES: usize = (64 + 10) * 4 + 512 + size_of::<serde_json::V
 struct Relation<'a> {
     collection: &'a str,
     qualifier: String,
+    /// [`qualifier_variants`](cassie_core::catalog::scope::qualifier_variants)
+    /// of `qualifier`, computed once for every row this relation qualifies.
+    qualifiers: Vec<String>,
     schema: CollectionSchema,
     predicates: Vec<(&'a Expr, &'a str)>,
     projection: Option<FieldProjection>,
@@ -93,9 +96,11 @@ impl<'a> Relation<'a> {
             return None;
         }
         let schema = env.cassie.catalog.get_schema(collection)?;
+        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
         Some(Self {
             collection,
-            qualifier: crate::sql::binder::alias_row_qualifier(alias),
+            qualifiers: cassie_core::catalog::scope::qualifier_variants(&qualifier),
+            qualifier,
             schema,
             predicates: Vec::new(),
             projection: None,
@@ -186,7 +191,7 @@ impl<'a> Relation<'a> {
             RESERVATION_OWNER_BYTES,
         )?)?;
         let _scratch = qualification_scratch(env, &self.qualifier)?;
-        let row = qualify_row(row, &self.qualifier).with_query_memory(Some(Arc::new(memory)));
+        let row = qualify_row_with(row, &self.qualifiers).with_query_memory(Some(Arc::new(memory)));
         check_timeout(env.controls)?;
         Ok(row)
     }
@@ -224,6 +229,8 @@ const fn integer_type(kind: &DataType) -> bool {
 struct Probe<'a> {
     relation: Relation<'a>,
     index: IndexMeta,
+    /// `index` resolved once for the statement snapshot, on the first probe.
+    prepared: std::cell::OnceCell<PreparedScalarIndexScan>,
     left: &'a str,
     right: &'a str,
 }
@@ -280,6 +287,7 @@ impl<'a> Chain<'a> {
             .map(|((index, left, right), relation)| Probe {
                 relation,
                 index,
+                prepared: std::cell::OnceCell::new(),
                 left,
                 right,
             })
@@ -409,15 +417,22 @@ struct ReadCounts {
 fn visit_index(
     env: &SourceExecutionEnv<'_>,
     relation: &Relation<'_>,
-    index: &IndexMeta,
+    (index, prepared): (&IndexMeta, &std::cell::OnceCell<PreparedScalarIndexScan>),
     seek: Seek,
     mut visit: impl FnMut(BatchRow, bool) -> Result<(), QueryError>,
 ) -> Result<usize, QueryError> {
     let _key_memory = env.controls.reserve_query_memory(seek.scratch_bytes())?;
     let request = seek.request();
     let mut entries = 0;
-    env.cassie.midge.visit_scalar_index_ids(
-        index,
+    if prepared.get().is_none() {
+        let resolved = env.cassie.midge.prepare_scalar_index_scan(index)?;
+        prepared.get_or_init(|| resolved);
+    }
+    let prepared = prepared
+        .get()
+        .ok_or_else(|| QueryError::General("prepared join index scan is missing".to_owned()))?;
+    env.cassie.midge.visit_prepared_scalar_index_ids(
+        prepared,
         &request,
         &env.controls.storage_request(),
         |id| {
@@ -439,7 +454,14 @@ fn visit_anchor(
 ) -> Result<usize, QueryError> {
     let mut accepted = |row, matches| if matches { visit(row) } else { Ok(()) };
     if matches!(anchor.seek, Seek::Equality(_)) {
-        return visit_index(env, relation, &anchor.index, anchor.seek, accepted);
+        let prepared = std::cell::OnceCell::new();
+        return visit_index(
+            env,
+            relation,
+            (&anchor.index, &prepared),
+            anchor.seek,
+            accepted,
+        );
     }
     let (mut ids, _memory) = candidates.expect("collected prefix or range").into_parts();
     let entries = ids.len();
@@ -599,6 +621,7 @@ impl Chain<'_> {
         self.first.projection = None;
         self.first.point_reader = std::cell::OnceCell::new();
         for probe in &mut self.probes {
+            probe.prepared = std::cell::OnceCell::new();
             probe.relation.projection = None;
             probe.relation.point_reader = std::cell::OnceCell::new();
         }

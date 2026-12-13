@@ -182,13 +182,21 @@ pub(in crate::executor::execution) fn source_contains_lateral(source: &QuerySour
 }
 
 pub(in crate::executor::execution) fn qualify_row(row: BatchRow, qualifier: &str) -> BatchRow {
+    qualify_row_with(row, &qualifier_variants(qualifier))
+}
+
+/// [`qualify_row`] with the qualifier's [`qualifier_variants`] computed once
+/// by a caller that qualifies many rows of one relation.
+pub(in crate::executor::execution) fn qualify_row_with(
+    row: BatchRow,
+    qualifiers: &[String],
+) -> BatchRow {
     let data_types = row.shared_data_types();
     let query_memory = row.query_memory();
     let operator_memory = row.operator_memory();
-    let qualifiers = qualifier_variants(qualifier);
     let (values, mut aliases) = row.into_parts();
     for (index, (name, _)) in values.iter().enumerate() {
-        for qualifier in &qualifiers {
+        for qualifier in qualifiers {
             aliases.push((format!("{qualifier}.{name}"), index));
         }
     }

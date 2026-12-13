@@ -498,7 +498,9 @@ mod scalar_indexes;
 pub use scalar_indexes::exact_jsonb_index_key;
 pub use scalar_indexes::{canonical_field_value, index_key_field_value};
 mod storage_config;
-pub use scalar_indexes::{ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest};
+pub use scalar_indexes::{
+    PreparedScalarIndexScan, ScalarIndexBound, ScalarIndexScanHit, ScalarIndexScanRequest,
+};
 mod namespaces;
 mod scan_types;
 mod schema_cleanup;

@@ -1,8 +1,8 @@
 use super::{
     batch, catalog, check_timeout, combine_rows, execute_query_source_in_scope, filter,
-    qualify_row, row_lookup_columns, scan, source_contains_lateral, Batch, BatchRow, CteContext,
-    Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution, SourceExecutionEnv,
-    SourceRowScope, Value,
+    qualify_row, qualify_row_with, row_lookup_columns, scan, source_contains_lateral, Batch,
+    BatchRow, CteContext, Expr, JoinKind, LogicalPlan, QueryError, QuerySource, SourceExecution,
+    SourceExecutionEnv, SourceRowScope, Value,
 };
 use crate::app::CassieSession;
 use crate::executor::semantic::SemanticKey;

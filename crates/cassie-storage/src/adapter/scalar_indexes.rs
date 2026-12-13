@@ -16,6 +16,7 @@ pub use jsonb_keys::exact_jsonb_index_key;
 pub(super) use jsonb_keys::is_jsonb_field;
 mod reservation_owner;
 mod scan;
+pub use scan::PreparedScalarIndexScan;
 
 use self::codec::encode_covering_fields;
 

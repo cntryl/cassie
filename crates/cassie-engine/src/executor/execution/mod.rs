@@ -71,7 +71,7 @@ mod query_result;
 pub use query_result::native_result_text_bound;
 mod types;
 pub use query_result::{OwnedQueryRows, QueryResultBuilder};
-use types::ExecutionBreakdownDurations;
+pub(in crate::executor) use types::ExecutionBreakdownDurations;
 pub use types::{
     ColumnMeta, EnumColumn, ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError,
     QueryResult,

@@ -3,6 +3,7 @@ use super::{
     ExecutionBreakdownDurations, Expr, FunctionMeta, HashMap, Instant, LogicalPlan, QueryError,
     QueryExecutionControls, SelectItem, Value,
 };
+use crate::executor::operator::{Demand, Evaluation, Filter, Limit, Operator, Project, Scan};
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::typed_batch::TypedBatch;
 use std::mem::size_of;
@@ -132,37 +133,25 @@ pub(super) fn try_execute(
         breakdown.scan += rows.1;
         return Ok(Some((rows.0, breakdown)));
     }
-    let mut offset = usize::try_from(plan.offset_value().unwrap_or(0).max(0)).unwrap_or(usize::MAX);
-    let mut remaining = plan.limit_value().map_or(usize::MAX, |limit| {
-        usize::try_from(limit.max(0)).unwrap_or(usize::MAX)
-    });
+    let evaluation = Evaluation {
+        controls,
+        params,
+        functions,
+        session,
+    };
+    let mut root = tree(stream, plan, evaluation);
     let mut output = Vec::new();
-    let mut scanned_rows = 0_usize;
     let mut output_memory = controls.reserve_query_memory(0)?;
-    while remaining > 0 {
-        let started = Instant::now();
-        let source_bound = source_batch_bound(plan, controls, remaining, offset, output.len());
-        let Some(mut batch) = stream.next_batch_bounded(source_bound)? else {
+    loop {
+        let demand = Demand::up_to(
+            controls
+                .max_result_rows
+                .saturating_sub(output.len())
+                .saturating_add(1),
+        );
+        let Some(projected) = root.next_batch(demand)? else {
             break;
         };
-        breakdown.scan += started.elapsed();
-        scanned_rows = scanned_rows.saturating_add(batch.len());
-        if let Some(predicate) = &plan.filter {
-            let started = Instant::now();
-            batch = batch.filter(controls, predicate, params, functions, session)?;
-            breakdown.filter += started.elapsed();
-        }
-        let skip = offset.min(batch.len());
-        offset -= skip;
-        let count = (batch.len() - skip).min(remaining);
-        if count == 0 {
-            continue;
-        }
-        batch = batch.slice(controls, skip, count)?;
-        remaining -= count;
-        let started = Instant::now();
-        let projected = batch.project(controls, &plan.projection, params, functions, session)?;
-        breakdown.projection += started.elapsed();
         if output.len().saturating_add(projected.len()) > controls.max_result_rows {
             return Err(crate::app::CassieError::ResourceLimit(
                 "query result row limit exceeded".to_owned(),
@@ -175,10 +164,31 @@ pub(super) fn try_execute(
         output.extend(output_rows(&projected, controls)?);
         breakdown.result_build += started.elapsed();
     }
+    root.add_breakdown(&mut breakdown);
     cassie
         .runtime
-        .record_read_path_collection_scan(collection, fields.len(), scanned_rows);
+        .record_read_path_collection_scan(collection, fields.len(), root.source_rows());
     Ok(Some((output, breakdown)))
+}
+
+/// The serial operator tree: scan, the WHERE filter, OFFSET and LIMIT, then
+/// the select list.
+fn tree<'a>(
+    stream: scan::TypedScanStream<'a>,
+    plan: &'a LogicalPlan,
+    evaluation: Evaluation<'a>,
+) -> impl Operator + 'a {
+    let scan = Scan::new(stream);
+    let filtered: Box<dyn Operator + 'a> = match &plan.filter {
+        Some(predicate) => Box::new(Filter::new(scan, predicate, evaluation)),
+        None => Box::new(scan),
+    };
+    let offset = usize::try_from(plan.offset_value().unwrap_or(0).max(0)).unwrap_or(usize::MAX);
+    let limit = plan
+        .limit_value()
+        .map(|limit| usize::try_from(limit.max(0)).unwrap_or(usize::MAX));
+    let limited = Limit::new(filtered, offset, limit, evaluation.controls);
+    Project::new(limited, &plan.projection, evaluation)
 }
 
 fn open_stream<'a>(
@@ -235,26 +245,6 @@ fn try_waves(
         }
         _ => Ok(None),
     }
-}
-
-fn source_batch_bound(
-    plan: &LogicalPlan,
-    controls: &QueryExecutionControls,
-    remaining: usize,
-    offset: usize,
-    returned: usize,
-) -> usize {
-    let requested = if plan.filter.is_some() && plan.limit_value().is_some() {
-        1
-    } else {
-        remaining.saturating_add(offset)
-    };
-    requested.min(
-        controls
-            .max_result_rows
-            .saturating_sub(returned)
-            .saturating_add(1),
-    )
 }
 
 fn supports_plan(plan: &LogicalPlan) -> bool {

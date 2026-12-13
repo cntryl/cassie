@@ -40,7 +40,7 @@ impl TypedBatch {
         let native =
             capability::expression(expression, self.schema(), params) == Capability::NativeTyped;
         let (date_literals, literal_memory) =
-            prepared_date_literals(controls, expression, self.schema(), native)?;
+            prepared_date_literals(controls, expression, self, native)?;
         let env = Environment {
             controls,
             params,
@@ -200,8 +200,7 @@ impl TypedBatch {
         let mut memory = controls.reserve_query_memory(mul(self.len(), size_of::<Value>())?)?;
         let mut values = Vec::with_capacity(self.len());
         let native = capability::expression(expr, self.schema(), params) == Capability::NativeTyped;
-        let (date_literals, literal_memory) =
-            prepared_date_literals(controls, expr, self.schema(), native)?;
+        let (date_literals, literal_memory) = prepared_date_literals(controls, expr, self, native)?;
         for lane in 0..self.len() {
             check_lane_controls(controls, lane)?;
             if native {
@@ -234,8 +233,7 @@ impl TypedBatch {
         if capability::expression(expr, self.schema(), params) != Capability::NativeTyped {
             return Ok(false);
         }
-        let (date_literals, literal_memory) =
-            prepared_date_literals(controls, expr, self.schema(), true)?;
+        let (date_literals, literal_memory) = prepared_date_literals(controls, expr, self, true)?;
         for lane in 0..self.len() {
             visit(
                 lane,
@@ -267,7 +265,7 @@ pub(super) fn native_value<'a>(
     expr: &'a Expr,
     params: &'a [Value],
 ) -> Result<Cell<'a>, QueryError> {
-    native_value_with_date_literals(batch, lane, expr, params, &[])
+    native_value_with_date_literals(batch, lane, expr, params, &UNPREPARED)
 }
 
 fn native_value_with_date_literals<'a>(
@@ -275,10 +273,13 @@ fn native_value_with_date_literals<'a>(
     lane: usize,
     expr: &'a Expr,
     params: &'a [Value],
-    date_literals: &'a [(usize, Value)],
+    date_literals: &'a Prepared,
 ) -> Result<Cell<'a>, QueryError> {
     match expr {
-        Expr::Column(name) => native_column(batch, name, lane),
+        Expr::Column(name) => match date_literals.column(expr) {
+            Some(index) => batch.cell(index, lane),
+            None => native_column(batch, name, lane),
+        },
         Expr::Param(index) => Ok(params.get(*index).map_or(Cell::Null, Cell::Scalar)),
         Expr::IntegerLiteral(value) => Ok(Cell::Integer(*value)),
         Expr::NumberLiteral(value) => Ok(Cell::Float(*value)),
@@ -392,7 +393,7 @@ fn native_logical<'a>(
     lane: usize,
     (left, op, right): (&'a Expr, &BinaryOp, &'a Expr),
     params: &'a [Value],
-    date_literals: &'a [(usize, Value)],
+    date_literals: &'a Prepared,
 ) -> Result<Cell<'a>, QueryError> {
     let left = native_value_with_date_literals(batch, lane, left, params, date_literals)?;
     if truth(left)? == Some(matches!(op, BinaryOp::Or)) {
@@ -447,12 +448,52 @@ fn native_binary<'a>(
     }))
 }
 
-fn prepared_date_literal<'a>(expr: &Expr, date_literals: &'a [(usize, Value)]) -> Option<Cell<'a>> {
+/// What one native expression resolves once per batch, keyed by expression node
+/// address: typed DATE literals and the batch column each column reference reads.
+#[derive(Default)]
+pub(super) struct Prepared {
+    literals: Vec<(usize, Value)>,
+    columns: Vec<(usize, usize)>,
+}
+
+#[cfg(test)]
+static UNPREPARED: Prepared = Prepared {
+    literals: Vec::new(),
+    columns: Vec::new(),
+};
+
+impl Prepared {
+    fn column(&self, expr: &Expr) -> Option<usize> {
+        let identity = std::ptr::from_ref(expr) as usize;
+        self.columns
+            .binary_search_by_key(&identity, |(key, _)| *key)
+            .ok()
+            .map(|index| self.columns[index].1)
+    }
+}
+
+fn prepared_date_literal<'a>(expr: &Expr, date_literals: &'a Prepared) -> Option<Cell<'a>> {
     let identity = std::ptr::from_ref(expr) as usize;
-    date_literals
+    let literals = &date_literals.literals;
+    literals
         .binary_search_by_key(&identity, |(key, _)| *key)
         .ok()
-        .map(|index| Cell::Scalar(&date_literals[index].1))
+        .map(|index| Cell::Scalar(&literals[index].1))
+}
+
+fn column_reference_count(expr: &Expr) -> usize {
+    let mut count = usize::from(matches!(expr, Expr::Column(_)));
+    expr.for_each_child(|child| count = count.saturating_add(column_reference_count(child)));
+    count
+}
+
+fn collect_columns(expr: &Expr, batch: &TypedBatch, output: &mut Vec<(usize, usize)>) {
+    if let Expr::Column(name) = expr {
+        if let Some(index) = batch.column_index(name) {
+            output.push((std::ptr::from_ref(expr) as usize, index));
+        }
+    }
+    expr.for_each_child(|child| collect_columns(child, batch, output));
 }
 
 fn date_literal_count(expr: &Expr, schema: &[(String, crate::types::DataType)]) -> usize {
@@ -466,22 +507,29 @@ fn date_literal_count(expr: &Expr, schema: &[(String, crate::types::DataType)]) 
 fn prepared_date_literals(
     controls: &QueryExecutionControls,
     expr: &Expr,
-    schema: &[(String, crate::types::DataType)],
+    batch: &TypedBatch,
     native: bool,
-) -> Result<(Vec<(usize, Value)>, QueryMemoryReservation), QueryError> {
-    let count = if native {
-        date_literal_count(expr, schema)
-    } else {
-        0
-    };
-    let memory = controls.reserve_query_memory(mul(count, size_of::<(usize, Value)>())?)?;
+) -> Result<(Prepared, QueryMemoryReservation), QueryError> {
+    if !native {
+        return Ok((Prepared::default(), controls.reserve_query_memory(0)?));
+    }
+    let schema = batch.schema();
+    let count = date_literal_count(expr, schema);
+    let references = column_reference_count(expr);
+    let memory = controls.reserve_query_memory(add(
+        mul(count, size_of::<(usize, Value)>())?,
+        mul(references, size_of::<(usize, usize)>())?,
+    )?)?;
     let mut literals = Vec::with_capacity(count);
     if count > 0 {
         collect_date_literals(expr, schema, &mut literals)?;
         literals.sort_unstable_by_key(|(identity, _)| *identity);
     }
     debug_assert_eq!(literals.len(), count);
-    Ok((literals, memory))
+    let mut columns = Vec::with_capacity(references);
+    collect_columns(expr, batch, &mut columns);
+    columns.sort_unstable_by_key(|(identity, _)| *identity);
+    Ok((Prepared { literals, columns }, memory))
 }
 
 fn collect_date_literals(

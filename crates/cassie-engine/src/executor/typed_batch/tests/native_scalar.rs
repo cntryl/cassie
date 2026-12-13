@@ -252,3 +252,66 @@ fn should_leave_a_constant_logical_operand_to_scalar_constant_pruning() {
         assert_eq!(capability, Capability::BoundedScalarExpression);
     }
 }
+
+#[test]
+fn should_read_the_same_columns_through_per_batch_bound_references() {
+    // Arrange
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let batch = TypedBatch::from_columns(
+        &controls,
+        &[
+            ("a".to_owned(), DataType::BigInt),
+            ("b".to_owned(), DataType::BigInt),
+        ],
+        &[
+            vec![Value::Int64(1), Value::Null, Value::Int64(3)],
+            vec![Value::Int64(10), Value::Int64(20), Value::Null],
+        ],
+        3,
+        None,
+    )
+    .expect("integer columns");
+    for expression in expressions_over_two_columns() {
+        let unbound = (0..batch.len())
+            .map(|lane| {
+                operations::native_value(&batch, lane, &expression, &[])
+                    .map(super::super::Cell::to_owned)
+                    .expect("unbound value")
+            })
+            .collect::<Vec<_>>();
+
+        // Act
+        let mut bound = Vec::new();
+        let native = batch
+            .visit_native(&controls, &expression, &[], |_, cell| {
+                bound.push(cell.to_owned());
+                Ok(())
+            })
+            .expect("bound visit");
+
+        // Assert
+        assert!(native);
+        assert_eq!(bound, unbound);
+    }
+}
+
+fn expressions_over_two_columns() -> Vec<Expr> {
+    use IntegerOperation::{Add, Mul};
+    use IntegerWidth::I64;
+    vec![
+        integer(
+            Add,
+            I64,
+            column("a"),
+            integer(Mul, I64, column("b"), column("a")),
+        ),
+        case(
+            vec![(
+                binary(column("a"), BinaryOp::Gt, Expr::IntegerLiteral(1)),
+                column("b"),
+            )],
+            Some(column("a")),
+        ),
+    ]
+}

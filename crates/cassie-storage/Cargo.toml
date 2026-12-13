@@ -21,7 +21,7 @@ cassie-sql.workspace = true
 cassie-vector.workspace = true
 bytes.workspace = true
 cntryl-midge.workspace = true
-cntryl-midge-core = { version = "=0.11.0", default-features = false, optional = true }
+cntryl-midge-core = { version = "=0.11.1", default-features = false, optional = true }
 cntryl-lexkey = { package = "cntryl-lexkey", version = "0.1.1" }
 lz4_flex = "0.14"
 parking_lot = { workspace = true, features = ["arc_lock"] }

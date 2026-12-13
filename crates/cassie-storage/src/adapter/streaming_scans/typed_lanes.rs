@@ -8,6 +8,7 @@
 //! with its ordinary hooks, errors and NULL semantics.
 
 use std::mem::size_of;
+use std::ops::ControlFlow;
 
 use cassie_core::types::lanes::RawLanes;
 
@@ -157,47 +158,54 @@ impl MidgeRowCursor {
     ) -> Result<(bool, usize), CassieError> {
         let storage_limit = remaining.clamp(1, super::STORAGE_SCAN_PAGE_ENTRIES);
         let (mut query_key_memory, query) = self.query_for_next_page(controls, storage_limit)?;
-        let mut scan = self.tx.scan(&query).map_err(CassieError::from)?;
-        drop(query);
-        query_key_memory.shrink_to(self.prefix.len());
         let mut scanned = 0usize;
         let mut decoded = 0usize;
-        // The last consumed key is copied out once, when the page ends.
-        let mut consumed = None;
-        let stopped = loop {
-            if decoded >= remaining {
-                break false;
-            }
-            if controls.is_canceled() {
-                return Err(CassieError::QueryCanceled);
-            }
-            if scanned.is_multiple_of(DEADLINE_CHECK_ROWS) && controls.is_timed_out() {
-                return Err(CassieError::DeadlineExceeded);
-            }
-            let Some(entry) = scan.next() else {
-                if scanned < storage_limit {
-                    self.exhausted = true;
+        // The last consumed key, copied into one buffer as the page advances.
+        let mut consumed = Vec::new();
+        let mut consumed_any = false;
+        let prefix = &self.prefix;
+        // `None` while the page reads on; `Some(stopped)` once it ends early.
+        let ended = self
+            .tx
+            .try_fold_scan(&query, None, |_, raw_key, raw_value| {
+                if controls.is_canceled() {
+                    return Err(CassieError::QueryCanceled);
                 }
-                break false;
-            };
-            let (raw_key, raw_value) = entry.map_err(CassieError::from)?;
-            scanned = scanned.saturating_add(1);
-            if key_encoding::has_utf8_suffix_after_prefix(&raw_key, &self.prefix) {
-                if !proof.push_row(&raw_value, lanes, rows + decoded) {
-                    // Leave this row unconsumed for the document cursor.
-                    break true;
+                if scanned.is_multiple_of(DEADLINE_CHECK_ROWS) && controls.is_timed_out() {
+                    return Err(CassieError::DeadlineExceeded);
                 }
-                decoded += 1;
+                scanned = scanned.saturating_add(1);
+                if key_encoding::has_utf8_suffix_after_prefix(raw_key, prefix) {
+                    if !proof.push_row(raw_value, lanes, rows + decoded) {
+                        // Leave this row unconsumed for the document cursor.
+                        return Ok(ControlFlow::Break(Some(true)));
+                    }
+                    decoded += 1;
+                }
+                midge.record_query_scan_entry();
+                if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
+                    return Err(CassieError::QueryCanceled);
+                }
+                consumed.clear();
+                consumed.extend_from_slice(raw_key);
+                consumed_any = true;
+                Ok(if decoded >= remaining {
+                    ControlFlow::Break(Some(false))
+                } else {
+                    ControlFlow::Continue(None)
+                })
+            })?;
+        drop(query);
+        query_key_memory.shrink_to(self.prefix.len());
+        let stopped = ended.unwrap_or_else(|| {
+            if scanned < storage_limit {
+                self.exhausted = true;
             }
-            midge.record_query_scan_entry();
-            if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
-                return Err(CassieError::QueryCanceled);
-            }
-            consumed = Some(raw_key);
-        };
-        if let Some(key) = consumed {
-            let key_memory = controls.reserve_query_memory(key.len())?;
-            self.last_key = Some(key.to_vec());
+            false
+        });
+        if consumed_any {
+            let key_memory = controls.reserve_query_memory(consumed.len())?;
+            self.last_key = Some(consumed);
             self.last_key_memory = Some(key_memory);
         }
         Ok((stopped, decoded))

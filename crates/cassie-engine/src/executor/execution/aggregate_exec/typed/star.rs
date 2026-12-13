@@ -1,0 +1,690 @@
+//! One fact relation inner-joined to dimension relations on integer keys and
+//! folded into scalar aggregates. Typed fact batches probe typed dimension
+//! hash builds, so no joined row or document is materialized.
+//!
+//! Each dimension is read once and filtered by the conjuncts that read only
+//! it. Every relation reads the statement snapshot; anything this shape does
+//! not prove declines to the general executor before a row is read.
+
+use std::collections::HashMap;
+use std::mem::size_of;
+use std::sync::Arc;
+
+use super::{check_controls, consume_spec, eligible, input_supported, QueryError, Spec, State};
+use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
+use crate::executor::execution::source::SourceExecutionEnv;
+use crate::executor::execution::{aggregate_signature, statement_snapshot};
+use crate::executor::retained_memory::{add, mul, value_clone_bytes};
+use crate::executor::scan::{self, TypedScanStream};
+use crate::executor::typed_batch::join::HashJoinBuild;
+use crate::executor::typed_batch::TypedBatch;
+use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
+use crate::sql::ast::{BinaryOp, Expr, FunctionCall, JoinKind, QuerySource, SelectItem};
+use crate::sql::functions::is_aggregate_function;
+use crate::sql::numeric_comparison::NumericComparisonDomain;
+use crate::sql::ColumnIdentifierPath;
+use crate::types::{DataType, Value};
+
+/// Wider joins stay on the general executor.
+const MAX_RELATIONS: usize = 4;
+
+struct Relation<'p> {
+    collection: &'p str,
+    /// The row qualifier the binder gave this relation's column references.
+    qualifier: String,
+    schema: crate::catalog::CollectionSchema,
+    /// Stored fields read from this relation.
+    fields: Vec<String>,
+    /// Conjuncts that read only this relation, over canonical names.
+    filter: Vec<Expr>,
+}
+
+impl Relation<'_> {
+    fn canonical(&self, field: &str) -> String {
+        format!("{}.{field}", self.qualifier)
+    }
+
+    fn read(&mut self, field: &str) {
+        if !self.fields.iter().any(|read| read == field) {
+            self.fields.push(field.to_owned());
+        }
+    }
+
+    fn field_type(&self, field: &str) -> Option<&DataType> {
+        self.schema
+            .fields
+            .iter()
+            .find(|entry| entry.name == field)
+            .map(|entry| &entry.data_type)
+    }
+}
+
+/// The dimension joined at `relations[index + 1]` and the key it is probed by.
+struct Edge {
+    dimension_key: String,
+    probe_key: String,
+    domain: NumericComparisonDomain,
+}
+
+enum Output {
+    Aggregate(usize),
+    Expression { expr: Expr, name: String },
+}
+
+struct Star<'p> {
+    relations: Vec<Relation<'p>>,
+    edges: Vec<Edge>,
+    joined_filter: Vec<Expr>,
+    specs: Vec<Spec>,
+    /// Specs whose finished values an output expression reads by signature.
+    hidden: Vec<usize>,
+    outputs: Vec<Output>,
+    _memory: crate::runtime::QueryMemoryReservation,
+}
+
+pub(in crate::executor::execution) fn try_execute(
+    env: &SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    if env.session.is_none()
+        || !eligible(plan)
+        || !plan.group_by.is_empty()
+        || plan.having.is_some()
+        || !plan.order.is_empty()
+        || !matches!(plan.source, QuerySource::Join { .. })
+    {
+        return Ok(None);
+    }
+    let Some(star) = Star::plan(env, plan)? else {
+        return Ok(None);
+    };
+    if !statement_snapshot::covers(
+        env,
+        star.relations.iter().map(|relation| relation.collection),
+    )? {
+        return Ok(None);
+    }
+    check_controls(env.controls)?;
+    star.execute(env)
+}
+
+impl<'p> Star<'p> {
+    fn plan(
+        env: &SourceExecutionEnv<'_>,
+        plan: &'p LogicalPlan,
+    ) -> Result<Option<Self>, QueryError> {
+        let Some((relations, ons)) = relations(env, &plan.source) else {
+            return Ok(None);
+        };
+        let memory = env
+            .controls
+            .reserve_query_memory(mul(plan.projection.len(), add(size_of::<Spec>(), 256)?)?)?;
+        let mut star = Self {
+            relations,
+            edges: Vec::new(),
+            joined_filter: Vec::new(),
+            specs: Vec::new(),
+            hidden: Vec::new(),
+            outputs: Vec::new(),
+            _memory: memory,
+        };
+        for (dimension, on) in ons.into_iter().enumerate() {
+            let Some(edge) = star.edge(dimension + 1, on) else {
+                return Ok(None);
+            };
+            star.edges.push(edge);
+        }
+        if let Some(filter) = plan.filter.as_ref() {
+            let mut terms = Vec::new();
+            conjuncts(filter, &mut terms);
+            for term in terms {
+                let Some((term, mask)) = star.canonical(term) else {
+                    return Ok(None);
+                };
+                if mask.is_power_of_two() {
+                    star.relations[mask.trailing_zeros() as usize]
+                        .filter
+                        .push(term);
+                } else {
+                    star.joined_filter.push(term);
+                }
+            }
+        }
+        let types = star.types();
+        for item in &plan.projection {
+            if !star.output(env, item, &types) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(star))
+    }
+
+    /// Every stored field under its canonical name, for type inference.
+    fn types(&self) -> crate::types::Schema {
+        crate::types::Schema::from_iter(self.relations.iter().flat_map(|relation| {
+            relation
+                .schema
+                .fields
+                .iter()
+                .map(|field| (relation.canonical(&field.name), field.data_type.clone()))
+        }))
+    }
+
+    fn resolve(&self, name: &str) -> Option<(usize, String)> {
+        let reference = ColumnIdentifierPath::parse(name).ok()?;
+        let qualifier = reference.namespace_qualifier()?;
+        let index = self
+            .relations
+            .iter()
+            .position(|relation| relation.qualifier == qualifier)?;
+        let field = self.relations[index]
+            .schema
+            .fields
+            .iter()
+            .find(|field| reference.matches_field_name(&field.name))?;
+        plain_identifier(&field.name).then(|| (index, field.name.clone()))
+    }
+
+    /// Rewrites column references to canonical names, recording each read.
+    /// Returns the rewritten expression and the relations it reads as a mask.
+    fn canonical(&mut self, expr: &Expr) -> Option<(Expr, u32)> {
+        let mut names = Vec::new();
+        let unsupported = expr.any_descendant_or_self(&mut |node| match node {
+            Expr::Exists(_) | Expr::Subquery(_) => true,
+            Expr::Column(name) => {
+                names.push(name.clone());
+                false
+            }
+            _ => false,
+        });
+        if unsupported {
+            return None;
+        }
+        let mut renamed = HashMap::with_capacity(names.len());
+        let mut mask = 0_u32;
+        for name in names {
+            let (index, field) = self.resolve(&name)?;
+            mask |= 1 << index;
+            self.relations[index].read(&field);
+            renamed.insert(name, self.relations[index].canonical(&field));
+        }
+        Some((rename(expr, &renamed), mask))
+    }
+
+    fn edge(&mut self, dimension: usize, on: &Expr) -> Option<Edge> {
+        let Expr::Binary {
+            left,
+            op: BinaryOp::Eq,
+            right,
+        } = on
+        else {
+            return None;
+        };
+        let (Expr::Column(left), Expr::Column(right)) = (left.as_ref(), right.as_ref()) else {
+            return None;
+        };
+        let (left, right) = (self.resolve(left)?, self.resolve(right)?);
+        let ((_, dimension_field), (probe, probe_field)) = if left.0 == dimension {
+            (left, right)
+        } else if right.0 == dimension {
+            (right, left)
+        } else {
+            return None;
+        };
+        if probe >= dimension {
+            return None;
+        }
+        let dimension_type = self.relations[dimension].field_type(&dimension_field)?;
+        let probe_type = self.relations[probe].field_type(&probe_field)?;
+        if !integer(dimension_type) || !integer(probe_type) {
+            return None;
+        }
+        let domain = NumericComparisonDomain::resolve(probe_type, dimension_type);
+        self.relations[dimension].read(&dimension_field);
+        self.relations[probe].read(&probe_field);
+        Some(Edge {
+            dimension_key: self.relations[dimension].canonical(&dimension_field),
+            probe_key: self.relations[probe].canonical(&probe_field),
+            domain,
+        })
+    }
+
+    fn output(
+        &mut self,
+        env: &SourceExecutionEnv<'_>,
+        item: &SelectItem,
+        types: &crate::types::Schema,
+    ) -> bool {
+        match item {
+            SelectItem::Function { function, alias } if is_aggregate_function(&function.name) => {
+                let name = alias
+                    .as_deref()
+                    .unwrap_or(function.name.as_str())
+                    .to_owned();
+                let Some(spec) = self.spec(env, function, name, types) else {
+                    return false;
+                };
+                self.specs.push(spec);
+                self.outputs.push(Output::Aggregate(self.specs.len() - 1));
+                true
+            }
+            SelectItem::Function { function, .. } => {
+                let expr = Expr::Function(Box::new(function.clone()));
+                self.expression(env, &expr, item.output_name(), types)
+            }
+            SelectItem::Expr { expr, .. } => self.expression(env, expr, item.output_name(), types),
+            _ => false,
+        }
+    }
+
+    /// An output computed from finished aggregates, such as `COALESCE(SUM(x), 0)`.
+    fn expression(
+        &mut self,
+        env: &SourceExecutionEnv<'_>,
+        expr: &Expr,
+        name: String,
+        types: &crate::types::Schema,
+    ) -> bool {
+        let mut calls = Vec::new();
+        expr.any_descendant_or_self(&mut |node| {
+            if let Expr::Function(function) = node {
+                if is_aggregate_function(&function.name) {
+                    calls.push(function.clone());
+                }
+            }
+            false
+        });
+        for function in calls {
+            let signature = aggregate_signature(&function);
+            if self
+                .hidden
+                .iter()
+                .any(|index| self.specs[*index].name == signature)
+            {
+                continue;
+            }
+            let Some(spec) = self.spec(env, &function, signature, types) else {
+                return false;
+            };
+            self.specs.push(spec);
+            self.hidden.push(self.specs.len() - 1);
+        }
+        let outer = super::super::rewrite_aggregate_expr(expr, &[]);
+        let reads_only_aggregates = !outer.any_descendant_or_self(&mut |node| match node {
+            Expr::Exists(_) | Expr::Subquery(_) => true,
+            Expr::Column(name) => !self
+                .hidden
+                .iter()
+                .any(|index| &self.specs[*index].name == name),
+            _ => false,
+        });
+        if reads_only_aggregates {
+            self.outputs.push(Output::Expression { expr: outer, name });
+        }
+        reads_only_aggregates
+    }
+
+    fn spec(
+        &mut self,
+        env: &SourceExecutionEnv<'_>,
+        function: &FunctionCall,
+        name: String,
+        types: &crate::types::Schema,
+    ) -> Option<Spec> {
+        if function.is_distinct() || !function.order_by.is_empty() {
+            return None;
+        }
+        let state = State::new(&function.name)?;
+        let filter = match function.filter.as_deref() {
+            Some(filter) => Some(self.canonical(filter)?.0),
+            None => None,
+        };
+        let [argument] = function.args.as_slice() else {
+            return None;
+        };
+        let expression = if matches!(argument, Expr::Column(name) if name == "*") {
+            if !matches!(state, State::Count(_)) {
+                return None;
+            }
+            None
+        } else {
+            let (expression, _) = self.canonical(argument)?;
+            let data_type = crate::sql::binder::infer_expr_type(
+                &expression,
+                types,
+                env.user_functions,
+                env.parameter_type_oids,
+            )?;
+            if !input_supported(&state, &data_type) {
+                return None;
+            }
+            Some(expression)
+        };
+        Some(Spec {
+            column: None,
+            name,
+            state,
+            merge_safe: false,
+            distinct: None,
+            filter,
+            expression,
+        })
+    }
+
+    fn execute(
+        mut self,
+        env: &SourceExecutionEnv<'_>,
+    ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+        // Every stream opens before any reads, so a decline costs no rows.
+        let mut streams = Vec::with_capacity(self.relations.len());
+        for relation in &self.relations {
+            let Some(stream) = TypedScanStream::open(
+                env.cassie,
+                env.session,
+                relation.collection,
+                &relation.fields,
+                env.controls,
+            )?
+            else {
+                return Ok(None);
+            };
+            streams.push(stream);
+        }
+        let mut streams = streams.into_iter();
+        let Some(mut fact) = streams.next() else {
+            return Ok(None);
+        };
+        let mut dimensions = Vec::with_capacity(self.edges.len());
+        for (relation, mut stream) in self.relations[1..].iter().zip(streams) {
+            dimensions.push(load(env, &mut stream, relation)?);
+        }
+        let mut builds = Vec::with_capacity(self.edges.len());
+        for (edge, dimension) in self.edges.iter().zip(&dimensions) {
+            let key = dimension
+                .column_index(&edge.dimension_key)
+                .ok_or_else(missing_key)?;
+            let build =
+                HashJoinBuild::new(env.controls, dimension, key, edge.domain, false, |_| Ok(()))?;
+            builds.push((build, edge.probe_key.as_str()));
+        }
+        let fact_relation = &self.relations[0];
+        let fact_filter = conjunction(&fact_relation.filter);
+        let joined_filter = conjunction(&self.joined_filter);
+        while let Some(batch) = fact.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
+            let batch = filter(
+                env,
+                qualify(env, &batch, fact_relation)?,
+                fact_filter.as_ref(),
+            )?;
+            fold(
+                env,
+                &batch,
+                &builds,
+                joined_filter.as_ref(),
+                &mut self.specs,
+            )?;
+        }
+        check_controls(env.controls)?;
+        drop(builds);
+        self.finish(env).map(Some)
+    }
+
+    fn finish(self, env: &SourceExecutionEnv<'_>) -> Result<Vec<BatchRow>, QueryError> {
+        if env.controls.max_result_rows == 0 {
+            return Err(crate::app::CassieError::ResourceLimit(
+                "query result row limit exceeded".to_owned(),
+            )
+            .into());
+        }
+        let mut names = Vec::with_capacity(self.specs.len());
+        let mut values = Vec::with_capacity(self.specs.len());
+        for spec in self.specs {
+            names.push(spec.name);
+            values.push(spec.state.finish()?);
+        }
+        let hidden = BatchRow::from_projected_values(
+            self.hidden
+                .iter()
+                .map(|index| (names[*index].clone(), values[*index].clone()))
+                .collect(),
+        );
+        let mut entries = Vec::with_capacity(self.outputs.len());
+        for output in self.outputs {
+            entries.push(match output {
+                Output::Aggregate(index) => (names[index].clone(), values[index].clone()),
+                Output::Expression { expr, name } => {
+                    let value = crate::executor::filter::evaluate_expr_value(
+                        &hidden,
+                        &expr,
+                        env.params,
+                        None,
+                        env.user_functions,
+                        env.session,
+                        None,
+                    )?;
+                    (name, value)
+                }
+            });
+        }
+        let bytes = entries.iter().try_fold(
+            add(
+                size_of::<BatchRow>(),
+                mul(entries.len(), size_of::<(String, Value)>())?,
+            )?,
+            |bytes, (name, value)| add(bytes, add(name.capacity(), value_clone_bytes(value)?)?),
+        )?;
+        let memory = Arc::new(env.controls.reserve_query_memory(bytes)?);
+        Ok(vec![
+            BatchRow::from_projected_values(entries).with_query_memory(Some(memory))
+        ])
+    }
+}
+
+/// The inner-join chain's relations in source order and each join's condition.
+fn relations<'p>(
+    env: &SourceExecutionEnv<'_>,
+    source: &'p QuerySource,
+) -> Option<(Vec<Relation<'p>>, Vec<&'p Expr>)> {
+    let mut joins = Vec::new();
+    let mut first = source;
+    while let QuerySource::Join {
+        left,
+        right,
+        kind,
+        on,
+        using,
+    } = first
+    {
+        if !matches!(kind, JoinKind::Inner) || !using.is_empty() || joins.len() + 1 == MAX_RELATIONS
+        {
+            return None;
+        }
+        joins.push((right.as_ref(), on));
+        first = left;
+    }
+    joins.reverse();
+    let mut relations: Vec<Relation<'p>> = Vec::with_capacity(joins.len() + 1);
+    for source in std::iter::once(first).chain(joins.iter().map(|(right, _)| *right)) {
+        let QuerySource::Aliased {
+            source: inner,
+            alias,
+            column_aliases,
+        } = source
+        else {
+            return None;
+        };
+        let collection = match inner.as_ref() {
+            QuerySource::Collection(_) => crate::sql::physical_collection(inner)?,
+            _ => return None,
+        };
+        let qualifier = crate::sql::binder::alias_row_qualifier(alias);
+        if !column_aliases.is_empty()
+            || relations
+                .iter()
+                .any(|relation| relation.qualifier == qualifier)
+            || crate::catalog::virtual_views::schema(collection).is_some()
+            || env.cassie.catalog.get_view(collection).is_some()
+            || !scan::uses_controlled_row_scan(env.cassie, collection)
+        {
+            return None;
+        }
+        relations.push(Relation {
+            collection,
+            qualifier,
+            schema: env.cassie.catalog.get_schema(collection)?,
+            fields: Vec::new(),
+            filter: Vec::new(),
+        });
+    }
+    Some((relations, joins.into_iter().map(|(_, on)| on).collect()))
+}
+
+/// Reads one dimension whole, filtered by the conjuncts that read only it.
+fn load(
+    env: &SourceExecutionEnv<'_>,
+    stream: &mut TypedScanStream<'_>,
+    relation: &Relation<'_>,
+) -> Result<TypedBatch, QueryError> {
+    let predicate = conjunction(&relation.filter);
+    let mut parts = Vec::new();
+    while let Some(batch) = stream.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
+        let batch = filter(env, qualify(env, &batch, relation)?, predicate.as_ref())?;
+        if batch.len() > 0 {
+            parts.push(batch);
+        }
+    }
+    if parts.len() == 1 {
+        return Ok(parts.remove(0));
+    }
+    let schema = relation
+        .fields
+        .iter()
+        .map(|field| {
+            relation
+                .field_type(field)
+                .map(|data_type| (relation.canonical(field), data_type.clone()))
+                .ok_or_else(missing_key)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    concat(env, &schema, &parts)
+}
+
+fn concat(
+    env: &SourceExecutionEnv<'_>,
+    schema: &[(String, DataType)],
+    parts: &[TypedBatch],
+) -> Result<TypedBatch, QueryError> {
+    let rows = parts.iter().map(TypedBatch::len).sum::<usize>();
+    let mut scratch = env
+        .controls
+        .reserve_query_memory(mul(mul(rows, schema.len())?, size_of::<Value>())?)?;
+    let mut columns = vec![Vec::with_capacity(rows); schema.len()];
+    for part in parts {
+        let positions = schema
+            .iter()
+            .map(|(name, _)| part.column_index(name).ok_or_else(missing_key))
+            .collect::<Result<Vec<_>, _>>()?;
+        for lane in 0..part.len() {
+            check_controls(env.controls)?;
+            for (column, position) in columns.iter_mut().zip(&positions) {
+                let value = part.cell(*position, lane)?.to_owned();
+                scratch.try_grow(value_clone_bytes(&value)?)?;
+                column.push(value);
+            }
+        }
+    }
+    TypedBatch::from_columns(env.controls, schema, &columns, rows, None)
+}
+
+/// Folds one batch through the remaining dimension probes into the specs.
+fn fold(
+    env: &SourceExecutionEnv<'_>,
+    batch: &TypedBatch,
+    builds: &[(HashJoinBuild<'_>, &str)],
+    joined_filter: Option<&Expr>,
+    specs: &mut [Spec],
+) -> Result<(), QueryError> {
+    if batch.len() == 0 {
+        return Ok(());
+    }
+    let Some(((build, key), rest)) = builds.split_first() else {
+        let batch = filter(env, batch.clone(), joined_filter)?;
+        for spec in specs {
+            consume_spec(spec, &batch, env.params, env.controls)?;
+        }
+        return Ok(());
+    };
+    let key = batch.column_index(key).ok_or_else(missing_key)?;
+    let mut probe = build.probe_batch(batch, key, false, DEFAULT_BATCH_SIZE)?;
+    while let Some(matched) = probe.next_batch(usize::MAX)? {
+        fold(env, &matched.batch, rest, joined_filter, specs)?;
+    }
+    Ok(())
+}
+
+fn qualify(
+    env: &SourceExecutionEnv<'_>,
+    batch: &TypedBatch,
+    relation: &Relation<'_>,
+) -> Result<TypedBatch, QueryError> {
+    let names = batch
+        .schema()
+        .iter()
+        .map(|(name, _)| relation.canonical(name))
+        .collect();
+    batch.renamed(env.controls, names)
+}
+
+fn filter(
+    env: &SourceExecutionEnv<'_>,
+    batch: TypedBatch,
+    predicate: Option<&Expr>,
+) -> Result<TypedBatch, QueryError> {
+    match predicate {
+        Some(predicate) if batch.len() > 0 => batch.filter(
+            env.controls,
+            predicate,
+            env.params,
+            env.user_functions,
+            env.session,
+        ),
+        _ => Ok(batch),
+    }
+}
+
+fn conjunction(terms: &[Expr]) -> Option<Expr> {
+    terms.iter().cloned().reduce(|left, right| Expr::Binary {
+        left: Box::new(left),
+        op: BinaryOp::And,
+        right: Box::new(right),
+    })
+}
+
+fn rename(expr: &Expr, names: &HashMap<String, String>) -> Expr {
+    match expr {
+        Expr::Column(name) => {
+            Expr::Column(names.get(name).cloned().unwrap_or_else(|| name.clone()))
+        }
+        _ => expr.map_children(|child| rename(child, names)),
+    }
+}
+
+fn integer(data_type: &DataType) -> bool {
+    matches!(
+        data_type,
+        DataType::SmallInt | DataType::Int | DataType::BigInt
+    )
+}
+
+/// Canonical names are compared as written, so only plain names qualify.
+fn plain_identifier(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first == b'_')
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+fn missing_key() -> QueryError {
+    QueryError::General("typed star join column is missing from its batch".to_owned())
+}

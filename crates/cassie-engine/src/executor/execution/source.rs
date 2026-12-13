@@ -492,6 +492,9 @@ fn try_typed_aggregate(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
 ) -> Result<Option<Vec<BatchRow>>, QueryError> {
+    if let Some(rows) = aggregate_exec::typed::try_execute_star(env, plan)? {
+        return Ok(Some(rows));
+    }
     aggregate_exec::typed::try_execute(env.cassie, env.session, plan, env.params, env.controls)
 }
 

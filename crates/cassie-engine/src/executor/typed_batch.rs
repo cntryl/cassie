@@ -99,6 +99,31 @@ impl TypedBatch {
         })
     }
 
+    /// The same lanes under new column names, given in column order.
+    pub(crate) fn renamed(
+        &self,
+        controls: &QueryExecutionControls,
+        names: Vec<String>,
+    ) -> Result<Self, QueryError> {
+        if names.len() != self.schema().len() {
+            return Err(invalid("renamed schema width differs from the batch"));
+        }
+        let schema = names
+            .into_iter()
+            .zip(self.schema())
+            .map(|(name, (_, data_type))| (name, data_type.clone()))
+            .collect::<Vec<_>>();
+        Self::from_views(
+            controls,
+            &schema,
+            self.columns.get(),
+            self.domain,
+            self.selection
+                .as_ref()
+                .map(|selection| selection.get().as_slice()),
+        )
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.selection
             .as_ref()

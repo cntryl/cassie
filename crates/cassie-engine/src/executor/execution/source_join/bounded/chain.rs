@@ -13,7 +13,7 @@ use crate::executor::retained_memory::add;
 use crate::midge::adapter::{DocumentRef, RowTraversal};
 use crate::planner::{lateral_filter::conjuncts, logical::LogicalPlan};
 use crate::runtime::{ExplainPhase, QueryMemoryReservation};
-use crate::sql::ast::{BinaryOp, TransactionIsolation};
+use crate::sql::ast::BinaryOp;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
 
@@ -292,31 +292,11 @@ impl<'a> Chain<'a> {
     }
 
     fn uses_statement_snapshot(&self, env: &SourceExecutionEnv<'_>) -> Result<bool, QueryError> {
-        let Some(owner) = env.controls.statement_read() else {
-            return Ok(false);
-        };
-        let Some(database) = crate::catalog::relation_database_name(self.first.collection) else {
-            return Ok(false);
-        };
-        if self.probes.iter().any(|probe| {
-            crate::catalog::relation_database_name(probe.relation.collection).as_deref()
-                != Some(&database)
-        }) {
-            return Ok(false);
-        }
-        if let Some(session) = env.session {
-            if session.transaction_catalog_overlay().is_some()
-                || matches!(
-                    session.transaction_characteristics().0,
-                    Some(TransactionIsolation::RepeatableRead | TransactionIsolation::Serializable)
-                )
-                || session.transaction_storage_overlay()?.lock().has_changes()
-            {
-                return Ok(false);
-            }
-        }
-        env.cassie.check_storage_recovery_required()?;
-        Ok(owner.matches_current_family(&env.cassie.midge, &database)?)
+        crate::executor::execution::statement_snapshot::covers(
+            env,
+            std::iter::once(self.first.collection)
+                .chain(self.probes.iter().map(|probe| probe.relation.collection)),
+        )
     }
 }
 

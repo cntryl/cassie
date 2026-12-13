@@ -322,6 +322,33 @@ impl Column {
         if positions.iter().any(|position| *position >= self.len()) {
             return Err(invalid("gather code is outside parent domain"));
         }
+        // Views carry no validity of their own, so a gather of a gather or a
+        // slice reads the same cells as one gather of the underlying column,
+        // without a lookup per nesting level on every cell read.
+        let composed = match &self.0.get().storage {
+            Storage::Gather {
+                parent,
+                positions: inner,
+            } => Some((
+                parent,
+                positions.iter().map(|position| inner.get()[*position]),
+            )),
+            _ => None,
+        };
+        if let Some((parent, composed)) = composed {
+            let _memory =
+                controls.reserve_query_memory(mul(positions.len(), size_of::<usize>())?)?;
+            return parent.gather(controls, &composed.collect::<Vec<_>>());
+        }
+        if let Storage::Slice { parent, start } = &self.0.get().storage {
+            let _memory =
+                controls.reserve_query_memory(mul(positions.len(), size_of::<usize>())?)?;
+            let composed = positions
+                .iter()
+                .map(|position| start + position)
+                .collect::<Vec<_>>();
+            return parent.gather(controls, &composed);
+        }
         let positions = super::shared_map(controls, positions)?;
         self.view(
             controls,
@@ -615,3 +642,7 @@ mod boolean_tests;
 
 #[path = "column/lanes.rs"]
 mod lanes;
+
+#[cfg(test)]
+#[path = "column/view_tests.rs"]
+mod view_tests;

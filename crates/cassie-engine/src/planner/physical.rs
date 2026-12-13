@@ -48,8 +48,8 @@ pub(crate) use scalar_paths::{
 pub use state::{
     EarlyStopMode, PaginationStrategy, PhysicalAggregatePlan, PhysicalJoinPlan,
     PhysicalJoinProperties, PhysicalPlan, PhysicalProjectionPlan, PhysicalReadPlan,
-    PhysicalTopKPlan, PhysicalVectorizedJoinPlan, PlanEstimates, ProjectionShape, ReadAccessPath,
-    TopKMode,
+    PhysicalTopKPlan, PhysicalVectorizedJoinPlan, PlanEstimates, PlanOutputMemo, ProjectionShape,
+    ReadAccessPath, TopKMode,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -172,6 +172,7 @@ fn command_physical_plan(
         join: PhysicalJoinPlan::default(),
         aggregate: PhysicalAggregatePlan::default(),
         projection: PhysicalProjectionPlan::default(),
+        output_memo: PlanOutputMemo::default(),
     }
 }
 
@@ -361,6 +362,7 @@ fn query_physical_plan(input: QueryPhysicalPlanInput) -> PhysicalPlan {
         join: input.join,
         aggregate: input.aggregate,
         projection: input.projection,
+        output_memo: PlanOutputMemo::default(),
     }
 }
 

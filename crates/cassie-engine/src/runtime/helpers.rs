@@ -340,6 +340,7 @@ mod tests {
             projection: crate::planner::physical::PhysicalProjectionPlan {
                 shape: crate::planner::physical::ProjectionShape::Collection,
             },
+            output_memo: crate::planner::physical::PlanOutputMemo::default(),
             collection_schema: None,
             logical: LogicalPlan {
                 command: None,

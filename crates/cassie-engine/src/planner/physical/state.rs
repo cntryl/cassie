@@ -1,6 +1,8 @@
 use super::{AdaptivePlanDiagnostics, Operator, OperatorFeedbackPlanDiagnostics};
 use crate::planner::logical::LogicalPlan;
 use serde::{Deserialize, Serialize};
+use std::any::Any;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -125,6 +127,39 @@ impl EarlyStopMode {
     }
 }
 
+/// Output columns derived for a plan, memoized while the plan is shared
+/// behind an `Arc` and tagged with the catalog binding revision they were
+/// derived under. Cloning yields an empty memo, so a cloned plan that is
+/// then edited never reuses columns derived for the original.
+#[derive(Default)]
+pub struct PlanOutputMemo(OnceLock<(u64, Arc<dyn Any + Send + Sync>)>);
+
+impl Clone for PlanOutputMemo {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for PlanOutputMemo {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("PlanOutputMemo")
+    }
+}
+
+impl PlanOutputMemo {
+    pub(crate) fn get<T: Any + Send + Sync>(&self, revision: u64) -> Option<Arc<T>> {
+        self.0
+            .get()
+            .filter(|(memo_revision, _)| *memo_revision == revision)
+            .and_then(|(_, value)| Arc::clone(value).downcast().ok())
+    }
+
+    /// Records `value` unless the memo is already set.
+    pub(crate) fn set<T: Any + Send + Sync>(&self, revision: u64, value: Arc<T>) {
+        let _ = self.0.set((revision, value));
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PhysicalPlan {
     pub collection: String,
@@ -142,6 +177,8 @@ pub struct PhysicalPlan {
     pub join: PhysicalJoinPlan,
     pub aggregate: PhysicalAggregatePlan,
     pub projection: PhysicalProjectionPlan,
+    #[serde(skip)]
+    pub output_memo: PlanOutputMemo,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

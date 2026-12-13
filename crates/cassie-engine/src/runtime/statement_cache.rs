@@ -4,7 +4,7 @@
 //! seen from one database and search path. The context records all of them;
 //! callers bypass the cache when a transaction-local catalog is in effect.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
@@ -44,9 +44,22 @@ impl CachedStatement {
     }
 }
 
+/// Everything a parameterless admission reads besides its statement.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct AdmissionContext {
+    pub(crate) sql_fingerprint: u64,
+    pub(crate) user: String,
+    pub(crate) database: String,
+    pub(crate) search_path: Vec<String>,
+    pub(crate) binding_revision: u64,
+    pub(crate) schema_epoch: u64,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct StatementCacheState {
     entries: HashMap<u64, Arc<CachedStatement>>,
+    /// Parameterless statements whose admission succeeded without binding.
+    clean_admissions: HashSet<AdmissionContext>,
 }
 
 fn statement_hash(sql: &str, context: &StatementContext) -> u64 {
@@ -114,10 +127,38 @@ impl RuntimeState {
     ///
     /// Panics if an internal invariant required by this operation is violated.
     pub(crate) fn invalidate_statement_cache(&self) {
-        self.statement_cache
+        let mut cache = self.statement_cache.lock().expect("statement cache");
+        cache.entries.clear();
+        cache.clean_admissions.clear();
+    }
+
+    /// Whether an identical parameterless admission already succeeded.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an internal invariant required by this operation is violated.
+    pub(crate) fn clean_admission_seen(&self, context: &AdmissionContext) -> bool {
+        let seen = self
+            .statement_cache
             .lock()
             .expect("statement cache")
-            .entries
-            .clear();
+            .clean_admissions
+            .contains(context);
+        if seen {
+            self.record_parameter_admission_reuse();
+        }
+        seen
+    }
+
+    /// # Panics
+    ///
+    /// Panics if an internal invariant required by this operation is violated.
+    pub(crate) fn record_clean_admission(&self, context: AdmissionContext) {
+        let max_entries = self.limits.plan_cache_entries.max(1);
+        let mut cache = self.statement_cache.lock().expect("statement cache");
+        if cache.clean_admissions.len() >= max_entries {
+            cache.clean_admissions.clear();
+        }
+        cache.clean_admissions.insert(context);
     }
 }

@@ -385,6 +385,11 @@ impl RuntimeState {
         metrics.runtime.sql_parse_total += 1;
     }
 
+    fn record_parameter_admission_reuse(&self) {
+        let mut metrics = self.metrics.lock().expect("runtime metrics");
+        metrics.runtime.parameter_admission_reuses += 1;
+    }
+
     fn record_statement_cache_lookup(&self, hit: bool) {
         let mut metrics = self.metrics.lock().expect("runtime metrics");
         if hit {

@@ -502,6 +502,7 @@ impl Cassie {
                 &mut parsed,
                 &mut params,
                 declared_oids,
+                sql_fingerprint,
                 controls,
             )?;
         let parameter_type_oids = parameter_types.types();

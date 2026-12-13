@@ -11,6 +11,7 @@ pub struct RuntimeSnapshot {
     pub sql_parse_total: u64,
     pub statement_cache_hits: u64,
     pub statement_cache_misses: u64,
+    pub parameter_admission_reuses: u64,
     pub startup_total: u64,
     pub startup_ms_total: u64,
     pub shutdown_total: u64,

@@ -213,7 +213,14 @@ pub(crate) fn run_with_session_parameter_oids_for_operation(
     );
     let rows = execute_physical_plan_with_parameter_oids(&env, plan.as_ref(), &mut cte_context)?;
 
-    build_select_result(cassie, session, plan, rows, &user_functions, controls)
+    super::result::build_shared_select_result(
+        cassie,
+        session,
+        plan,
+        rows,
+        &user_functions,
+        controls,
+    )
 }
 
 pub(crate) fn refresh_rollups_for_source_external(

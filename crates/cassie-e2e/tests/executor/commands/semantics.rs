@@ -268,6 +268,7 @@ fn should_fail_unknown_function_during_execution() {
             projection: cassie::planner::physical::PhysicalProjectionPlan {
                 shape: cassie::planner::physical::ProjectionShape::Other,
             },
+            output_memo: cassie::planner::physical::PlanOutputMemo::default(),
             collection_schema: None,
             logical,
         };

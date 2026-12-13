@@ -4,6 +4,11 @@ use super::{
 };
 use crate::executor::batch::RowAccess;
 use crate::executor::semantic::{compare_values, SemanticKey};
+use std::sync::Arc;
+
+#[cfg(test)]
+#[path = "result_shape_tests.rs"]
+mod shape_tests;
 
 fn apply_query_output_oids(
     plan: &PhysicalPlan,
@@ -39,6 +44,56 @@ pub(super) fn build_select_result(
     user_functions: &HashMap<String, FunctionMeta>,
     controls: &QueryExecutionControls,
 ) -> Result<QueryResult, QueryError> {
+    let shape = select_result_shape(cassie, plan, user_functions);
+    build_select_result_with_shape(cassie, session, &shape, rows, controls)
+}
+
+/// [`build_select_result`] for a plan shared behind an `Arc`, reusing its
+/// output columns while the catalog binding revision is unchanged.
+pub(super) fn build_shared_select_result(
+    cassie: &Cassie,
+    session: Option<&crate::app::CassieSession>,
+    plan: &Arc<PhysicalPlan>,
+    rows: super::owned_rows::OwnedRows,
+    user_functions: &HashMap<String, FunctionMeta>,
+    controls: &QueryExecutionControls,
+) -> Result<QueryResult, QueryError> {
+    let shape = shared_select_result_shape(cassie, plan, user_functions);
+    build_select_result_with_shape(cassie, session, &shape, rows, controls)
+}
+
+/// Output columns of a SELECT plan and how rows map onto them.
+pub(super) struct SelectResultShape {
+    columns: Vec<crate::executor::ColumnMeta>,
+    array_text_columns: Vec<usize>,
+    keep_internal_identity_as_id: bool,
+}
+
+/// The plan's memoized shape, derived again when the catalog's bindings
+/// changed. Session-scoped user functions can change the shape without a
+/// catalog change, so plans that use them are never memoized.
+pub(super) fn shared_select_result_shape(
+    cassie: &Cassie,
+    plan: &Arc<PhysicalPlan>,
+    user_functions: &HashMap<String, FunctionMeta>,
+) -> Arc<SelectResultShape> {
+    if !user_functions.is_empty() {
+        return Arc::new(select_result_shape(cassie, plan, user_functions));
+    }
+    let revision = cassie.catalog.binding_revision();
+    if let Some(shape) = plan.output_memo.get(revision) {
+        return shape;
+    }
+    let shape = Arc::new(select_result_shape(cassie, plan, user_functions));
+    plan.output_memo.set(revision, Arc::clone(&shape));
+    shape
+}
+
+fn select_result_shape(
+    cassie: &Cassie,
+    plan: &PhysicalPlan,
+    user_functions: &HashMap<String, FunctionMeta>,
+) -> SelectResultShape {
     // A derived table or CTE is typed by its own body, never by a catalog
     // table that happens to share its alias.
     let collection_schema = crate::sql::binder::derived_source_schema(
@@ -109,6 +164,26 @@ pub(super) fn build_select_result(
         .iter()
         .any(|column| crate::types::row_identity::is_row_identity_column(&column.name));
     let keep_internal_identity_as_id = keep_internal_identity_as_id || projects_internal_identity;
+    SelectResultShape {
+        columns,
+        array_text_columns,
+        keep_internal_identity_as_id,
+    }
+}
+
+fn build_select_result_with_shape(
+    cassie: &Cassie,
+    session: Option<&crate::app::CassieSession>,
+    shape: &SelectResultShape,
+    rows: super::owned_rows::OwnedRows,
+    controls: &QueryExecutionControls,
+) -> Result<QueryResult, QueryError> {
+    let SelectResultShape {
+        columns,
+        array_text_columns,
+        keep_internal_identity_as_id,
+    } = shape;
+    let keep_internal_identity_as_id = *keep_internal_identity_as_id;
     // Keep typed parents alive while the managed result admits and copies output values.
     let operator_rows = rows.iter().any(|row| row.operator_memory().is_some());
     let _operator_parents = operator_rows
@@ -123,10 +198,10 @@ pub(super) fn build_select_result(
     }
 
     let mut result = QueryResult::try_builder(controls)?;
-    for column in &columns {
+    for column in columns {
         result.try_push_column(column)?;
     }
-    let object_labels = ObjectLabels::for_columns(cassie, session, &columns);
+    let object_labels = ObjectLabels::for_columns(cassie, session, columns);
     let mut object_oids = object_labels
         .as_ref()
         .map_or_default(|labels| labels.oid_columns(rows.len()));
@@ -148,7 +223,7 @@ pub(super) fn build_select_result(
     for (column, oids) in object_oids {
         result.try_set_object_oids(column, oids)?;
     }
-    result.try_set_postgres_array_text_columns(&array_text_columns)?;
+    result.try_set_postgres_array_text_columns(array_text_columns)?;
     result.try_set_command("SELECT")?;
     result.set_returns_rows();
     rows.check_result(controls)?;

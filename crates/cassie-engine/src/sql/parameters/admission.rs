@@ -72,6 +72,18 @@ impl AdmittedParameterTypes {
         }
     }
 
+    /// The admission of a statement with no parameters that an earlier,
+    /// identical admission found clean.
+    ///
+    /// # Errors
+    /// Returns an error when the request is canceled, past its deadline, or out of memory.
+    pub(crate) fn reused_empty(
+        controls: &QueryExecutionControls,
+    ) -> Result<Self, ParameterAdmissionError> {
+        let reserved = reserve_vector::<i32>(controls, 0)?;
+        Ok(Self::new(reserved.values, reserved.reservation, controls))
+    }
+
     pub(super) fn with_binding_boundary(mut self, required: bool) -> Self {
         self.binding_required = required;
         self

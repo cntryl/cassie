@@ -84,6 +84,8 @@ mod exists_projection_phase;
 
 #[path = "source_phases.rs"]
 mod phases;
+#[path = "source_star_groups.rs"]
+mod star_groups;
 
 type SourceExecution = Result<(Vec<Batch>, Vec<String>), QueryError>;
 
@@ -530,6 +532,11 @@ pub(super) fn execute_source_query_with_outer_row(
     if outer_row.is_none() {
         if let Some(rows) = try_typed_aggregate(env, plan)? {
             return Ok(super::owned_rows::OwnedRows::untracked(rows));
+        }
+    }
+    if outer_row.is_none() {
+        if let Some(rows) = star_groups::try_execute(env, plan, cte_context)? {
+            return Ok(rows);
         }
     }
     let loaded = source_vector_exact::load(env, plan, cte_context, outer_row)?;

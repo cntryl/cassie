@@ -658,6 +658,25 @@ impl Chain<'_> {
 
 type ChainedSource = Result<Option<(Vec<Batch>, Vec<String>)>, QueryError>;
 
+/// Whether [`try_execute_indexed_join_chain`] would take this plan and read its
+/// first relation through an index anchor, decided without reading rows.
+pub(in super::super::super) fn indexed_join_chain_anchors(
+    env: &SourceExecutionEnv<'_>,
+    plan: &LogicalPlan,
+) -> Result<bool, QueryError> {
+    let limits = env.cassie.runtime.limits();
+    if env.session.is_none()
+        || limits.vectorized_joins_enabled
+        || limits.operator_switching_enabled.is_enabled()
+    {
+        return Ok(false);
+    }
+    match Chain::from_plan(env, plan) {
+        Some(chain) if chain.anchor.is_some() => chain.uses_statement_snapshot(env),
+        _ => Ok(false),
+    }
+}
+
 pub(in super::super::super) fn try_execute_indexed_join_chain(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,

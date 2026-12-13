@@ -44,6 +44,14 @@ impl Relation<'_> {
         format!("{}.{field}", self.qualifier)
     }
 
+    fn record_scan(&self, env: &SourceExecutionEnv<'_>, rows: usize) {
+        env.cassie.runtime.record_read_path_collection_scan(
+            self.collection,
+            self.fields.len(),
+            rows,
+        );
+    }
+
     fn read(&mut self, field: &str) {
         if !self.fields.iter().any(|read| read == field) {
             self.fields.push(field.to_owned());
@@ -71,10 +79,15 @@ enum Output {
     Expression { expr: Expr, name: String },
 }
 
-struct Star<'p> {
+/// The planned inner-join chain: relations, probe edges and pushed-down filters.
+pub(super) struct StarJoin<'p> {
     relations: Vec<Relation<'p>>,
     edges: Vec<Edge>,
     joined_filter: Vec<Expr>,
+}
+
+struct Star<'p> {
+    join: StarJoin<'p>,
     specs: Vec<Spec>,
     /// Specs whose finished values an output expression reads by signature.
     hidden: Vec<usize>,
@@ -98,69 +111,57 @@ pub(in crate::executor::execution) fn try_execute(
     let Some(star) = Star::plan(env, plan)? else {
         return Ok(None);
     };
-    if !statement_snapshot::covers(
-        env,
-        star.relations.iter().map(|relation| relation.collection),
-    )? {
+    if !star.join.reads_statement_snapshot(env)? {
         return Ok(None);
     }
     check_controls(env.controls)?;
     star.execute(env)
 }
 
-impl<'p> Star<'p> {
-    fn plan(
-        env: &SourceExecutionEnv<'_>,
-        plan: &'p LogicalPlan,
-    ) -> Result<Option<Self>, QueryError> {
-        let Some((relations, ons)) = relations(env, &plan.source) else {
-            return Ok(None);
-        };
-        let memory = env
-            .controls
-            .reserve_query_memory(mul(plan.projection.len(), add(size_of::<Spec>(), 256)?)?)?;
-        let mut star = Self {
+impl<'p> StarJoin<'p> {
+    /// Plans `plan.source` as a star join with its WHERE conjuncts pushed down,
+    /// or `None` when the source or a conjunct is outside the shape.
+    pub(super) fn plan(env: &SourceExecutionEnv<'_>, plan: &'p LogicalPlan) -> Option<Self> {
+        let (relations, ons) = relations(env, &plan.source)?;
+        let mut join = Self {
             relations,
             edges: Vec::new(),
             joined_filter: Vec::new(),
-            specs: Vec::new(),
-            hidden: Vec::new(),
-            outputs: Vec::new(),
-            _memory: memory,
         };
         for (dimension, on) in ons.into_iter().enumerate() {
-            let Some(edge) = star.edge(dimension + 1, on) else {
-                return Ok(None);
-            };
-            star.edges.push(edge);
+            let edge = join.edge(dimension + 1, on)?;
+            join.edges.push(edge);
         }
         if let Some(filter) = plan.filter.as_ref() {
             let mut terms = Vec::new();
             conjuncts(filter, &mut terms);
             for term in terms {
-                let Some((term, mask)) = star.canonical(term) else {
-                    return Ok(None);
-                };
+                let (term, mask) = join.canonical(term)?;
                 if mask.is_power_of_two() {
-                    star.relations[mask.trailing_zeros() as usize]
+                    join.relations[mask.trailing_zeros() as usize]
                         .filter
                         .push(term);
                 } else {
-                    star.joined_filter.push(term);
+                    join.joined_filter.push(term);
                 }
             }
         }
-        let types = star.types();
-        for item in &plan.projection {
-            if !star.output(env, item, &types) {
-                return Ok(None);
-            }
-        }
-        Ok(Some(star))
+        Some(join)
+    }
+
+    /// Whether every relation reads the statement snapshot.
+    pub(super) fn reads_statement_snapshot(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+    ) -> Result<bool, QueryError> {
+        statement_snapshot::covers(
+            env,
+            self.relations.iter().map(|relation| relation.collection),
+        )
     }
 
     /// Every stored field under its canonical name, for type inference.
-    fn types(&self) -> crate::types::Schema {
+    pub(super) fn types(&self) -> crate::types::Schema {
         crate::types::Schema::from_iter(self.relations.iter().flat_map(|relation| {
             relation
                 .schema
@@ -187,7 +188,7 @@ impl<'p> Star<'p> {
 
     /// Rewrites column references to canonical names, recording each read.
     /// Returns the rewritten expression and the relations it reads as a mask.
-    fn canonical(&mut self, expr: &Expr) -> Option<(Expr, u32)> {
+    pub(super) fn canonical(&mut self, expr: &Expr) -> Option<(Expr, u32)> {
         let mut names = Vec::new();
         let unsupported = expr.any_descendant_or_self(&mut |node| match node {
             Expr::Exists(_) | Expr::Subquery(_) => true,
@@ -247,6 +248,94 @@ impl<'p> Star<'p> {
             probe_key: self.relations[probe].canonical(&probe_field),
             domain,
         })
+    }
+
+    /// Reads every relation once and hands each joined, filtered fact batch to `leaf`.
+    /// `Ok(false)` declines before any row is read.
+    pub(super) fn run(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
+    ) -> Result<bool, QueryError> {
+        // Every stream opens before any reads, so a decline costs no rows.
+        let mut streams = Vec::with_capacity(self.relations.len());
+        for relation in &self.relations {
+            let Some(stream) = TypedScanStream::open(
+                env.cassie,
+                env.session,
+                relation.collection,
+                &relation.fields,
+                env.controls,
+            )?
+            else {
+                return Ok(false);
+            };
+            streams.push(stream);
+        }
+        let mut streams = streams.into_iter();
+        let Some(mut fact) = streams.next() else {
+            return Ok(false);
+        };
+        let mut dimensions = Vec::with_capacity(self.edges.len());
+        for (relation, mut stream) in self.relations[1..].iter().zip(streams) {
+            dimensions.push(load(env, &mut stream, relation)?);
+        }
+        // The same deterministic barrier the row join offers once its first source is read.
+        #[cfg(test)]
+        crate::executor::execution::statement_visibility::after_left_source_read();
+        let mut builds = Vec::with_capacity(self.edges.len());
+        for (edge, dimension) in self.edges.iter().zip(&dimensions) {
+            let key = dimension
+                .column_index(&edge.dimension_key)
+                .ok_or_else(missing_key)?;
+            let build =
+                HashJoinBuild::new(env.controls, dimension, key, edge.domain, false, |_| Ok(()))?;
+            builds.push((build, edge.probe_key.as_str()));
+        }
+        let fact_relation = &self.relations[0];
+        let fact_filter = conjunction(&fact_relation.filter);
+        let joined_filter = conjunction(&self.joined_filter);
+        let mut rows = 0;
+        while let Some(batch) = fact.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
+            rows += batch.len();
+            let batch = filter(
+                env,
+                qualify(env, &batch, fact_relation)?,
+                fact_filter.as_ref(),
+            )?;
+            fold(env, &batch, &builds, joined_filter.as_ref(), leaf)?;
+        }
+        check_controls(env.controls)?;
+        fact_relation.record_scan(env, rows);
+        Ok(true)
+    }
+}
+
+impl<'p> Star<'p> {
+    fn plan(
+        env: &SourceExecutionEnv<'_>,
+        plan: &'p LogicalPlan,
+    ) -> Result<Option<Self>, QueryError> {
+        let Some(join) = StarJoin::plan(env, plan) else {
+            return Ok(None);
+        };
+        let memory = env
+            .controls
+            .reserve_query_memory(mul(plan.projection.len(), add(size_of::<Spec>(), 256)?)?)?;
+        let mut star = Self {
+            join,
+            specs: Vec::new(),
+            hidden: Vec::new(),
+            outputs: Vec::new(),
+            _memory: memory,
+        };
+        let types = star.join.types();
+        for item in &plan.projection {
+            if !star.output(env, item, &types) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(star))
     }
 
     fn output(
@@ -336,7 +425,7 @@ impl<'p> Star<'p> {
         }
         let state = State::new(&function.name)?;
         let filter = match function.filter.as_deref() {
-            Some(filter) => Some(self.canonical(filter)?.0),
+            Some(filter) => Some(self.join.canonical(filter)?.0),
             None => None,
         };
         let [argument] = function.args.as_slice() else {
@@ -348,7 +437,7 @@ impl<'p> Star<'p> {
             }
             None
         } else {
-            let (expression, _) = self.canonical(argument)?;
+            let (expression, _) = self.join.canonical(argument)?;
             let data_type = crate::sql::binder::infer_expr_type(
                 &expression,
                 types,
@@ -375,57 +464,16 @@ impl<'p> Star<'p> {
         mut self,
         env: &SourceExecutionEnv<'_>,
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
-        // Every stream opens before any reads, so a decline costs no rows.
-        let mut streams = Vec::with_capacity(self.relations.len());
-        for relation in &self.relations {
-            let Some(stream) = TypedScanStream::open(
-                env.cassie,
-                env.session,
-                relation.collection,
-                &relation.fields,
-                env.controls,
-            )?
-            else {
-                return Ok(None);
-            };
-            streams.push(stream);
-        }
-        let mut streams = streams.into_iter();
-        let Some(mut fact) = streams.next() else {
+        let specs = &mut self.specs;
+        let served = self.join.run(env, &mut |batch| {
+            for spec in specs.iter_mut() {
+                consume_spec(spec, batch, env.params, env.controls)?;
+            }
+            Ok(())
+        })?;
+        if !served {
             return Ok(None);
-        };
-        let mut dimensions = Vec::with_capacity(self.edges.len());
-        for (relation, mut stream) in self.relations[1..].iter().zip(streams) {
-            dimensions.push(load(env, &mut stream, relation)?);
         }
-        let mut builds = Vec::with_capacity(self.edges.len());
-        for (edge, dimension) in self.edges.iter().zip(&dimensions) {
-            let key = dimension
-                .column_index(&edge.dimension_key)
-                .ok_or_else(missing_key)?;
-            let build =
-                HashJoinBuild::new(env.controls, dimension, key, edge.domain, false, |_| Ok(()))?;
-            builds.push((build, edge.probe_key.as_str()));
-        }
-        let fact_relation = &self.relations[0];
-        let fact_filter = conjunction(&fact_relation.filter);
-        let joined_filter = conjunction(&self.joined_filter);
-        while let Some(batch) = fact.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
-            let batch = filter(
-                env,
-                qualify(env, &batch, fact_relation)?,
-                fact_filter.as_ref(),
-            )?;
-            fold(
-                env,
-                &batch,
-                &builds,
-                joined_filter.as_ref(),
-                &mut self.specs,
-            )?;
-        }
-        check_controls(env.controls)?;
-        drop(builds);
         self.finish(env).map(Some)
     }
 
@@ -547,12 +595,15 @@ fn load(
 ) -> Result<TypedBatch, QueryError> {
     let predicate = conjunction(&relation.filter);
     let mut parts = Vec::new();
+    let mut rows = 0;
     while let Some(batch) = stream.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
+        rows += batch.len();
         let batch = filter(env, qualify(env, &batch, relation)?, predicate.as_ref())?;
         if batch.len() > 0 {
             parts.push(batch);
         }
     }
+    relation.record_scan(env, rows);
     if parts.len() == 1 {
         return Ok(parts.remove(0));
     }
@@ -596,28 +647,28 @@ fn concat(
     TypedBatch::from_columns(env.controls, schema, &columns, rows, None)
 }
 
-/// Folds one batch through the remaining dimension probes into the specs.
+/// Folds one batch through the remaining dimension probes into `leaf`.
 fn fold(
     env: &SourceExecutionEnv<'_>,
     batch: &TypedBatch,
     builds: &[(HashJoinBuild<'_>, &str)],
     joined_filter: Option<&Expr>,
-    specs: &mut [Spec],
+    leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
 ) -> Result<(), QueryError> {
     if batch.len() == 0 {
         return Ok(());
     }
     let Some(((build, key), rest)) = builds.split_first() else {
         let batch = filter(env, batch.clone(), joined_filter)?;
-        for spec in specs {
-            consume_spec(spec, &batch, env.params, env.controls)?;
+        if batch.len() == 0 {
+            return Ok(());
         }
-        return Ok(());
+        return leaf(&batch);
     };
     let key = batch.column_index(key).ok_or_else(missing_key)?;
     let mut probe = build.probe_batch(batch, key, false, DEFAULT_BATCH_SIZE)?;
     while let Some(matched) = probe.next_batch(usize::MAX)? {
-        fold(env, &matched.batch, rest, joined_filter, specs)?;
+        fold(env, &matched.batch, rest, joined_filter, leaf)?;
     }
     Ok(())
 }

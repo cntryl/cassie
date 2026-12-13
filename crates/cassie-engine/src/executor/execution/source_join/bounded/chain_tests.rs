@@ -132,10 +132,12 @@ fn should_prune_indexed_dimensions_before_grouping_the_joined_facts() {
     let before = cassie.runtime.snapshot().read_paths;
 
     // Act
+    // A computed aggregate input keeps this report on the chain: the typed
+    // star folds plain column inputs only.
     let report = cassie
         .execute_sql(
             &session,
-            "SELECT r.label, SUM(f.net)
+            "SELECT r.label, SUM(f.net + 0)
              FROM chain_facts AS f
              JOIN chain_days AS d ON d.id = f.day_id
              JOIN chain_regions AS r ON r.id = f.region_id

@@ -14,7 +14,7 @@ const LEDGER: &str = "SELECT COALESCE(SUM(CASE WHEN a.kind = 'revenue' \
     WHERE j.posted_on >= DATE '2025-07-01' AND j.posted_on < DATE '2025-10-01' \
       AND a.kind IN ('revenue', 'expense')";
 
-fn ledger() -> (Cassie, CassieSession) {
+pub(super) fn ledger() -> (Cassie, CassieSession) {
     let mut config = crate::config::CassieRuntimeConfig::default();
     config.limits.execution_result_cache_enabled =
         crate::config::ExecutionResultCacheEnabled::disabled();
@@ -43,7 +43,11 @@ fn ledger() -> (Cassie, CassieSession) {
 }
 
 /// The answer, and how many row joins produced it.
-fn answer(cassie: &Cassie, session: &CassieSession, sql: &str) -> (Vec<Vec<Value>>, u64) {
+pub(super) fn answer(
+    cassie: &Cassie,
+    session: &CassieSession,
+    sql: &str,
+) -> (Vec<Vec<Value>>, u64) {
     let before = cassie.runtime.snapshot().joins.executions;
     let rows = cassie
         .execute_sql(session, sql, vec![])

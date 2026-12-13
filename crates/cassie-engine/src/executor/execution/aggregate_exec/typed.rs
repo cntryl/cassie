@@ -22,10 +22,12 @@ mod grouped;
 mod partials;
 mod predicate;
 mod star;
+mod star_groups;
 mod vector_waves;
 mod workers;
 
 pub(in crate::executor::execution) use star::try_execute as try_execute_star;
+pub(in crate::executor::execution) use star_groups::try_execute as try_execute_star_groups;
 
 pub(super) enum State {
     Boolean(BooleanState),
@@ -683,6 +685,10 @@ fn projected_group_order(plan: &LogicalPlan) -> bool {
 #[cfg(test)]
 #[path = "typed/star_tests.rs"]
 mod star_tests;
+
+#[cfg(test)]
+#[path = "typed/star_groups_tests.rs"]
+mod star_groups_tests;
 
 #[cfg(test)]
 fn fold_sum(batch: &TypedBatch, controls: &QueryExecutionControls) -> Result<Value, QueryError> {

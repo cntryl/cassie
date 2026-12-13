@@ -1,7 +1,7 @@
 //! Group identity and admission bytes for the typed grouped aggregate.
 use super::QueryError;
 use crate::executor::retained_memory::{add, mul, value_clone_bytes};
-use crate::executor::typed_batch::TypedBatch;
+use crate::executor::typed_batch::{Cell, TypedBatch};
 use crate::types::semantic::{SemanticKey, SemanticValue};
 use crate::types::{DataType, Value};
 use std::mem::size_of;
@@ -49,6 +49,29 @@ pub(super) fn lane_key(
         values.push(value);
     }
     Ok((SemanticKey::from_semantic_values(key), values))
+}
+
+/// Whether lanes `left` and `right` hold identical key cells, so they share a
+/// group. `false` only means "not proven": NULL, floating, and scalar cells
+/// always take the full key path.
+pub(super) fn same_key(
+    columns: &[usize],
+    batch: &TypedBatch,
+    left: usize,
+    right: usize,
+) -> Result<bool, QueryError> {
+    for column in columns {
+        let same = match (batch.cell(*column, left)?, batch.cell(*column, right)?) {
+            (Cell::Integer(left), Cell::Integer(right)) => left == right,
+            (Cell::Boolean(left), Cell::Boolean(right)) => left == right,
+            (Cell::Text(left), Cell::Text(right)) => left == right,
+            _ => false,
+        };
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Bytes one new group retains beyond the map's own index storage.

@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 mod group_key;
 mod grouped;
+mod having;
 mod partials;
 mod predicate;
 mod star;
@@ -705,6 +706,9 @@ mod boolean_tests;
 
 #[cfg(test)]
 mod grouped_tests;
+
+#[cfg(test)]
+mod having_tests;
 
 #[cfg(test)]
 mod encoded_tests;

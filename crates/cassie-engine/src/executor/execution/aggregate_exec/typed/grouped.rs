@@ -4,17 +4,17 @@
 //! next one is read, so live memory follows the number of groups, not input
 //! rows. Order-sensitive states fold serially. Independent, merge-safe
 //! batches may fold in a worker wave and merge in source order.
-use super::group_key::{group_bytes, lane_key, supported_count_input, supported_key};
+use super::group_key::{group_bytes, lane_key, same_key, supported_count_input, supported_key};
 use super::{float_input, input_supported, predicate, PreparedSpecs, State};
 use crate::app::{Cassie, CassieSession};
 use crate::catalog::CollectionSchema;
-use crate::executor::batch::{self, BatchRow, DEFAULT_BATCH_SIZE};
+use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
 use crate::executor::execution::aggregate_exec::output_owner;
 use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::scan::{Partitioning, TypedScanStream};
 use crate::executor::sort;
-use crate::executor::typed_batch::{check_controls, Cell, TypedBatch};
+use crate::executor::typed_batch::{check_controls, check_lane_controls, Cell, TypedBatch};
 use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryExecutionControls;
@@ -179,7 +179,7 @@ pub(super) fn execute(
         }
     }
     check_controls(controls)?;
-    let rows = shape.finish(groups, controls, !plan.order.is_empty())?;
+    let rows = finish_groups(&shape, groups, plan, params, session, controls)?;
     let rows = finish_outputs(
         rows,
         plan,
@@ -209,6 +209,35 @@ pub(super) fn execute(
     Ok(Some(rows))
 }
 
+/// The groups' output rows, keeping only those that pass HAVING.
+fn finish_groups(
+    shape: &Shape,
+    groups: Groups,
+    plan: &LogicalPlan,
+    params: &[Value],
+    session: Option<&CassieSession>,
+    controls: &QueryExecutionControls,
+) -> Result<Vec<BatchRow>, QueryError> {
+    let having = plan
+        .having
+        .as_ref()
+        .map(|having| super::super::rewrite_aggregate_expr(having, &plan.group_by));
+    let no_functions = std::collections::HashMap::new();
+    let names = shape.output_names();
+    let having = having.as_ref().map(|having| {
+        let filter = crate::executor::filter::ControlledFilter::new(
+            having,
+            params,
+            None,
+            &no_functions,
+            session,
+            controls,
+        );
+        super::having::Having::new(filter, having, &names)
+    });
+    shape.finish(groups, controls, !plan.order.is_empty(), having.as_ref())
+}
+
 fn finish_outputs(
     rows: Vec<BatchRow>,
     plan: &LogicalPlan,
@@ -217,7 +246,12 @@ fn finish_outputs(
     session: Option<&CassieSession>,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, QueryError> {
-    let rows = having_rows(rows, plan, public_output_count, params, session, controls)?;
+    // `Shape::finish` kept only the groups that pass HAVING; drop its hidden outputs.
+    let rows = if plan.having.is_some() {
+        public_rows(rows, public_output_count)
+    } else {
+        rows
+    };
     if plan.order.is_empty() {
         return Ok(rows);
     }
@@ -234,34 +268,6 @@ fn finish_outputs(
         },
         controls,
     )
-}
-
-fn having_rows(
-    rows: Vec<BatchRow>,
-    plan: &LogicalPlan,
-    public_output_count: usize,
-    params: &[Value],
-    session: Option<&CassieSession>,
-    controls: &QueryExecutionControls,
-) -> Result<Vec<BatchRow>, QueryError> {
-    if let Some(having) = &plan.having {
-        let having = super::super::rewrite_aggregate_expr(having, &plan.group_by);
-        let filtered = crate::executor::filter::filter_batches_with_controls(
-            batch::chunk_rows(rows, DEFAULT_BATCH_SIZE),
-            &having,
-            params,
-            None,
-            &std::collections::HashMap::new(),
-            session,
-            controls,
-        )?;
-        Ok(public_rows(
-            filtered.into_iter().flatten().collect(),
-            public_output_count,
-        ))
-    } else {
-        Ok(rows)
-    }
 }
 
 fn public_rows(rows: Vec<BatchRow>, count: usize) -> Vec<BatchRow> {
@@ -330,8 +336,16 @@ impl Shape {
             selections.push(positions);
         }
         let fixed = self.group_fixed_bytes()?;
-        for lane in 0..batch.len() {
-            check_controls(controls)?;
+        // A test pause is a boundary that needs its exact deadline check.
+        let paused = controls.aggregate_pause_configured();
+        let mut lane = 0;
+        while lane < batch.len() {
+            // Lanes with identical key cells share a group: look it up once.
+            let mut end = lane + 1;
+            while end < batch.len() && same_key(&self.keys, batch, lane, end)? {
+                end += 1;
+            }
+            check_lane_controls(controls, lane)?;
             let (key, values) = lane_key(&self.keys, batch, lane)?;
             let group = match groups.map.entry(key)? {
                 Entry::Occupied(entry) => entry.into_mut(),
@@ -349,26 +363,41 @@ impl Shape {
                     })
                 }
             };
-            let position = batch.position(lane)?;
-            for ((aggregate, state), selection) in self
-                .aggregates
-                .iter()
-                .zip(&mut group.states)
-                .zip(&selections)
-            {
-                if selection
-                    .as_ref()
-                    .is_some_and(|positions| positions.binary_search(&position).is_err())
-                {
-                    continue;
+            for run in lane..end {
+                if run > lane {
+                    check_lane_controls(controls, run)?;
                 }
-                let cell = aggregate
-                    .column
-                    .map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
-                state.update(cell)?;
+                self.update_states(&mut group.states, batch, run, &selections)?;
+                controls.aggregate_input_retained()?;
+                if paused {
+                    check_controls(controls)?;
+                }
             }
-            controls.aggregate_input_retained()?;
-            check_controls(controls)?;
+            lane = end;
+        }
+        Ok(())
+    }
+
+    /// Folds `lane` into a group's states, honoring each aggregate's FILTER.
+    fn update_states(
+        &self,
+        states: &mut [State],
+        batch: &TypedBatch,
+        lane: usize,
+        selections: &[Option<Vec<usize>>],
+    ) -> Result<(), QueryError> {
+        let position = batch.position(lane)?;
+        for ((aggregate, state), selection) in self.aggregates.iter().zip(states).zip(selections) {
+            if selection
+                .as_ref()
+                .is_some_and(|positions| positions.binary_search(&position).is_err())
+            {
+                continue;
+            }
+            let cell = aggregate
+                .column
+                .map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
+            state.update(cell)?;
         }
         Ok(())
     }
@@ -419,11 +448,24 @@ impl Shape {
         Ok(())
     }
 
+    /// Each output row's entry names, in order.
+    fn output_names(&self) -> Vec<&str> {
+        self.outputs
+            .iter()
+            .map(|output| {
+                let (Output::Key { name, .. } | Output::Aggregate { name, .. }) = output;
+                name.as_str()
+            })
+            .collect()
+    }
+
+    /// One output row per group passing `having`, in group key order.
     fn finish(
         &self,
         groups: Groups,
         controls: &QueryExecutionControls,
         ordered_output: bool,
+        having: Option<&super::having::Having<'_>>,
     ) -> Result<Vec<BatchRow>, QueryError> {
         let Groups { map, mut memory } = groups;
         let ordered = map.into_sorted_entries()?.into_iter();
@@ -440,8 +482,8 @@ impl Shape {
         )?;
         memory.add(mul(ordered.len(), row_bytes)?)?;
         let mut rows = Vec::with_capacity(ordered.len());
-        for (_key, group) in ordered {
-            check_controls(controls)?;
+        for (position, (_key, group)) in ordered.enumerate() {
+            check_lane_controls(controls, position)?;
             let Group { values, states } = group;
             let finished = states
                 .into_iter()
@@ -457,6 +499,9 @@ impl Shape {
                 entries.push((name.clone(), value.clone()));
             }
             let row = BatchRow::from_projected_values(entries);
+            if having.map(|having| having.keeps(&row)).transpose()? == Some(false) {
+                continue;
+            }
             if ordered_output {
                 memory.add(row.pending_lookup_bytes()?)?;
             }

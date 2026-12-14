@@ -4,17 +4,26 @@
 //! process. `pgwire` also times each statement over a loopback pgwire
 //! connection, interleaved with the embedded call on the same database, and
 //! reports both; their difference is the protocol's fixed cost per statement.
+//!
+//! `BENCH_APPLICATION_PROFILE=<directory>` then profiles each query in a
+//! separate loop and reports where its CPU time goes by stage and function.
 
 use std::time::Instant;
 
 use serde_json::{json, Value};
 
+#[cfg(unix)]
+#[path = "tier3_application_queries/classify.rs"]
+mod classify;
 #[path = "tier3_application_queries/fixture.rs"]
 mod fixture;
 #[path = "support/fixture_dir.rs"]
 mod fixture_dir;
 #[path = "support/pgwire_listener.rs"]
 mod pgwire_listener;
+#[cfg(unix)]
+#[path = "tier3_application_queries/profile.rs"]
+mod profile;
 #[path = "tier3_application_queries/wire.rs"]
 mod wire;
 #[path = "tier3_application_queries/work.rs"]
@@ -35,6 +44,15 @@ struct Settings {
     samples: usize,
     filter: Option<String>,
     pgwire: bool,
+    profile: Option<Profiling>,
+}
+
+/// The opt-in CPU profile: where to write it, how long to sample each query
+/// and client, and how often.
+struct Profiling {
+    directory: std::path::PathBuf,
+    minimum: std::time::Duration,
+    hz: i32,
 }
 
 impl Settings {
@@ -64,6 +82,26 @@ impl Settings {
             samples,
             filter: setting("BENCH_APPLICATION_FILTER"),
             pgwire: client == "pgwire",
+            profile: setting("BENCH_APPLICATION_PROFILE").map(|directory| {
+                assert!(
+                    !directory.is_empty(),
+                    "BENCH_APPLICATION_PROFILE names a directory"
+                );
+                let hz = number("BENCH_APPLICATION_PROFILE_HZ", 997);
+                assert!(
+                    (1..=10_000).contains(&hz),
+                    "profile frequency must be in 1..=10000"
+                );
+                Profiling {
+                    // Cargo runs a benchmark from its package directory.
+                    directory: std::path::absolute(&directory).expect("profile directory"),
+                    minimum: std::time::Duration::from_millis(
+                        u64::try_from(number("BENCH_APPLICATION_PROFILE_MS", 2_000))
+                            .expect("profile duration in milliseconds"),
+                    ),
+                    hz: i32::try_from(hz).expect("profile frequency"),
+                }
+            }),
         }
     }
 }
@@ -113,6 +151,11 @@ fn main() {
             "warmups": settings.warmups,
             "query_budget_bytes": settings.budget_bytes,
             "result_cache": "disabled",
+            "cpu_profile": settings.profile.as_ref().map(|profile| json!({
+                "directory": profile.directory,
+                "minimum_ms": profile.minimum.as_millis(),
+                "hz": profile.hz,
+            })),
         })
     );
     for workload in &selected {
@@ -221,4 +264,53 @@ fn measure(db: &Database, wire: Option<&Wire>, workload: &str, query: &Query, se
         });
     }
     println!("{event}");
+    if let Some(profiling) = &settings.profile {
+        cpu_profile(db, wire, workload, query, profiling);
+    }
+}
+
+/// Profiles the embedded request, then the pgwire round trip, each in its own
+/// loop after the timed samples, and reports both.
+#[cfg(unix)]
+fn cpu_profile(
+    db: &Database,
+    wire: Option<&Wire>,
+    workload: &str,
+    query: &Query,
+    profiling: &Profiling,
+) {
+    const TOP: usize = 15;
+    const MIN_REQUESTS: u64 = 20;
+    let mut clients = vec![(
+        "embedded",
+        profile::capture(profiling.hz, profiling.minimum, MIN_REQUESTS, || {
+            drop(std::hint::black_box(db.request(&query.sql)));
+        }),
+    )];
+    if let Some(wire) = wire {
+        clients.push((
+            "pgwire",
+            profile::capture(profiling.hz, profiling.minimum, MIN_REQUESTS, || {
+                wire.round_trip(query);
+            }),
+        ));
+    }
+    for (client, capture) in clients {
+        let stem = format!("{workload}.{}.{client}", query.name);
+        capture.write(&profiling.directory, &stem);
+        let mut event = json!({
+            "event": "cpu_profile",
+            "client": client,
+            "workload": workload,
+            "query": query.name,
+            "files": profiling.directory.join(&stem),
+        });
+        event["profile"] = capture.event(TOP);
+        println!("{event}");
+    }
+}
+
+#[cfg(not(unix))]
+fn cpu_profile(_: &Database, _: Option<&Wire>, _: &str, _: &Query, _: &Profiling) {
+    panic!("BENCH_APPLICATION_PROFILE needs a Unix host");
 }

@@ -1,5 +1,7 @@
 //! Small correctness checks shared with the embedded application diagnostic.
 
+#[path = "classify.rs"]
+mod classify;
 #[path = "fixture.rs"]
 mod fixture;
 #[path = "work.rs"]
@@ -215,4 +217,290 @@ fn should_name_the_quoted_workload_schema_for_wire_sessions() {
 
     // Assert
     assert_eq!(db.schema(), "\"orders_relational\"");
+}
+
+#[test]
+fn should_report_access_work_that_is_not_a_row_scan() {
+    // Arrange
+    let before = RuntimeMetricsSnapshot::default();
+    let mut after = before.clone();
+    after.query.count = 1;
+    after.aggregate_acceleration.direct_scans = 1;
+    after.aggregate_acceleration.direct_materialized_values = 2_148;
+    after.column_batches.segments_read = 3;
+    after.parallel_aggregation.groups = 12;
+    after.read_paths.storage_top_k_scans = 1;
+    let memory = RequestMemory::new(1024);
+
+    // Act
+    let observed = work::delta(&before, &after, &memory, 0).expect("aggregate evidence");
+
+    // Assert
+    assert_eq!(observed["aggregate_acceleration"]["direct_scans"], 1);
+    assert_eq!(
+        observed["aggregate_acceleration"]["direct_materialized_values"],
+        2_148
+    );
+    assert_eq!(observed["column_batches"]["segments_read"], 3);
+    assert_eq!(observed["parallel_aggregation"]["groups"], 12);
+    assert_eq!(observed["read_paths"]["storage_top_k_scans"], 1);
+    assert_eq!(observed["time_series"]["scans"], 0);
+}
+
+fn stack(frames: &[&str]) -> Vec<String> {
+    frames.iter().map(|frame| (*frame).to_owned()).collect()
+}
+
+#[test]
+fn should_charge_a_storage_read_inside_the_executor_to_storage_while_executing() {
+    // Arrange
+    let read = stack(&[
+        "cntryl_midge::tree::Cursor::next",
+        "cassie_engine::executor::scan::HeapScan::next",
+        "cassie_engine::app::query_lifecycle::Cassie::execute_sql_converted",
+    ]);
+
+    // Act
+    let charged = (classify::phase(&read), classify::component(&read));
+
+    // Assert
+    assert_eq!(charged, ("execute", "storage"));
+}
+
+#[test]
+fn should_charge_library_code_to_the_innermost_cassie_caller() {
+    // Arrange
+    let sort = stack(&[
+        "core::slice::sort::stable::driftsort_main",
+        "cassie_engine::executor::aggregate::finish_groups",
+        "cassie_engine::executor::run",
+        "tokio::runtime::task::raw::poll",
+    ]);
+
+    // Act
+    let charged = (classify::phase(&sort), classify::component(&sort));
+    let function = classify::cassie_function(&sort);
+
+    // Assert
+    assert_eq!(charged, ("execute", "executor"));
+    assert_eq!(
+        function,
+        Some("cassie_engine::executor::aggregate::finish_groups")
+    );
+}
+
+#[test]
+fn should_read_a_trait_impl_frame_by_its_self_type() {
+    // Arrange
+    let decode = stack(&[
+        "<cassie_storage::row_blob::LaneReader as core::iter::Iterator>::next",
+        "cassie_engine::executor::scan::HeapScan::next",
+    ]);
+    let unmatched = stack(&["core::ptr::drop_in_place", "std::thread::lifecycle"]);
+
+    // Act
+    let charged = [
+        classify::component(&decode),
+        classify::component(&unmatched),
+    ];
+
+    // Assert
+    assert_eq!(charged, ["row_decode", "other"]);
+}
+
+#[test]
+fn should_summarize_each_sample_into_every_view() {
+    // Arrange
+    let stacks = vec![
+        (stack(&["malloc", "cassie_engine::planner::plan"]), 3),
+        (
+            stack(&[
+                "__memmove_avx_unaligned_erms",
+                "cassie_server::pgwire::encode_row",
+            ]),
+            2,
+        ),
+        (stack(&["cassie_engine::executor::filter"]), 5),
+    ];
+
+    // Act
+    let summary = classify::summarize(&stacks, 2);
+
+    // Assert
+    assert_eq!(summary.total, 10);
+    assert_eq!(summary.allocation, 3);
+    assert_eq!(summary.copy, 2);
+    assert_eq!(summary.phases["plan"]["planner"], 3);
+    assert_eq!(summary.phases["pgwire_protocol"]["pgwire_protocol"], 2);
+    assert_eq!(summary.phases["execute"]["executor"], 5);
+    assert_eq!(
+        summary.functions[0],
+        ("cassie_engine::executor::filter".to_owned(), 5)
+    );
+    assert_eq!(summary.functions.len(), 2);
+    assert_eq!(summary.leaves[0].0, "cassie_engine::executor::filter");
+}
+
+#[test]
+fn should_drop_only_a_legacy_symbol_hash() {
+    // Arrange
+    let names = [
+        "cassie_engine::executor::run::h0123456789abcdef",
+        "cassie_engine::executor::hash_join",
+        "cassie_engine::executor::run::hzz",
+    ];
+
+    // Act
+    let cleaned = names.map(classify::clean);
+
+    // Assert
+    assert_eq!(
+        cleaned,
+        [
+            "cassie_engine::executor::run",
+            "cassie_engine::executor::hash_join",
+            "cassie_engine::executor::run::hzz",
+        ]
+    );
+}
+
+#[test]
+fn should_name_an_inlined_frame_by_the_module_of_its_source_file() {
+    // Arrange
+    let frames = [
+        ("execute_bound_query", Some("/w/cassie/crates/cassie-engine/src/app/query_bound.rs")),
+        (
+            "{closure#0}<u8>",
+            Some("/h/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cntryl-midge-table-0.11.2/src/memtable/skiplist/cursor.rs"),
+        ),
+        ("fold<u8>", Some("/rustc/0123abcd/library/core/src/iter/traits/iterator.rs")),
+        ("read_lanes", Some("/w/cassie/crates/cassie-storage/src/adapter/mod.rs")),
+        ("cpu_profile", Some("/w/cassie/crates/cassie-e2e/benches/tier3_application_queries.rs")),
+        ("<cassie_sql::Parser>::parse", Some("/w/cassie/crates/cassie-sql/src/parser.rs")),
+        ("malloc", None),
+    ];
+
+    // Act
+    let named = frames.map(|(name, file)| classify::qualify(name, file.map(std::path::Path::new)));
+
+    // Assert
+    assert_eq!(
+        named,
+        [
+            "cassie_engine::app::query_bound::execute_bound_query",
+            "cntryl_midge_table::memtable::skiplist::cursor::{closure#0}<u8>",
+            "core::iter::traits::iterator::fold<u8>",
+            "cassie_storage::adapter::read_lanes",
+            "tier3_application_queries::cpu_profile",
+            "<cassie_sql::Parser>::parse",
+            "malloc",
+        ]
+    );
+}
+
+#[test]
+fn should_charge_a_name_lookup_made_while_executing_to_execution() {
+    // Arrange
+    let lookup = stack(&[
+        "cassie_sql::column_identifier::lookup_key",
+        "cassie_engine::executor::typed_batch::column::cell",
+        "cassie_sql::parser::Parser::parse_statement",
+    ]);
+    let parsing = stack(&[
+        "cassie_sql::column_identifier::lookup_key",
+        "cassie_sql::parser::expr::parse_column",
+        "cassie_engine::app::query_lifecycle::execute_sql_converted",
+    ]);
+
+    // Act
+    let charged =
+        [lookup, parsing].map(|stack| (classify::phase(&stack), classify::component(&stack)));
+
+    // Assert
+    assert_eq!(
+        charged,
+        [("execute", "name_resolution"), ("parse", "name_resolution")]
+    );
+}
+
+#[test]
+fn should_charge_statement_handling_to_the_session_whichever_client_called() {
+    // Arrange
+    let embedded = stack(&[
+        "cassie_core::request::reserve_local_tracker_memory",
+        "cassie_engine::app::query_lifecycle::execute_sql_converted",
+        "tier3_application_queries::cpu_profile",
+    ]);
+    let wire = stack(&[
+        "cassie_core::request::reserve_local_tracker_memory",
+        "cassie_engine::app::query_lifecycle::execute_sql_converted",
+        "cassie_server::pgwire::simple_query::run",
+        "tokio::runtime::task::raw::poll",
+    ]);
+    let encode = stack(&[
+        "cassie_core::types::typed::render_text",
+        "cassie_server::pgwire::rows::encode_data_row",
+        "tokio::runtime::task::raw::poll",
+    ]);
+
+    // Act
+    let phases = [&embedded, &wire, &encode].map(|stack| classify::phase(stack));
+
+    // Assert
+    assert_eq!(phases, ["session", "session", "pgwire_protocol"]);
+}
+
+#[test]
+fn should_charge_engine_helpers_to_the_phase_that_called_them() {
+    // Arrange
+    let cursor = stack(&[
+        "cntryl_midge_table::memtable::skiplist::cursor::next_with",
+        "cassie_engine::app::document_scans::session_cursor::try_next_lanes",
+        "cassie_engine::executor::typed_batch::scan::next_batch",
+        "cassie_engine::app::query_bound::execute_bound_query",
+    ]);
+    let interrupt = stack(&[
+        "cassie_engine::runtime::controls::interruption",
+        "cassie_engine::app::document_scans::session_cursor::try_next_lanes",
+        "cassie_engine::app::query_bound::execute_bound_query",
+    ]);
+    let cleanup = stack(&[
+        "cassie_engine::app::schema_cleanup::run_deferred_schema_cleanup",
+        "cassie_engine::app::query_lifecycle::execute_sql_converted",
+    ]);
+
+    // Act
+    let charged = [&cursor, &interrupt, &cleanup]
+        .map(|stack| (classify::phase(stack), classify::component(stack)));
+
+    // Assert
+    assert_eq!(
+        charged,
+        [
+            ("execute", "storage"),
+            ("execute", "interrupt_checks"),
+            ("session", "schema_cleanup"),
+        ]
+    );
+}
+
+#[test]
+fn should_name_a_fallback_reason_only_when_that_fallback_happened() {
+    // Arrange
+    let mut before = RuntimeMetricsSnapshot::default();
+    before.column_batches.last_fallback_reason = "stale from an earlier statement".into();
+    let mut after = before.clone();
+    after.query.count = 1;
+    after.parallel_aggregation.fallback_aggregations = 1;
+    after.parallel_aggregation.last_fallback_reason = "below parallel row threshold".into();
+    let memory = RequestMemory::new(1024);
+
+    // Act
+    let observed = work::delta(&before, &after, &memory, 0).expect("fallback evidence");
+
+    // Assert
+    assert_eq!(
+        observed["fallback_reasons"],
+        json!({"parallel_aggregation": "below parallel row threshold"})
+    );
 }

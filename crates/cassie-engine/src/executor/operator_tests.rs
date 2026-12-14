@@ -1,17 +1,13 @@
-use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
+use std::collections::HashMap;
 use std::time::Instant;
 
 use super::testing::scripted;
 use super::{Demand, Evaluation, Filter, Limit, Operator};
 use crate::config::CassieRuntimeLimits;
-use crate::executor::execution::ExecutionBreakdownDurations;
 use crate::executor::typed_batch::TypedBatch;
-use crate::executor::QueryError;
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr};
-use crate::types::{DataType, Value};
+use crate::types::Value;
 
 fn controls() -> QueryExecutionControls {
     QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now())

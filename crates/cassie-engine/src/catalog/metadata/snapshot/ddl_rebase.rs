@@ -47,9 +47,44 @@ impl Catalog {
             }
         }
         Ok(pending.changed.is_disjoint(&published.dependencies)
-            && published.changed.is_disjoint(&pending.dependencies))
+            && published.changed.is_disjoint(&pending.dependencies)
+            && staged.new_index_oids_are_free(&base, &live, controls)?)
     }
 }
+
+impl CatalogReadGuards<'_> {
+    /// Whether every index this transaction added keeps its OID over `live`.
+    /// Each block chose its index OIDs against its own base; a rebase must
+    /// not publish two indexes under one OID, so such a block retries.
+    fn new_index_oids_are_free(
+        &self,
+        base: &Self,
+        live: &Self,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, CassieError> {
+        for (key, index) in &*self.indexes {
+            controls.check_interruption()?;
+            if base.indexes.contains_key(key) {
+                continue;
+            }
+            let Some(oid) = index.catalog_oid() else {
+                continue;
+            };
+            if live
+                .indexes
+                .iter()
+                .any(|(other, published)| other != key && published.catalog_oid() == Some(oid))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+#[path = "ddl_rebase_tests.rs"]
+mod tests;
 
 struct PublicationScope {
     changed: BTreeSet<String>,

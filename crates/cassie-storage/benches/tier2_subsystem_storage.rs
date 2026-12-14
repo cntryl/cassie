@@ -1,3 +1,6 @@
+#[path = "support/heap_lanes.rs"]
+mod heap_lanes;
+
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
@@ -11,6 +14,7 @@ const WORKLOAD: &str = "tier2_subsystem_storage";
 
 fn main() {
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier2, WORKLOAD);
+    measure_heap_lanes(&mut runner);
     let lookup = declared_case("indexed_lookup", stress::OperationUnit::Lookup);
     let batch = declared_case("committed_write_batch", stress::OperationUnit::Batch);
     if !runner.is_enabled(&lookup) && !runner.is_enabled(&batch) {
@@ -72,6 +76,39 @@ fn main() {
         });
     }
     runner.finish();
+}
+
+fn measure_heap_lanes(runner: &mut stress::CassieStressRunner) {
+    let cases = heap_lanes::CASES
+        .iter()
+        .map(|lanes| {
+            let case = stress::StressCase::new("heap_lane_scan", lanes.scale).runtime_contract(
+                stress::FixtureDeclaration::new(
+                    performance_benchmarks::FixtureClass::Subsystem,
+                    heap_lanes::ROWS,
+                    "tier2_subsystem_storage/heap_lanes_2k",
+                ),
+                stress::OperationUnit::Row,
+            );
+            (case, lanes)
+        })
+        .filter(|(case, _)| runner.is_enabled(case))
+        .collect::<Vec<_>>();
+    if cases.is_empty() {
+        return;
+    }
+    let started = Instant::now();
+    let tables = heap_lanes::HeapLanes::generate();
+    let setup_time_ns = started.elapsed().as_nanos().max(1).to_string();
+    for (case, lanes) in cases {
+        tables.scan(lanes);
+        runner.measure_counted_batch(
+            case.metadata("setup_time_ns", setup_time_ns.clone())
+                .parameter("selected_fields", lanes.fields.len().to_string()),
+            1,
+            || tables.scan(lanes),
+        );
+    }
 }
 
 fn declared_case(workload: &str, unit: stress::OperationUnit) -> stress::StressCase {

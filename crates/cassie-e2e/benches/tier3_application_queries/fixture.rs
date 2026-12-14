@@ -111,9 +111,54 @@ impl Cell {
             _ => false,
         }
     }
+
+    /// Whether a pgwire text cell holds this value. Integers compare as
+    /// numbers, so `NUMERIC` text such as `12.00` matches `12`.
+    fn matches_text(&self, actual: Option<&str>) -> bool {
+        match (self, actual) {
+            (Self::Null, None) => true,
+            (Self::Integer(expected), Some(text)) => {
+                // A zero fraction is the same integer: `12.00` is `12`.
+                let whole = text
+                    .split_once('.')
+                    .filter(|(_, fraction)| fraction.bytes().all(|digit| digit == b'0'))
+                    .map_or(text, |(whole, _)| whole);
+                whole == expected.to_string()
+            }
+            (Self::Text(expected), Some(text)) => text == expected,
+            _ => false,
+        }
+    }
 }
 
 impl Query {
+    /// Checks the text rows a pgwire client received.
+    pub(super) fn verify_text(&self, rows: &[Vec<Option<String>>]) -> Result<(), String> {
+        if rows.len() != self.expected.len() {
+            return Err(format!(
+                "{} expected {} rows over pgwire, got {}",
+                self.name,
+                self.expected.len(),
+                rows.len()
+            ));
+        }
+        for (index, (actual, expected)) in rows.iter().zip(&self.expected).enumerate() {
+            if actual.len() != expected.len()
+                || expected
+                    .iter()
+                    .zip(actual)
+                    .any(|(cell, value)| !cell.matches_text(value.as_deref()))
+            {
+                return Err(format!(
+                    "{} pgwire row {} expected {expected:?}, got {actual:?}",
+                    self.name,
+                    index + 1
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn verify(&self, result: &QueryResult) -> Result<(), String> {
         let width = match self.expected.first() {
             Some(row) => row.len(),
@@ -159,6 +204,8 @@ impl Query {
 pub(super) struct Database {
     pub(super) cassie: Cassie,
     session: CassieSession,
+    config: CassieRuntimeConfig,
+    schema: String,
     _cleanup: Option<FixtureDir>,
 }
 
@@ -171,9 +218,11 @@ impl Database {
         let mut config = CassieRuntimeConfig::default();
         config.limits.query_memory_budget_bytes = budget_bytes;
         config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
+        // A fresh secret per run authenticates the optional pgwire client.
+        config.password = uuid::Uuid::new_v4().simple().to_string();
         let cassie = match path {
-            Some(path) => Cassie::new_local_with_data_dir_and_config(&path, config),
-            None => Cassie::new_in_memory_with_config(config),
+            Some(path) => Cassie::new_local_with_data_dir_and_config(&path, config.clone()),
+            None => Cassie::new_in_memory_with_config(config.clone()),
         }
         .expect("open application benchmark database");
         cassie
@@ -186,11 +235,12 @@ impl Database {
         let db = Self {
             cassie,
             session,
+            config,
+            schema: identifier(&format!("{}_relational", workload.name)),
             _cleanup: cleanup,
         };
-        let schema = identifier(&format!("{}_relational", workload.name));
-        db.execute(&format!("CREATE SCHEMA {schema}"));
-        db.execute(&format!("SET search_path TO {schema}"));
+        db.execute(&format!("CREATE SCHEMA {}", db.schema));
+        db.execute(&format!("SET search_path TO {}", db.schema));
         for table in &workload.tables {
             let name = identifier(&table.name);
             db.execute(&format!("CREATE TABLE {name} ({})", table.columns));
@@ -236,6 +286,15 @@ impl Database {
             }
             self.execute(&sql);
         }
+    }
+
+    pub(super) fn config(&self) -> &CassieRuntimeConfig {
+        &self.config
+    }
+
+    /// The quoted schema every workload table lives in.
+    pub(super) fn schema(&self) -> &str {
+        &self.schema
     }
 
     pub(super) fn execute(&self, sql: &str) -> QueryResult {

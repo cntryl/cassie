@@ -163,3 +163,56 @@ fn should_refuse_cached_or_multi_statement_measurements() {
     assert!(cached.is_err());
     assert!(combined.is_err());
 }
+
+#[test]
+fn should_accept_only_the_expected_text_rows_from_a_wire_client() {
+    // Arrange
+    let workload = tiny();
+    let query = &workload.queries[0];
+    let row = |id: &str, label: Option<&str>| vec![Some(id.to_owned()), label.map(str::to_owned)];
+
+    // Act
+    let exact = query.verify_text(&[row("1", Some("Sam's")), row("2", None)]);
+    let numeric = query.verify_text(&[row("1.00", Some("Sam's")), row("2", None)]);
+    let wrong = [
+        vec![row("2", None), row("1", Some("Sam's"))],
+        vec![row("1", Some("Sam's"))],
+        vec![row("1", Some("Sam")), row("2", None)],
+        vec![row("1", Some("Sam's")), row("2", Some(""))],
+        vec![vec![Some("1".to_owned())], row("2", None)],
+    ]
+    .map(|rows| query.verify_text(&rows));
+
+    // Assert
+    exact.expect("exact text answer");
+    numeric.expect("integers compare as numbers");
+    assert!(wrong.iter().all(Result::is_err));
+}
+
+#[test]
+fn should_give_each_database_its_own_wire_secret() {
+    // Arrange
+    let workload = tiny();
+
+    // Act
+    let first = Database::seed(&workload, "memory", 16 * 1024 * 1024);
+    let second = Database::seed(&workload, "memory", 16 * 1024 * 1024);
+    let distinct = first.config().password != second.config().password;
+
+    // Assert
+    // Compared without printing either secret.
+    assert_eq!(first.config().password.len(), 32);
+    assert!(distinct, "each database has its own wire secret");
+}
+
+#[test]
+fn should_name_the_quoted_workload_schema_for_wire_sessions() {
+    // Arrange
+    let workload = tiny();
+
+    // Act
+    let db = Database::seed(&workload, "memory", 16 * 1024 * 1024);
+
+    // Assert
+    assert_eq!(db.schema(), "\"orders_relational\"");
+}

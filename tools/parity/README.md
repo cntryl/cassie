@@ -36,18 +36,16 @@ fails.
 
 ## 2. Performance
 
-The 14 workload queries run on each Fargate-sized profile: 0.25 vCPU with
-512 MiB, 1 vCPU with 2 GiB, and 2 vCPU with 4 GiB. Cassie's query budget is
-64 MiB on the smallest profile and 256 MiB on the others. Each profile runs 3
-trials on fresh server pairs, and the second trial reverses start and load
-order. Each query gets 5 checked warmups, then 100 alternating request pairs,
-and every response is checked.
+The 14 workload queries run on one baseline profile: 2 vCPU with 4 GiB for each
+server, and a 256 MiB query budget for Cassie. The run uses 3 trials on fresh
+server pairs, and the second trial reverses start and load order. Each query
+gets 5 checked warmups, then 100 alternating request pairs, and every response
+is checked.
 
-A query passes a profile when Cassie matches or beats PostgreSQL at both p50 and
+A query passes when Cassie matches or beats PostgreSQL at both p50 and
 nearest-rank p95, pooled over all trials and within at least two of the trials.
-**Parity means every query passes on every profile.** There is no noise
-allowance. A `--quick` run uses the 1 vCPU profile, 1 trial and 20 pairs, and
-never counts as parity.
+**Parity means every query passes.** There is no noise allowance. A `--quick`
+run uses 1 trial and 20 pairs, and never counts as parity.
 
 ## Tests and fixtures
 

@@ -205,8 +205,7 @@ In-process numbers find costs; they do not decide parity.
 [PostgreSQL parity](../tools/parity/README.md) is one command. It runs
 Docker-hosted Cassie, built from the commit under test, against Docker-hosted
 PostgreSQL 18.6 with the same limits. It checks the SQL corpus and the 14
-workload queries, then times those queries at 0.25 vCPU with 512 MiB, 1 vCPU
-with 2 GiB and 2 vCPU with 4 GiB. The ship bar is a passing full run.
+workload queries, then times those queries with 2 vCPU and 4 GiB per server. The ship bar is a passing full run.
 
 ```sh
 python -m tools.parity

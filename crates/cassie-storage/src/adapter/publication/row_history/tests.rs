@@ -146,12 +146,12 @@ fn should_preserve_only_history_needed_by_the_oldest_remaining_owner() {
     let first = RowHistory::register(&publication).expect("first capture");
     let one = Midge::row_key(17, "one");
     publication
-        .publish_rows_current(keys(&publication, &one), || Ok(()))
+        .publish_rows_current(keys(&publication, &one), false, || Ok(()))
         .expect("first mutation");
     let second = RowHistory::register(&publication).expect("second capture");
     let two = Midge::row_key(17, "two");
     publication
-        .publish_rows_current(keys(&publication, &two), || Ok(()))
+        .publish_rows_current(keys(&publication, &two), false, || Ok(()))
         .expect("second mutation");
 
     // Act
@@ -215,7 +215,7 @@ fn should_serialize_owner_retirement_with_native_confirmation() {
 
     // Act
     publication
-        .publish_rows_current(staged, || {
+        .publish_rows_current(staged, false, || {
             begin_tx
                 .send(())
                 .expect("start retirement while state locked");
@@ -247,7 +247,7 @@ fn admitted_publication(budget: usize) -> Result<(usize, Arc<DatabasePublication
     let prepared = keys.prepare(&key)?;
     keys.install(prepared);
     publication
-        .publish_rows_current(keys, || Ok(()))
+        .publish_rows_current(keys, false, || Ok(()))
         .map_err(CassieError::from)?;
     let peak = publication
         .row_history
@@ -295,7 +295,7 @@ fn should_reject_sequence_exhaustion_before_native_submission() {
     let submitted = Cell::new(false);
 
     // Act
-    let result = publication.publish_rows_current(staged, || {
+    let result = publication.publish_rows_current(staged, false, || {
         submitted.set(true);
         Ok(())
     });
@@ -319,7 +319,7 @@ fn should_install_no_history_after_a_known_failed_native_publication() {
     let key = Midge::row_key(17, "one");
 
     // Act
-    let failed = publication.publish_rows_current(keys(&publication, &key), || {
+    let failed = publication.publish_rows_current(keys(&publication, &key), false, || {
         Err(cntryl_midge::MidgeError::WriteConflict(
             "known not applied".to_owned(),
         ))
@@ -340,7 +340,7 @@ fn should_quarantine_history_after_an_unconfirmed_native_publication() {
     let key = Midge::row_key(17, "one");
 
     // Act
-    let unknown = publication.publish_rows_current(keys(&publication, &key), || {
+    let unknown = publication.publish_rows_current(keys(&publication, &key), false, || {
         Err(cntryl_midge::MidgeError::OutcomeUnknown(
             "may apply".to_owned(),
         ))
@@ -388,10 +388,14 @@ fn full_directory_update(budget: usize) -> Result<usize, CassieError> {
         staged.install(next);
     }
     publication
-        .publish_rows_current(staged, || Ok(()))
+        .publish_rows_current(staged, false, || Ok(()))
         .map_err(CassieError::from)?;
     publication
-        .publish_rows_current(keys(&publication, &Midge::row_key(17, "one")), || Ok(()))
+        .publish_rows_current(
+            keys(&publication, &Midge::row_key(17, "one")),
+            false,
+            || Ok(()),
+        )
         .map_err(CassieError::from)?;
     let required_peak = publication
         .row_history
@@ -488,7 +492,7 @@ fn should_complete_confirmed_history_with_no_remaining_admission() {
         .expect("separate pressure owner");
 
     // Act
-    let published = publication.publish_rows_current(staged, || {
+    let published = publication.publish_rows_current(staged, false, || {
         let remaining = budget - pressure.tracker_used_bytes();
         pressure
             .try_grow(remaining)

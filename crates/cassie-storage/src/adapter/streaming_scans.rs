@@ -7,6 +7,7 @@ use cassie_core::request::accounted::retained::{add, grown_capacity, mul};
 use cassie_core::request::accounted::Accounted;
 
 mod accounted_page;
+mod cached_lanes;
 mod column_store;
 mod id_lanes;
 mod lane_proof;
@@ -168,6 +169,7 @@ pub struct MidgeRowCursor {
     lane_selection: lane_proof::LaneSelection,
     /// The heap payload decode, planned once for the same reason.
     decode_plan: crate::row_blob::RowDecodePlan,
+    lane_cache: cached_lanes::LaneCacheState,
 }
 
 impl std::fmt::Debug for MidgeRowCursor {
@@ -274,6 +276,7 @@ impl MidgeRowCursor {
         if limit == 0 {
             return Ok(Vec::new());
         }
+        self.leave_lane_cache()?;
 
         if self.storage == CursorStorage::ColumnCompletePending {
             midge.validate_selected_column_store_field_markers(
@@ -533,6 +536,7 @@ impl Midge {
             pruning: None,
             lane_selection: lane_proof::LaneSelection::Unresolved,
             decode_plan,
+            lane_cache: cached_lanes::LaneCacheState::default(),
         })
     }
 

@@ -232,10 +232,21 @@ pub struct AdapterTransaction {
     local_changes: BTreeMap<Vec<u8>, StorageMutation>,
     publication: Option<Arc<DatabasePublication>>,
     row_keys: Option<super::publication::MutationKeys>,
+    /// A range delete here may have removed heap rows of any relation.
+    heap_ranges: bool,
+    /// The publication epoch whose committed heap this read-only snapshot
+    /// holds exactly, when known.
+    heap_epoch: Option<u64>,
     value_hooks: super::StorageValueHooks,
 }
 
 impl AdapterTransaction {
+    /// The change tracker of this read-only snapshot's family and the
+    /// publication epoch whose committed heap the snapshot holds exactly.
+    pub(super) fn heap_snapshot(&self) -> Option<(&Arc<super::publication::ChangeEpochs>, u64)> {
+        Some((&self.publication.as_ref()?.epochs, self.heap_epoch?))
+    }
+
     pub(super) fn raw(
         inner: cntryl_midge::Transaction,
         value_hooks: super::StorageValueHooks,
@@ -248,6 +259,8 @@ impl AdapterTransaction {
             local_changes: BTreeMap::new(),
             publication: None,
             row_keys: None,
+            heap_ranges: false,
+            heap_epoch: None,
             value_hooks,
         }
     }
@@ -267,6 +280,8 @@ impl AdapterTransaction {
             local_changes: BTreeMap::new(),
             publication: None,
             row_keys: None,
+            heap_ranges: false,
+            heap_epoch: None,
             value_hooks,
         }
     }
@@ -344,6 +359,7 @@ impl AdapterTransaction {
         self.inner_mut()
             .delete_range(start_key.clone(), end_key.clone())
             .map_err(AdapterMutationError::Native)?;
+        self.heap_ranges |= super::key_encoding::range_may_hold_heap_rows(&start_key, &end_key);
         if self.stage_writes {
             if let Some(overlay) = &self.overlay {
                 overlay.lock().ranges.insert((start_key, end_key));
@@ -515,6 +531,7 @@ impl AdapterTransaction {
             drop(inner);
             return Ok(());
         }
+        let heap_ranges = self.heap_ranges;
         let submit = || {
             commit_native_transaction(
                 inner,
@@ -525,7 +542,7 @@ impl AdapterTransaction {
         };
         if let Some(publication) = self.publication {
             if let Some(keys) = self.row_keys {
-                publication.publish_rows_current(keys, || {
+                publication.publish_rows_current(keys, heap_ranges, || {
                     #[cfg(all(
                         feature = "replay-benchmark-observation",
                         any(test, feature = "storage-test-hooks")
@@ -543,7 +560,7 @@ impl AdapterTransaction {
                     }
                 })
             } else {
-                publication.publish_current(submit)
+                publication.publish_current(heap_ranges, submit)
             }
         } else {
             submit().map_err(AdapterCommitError::Native)
@@ -618,8 +635,15 @@ impl Midge {
         family_id: cntryl_midge::ColumnFamilyId,
         mode: TransactionMode,
     ) -> Result<AdapterTransaction, CassieError> {
-        let mut transaction = self.begin_scoped_adapter_tx(family_id, mode)?;
-        transaction.publication = Some(self.publication.family(family_id));
+        let publication = self.publication.family(family_id);
+        let (mut transaction, epoch) = publication
+            .epochs
+            .observe(|| self.begin_scoped_adapter_tx(family_id, mode))?;
+        // A scope's staged overlay makes this snapshot differ from the epoch.
+        if mode == TransactionMode::ReadOnly && transaction.overlay.is_none() {
+            transaction.heap_epoch = epoch;
+        }
+        transaction.publication = Some(publication);
         Ok(transaction)
     }
 
@@ -630,12 +654,15 @@ impl Midge {
         family_id: cntryl_midge::ColumnFamilyId,
     ) -> Result<AdapterTransaction, CassieError> {
         self.publication.ensure_recovered()?;
-        let inner = self
-            .engine
-            .begin_tx(family_id, TransactionMode::ReadOnly)
-            .map_err(CassieError::from)?;
+        let publication = self.publication.family(family_id);
+        let (inner, epoch) = publication.epochs.observe(|| {
+            self.engine
+                .begin_tx(family_id, TransactionMode::ReadOnly)
+                .map_err(CassieError::from)
+        })?;
         let mut transaction = AdapterTransaction::raw(inner, self.value_hooks());
-        transaction.publication = Some(self.publication.family(family_id));
+        transaction.heap_epoch = epoch;
+        transaction.publication = Some(publication);
         Ok(transaction)
     }
 

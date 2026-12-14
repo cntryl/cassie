@@ -25,7 +25,7 @@ impl super::AdapterTransaction {
         let inner = self.inner.take().expect("commit consumes its transaction");
         let mut sequence = None;
         if let Some(publication) = self.publication {
-            publication.publish_current(|| {
+            publication.publish_current(self.heap_ranges, || {
                 let committed = commit_native_transaction_with_sequence(
                     inner,
                     options,

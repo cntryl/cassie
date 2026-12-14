@@ -227,6 +227,24 @@ impl HistoryState {
 }
 
 impl MutationKeys {
+    /// The heap changes these keys publish, plus a family-wide change for
+    /// `heap_ranges`. Keys outside the heap row space change no heap scan; a
+    /// heap key without a relation is attributed to the whole family.
+    pub(in crate::adapter) fn heap_changes(
+        &self,
+        heap_ranges: bool,
+    ) -> impl Iterator<Item = super::HeapChange> + '_ {
+        use crate::adapter::key_encoding::{heap_row_relation, is_heap_row_space_key};
+        self.values
+            .iter()
+            .filter(|key| is_heap_row_space_key(&key.value))
+            .map(|key| {
+                heap_row_relation(&key.value)
+                    .map_or(super::HeapChange::Family, super::HeapChange::Relation)
+            })
+            .chain(heap_ranges.then_some(super::HeapChange::Family))
+    }
+
     #[cfg(any(test, feature = "storage-test-hooks"))]
     pub(in crate::adapter) fn has_keys(&self) -> bool {
         !self.values.is_empty()

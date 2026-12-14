@@ -397,9 +397,9 @@ the setting is omitted. It uses the same ceiling for automatic cloud runtime
 and honors an explicit cloud runtime budget when a recovery setting is supplied.
 One eighth is the ceiling for the shared accounted query allowance. A smaller
 explicit value sets the shared limit, and the server uses that limit to size the
-per-query budget and active worker count. The result cache, per-family
-repeatable-read history limit, and aggregate history limit are each capped at
-one thirty-second.
+per-query budget and active worker count. The result cache, lane cache,
+per-family repeatable-read history limit, and aggregate history limit are each
+capped at one thirty-second.
 At 512 MiB and one effective CPU, the resulting maxima are 192 MiB for
 local, in-memory, or automatically sized cloud native runtime, 64 MiB per active
 query with one worker, 16 MiB for the result cache, one password worker,
@@ -449,6 +449,7 @@ timeout passed while it queued for a worker.
 | `CASSIE_EXECUTION_RESULT_CACHE_ENABLED` | Boolean | `true` | Enables the execution-result cache. |
 | `CASSIE_EXECUTION_RESULT_CACHE_MAX_ENTRIES` | Unsigned integer | `64` | Maximum result-cache entries. |
 | `CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES` | Unsigned bytes | `67108864` | Maximum serialized SQL result-cache payload bytes; retained capacity is reported separately. |
+| `CASSIE_LANE_CACHE_MAX_BYTES` | Unsigned bytes | `67108864` | Maximum bytes of decoded typed column lanes kept for repeated full scans of unchanged heap tables; `0` disables the cache. A cached table is served only to snapshots that see exactly the rows it was read from, and any committed change to the table retires its entry. Disabled for shared-storage writer handoff (`CASSIE_STORAGE_WRITER_GENERATION`) and cloud storage. Activity is reported under `storage.lane_cache` in `/metrics`. |
 | `CASSIE_PLAN_CACHE_ENTRIES` | Unsigned integer | `128` | Maximum cached plans. |
 | `CASSIE_CF2_PLAN_TTL_SECONDS` | Unsigned seconds | `900` | Stable CF2 plan-cache lifetime. |
 | `CASSIE_CF2_PLAN_CANDIDATE_TTL_SECONDS` | Unsigned seconds | `300` | Candidate CF2 plan-cache lifetime. |

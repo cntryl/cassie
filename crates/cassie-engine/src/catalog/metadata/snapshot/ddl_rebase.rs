@@ -135,8 +135,10 @@ impl PublicationScope {
 
     fn record_constraints(&mut self, constraints: &[FieldConstraint]) -> Result<bool, CassieError> {
         for constraint in constraints {
-            // Unbound expressions can refer to objects outside their schema.
-            if constraint.check.is_some() || constraint.default_expression.is_some() {
+            // A table CHECK admits no subquery or function call, so beyond
+            // its own row it can name only types, which every rebase compares
+            // database-wide. Defaults are classified by form.
+            if !default_names_no_objects(constraint) {
                 return Ok(false);
             }
             for relation in [&constraint.references_table, &constraint.default_sequence]
@@ -150,6 +152,24 @@ impl PublicationScope {
         }
         Ok(true)
     }
+}
+
+/// Whether a column default reads nothing but its own sequence, which the
+/// caller records: the parser stores only these closed forms.
+fn default_names_no_objects(constraint: &FieldConstraint) -> bool {
+    let Some(expression) = constraint.default_expression.as_deref() else {
+        return true;
+    };
+    constraint.default_sequence.as_deref().map_or_else(
+        || {
+            cassie_sql::default_expression::parse_volatile_default_expression(expression)
+                .is_some_and(|canonical| canonical == expression)
+                || cassie_sql::definition_guard::null_safe_default(expression)
+        },
+        |sequence| {
+            expression == cassie_sql::sequence_default::canonical_nextval_expression(sequence)
+        },
+    )
 }
 
 fn visit_changed<V>(
@@ -280,7 +300,48 @@ impl CatalogReadGuards<'_> {
         collect!(constraints, |key, _| relation(key), |key, constraints| {
             Ok(scope.record_relation(key, true)? && scope.record_constraints(constraints)?)
         });
+        collect!(
+            object_comments,
+            |_, value| value.address.database.eq_ignore_ascii_case(database),
+            |_, comment| {
+                // A comment on an object outside a table or schema, or on one
+                // neither catalog names, keeps the database-wide conflict.
+                match self.commented_schema(after, &comment.address) {
+                    Some(schema) => scope.record(&schema, true),
+                    None => Ok(false),
+                }
+            }
+        );
         self.collect_stable_constraint_dependencies(after, database, controls, scope)
+    }
+
+    /// The schema of the table or schema a comment describes, found in the
+    /// catalog before or after the change.
+    fn commented_schema(
+        &self,
+        after: &Self,
+        address: &crate::catalog::ObjectCommentAddress,
+    ) -> Option<SchemaId> {
+        const PG_CLASS_OID: u32 = 1259;
+        const PG_NAMESPACE_OID: u32 = 2615;
+        let oid = Some(address.object_oid);
+        let normal_oid = cassie_core::catalog::object_identity::normal_oid;
+        [self, after]
+            .into_iter()
+            .find_map(|catalog| match address.class_oid {
+                PG_CLASS_OID => catalog
+                    .collections
+                    .iter()
+                    .find(|(_, collection)| normal_oid(collection.storage_id) == oid)
+                    .and_then(|(name, _)| RelationId::parse_canonical(name))
+                    .map(|relation| relation.schema_id()),
+                PG_NAMESPACE_OID => catalog
+                    .namespaces
+                    .iter()
+                    .find(|(_, namespace)| normal_oid(namespace.object_id) == oid)
+                    .and_then(|(name, _)| SchemaId::parse_canonical(name)),
+                _ => None,
+            })
     }
 
     fn matches_untracked_dependencies(
@@ -322,10 +383,6 @@ impl CatalogReadGuards<'_> {
         unchanged!(retention_policies, |_, value| relation(&value.name));
         unchanged!(vector_indexes, |_, value| relation(&value.collection));
         unchanged!(extensions, |_, value| value.database == database);
-        unchanged!(object_comments, |_, value| value
-            .address
-            .database
-            .eq_ignore_ascii_case(database));
         unchanged!(role_object_grants, |_, value| value.database_family
             == owner.physical_family);
 

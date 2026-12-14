@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "catalog_visibility.rs"]
 mod catalog_visibility;
+#[path = "concurrent_ddl_blocks.rs"]
+mod concurrent_ddl_blocks;
 #[path = "transactional_index_visibility.rs"]
 mod transactional_index_visibility;
 

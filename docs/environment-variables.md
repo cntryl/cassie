@@ -354,22 +354,32 @@ worker admission counters. `pgwire.active_overflow_connections`,
 `rest.active_blocking_workers` report current usage across the shared runtime.
 The password-worker gauge includes REST and pgwire password authentication.
 
-An admitted pgwire password handshake can wait up to 250 milliseconds for a
-shared password worker. The handshake deadline or server shutdown can end the
-wait sooner. The connection and pending-handshake limits bound how many
-clients can wait. If a worker is still unavailable when this wait expires,
-Cassie returns SQLSTATE `53300`. Waiting and capacity rejections do not use
+Bursts queue instead of failing. Only the pgwire connection limit refuses a
+client: once it is reached, a new connection receives `too many connections`.
+Every admitted connection waits for the capacity it needs next, and the
+connection limit bounds how many clients can wait.
+
+A connection admitted while every pending-handshake slot is busy waits for a
+slot. The 10-second handshake timeout or server shutdown ends the wait and
+closes the connection.
+
+An admitted pgwire password handshake waits for a shared password worker for
+up to 9 seconds, one second short of the handshake timeout. Server shutdown or
+the client closing the connection ends the wait sooner. If a worker is still
+unavailable, Cassie returns SQLSTATE `53300` with `password authentication
+capacity exhausted`. Waiting and capacity rejections do not use
 authentication rate-limit credit.
 
-An accepted Simple Query or extended Execute for SELECT, INSERT, UPDATE,
-DELETE, or MERGE can wait up to 250 milliseconds for SQL worker capacity
-before Cassie starts blocking execution. The configured query timeout and
-session statement timeout include the wait. Cancellation and listener shutdown
-end a pending wait. If only the worker wait expires, Cassie returns SQLSTATE
-`53300` with the message `query admission exhausted`. A pgwire connection
-with an open transaction can complete or roll back that transaction when
-every SQL worker is busy. The admitted connection limit bounds these
-transaction completions.
+An accepted Simple Query or extended Execute of any statement, including DDL
+and session commands, waits for SQL worker capacity before Cassie starts
+blocking execution. The wait counts toward the statement's own deadline: the
+session `statement_timeout`, or the configured query timeout. A statement
+whose deadline passes while it waits fails with the statement timeout,
+SQLSTATE `57014`. With neither timeout set, the statement waits until a worker
+frees. Cancellation and listener shutdown end a pending wait. A pgwire
+connection with an open transaction can complete or roll back that
+transaction when every SQL worker is busy. The admitted connection limit
+bounds these transaction completions.
 
 ### Finite Linux container memory
 
@@ -424,10 +434,13 @@ replicas within the effective pgwire connection count from the startup log.
 Leave room for administrative sessions and deployment overlap. For example,
 five replicas with a total of 15 pooled connections leave one slot on the
 16-connection profile above. Limit concurrent startup and use jittered
-backoff for retryable work or connections. SQLSTATE `53300` with
-`query admission exhausted` means SQL worker saturation, while `too many
-connections` means the listener could not admit another connection. When
-the overflow path is full, the client may see a connection loss.
+backoff for retryable work or connections. A burst within the connection
+limit queues: statements wait for SQL workers, and connections wait for
+handshake slots and password workers, so a larger burst takes longer rather
+than failing. `too many connections` means the listener could not admit
+another connection. When the overflow path is full, the client may see a
+connection loss. SQLSTATE `57014` after a long wait means the statement's own
+timeout passed while it queued for a worker.
 
 ## Caches, Feedback, and Adaptive Execution
 

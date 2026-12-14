@@ -187,11 +187,10 @@ async fn serve(
                         if let Err(error) = socket.set_nodelay(true) {
                             tracing::debug!(target: "pgwire", %error, "failed to disable TCP Nagle buffering");
                         }
-                        let permit = admission.clone().try_acquire_owned();
-                        let handshake = handshakes.clone().try_acquire_owned();
-                        if permit.is_err() { cassie.runtime().record_pgwire_admission("connection_saturated"); }
-                        if handshake.is_err() { cassie.runtime().record_pgwire_admission("handshake_saturated"); }
-                        let (Ok(permit), Ok(handshake)) = (permit, handshake) else {
+                        // Only the connection cap refuses. A connection under it
+                        // that finds every handshake slot busy queues for one.
+                        let Ok(permit) = admission.clone().try_acquire_owned() else {
+                            cassie.runtime().record_pgwire_admission("connection_saturated");
                             rejected = rejected.saturating_add(1);
                             if last_summary.elapsed() >= std::time::Duration::from_secs(10) {
                                 tracing::warn!(target: "pgwire", rejected, "connection admission saturated");
@@ -210,12 +209,17 @@ async fn serve(
                             continue;
                         };
                         cassie.runtime().record_pgwire_admission("connection_admitted");
+                        let handshake = try_handshake(&handshakes, &cassie);
+                        let handshakes = Arc::clone(&handshakes);
                         let cassie = cassie.clone();
                         let config = config.clone();
                         let tls_config = tls_config.clone();
                         let iam = startup.iam.clone();
                         let shutdown = Arc::clone(&shutdown);
                         connections.spawn(async move {
+                            let Some(handshake) = queued_handshake(handshake, handshakes, &cassie, &shutdown).await else {
+                                return;
+                            };
                             let connection = crate::pgwire::connection::worker_lease::with_drained_connection_lease(
                                 permit,
                                 crate::pgwire::connection::worker_lease::with_handshake_lease(handshake, Box::pin(crate::pgwire::connection::run_connection_with_iam(
@@ -252,6 +256,53 @@ async fn serve(
         observe_connection_exit(&joined);
     }
     outcome
+}
+
+/// A free pending-handshake slot, recording saturation when there is none.
+fn try_handshake(
+    handshakes: &Arc<Semaphore>,
+    cassie: &Cassie,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    let handshake = Arc::clone(handshakes).try_acquire_owned().ok();
+    if handshake.is_none() {
+        cassie
+            .runtime()
+            .record_pgwire_admission("handshake_saturated");
+    }
+    handshake
+}
+
+/// The connection's pending-handshake slot: the one taken at accept, or one
+/// it waits for until the handshake timeout or shutdown. Waiting connections
+/// already hold a connection slot, so the connection cap bounds them.
+async fn queued_handshake(
+    taken: Option<tokio::sync::OwnedSemaphorePermit>,
+    handshakes: Arc<Semaphore>,
+    cassie: &Cassie,
+    shutdown: &Shutdown,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    if taken.is_some() {
+        return taken;
+    }
+    let waited = tokio::select! {
+        biased;
+        () = shutdown.wait() => return None,
+        waited = tokio::time::timeout(
+            crate::pgwire::connection::PGWIRE_HANDSHAKE_TIMEOUT,
+            handshakes.acquire_owned(),
+        ) => waited,
+    };
+    if let Ok(Ok(handshake)) = waited {
+        cassie
+            .runtime()
+            .record_pgwire_admission("handshake_queued_admitted");
+        Some(handshake)
+    } else {
+        cassie
+            .runtime()
+            .record_pgwire_admission("handshake_timeout");
+        None
+    }
 }
 
 fn observe_connection_exit(joined: &Result<(), tokio::task::JoinError>) {

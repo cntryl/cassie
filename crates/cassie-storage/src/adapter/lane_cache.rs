@@ -99,7 +99,7 @@ impl LaneFill {
 }
 
 /// Cache activity counters.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct LaneCacheMetrics {
     pub hits: u64,
     pub misses: u64,

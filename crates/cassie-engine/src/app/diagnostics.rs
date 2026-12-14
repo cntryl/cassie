@@ -36,6 +36,7 @@ impl Cassie {
         let mut storage = serde_json::to_value(snapshot.storage).unwrap_or_default();
         storage["repeatable_read_history"] =
             serde_json::json!(self.midge.repeatable_history_memory_status());
+        storage["lane_cache"] = serde_json::json!(self.midge.lane_cache_metrics());
         let mut column_batches = serde_json::to_value(snapshot.column_batches).unwrap_or_default();
         let column_batch_operational = self.midge.column_batch_operational_metrics();
         if let (Some(column_batches), Some(operational)) = (

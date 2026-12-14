@@ -39,7 +39,10 @@ fn put(midge: &Midge, table: &str, qty: i64) {
 
 fn cursor(midge: &Midge) -> MidgeRowCursor {
     midge
-        .open_row_cursor(TABLES[0], RowDecode::ProjectedHistorical(vec!["qty".to_owned()]))
+        .open_row_cursor(
+            TABLES[0],
+            RowDecode::ProjectedHistorical(vec!["qty".to_owned()]),
+        )
         .expect("open")
         .expect("cursor")
 }

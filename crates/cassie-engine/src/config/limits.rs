@@ -255,6 +255,11 @@ pub(super) fn limits_from_env(
             "CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES",
             defaults.execution_result_cache_max_bytes,
         ),
+        lane_cache_max_bytes: parse_usize_from(
+            env_reader,
+            "CASSIE_LANE_CACHE_MAX_BYTES",
+            defaults.lane_cache_max_bytes,
+        ),
         plan_cache_entries: parse_usize_from(
             env_reader,
             "CASSIE_PLAN_CACHE_ENTRIES",

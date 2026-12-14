@@ -71,6 +71,7 @@ pub(super) fn configure(
                 .shared_query_memory_budget_bytes
                 .map_or(0, NonZeroUsize::get),
             execution_result_cache_max_bytes = limits.execution_result_cache_max_bytes,
+            lane_cache_max_bytes = limits.lane_cache_max_bytes,
             repeatable_read_history_memory_budget_bytes =
                 limits.repeatable_read_history_memory_budget_bytes,
             repeatable_read_history_aggregate_memory_budget_bytes =
@@ -142,6 +143,7 @@ fn apply_container_limits(
     let auxiliary_cap = memory_limit / 32;
     limits.execution_result_cache_max_bytes =
         limits.execution_result_cache_max_bytes.min(auxiliary_cap);
+    limits.lane_cache_max_bytes = limits.lane_cache_max_bytes.min(auxiliary_cap);
     limits.repeatable_read_history_memory_budget_bytes = limits
         .repeatable_read_history_memory_budget_bytes
         .min(auxiliary_cap);
@@ -499,6 +501,7 @@ mod tests {
             Some(64 * MIB)
         );
         assert_eq!(config.limits.execution_result_cache_max_bytes, 16 * MIB);
+        assert_eq!(config.limits.lane_cache_max_bytes, 16 * MIB);
         assert_eq!(config.limits.max_query_workers, 1);
         assert_eq!(config.limits.parallel_scan_workers, 1);
         assert_eq!(config.limits.parallel_scoring_workers, 1);

@@ -51,6 +51,9 @@ mod executor_sort;
 #[path = "executor/streaming/semantics.rs"]
 mod executor_streaming;
 
+#[path = "executor/streaming/lane_cache.rs"]
+mod executor_lane_cache;
+
 // Formerly tests/executor_vector_scoring.rs.
 #[path = "executor/vectors/vector_scoring.rs"]
 mod executor_vector_scoring;

@@ -236,9 +236,39 @@ fn should_scan_instead_of_seeking_an_index_anchor_that_selects_most_rows() {
 }
 
 #[test]
-fn should_keep_a_selective_index_anchor_on_the_indexed_chain() {
+fn should_read_only_the_selected_fact_rows_by_key() {
     // Arrange
     let (cassie, session) = regional_facts();
+    let sql = REGIONAL.replace("$1", "2");
+    let before = cassie.runtime.snapshot().read_paths;
+
+    // Act
+    let (rows, joins) = answer(&cassie, &session, &sql);
+    let after = cassie.runtime.snapshot().read_paths;
+
+    // Assert
+    assert_eq!(rows, [vec![text("two"), Value::Int64(1)]]);
+    assert_eq!(joins, 0);
+    assert_eq!(after.prefix_scans - before.prefix_scans, 1);
+    // Only the three-row dimension is scanned; the fact relation is read by key.
+    assert_eq!(after.collection_scan_rows - before.collection_scan_rows, 3);
+}
+
+#[test]
+fn should_keep_a_selective_anchor_on_the_indexed_chain_when_a_dimension_is_large() {
+    // Arrange
+    let (cassie, session) = regional_facts();
+    let labels = (3..=200)
+        .map(|id| format!("({id}, 'extra-{id}')"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    cassie
+        .execute_sql(
+            &session,
+            &format!("INSERT INTO kinds VALUES {labels}"),
+            vec![],
+        )
+        .expect("large dimension");
     let sql = REGIONAL.replace("$1", "2");
     let before = cassie.runtime.snapshot().read_paths;
 
@@ -249,4 +279,105 @@ fn should_keep_a_selective_index_anchor_on_the_indexed_chain() {
     // Assert
     assert_eq!(rows, [vec![text("two"), Value::Int64(1)]]);
     assert_eq!(after.collection_scan_rows, before.collection_scan_rows);
+}
+
+#[test]
+fn should_fold_a_staged_fact_row_the_index_read_cannot_see() {
+    // Arrange
+    let (cassie, session) = regional_facts();
+    cassie
+        .execute_sql(&session, "BEGIN", vec![])
+        .expect("begin");
+    cassie
+        .execute_sql(&session, "INSERT INTO regional VALUES (201, 2, 0)", vec![])
+        .expect("staged fact");
+    let sql = REGIONAL.replace("$1", "2");
+
+    // Act
+    let (rows, _) = answer(&cassie, &session, &sql);
+
+    // Assert
+    assert_eq!(
+        rows,
+        [
+            vec![text("two"), Value::Int64(1)],
+            vec![text("zero"), Value::Int64(1)]
+        ]
+    );
+}
+
+#[test]
+fn should_answer_index_selected_fact_aggregates_as_a_scan_does() {
+    // Arrange
+    let (cassie, session) = super::star_tests::ledger();
+    let facts = (1..=600)
+        .map(|id| {
+            let region = if id % 50 == 0 {
+                2
+            } else if id % 7 == 0 {
+                3
+            } else {
+                1
+            };
+            let amount = [9_000_000_000_000_000_i64, 15, -9_000_000_000_000_000, 1][id % 4];
+            format!("({id}, {region}, {}, {amount})", id % 5)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    for sql in [
+        "CREATE TABLE probe_fact (id INTEGER PRIMARY KEY, region INTEGER NOT NULL, \
+            kind INTEGER NOT NULL, amount BIGINT)"
+            .to_owned(),
+        "CREATE TABLE probe_kind (id INTEGER PRIMARY KEY, label TEXT NOT NULL)".to_owned(),
+        "INSERT INTO probe_kind VALUES (0, 'a'), (1, 'b'), (2, 'c'), (3, 'd')".to_owned(),
+        format!("INSERT INTO probe_fact VALUES {facts}"),
+        "CREATE INDEX probe_fact_region ON probe_fact (region, kind)".to_owned(),
+    ] {
+        cassie.execute_sql(&session, &sql, vec![]).expect("fixture");
+    }
+    let shapes = [
+        "SELECT k.label, SUM(f.amount), COUNT(*), MIN(f.amount), MAX(f.amount) \
+            FROM probe_fact f JOIN probe_kind k ON k.id = f.kind WHERE REGION \
+            GROUP BY k.label ORDER BY k.label",
+        "SELECT SUM(f.amount), COUNT(f.kind) FROM probe_fact f \
+            JOIN probe_kind k ON k.id = f.kind WHERE REGION",
+        "SELECT k.label, SUM(f.amount) FROM probe_fact f JOIN probe_kind k ON k.id = f.kind \
+            WHERE REGION AND f.amount <> 1 GROUP BY k.label ORDER BY 1",
+    ];
+    // The `+ 0` forms bind no index, so the fact relation is scanned whole.
+    let predicates = [
+        ("f.region = 2", "f.region + 0 = 2"),
+        ("f.region = 3", "f.region + 0 = 3"),
+        (
+            "f.region = 2 AND f.kind = 0",
+            "f.region + 0 = 2 AND f.kind + 0 = 0",
+        ),
+        (
+            "f.region = 3 AND f.kind BETWEEN 1 AND 3",
+            "f.region + 0 = 3 AND f.kind + 0 BETWEEN 1 AND 3",
+        ),
+        ("f.region = 9", "f.region + 0 = 9"),
+    ];
+
+    // Act
+    let mut selected = 0;
+    let mut mismatches = Vec::new();
+    for shape in shapes {
+        for (indexed, scanned) in predicates {
+            let before = cassie.runtime.snapshot().read_paths;
+            let (by_key, _) = answer(&cassie, &session, &shape.replace("REGION", indexed));
+            let after = cassie.runtime.snapshot().read_paths;
+            if after.collection_scan_rows - before.collection_scan_rows < 600 {
+                selected += 1;
+            }
+            let (by_scan, _) = answer(&cassie, &session, &shape.replace("REGION", scanned));
+            if by_key != by_scan {
+                mismatches.push(format!("{shape} WHERE {indexed}"));
+            }
+        }
+    }
+
+    // Assert
+    assert!(mismatches.is_empty(), "{mismatches:?}");
+    assert_eq!(selected, 7, "index-selected answers");
 }

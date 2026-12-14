@@ -135,17 +135,12 @@ impl Anchor {
         env: &SourceExecutionEnv<'_>,
         limit: u64,
     ) -> Result<bool, QueryError> {
-        let mut entries = 0_u64;
-        env.cassie.midge.visit_scalar_index_ids(
+        Ok(env.cassie.midge.scalar_index_entries_below(
             &self.index,
             &self.seek.request(),
             &env.controls.storage_request(),
-            |_| {
-                entries += 1;
-                Ok::<_, QueryError>(entries < limit)
-            },
-        )?;
-        Ok(entries < limit)
+            limit,
+        )?)
     }
 }
 

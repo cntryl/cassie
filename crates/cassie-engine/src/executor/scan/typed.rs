@@ -310,22 +310,10 @@ impl<'a> TypedScanStream<'a> {
 
     /// A declined read leaves the next row for the document batch.
     fn next_lane_batch(&mut self, max_rows: usize) -> Result<LaneRead, QueryError> {
-        let admitted = self.schema.iter().all(|(name, data_type)| {
-            !is_row_identity_column(name)
-                && matches!(
-                    data_type,
-                    DataType::SmallInt
-                        | DataType::Int
-                        | DataType::BigInt
-                        | DataType::Boolean
-                        | DataType::Text
-                        | DataType::Date
-                )
-        });
-        if !admitted {
+        if !self.lanes_admitted() {
             return Ok(LaneRead::Declined);
         }
-        let Some(mut page) = self
+        let Some(page) = self
             .cursor
             .as_mut()
             .expect("row source exists without encoded source")
@@ -341,6 +329,51 @@ impl<'a> TypedScanStream<'a> {
         if page.rows() == 0 {
             return Ok(LaneRead::Exhausted);
         }
+        self.page_batch(page).map(LaneRead::Batch)
+    }
+
+    /// Whether every scanned column has a lane carrier.
+    fn lanes_admitted(&self) -> bool {
+        self.schema.iter().all(|(name, data_type)| {
+            !is_row_identity_column(name)
+                && matches!(
+                    data_type,
+                    DataType::SmallInt
+                        | DataType::Int
+                        | DataType::BigInt
+                        | DataType::Boolean
+                        | DataType::Text
+                        | DataType::Date
+                )
+        })
+    }
+
+    /// The rows named by `ids`, in that order, as one batch. `None` declines
+    /// without moving the stream: the scan then reads the whole source.
+    pub(crate) fn try_batch_for_ids(
+        &mut self,
+        ids: &[String],
+    ) -> Result<Option<TypedBatch>, QueryError> {
+        conversion::check_controls(self.controls)?;
+        if self.encoded.is_some() || self.authoritative.is_some() || !self.lanes_admitted() {
+            return Ok(None);
+        }
+        let Some(cursor) = self.cursor.as_mut() else {
+            return Ok(None);
+        };
+        let Some(page) = cursor
+            .try_lanes_for_ids(&self.cassie.midge, ids, self.controls)
+            .map_err(|error| controlled_storage_error(self.cassie, error))?
+        else {
+            return Ok(None);
+        };
+        self.page_batch(page).map(Some)
+    }
+
+    fn page_batch(
+        &mut self,
+        mut page: crate::midge::adapter::LanePage,
+    ) -> Result<TypedBatch, QueryError> {
         let rows = page.rows();
         let slots = self.lane_slots(page.shared_fields())?;
         let mut lanes = page.take_lanes().into_iter().map(Some).collect::<Vec<_>>();
@@ -373,7 +406,7 @@ impl<'a> TypedScanStream<'a> {
             .runtime
             .record_storage_access("data", false, true);
         profile_batch("lanes", &batch, profile);
-        Ok(LaneRead::Batch(batch))
+        Ok(batch)
     }
 
     fn next_document_batch(&mut self, max_rows: usize) -> Result<Option<TypedBatch>, QueryError> {

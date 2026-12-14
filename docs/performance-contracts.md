@@ -200,6 +200,19 @@ and requires its own fresh request refusal. Cancellation, deadlines,
 independent errors and final scan failures propagate. Only the
 successful join publishes rows.
 
+A typed star aggregate (`SUM`, `COUNT`, `MIN` and `MAX` over a fact relation
+joined to its dimensions) reads only the fact rows the chain's index anchor
+selects when that costs less than a typed scan. The selection must stay below
+one sixteenth of the fact relation's row-count hint, and its point reads plus whole
+dimension scans must cost less than the chain's per-row probes. Selected rows are
+read by key in row-identity order, in the statement snapshot, through the same
+typed lane decoder as the scan, and the full fact filter is applied again. A
+staged session change, an undecodable row or a missing hint makes the fact
+relation scan whole. `read_paths` records the index seek, prefix or range read in
+place of the fact relation's scan rows. Committed SQL writes move the in-memory
+row-count hint by their row delta. Field and index statistics keep their sampled
+count, so a consumer that compares the two treats them as stale.
+
 When collecting field demand, an indexed join chain can borrow both parts
 of a bound `qualifier.field` reference if each part matches
 `[a-z_][a-z_0-9]*`. Other spellings use the charged identifier parser.
@@ -705,7 +718,7 @@ rebuild, and orphan cleanup must preserve exact row fallback under every failure
 
 Deadline and cancellation checks occur at batch boundaries and within scoring, joins, aggregation, sorting, graph traversal, provider retries, and operator switching. Internal parallel work acquires permits from one shared per-engine bound so concurrent queries cannot multiply configured worker counts. Ordered merges are deterministic and must not duplicate or omit rows. REST cancellation is acknowledged only after the controlled worker observes cancellation and finishes cleanup; dropping a request alone is not evidence that query work stopped.
 
-Inside an operator loop, cancellation (an atomic load) is checked on every row or lane, and the deadline (a clock read) on the loop's first lane and then every 256 lanes, which is at most one batch. Work bounded by one row of such a loop (a key, a merged memory owner, one projected row) checks cancellation only and leaves the deadline to its loop. A deadline that passes during a wait is reported exactly: blocking waits end with a full check, and while a diagnostic test pause is attached every lane reads the deadline. Deadline checks are never amortized by call count across loops.
+Inside an operator loop, cancellation (an atomic load) is checked on every row or lane, and the deadline (a clock read) on the loop's first lane and then every 256 lanes, which is at most one batch. Work bounded by one row of such a loop (a key, a merged memory owner, one projected row) checks cancellation only and leaves the deadline to its loop. A deadline that passes during a wait is reported exactly: blocking waits end with a full check, and while a diagnostic test pause is attached every lane reads the deadline. Deadline checks are never amortized by call count across loops. Storage traversals keep their own interval: a sequential lane page and a scalar index traversal check cancellation on every row or entry and the deadline on the first and then every 64th.
 
 REST and pgwire apply write-idle deadlines beneath their protocol implementations. `CASSIE_REST_WRITE_TIMEOUT_MS` and `CASSIE_PGWIRE_WRITE_TIMEOUT_MS` both default to 10,000 milliseconds; a peer that stops accepting output cannot retain a writer indefinitely.
 

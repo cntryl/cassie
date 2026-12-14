@@ -56,9 +56,12 @@ struct Fold<'a> {
 
 /// The group rows of `plan` over its star join, or `None` when the plan is
 /// outside the shape. A decline reads no rows.
+/// `selected` names the fact rows an index anchor selects, when reading
+/// them by key beats a scan of the fact relation.
 pub(in crate::executor::execution) fn try_execute(
     env: &SourceExecutionEnv<'_>,
     plan: &LogicalPlan,
+    selected: Option<&crate::executor::execution::source::SelectedRows>,
 ) -> Result<Option<Vec<Batch>>, QueryError> {
     if env.session.is_none()
         || plan.group_by.is_empty()
@@ -110,7 +113,7 @@ pub(in crate::executor::execution) fn try_execute(
             mul(inputs.len(), size_of::<State>())?,
         )?,
     };
-    if !join.run(env, &mut |batch| fold.batch(env, batch))? {
+    if !join.run(env, selected, &mut |batch| fold.batch(env, batch))? {
         return Ok(None);
     }
     let Fold {

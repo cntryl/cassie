@@ -97,6 +97,26 @@ impl Midge {
         })
     }
 
+    /// Whether the scan names fewer than `limit` index entries. It reads at most
+    /// `limit` entries and decodes none of them, so it costs only the traversal.
+    ///
+    /// # Errors
+    /// Returns index read, range validation, or request-control errors.
+    pub fn scalar_index_entries_below(
+        &self,
+        index: &IndexMeta,
+        request: &ScalarIndexScanRequest,
+        controls: &StorageRequestContext<'_>,
+        limit: u64,
+    ) -> Result<bool, CassieError> {
+        let mut entries = 0_u64;
+        self.visit_scalar_entries(index, request, controls, |_, _, _| {
+            entries += 1;
+            Ok::<_, CassieError>(entries < limit)
+        })?;
+        Ok(entries < limit)
+    }
+
     /// Resolves `index` once for repeated [`Self::visit_prepared_scalar_index_ids`]
     /// calls that read one statement snapshot, so each visit skips the name,
     /// catalog and row-schema lookups.
@@ -168,8 +188,17 @@ impl Midge {
 
         let query = Self::scalar_index_query(index, request)?;
         check_controls(controls)?;
+        let mut visited = 0_usize;
         tx.try_fold_scan(&query, (), |(), key, raw_value| {
-            check_controls(controls).map_err(Folded::Storage)?;
+            // Cancellation is checked on every entry and the deadline clock
+            // once per check interval, as the sequential lane reader does.
+            if controls.is_canceled() {
+                return Err(Folded::Storage(CassieError::QueryCanceled));
+            }
+            if visited.is_multiple_of(DEADLINE_CHECK_ENTRIES) && controls.is_timed_out() {
+                return Err(Folded::Storage(CassieError::DeadlineExceeded));
+            }
+            visited = visited.wrapping_add(1);
             self.record_query_scan_entry();
             if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
                 return Err(Folded::Storage(CassieError::QueryCanceled));
@@ -279,6 +308,9 @@ fn scalar_index_hit_variable_bytes(key: &[u8], raw_value: &[u8]) -> Result<usize
         CassieError::ResourceLimit("scalar index hit accounting overflow".to_owned())
     })
 }
+
+/// Index entries between deadline checks; cancellation is checked on each.
+const DEADLINE_CHECK_ENTRIES: usize = 64;
 
 fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieError> {
     if controls.is_canceled() {

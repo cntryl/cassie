@@ -41,14 +41,24 @@ impl Catalog {
         self.bump_maintenance_version();
     }
 
+    /// Moves a known row count by a committed write's row delta. A relation
+    /// without a hint keeps none: only a rebuild establishes a base count.
     pub fn adjust_row_cardinality(&self, collection: &str, delta: i64) {
+        if delta == 0 {
+            return;
+        }
         let mut cardinality = self.cardinality.write();
-        let stats = cardinality
-            .entry(collection.to_string())
-            .or_insert_with(|| CollectionCardinalityStats {
-                hydrated: false,
-                ..CollectionCardinalityStats::default()
-            });
+        let stored = if cardinality.contains_key(collection) {
+            Some(collection.to_string())
+        } else {
+            cardinality
+                .keys()
+                .find(|stored| name_matches(stored, collection))
+                .cloned()
+        };
+        let Some(stats) = stored.and_then(|name| cardinality.get_mut(&name)) else {
+            return;
+        };
         if delta.is_positive() {
             stats.row_count = stats.row_count.saturating_add(delta.unsigned_abs());
         } else if delta.is_negative() {

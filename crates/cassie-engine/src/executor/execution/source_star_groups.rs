@@ -24,9 +24,11 @@ pub(super) fn try_execute(
     {
         return Ok(None);
     }
-    // An index-anchored chain reads only the qualifying fact rows, where this
-    // path scans the fact table whole, so anchored joins stay with the chain.
-    if super::source_join::indexed_join_chain_anchors(env, plan)? {
+    // A selective index anchor lets the typed path read only the qualifying
+    // fact rows. Without one, an anchor the chain would seek keeps the join
+    // with the chain, which reads only those rows where this path scans.
+    let selected = super::source_join::selective_first_relation_rows(env, plan)?;
+    if selected.is_none() && super::source_join::indexed_join_chain_anchors(env, plan)? {
         return Ok(None);
     }
     let fulltext = plan_inspection::SearchFields::for_plan(plan, env.params);
@@ -44,7 +46,9 @@ pub(super) fn try_execute(
     {
         return Ok(None);
     }
-    let Some(batches) = aggregate_exec::typed::try_execute_star_groups(env, plan)? else {
+    let Some(batches) =
+        aggregate_exec::typed::try_execute_star_groups(env, plan, selected.as_ref())?
+    else {
         return Ok(None);
     };
     ensure_query_memory_budget(env.controls, &batches)?;

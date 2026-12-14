@@ -4,10 +4,9 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 1945 |
+| Files under `tests/` | 1939 |
 | Rust files | 1906 |
 | Rust test declarations | 12213 |
-| Python test declarations | 22 |
 | Static Rust registration instances | 12240 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
@@ -50,7 +49,6 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [native_wal_background](inventory/native_wal_background.md) | 1 | 1 |
 | [null_safe_predicates](inventory/null_safe_predicates.md) | 65 | 0 |
 | [parser_types](inventory/parser_types.md) | 405 | 0 |
-| [pg18_parity](inventory/pg18_parity.md) | 16 | 0 |
 | [pgwire_catalogs](inventory/pgwire_catalogs.md) | 605 | 0 |
 | [pgwire_core](inventory/pgwire_core.md) | 203 | 0 |
 | [pgwire_extended](inventory/pgwire_extended.md) | 1078 | 0 |
@@ -71,7 +69,6 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [storage_indexes](inventory/storage_indexes.md) | 308 | 0 |
 | [support](inventory/support.md) | 27 | 0 |
 | [temporal_predicate_literals](inventory/temporal_predicate_literals.md) | 1 | 0 |
-| [test_inventory](inventory/test_inventory.md) | 6 | 0 |
 | [time_series_float_partitions](inventory/time_series_float_partitions.md) | 1 | 0 |
 | [vector_embeddings](inventory/vector_embeddings.md) | 320 | 0 |
 
@@ -144,6 +141,7 @@ These groups already exceed 800 lines of test bodies, before imports and helpers
 | `tests/catalog_security/catalogs/types/object_identity/user_routines.rs` | 825 | 52 |
 | `tests/compatibility/lifecycle/indexes/pgvector_profile.rs` | 825 | 10 |
 | `tests/compatibility/lifecycle/tables/table_forms/semantics.rs` | 818 | 16 |
+| `tests/executor/commands/semantics.rs` | 801 | 13 |
 | `tests/parser_types/grammar/expressions/semantics.rs` | 813 | 37 |
 | `tests/parser_types/grammar/indexes/semantics.rs` | 905 | 30 |
 | `tests/pgwire_extended/functions/math/math.rs` | 908 | 16 |

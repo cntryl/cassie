@@ -5,7 +5,6 @@
 //! connection, interleaved with the embedded call on the same database, and
 //! reports both; their difference is the protocol's fixed cost per statement.
 
-use std::process::Command;
 use std::time::Instant;
 
 use serde_json::{json, Value};
@@ -24,8 +23,9 @@ mod work;
 use fixture::{Database, Query, Workload};
 use wire::Wire;
 
-// SHA-256 of the complete canonical snapshot used by the paired comparison:
-// json.dumps([asdict(w) for w in (sales, rbac, accounting)], sort_keys=True).
+// Seed-42 snapshot shared with the PostgreSQL comparison, and its SHA-256.
+// See `tools/postgres_experiments/README.md` to regenerate it.
+const FIXTURES: &[u8] = include_bytes!("tier3_application_queries/fixtures.json");
 const FIXTURE_SHA256: &str = "221aea0a81c193adeea522f9de855bc86fbc3c32e8741ce99d69002a0e9cafa2";
 
 struct Settings {
@@ -83,22 +83,12 @@ fn number(name: &str, default: usize) -> usize {
 }
 
 fn workloads(filter: Option<&str>) -> Vec<Workload> {
-    let output = Command::new("python3")
-        .args(["-B", "-E", "-S", "-m", "tier3_application_queries"])
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/benches"))
-        .output()
-        .expect("python3 is required to build the application fixtures");
-    assert!(
-        output.status.success(),
-        "application fixture generation failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
     assert_eq!(
-        fixture::sha256(&output.stdout),
+        fixture::sha256(FIXTURES),
         FIXTURE_SHA256,
         "application fixture differs from the seed 42 comparison"
     );
-    let data = serde_json::from_slice(&output.stdout).expect("decode application fixtures");
+    let data = serde_json::from_slice(FIXTURES).expect("decode application fixtures");
     fixture::select(data, filter).expect("select application queries")
 }
 

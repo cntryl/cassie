@@ -206,8 +206,8 @@ claim backed by a test or a document; none is a performance claim.
 
 The explicit [Psycopg qualification](graph-psycopg-qualification.md) supplies a
 second client workflow with ordinary registered composite and array adapters.
-Its entrypoint is `qualification_graph_psycopg`; it is separate from the Cargo
-correctness suite and requires its pinned Python environment. The five invariants passed through public Psycopg adapters; the
+It is the local tool `tools/graph_psycopg/qualify.py`; it is separate from the
+Cargo correctness suite and requires its pinned Python environment. The five invariants passed through public Psycopg adapters; the
 [qualification record](graph-v060-qualification.md) retains exact execution
 evidence without expanding SQLx discovery.
 

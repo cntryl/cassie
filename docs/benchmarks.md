@@ -7,31 +7,32 @@ records write/clean-reopen diagnostics; the separately selected
 read campaign, source-copy ownership, execution-path attestation and operator
 interpretation. Diagnostic profiles and counters are not durability receipts.
 
-To localize a slow projector write, run `python3 scripts/projection-write-diagnose.py`.
+To localize a slow projector write, run `python3 tools/projection_write_diagnose.py`.
 It reports the five pgwire exchanges and native commit counts from the same
 transaction. [Short diagnostic and measured baseline](projection-write-diagnosis.md)
 
 ## Running registered benchmarks
 
-`tools/benchmark_workflows.py` reads the shared `cassie-bench` registry and
-runs one owner with the same command locally and in Actions. Use a Linux arm64
-host for comparable native-disk evidence. The launcher preserves the selected
-sample profile, run identity, and host metadata. `tier5_scaling_graph` selects
-its registered `local-dev-graph-topology-memory-64m` deployment profile.
-Other owners retain their configured deployment profiles.
+Each owner is a plain Cargo bench target, run the same way locally and in
+Actions. `STRESS_PROFILE` selects `smoke`, `default` or `release` samples and
+`STRESS_OUTPUT_DIR` the `cntryl-stress` output directory. Product owners also
+read `CASSIE_BENCH_PRODUCT_PROFILE` (`smoke` or `full`) and
+`CASSIE_BENCH_PRODUCT_OUTPUT_DIR`. Use a Linux arm64 host for comparable
+native-disk evidence. `tier5_scaling_graph` always runs on its registered
+`local-dev-graph-topology-memory-64m` deployment profile; other owners use
+`CASSIE_BENCH_DEPLOYMENT_PROFILE_ID`.
 
 ```sh
 # List registered timed owners in a tier.
-python3 tools/benchmark_workflows.py list --tiers 3
-
-# Run an owner directly with Cargo.
-cargo bench --locked -p cassie-sql --bench tier2_subsystem_parser
+cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry \
+  | jq -r '.[] | select(.category == "timed" and .tier == 3) | .target'
 
 # Run one owner in its release profile, writing cntryl-stress output below target/stress.
-python3 tools/benchmark_workflows.py run tier3_system_query --profile full
+STRESS_PROFILE=release STRESS_OUTPUT_DIR="$PWD/target/stress" \
+  cargo bench --locked --workspace --bench tier3_system_query
 
 # Run a deterministic, diagnostic smoke profile.
-python3 tools/benchmark_workflows.py run tier3_system_query --profile smoke
+STRESS_PROFILE=smoke cargo bench --locked --workspace --bench tier3_system_query
 
 # Verify the timed owner inventory against the complete-suite manifest.
 cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
@@ -46,7 +47,7 @@ admission during binding, while the historical `perf.sql.parameter_binding.128`
 measured wire value decoding, now covered by `bind_parameter_decode` in the
 server's `tier2_subsystem_protocol_handlers` benchmark.
 
-The [database schema setup diagnostic](../crates/cassie-e2e/benches/database_schema_setup.py)
+The [database schema setup diagnostic](../tools/database_schema_setup.py)
 uses Docker and `psql` to time CREATE DATABASE and schema setup through pgwire.
 The schema contains 160 tables, four indexes, and three property graphs. Each
 case gets a disposable memory-mode server. Empty churn and populated churn
@@ -58,7 +59,7 @@ The JSON lines include per-database timings, initial DROP refusals, retry
 counts, and final errors. A failed case returns a nonzero exit status.
 
 ```sh
-python3 crates/cassie-e2e/benches/database_schema_setup.py --image "$CASSIE_IMAGE"
+python3 tools/database_schema_setup.py --image "$CASSIE_IMAGE"
 ```
 
 GitHub Actions uses `ubuntu-24.04-arm` and the Rust 1.100.0 toolchain pinned in

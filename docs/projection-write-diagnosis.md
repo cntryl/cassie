@@ -5,7 +5,7 @@ one replayable transaction. The fast diagnostic runs the same five pgwire
 exchanges on a warm connection against fresh in-process Cassie servers.
 
 ```sh
-python3 scripts/projection-write-diagnose.py
+python3 tools/projection_write_diagnose.py
 ```
 
 Cargo builds the optimized observer once and reuses its cache on subsequent
@@ -29,7 +29,7 @@ counters, source revision, executable hash and verified row/checkpoint counts.
 To compare old and new runs without rerunning them, pass their files together.
 
 ```sh
-python3 scripts/projection-write-diagnose.py --report path/to/old.json path/to/new.json
+python3 tools/projection_write_diagnose.py --report path/to/old.json path/to/new.json
 ```
 
 Use the short observed run to find changes in work per event. For latency

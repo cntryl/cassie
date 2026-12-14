@@ -20,22 +20,18 @@ workflow supplies catalog metadata explicitly rather than using the broader
 are outside Cassie's current finite contract. See the
 [Psycopg composite documentation](https://www.psycopg.org/psycopg3/docs/basic/pgtypes.html).
 
-Run the standalone qualification from the repository root:
+It is a local tool, run by hand against a fresh memory-mode server; no Cargo
+test, benchmark or workflow invokes it. From the repository root:
 
 ```sh
 python3 -m venv target/graph-client-venv
-target/graph-client-venv/bin/python -m pip install -r scripts/qualification/graph-requirements.txt
-CASSIE_GRAPH_PYTHON="$PWD/target/graph-client-venv/bin/python" cargo run --locked --release --example qualification_graph_psycopg
+target/graph-client-venv/bin/python -m pip install -r tools/graph_psycopg/requirements.txt
+CASSIE_STORAGE_MODE=memory CASSIE_ROOT_PASSWORD=qualify CASSIE_PGWIRE_LISTEN=127.0.0.1:55432 \
+  cargo run --locked --release --bin cassie &
+CASSIE_GRAPH_PORT=55432 CASSIE_GRAPH_PASSWORD=qualify \
+  target/graph-client-venv/bin/python tools/graph_psycopg/qualify.py
+kill %1
 ```
-
-The Rust entrypoint starts a memory-mode Cassie instance on an owned ephemeral
-loopback listener and passes the port and a generated fixture password to the
-Python process through its environment. It awaits the child while serving the
-listener on a current-thread async runtime. The child has a 60-second hang
-guard, and the listener and child are retired when qualification ends. Missing
-Python or dependencies fail this explicit command; ordinary Cargo tests do not
-install or invoke Python. The entrypoint is an explicitly run example, so
-ordinary `cargo bench --locked` does not invoke this host-dependent workflow.
 
 The assertions cover prepared text and binary parameters, text and binary
 results, path arrays, zero-hop paths, a one-hop path spanning two vertex
@@ -62,9 +58,8 @@ source references fail `42704`; identity-preserving restore/remapping is not an
 offered workflow (#1327).
 
 
-The moved example was explicitly rerun on executable source `58e6c96e` with
-`--profile test`: all five client invariants passed using Python 3.12.13,
-Psycopg 3.2.13 and libpq 17.6. [Actual command/log and registration evidence](evidence/replay120-2026-11-16/README.md)
-are retained separately from the earlier release-profile record. Cargo metadata
-confirms this target is example-only and the removed empty feature has no CI
-configuration callers.
+Those receipts predate the move into `tools/`: they ran the same script through
+the former `qualification_graph_psycopg` Cargo example. The rerun on executable
+source `58e6c96e` with `--profile test` passed all five client invariants using
+Python 3.12.13, Psycopg 3.2.13 and libpq 17.6. [Actual command/log and registration evidence](evidence/replay120-2026-11-16/README.md)
+are retained separately from the earlier release-profile record.

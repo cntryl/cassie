@@ -1125,10 +1125,9 @@ Filtered and smoke runs are diagnostic artifacts and never overwrite a complete 
 
 ## Acceptance Commands
 
-Run an owner locally with `python3 tools/benchmark_workflows.py run <target>`;
-use `--profile smoke` for a diagnostic smoke case. The launcher resolves owner
-names from the shared registry and retains raw `cntryl-stress` artifacts below
-`target/stress`. See [Benchmark navigation](benchmarks.md) for local and hosted
+Run an owner locally with `cargo bench --locked --workspace --bench <target>`;
+set `STRESS_PROFILE=smoke` for a diagnostic smoke case and `STRESS_OUTPUT_DIR`
+to retain raw `cntryl-stress` artifacts. See [Benchmark navigation](benchmarks.md) for local and hosted
 run instructions.
 
 GitHub Actions runs the suite on native Linux arm64. Bench Smoke compiles

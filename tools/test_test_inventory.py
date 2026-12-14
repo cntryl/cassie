@@ -6,8 +6,8 @@ import subprocess
 import sys
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "crates/cassie-e2e"
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 from test_inventory import cargo_test_roots, clean_name, is_test_inventory_file, render_planned_tests
 
@@ -32,8 +32,8 @@ class InventoryNameTests(unittest.TestCase):
 
     def should_exclude_python_bytecode_from_the_test_file_inventory(self):
         # Arrange
-        bytecode = ROOT / "tests/test_inventory/__pycache__/test_names.cpython-312.pyc"
-        source = ROOT / "tests/test_inventory/test_names.py"
+        bytecode = ROOT / "tests/__pycache__/compatibility.cpython-312.pyc"
+        source = ROOT / "tests/compatibility.rs"
 
         # Act
         bytecode_is_inventory = is_test_inventory_file(bytecode)
@@ -127,7 +127,7 @@ class InventoryNameTests(unittest.TestCase):
         # Bound a stuck parser, rather than asserting a performance threshold.
         result = subprocess.run(
             [sys.executable, "-c", program],
-            cwd=ROOT,
+            cwd=REPO_ROOT,
             input=json.dumps(names),
             capture_output=True,
             text=True,

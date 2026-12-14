@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Inventory tests/ declarations and record subsystem-owned destinations.
 
-This reads Rust syntax trees, Python ASTs and Cargo metadata.
+This reads Rust syntax trees and Cargo metadata.
 It does not execute tests, evaluate cfg expressions or move source files.
 """
 
 from __future__ import annotations
 
 import argparse
-import ast
 from collections import Counter, defaultdict
 import hashlib
 import json
@@ -486,13 +485,6 @@ def gather():
         rel = relative(path)
         record = parsed.get(path.resolve())
         source_tests = record["tests"] if record else []
-        python_tests = []
-        if path.suffix == ".py":
-            tree = ast.parse(path.read_text(), filename=rel)
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(("should_", "test_")):
-                    python_tests.append({"name": node.name, "line": node.lineno, "end_line": node.end_lineno, "inline_modules": [], "attributes": [], "body": ast.get_source_segment(path.read_text(), node)})
-        source_tests = source_tests + python_tests
         bindings = registrations.get(path.resolve(), [])
         suites = sorted({b["suite"] for b in bindings})
         role = "test_module"
@@ -502,8 +494,6 @@ def gather():
             role = "external_client_fixture"
         elif rel.startswith("tests/corpus/"):
             role = "oracle_data"
-        elif rel.startswith("tests/pg18_parity/"):
-            role = "parity_harness"
         elif path in targets.values():
             role = "cargo_target"
         elif not source_tests:
@@ -520,22 +510,18 @@ def gather():
             if decision and decision["suite"] not in suites:
                 raise ValueError(f"Reviewed layout has an unregistered owner: {rel}")
             placement = choose_placement(rel, test, suites, lines, decision)
-            if path.suffix == ".py":
-                suite = "test_inventory" if rel.startswith("tests/test_inventory/") else "pg18_parity"
-                category = "tooling_harness" if suite == "test_inventory" else "parity_harness"
-                placement = {"suite": suite, "category": category, "directory": f"tests/{suite}", "file": rel, "basis": "distinct_python_runtime", "review": "recommended", "migration": "keep"}
             destinations.add(placement["file"])
             inventory.append({
                 "id": f"{rel}::{local}", "name": test["name"], "current_file": rel,
                 "line": test["line"], "end_line": test["end_line"], "inline_modules": test["inline_modules"],
                 "inline_module_lines": test.get("inline_module_lines", 0),
-                "language": "python" if path.suffix == ".py" else "rust",
-                "registration": "python_harness" if path.suffix == ".py" else ("registered" if instances else "unregistered"),
+                "language": "rust",
+                "registration": "registered" if instances else "unregistered",
                 "instances": instances, "attributes": test["attributes"],
                 "ignored": any(re.match(r"#\[\s*ignore", a) for a in test["attributes"]),
                 "execution_status": "not_assessed", "placement": placement,
             })
-        if role in {"shared_support", "external_client_fixture", "oracle_data", "parity_harness"}:
+        if role in {"shared_support", "external_client_fixture", "oracle_data"}:
             destinations.add(rel)
         if role == "cargo_target" or not source_tests:
             destinations.add(rel)
@@ -576,7 +562,6 @@ def gather():
         "cargo_targets": [{"name": name, "file": relative(path)} for name, path in sorted(targets.items())],
         "files": len(files), "rust_files": len(parsed),
         "rust_test_declarations": sum(t["language"] == "rust" for t in inventory),
-        "python_test_declarations": sum(t["language"] == "python" for t in inventory),
         "registered_rust_instances": sum(len(t["instances"]) for t in inventory if t["language"] == "rust"),
         "unregistered_rust_tests": [t["id"] for t in inventory if t["registration"] == "unregistered"],
         "unresolved_module_paths": unresolved,
@@ -604,7 +589,6 @@ def render(data):
         f"| Files under `tests/` | {summary['files']} |",
         f"| Rust files | {summary['rust_files']} |",
         f"| Rust test declarations | {summary['rust_test_declarations']} |",
-        f"| Python test declarations | {summary['python_test_declarations']} |",
         f"| Static Rust registration instances | {summary['registered_rust_instances']} |",
         f"| Cargo test targets | {len(summary['cargo_targets'])} |",
         f"| Reconciled backfill names | {summary['planned_tests']} |",
@@ -706,7 +690,7 @@ def main():
         print("Inventory differs: " + ", ".join(drift), file=sys.stderr)
         return 1
     summary = data["summary"]
-    print(json.dumps({k: summary[k] for k in ["files", "rust_files", "rust_test_declarations", "python_test_declarations", "registered_rust_instances", "planned_tests", "unregistered_rust_tests", "unresolved_module_paths", "repeated_module_registrations", "duplicate_registered_identities", "oversized_files", "destination_name_conflicts", "large_projected_destinations"]}, indent=2))
+    print(json.dumps({k: summary[k] for k in ["files", "rust_files", "rust_test_declarations", "registered_rust_instances", "planned_tests", "unregistered_rust_tests", "unresolved_module_paths", "repeated_module_registrations", "duplicate_registered_identities", "oversized_files", "destination_name_conflicts", "large_projected_destinations"]}, indent=2))
     errors = [key for key in ["unregistered_rust_tests", "unresolved_module_paths", "repeated_module_registrations", "duplicate_registered_identities", "oversized_files", "destination_name_conflicts"] if summary[key]]
     if errors:
         print("Inventory requires repair: " + ", ".join(errors), file=sys.stderr)

@@ -1,15 +1,15 @@
 //! Bounded streaming waves; each worker owns one contiguous input batch.
 use super::grouped::{Groups, Shape};
+use super::predicate::WhereFilter;
 use super::{consume, consume_spec, Spec, State};
 use crate::app::Cassie;
 use crate::executor::batch::DEFAULT_BATCH_SIZE;
+use crate::executor::operator::{Demand, Operator, Scan};
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::{Partitioning, TypedScanStream};
 use crate::executor::typed_batch::{check_controls, TypedBatch};
 use crate::executor::QueryError;
-use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
-use crate::sql::ast::Expr;
 use crate::types::Value;
 use std::mem::size_of;
 
@@ -26,7 +26,7 @@ struct Partial {
 
 pub(super) fn consume_stream(
     cassie: &Cassie,
-    stream: &mut TypedScanStream<'_>,
+    mut stream: TypedScanStream<'_>,
     specs: &mut [Spec],
     predicate: Option<&crate::sql::ast::Expr>,
     params: &[Value],
@@ -70,15 +70,9 @@ pub(super) fn consume_stream(
         rows: 0,
         fallback,
     };
+    let mut input = WhereFilter::new(Scan::new(stream), predicate, params, controls);
     loop {
-        let wave = read_wave(
-            stream,
-            workers,
-            predicate,
-            params,
-            controls,
-            &mut diagnostic,
-        )?;
+        let wave = read_wave(&mut input, workers, &mut diagnostic)?;
         if wave.is_empty() {
             break;
         }
@@ -98,10 +92,9 @@ pub(super) fn consume_stream(
 
 pub(super) fn consume_grouped(
     cassie: &Cassie,
-    stream: &mut TypedScanStream<'_>,
+    input: &mut dyn Operator,
     shape: &Shape,
     groups: &mut Groups,
-    plan: &LogicalPlan,
     params: &[Value],
     controls: &QueryExecutionControls,
 ) -> Result<Diagnostics, QueryError> {
@@ -157,14 +150,7 @@ pub(super) fn consume_grouped(
         fallback,
     };
     loop {
-        let wave = read_wave(
-            stream,
-            workers,
-            plan.filter.as_ref(),
-            params,
-            controls,
-            &mut diagnostic,
-        )?;
+        let wave = read_wave(input, workers, &mut diagnostic)?;
         match wave.as_slice() {
             [] => break,
             [batch] => shape.fold(batch, groups, params, controls)?,
@@ -199,20 +185,17 @@ fn wave_bytes<T>(workers: usize) -> Result<usize, QueryError> {
     )?)
 }
 
+/// Pulls up to `workers` batches from `input`, one per worker.
 fn read_wave(
-    stream: &mut TypedScanStream<'_>,
+    input: &mut dyn Operator,
     workers: usize,
-    predicate: Option<&Expr>,
-    params: &[Value],
-    controls: &QueryExecutionControls,
     diagnostic: &mut Diagnostics,
 ) -> Result<Vec<TypedBatch>, QueryError> {
     let mut wave = Vec::with_capacity(workers);
     for _ in 0..workers {
-        let Some(batch) = stream.next_batch_bounded(DEFAULT_BATCH_SIZE)? else {
+        let Some(batch) = input.next_batch(Demand::up_to(DEFAULT_BATCH_SIZE))? else {
             break;
         };
-        let batch = super::predicate::apply(batch, predicate, params, controls)?;
         diagnostic.rows = diagnostic
             .rows
             .checked_add(batch.len())

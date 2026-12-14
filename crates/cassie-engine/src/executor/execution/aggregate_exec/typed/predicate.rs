@@ -1,6 +1,8 @@
 //! Finite native predicates feed admitted typed aggregate selections.
 use super::{PreparedSpecs, QueryError};
 use crate::catalog::CollectionSchema;
+use crate::executor::execution::ExecutionBreakdownDurations;
+use crate::executor::operator::{Demand, Operator};
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan::field_data_type;
 use crate::executor::typed_batch::{capability, TypedBatch};
@@ -335,6 +337,48 @@ pub(super) fn collect_fields(
         _ => Ok(false),
     }
 }
+/// The aggregate's WHERE filter as an operator over its input, with the
+/// predicate's parameters folded once per query.
+pub(super) struct WhereFilter<'a, I> {
+    input: I,
+    expression: Option<&'a Expr>,
+    params: &'a [Value],
+    controls: &'a QueryExecutionControls,
+}
+
+impl<'a, I: Operator> WhereFilter<'a, I> {
+    pub(super) fn new(
+        input: I,
+        expression: Option<&'a Expr>,
+        params: &'a [Value],
+        controls: &'a QueryExecutionControls,
+    ) -> Self {
+        Self {
+            input,
+            expression,
+            params,
+            controls,
+        }
+    }
+}
+
+impl<I: Operator> Operator for WhereFilter<'_, I> {
+    fn next_batch(&mut self, demand: Demand) -> Result<Option<TypedBatch>, QueryError> {
+        self.input
+            .next_batch(demand)?
+            .map(|batch| apply(batch, self.expression, self.params, self.controls))
+            .transpose()
+    }
+
+    fn add_breakdown(&self, breakdown: &mut ExecutionBreakdownDurations) {
+        self.input.add_breakdown(breakdown);
+    }
+
+    fn source_rows(&self) -> usize {
+        self.input.source_rows()
+    }
+}
+
 pub(super) fn apply(
     batch: TypedBatch,
     expression: Option<&Expr>,
@@ -473,3 +517,7 @@ fn hash_constant(
     )?;
     Ok(Some(crate::executor::filter::scalar_from_value(&value)))
 }
+
+#[cfg(test)]
+#[path = "where_filter_tests.rs"]
+mod where_filter_tests;

@@ -83,7 +83,7 @@ contents do not complete the expanded contracts.
 ## Semantic reference and qualification
 
 Pin PostgreSQL **18.6** to an immutable artifact and record its exact identity
-with every receipt. The [bootstrap harness](postgresql18-corpus.md) begins in
+with every receipt. The [bootstrap harness](../tools/parity/README.md) begins in
 stage 0; grow its corpus with every bundle. Upstream [SQL commands](https://www.postgresql.org/docs/18/sql-commands.html),
 [PL/pgSQL](https://www.postgresql.org/docs/18/plpgsql.html) and
 [regression tests](https://www.postgresql.org/docs/18/regress.html) are inventory

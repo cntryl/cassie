@@ -129,7 +129,6 @@ def build(scale: int, seed: int) -> Workload:
                 """,
                 tuple(facts),
                 ("CREATE INDEX sales_line_region_day_idx ON sales_line (region_id, day_id)",),
-                columnar=True,
             ),
         ),
         queries=(

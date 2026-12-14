@@ -184,7 +184,7 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1939,
+    "files": 1937,
     "rust_files": 1906,
     "rust_test_declarations": 12213,
     "registered_rust_instances": 12240,
@@ -384756,32 +384756,6 @@
       "registered_suites": [],
       "destinations": [
         "tests/corpus/postgresql18/bootstrap.json"
-      ],
-      "line_limit": null
-    },
-    {
-      "current_file": "tests/corpus/postgresql18/inventory.json",
-      "role": "oracle_data",
-      "action": "keep",
-      "lines": 72694,
-      "sha256": "4a84a99420f00a6af00ba5064b4107d821c14611d2a1a38cbac43e8475cff803",
-      "test_declarations": 0,
-      "registered_suites": [],
-      "destinations": [
-        "tests/corpus/postgresql18/inventory.json"
-      ],
-      "line_limit": null
-    },
-    {
-      "current_file": "tests/corpus/postgresql18/reference.json",
-      "role": "oracle_data",
-      "action": "keep",
-      "lines": 12,
-      "sha256": "350387c23f4c1e653f754ad23da6ae56f5b53d481c46416aae525665092ef40a",
-      "test_declarations": 0,
-      "registered_suites": [],
-      "destinations": [
-        "tests/corpus/postgresql18/reference.json"
       ],
       "line_limit": null
     },

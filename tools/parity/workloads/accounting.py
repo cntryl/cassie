@@ -254,7 +254,6 @@ def build(scale: int, seed: int) -> Workload:
                 """,
                 posting_rows,
                 ("CREATE INDEX gl_posting_account_idx ON gl_posting (account_id)",),
-                columnar=True,
             ),
         ),
         _report_queries(entries),

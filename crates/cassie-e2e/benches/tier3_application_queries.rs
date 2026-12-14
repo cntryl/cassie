@@ -24,9 +24,9 @@ use fixture::{Database, Query, Workload};
 use wire::Wire;
 
 // Seed-42 snapshot shared with the PostgreSQL comparison, and its SHA-256.
-// See `tools/postgres_experiments/README.md` to regenerate it.
+// See `tools/parity/README.md` to regenerate it.
 const FIXTURES: &[u8] = include_bytes!("tier3_application_queries/fixtures.json");
-const FIXTURE_SHA256: &str = "221aea0a81c193adeea522f9de855bc86fbc3c32e8741ce99d69002a0e9cafa2";
+const FIXTURE_SHA256: &str = "449eb8635375e972eb5441dd6a00e48678f58e836d10a1ebb6f63c262b64c228";
 
 struct Settings {
     storage_mode: String,

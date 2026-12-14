@@ -120,10 +120,10 @@ cargo bench --locked -p cassie-e2e --bench tier4_integration_pgwire
 
 Tier config overridable via `BENCH_TIER*` env vars (see `crates/cassie-e2e/benches/support/criterion_config.rs`).
 
-PostgreSQL parity is decided only by the Docker comparison in
-`tools/postgres_experiments` (see its README): Cassie and PostgreSQL 18.6 in
-equally limited containers, the same fixtures and queries over pgwire, across
-the Fargate resource matrix. Report in-process bench numbers as local and
+PostgreSQL parity is decided only by `python -m tools.parity` (see
+`tools/parity/README.md`): Docker-hosted Cassie against Docker-hosted
+PostgreSQL 18.6 in equally limited containers, checking the SQL corpus and the
+14 workload queries, then timing those queries across the Fargate resource matrix. Report in-process bench numbers as local and
 never as parity evidence.
 
 ## Containers

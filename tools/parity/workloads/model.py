@@ -15,7 +15,6 @@ class Table:
     columns: str
     rows: tuple[Row, ...]
     indexes: tuple[str, ...] = ()
-    columnar: bool = False
 
 
 @dataclass(frozen=True)
@@ -23,7 +22,6 @@ class Query:
     name: str
     sql: str
     expected: tuple[Row, ...]
-    graph_sql: str | None = None
 
 
 @dataclass(frozen=True)
@@ -31,4 +29,3 @@ class Workload:
     name: str
     tables: tuple[Table, ...]
     queries: tuple[Query, ...]
-    graph_ddl: tuple[str, ...] = ()

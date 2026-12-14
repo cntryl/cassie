@@ -41,7 +41,6 @@ tests/
     extensions/<extension>/      Explicit extension qualification
   corpus/                        Oracle cases and immutable qualification data
   fixtures/                      External-client projects and captured traces
-  pg18_parity/                   Python harness and its tests
 ```
 
 Focused modules stay inside their subsystem suite. The large wire suite has explicit protocol/lifecycle, type/function, grammar and catalog Cargo targets; their leaves retain their existing paths and module aliases. See [compilation organization](compilation-organization.md) for the measured boundary and shared fixture library. The current target names and source roots are listed in the summary.

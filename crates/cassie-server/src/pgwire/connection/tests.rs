@@ -190,7 +190,7 @@ impl AsyncWrite for CountingWrite {
 }
 
 #[test]
-fn should_flush_pgwire_simple_query_result_once_for_multiple_rows() {
+fn should_leave_pgwire_simple_query_result_for_the_ready_for_query_flush() {
     // Arrange
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -222,7 +222,7 @@ fn should_flush_pgwire_simple_query_result_once_for_multiple_rows() {
             .expect("write simple query result");
 
         // Assert
-        assert_eq!(writer.flushes, 1);
+        assert_eq!(writer.flushes, 0);
         assert_eq!(writer.bytes[0], b'T');
         assert!(writer.bytes.contains(&b'D'));
         assert!(writer.bytes.contains(&b'C'));

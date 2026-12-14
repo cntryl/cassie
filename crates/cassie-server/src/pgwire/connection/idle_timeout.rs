@@ -3,6 +3,7 @@
 use tokio::io::{AsyncBufReadExt, AsyncWrite};
 
 use super::errors::{PgWireError, PgWireSeverity};
+use super::response_buffer::flush_before_waiting;
 use super::writers::write_error_response;
 use super::PgwireReader;
 use crate::app::{CassieSession, IdleTimeoutKind};
@@ -25,6 +26,9 @@ pub(super) async fn wait_for_next_message(
     write_half: &mut (impl AsyncWrite + Unpin),
     session: Option<&CassieSession>,
 ) -> IdleWait {
+    if flush_before_waiting(reader, write_half).await.is_err() {
+        return IdleWait::Closed;
+    }
     let filled = match session.and_then(CassieSession::idle_timeout) {
         None => reader.fill_buf().await,
         Some((duration, kind)) => {

@@ -58,6 +58,7 @@ pub(crate) use overflow::reject_too_many_connections;
 mod portal_reads;
 #[path = "connection/readers.rs"]
 mod readers;
+mod response_buffer;
 mod response_write;
 #[path = "connection/result_frames.rs"]
 mod result_frames;
@@ -206,7 +207,8 @@ pub(super) async fn run_connection_with_iam(
     }
     let mut transport_close = transport.close_observer();
     let write_timeout = Duration::from_millis(config.limits.pgwire_write_timeout_ms);
-    let (read_half, mut write_half) = split(TimedWriteTransport::new(transport, write_timeout));
+    let (read_half, write_half) = split(TimedWriteTransport::new(transport, write_timeout));
+    let mut write_half = response_buffer::buffered(write_half);
     let mut reader = BufReader::new(read_half);
     let mut state = SessionState::for_runtime(&runtime);
     let mut handshake_state = HandshakeState::AwaitStartup;

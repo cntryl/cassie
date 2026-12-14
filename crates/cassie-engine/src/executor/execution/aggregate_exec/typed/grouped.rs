@@ -11,6 +11,7 @@ use crate::catalog::CollectionSchema;
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
 use crate::executor::execution::aggregate_exec::group_memory::GroupMemory;
 use crate::executor::execution::aggregate_exec::output_owner;
+use crate::executor::operator::{Demand, Operator, Scan};
 use crate::executor::retained_memory::{add, mul, value_clone_bytes};
 use crate::executor::scan::{Partitioning, TypedScanStream};
 use crate::executor::sort;
@@ -156,13 +157,14 @@ pub(super) fn execute(
         }
         None => true,
     };
+    let mut input =
+        predicate::WhereFilter::new(Scan::new(stream), plan.filter.as_ref(), params, controls);
     if row_stream && !plan.order.is_empty() {
         let waves = super::workers::consume_grouped(
             cassie,
-            &mut stream,
+            &mut input,
             &shape,
             &mut groups,
-            plan,
             params,
             controls,
         )?;
@@ -170,8 +172,7 @@ pub(super) fn execute(
         parallel = Some(waves);
     }
     if parallel.is_none() {
-        while let Some(batch) = stream.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
-            let batch = predicate::apply(batch, plan.filter.as_ref(), params, controls)?;
+        while let Some(batch) = input.next_batch(Demand::up_to(DEFAULT_BATCH_SIZE))? {
             shape.fold(&batch, &mut groups, params, controls)?;
             drop(batch);
             #[cfg(test)]

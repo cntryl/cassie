@@ -357,7 +357,7 @@ pub(in crate::executor::execution) fn try_execute(
     crate::executor::execution::projected_read::prune_stream(&mut stream, plan.filter.as_ref());
     let diagnostic = workers::consume_stream(
         cassie,
-        &mut stream,
+        stream,
         &mut prepared.specs,
         plan.filter.as_ref(),
         params,

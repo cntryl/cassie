@@ -23,6 +23,9 @@ use crate::sql::ast::{Expr, SelectItem};
 use crate::types::Value;
 
 #[cfg(test)]
+#[path = "operator/testing.rs"]
+pub(crate) mod testing;
+#[cfg(test)]
 #[path = "operator_tests.rs"]
 mod tests;
 

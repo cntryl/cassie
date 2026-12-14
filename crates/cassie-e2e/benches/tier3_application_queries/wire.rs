@@ -84,6 +84,18 @@ impl Wire {
             .unwrap_or_else(|error| panic!("{error}"));
         elapsed
     }
+
+    /// One unchecked round trip, for the profiled loop. The answer was
+    /// already checked by `request`; checking it here would charge the
+    /// harness's text comparison to the query.
+    pub(super) fn round_trip(&self, query: &Query) {
+        let client = self.client.as_ref().expect("open pgwire client");
+        let messages = self
+            .runtime
+            .block_on(client.simple_query(&query.sql))
+            .unwrap_or_else(|error| panic!("{} over pgwire: {error}", query.name));
+        drop(std::hint::black_box(messages));
+    }
 }
 
 impl Drop for Wire {

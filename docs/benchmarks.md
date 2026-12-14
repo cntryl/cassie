@@ -161,6 +161,63 @@ and adds a `pgwire` object with `first_ns`, `samples_ns`, `p50_ns`,
 embedded median: what each statement pays for protocol handling, row
 encoding and the client read.
 
+The work counters also cover access that is not a row scan: aggregate
+acceleration, column batches, covering indexes, time-series buckets,
+parallel scans and aggregation, rollup rewrites and the bounded, top-k and
+keyset read paths. A query that reads storage with no counted access path
+uses a path the runtime does not count yet. `fallback_reasons` names the
+runtime's last fallback reason for parallel aggregation, column batches,
+time series, rollups and joins, only when that fallback counter moved during
+the statement.
+
+### Where the time goes
+
+Set `BENCH_APPLICATION_PROFILE` to an absolute directory to profile each
+selected query after its timed samples. Build with line tables, so that
+inlined frames resolve to the module of their source file:
+
+```sh
+CARGO_PROFILE_BENCH_DEBUG=line-tables-only CASSIE_STORAGE_MODE=memory \
+BENCH_APPLICATION_CLIENT=pgwire BENCH_APPLICATION_FILTER=profit_and_loss \
+BENCH_APPLICATION_PROFILE=$PWD/target/bench-profiles \
+cargo bench --locked -p cassie-e2e --bench tier3_application_queries
+```
+
+For each query and client, a separate loop repeats the request for at
+least `BENCH_APPLICATION_PROFILE_MS` (default 2000) while every thread of
+the process is sampled at `BENCH_APPLICATION_PROFILE_HZ` (default 997) of
+CPU time. The pgwire loop covers the client, the server's protocol handling
+and the engine in one profile. Timed samples never run under the profiler,
+and the profiled loop does not check answers, which the timed samples
+already did.
+
+Each loop writes a `cpu_profile` JSON line, plus `<workload>.<query>.<client>.folded`
+stacks and an `.svg` flame graph in the directory. Every sampled stack is
+charged twice, each time to the innermost frame that matches a rule:
+
+- `phases` is the lifecycle step: `parse`, `bind`, `plan`, `execute`,
+  `session` (the engine's statement handling around them), `pgwire_protocol`,
+  `pgwire_client`, `async_io` or `harness` (the loop itself, including
+  dropping each result).
+- each phase's `components` is the kind of work inside it: `storage`,
+  `row_decode`, `scan_cursor`, `values`, `name_resolution`,
+  `function_registry`, `memory_accounting`, `interrupt_checks`, `feedback`,
+  `metrics`, `schema_cleanup`, `executor`, `planner`, `binder`, `sql_parser`
+  and so on. The session's scan cursor is phase `execute`; runtime helpers
+  take the phase of their caller.
+  A column-name lookup made during execution is phase `execute`, component
+  `name_resolution`.
+
+`cassie_functions` ranks the innermost Cassie function of each sample,
+including the library code it called, and `leaf_symbols` the innermost
+symbol. `allocation` and `memory_copy` count samples whose innermost symbol
+is the allocator or a memory copy, across all phases. Every share comes with
+`cpu_ns_per_request`, its share of the measured process CPU time per
+request. `cpu_per_wall` below 1 means the request waited rather than
+worked. `sample_coverage` compares sampled with measured CPU time; well
+below 1 means the profiler lost samples. The rules are in
+[`classify.rs`](../crates/cassie-e2e/benches/tier3_application_queries/classify.rs).
+
 ## Mechanism costs behind the comparison queries
 
 Two timed owners measure, one at a time, the mechanisms that the comparison

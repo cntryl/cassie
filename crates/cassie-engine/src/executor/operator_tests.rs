@@ -172,3 +172,33 @@ fn should_ask_a_filtered_source_for_one_row_under_a_limit() {
         vec![Value::Int64(1), Value::Int64(2)]
     );
 }
+
+#[test]
+fn should_not_pull_from_the_source_under_a_zero_limit() {
+    // Arrange
+    let controls = controls();
+    let (source, demands) = scripted(&controls, &[&[1, 2]]);
+    let mut limit = Limit::new(source, 3, Some(0), &controls);
+
+    // Act
+    let rows = limit.next_batch(Demand::up_to(100)).expect("end");
+
+    // Assert
+    assert!(rows.is_none());
+    assert!(demands.borrow().is_empty());
+}
+
+#[test]
+fn should_read_unbounded_offset_rows_without_a_limit() {
+    // Arrange
+    let controls = controls();
+    let (source, demands) = scripted(&controls, &[&[1, 2, 3]]);
+    let mut limit = Limit::new(source, 2, None, &controls);
+
+    // Act
+    let rows = limit.next_batch(Demand::up_to(9)).expect("batch");
+
+    // Assert
+    assert_eq!(demands.borrow().as_slice(), &[Demand::up_to(9)]);
+    assert_eq!(values(&rows.expect("rows")), vec![Value::Int64(3)]);
+}

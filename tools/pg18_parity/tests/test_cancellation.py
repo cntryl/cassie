@@ -12,8 +12,8 @@ import tempfile
 import time
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
+ROOT = pathlib.Path(__file__).resolve().parents[3] / "crates/cassie-e2e"
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 
 
 class CancellationTests(unittest.TestCase):

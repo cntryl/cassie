@@ -29,7 +29,14 @@ CASSIE_STORAGE_MODE=memory BENCH_APPLICATION_FILTER=sales/quarter_fact_scan \
   cargo bench --locked -p cassie-e2e --bench tier3_application_queries > "$out/embedded.jsonl"
 ```
 
-The benchmark runs its bundled Python fixture generator and checks the seed 42 snapshot hash. No fixture export or Docker image is needed. The filter is a case-sensitive substring of `workload/query`. Use `rbac/` for a workload or omit the variable for all 14 relational cases. Defaults are memory storage, `BENCH_APPLICATION_QUERY_MIB=256`, three warmups and 20 samples. Use `CASSIE_STORAGE_MODE=local` for disposable disk fixtures. Inspect `first_work`, `sample_work` and `samples_ns` in each query record. The wire runner below provides graph and columnar variants and optional plans.
+The benchmark embeds the committed seed 42 snapshot, `crates/cassie-e2e/benches/tier3_application_queries/fixtures.json`, and checks its hash. No Docker image is needed. If the `sales`, `rbac` or `accounting` workloads change, regenerate the snapshot and update `FIXTURE_SHA256` in the benchmark:
+
+```sh
+python3 -B -c "from dataclasses import asdict; import json, sys; from tools.postgres_experiments import sales, rbac, accounting; sys.stdout.write(json.dumps([asdict(m.build(1, 42)) for m in (sales, rbac, accounting)], sort_keys=True))" \
+  > crates/cassie-e2e/benches/tier3_application_queries/fixtures.json
+```
+
+The filter is a case-sensitive substring of `workload/query`. Use `rbac/` for a workload or omit the variable for all 14 relational cases. Defaults are memory storage, `BENCH_APPLICATION_QUERY_MIB=256`, three warmups and 20 samples. Use `CASSIE_STORAGE_MODE=local` for disposable disk fixtures. Inspect `first_work`, `sample_work` and `samples_ns` in each query record. The wire runner below provides graph and columnar variants and optional plans.
 
 ## Build the ARM64 images
 

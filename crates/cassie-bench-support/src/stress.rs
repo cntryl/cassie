@@ -229,8 +229,10 @@ impl CassieStressRunner {
         runner.metadata("filtered_run", filtered_run);
         runner.metadata("owner_suite_complete", !filtered_run);
         runner.metadata("declared_tier", tier.number());
-        if let Some(profile_id) = std::env::var("CASSIE_BENCH_DEPLOYMENT_PROFILE_ID")
-            .ok()
+        // An owner with a registered deployment profile always runs on it.
+        if let Some(profile_id) = performance_benchmarks::required_deployment_profile_id(suite)
+            .map(str::to_owned)
+            .or_else(|| std::env::var("CASSIE_BENCH_DEPLOYMENT_PROFILE_ID").ok())
             .filter(|value| !value.is_empty())
         {
             let profile = performance_benchmarks::deployment_profile_for_id(&profile_id)

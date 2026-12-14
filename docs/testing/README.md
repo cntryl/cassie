@@ -133,7 +133,7 @@ validate authentication and transport against the bound address.
 
 ## Regenerate or check the inventory
 
-The generator uses Rust syntax trees, Python ASTs and Cargo metadata. It follows `mod`, `#[path]` and literal `include!` registrations. It includes `#[ignore]` declarations, does not evaluate `cfg`, and does not execute tests or infer their results. Macro-generated test cases and runtime-discovered counts need their owning runner's listing.
+The generator uses Rust syntax trees and Cargo metadata. It follows `mod`, `#[path]` and literal `include!` registrations. It includes `#[ignore]` declarations, does not evaluate `cfg`, and does not execute tests or infer their results. Macro-generated test cases and runtime-discovered counts need their owning runner's listing.
 
 ```sh
 python3.12 -m venv target/test-inventory-tools312

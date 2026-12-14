@@ -95,10 +95,11 @@ cells keep #848 and the milestone open.
 The comparator's independent checks run with:
 
 ```sh
-python3 tests/pg18_parity/test_comparison.py
-python3 tests/pg18_parity/test_wire.py
-python3 tests/pg18_parity/test_cancellation.py
-python3 tests/pg18_parity/test_column_names.py
+python3 tools/pg18_parity/tests/test_comparison.py
+python3 tools/pg18_parity/tests/test_fixtures.py
+python3 tools/pg18_parity/tests/test_wire.py
+python3 tools/pg18_parity/tests/test_cancellation.py
+python3 tools/pg18_parity/tests/test_column_names.py
 ```
 
 The wire tests use the pinned local reference and fail when it is unavailable;

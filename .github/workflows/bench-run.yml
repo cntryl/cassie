@@ -43,7 +43,8 @@ jobs:
           BENCH_TIERS: ${{ inputs.tiers }}
         run: |
           cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
-          owners="$(python3 tools/benchmark_workflows.py list --tiers "$BENCH_TIERS" | jq -Rsc 'split("\n") | map(select(. != ""))')"
+          owners="$(cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry \
+            | jq -c --arg tiers "$BENCH_TIERS" '[.[] | select(.category == "timed" and (.tier | tostring | IN($tiers | split(",")[]))) | .target] | sort')"
           echo "owners=$owners" >> "$GITHUB_OUTPUT"
 
   bench:
@@ -59,7 +60,8 @@ jobs:
     env:
       BENCH_OWNER: ${{ matrix.owner }}
       BENCH_PROFILE: ${{ inputs.profile }}
-      CASSIE_BENCH_JOB_ID: ${{ matrix.owner }}
+      CASSIE_BENCH_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      STRESS_OUTPUT_DIR: ${{ github.workspace }}/target/stress
     steps:
       - uses: actions/checkout@v7
         with:
@@ -68,7 +70,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: bench-release-workspace
-      - run: python3 tools/benchmark_workflows.py run "$BENCH_OWNER" --profile "$BENCH_PROFILE" --output-dir target/stress
+      - run: |
+          case "$BENCH_PROFILE" in
+            smoke) export STRESS_PROFILE=smoke CASSIE_BENCH_SOAK_DURATION_SECONDS=5 ;;
+            standard) export STRESS_PROFILE=default ;;
+            full) export STRESS_PROFILE=release ;;
+            *) echo "unknown profile: $BENCH_PROFILE" >&2; exit 1 ;;
+          esac
+          cargo bench --locked --workspace --bench "$BENCH_OWNER"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

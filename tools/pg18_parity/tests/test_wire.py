@@ -8,12 +8,12 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[4] / "tools"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tools"))
 from pg18_parity.comparison import compare
 from pg18_parity.libpq import Libpq
 from pg18_parity.reference import reference, verify_artifact
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+ROOT = pathlib.Path(__file__).resolve().parents[3] / "crates/cassie-e2e"
 BIN = pathlib.Path("/opt/homebrew/opt/postgresql@18/bin")
 LIB = BIN.parent / "lib/postgresql/libpq.dylib"
 MANIFEST = json.loads((ROOT / "tests/corpus/postgresql18/reference.json").read_text())

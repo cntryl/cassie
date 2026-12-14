@@ -4,8 +4,6 @@ on:
   pull_request:
     paths:
       - "crates/**"
-      - "tools/benchmark_workflows.py"
-      - "tools/test_benchmark_workflows.py"
       - "docs/benchmarks.md"
       - "docs/performance-contracts.md"
       - ".github/workflows/bench-*.yml"
@@ -35,11 +33,19 @@ jobs:
         run: cargo bench --locked --workspace --all-features --no-run
       - name: Run every registered owner at the smoke profile
         if: github.event_name == 'workflow_dispatch'
+        env:
+          STRESS_PROFILE: smoke
+          STRESS_OUTPUT_DIR: ${{ github.workspace }}/target/stress
+          CASSIE_BENCH_SOAK_DURATION_SECONDS: "5"
+          CASSIE_BENCH_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          for category in timed product; do
-            for owner in $(python3 tools/benchmark_workflows.py list --tiers all --categories "$category"); do
-              python3 tools/benchmark_workflows.py run "$owner" --category "$category" --profile smoke --output-dir target/stress
-            done
+          registry="$(cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry)"
+          for owner in $(jq -r '.[] | select(.category == "timed") | .target' <<<"$registry"); do
+            cargo bench --locked --workspace --bench "$owner"
+          done
+          for owner in $(jq -r '.[] | select(.category == "product") | .target' <<<"$registry"); do
+            CASSIE_BENCH_PRODUCT_PROFILE=smoke CASSIE_BENCH_PRODUCT_OUTPUT_DIR="$STRESS_OUTPUT_DIR/product/$owner" \
+              cargo bench --locked --workspace --bench "$owner"
           done
       - uses: actions/upload-artifact@v7
         if: always()

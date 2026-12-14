@@ -176,14 +176,6 @@ fn tree_evidence(
 }
 
 fn main() {
-    if let Some(profile) =
-        std::env::var_os("CASSIE_BENCH_DEPLOYMENT_PROFILE_ID").filter(|profile| !profile.is_empty())
-    {
-        assert_eq!(
-            profile, "local-dev-graph-topology-memory-64m",
-            "graph topology fixtures require their actual memory deployment profile"
-        );
-    }
     let mut runner = stress::runner(performance_benchmarks::BenchmarkTier::Tier5, OWNER);
     let mut evidence = graph_evidence::Evidence::new(OWNER);
     let mut ran = false;

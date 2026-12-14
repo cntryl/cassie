@@ -198,6 +198,21 @@ fn aggregate_history_budget_from_env(
         .or(fallback))
 }
 
+fn result_cache_enabled_from(
+    env_reader: &impl Fn(&str) -> Option<String>,
+    defaults: &CassieRuntimeLimits,
+) -> ExecutionResultCacheEnabled {
+    if parse_bool_from(
+        env_reader,
+        "CASSIE_EXECUTION_RESULT_CACHE_ENABLED",
+        defaults.execution_result_cache_enabled.is_enabled(),
+    ) {
+        ExecutionResultCacheEnabled::enabled()
+    } else {
+        ExecutionResultCacheEnabled::disabled()
+    }
+}
+
 pub(super) fn limits_from_env(
     env_reader: &impl Fn(&str) -> Option<String>,
     defaults: &CassieRuntimeLimits,
@@ -236,15 +251,7 @@ pub(super) fn limits_from_env(
             env_reader,
             defaults.repeatable_read_history_aggregate_memory_budget_bytes,
         )?,
-        execution_result_cache_enabled: if parse_bool_from(
-            env_reader,
-            "CASSIE_EXECUTION_RESULT_CACHE_ENABLED",
-            defaults.execution_result_cache_enabled.is_enabled(),
-        ) {
-            ExecutionResultCacheEnabled::enabled()
-        } else {
-            ExecutionResultCacheEnabled::disabled()
-        },
+        execution_result_cache_enabled: result_cache_enabled_from(env_reader, defaults),
         execution_result_cache_max_entries: parse_usize_from(
             env_reader,
             "CASSIE_EXECUTION_RESULT_CACHE_MAX_ENTRIES",

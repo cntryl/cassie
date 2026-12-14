@@ -39,7 +39,7 @@ fn should_report_no_epoch_when_a_publication_starts_during_the_open() {
     let epochs = ChangeEpochs::default();
 
     // Act
-    let (_, epoch) = epochs
+    let ((), epoch) = epochs
         .observe(|| {
             drop(epochs.begin([HeapChange::Relation(7)]));
             Ok::<_, ()>(())

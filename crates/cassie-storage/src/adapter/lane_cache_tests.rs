@@ -162,7 +162,7 @@ fn should_abandon_a_fill_beyond_the_budget() {
 }
 
 #[test]
-fn should_round_trip_text_lanes_through_append_and_slice() {
+fn should_slice_text_lanes_from_appended_pages() {
     // Arrange
     let first = RawLanes::Utf8 {
         bytes: "ab".to_owned(),

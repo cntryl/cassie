@@ -179,6 +179,9 @@ pub struct PhysicalPlan {
     pub projection: PhysicalProjectionPlan,
     #[serde(skip)]
     pub output_memo: PlanOutputMemo,
+    /// The pgwire row description, kept apart from the executor's result shape.
+    #[serde(skip)]
+    pub wire_output_memo: PlanOutputMemo,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

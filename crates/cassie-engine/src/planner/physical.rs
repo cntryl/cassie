@@ -173,6 +173,7 @@ fn command_physical_plan(
         aggregate: PhysicalAggregatePlan::default(),
         projection: PhysicalProjectionPlan::default(),
         output_memo: PlanOutputMemo::default(),
+        wire_output_memo: PlanOutputMemo::default(),
     }
 }
 
@@ -363,6 +364,7 @@ fn query_physical_plan(input: QueryPhysicalPlanInput) -> PhysicalPlan {
         aggregate: input.aggregate,
         projection: input.projection,
         output_memo: PlanOutputMemo::default(),
+        wire_output_memo: PlanOutputMemo::default(),
     }
 }
 

@@ -1,18 +1,21 @@
 //! The finite pgwire output profile over an already compiled logical plan.
 
+use super::query_wire_memo::memoized_wire_columns;
 use super::{Cassie, CassieError, CassieSession, ColumnMeta, QueryExecutionControls};
 use crate::planner::logical::{LogicalCommand, LogicalPlan};
+use crate::planner::physical::PhysicalPlan;
 use crate::types::DataType;
 
 impl Cassie {
     pub(super) fn bound_statement_output_columns(
         &self,
-        logical: &LogicalPlan,
+        physical: &PhysicalPlan,
         session: &CassieSession,
         declared_oids: &[i32],
         controls: &QueryExecutionControls,
         wire_output: bool,
     ) -> Result<Option<Vec<ColumnMeta>>, CassieError> {
+        let logical = &physical.logical;
         let has_sql_output_contract = matches!(
             logical.command.as_ref(),
             None | Some(
@@ -20,12 +23,12 @@ impl Cassie {
             )
         );
         if wire_output && has_sql_output_contract {
-            Ok(Some(self.pgwire_columns_for_plan(
-                logical,
-                Some(session),
-                declared_oids,
-                controls,
-            )?))
+            let key = self.wire_columns_key(logical, session, declared_oids);
+            let columns = memoized_wire_columns(&physical.wire_output_memo, key, || {
+                self.pgwire_columns_for_plan(logical, Some(session), declared_oids, controls)
+            })?;
+            controls.check_interruption()?;
+            Ok(Some(columns))
         } else {
             Ok(None)
         }
@@ -38,6 +41,8 @@ impl Cassie {
         declared_oids: &[i32],
         controls: &QueryExecutionControls,
     ) -> Result<Vec<ColumnMeta>, CassieError> {
+        #[cfg(test)]
+        super::query_wire_memo::record_derivation();
         let output = if declared_oids.is_empty() && logical.set.is_none() {
             None
         } else {

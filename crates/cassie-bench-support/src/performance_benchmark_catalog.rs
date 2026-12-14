@@ -40,6 +40,8 @@ mod tier1;
 mod tier2;
 #[path = "performance_benchmark_catalog_tier2_application.rs"]
 mod tier2_application;
+#[path = "performance_benchmark_catalog_tier2_mechanisms.rs"]
+mod tier2_mechanisms;
 #[path = "performance_benchmark_catalog_tier3.rs"]
 mod tier3;
 #[path = "performance_benchmark_catalog_tier4.rs"]
@@ -54,6 +56,7 @@ pub fn scenarios() -> impl Iterator<Item = &'static PerformanceBenchmarkScenario
         .iter()
         .chain(tier2::SCENARIOS)
         .chain(tier2_application::SCENARIOS)
+        .chain(tier2_mechanisms::SCENARIOS)
         .chain(tier3::SCENARIOS)
         .chain(tier4::SCENARIOS)
         .chain(tier5::SCENARIOS)

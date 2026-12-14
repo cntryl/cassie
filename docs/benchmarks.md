@@ -148,3 +148,52 @@ after a change. Repeat the unchanged binary first to estimate local
 variation. Check exact answers, physical work and the scan control before
 starting longer comparisons. The separate matched PostgreSQL wire runs
 determine client latency and parity.
+
+Set `BENCH_APPLICATION_CLIENT=pgwire` to also time every statement over a
+loopback pgwire connection, using the simple protocol. The server shares the
+process and the database, and binds its listener before it starts. Each
+measured repetition runs the embedded request, then the same SQL over the
+wire. The wire answer is checked as text against the same expected rows,
+with integers compared as numbers. A query line keeps the embedded fields
+and adds a `pgwire` object with `first_ns`, `samples_ns`, `p50_ns`,
+`p95_ns` and `overhead_p50_ns`. The overhead is the wire median minus the
+embedded median: what each statement pays for protocol handling, row
+encoding and the client read.
+
+## Mechanism costs behind the comparison queries
+
+Two timed owners measure, one at a time, the mechanisms that the comparison
+queries spend their time in. Each reports a cost per unit, so a change to one
+mechanism can be compared before and after. Each checks its answer once,
+outside the timer.
+
+- `heap_lane_scan` in `tier2_subsystem_storage` reads a whole 2,048-row heap
+  table through `MidgeRowCursor::try_next_lanes`: the Midge cursor, the
+  per-row key check and the row-blob lane decode. The cases vary one factor
+  at a time:
+  - the stored width, 8 or 32 fields;
+  - how many fields are selected;
+  - their type: bigint, text or date;
+  - NULL density: one row in ten is NULL.
+
+  The unit is a row. The difference between cases is the cost of each
+  selected field.
+- `tier2_subsystem_operator_shapes` runs complete statements through
+  `Cassie::execute_sql` on 512-row and 2,048-row tables (the Tier 2 fixture limit). The data and SQL
+  are chosen so one mechanism does the row work:
+  - `scan_filter_aggregate`: a typed scan, an integer filter and an aggregate;
+  - `case_aggregate`: `CASE` with text `IN` and `=`, plus integer arithmetic;
+  - `date_filter_aggregate`: a DATE lane compared with a literal;
+  - `hash_join_group`: a dimension hash join and `GROUP BY`;
+  - `index_join_distinct`: an indexed join chain, then `DISTINCT` and
+    `ORDER BY`;
+  - `point_lookup`: one primary-key row.
+
+  The row shapes count rows of work per statement, so the cost per row
+  appears at both scales. A cost that falls as the scale grows is a fixed
+  cost per statement. `point_lookup` counts statements.
+
+```sh
+cargo bench --locked -p cassie-storage --bench tier2_subsystem_storage -- heap_lane_scan
+cargo bench --locked -p cassie-engine --bench tier2_subsystem_operator_shapes
+```

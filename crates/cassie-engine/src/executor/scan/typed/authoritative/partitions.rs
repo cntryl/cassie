@@ -83,7 +83,7 @@ impl AuthoritativeSource {
         }
         self.reader
             .split_by_segments(&controls.storage_request())
-            .map_err(|error| super::controlled_storage_error(cassie, error.into()))?;
+            .map_err(|error| super::controlled_storage_error(cassie, controls, error.into()))?;
         let partitions = self.reader.partition_ranges().len();
         if partitions < 2 {
             return serial(SINGLE_PARTITION);
@@ -128,7 +128,9 @@ impl PartitionBatches<'_> {
                 COLUMN_VECTOR_BATCH_ROWS,
                 &scan.controls.storage_request(),
             )
-            .map_err(|error| super::controlled_storage_error(scan.cassie, error.into()))?
+            .map_err(|error| {
+                super::controlled_storage_error(scan.cassie, scan.controls, error.into())
+            })?
         else {
             return Ok(None);
         };

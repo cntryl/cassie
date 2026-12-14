@@ -412,6 +412,7 @@ fn execute_hybrid_top_k(
     super::check_timeout(controls)?;
     record_hybrid_metrics(
         cassie,
+        controls,
         started_at,
         HybridMetricCounts {
             posting_reads,
@@ -442,7 +443,12 @@ struct HybridMetricCounts {
     generation_rejections: usize,
 }
 
-fn record_hybrid_metrics(cassie: &Cassie, started_at: Instant, counts: HybridMetricCounts) {
+fn record_hybrid_metrics(
+    cassie: &Cassie,
+    controls: &QueryExecutionControls,
+    started_at: Instant,
+    counts: HybridMetricCounts,
+) {
     hybrid::record_hybrid_diagnostics(
         cassie,
         counts.posting_reads,
@@ -455,13 +461,19 @@ fn record_hybrid_metrics(cassie: &Cassie, started_at: Instant, counts: HybridMet
     let elapsed = started_at.elapsed();
     cassie
         .runtime
-        .record_search_execution(elapsed, counts.candidates, counts.results);
-    cassie
-        .runtime
-        .record_vector_execution(elapsed, counts.text_candidates, counts.results);
-    cassie
-        .runtime
-        .record_hybrid_execution(elapsed, counts.text_candidates, counts.results);
+        .record_search_execution(controls, elapsed, counts.candidates, counts.results);
+    cassie.runtime.record_vector_execution(
+        controls,
+        elapsed,
+        counts.text_candidates,
+        counts.results,
+    );
+    cassie.runtime.record_hybrid_execution(
+        controls,
+        elapsed,
+        counts.text_candidates,
+        counts.results,
+    );
 }
 
 struct FulltextTopKSpec {

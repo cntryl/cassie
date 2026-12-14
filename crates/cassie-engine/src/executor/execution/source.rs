@@ -602,6 +602,7 @@ pub(super) fn execute_source_query_with_outer_row(
     let rows = finalize_plan_rows(&phase_env, plan, cte_context, batches, outer_row)?;
     record_plan_metrics(
         env.cassie,
+        env.controls,
         plan,
         &fulltext_fields.scored,
         started_at.elapsed(),
@@ -943,6 +944,7 @@ fn set_left_output_names(
 
 fn record_plan_metrics(
     cassie: &Cassie,
+    controls: &QueryExecutionControls,
     plan: &LogicalPlan,
     fulltext_fields: &HashSet<String>,
     elapsed: std::time::Duration,
@@ -952,17 +954,17 @@ fn record_plan_metrics(
     if !fulltext_fields.is_empty() {
         cassie
             .runtime
-            .record_search_execution(elapsed, candidate_rows, row_count);
+            .record_search_execution(controls, elapsed, candidate_rows, row_count);
     }
     if plan_inspection::plan_uses_function(plan, "hybrid_score") {
         cassie
             .runtime
-            .record_hybrid_execution(elapsed, candidate_rows, row_count);
+            .record_hybrid_execution(controls, elapsed, candidate_rows, row_count);
     }
     if plan_inspection::plan_uses_vector_operator(plan) {
         cassie
             .runtime
-            .record_vector_execution(elapsed, candidate_rows, row_count);
+            .record_vector_execution(controls, elapsed, candidate_rows, row_count);
     }
 }
 

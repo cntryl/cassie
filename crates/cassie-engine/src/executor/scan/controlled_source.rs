@@ -24,7 +24,7 @@ pub(super) fn collect(
         check_controls(controls)?;
         let accounted = cursor
             .next_accounted_documents(&cassie.midge, remaining.min(DEFAULT_BATCH_SIZE), controls)
-            .map_err(|error| controlled_storage_error(cassie, error))?;
+            .map_err(|error| controlled_storage_error(cassie, controls, error))?;
         if accounted.is_empty() {
             break;
         }

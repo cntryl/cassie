@@ -201,7 +201,7 @@ impl ProjectedSource<'_> {
 
     fn record_scan(&self, rows: usize) {
         let runtime = self.cassie.runtime();
-        runtime.record_storage_access("data", false, true);
+        runtime.record_statement_storage_access(self.controls, "data", false, true);
         runtime.record_read_path_collection_scan(
             self.selection.collection,
             self.selection.fields().len(),

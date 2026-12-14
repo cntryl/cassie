@@ -93,7 +93,9 @@ pub(super) fn try_execute(
         &mut selection,
         started.is_some(),
     )?;
-    cassie.runtime.record_storage_access("data", false, true);
+    cassie
+        .runtime
+        .record_statement_storage_access(finalization.controls, "data", false, true);
     record_projected_source_scan(cassie, spec, visited);
     if let (Some(breakdown), Some(started)) = (breakdown.as_deref_mut(), started) {
         breakdown.scan += started

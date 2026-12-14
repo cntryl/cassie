@@ -23,7 +23,11 @@ pub(super) struct VectorSearchDiagnostics {
 }
 
 impl VectorSearchDiagnostics {
-    pub(super) fn record_success(self, cassie: &crate::app::Cassie) {
+    pub(super) fn record_success(
+        self,
+        cassie: &crate::app::Cassie,
+        controls: &QueryExecutionControls,
+    ) {
         if let Some((normalized, fallback)) = self.normalization {
             cassie
                 .runtime
@@ -32,7 +36,7 @@ impl VectorSearchDiagnostics {
         if let Some((elapsed, candidates, rows)) = self.execution {
             cassie
                 .runtime
-                .record_vector_execution(elapsed, candidates, rows);
+                .record_vector_execution(controls, elapsed, candidates, rows);
         }
         if let Some(candidates) = self.hnsw {
             cassie.runtime.record_hnsw_execution(candidates);

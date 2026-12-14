@@ -107,9 +107,12 @@ pub(super) fn execute_hnsw_vector_top_k(
     drop(rerank_memory);
     drop(candidate_memory);
 
-    cassie
-        .runtime
-        .record_vector_execution(started_at.elapsed(), candidate_count, rows.len());
+    cassie.runtime.record_vector_execution(
+        controls,
+        started_at.elapsed(),
+        candidate_count,
+        rows.len(),
+    );
     cassie
         .runtime
         .record_vector_retrieval_diagnostics(ann_reads, exact_reranks, exact_reranks);

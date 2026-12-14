@@ -91,7 +91,7 @@ impl ProjectedScanStream<'_> {
         let accounted_documents = self
             .cursor
             .next_accounted_documents(&self.cassie.midge, batch_size, self.controls)
-            .map_err(|error| controlled_storage_error(self.cassie, error))?;
+            .map_err(|error| controlled_storage_error(self.cassie, self.controls, error))?;
         if accounted_documents.is_empty() {
             return Ok(None);
         }
@@ -170,7 +170,7 @@ pub(crate) fn collect_projected_stream_rows(
     stream
         .cassie
         .runtime
-        .record_storage_access("data", false, true);
+        .record_statement_storage_access(controls, "data", false, true);
     drop(memory);
     Ok(rows)
 }
@@ -229,7 +229,7 @@ pub(crate) fn scan_limit_retained_with_traversal(
             traversal,
             controls,
         )
-        .map_err(|error| controlled_storage_error(cassie, error))?
+        .map_err(|error| controlled_storage_error(cassie, controls, error))?
     {
         let schema = cassie.catalog.get_schema(collection);
         let source = controlled_source::collect(cassie, cursor, limit, controls)?;
@@ -246,7 +246,9 @@ pub(crate) fn scan_limit_retained_with_traversal(
             },
         )?;
         conversion::check_controls(controls)?;
-        cassie.runtime.record_storage_access("data", false, true);
+        cassie
+            .runtime
+            .record_statement_storage_access(controls, "data", false, true);
         record_collection_scan(cassie, collection, schema.as_ref(), &converted.batches);
         drop(source.memory);
         return Ok((converted.batches, converted.memory));
@@ -255,10 +257,14 @@ pub(crate) fn scan_limit_retained_with_traversal(
     let document_batches = cassie
         .scan_documents_batched_for_session_limit(session, collection, DEFAULT_BATCH_SIZE, limit)
         .map_err(|error| {
-            cassie.runtime.record_storage_access("data", false, false);
+            cassie
+                .runtime
+                .record_statement_storage_access(controls, "data", false, false);
             crate::executor::QueryError::General(error.to_string())
         })?;
-    cassie.runtime.record_storage_access("data", false, true);
+    cassie
+        .runtime
+        .record_statement_storage_access(controls, "data", false, true);
     let schema = cassie.catalog.get_schema(collection);
 
     let converted = conversion::convert_owned(
@@ -367,7 +373,9 @@ pub(crate) fn scan_projected_filtered_with_timings(
                 .runtime
                 .record_column_batch_row_blob_fallback(rows, "session-changes");
         }
-        cassie.runtime.record_storage_access("data", false, true);
+        cassie
+            .runtime
+            .record_statement_storage_access(request.controls, "data", false, true);
         drop(fallback.memory);
         return Ok((batches, ScanTimings::default()));
     }
@@ -381,10 +389,14 @@ pub(crate) fn scan_projected_filtered_with_timings(
             request.limit,
         )
         .map_err(|error| {
-            cassie.runtime.record_storage_access("data", false, false);
+            cassie
+                .runtime
+                .record_statement_storage_access(request.controls, "data", false, false);
             crate::executor::QueryError::General(error.to_string())
         })?;
-    cassie.runtime.record_storage_access("data", false, true);
+    cassie
+        .runtime
+        .record_statement_storage_access(request.controls, "data", false, true);
 
     let mut timings = ScanTimings {
         scan: raw_timings.scan,
@@ -434,7 +446,9 @@ pub(crate) fn try_controlled_column_batch_scan(
     match outcome {
         Ok(ColumnBatchScanDecision::Hit(outcome)) => {
             let query_memory = outcome.query_memory;
-            cassie.runtime.record_storage_access("data", false, true);
+            cassie
+                .runtime
+                .record_statement_storage_access(request.controls, "data", false, true);
             let schema = cassie.catalog.get_schema(request.collection);
             let mut timings = ScanTimings {
                 scan: outcome.timings.scan,
@@ -481,7 +495,9 @@ pub(crate) fn try_controlled_column_batch_scan(
         ) => Err(crate::executor::QueryError::from(error)),
         Err(error) => {
             cassie.runtime.record_column_batch_fallback("error");
-            cassie.runtime.record_storage_access("data", false, false);
+            cassie
+                .runtime
+                .record_statement_storage_access(request.controls, "data", false, false);
             Err(crate::executor::QueryError::General(error.to_string()))
         }
     }
@@ -517,7 +533,7 @@ fn controlled_projected_row_fallback(
             request.traversal,
             request.controls,
         )
-        .map_err(|error| controlled_storage_error(cassie, error))?
+        .map_err(|error| controlled_storage_error(cassie, request.controls, error))?
     else {
         return Ok(None);
     };
@@ -527,7 +543,11 @@ fn controlled_projected_row_fallback(
     controlled_source::collect(cassie, cursor, request.limit, request.controls).map(Some)
 }
 
-fn controlled_storage_error(cassie: &Cassie, error: CassieError) -> crate::executor::QueryError {
+fn controlled_storage_error(
+    cassie: &Cassie,
+    controls: &QueryExecutionControls,
+    error: CassieError,
+) -> crate::executor::QueryError {
     if !matches!(
         error,
         CassieError::QueryCanceled
@@ -535,7 +555,9 @@ fn controlled_storage_error(cassie: &Cassie, error: CassieError) -> crate::execu
             | CassieError::RestDeadlineExceeded
             | CassieError::ResourceLimit(_)
     ) {
-        cassie.runtime.record_storage_access("data", false, false);
+        cassie
+            .runtime
+            .record_statement_storage_access(controls, "data", false, false);
     }
     crate::executor::QueryError::from(error)
 }

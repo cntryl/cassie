@@ -60,6 +60,7 @@ fn run_exact_vector_top_k(
         let rows = vector_rows_from_top(top, spec);
         drop(top_memory);
         cassie.runtime.record_vector_execution(
+            request.controls,
             started_at.elapsed(),
             final_candidate_count,
             rows.len(),
@@ -129,9 +130,12 @@ fn run_exact_vector_top_k(
     let (top, top_memory) = top.into_parts();
     let rows = vector_rows_from_top(top, spec);
     drop(top_memory);
-    cassie
-        .runtime
-        .record_vector_execution(started_at.elapsed(), final_candidate_count, rows.len());
+    cassie.runtime.record_vector_execution(
+        request.controls,
+        started_at.elapsed(),
+        final_candidate_count,
+        rows.len(),
+    );
     record_adaptive_candidate_decision(cassie, &adaptive, final_candidate_count, rows.len());
     Ok(Some(rows))
 }

@@ -741,6 +741,7 @@ impl Cassie {
             session.database.as_deref(),
             &session.search_path(),
             physical,
+            controls,
         );
         let fitting = || {
             self.run_physical_statement_for_operation(
@@ -788,7 +789,9 @@ impl Cassie {
         };
         self.record_query_feedback(
             feedback,
+            controls,
             execution.as_ref().map(PreparedPortalOutput::row_count),
+            matches!(execution, Ok(PreparedPortalOutput::Spilled(_))),
         );
         execution
     }

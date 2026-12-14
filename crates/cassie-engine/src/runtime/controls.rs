@@ -2,8 +2,11 @@
 mod lane_checks;
 #[path = "controls/partial_explain.rs"]
 mod partial_explain;
+#[path = "controls/statement_state.rs"]
+mod statement_state;
 
 pub(crate) use partial_explain::ExplainPhase;
+use statement_state::StatementControlState;
 
 use super::{Arc, CassieError, CassieRuntimeLimits, Duration, Instant, RuntimeState};
 use cassie_core::request::{
@@ -200,34 +203,6 @@ pub(crate) struct OrderedJoinCounts {
     pub joined_rows: usize,
 }
 
-#[derive(Debug, Default)]
-struct OrderedReadObservation {
-    join: Option<OrderedJoinCounts>,
-    proof: Option<(usize, &'static str)>,
-    column_vector_top_k: bool,
-}
-
-type ExecutorCache = parking_lot::Mutex<Option<Box<dyn std::any::Any + Send>>>;
-
-#[derive(Debug, Default)]
-struct StatementControlState {
-    rest_deadline: Option<Instant>,
-    // A plain SQL request needs neither the graph cache nor an EXPLAIN observer.
-    executor: std::sync::OnceLock<Arc<ExecutorCache>>,
-    typed_predicates: std::sync::OnceLock<Arc<ExecutorCache>>,
-    ordered_join: Option<Arc<parking_lot::Mutex<OrderedReadObservation>>>,
-}
-
-impl StatementControlState {
-    fn executor(&self) -> &Arc<ExecutorCache> {
-        self.executor.get_or_init(Arc::default)
-    }
-
-    fn typed_predicates(&self) -> &Arc<ExecutorCache> {
-        self.typed_predicates.get_or_init(Arc::default)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RestDeadlineState {
     Absent,
@@ -375,6 +350,7 @@ impl QueryExecutionControls {
                 executor: Arc::clone(self.statement_state.executor()).into(),
                 typed_predicates: Arc::clone(self.statement_state.typed_predicates()).into(),
                 ordered_join: Some(Arc::default()),
+                work: Arc::clone(&self.statement_state.work),
             }),
             ..self.clone()
         }
@@ -533,6 +509,11 @@ impl QueryExecutionControls {
         &self.memory
     }
 
+    /// The work this statement did, shared by every clone and derivation.
+    pub(crate) fn statement_work(&self) -> &super::StatementWork {
+        &self.statement_state.work
+    }
+
     /// Reserves request-owned memory from the configured query budget.
     ///
     /// # Errors
@@ -559,6 +540,7 @@ impl QueryExecutionControls {
                 executor: std::sync::OnceLock::new(),
                 typed_predicates: std::sync::OnceLock::new(),
                 ordered_join: self.statement_state.ordered_join.clone(),
+                work: Arc::clone(&self.statement_state.work),
             }),
             ..self.clone()
         }

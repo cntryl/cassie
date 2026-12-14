@@ -67,6 +67,7 @@ pub(super) fn try_execute(
     let rows = finalize_plan_rows(&phase_env, plan, cte_context, batches, None)?;
     record_plan_metrics(
         env.cassie,
+        env.controls,
         plan,
         &HashSet::new(),
         started_at.elapsed(),

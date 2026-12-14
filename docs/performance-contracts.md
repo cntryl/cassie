@@ -705,6 +705,8 @@ rebuild, and orphan cleanup must preserve exact row fallback under every failure
 
 Deadline and cancellation checks occur at batch boundaries and within scoring, joins, aggregation, sorting, graph traversal, provider retries, and operator switching. Internal parallel work acquires permits from one shared per-engine bound so concurrent queries cannot multiply configured worker counts. Ordered merges are deterministic and must not duplicate or omit rows. REST cancellation is acknowledged only after the controlled worker observes cancellation and finishes cleanup; dropping a request alone is not evidence that query work stopped.
 
+Inside an operator loop, cancellation (an atomic load) is checked on every row or lane, and the deadline (a clock read) on the loop's first lane and then every 256 lanes, which is at most one batch. Work bounded by one row of such a loop (a key, a merged memory owner, one projected row) checks cancellation only and leaves the deadline to its loop. A deadline that passes during a wait is reported exactly: blocking waits end with a full check, and while a diagnostic test pause is attached every lane reads the deadline. Deadline checks are never amortized by call count across loops.
+
 REST and pgwire apply write-idle deadlines beneath their protocol implementations. `CASSIE_REST_WRITE_TIMEOUT_MS` and `CASSIE_PGWIRE_WRITE_TIMEOUT_MS` both default to 10,000 milliseconds; a peer that stops accepting output cannot retain a writer indefinitely.
 
 ## Correctness Test Workloads

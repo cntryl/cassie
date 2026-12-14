@@ -64,7 +64,7 @@ impl Probe<'_> {
             #[cfg(test)]
             let _pressure =
                 super::control_tests::at(env.controls, super::control_tests::Step::Reuse(key))?;
-            env.controls.check_interruption()?;
+            env.controls.check_canceled()?;
             if let Outcome::Matched(row) = outcome {
                 visit(row)?;
             }
@@ -97,7 +97,7 @@ impl Probe<'_> {
             #[cfg(test)]
             let _pressure =
                 super::control_tests::at(env.controls, super::control_tests::Step::Remember(key))?;
-            env.controls.check_interruption()?;
+            env.controls.check_canceled()?;
             map.insert(key, outcome)?;
         }
         Ok(entries)

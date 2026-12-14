@@ -38,21 +38,23 @@ pub(super) fn filter_rows_in_context<R: RowAccess>(
     context: EvalContext<'_>,
 ) -> Result<Vec<R>, QueryError> {
     let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        if row_matches_in_context(&row, expression, context)? {
+    for (lane, row) in rows.into_iter().enumerate() {
+        if row_matches_in_context(&row, expression, context, lane)? {
             out.push(row);
         }
     }
     Ok(out)
 }
 
+/// Whether `row`, lane `lane` of its batch, satisfies `expression`.
 fn row_matches_in_context<R: RowAccess>(
     row: &R,
     expression: &Expr,
     context: EvalContext<'_>,
+    lane: usize,
 ) -> Result<bool, QueryError> {
     if let Some(controls) = context.controls {
-        controls.check_interruption()?;
+        controls.check_interruption_at(lane)?;
     }
     let row_controls = context.controls.or_else(|| {
         context
@@ -103,7 +105,17 @@ impl<'a> ControlledFilter<'a> {
     }
 
     pub(crate) fn matches<R: RowAccess>(&self, row: &R) -> Result<bool, QueryError> {
-        row_matches_in_context(row, self.expression, self.context)
+        self.matches_at(row, 0)
+    }
+
+    /// [`Self::matches`] for lane `lane` of an operator loop, which reads the
+    /// deadline only when it is due.
+    pub(crate) fn matches_at<R: RowAccess>(
+        &self,
+        row: &R,
+        lane: usize,
+    ) -> Result<bool, QueryError> {
+        row_matches_in_context(row, self.expression, self.context, lane)
     }
 }
 

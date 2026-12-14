@@ -499,7 +499,11 @@ impl Shape {
                 entries.push((name.clone(), value.clone()));
             }
             let row = BatchRow::from_projected_values(entries);
-            if having.map(|having| having.keeps(&row)).transpose()? == Some(false) {
+            if having
+                .map(|having| having.keeps(&row, position))
+                .transpose()?
+                == Some(false)
+            {
                 continue;
             }
             if ordered_output {

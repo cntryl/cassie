@@ -86,9 +86,14 @@ pub(super) fn select<'a>(
     controls: &QueryExecutionControls,
 ) -> Result<Option<Prefix<'a>>, QueryError> {
     let mut best: Option<Prefix<'_>> = None;
-    for index in request.cassie.catalog.list_query_indexes(request.table) {
+    for index in request
+        .cassie
+        .catalog
+        .list_query_indexes(request.table)
+        .iter()
+    {
         controls.check_interruption()?;
-        if !eligible_composite_index(request, &index) {
+        if !eligible_composite_index(request, index) {
             continue;
         }
         let mut keys = AccountedVec::try_new(controls)?;
@@ -121,7 +126,10 @@ pub(super) fn select<'a>(
             keys.try_push_with(0, || key)?;
         }
         if keys.len() >= 2 && best.as_ref().is_none_or(|old| old.keys.len() <= keys.len()) {
-            best = Some(Prefix { index, keys });
+            best = Some(Prefix {
+                index: index.clone(),
+                keys,
+            });
         }
     }
     Ok(best)

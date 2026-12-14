@@ -28,7 +28,7 @@ pub(super) fn probe_scalar_equality(
     let Some(index) = cassie
         .catalog
         .list_query_indexes(collection)
-        .into_iter()
+        .iter()
         .find(|index| {
             index.kind == crate::catalog::IndexKind::Scalar
                 && index.predicate.is_none()
@@ -37,6 +37,7 @@ pub(super) fn probe_scalar_equality(
                 })
                 && super::index_read::index_trailing_keys_not_null(cassie, collection, index)
         })
+        .cloned()
     else {
         return Ok(None);
     };

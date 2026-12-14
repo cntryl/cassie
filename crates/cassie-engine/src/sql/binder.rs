@@ -328,10 +328,10 @@ fn bound_indexes(
         return Ok(Vec::new());
     };
     let indexes = catalog.list_query_indexes(&collection);
-    for index in &indexes {
+    for index in indexes.iter() {
         crate::sql::definition_guard::index(index)?;
     }
-    Ok(indexes)
+    Ok(indexes.to_vec())
 }
 
 fn bound_statement_collection(statement: &ParsedStatement) -> Option<String> {

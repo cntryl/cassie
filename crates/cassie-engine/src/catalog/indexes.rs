@@ -72,9 +72,13 @@ impl super::Catalog {
         })
     }
 
-    pub(crate) fn list_query_indexes(&self, collection: &str) -> Vec<IndexMeta> {
-        let mut indexes = self.list_indexes(collection);
-        indexes.retain(|index| !self.index_has_jsonb_keys(index));
-        indexes
+    /// `collection`'s indexes that queries can read: all but scalar indexes
+    /// over JSONB keys, by index name.
+    pub(crate) fn list_query_indexes(&self, collection: &str) -> std::sync::Arc<[IndexMeta]> {
+        self.memoized_query_indexes(collection, || {
+            let mut indexes = self.list_indexes(collection);
+            indexes.retain(|index| !self.index_has_jsonb_keys(index));
+            indexes
+        })
     }
 }

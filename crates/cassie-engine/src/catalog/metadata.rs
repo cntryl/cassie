@@ -77,16 +77,24 @@ pub struct Catalog {
 struct CatalogRevisions {
     version: AtomicU64,
     bindings: AtomicU64,
+    /// Derived metadata for these revisions' catalog maps alone.
+    derived: derived_memo::DerivedMemo,
 }
 
 impl CatalogRevisions {
-    const fn new(version: u64, bindings: u64) -> Self {
+    fn new(version: u64, bindings: u64) -> Self {
         Self {
             version: AtomicU64::new(version),
             bindings: AtomicU64::new(bindings),
+            derived: derived_memo::DerivedMemo::default(),
         }
     }
 }
+
+#[path = "metadata/derived_memo.rs"]
+mod derived_memo;
+#[cfg(test)]
+pub(crate) use derived_memo::derivations as derived_metadata_derivations;
 
 #[path = "metadata/index_namespace.rs"]
 mod index_namespace;
@@ -146,6 +154,19 @@ impl Catalog {
 
     pub(crate) fn binding_revision(&self) -> u64 {
         self.revisions.bindings.load(Ordering::SeqCst)
+    }
+
+    /// `derive`'s query indexes for `collection`, derived once per binding
+    /// revision of this catalog.
+    pub(crate) fn memoized_query_indexes(
+        &self,
+        collection: &str,
+        derive: impl FnOnce() -> Vec<IndexMeta>,
+    ) -> Arc<[IndexMeta]> {
+        let revision = self.binding_revision();
+        self.revisions
+            .derived
+            .query_indexes(revision, collection, derive)
     }
 
     fn detached_revisions_at(&self, version: u64) -> Arc<CatalogRevisions> {
@@ -445,12 +466,20 @@ impl Catalog {
 
     /// Returns lowercase names of columns that cannot store NULL values.
     #[must_use]
-    pub fn not_null_fields(&self, collection: &str) -> std::collections::BTreeSet<String> {
-        self.get_constraints(collection)
-            .into_iter()
-            .filter(|constraint| constraint.not_null || constraint.primary_key)
-            .map(|constraint| crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field))
-            .collect()
+    /// The stored keys of `collection`'s NOT NULL and primary-key fields.
+    pub fn not_null_fields(&self, collection: &str) -> Arc<std::collections::BTreeSet<String>> {
+        let revision = self.binding_revision();
+        self.revisions
+            .derived
+            .not_null_fields(revision, collection, || {
+                self.get_constraints(collection)
+                    .into_iter()
+                    .filter(|constraint| constraint.not_null || constraint.primary_key)
+                    .map(|constraint| {
+                        crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
+                    })
+                    .collect()
+            })
     }
 
     pub fn register_constraints(&self, collection: &str, constraints: Vec<FieldConstraint>) {

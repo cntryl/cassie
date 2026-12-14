@@ -517,7 +517,7 @@ fn covering_index_for_plan(cassie: &Cassie, plan: &LogicalPlan) -> Option<catalo
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
     let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
         plan.clone(),
-        indexes.as_slice(),
+        &indexes,
         &cassie.catalog.not_null_fields(collection),
         &cardinality_stats,
     );
@@ -525,7 +525,7 @@ fn covering_index_for_plan(cassie: &Cassie, plan: &LogicalPlan) -> Option<catalo
     physical
         .read
         .covered_index
-        .then(|| indexes.into_iter().find(|index| index.name == selected))
+        .then(|| indexes.iter().find(|index| index.name == selected).cloned())
         .flatten()
 }
 
@@ -542,12 +542,12 @@ fn selected_scalar_index_for_plan(
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
     let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
         plan.clone(),
-        indexes.as_slice(),
+        &indexes,
         &cassie.catalog.not_null_fields(collection),
         &cardinality_stats,
     );
     let selected = physical.read.selected_index?;
-    indexes.into_iter().find(|index| index.name == selected)
+    indexes.iter().find(|index| index.name == selected).cloned()
 }
 
 pub(super) fn projected_scan_limit(limit: Option<i64>, offset: Option<i64>) -> Option<usize> {

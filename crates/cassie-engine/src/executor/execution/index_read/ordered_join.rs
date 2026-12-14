@@ -196,7 +196,7 @@ fn join_shape(
         let index = cassie
             .catalog
             .list_query_indexes(dimension)
-            .into_iter()
+            .iter()
             .find(|i| {
                 i.kind == IndexKind::Scalar
                     && i.unique
@@ -204,7 +204,8 @@ fn join_shape(
                     && i.expressions.is_empty()
                     && i.normalized_fields().as_slice() == [key.as_str()]
                     && session.is_none_or(|s| s.transaction_index_visible(i, &cassie.catalog))
-            })?;
+            })
+            .cloned()?;
         last.require(&key)?;
         indexes.push((input.to_owned(), index));
     }

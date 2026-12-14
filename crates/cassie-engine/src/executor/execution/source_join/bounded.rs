@@ -571,7 +571,7 @@ fn scalar_join_index(
     env.cassie
         .catalog
         .list_query_indexes(collection)
-        .into_iter()
+        .iter()
         .find(|index| {
             index.kind == catalog::IndexKind::Scalar
                 && index.predicate.is_none()
@@ -583,6 +583,7 @@ fn scalar_join_index(
                     env.cassie, collection, index,
                 )
         })
+        .cloned()
 }
 
 fn usable_scalar_join_index(

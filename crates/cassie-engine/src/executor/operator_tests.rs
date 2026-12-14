@@ -69,7 +69,7 @@ fn values(batch: &TypedBatch) -> Vec<Value> {
 }
 
 #[test]
-fn should_ask_the_source_for_the_remaining_limit_and_offset() {
+fn should_ask_the_source_for_the_rows_through_the_limit() {
     // Arrange
     let controls = controls();
     let (source, demands) = scripted(&controls, &[&[1, 2, 3, 4, 5, 6]]);

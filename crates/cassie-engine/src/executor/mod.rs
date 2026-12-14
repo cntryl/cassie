@@ -39,6 +39,7 @@ pub(crate) fn delete_document_with_referential_actions(
 pub mod filter;
 mod json_construction;
 pub(crate) mod numeric_controlled_text;
+mod operator;
 pub mod projection;
 mod projection_types;
 #[doc(hidden)]

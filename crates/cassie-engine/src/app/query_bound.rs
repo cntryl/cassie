@@ -391,8 +391,12 @@ impl Cassie {
                 }
                 QueryStatement::DropTable(_)
                 | QueryStatement::CreateIndex(_)
+                | QueryStatement::DropIndex(_)
                 | QueryStatement::CreateSchema(_)
                 | QueryStatement::DropSchema(_) => false,
+                QueryStatement::AlterTable(alter) => {
+                    !alter_table_effects_are_tracked(&alter.operation)
+                }
                 QueryStatement::Truncate(truncate) => truncate.restart_identity,
                 _ => catalog_statement,
             };
@@ -874,5 +878,21 @@ impl Cassie {
             )?;
         }
         self.bound_statement_output_columns(physical, session, declared_oids, controls, wire_output)
+    }
+}
+
+/// Whether the publication rebase sees every effect of an ALTER TABLE in the
+/// catalog maps it compares. An identity restart moves only a sequence
+/// cursor, which the comparison ignores, and a type change's USING
+/// expression is not classified.
+fn alter_table_effects_are_tracked(operation: &crate::sql::AlterTableOperation) -> bool {
+    use crate::sql::AlterTableOperation;
+    match operation {
+        AlterTableOperation::Multiple { operations } => {
+            operations.iter().all(alter_table_effects_are_tracked)
+        }
+        AlterTableOperation::AlterColumnIdentity { .. }
+        | AlterTableOperation::AlterColumnType { .. } => false,
+        _ => true,
     }
 }

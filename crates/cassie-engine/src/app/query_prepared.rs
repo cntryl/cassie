@@ -8,16 +8,17 @@ pub(super) mod authority_test_hooks;
 #[path = "query_prepared/authority_tests.rs"]
 mod authority_tests;
 #[cfg(test)]
+#[path = "query_prepared/burst_admission_tests.rs"]
+mod burst_admission_tests;
+#[cfg(test)]
 #[path = "query_prepared/refused_admission_tests.rs"]
 mod refused_admission_tests;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::runtime::{PgwireQueryAdmission, PgwireWorkerAdmission};
 use crate::sql::ast::{QueryStatement, TransactionAction};
-
-const PGWIRE_QUERY_ADMISSION_WAIT: Duration = Duration::from_millis(250);
 
 use super::{
     Cassie, CassieError, CassieSession, ExecutionMode, QueryCancellationHandle,
@@ -25,20 +26,9 @@ use super::{
 };
 
 impl Cassie {
-    #[doc(hidden)]
-    #[must_use]
-    pub fn pgwire_statement_can_wait(statement: &QueryStatement) -> bool {
-        matches!(
-            statement,
-            QueryStatement::Select(_)
-                | QueryStatement::Insert(_)
-                | QueryStatement::Update(_)
-                | QueryStatement::Delete(_)
-                | QueryStatement::Merge(_)
-        )
-    }
-
-    /// Starts the ordinary wire statement's controls before asynchronous admission.
+    /// Starts a wire statement's controls before asynchronous admission.
+    /// Every statement kind waits for a SQL worker until its own deadline,
+    /// cancellation or shutdown, so a burst queues instead of failing.
     #[doc(hidden)]
     pub async fn prepare_pgwire_query_admission(
         &self,
@@ -47,10 +37,7 @@ impl Cassie {
         cancellation: &QueryCancellationHandle,
     ) -> Option<PgwireQueryAdmission> {
         let completes_transaction = completes_transaction(statement);
-        if !completes_transaction
-            && (!Self::pgwire_statement_can_wait(statement)
-                || self.check_storage_recovery_required().is_err())
-        {
+        if !completes_transaction && self.check_storage_recovery_required().is_err() {
             return None;
         }
         let started = Instant::now();
@@ -60,11 +47,7 @@ impl Cassie {
         } else {
             match self
                 .runtime
-                .reserve_pgwire_query_worker(
-                    &controls,
-                    cancellation,
-                    started + PGWIRE_QUERY_ADMISSION_WAIT,
-                )
+                .reserve_pgwire_query_worker(&controls, cancellation)
                 .await
             {
                 Ok(Some(permit)) => PgwireWorkerAdmission::Reserved(permit),

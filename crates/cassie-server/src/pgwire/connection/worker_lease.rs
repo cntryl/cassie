@@ -7,7 +7,10 @@ use tokio::sync::{watch, OwnedSemaphorePermit};
 
 use crate::app::CassieError;
 
-const PASSWORD_WORKER_ADMISSION_WAIT: Duration = Duration::from_millis(250);
+/// A saturated password worker is waited for until shortly before the
+/// handshake timeout, so the client still receives the capacity refusal.
+pub(super) const PASSWORD_WORKER_ADMISSION_WAIT: Duration =
+    super::PGWIRE_HANDSHAKE_TIMEOUT.saturating_sub(Duration::from_secs(1));
 
 tokio::task_local! {
     static CONNECTION_LEASE: Arc<OwnedSemaphorePermit>;

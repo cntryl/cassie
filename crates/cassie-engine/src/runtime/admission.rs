@@ -170,16 +170,23 @@ impl RuntimeState {
         }
     }
 
+    /// Waits for a worker until the statement's own deadline or cancellation.
+    /// A statement without a deadline waits until a worker frees or it is
+    /// canceled; the waiting connections are bounded by the connection cap.
     pub(crate) async fn reserve_pgwire_query_worker(
         self: &Arc<Self>,
         controls: &QueryExecutionControls,
         cancellation: &QueryCancellationHandle,
-        wait_until: Instant,
     ) -> Result<Option<QueryWorkerPermit>, CassieError> {
         controls.check_interruption()?;
-        let deadline = controls
-            .deadline
-            .map_or(wait_until, |deadline| deadline.min(wait_until));
+        let deadline = async {
+            match controls.deadline {
+                Some(deadline) => {
+                    tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+                }
+                None => std::future::pending().await,
+            }
+        };
         let ready = async {
             loop {
                 let released = self.query_permit_released.notified();
@@ -196,11 +203,11 @@ impl RuntimeState {
         let permit = tokio::select! {
             biased;
             () = cancellation.wait_canceled() => None,
-            () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => None,
+            () = deadline => None,
             permit = ready => permit,
         };
         controls.check_interruption()?;
-        Ok(permit.filter(|_| Instant::now() < wait_until))
+        Ok(permit)
     }
 
     pub(crate) fn record_query_admission_rejection(&self) {
@@ -322,7 +329,7 @@ mod tests {
         use std::future::{poll_fn, Future};
         use std::pin::pin;
         use std::task::Poll;
-        use std::time::{Duration, Instant};
+        use std::time::Instant;
 
         use super::{CassieError, QueryCancellationHandle, QueryExecutionControls};
 
@@ -336,7 +343,6 @@ mod tests {
         let canceled = QueryCancellationHandle::new();
         let surviving = QueryCancellationHandle::new();
         let started = Instant::now();
-        let deadline = started + Duration::from_secs(5);
         let canceled_controls =
             QueryExecutionControls::with_cancellation(&limits, started, canceled.clone());
         let surviving_controls =
@@ -348,16 +354,10 @@ mod tests {
             .build()
             .expect("async runtime")
             .block_on(async {
-                let mut first = pin!(runtime.reserve_pgwire_query_worker(
-                    &canceled_controls,
-                    &canceled,
-                    deadline,
-                ));
-                let mut second = pin!(runtime.reserve_pgwire_query_worker(
-                    &surviving_controls,
-                    &surviving,
-                    deadline,
-                ));
+                let mut first =
+                    pin!(runtime.reserve_pgwire_query_worker(&canceled_controls, &canceled));
+                let mut second =
+                    pin!(runtime.reserve_pgwire_query_worker(&surviving_controls, &surviving));
                 assert!(poll_fn(|cx| Poll::Ready(first.as_mut().poll(cx)))
                     .await
                     .is_pending());
@@ -384,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn should_distinguish_a_worker_wait_limit_from_the_query_deadline() {
+    fn should_end_a_worker_wait_at_the_query_deadline() {
         use std::time::Instant;
 
         use super::{CassieError, QueryCancellationHandle, QueryExecutionControls};
@@ -400,27 +400,17 @@ mod tests {
         let now = Instant::now();
         let mut controls =
             QueryExecutionControls::with_cancellation(&limits, now, cancellation.clone());
-        controls.deadline = None;
+        controls.deadline = Some(now);
 
         // Act
-        let (capacity, query) = tokio::runtime::Builder::new_current_thread()
+        let query = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("async runtime")
-            .block_on(async {
-                let capacity = runtime
-                    .reserve_pgwire_query_worker(&controls, &cancellation, now)
-                    .await;
-                controls.deadline = Some(now);
-                let query = runtime
-                    .reserve_pgwire_query_worker(&controls, &cancellation, now)
-                    .await;
-                (capacity, query)
-            });
+            .block_on(runtime.reserve_pgwire_query_worker(&controls, &cancellation));
         drop(held);
 
         // Assert
-        assert!(matches!(capacity, Ok(None)));
         assert!(matches!(query, Err(CassieError::DeadlineExceeded)));
         assert!(runtime.try_begin_running_query().is_some());
     }

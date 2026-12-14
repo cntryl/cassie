@@ -24,9 +24,6 @@ pub(super) async fn prepare_pgwire_worker(
     cancellation: &crate::runtime::QueryCancellationHandle,
 ) -> Result<Option<crate::runtime::PgwireQueryAdmission>, CassieError> {
     let admission = cassie.prepare_pgwire_query_admission(session, statement, cancellation);
-    if !Cassie::pgwire_statement_can_wait(statement) {
-        return Ok(admission.await);
-    }
     tokio::select! {
         biased;
         () = crate::pgwire::server::wait_for_query_admission_shutdown() => Err(CassieError::QueryCanceled),

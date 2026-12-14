@@ -455,7 +455,7 @@ fn should_recover_pgwire_admission_after_pending_handshake_saturation() {
                 password: uuid::Uuid::new_v4().to_string(),
                 ..CassieRuntimeConfig::default()
             };
-            config.limits.pgwire_max_connections = 2;
+            config.limits.pgwire_max_connections = 1;
             config.limits.pgwire_max_pending_handshakes = 1;
             config.limits.pgwire_max_overflow_connections = 1;
             let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
@@ -581,8 +581,9 @@ fn should_hold_password_handshake_capacity_through_disconnect_cleanup() {
                 let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
                 submit_password(&mut second, &config.password).await;
                 let _ = wait_for_password_saturation(&cassie).await;
-                // Advance past the documented cap and the timer's millisecond rounding.
-                tokio::time::advance(Duration::from_millis(251)).await;
+                // Advance past the documented wait and the timer's millisecond rounding.
+                tokio::time::advance(PASSWORD_WORKER_ADMISSION_WAIT + Duration::from_millis(1))
+                    .await;
                 startup_result(&mut second).await
             })
             .await;
@@ -624,5 +625,144 @@ fn should_hold_password_handshake_capacity_through_disconnect_cleanup() {
             assert_eq!(active_during_cleanup, 1);
             shutdown.request();
             server.await.unwrap().unwrap();
+        });
+}
+
+#[test]
+fn should_authenticate_when_a_password_worker_frees_after_a_second() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut config = CassieRuntimeConfig {
+                password: uuid::Uuid::new_v4().to_string(),
+                ..CassieRuntimeConfig::default()
+            };
+            config.limits.pgwire_max_connections = 2;
+            config.limits.pgwire_max_pending_handshakes = 2;
+            config.limits.max_password_auth_workers = 1;
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+            cassie.startup().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+            let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&cassie),
+                config.clone(),
+                Arc::clone(&shutdown),
+            ));
+            let control = super::super::blocking::cleanup_test_hooks::install(&cassie, false);
+            let mut first = tokio::net::TcpStream::connect(address).await.unwrap();
+            tokio::time::timeout(HANG_GUARD, submit_password(&mut first, &config.password))
+                .await
+                .unwrap();
+            let _ = tokio::time::timeout(HANG_GUARD, control.entered)
+                .await
+                .unwrap()
+                .unwrap();
+
+            // Act
+            let (tag, body) = with_frozen_deadlines(async {
+                let mut second = tokio::net::TcpStream::connect(address).await.unwrap();
+                submit_password(&mut second, &config.password).await;
+                wait_for_password_saturation(&cassie).await;
+                tokio::time::advance(Duration::from_secs(1)).await;
+                control.resume.send(()).unwrap();
+                startup_result(&mut second).await
+            })
+            .await;
+            drop(first);
+            tokio::time::timeout(HANG_GUARD, control.completed)
+                .await
+                .unwrap()
+                .unwrap();
+            shutdown.request();
+            tokio::time::timeout(HANG_GUARD, server)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+
+            // Assert
+            assert_eq!(
+                tag,
+                b'Z',
+                "password admission response {}",
+                String::from_utf8_lossy(&body)
+            );
+        });
+}
+
+#[test]
+fn should_queue_a_connection_for_a_handshake_slot_below_the_connection_cap() {
+    // Arrange
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut config = CassieRuntimeConfig {
+                password: uuid::Uuid::new_v4().to_string(),
+                ..CassieRuntimeConfig::default()
+            };
+            config.limits.pgwire_max_connections = 2;
+            config.limits.pgwire_max_pending_handshakes = 1;
+            let cassie = Arc::new(Cassie::new_in_memory_with_config(config.clone()).unwrap());
+            cassie.startup().unwrap();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let shutdown = Arc::new(crate::shutdown::Shutdown::new());
+            let server = tokio::spawn(crate::pgwire::server::run_with_listener_and_shutdown(
+                listener,
+                Arc::clone(&cassie),
+                config.clone(),
+                Arc::clone(&shutdown),
+            ));
+            let event = |name: &str| {
+                cassie
+                    .runtime()
+                    .snapshot()
+                    .pgwire
+                    .admission_events_total
+                    .get(name)
+                    .copied()
+                    .unwrap_or(0)
+            };
+            let mut held = tokio::net::TcpStream::connect(address).await.unwrap();
+            held.write_all(&8_u32.to_be_bytes()).await.unwrap();
+            tokio::time::timeout(HANG_GUARD, async {
+                while event("connection_admitted") == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let mut queued = tokio::net::TcpStream::connect(address).await.unwrap();
+            tokio::time::timeout(HANG_GUARD, async {
+                while event("handshake_saturated") == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+
+            // Act
+            drop(held);
+            tokio::time::timeout(HANG_GUARD, authenticate(&mut queued, &config.password))
+                .await
+                .unwrap();
+            shutdown.request();
+            tokio::time::timeout(HANG_GUARD, server)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+
+            // Assert
+            assert_eq!(event("handshake_queued_admitted"), 1);
+            assert_eq!(event("overflow_admitted"), 0);
         });
 }

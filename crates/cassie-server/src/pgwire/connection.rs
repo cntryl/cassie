@@ -34,7 +34,7 @@ const MIN_STARTUP_MESSAGE_BYTES: usize = 8;
 const PASSWORD_MESSAGE_TAG: u8 = b'p';
 const MAX_FRONTEND_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STARTUP_MESSAGE_BYTES: usize = 64 * 1024;
-const PGWIRE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const PGWIRE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[cfg(test)]
 #[path = "connection/idle_portal_snapshot_tests.rs"]

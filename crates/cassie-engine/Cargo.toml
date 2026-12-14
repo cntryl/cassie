@@ -52,6 +52,7 @@ cassie-core = { workspace = true, features = ["numeric-test-hooks"] }
 cassie-storage = { workspace = true, features = ["storage-test-hooks"] }
 cntryl-midge.workspace = true
 tracing-subscriber.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [[bench]]
 name = "tier1_hotpath_filter_projection"

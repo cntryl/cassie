@@ -1,7 +1,7 @@
 //! Per-connection send buffer for backend messages.
 //!
 //! As in PostgreSQL, messages accumulate and leave in one write at the
-//! points where the client waits for them: ReadyForQuery, a frontend Flush,
+//! points where the client waits for them: `ReadyForQuery`, a frontend `Flush`,
 //! a COPY or authentication request, an error, a full buffer, and before the
 //! server itself waits for the next frontend message.
 

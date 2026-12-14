@@ -37,7 +37,7 @@ pub(super) async fn write_terminal(
     result
 }
 
-/// Buffered until ReadyForQuery, a frontend Flush, or the next input wait.
+/// Buffered until `ReadyForQuery`, a frontend `Flush`, or the next input wait.
 async fn send_frame(write_half: &mut (impl AsyncWrite + Unpin), frame: &[u8]) -> io::Result<()> {
     write_half.write_all(frame).await
 }

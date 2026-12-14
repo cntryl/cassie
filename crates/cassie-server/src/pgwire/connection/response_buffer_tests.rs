@@ -55,7 +55,7 @@ fn should_hold_completed_statements_until_a_flush() {
     });
 
     // Assert
-    assert!(transport.writes().is_empty());
+    assert_eq!(transport.writes(), Vec::<Vec<u8>>::new());
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn should_keep_output_buffered_while_pipelined_input_is_readable() {
 
     // Assert
     assert!(matches!(next, IdleWait::Tag(b'S')));
-    assert!(transport.writes().is_empty());
+    assert_eq!(transport.writes(), Vec::<Vec<u8>>::new());
 }
 
 fn runtime() -> tokio::runtime::Runtime {

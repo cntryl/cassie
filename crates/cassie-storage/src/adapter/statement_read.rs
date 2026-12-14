@@ -372,6 +372,11 @@ impl DataReadTransaction {
         }
     }
 
+    /// Whether this read shares the statement's installed snapshot.
+    pub(super) const fn is_statement_snapshot(&self) -> bool {
+        self.shared.is_some()
+    }
+
     pub(super) fn uses_current_descriptors(&self) -> bool {
         self.shared.as_ref().is_some_and(|owner| {
             owner.snapshot.descriptor_authority == DescriptorAuthority::CurrentCatalog

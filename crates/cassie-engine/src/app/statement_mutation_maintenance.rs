@@ -67,6 +67,12 @@ impl Cassie {
                 {
                     return Ok(());
                 }
+                if !copy_finish {
+                    // Field and index statistics keep their sampled row count,
+                    // so readers that compare it with this count see them as stale.
+                    self.catalog
+                        .adjust_row_cardinality(collection, committed.row_delta);
+                }
                 if copy_finish {
                     self.catalog.clear_cardinality_stats(collection);
                     if self

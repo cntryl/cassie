@@ -187,3 +187,62 @@ fn should_release_conflict_write_memory_when_commit_admission_fails() {
     assert_eq!(before_reuse.rows(), &[] as &[Vec<Value>]);
     assert_eq!(after_reuse.rows(), &[vec![Value::Int64(2)]]);
 }
+
+#[test]
+fn should_move_the_row_count_hint_with_committed_sql_writes() {
+    // Arrange
+    let cassie =
+        Cassie::new_in_memory_with_config(CassieRuntimeConfig::default()).expect("memory fixture");
+    cassie.startup().expect("startup");
+    let session = cassie.create_session("tester", None);
+    let target = crate::catalog::canonical_relation_name(
+        &cassie.default_database,
+        crate::catalog::DEFAULT_SCHEMA,
+        "counted_rows",
+    );
+    let rows = |cassie: &Cassie| {
+        cassie
+            .catalog
+            .get_cardinality_stats(&target)
+            .filter(|stats| stats.hydrated)
+            .map(|stats| stats.row_count)
+    };
+
+    // Act
+    let mut counts = Vec::new();
+    for sql in [
+        "CREATE TABLE counted_rows (id INTEGER PRIMARY KEY, label TEXT)",
+        "INSERT INTO counted_rows VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+        "BEGIN",
+        "INSERT INTO counted_rows VALUES (4, 'd')",
+        "DELETE FROM counted_rows WHERE id = 1",
+        "INSERT INTO counted_rows VALUES (5, 'e')",
+        "COMMIT",
+        "BEGIN",
+        "INSERT INTO counted_rows VALUES (6, 'f')",
+        "ROLLBACK",
+        "UPDATE counted_rows SET label = 'z'",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("write");
+        counts.push(rows(&cassie));
+    }
+
+    // Assert
+    let some = |count: u64| Some(count);
+    assert_eq!(
+        counts,
+        [
+            some(0),
+            some(3),
+            some(3),
+            some(3),
+            some(3),
+            some(3),
+            some(4),
+            some(4),
+            some(4),
+            some(4),
+            some(4),
+        ]
+    );
+}

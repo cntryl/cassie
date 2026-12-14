@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use super::{check_controls, consume_spec, eligible, input_supported, QueryError, Spec, State};
 use crate::executor::batch::{BatchRow, DEFAULT_BATCH_SIZE};
+use crate::executor::execution::source::SelectedRows;
 use crate::executor::execution::source::SourceExecutionEnv;
 use crate::executor::execution::{aggregate_signature, statement_snapshot};
 use crate::executor::retained_memory::{add, mul, value_clone_bytes};
@@ -115,7 +116,8 @@ pub(in crate::executor::execution) fn try_execute(
         return Ok(None);
     }
     check_controls(env.controls)?;
-    star.execute(env)
+    let selected = crate::executor::execution::source::selective_first_relation_rows(env, plan)?;
+    star.execute(env, selected.as_ref())
 }
 
 impl<'p> StarJoin<'p> {
@@ -252,9 +254,14 @@ impl<'p> StarJoin<'p> {
 
     /// Reads every relation once and hands each joined, filtered fact batch to `leaf`.
     /// `Ok(false)` declines before any row is read.
+    ///
+    /// `selected` names the fact rows an index anchor selects; they are read
+    /// by key when every one decodes as typed lanes, and the fact relation is
+    /// scanned whole otherwise.
     pub(super) fn run(
         &self,
         env: &SourceExecutionEnv<'_>,
+        selected: Option<&SelectedRows>,
         leaf: &mut dyn FnMut(&TypedBatch) -> Result<(), QueryError>,
     ) -> Result<bool, QueryError> {
         // Every stream opens before any reads, so a decline costs no rows.
@@ -295,20 +302,50 @@ impl<'p> StarJoin<'p> {
         let fact_relation = &self.relations[0];
         let fact_filter = conjunction(&fact_relation.filter);
         let joined_filter = conjunction(&self.joined_filter);
+        let mut fold_fact = |batch: &TypedBatch| {
+            let batch = filter(
+                env,
+                qualify(env, batch, fact_relation)?,
+                fact_filter.as_ref(),
+            )?;
+            fold(env, &batch, &builds, joined_filter.as_ref(), leaf)
+        };
+        let selected = selected.filter(|rows| rows.collection == fact_relation.collection);
+        if let Some(selected) = selected {
+            if let Some(batches) = read_selected(&mut fact, selected)? {
+                for batch in &batches {
+                    fold_fact(batch)?;
+                }
+                check_controls(env.controls)?;
+                selected.record(env);
+                return Ok(true);
+            }
+        }
         let mut rows = 0;
         while let Some(batch) = fact.next_batch_bounded(DEFAULT_BATCH_SIZE)? {
             rows += batch.len();
-            let batch = filter(
-                env,
-                qualify(env, &batch, fact_relation)?,
-                fact_filter.as_ref(),
-            )?;
-            fold(env, &batch, &builds, joined_filter.as_ref(), leaf)?;
+            fold_fact(&batch)?;
         }
         check_controls(env.controls)?;
         fact_relation.record_scan(env, rows);
         Ok(true)
     }
+}
+
+/// The selected fact rows as typed batches, read by key before any is
+/// folded; `None` when one does not decode as lanes, so the caller scans.
+fn read_selected(
+    fact: &mut TypedScanStream<'_>,
+    selected: &SelectedRows,
+) -> Result<Option<Vec<TypedBatch>>, QueryError> {
+    let mut batches = Vec::with_capacity(selected.ids.len().div_ceil(DEFAULT_BATCH_SIZE));
+    for ids in selected.ids.chunks(DEFAULT_BATCH_SIZE) {
+        let Some(batch) = fact.try_batch_for_ids(ids)? else {
+            return Ok(None);
+        };
+        batches.push(batch);
+    }
+    Ok(Some(batches))
 }
 
 impl<'p> Star<'p> {
@@ -463,9 +500,10 @@ impl<'p> Star<'p> {
     fn execute(
         mut self,
         env: &SourceExecutionEnv<'_>,
+        selected: Option<&SelectedRows>,
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
         let specs = &mut self.specs;
-        let served = self.join.run(env, &mut |batch| {
+        let served = self.join.run(env, selected, &mut |batch| {
             for spec in specs.iter_mut() {
                 consume_spec(spec, batch, env.params, env.controls)?;
             }

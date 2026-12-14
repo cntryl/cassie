@@ -15,7 +15,7 @@ use cassie_core::types::lanes::RawLanes;
 use super::{check_controls, key_encoding, lane_proof, CursorStorage, MidgeRowCursor};
 
 /// Rows between deadline checks; cancellation is checked on every row.
-const DEADLINE_CHECK_ROWS: usize = 64;
+pub(super) const DEADLINE_CHECK_ROWS: usize = 64;
 use crate::adapter::{CassieError, Midge, QueryMemoryReservation, StorageRequestContext};
 use cassie_core::request::accounted::retained::{add, mul};
 
@@ -28,6 +28,24 @@ pub struct LanePage {
 }
 
 impl LanePage {
+    /// A page of `rows` rows from finished lane builders and its charge.
+    pub(super) fn new(
+        fields: std::sync::Arc<[String]>,
+        lanes: Vec<lane_proof::LaneBuilder>,
+        rows: usize,
+        memory: QueryMemoryReservation,
+    ) -> Self {
+        Self {
+            fields,
+            lanes: lanes
+                .into_iter()
+                .map(lane_proof::LaneBuilder::finish)
+                .collect(),
+            rows,
+            _memory: memory,
+        }
+    }
+
     /// The stored names of the selected fields, in lane order.
     #[must_use]
     pub fn fields(&self) -> &[String] {

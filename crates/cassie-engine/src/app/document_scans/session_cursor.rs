@@ -133,6 +133,22 @@ impl SessionRowCursor {
             .try_next_lanes(midge, limit, &controls.storage_request())?)
     }
 
+    /// Typed lanes for the persisted rows named by `ids`, only while no staged
+    /// change or lookahead could interleave. `None` declines without advancing.
+    pub(crate) fn try_lanes_for_ids(
+        &mut self,
+        midge: &Midge,
+        ids: &[String],
+        controls: &QueryExecutionControls,
+    ) -> Result<Option<crate::midge::adapter::LanePage>, CassieError> {
+        if self.persisted_pending.is_some() || !self.staged_changes.get().is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .persisted
+            .try_lanes_for_ids(midge, ids, &controls.storage_request())?)
+    }
+
     pub(crate) fn next_accounted_documents(
         &mut self,
         midge: &Midge,

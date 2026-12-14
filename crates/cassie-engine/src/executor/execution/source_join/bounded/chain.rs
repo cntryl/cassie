@@ -27,7 +27,10 @@ use super::{
 
 #[path = "chain/anchor.rs"]
 mod anchor;
+#[path = "chain/selected.rs"]
+mod selected;
 use anchor::{Anchor, Seek};
+pub(in crate::executor::execution) use selected::{selective_first_relation_rows, SelectedRows};
 
 #[path = "chain/projection.rs"]
 mod projection;

@@ -8,6 +8,7 @@ use cassie_core::request::accounted::Accounted;
 
 mod accounted_page;
 mod column_store;
+mod id_lanes;
 mod lane_proof;
 mod projection;
 #[cfg(test)]

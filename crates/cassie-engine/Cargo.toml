@@ -94,6 +94,11 @@ harness = false
 path = "benches/tier2_subsystem_statement_pipeline.rs"
 
 [[bench]]
+name = "tier2_subsystem_operator_shapes"
+harness = false
+path = "benches/tier2_subsystem_operator_shapes.rs"
+
+[[bench]]
 name = "tier2_subsystem_executor"
 harness = false
 path = "benches/tier2_subsystem_executor.rs"

@@ -344,23 +344,33 @@ struct CancelAtFlushWrite {
     frame_tags: Vec<u8>,
 }
 
+impl CancelAtFlushWrite {
+    fn cancel_once(&mut self) {
+        if !self.attempted {
+            self.attempted = true;
+            let runtime = std::sync::Arc::clone(&self.runtime);
+            self.canceled = runtime.cancel_pgwire_backend(self.process_id, &self.secret_key);
+        }
+    }
+}
+
 impl AsyncWrite for CancelAtFlushWrite {
     fn poll_write(
         mut self: Pin<&mut Self>,
         _: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
-        self.frame_tags
-            .push(*bytes.first().expect("portal frame has a tag"));
+        let tag = *bytes.first().expect("portal frame has a tag");
+        self.frame_tags.push(tag);
+        // A buffered connection delivers CommandComplete without a flush.
+        if tag == b'C' {
+            self.cancel_once();
+        }
         Poll::Ready(Ok(bytes.len()))
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if !self.attempted {
-            self.attempted = true;
-            let runtime = std::sync::Arc::clone(&self.runtime);
-            self.canceled = runtime.cancel_pgwire_backend(self.process_id, &self.secret_key);
-        }
+        self.cancel_once();
         Poll::Ready(Ok(()))
     }
 

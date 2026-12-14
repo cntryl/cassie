@@ -463,9 +463,7 @@ pub(super) async fn write_command_complete(
 ) -> io::Result<()> {
     let mut frame = Vec::new();
     append_command_complete_frame(&mut frame, command)?;
-    write_half.write_all(&frame).await?;
-    write_half.flush().await?;
-    Ok(())
+    write_half.write_all(&frame).await
 }
 
 /// A `NoticeResponse` with its severity, SQLSTATE and message.
@@ -531,7 +529,7 @@ pub(super) async fn write_copy_in_response(
     format_code: i16,
 ) -> io::Result<()> {
     let payload = copy_response_payload(column_count, format_code)?;
-    write_backend_frame(write_half, b'G', &payload).await
+    write_flushed_backend_frame(write_half, b'G', &payload).await
 }
 
 pub(super) async fn write_copy_out_response(
@@ -540,7 +538,7 @@ pub(super) async fn write_copy_out_response(
     format_code: i16,
 ) -> io::Result<()> {
     let payload = copy_response_payload(column_count, format_code)?;
-    write_backend_frame(write_half, b'H', &payload).await
+    write_flushed_backend_frame(write_half, b'H', &payload).await
 }
 
 /// `CopyInResponse`/`CopyOutResponse` body: Int8 overall format,
@@ -637,7 +635,7 @@ async fn write_ready_for_query_inner(
         crate::app::SessionTransactionStatus::Failed => b'E',
     };
     after_snapshot();
-    write_backend_frame(write_half, b'Z', &[status]).await
+    write_flushed_backend_frame(write_half, b'Z', &[status]).await
 }
 
 async fn write_backend_frame(
@@ -647,9 +645,17 @@ async fn write_backend_frame(
 ) -> io::Result<()> {
     let mut frame = Vec::new();
     append_backend_frame(&mut frame, tag, payload)?;
-    write_half.write_all(&frame).await?;
-    write_half.flush().await?;
-    Ok(())
+    write_half.write_all(&frame).await
+}
+
+/// For a message the client waits on before it sends anything more.
+async fn write_flushed_backend_frame(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    tag: u8,
+    payload: &[u8],
+) -> io::Result<()> {
+    write_backend_frame(write_half, tag, payload).await?;
+    write_half.flush().await
 }
 
 pub(super) fn append_backend_frame(frame: &mut Vec<u8>, tag: u8, payload: &[u8]) -> io::Result<()> {

@@ -38,7 +38,7 @@ fn should_scope_the_response_child_to_terminal_io() {
             .with_error_events_to_status(false),
     );
     let result = rows();
-    let mut output = FailingFlush::default();
+    let mut output = FailingTerminalWrite::default();
 
     // Act
     let outcome = tracing::subscriber::with_default(subscriber, || {
@@ -53,7 +53,7 @@ fn should_scope_the_response_child_to_terminal_io() {
     // Assert
     let error = outcome.unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
-    assert_eq!(error.to_string(), "injected flush failure");
+    assert_eq!(error.to_string(), "injected terminal write failure");
     let statement = Some("pgwire.simple_query");
     let response = Some("pgwire.response.write");
     assert_eq!(
@@ -63,7 +63,6 @@ fn should_scope_the_response_child_to_terminal_io() {
             (DeliveryStep::Write(b'D'), statement),
             (DeliveryStep::Write(b'D'), statement),
             (DeliveryStep::Write(b'C'), response),
-            (DeliveryStep::Flush, response),
         ],
     );
     let spans = exported.lock().unwrap();
@@ -107,15 +106,15 @@ impl SpanExporter for Recorder {
 #[derive(Debug, PartialEq, Eq)]
 enum DeliveryStep {
     Write(u8),
-    Flush,
 }
 
+/// Accepts every frame but the terminal `CommandComplete`.
 #[derive(Default)]
-struct FailingFlush {
+struct FailingTerminalWrite {
     steps: Vec<(DeliveryStep, Option<&'static str>)>,
 }
 
-impl AsyncWrite for FailingFlush {
+impl AsyncWrite for FailingTerminalWrite {
     fn poll_write(
         mut self: Pin<&mut Self>,
         _context: &mut Context<'_>,
@@ -123,15 +122,17 @@ impl AsyncWrite for FailingFlush {
     ) -> Poll<io::Result<usize>> {
         self.steps
             .push((DeliveryStep::Write(bytes[0]), span_name()));
+        if bytes[0] == b'C' {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "injected terminal write failure",
+            )));
+        }
         Poll::Ready(Ok(bytes.len()))
     }
 
-    fn poll_flush(mut self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.steps.push((DeliveryStep::Flush, span_name()));
-        Poll::Ready(Err(io::Error::new(
-            io::ErrorKind::BrokenPipe,
-            "injected flush failure",
-        )))
+    fn poll_flush(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {

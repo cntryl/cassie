@@ -113,6 +113,33 @@ impl LaneProof {
         })
     }
 
+    /// Identifies this proof's decode: two proofs with equal keys decode
+    /// every row blob to the same lanes.
+    pub(super) fn cache_key(&self) -> Vec<u8> {
+        let mut key = Vec::with_capacity(self.prefix.len() + 24 * self.selected.len());
+        key.extend_from_slice(
+            &u32::try_from(self.prefix.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
+        key.extend_from_slice(&self.prefix);
+        for ((index, kind), name) in self.selected.iter().zip(self.names.iter()) {
+            key.extend_from_slice(&u32::try_from(*index).unwrap_or(u32::MAX).to_be_bytes());
+            match kind {
+                Kind::Integer { min, max } => {
+                    key.push(0);
+                    key.extend_from_slice(&min.to_be_bytes());
+                    key.extend_from_slice(&max.to_be_bytes());
+                }
+                Kind::Boolean => key.push(1),
+                Kind::Text { tag } => key.extend_from_slice(&[2, *tag]),
+            }
+            key.extend_from_slice(&u32::try_from(name.len()).unwrap_or(u32::MAX).to_be_bytes());
+            key.extend_from_slice(name.as_bytes());
+        }
+        key
+    }
+
     /// The stored names of the selected fields, in lane order.
     pub(super) fn names(&self) -> &std::sync::Arc<[String]> {
         &self.names

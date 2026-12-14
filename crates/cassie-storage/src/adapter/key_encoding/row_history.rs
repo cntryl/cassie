@@ -24,3 +24,45 @@ pub(in crate::adapter) fn is_authoritative_row_key(key: &[u8]) -> bool {
         .and_then(|suffix| suffix.get(size_of::<u64>()..))
         .is_some_and(|suffix| suffix.starts_with(b"\0r\0"))
 }
+
+/// The storage relation id of a heap row key, or `None` for any other key,
+/// including legacy document and column-store rows.
+pub(in crate::adapter) fn heap_row_relation(key: &[u8]) -> Option<u64> {
+    let relation = key
+        .strip_prefix(ROOT)?
+        .strip_prefix(b"\0")?
+        .strip_prefix(BASELINE)?
+        .strip_prefix(b"\0")?
+        .strip_prefix(FAMILY_ROW)?
+        .strip_prefix(b"\0")?
+        .get(..size_of::<u64>())?;
+    let relation = u64::from_be_bytes(relation.try_into().ok()?);
+    // Accept only the exact framing a heap row of this relation has.
+    key.starts_with(&super::row_prefix(relation))
+        .then_some(relation)
+}
+
+/// The bounds of the heap row key space: every heap row key `k` has
+/// `start <= k < end`.
+fn heap_row_space() -> (Vec<u8>, Vec<u8>) {
+    let mut start = Vec::with_capacity(ROOT.len() + BASELINE.len() + FAMILY_ROW.len() + 3);
+    for part in [ROOT, b"\0", BASELINE, b"\0", FAMILY_ROW, b"\0"] {
+        start.extend_from_slice(part);
+    }
+    let mut end = start.clone();
+    *end.last_mut().expect("framed prefix") += 1;
+    (start, end)
+}
+
+/// Whether `key` lies in the heap row key space.
+pub(in crate::adapter) fn is_heap_row_space_key(key: &[u8]) -> bool {
+    let (start, end) = heap_row_space();
+    start.as_slice() <= key && key < end.as_slice()
+}
+
+/// Whether the range `[start, end)` can hold a heap row; an empty `end`
+/// leaves the range unbounded above.
+pub(in crate::adapter) fn range_may_hold_heap_rows(start: &[u8], end: &[u8]) -> bool {
+    let (heap_start, heap_end) = heap_row_space();
+    start < heap_end.as_slice() && (end.is_empty() || end > heap_start.as_slice())
+}

@@ -453,6 +453,8 @@ pub use failure_points::{
 };
 mod fresh_documents;
 mod key_encoding;
+mod lane_cache;
+pub use lane_cache::{LaneCacheMetrics, DEFAULT_LANE_CACHE_MAX_BYTES};
 mod keys;
 #[doc(hidden)]
 pub use key_encoding::{

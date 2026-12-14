@@ -158,6 +158,7 @@ pub struct Midge {
     pub(super) vector_index_maintenance_metrics:
         super::vector_indexes::VectorIndexMaintenanceMetrics,
     value_hooks: OnceLock<StorageValueHooks>,
+    pub(super) lane_cache: super::lane_cache::LaneCache,
 }
 
 impl Drop for Midge {
@@ -337,6 +338,12 @@ impl Midge {
             storage_compaction_workers,
             "Opened Midge with effective storage worker limits"
         );
+        let publication = super::publication::PublicationCoordinator::default();
+        if writer_handoff_enabled
+            || write_policy == super::storage_config::WritePolicy::CloudBackground
+        {
+            publication.admit_shared_writers();
+        }
         Ok(Self {
             engine,
             native_memory_configuration,
@@ -349,7 +356,7 @@ impl Midge {
             default_database: default_database.into(),
             write_gates: Mutex::new(HashMap::new()),
             referential_write_gate: ReentrantMutex::new(()),
-            publication: super::publication::PublicationCoordinator::default(),
+            publication,
             query_scan_entries: AtomicU64::new(0),
             write_stall_clear_waits: AtomicUsize::new(0),
             graph_reference_reads: AtomicU64::new(0),
@@ -365,6 +372,7 @@ impl Midge {
             vector_index_maintenance_metrics:
                 super::vector_indexes::VectorIndexMaintenanceMetrics::default(),
             value_hooks: OnceLock::new(),
+            lane_cache: super::lane_cache::LaneCache::default(),
         })
     }
 
@@ -924,87 +932,8 @@ impl Midge {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-    use std::time::Duration;
-
-    use cntryl_midge::{OpenOptions, WriteOptions};
-
-    use super::Midge;
-    use crate::adapter::storage_config::WritePolicy;
-
-    #[test]
-    fn should_propagate_native_busy_when_an_owned_baseline_has_an_active_transaction() {
-        // Arrange
-        let midge = Arc::new(Midge::new_in_memory("postgres").unwrap());
-        let family = midge
-            .engine
-            .create_column_family("owned_shutdown_probe")
-            .unwrap();
-        let transaction = midge
-            .engine
-            .begin_tx(family.id(), cntryl_midge::TransactionMode::ReadWrite)
-            .unwrap();
-        assert_eq!(Arc::strong_count(&midge), 1);
-
-        // Act
-        let result = midge.shutdown_owned_for_test(Duration::from_secs(30));
-
-        // Assert
-        assert!(
-            matches!(result, Err(cntryl_midge::MidgeError::Busy(message))
-            if !message.starts_with("owned fixture shutdown requires exclusive adapter ownership"))
-        );
-        drop(transaction);
-    }
-
-    #[test]
-    fn should_bootstrap_a_fresh_cloud_backed_namespace() {
-        // Arrange
-        let cache =
-            std::env::temp_dir().join(format!("cassie-cloud-bootstrap-{}", uuid::Uuid::new_v4()));
-        let options = OpenOptions::cloud_simulated(&cache, "cassie-test", "bootstrap")
-            .build()
-            .expect("simulated cloud options");
-        let midge =
-            Midge::open_with_write_policy(options, "postgres", WritePolicy::CloudBackground, false)
-                .expect("open simulated cloud");
-
-        // Act
-        let layout = midge
-            .bootstrap_families()
-            .expect("bootstrap cloud families");
-
-        // Assert
-        let schema_tx = midge
-            .engine
-            .begin_tx(layout.schema.id(), cntryl_midge::TransactionMode::ReadOnly)
-            .expect("schema transaction");
-        assert_eq!(
-            schema_tx
-                .get(&crate::adapter::key_encoding::layout_marker_key())
-                .expect("read layout marker"),
-            Some(
-                crate::adapter::key_encoding::LAYOUT_MARKER_VALUE
-                    .to_vec()
-                    .into()
-            )
-        );
-        assert_eq!(midge.write_options_buffered(), WriteOptions::cloud_async());
-        drop(midge);
-        for attempt in 0..10 {
-            match std::fs::remove_dir_all(&cache) {
-                Ok(()) => break,
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::DirectoryNotEmpty && attempt < 9 =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(error) => panic!("remove cloud cache: {error}"),
-            }
-        }
-    }
-}
+#[path = "core/core_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "core/bootstrap_tests.rs"]

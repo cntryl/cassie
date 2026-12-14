@@ -16,10 +16,13 @@ use cassie_core::request::{
     DEFAULT_QUERY_MEMORY_BUDGET_BYTES,
 };
 
+#[path = "publication/change_epochs.rs"]
+mod change_epochs;
 #[cfg(any(test, feature = "storage-test-hooks"))]
 mod confirmation_test_hook;
 mod native_access;
 mod row_history;
+pub(super) use change_epochs::{ChangeEpochs, HeapChange};
 pub use row_history::RetainedRowHistory;
 pub(super) use row_history::{MutationKeys, PreparedKey};
 
@@ -76,6 +79,12 @@ pub(super) struct PublicationCoordinator {
     incomplete_retirements: Mutex<Vec<Arc<DatabasePublication>>>,
     native_access: native_access::NativeAccess,
     history_budgets: OnceLock<HistoryBudgets>,
+    /// Outlives each family's publication gate, which is recreated on
+    /// demand: a fresh tracker would vouch for rows it never saw change.
+    epochs: Mutex<HashMap<cntryl_midge::ColumnFamilyId, Arc<ChangeEpochs>>>,
+    /// Another process may write this storage, outside every family's
+    /// publication order.
+    shared_writers: AtomicBool,
 }
 
 impl PublicationCoordinator {
@@ -92,6 +101,7 @@ impl PublicationCoordinator {
             recovery_required: Arc::clone(&self.recovery_required),
             retiring: AtomicBool::new(false),
             row_history: row_history::RowHistory::new(history.per_family, &history.aggregate),
+            epochs: self.epochs(family),
         });
         families.insert(family, Arc::downgrade(&gate));
         gate
@@ -107,8 +117,34 @@ impl PublicationCoordinator {
             return open();
         }
         let publication = self.family(family);
-        self.native_access
-            .open_writable(family, &publication.retiring, open)
+        let opened = self
+            .native_access
+            .open_writable(family, &publication.retiring, open)?;
+        publication.epochs.disable();
+        Ok(opened)
+    }
+
+    /// The heap change tracker of `family`, kept for the process lifetime.
+    pub(super) fn epochs(&self, family: cntryl_midge::ColumnFamilyId) -> Arc<ChangeEpochs> {
+        let mut epochs = self.epochs.lock();
+        let tracker = epochs.entry(family).or_insert_with(|| {
+            let tracker = ChangeEpochs::default();
+            if self.shared_writers.load(Ordering::Acquire) {
+                tracker.disable();
+            }
+            Arc::new(tracker)
+        });
+        Arc::clone(tracker)
+    }
+
+    /// Declares that other processes may write this storage, so no family
+    /// can vouch for an unchanged relation.
+    pub(super) fn admit_shared_writers(&self) {
+        let epochs = self.epochs.lock();
+        self.shared_writers.store(true, Ordering::Release);
+        for tracker in epochs.values() {
+            tracker.disable();
+        }
     }
 
     // The caller holds this family publication gate through logical retirement.
@@ -120,6 +156,9 @@ impl PublicationCoordinator {
     ) -> Result<DatabaseRetirement<'a>, CassieError> {
         self.native_access
             .begin_retirement(family, &publication.retiring, database)?;
+        // Retirement drops rows outside any publication, and a recreated
+        // family may reuse this id: stop vouching for its relations.
+        publication.epochs.disable();
         Ok(DatabaseRetirement {
             publication,
             registry_retired: false,
@@ -227,6 +266,7 @@ pub(super) struct DatabasePublication {
     recovery_required: Arc<AtomicBool>,
     retiring: AtomicBool,
     pub(super) row_history: row_history::RowHistory,
+    pub(super) epochs: Arc<ChangeEpochs>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -354,17 +394,30 @@ impl DatabasePublication {
         .map_err(CassieError::from)
     }
 
+    /// Publishes a commit without row writes; `heap_ranges` when it deleted
+    /// key ranges, which may hold any relation's rows.
     pub(super) fn publish_current(
         &self,
+        heap_ranges: bool,
         operation: impl FnOnce() -> Result<(), cntryl_midge::MidgeError>,
     ) -> Result<(), AdapterCommitError> {
         let controls = CURRENT_CONTROLS.with(|slot| slot.borrow().clone());
-        self.publish_with_wait_observer(controls.as_ref(), operation, observe_publication_boundary)
+        self.publish_with_wait_observer(
+            controls.as_ref(),
+            || {
+                let _in_flight = heap_ranges.then(|| self.epochs.begin([HeapChange::Family]));
+                operation()
+            },
+            observe_publication_boundary,
+        )
     }
 
+    /// Publishes row writes `keys`, and `heap_ranges` when the transaction
+    /// also deleted key ranges, which may hold any relation's rows.
     pub(super) fn publish_rows_current(
         &self,
         keys: MutationKeys,
+        heap_ranges: bool,
         operation: impl FnOnce() -> Result<(), cntryl_midge::MidgeError>,
     ) -> Result<(), AdapterCommitError> {
         let controls = CURRENT_CONTROLS.with(|slot| slot.borrow().clone());
@@ -373,6 +426,7 @@ impl DatabasePublication {
         self.publish_controlled(
             controls.as_ref(),
             || {
+                let _in_flight = self.epochs.begin(keys.heap_changes(heap_ranges));
                 let result = self.row_history.publish(keys, operation);
                 #[cfg(any(test, feature = "storage-test-hooks"))]
                 if row_write && result.is_ok() {

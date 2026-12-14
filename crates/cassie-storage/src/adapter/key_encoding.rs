@@ -19,7 +19,9 @@ mod object_comments;
 mod role_object_grants;
 #[path = "key_encoding/row_history.rs"]
 mod row_history;
-pub(super) use row_history::is_authoritative_row_key;
+pub(super) use row_history::{
+    heap_row_relation, is_authoritative_row_key, is_heap_row_space_key, range_may_hold_heap_rows,
+};
 #[path = "key_encoding/time_series.rs"]
 mod time_series;
 #[path = "key_encoding/vector.rs"]

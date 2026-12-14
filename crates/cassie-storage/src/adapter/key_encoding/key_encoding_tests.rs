@@ -401,3 +401,29 @@ fn should_agree_with_the_suffix_builder_on_row_id_visibility() {
     // Assert
     assert_eq!(mismatches, 0);
 }
+
+#[test]
+fn should_read_the_relation_of_heap_row_keys_only() {
+    // Arrange
+    let keys = [
+        (row_key(7, "id-1"), Some(7)),
+        (row_key(256, ""), Some(256)),
+        (row_key(u64::MAX, "\0"), Some(u64::MAX)),
+        (column_store_row_key(7, "id-1"), None),
+        (doc_key("events", "id-1"), None),
+        (row_prefix(7)[..4].to_vec(), None),
+    ];
+
+    // Act
+    let relations = keys
+        .iter()
+        .map(|(key, _)| heap_row_relation(key))
+        .collect::<Vec<_>>();
+
+    // Assert
+    let expected = keys
+        .iter()
+        .map(|(_, relation)| *relation)
+        .collect::<Vec<_>>();
+    assert_eq!(relations, expected);
+}

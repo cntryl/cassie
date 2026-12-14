@@ -46,6 +46,21 @@ impl LanePage {
         }
     }
 
+    /// A page of finished `lanes`, each `rows` long, and its charge.
+    pub(super) fn from_lanes(
+        fields: std::sync::Arc<[String]>,
+        lanes: Vec<RawLanes>,
+        rows: usize,
+        memory: QueryMemoryReservation,
+    ) -> Self {
+        Self {
+            fields,
+            lanes,
+            rows,
+            _memory: memory,
+        }
+    }
+
     /// The stored names of the selected fields, in lane order.
     #[must_use]
     pub fn fields(&self) -> &[String] {
@@ -109,7 +124,7 @@ impl MidgeRowCursor {
         };
         let result = match &resolved {
             lane_proof::LaneSelection::Proven(proof) => {
-                self.read_lanes(midge, limit, controls, proof)
+                self.read_lanes_cached(midge, limit, controls, proof)
             }
             _ => Ok(None),
         };
@@ -117,7 +132,7 @@ impl MidgeRowCursor {
         result
     }
 
-    fn read_lanes(
+    pub(super) fn read_lanes(
         &mut self,
         midge: &Midge,
         limit: usize,

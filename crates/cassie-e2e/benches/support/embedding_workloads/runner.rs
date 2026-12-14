@@ -5,10 +5,11 @@
 //! the ingested data directory with a fresh Cassie instance, so its counters and peak
 //! accounted query memory belong to that configuration alone.
 
-use std::fmt::Write;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use sha2::{Digest, Sha256};
 
 use cassie::app::{Cassie, CassieError, StorageRetryKind};
 use cassie::config::{
@@ -20,10 +21,70 @@ use serde_json::{json, Value as Json};
 use crate::embedding_workloads::ground_truth::{distance, recall_at_k, Metric, Truth};
 use crate::embedding_workloads::manifest::{IndexTuning, Manifest};
 use crate::embedding_workloads::product_selection::Configuration;
-use crate::embedding_workloads::statistics::{mean, percentile};
+use crate::embedding_workloads::statistics::{fallback_rate, mean, percentile};
 use crate::loader::{Workload, SPLITS};
 
-const TABLE: &str = "embedding_docs";
+#[path = "post_index_update.rs"]
+mod post_index_update;
+use post_index_update::{ordinals, BatchRows, Memory, Stats as PostIndexUpdateStats, TABLE};
+
+struct PostIndexUpdatePlan {
+    batch_rows: BatchRows,
+    ordinals: Vec<usize>,
+    vectors: Vec<Vec<f32>>,
+    vector_sha256: String,
+    updated_workload: Workload,
+}
+
+fn post_index_update_plan(workload: &Workload, batch_rows: BatchRows) -> PostIndexUpdatePlan {
+    let ordinals = ordinals(workload.document_ids.len());
+    let mut documents = workload.documents.clone();
+    let mut vectors = Vec::with_capacity(ordinals.len());
+    for ordinal in &ordinals {
+        let start = ordinal * workload.dimensions;
+        let updated: Vec<f32> = workload
+            .document(*ordinal)
+            .iter()
+            .map(|value| -*value)
+            .collect();
+        documents[start..start + workload.dimensions].copy_from_slice(&updated);
+        vectors.push(updated);
+    }
+    let mut hasher = Sha256::new();
+    for value in vectors.iter().flatten() {
+        hasher.update(value.to_le_bytes());
+    }
+    let vector_sha256 = crate::embedding_workloads::vector_file::hex(&hasher.finalize());
+    let mut hasher = Sha256::new();
+    for value in &documents {
+        hasher.update(value.to_le_bytes());
+    }
+    let documents_sha256 = crate::embedding_workloads::vector_file::hex(&hasher.finalize());
+    let updated_workload = Workload {
+        model_key: workload.model_key.clone(),
+        model_stem: workload.model_stem.clone(),
+        model_id: workload.model_id.clone(),
+        model_revision: workload.model_revision.clone(),
+        set: workload.set.clone(),
+        dimensions: workload.dimensions,
+        documents,
+        document_ids: workload.document_ids.clone(),
+        queries: workload.queries.clone(),
+        query_ids: workload.query_ids.clone(),
+        tuning_count: workload.tuning_count,
+        documents_sha256,
+        queries_sha256: workload.queries_sha256.clone(),
+        dir: workload.dir.clone(),
+    };
+    PostIndexUpdatePlan {
+        batch_rows,
+        ordinals,
+        vectors,
+        vector_sha256,
+        updated_workload,
+    }
+}
+
 const WARMUP_QUERIES: usize = 5;
 const INGEST_BATCH: usize = 1_000;
 const INGEST_STALL_ATTEMPTS: u32 = 400;
@@ -64,33 +125,52 @@ pub struct IndexPlan {
     pub options: String,
 }
 
-fn runtime_config(dimensions: usize, query_memory_budget_bytes: usize) -> CassieRuntimeConfig {
-    let mut config = CassieRuntimeConfig::from_env().expect("benchmark runtime config");
+fn open(dir: &Path, dimensions: usize, memory_budget: usize) -> Result<(Cassie, Memory), String> {
+    let mut config = CassieRuntimeConfig::from_env().map_err(|error| error.to_string())?;
     config.embeddings = EmbeddingsRuntimeConfig::Local(LocalRuntimeConfig {
         model: "deterministic-bench".to_string(),
         dimensions,
     });
-    config.limits.query_memory_budget_bytes = query_memory_budget_bytes;
+    config.limits.query_memory_budget_bytes = memory_budget;
     // Index builds at 100k documents exceed the 30 s default deadline on a shared machine.
     config.limits.query_timeout_ms = 0;
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();
-    config
-}
-
-fn open(dir: &Path, dimensions: usize, memory_budget: usize) -> Result<Cassie, String> {
-    let cassie =
-        Cassie::new_with_data_dir_and_config(dir, runtime_config(dimensions, memory_budget))
-            .map_err(|error| format!("open {}: {error}", dir.display()))?;
+    let configured = config.storage_memory_budget_bytes;
+    let cassie = Cassie::new_local_with_data_dir_and_config(dir, config)
+        .map_err(|error| format!("open {}: {error}", dir.display()))?;
     cassie
         .startup()
         .map_err(|error| format!("startup {}: {error}", dir.display()))?;
-    Ok(cassie)
+    let native = cassie.midge.native_memory_configuration();
+    let limits = cassie.runtime().limits();
+    if native.mode != "local"
+        || configured.is_some_and(|bytes| bytes != native.total)
+        || limits.query_memory_budget_bytes != memory_budget
+    {
+        return Err(format!(
+            "storage budget {configured:?}, actual {native:?}, query budget {memory_budget}, actual {}",
+            limits.query_memory_budget_bytes
+        ));
+    }
+    let memory = Memory {
+        configured_storage_memory_budget_bytes: configured,
+        native_memory_configuration: native.clone(),
+        query_memory_budget_bytes: limits.query_memory_budget_bytes,
+        shared_query_memory_budget_bytes: limits.shared_query_memory_budget_bytes,
+    };
+    Ok((cassie, memory))
 }
 
 fn run_sql(cassie: &Cassie, sql: &str) -> Result<cassie::executor::QueryResult, String> {
     cassie
         .execute_sql(&cassie.create_session("root", None), sql, Vec::new())
-        .map_err(|error| format!("{}: {error}", sql.chars().take(160).collect::<String>()))
+        .map_err(|error| {
+            format!(
+                "{}: SQLSTATE {}: {error}",
+                sql.chars().take(160).collect::<String>(),
+                error.sql_state()
+            )
+        })
 }
 
 fn literal(vector: &[f32]) -> String {
@@ -168,7 +248,7 @@ fn build_base(workload: &Workload, options: &RunOptions) -> Result<(PathBuf, f64
         .join(format!("{}-{}-base", workload.model_key, workload.set));
     let _ = std::fs::remove_dir_all(&base);
     let started = Instant::now();
-    let cassie = open(
+    let (cassie, _) = open(
         &base,
         workload.dimensions,
         options.query_memory_budget_bytes,
@@ -316,13 +396,13 @@ impl Counters {
     }
 }
 
-struct QueryOutcome {
-    query: usize,
-    micros: f64,
-    recall: f64,
-    served_by_ann: bool,
-    candidates: u64,
-    reasons: Vec<String>,
+pub(super) struct QueryOutcome {
+    pub(super) query: usize,
+    pub(super) micros: f64,
+    pub(super) recall: f64,
+    pub(super) served_by_ann: bool,
+    pub(super) candidates: u64,
+    pub(super) reasons: Vec<String>,
 }
 
 fn query_sql(workload: &Workload, query: usize, metric: Metric, filter: Option<&str>) -> String {
@@ -393,33 +473,39 @@ impl Measurement<'_> {
     }
 }
 
-struct RowContext<'a> {
-    workload: &'a Workload,
-    metric: Metric,
-    algorithm: &'a str,
-    point: &'a str,
-    options: &'a str,
-    build_ms: f64,
-    index_artifact_bytes: u64,
-    index_dir_growth_bytes: u64,
-    peak_memory_bytes: u64,
+pub(super) struct RowContext<'a> {
+    pub(super) workload: &'a Workload,
+    pub(super) metric: Metric,
+    pub(super) algorithm: &'a str,
+    pub(super) point: &'a str,
+    pub(super) options: &'a str,
+    pub(super) build_ms: f64,
+    pub(super) index_artifact_bytes: u64,
+    pub(super) index_dir_growth_bytes: u64,
+    pub(super) peak_memory_bytes: u64,
+    pub(super) post_index_update: &'a PostIndexUpdateStats,
 }
 
 /// One (filter, split) cell of a configuration.
-struct Cell {
-    filter: &'static str,
-    selectivity: Option<u32>,
-    subset_size: usize,
-    split: String,
-    plan: String,
-    outcomes: Vec<QueryOutcome>,
+pub(super) struct Cell {
+    pub(super) filter: &'static str,
+    pub(super) selectivity: Option<u32>,
+    pub(super) subset_size: usize,
+    pub(super) split: String,
+    pub(super) plan: String,
+    pub(super) outcomes: Vec<QueryOutcome>,
 }
 
 fn lossy(value: usize) -> f64 {
     f64::from(u32::try_from(value).unwrap_or(u32::MAX))
 }
 
-fn summarize(context: &RowContext<'_>, cell: &Cell, kind: &str, group: &[&QueryOutcome]) -> Json {
+pub(super) fn summarize(
+    context: &RowContext<'_>,
+    cell: &Cell,
+    kind: &str,
+    group: &[&QueryOutcome],
+) -> Json {
     let micros: Vec<f64> = group.iter().map(|o| o.micros).collect();
     let recalls: Vec<f64> = group.iter().map(|o| o.recall).collect();
     let total_seconds: f64 = micros.iter().sum::<f64>() / 1e6;
@@ -432,8 +518,7 @@ fn summarize(context: &RowContext<'_>, cell: &Cell, kind: &str, group: &[&QueryO
         *reasons.entry(reason.clone()).or_default() += 1;
     }
     let count = lossy(group.len());
-    let total = lossy(cell.outcomes.len());
-    json!({
+    let mut report = json!({
         "model": context.workload.model_key,
         "set": context.workload.set,
         "documents": context.workload.document_ids.len(),
@@ -450,7 +535,7 @@ fn summarize(context: &RowContext<'_>, cell: &Cell, kind: &str, group: &[&QueryO
         "counts_as_ann_evidence": kind == "ann",
         "queries": group.len(),
         "queries_in_group": cell.outcomes.len(),
-        "fallback_rate": if kind == "ann" { 1.0 - count / total } else { count / total },
+        "fallback_rate": fallback_rate(kind, group.len(), cell.outcomes.len()),
         "recall_at_20_mean": mean(&recalls),
         "recall_at_20_min": recalls.iter().copied().fold(f64::INFINITY, f64::min),
         "latency_p50_us": percentile(&micros, 50),
@@ -470,7 +555,9 @@ fn summarize(context: &RowContext<'_>, cell: &Cell, kind: &str, group: &[&QueryO
             "candidates": o.candidates,
             "reasons": o.reasons,
         })).collect::<Vec<_>>(),
-    })
+    });
+    post_index_update::attach(&mut report, context.post_index_update);
+    report
 }
 
 fn explain(cassie: &Cassie, sql: &str) -> String {
@@ -489,8 +576,7 @@ struct IndexStats {
     artifact_bytes: u64,
 }
 
-/// Builds the vector index (timed, outside every measured query). Falls back to an L2
-/// index, noted in the options text, when the algorithm does not serve `metric`.
+/// Builds the requested vector index outside every measured query.
 fn build_index(
     cassie: &Cassie,
     plan: Option<&IndexPlan>,
@@ -503,27 +589,8 @@ fn build_index(
             artifact_bytes: 0,
         });
     };
-    let mut options = plan.options.clone();
-    let sql = |metric_name: &str| {
-        format!(
-            "CREATE INDEX {TABLE}_vec ON {TABLE} USING vector (embedding) WITH (source_field = content, metric = {metric_name}, {})",
-            plan.options
-        )
-    };
     let started = Instant::now();
-    if let Err(error) = run_sql(cassie, &sql(metric.name())) {
-        eprintln!(
-            "embedding_workloads: {} index with metric {} unsupported ({error}); building l2 so queries show the labelled fallback",
-            plan.algorithm,
-            metric.name()
-        );
-        run_sql(cassie, &sql("l2"))?;
-        let _ = write!(
-            options,
-            " [metric {} unsupported by this index; l2 index built]",
-            metric.name()
-        );
-    }
+    post_index_update::create_index(cassie, metric.name(), &plan.options)?;
     let build_ms = started.elapsed().as_secs_f64() * 1e3;
     let artifact_bytes = cassie
         .midge
@@ -532,7 +599,7 @@ fn build_index(
             footprint["total_bytes"].as_u64().unwrap_or(0)
         });
     Ok(IndexStats {
-        options,
+        options: plan.options.clone(),
         build_ms,
         artifact_bytes,
     })
@@ -540,6 +607,11 @@ fn build_index(
 
 type TruthMap = std::collections::BTreeMap<String, Vec<Truth>>;
 type QuerySets = [(String, Vec<usize>)];
+
+struct QueryEvidence<'a> {
+    truths: &'a TruthMap,
+    query_sets: &'a QuerySets,
+}
 
 fn measure_cells(
     measurement: &Measurement<'_>,
@@ -561,7 +633,9 @@ fn measure_cells(
             .take(warm.len())
             .cloned()
             .collect();
-        measurement.run(&warm, &warm_truth, column)?;
+        measurement
+            .run(&warm, &warm_truth, column)
+            .map_err(|error| format!("phase=warmup filter={filter}: {error}"))?;
     }
     let mut cells = Vec::new();
     for (filter, selectivity) in FILTERS {
@@ -570,8 +644,9 @@ fn measure_cells(
             workload.tenant_subset(s).len()
         });
         for (split, queries) in query_sets {
-            let outcomes =
-                measurement.run(queries, &truths[&format!("{filter}:{split}")], column)?;
+            let outcomes = measurement
+                .run(queries, &truths[&format!("{filter}:{split}")], column)
+                .map_err(|error| format!("phase=measure filter={filter} split={split}: {error}"))?;
             let plan = explain(
                 measurement.cassie,
                 &query_sql(workload, queries[0], measurement.metric, column),
@@ -595,8 +670,8 @@ fn run_configuration(
     base: &Path,
     metric: Metric,
     plan: Option<&IndexPlan>,
-    truths: &TruthMap,
-    query_sets: &QuerySets,
+    post_index_update: &PostIndexUpdatePlan,
+    evidence: &QueryEvidence<'_>,
 ) -> Result<Vec<Json>, String> {
     let name = plan.map_or_else(
         || "exact".to_string(),
@@ -608,16 +683,44 @@ fn run_configuration(
         workload.set,
         metric.name()
     ));
+    let label = format!(
+        "model={} set={} metric={} algorithm={name}",
+        workload.model_key,
+        workload.set,
+        metric.name()
+    );
     let _ = std::fs::remove_dir_all(&work);
-    copy_dir(base, &work)?;
+    copy_dir(base, &work).map_err(|error| format!("{label} phase=copy: {error}"))?;
     let before_bytes = dir_bytes(&work);
-    let cassie = open(
+    let (cassie, memory) = open(
         &work,
         workload.dimensions,
         options.query_memory_budget_bytes,
-    )?;
-    let stats = build_index(&cassie, plan, metric)?;
+    )
+    .map_err(|error| format!("{label} phase=open: {error}"))?;
+    let label = format!(
+        "{label} query_bytes={} native_bytes={} transaction_pool_bytes={}",
+        memory.query_memory_budget_bytes,
+        memory.native_memory_configuration.total,
+        memory.native_memory_configuration.transaction_pool
+    );
+    let stats = build_index(&cassie, plan, metric)
+        .map_err(|error| format!("{label} phase=build_index: {error}"))?;
     let growth = dir_bytes(&work).saturating_sub(before_bytes);
+    let execution = post_index_update::run(
+        &cassie,
+        &post_index_update.ordinals,
+        &post_index_update.vectors,
+        post_index_update.batch_rows,
+    )
+    .map_err(|error| format!("{label} {error}"))?;
+    let update_stats = PostIndexUpdateStats {
+        document_count: workload.document_ids.len(),
+        execution,
+        memory,
+        vector_sha256: post_index_update.vector_sha256.clone(),
+        updated_documents_sha256: workload.documents_sha256.clone(),
+    };
     let measurement = Measurement {
         cassie: &cassie,
         workload,
@@ -625,7 +728,8 @@ fn run_configuration(
         indexed: plan.is_some(),
         recall_only: options.recall_only,
     };
-    let cells = measure_cells(&measurement, truths, query_sets)?;
+    let cells = measure_cells(&measurement, evidence.truths, evidence.query_sets)
+        .map_err(|error| format!("{label} {error}"))?;
     let context = RowContext {
         workload,
         metric,
@@ -636,6 +740,7 @@ fn run_configuration(
         index_artifact_bytes: stats.artifact_bytes,
         index_dir_growth_bytes: growth,
         peak_memory_bytes: counter(&cassie.metrics(), "query", "peak_accounted_memory_bytes"),
+        post_index_update: &update_stats,
     };
     let mut rows = Vec::new();
     for cell in &cells {
@@ -670,6 +775,7 @@ fn run_metric(
     options: &RunOptions,
     base: &Path,
     metric: Metric,
+    post_index_update: &PostIndexUpdatePlan,
     query_sets: &[(String, Vec<usize>)],
 ) -> Result<(Vec<Json>, f64), String> {
     let k = manifest.ground_truth.k;
@@ -691,6 +797,10 @@ fn run_metric(
         }
     }
     let truth_seconds = started.elapsed().as_secs_f64();
+    let evidence = QueryEvidence {
+        truths: &truths,
+        query_sets,
+    };
     let mut rows = Vec::new();
     let plans = index_plans(
         workload.document_ids.len(),
@@ -706,7 +816,13 @@ fn run_metric(
         }
     {
         rows.extend(run_configuration(
-            workload, options, base, metric, None, &truths, query_sets,
+            workload,
+            options,
+            base,
+            metric,
+            None,
+            post_index_update,
+            &evidence,
         )?);
     }
     let selected_plans: Vec<IndexPlan> = match options.product_configuration {
@@ -744,11 +860,21 @@ fn run_metric(
             base,
             metric,
             Some(plan),
-            &truths,
-            query_sets,
+            post_index_update,
+            &evidence,
         )?);
     }
     Ok((rows, truth_seconds))
+}
+
+fn configured_batch_rows() -> Result<BatchRows, String> {
+    const KEY: &str = "CASSIE_BENCH_EMBEDDING_UPDATE_BATCH_ROWS";
+    let value = match std::env::var(KEY) {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(format!("{KEY}: {error}")),
+    };
+    BatchRows::parse(value.as_deref()).map_err(|error| format!("{KEY}: {error}"))
 }
 
 /// Runs every configuration for one verified workload and returns the result document.
@@ -771,7 +897,14 @@ pub fn run_workload(
                 .map(|queries| ((*split).to_string(), queries))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let (base, ingest_seconds) = build_base(workload, options)?;
+    let batch_rows = configured_batch_rows()?;
+    let (base, ingest_seconds) = build_base(workload, options).map_err(|error| {
+        format!(
+            "model={} set={} phase=build_base: {error}",
+            workload.model_key, workload.set
+        )
+    })?;
+    let post_index_update = post_index_update_plan(workload, batch_rows);
     let mut rows = Vec::new();
     let mut truth_seconds = 0.0;
     for metric_name in manifest
@@ -785,8 +918,15 @@ pub fn run_workload(
         } else {
             Metric::L2
         };
-        let (metric_rows, metric_truth_seconds) =
-            run_metric(manifest, workload, options, &base, metric, &query_sets)?;
+        let (metric_rows, metric_truth_seconds) = run_metric(
+            manifest,
+            &post_index_update.updated_workload,
+            options,
+            &base,
+            metric,
+            &post_index_update,
+            &query_sets,
+        )?;
         truth_seconds += metric_truth_seconds;
         rows.extend(metric_rows);
     }

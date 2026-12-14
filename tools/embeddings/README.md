@@ -47,8 +47,10 @@ target/embeddings/venv/bin/python tools/embeddings/generate.py \
 ```
 
 Pass `--threads N` (and `OMP_NUM_THREADS=N`) to cap the torch CPU threads on a shared
-machine. Thread count can change the last bits of the vectors, so a regenerated set records
-its own checksums.
+machine. `--device` accepts `cpu` (the default) or an available accelerator such as `cuda`.
+Thread count, device, and library versions can change the last bits of the vectors, so a regenerated
+set records its own checksums. When regenerating only one model on a different device, pass
+`--models <model>` and `--update-manifest` so the other model's recorded files remain intact.
 
 Expected cost on a 10-core Apple-silicon laptop CPU (device `cpu`): about 3.5 minutes for
 `bge-small` and 5 to 6 minutes for `bge-base` per 10k documents, so roughly 35 and 60
@@ -81,6 +83,68 @@ results, including per-query recall and latency, are written to
 `target/embeddings/results/*.json`. ANN rows and exact or exact-fallback rows are reported
 separately and exact fallbacks never count as ANN evidence. Peak query memory is the
 process peak of one configuration (index plus metric), shared by its filter rows.
+
+The JSON and console `fallback_rate` is zero for a requested `exact` search. For an
+indexed configuration it is the fraction of queries in the filter and split that used
+exact search. Both `ann` and `exact_fallback` rows report that same fraction. A plan that
+uses exact search for every query reports one, even when no ANN execution was attempted.
+
+### Post-index maintenance
+
+Each configuration starts from a fresh copy of the same local-disk base. After index
+creation (or immediately for exact search), before warmup, the runner negates an evenly
+spaced 1% of document vectors. It rounds the count up and includes both endpoints when
+selecting more than one row. The runner commits sequential SQL `UPDATE` batches over the
+original ordinal-string `_id` keys. The default cap is 25 rows. Set
+`CASSIE_BENCH_EMBEDDING_UPDATE_BATCH_ROWS` to an integer from 1 through 500 to select a
+different fixed cap. Keep the cap and memory budgets identical across algorithms in a
+comparison. At 100k, 25 means 40 statements and 500 means two. Bulk HNSW maintenance can
+rebuild the graph, while IVFFlat can refresh every membership even for a small change.
+Changing the cap changes the work. There is no adaptive retry or index removal.
+A failed index build stops the run with its SQLSTATE and original error. The runner
+never substitutes another metric. A query against a successfully built index can still
+take the planner's labelled exact fallback.
+
+Each row's `post_index_update` object records the selection, document count, target and
+actual fractions, verified `row_count`, `batch_row_cap`, `batch_count`, and `elapsed_ms`.
+This time sums execution of the committed statements including `RETURNING _id, embedding`.
+SQL construction and verification are outside the timer. Every batch must return each
+requested ID exactly once with its exact replacement components, in any order. A failure
+identifies the configuration, phase and affected batch and stops the run. Build, warmup
+and measured queries remain separate. The exact top-20 oracle uses the same updated
+in-memory corpus. Retain `vector_sha256` and `updated_documents_sha256` alongside the
+original model revision, document and query hashes. Keep CPU regenerations with different
+hashes separate from the pinned results.
+
+The runner records the requested native storage budget (null for automatic sizing),
+Midge's actual local configuration including its transaction pool, and effective query
+limits under `post_index_update.memory`. The query budget and the native storage budget
+are independent. Midge can spill local transaction operations when its resident pool
+fills. A small batch alone does not guarantee admission. These are **trial settings** for
+a single model, metric and tuning point, with one query per split. They do not establish
+successful spill, recall or latency qualification. Repeat with all three algorithms
+using the same settings and separate output directories.
+
+```sh
+# Use the manifest-verified files under target/embeddings.
+CASSIE_BENCH_EMBEDDING_WORKLOADS=1 CASSIE_BENCH_EMBEDDING_SETS=10k \
+  CASSIE_BENCH_EMBEDDING_MODELS=bge-base CASSIE_BENCH_EMBEDDING_METRICS=cosine \
+  CASSIE_BENCH_EMBEDDING_ALGORITHMS=ivfflat CASSIE_BENCH_EMBEDDING_TUNING_POINTS=1 \
+  CASSIE_BENCH_EMBEDDING_QUERY_LIMIT=1 CASSIE_STORAGE_MEMORY_BUDGET_BYTES=67108864 \
+  CASSIE_BENCH_EMBEDDING_QUERY_MEMORY_BUDGET_BYTES=34359738368 \
+  cargo bench --locked -p cassie-e2e --bench tier5_embedding_workloads
+# For 100k use CASSIE_BENCH_EMBEDDING_SETS=100k and CASSIE_STORAGE_MEMORY_BUDGET_BYTES=536870912.
+# To test two bulk commits at 100k also set CASSIE_BENCH_EMBEDDING_UPDATE_BATCH_ROWS=500.
+```
+
+For an exact-versus-ANN p95 comparison, use an otherwise idle machine and run at least five
+independent exact/ANN pairs for the same corpus, model, metric, filter, tuning point, and held-out
+query IDs. Start a fresh runner process for each side of a pair, keep each process's work/results
+directory separate, and alternate which side runs first between pairs. Retain every raw JSON file.
+Report each pair's p95 and the paired ANN-minus-exact p95 difference. Estimate a 95% interval with
+10,000 paired bootstrap resamples: resample run pairs and held-out query IDs, using the same
+resampled IDs for exact and ANN within each pair. Claim an ANN p95 improvement only when the
+interval's upper bound is below zero; retain noisy or mixed outcomes as inconclusive.
 
 ## Synthetic control and tuning points
 

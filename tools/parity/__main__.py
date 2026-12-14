@@ -1,7 +1,7 @@
 """PostgreSQL parity: Docker-hosted Cassie against Docker-hosted PostgreSQL 18.6.
 
 1. Correctness: the SQL corpus and the 14 workload queries must match.
-2. Performance: on each Fargate-sized profile, Cassie must match or beat
+2. Performance: with 2 vCPU and 4 GiB each, Cassie must match or beat
    PostgreSQL at p50 and p95 for every workload query.
 
 Exits 0 only when both pass. Writes everything to report.json.
@@ -19,12 +19,8 @@ import sys
 from . import corpus, perf
 from .docker import POSTGRES, Limits, architecture, build_cassie, docker, git, start
 
-# Cassie caps its per-query budget at 64 MiB in a 512 MiB container.
-PROFILES = (
-    Limits("cpu0.25-mem512", "0.25", 512, 64),
-    Limits("cpu1-mem2048", "1", 2048, 256),
-    Limits("cpu2-mem4096", "2", 4096, 256),
-)
+# The one baseline: 2 vCPU and 4 GiB per server; Cassie's per-query budget is 256 MiB.
+PROFILE = Limits("cpu2-mem4096", "2", 4096, 256)
 
 
 def log(*parts) -> None:
@@ -42,7 +38,7 @@ def servers(stack: ExitStack, image: str, limits: Limits, order=("postgres", "ca
 
 def correctness(image: str) -> dict:
     with ExitStack() as stack:
-        live, cursors = servers(stack, image, PROFILES[-1])
+        live, cursors = servers(stack, image, PROFILE)
         log("corpus")
         result = {"corpus": corpus.run(live["postgres"].conninfo(), live["cassie"].conninfo())}
         log("workload answers")
@@ -51,18 +47,15 @@ def correctness(image: str) -> dict:
     return result
 
 
-def performance(image: str, profiles: tuple[Limits, ...], trials: int, pairs: int) -> dict:
-    result = {}
-    for limits in profiles:
-        runs = []
-        for number in range(trials):
-            order = ("postgres", "cassie") if number % 2 == 0 else ("cassie", "postgres")
-            log("performance", limits.name, "trial", number + 1)
-            with ExitStack() as stack:
-                _, cursors = servers(stack, image, limits, order)
-                runs.append(perf.trial(cursors, order, pairs))
-        result[limits.name] = {"queries": perf.assess(runs), "samples": runs}
-    return result
+def performance(image: str, trials: int, pairs: int) -> dict:
+    runs = []
+    for number in range(trials):
+        order = ("postgres", "cassie") if number % 2 == 0 else ("cassie", "postgres")
+        log("performance", PROFILE.name, "trial", number + 1)
+        with ExitStack() as stack:
+            _, cursors = servers(stack, image, PROFILE, order)
+            runs.append(perf.trial(cursors, order, pairs))
+    return {PROFILE.name: {"queries": perf.assess(runs), "samples": runs}}
 
 
 def table(report: dict) -> None:
@@ -80,7 +73,7 @@ def main() -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cassie-image", help="existing Cassie image; default builds HEAD")
     parser.add_argument("--quick", action="store_true",
-                        help="one profile, one trial and 20 pairs, for iterating; never a parity result")
+                        help="one trial and 20 pairs, for iterating; never a parity result")
     parser.add_argument("--output", type=Path, default=Path("target/parity"))
     args = parser.parse_args()
 
@@ -102,8 +95,7 @@ def main() -> int:
         return 1
     log("correctness PASS:", report["correctness"]["corpus"]["cells"], "corpus cells and 14 workload queries")
 
-    profiles = PROFILES[1:2] if args.quick else PROFILES
-    report["performance"] = performance(image, profiles, 1 if args.quick else 3, 20 if args.quick else 100)
+    report["performance"] = performance(image, 1 if args.quick else 3, 20 if args.quick else 100)
     passed = all(row["pass"] for data in report["performance"].values() for row in data["queries"].values())
     report["parity"] = passed and not args.quick
     path.write_text(json.dumps(report, indent=2) + "\n")

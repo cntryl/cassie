@@ -91,10 +91,13 @@ impl Anchor {
         env.cassie
             .catalog
             .list_query_indexes(relation.collection)
-            .into_iter()
+            .iter()
             .filter_map(|index| {
-                let seek = match_index(env, relation, &index)?;
-                Some(Self { index, seek })
+                let seek = match_index(env, relation, index)?;
+                Some(Self {
+                    index: index.clone(),
+                    seek,
+                })
             })
             .max_by_key(|anchor| anchor.seek.score())
     }

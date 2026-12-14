@@ -55,8 +55,9 @@ impl InvalidWeights {
             .cassie
             .catalog
             .list_query_indexes(table)
-            .into_iter()
+            .iter()
             .find(|index| covers_invalid_weights(index, column))
+            .cloned()
         else {
             return Ok(None);
         };

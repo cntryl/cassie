@@ -253,7 +253,7 @@ fn scalar_index_read_spec(
             std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
         let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
             plan.clone(),
-            indexes.as_slice(),
+            &indexes,
             &not_null_fields,
             &cardinality_stats,
         );
@@ -262,7 +262,11 @@ fn scalar_index_read_spec(
         };
         (index_name, physical.read.covered_index)
     };
-    let Some(index) = indexes.into_iter().find(|index| index.name == index_name) else {
+    let Some(index) = indexes
+        .iter()
+        .find(|index| index.name == index_name)
+        .cloned()
+    else {
         return Ok(None);
     };
     selected_scalar_spec(

@@ -422,7 +422,7 @@ fn composite_equality_prefix(
     cassie
         .catalog
         .list_query_indexes(table)
-        .into_iter()
+        .iter()
         .filter(|index| eligible_composite_index(request, index))
         .filter_map(|index| {
             let prefix = index
@@ -446,7 +446,7 @@ fn composite_equality_prefix(
                     .then_some(position)
                 })
                 .collect::<Vec<_>>();
-            (prefix.len() >= 2).then_some((index, prefix))
+            (prefix.len() >= 2).then(|| (index.clone(), prefix))
         })
         .max_by_key(|(_, prefix)| prefix.len())
 }

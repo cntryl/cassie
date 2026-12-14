@@ -881,14 +881,15 @@ fn selected_time_series_index(cassie: &Cassie, plan: &LogicalPlan) -> Option<cat
         std::collections::HashMap::<String, crate::catalog::CollectionCardinalityStats>::new();
     let physical = crate::planner::physical::build_with_indexes_and_not_null_fields(
         plan.clone(),
-        indexes.as_slice(),
+        &indexes,
         &cassie.catalog.not_null_fields(collection),
         &cardinality_stats,
     );
     let selected = physical.read.selected_index?;
     indexes
-        .into_iter()
+        .iter()
         .find(|index| index.name == selected && index.kind == catalog::IndexKind::TimeSeries)
+        .cloned()
 }
 
 fn payload_field<'a>(payload: &'a serde_json::Value, field: &str) -> Option<&'a serde_json::Value> {

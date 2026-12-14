@@ -377,8 +377,9 @@ fn should_decline_a_scalar_index_published_after_the_statement_snapshot() {
     let index = cassie
         .catalog
         .list_query_indexes(&table)
-        .into_iter()
+        .iter()
         .find(|index| crate::catalog::local_name(&index.name) == "chain_late_grants")
+        .cloned()
         .expect("published index");
     let relation_id = cassie
         .catalog

@@ -169,3 +169,81 @@ fn should_commit_disjoint_blocks_that_declare_a_check_constraint() {
     commit.expect("commit the left block over the right one");
     assert_eq!(checks, ["CHECK"]);
 }
+
+#[test]
+fn should_commit_disjoint_blocks_that_comment_on_a_new_table() {
+    // Arrange
+    let block = [
+        "CREATE TABLE {s}.a (id INT PRIMARY KEY)",
+        "COMMENT ON TABLE {s}.a IS 'projection of {s}'",
+    ];
+
+    // Act
+    let (commit, comments) = current_thread_runtime().block_on(commit_over_each_other(
+        "disjoint-table-comment",
+        &[],
+        &block,
+        "SELECT obj_description('{s}.a'::regclass, 'pg_class')::text",
+    ));
+
+    // Assert
+    commit.expect("commit the left block over the right one");
+    assert_eq!(comments, [format!("projection of {LEFT}")]);
+}
+
+#[test]
+fn should_commit_disjoint_blocks_that_comment_on_their_schema() {
+    // Arrange
+    let block = [
+        "CREATE TABLE {s}.a (id INT PRIMARY KEY)",
+        "COMMENT ON SCHEMA {s} IS 'owned by {s}'",
+    ];
+
+    // Act
+    let (commit, comments) = current_thread_runtime().block_on(commit_over_each_other(
+        "disjoint-schema-comment",
+        &[],
+        &block,
+        "SELECT obj_description(oid, 'pg_namespace')::text FROM pg_namespace \
+         WHERE nspname = '{s}'",
+    ));
+
+    // Assert
+    commit.expect("commit the left block over the right one");
+    assert_eq!(comments, [format!("owned by {LEFT}")]);
+}
+
+#[test]
+fn should_conflict_with_a_comment_on_a_table_whose_schema_changed() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("overlapping-comment").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA ddl_comment_shared",
+                "CREATE TABLE ddl_comment_shared.a (id INT PRIMARY KEY)",
+                "BEGIN",
+                "COMMENT ON TABLE ddl_comment_shared.a IS 'staged'",
+            ],
+        )
+        .await
+        .expect("stage a comment in the shared schema");
+        right
+            .batch_execute("CREATE TABLE ddl_comment_shared.b (id INT PRIMARY KEY)")
+            .await
+            .expect("commit another table in the same schema");
+
+        // Act
+        let commit = left.batch_execute("COMMIT").await;
+
+        // Assert
+        let error = commit.expect_err("overlapping schema changes must not rebase");
+        assert_eq!(db_error(&error).code().code(), "40001");
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}

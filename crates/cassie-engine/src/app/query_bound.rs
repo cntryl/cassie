@@ -392,6 +392,7 @@ impl Cassie {
                 QueryStatement::DropTable(_)
                 | QueryStatement::CreateIndex(_)
                 | QueryStatement::DropIndex(_)
+                | QueryStatement::CommentOn(_)
                 | QueryStatement::CreateSchema(_)
                 | QueryStatement::DropSchema(_) => false,
                 QueryStatement::AlterTable(alter) => {

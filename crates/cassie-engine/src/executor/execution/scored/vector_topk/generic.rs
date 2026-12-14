@@ -62,8 +62,7 @@ pub(crate) fn select_exact_vector_candidates(
         return Ok(None);
     };
     let Some(field) = schema.fields.iter().find(|field| {
-        crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-            == crate::sql::ColumnIdentifierPath::reference_field_key(vector_field)
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(vector_field, &field.name)
     }) else {
         return Ok(None);
     };

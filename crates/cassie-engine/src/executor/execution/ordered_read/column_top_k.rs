@@ -94,9 +94,10 @@ fn prepare_read(
     let scratch_memory = controls.reserve_query_memory(scratch_bytes)?;
     if schema.as_ref().is_some_and(|schema| {
         schema.fields.iter().any(|field| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-                == crate::sql::ColumnIdentifierPath::reference_field_key(spec.order_column)
-                && !carrier_order_is_value_order(&field.data_type)
+            crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                spec.order_column,
+                &field.name,
+            ) && !carrier_order_is_value_order(&field.data_type)
         })
     }) {
         // The shared typed top-k preserves elementwise ARRAY ordering, the

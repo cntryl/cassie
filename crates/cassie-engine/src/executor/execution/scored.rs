@@ -869,8 +869,7 @@ pub(crate) fn vector_prefilter_supported(expr: &Expr, schema: &CollectionSchema)
             .fields
             .iter()
             .find(|field| {
-                crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-                    == crate::sql::ColumnIdentifierPath::reference_field_key(name)
+                crate::sql::ColumnIdentifierPath::reference_matches_stored(name, &field.name)
             })
             .is_none_or(|field| !matches!(field.data_type, DataType::Vector(_))),
         Expr::StringLiteral(_)
@@ -955,8 +954,7 @@ pub(crate) fn vector_prefilter_fallback_reason(
 fn contains_vector_field(expr: &Expr, schema: &CollectionSchema) -> bool {
     match expr {
         Expr::Column(name) => schema.fields.iter().any(|field| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-                == crate::sql::ColumnIdentifierPath::reference_field_key(name)
+            crate::sql::ColumnIdentifierPath::reference_matches_stored(name, &field.name)
                 && matches!(field.data_type, DataType::Vector(_))
         }),
         Expr::Exists(_) | Expr::Subquery(_) => true,

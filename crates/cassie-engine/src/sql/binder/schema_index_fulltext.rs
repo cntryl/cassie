@@ -97,8 +97,7 @@ fn validate_fulltext_uniqueness(
 ) -> Result<(), CassieError> {
     let existing_fulltext_index = catalog.list_indexes(table).into_iter().find(|metadata| {
         metadata.kind == crate::catalog::IndexKind::FullText
-            && crate::sql::ColumnIdentifierPath::stored_field_key(&metadata.field)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+            && crate::sql::ColumnIdentifierPath::same_stored_field(&metadata.field, field)
     });
     if let Some(existing_fulltext_index) = existing_fulltext_index {
         let existing_index = catalog

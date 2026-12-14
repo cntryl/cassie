@@ -940,8 +940,7 @@ fn bind_copy(
             continue;
         }
         if let Some(field) = schema.fields.iter().find(|field| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-                == crate::sql::ColumnIdentifierPath::reference_field_key(column)
+            crate::sql::ColumnIdentifierPath::reference_matches_stored(column, &field.name)
         }) {
             column.clone_from(&field.name);
             continue;

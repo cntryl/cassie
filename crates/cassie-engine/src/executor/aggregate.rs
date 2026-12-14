@@ -577,8 +577,7 @@ fn column_data_type(name: &str, schema: Option<&CollectionSchema>) -> DataType {
         })
         .or_else(|| {
             schema.fields.iter().find(|field| {
-                crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-                    == crate::sql::ColumnIdentifierPath::reference_field_key(name)
+                crate::sql::ColumnIdentifierPath::reference_matches_stored(name, &field.name)
             })
         })
         .map_or(DataType::Text, |field| field.data_type.clone())

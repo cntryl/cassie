@@ -94,9 +94,10 @@ fn drop_referencing_foreign_keys(
                         && field.is_none_or(|field| references_field(constraint, field))
                         && !(table_name.eq_ignore_ascii_case(table)
                             && field.is_some_and(|field| {
-                                crate::sql::ColumnIdentifierPath::stored_field_key(
+                                crate::sql::ColumnIdentifierPath::same_stored_field(
                                     &constraint.field,
-                                ) == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+                                    field,
+                                )
                             }))
                 })
                 .map(move |constraint| {
@@ -164,8 +165,7 @@ pub(super) fn reject_referenced_column_drop(
     for collection in cassie.catalog.list_collections_canonical() {
         for constraint in cassie.catalog.get_constraints(&collection.name) {
             let declared_on_dropped_column = collection.name.eq_ignore_ascii_case(table)
-                && crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-                    == crate::sql::ColumnIdentifierPath::stored_field_key(field);
+                && crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field);
             if references_table(&constraint, table)
                 && references_field(&constraint, field)
                 && !declared_on_dropped_column
@@ -201,8 +201,7 @@ pub(super) fn drop_foreign_keys_on_column(
     let mut constraints = cassie.catalog.get_constraints(table);
     let mut changed = false;
     for constraint in &mut constraints {
-        if crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-            == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+        if crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
             && constraint.references_table.is_some()
         {
             constraint.clear_foreign_key();
@@ -288,8 +287,5 @@ fn references_field(constraint: &FieldConstraint, field: &str) -> bool {
     constraint
         .references_field
         .as_deref()
-        .is_some_and(|target| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(target)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(field)
-        })
+        .is_some_and(|target| crate::sql::ColumnIdentifierPath::same_stored_field(target, field))
 }

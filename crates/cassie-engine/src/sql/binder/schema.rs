@@ -544,8 +544,7 @@ fn apply_bound_alter_to_schema(schema: &mut CollectionSchema, operation: &AlterT
             field, data_type, ..
         } => {
             if !schema.fields.iter().any(|stored| {
-                crate::sql::ColumnIdentifierPath::stored_field_key(&stored.name)
-                    == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+                crate::sql::ColumnIdentifierPath::same_stored_field(&stored.name, field)
             }) {
                 schema.fields.push(crate::catalog::FieldMeta::declared(
                     field.clone(),
@@ -598,10 +597,9 @@ fn bind_existing_alter_table(
             field,
             if_not_exists: true,
             ..
-        } => existing_fields.iter().any(|existing| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(existing)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(field)
-        }),
+        } => existing_fields
+            .iter()
+            .any(|existing| crate::sql::ColumnIdentifierPath::same_stored_field(existing, field)),
         _ => false,
     };
     if add_column_already_exists {
@@ -784,9 +782,7 @@ fn validate_alter_rename_column(
             "ALTER TABLE RENAME COLUMN cannot rename to reserved field '_id'".into(),
         ));
     }
-    if crate::sql::ColumnIdentifierPath::reference_field_key(from)
-        == crate::sql::ColumnIdentifierPath::stored_field_key(to)
-    {
+    if crate::sql::ColumnIdentifierPath::reference_matches_stored(from, to) {
         return Err(CassieError::Planner(
             "ALTER TABLE cannot rename column to same name".into(),
         ));
@@ -799,10 +795,10 @@ fn validate_alter_rename_column(
             "ALTER TABLE '{table}' has no field '{from}'"
         )));
     }
-    if existing_fields.iter().any(|field| {
-        crate::sql::ColumnIdentifierPath::stored_field_key(field)
-            == crate::sql::ColumnIdentifierPath::stored_field_key(to)
-    }) {
+    if existing_fields
+        .iter()
+        .any(|field| crate::sql::ColumnIdentifierPath::same_stored_field(field, to))
+    {
         return Err(CassieError::Planner(format!(
             "cannot rename column to existing field '{to}' on collection '{table}'"
         )));
@@ -885,10 +881,10 @@ fn validate_alter_add_column(
         ));
     }
     validate_not_internal_identity_field(name)?;
-    if existing_fields.iter().any(|field| {
-        crate::sql::ColumnIdentifierPath::stored_field_key(field)
-            == crate::sql::ColumnIdentifierPath::stored_field_key(name)
-    }) {
+    if existing_fields
+        .iter()
+        .any(|field| crate::sql::ColumnIdentifierPath::same_stored_field(field, name))
+    {
         return Err(CassieError::Planner(format!(
             "cannot add existing column '{name}' on collection '{table}'"
         )));

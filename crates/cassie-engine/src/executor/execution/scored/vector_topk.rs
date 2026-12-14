@@ -327,8 +327,7 @@ fn validate_vector_top_k_dimensions(
     spec: &VectorDistanceTopKSpec,
 ) -> Result<String, QueryError> {
     let Some(field) = schema.fields.iter().find(|field| {
-        crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-            == crate::sql::ColumnIdentifierPath::reference_field_key(&spec.vector_field)
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(&spec.vector_field, &field.name)
     }) else {
         return Err(QueryError::General(format!(
             "vector field '{}' does not exist on collection '{}'",

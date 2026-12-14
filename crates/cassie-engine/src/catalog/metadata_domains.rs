@@ -19,8 +19,7 @@ impl Catalog {
     ) -> bool {
         let constraints = self.get_constraints(table);
         constraints.iter().any(|candidate| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&candidate.field)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+            crate::sql::ColumnIdentifierPath::same_stored_field(&candidate.field, field)
                 && crate::catalog::enforces_single_column_uniqueness(candidate, &constraints)
         }) || self
             .list_indexes(table)
@@ -32,8 +31,7 @@ impl Catalog {
             .any(|index| {
                 let fields = index.normalized_fields();
                 fields.len() == 1
-                    && crate::sql::ColumnIdentifierPath::stored_field_key(&fields[0])
-                        == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+                    && crate::sql::ColumnIdentifierPath::same_stored_field(&fields[0], field)
             })
     }
 

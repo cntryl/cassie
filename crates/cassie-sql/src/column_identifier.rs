@@ -110,8 +110,29 @@ impl ColumnIdentifierPath {
     #[doc(hidden)]
     #[must_use]
     pub fn matches_stored_field(reference: &str, stored_name: &str) -> bool {
-        reference == stored_name
-            || Self::reference_field_key(reference) == Self::stored_field_key(stored_name)
+        reference == stored_name || Self::reference_matches_stored(reference, stored_name)
+    }
+
+    /// Whether two stored field spellings have the same key. A stored key is
+    /// the spelling itself or that spelling quoted, and a bare key never
+    /// contains a quote, so equal keys come only from equal spellings.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn same_stored_field(left: &str, right: &str) -> bool {
+        left == right
+    }
+
+    /// Whether `reference_field_key(reference)` equals
+    /// `stored_field_key(stored_name)`. A reference with no quote, dot or
+    /// whitespace is one unquoted component whose key is its ASCII-folded
+    /// spelling, so it is compared without building either key.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn reference_matches_stored(reference: &str, stored_name: &str) -> bool {
+        if reference.contains(['"', '.']) || reference.chars().any(char::is_whitespace) {
+            return Self::reference_field_key(reference) == Self::stored_field_key(stored_name);
+        }
+        is_folded_spelling(reference, stored_name)
     }
 
     /// Parses a column reference, including a three-part relation qualifier.
@@ -189,7 +210,17 @@ impl ColumnIdentifierPath {
     #[doc(hidden)]
     #[must_use]
     pub fn matches_field_name(&self, name: &str) -> bool {
-        self.field_lookup_key() == Self::from_field_name(name).lookup_key()
+        // A quoted final component keys as a stored spelling does, and an
+        // unquoted one as its ASCII-folded spelling: see `same_stored_field`.
+        let component = self
+            .components
+            .last()
+            .expect("column identifier paths contain a component");
+        if component.is_delimited() {
+            component.value() == name
+        } else {
+            is_folded_spelling(component.value(), name)
+        }
     }
 
     /// Returns the canonical key used by binder and executor lookup.
@@ -328,6 +359,15 @@ impl ColumnIdentifierPath {
     }
 }
 
+/// Whether `name` is `value` with its ASCII letters folded to lower case.
+fn is_folded_spelling(value: &str, name: &str) -> bool {
+    value.len() == name.len()
+        && value
+            .bytes()
+            .zip(name.bytes())
+            .all(|(value, name)| value.to_ascii_lowercase() == name)
+}
+
 fn take_delimited_body(body: &str, sql: bool) -> Option<(String, usize)> {
     super::identifier_text::quoted(
         body,
@@ -338,6 +378,10 @@ fn take_delimited_body(body: &str, sql: bool) -> Option<(String, usize)> {
         },
     )
 }
+
+#[cfg(test)]
+#[path = "column_identifier/matching_tests.rs"]
+mod matching_tests;
 
 #[cfg(test)]
 mod tests {

@@ -60,8 +60,10 @@ pub(super) fn bind_alter_constraint_targets(
         if let Some(field) = new_field {
             constraint.use_declared_field_spelling(field);
         } else if let Some(declared) = schema.fields.iter().find(|field| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-                == crate::sql::ColumnIdentifierPath::reference_field_key(constraint.field.trim())
+            crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                constraint.field.trim(),
+                &field.name,
+            )
         }) {
             constraint.use_declared_field_spelling(&declared.name);
         }
@@ -106,8 +108,7 @@ fn bind_unique_index_attachment(
     let mut constraints = Vec::with_capacity(fields.len());
     for (position, index_field) in fields.iter().enumerate() {
         let Some(declared) = schema.fields.iter().find(|field| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(index_field)
+            crate::sql::ColumnIdentifierPath::same_stored_field(&field.name, index_field)
         }) else {
             return Err(CassieError::Planner(format!(
                 "UNIQUE USING INDEX references unknown column '{index_field}'"
@@ -173,8 +174,7 @@ fn validate_attachable_unique_index(index: &crate::catalog::IndexMeta) -> Result
 /// key.
 fn use_declared_column_spelling(field: &mut String, schema: &CollectionSchema) {
     if let Some(declared) = schema.fields.iter().find(|declared| {
-        crate::sql::ColumnIdentifierPath::stored_field_key(&declared.name)
-            == crate::sql::ColumnIdentifierPath::reference_field_key(field.trim())
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(field.trim(), &declared.name)
     }) {
         declared.name.clone_into(field);
     }
@@ -206,8 +206,7 @@ pub(super) fn bind_foreign_key_reference(
         .fields
         .iter()
         .find(|entry| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&entry.name)
-                == crate::sql::ColumnIdentifierPath::reference_field_key(reference_field)
+            crate::sql::ColumnIdentifierPath::reference_matches_stored(reference_field, &entry.name)
         })
         .map(|entry| entry.name.clone())
     else {

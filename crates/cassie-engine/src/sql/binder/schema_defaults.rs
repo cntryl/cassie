@@ -80,8 +80,10 @@ pub(super) fn bind_alter_defaults(
             default_sequence,
         } => {
             let Some(declared) = schema.fields.iter().find(|entry| {
-                crate::sql::ColumnIdentifierPath::stored_field_key(&entry.name)
-                    == crate::sql::ColumnIdentifierPath::reference_field_key(field.trim())
+                crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                    field.trim(),
+                    &entry.name,
+                )
             }) else {
                 return Ok(());
             };

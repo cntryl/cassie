@@ -341,6 +341,7 @@ mod tests {
                 shape: crate::planner::physical::ProjectionShape::Collection,
             },
             output_memo: crate::planner::physical::PlanOutputMemo::default(),
+            wire_output_memo: crate::planner::physical::PlanOutputMemo::default(),
             collection_schema: None,
             logical: LogicalPlan {
                 command: None,

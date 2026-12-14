@@ -550,7 +550,7 @@ impl Cassie {
         )?;
         let mut output_columns = self.validated_statement_output_columns(
             session,
-            &physical.logical,
+            &physical,
             (parameter_type_oids, declared_oids, wire_output),
             controls,
         )?;
@@ -859,17 +859,19 @@ impl Cassie {
     fn validated_statement_output_columns(
         &self,
         session: &CassieSession,
-        logical: &crate::planner::logical::LogicalPlan,
+        physical: &crate::planner::physical::PhysicalPlan,
         wire: (&[i32], &[i32], bool),
         controls: &QueryExecutionControls,
     ) -> Result<Option<Vec<crate::executor::ColumnMeta>>, CassieError> {
         let (parameter_type_oids, declared_oids, wire_output) = wire;
-        super::query_parameters::validate_plan_parameters(
-            logical,
-            &self.catalog,
-            &self.binding_context_for_session(Some(session)),
-            parameter_type_oids,
-        )?;
-        self.bound_statement_output_columns(logical, session, declared_oids, controls, wire_output)
+        if !parameter_type_oids.is_empty() {
+            super::query_parameters::validate_plan_parameters(
+                &physical.logical,
+                &self.catalog,
+                &self.binding_context_for_session(Some(session)),
+                parameter_type_oids,
+            )?;
+        }
+        self.bound_statement_output_columns(physical, session, declared_oids, controls, wire_output)
     }
 }

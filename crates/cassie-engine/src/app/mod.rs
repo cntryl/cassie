@@ -186,6 +186,7 @@ pub use query_schema_batch::is_indexed_table_batch;
 mod query_lifecycle;
 mod query_operation;
 mod query_wire;
+mod query_wire_memo;
 pub(crate) use domain_enforcement::DomainRowRule;
 mod type_scope;
 pub(crate) use query_feedback::USER_SEARCH_PATH_ENTRY;

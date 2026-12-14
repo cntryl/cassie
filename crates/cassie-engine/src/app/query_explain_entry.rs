@@ -195,6 +195,7 @@ impl Cassie {
             physical,
         );
         self.observe_feedback_lookup(&feedback_keys);
+        let window = crate::app::query_metrics::StatementWindow::open(controls);
         let started_at = Instant::now();
         let vector_before = self.midge.column_vector_reads_for_diagnostics();
         let result =
@@ -213,7 +214,8 @@ impl Cassie {
             .since(vector_before);
         let elapsed_ms = started_at.elapsed().as_millis();
         let after = self.runtime.snapshot();
-        let deltas = ExplainAnalyzeDeltas::from_snapshots(before, &after);
+        let deltas =
+            ExplainAnalyzeDeltas::from_snapshots(before, &after, window.close(controls, false));
         self.record_explain_feedback(feedback_keys, &result, &deltas, elapsed_ms);
         Ok(ExplainAnalyzeReport {
             ordered_join: controls.ordered_join_counts(),

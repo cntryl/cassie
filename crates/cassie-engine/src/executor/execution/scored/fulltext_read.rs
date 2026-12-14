@@ -150,7 +150,7 @@ pub(super) fn execute_fulltext_filtered_read(
             reason,
         )?,
     };
-    publish_filtered_fulltext_metrics(cassie, started_at, &execution);
+    publish_filtered_fulltext_metrics(cassie, controls, started_at, &execution);
     Ok(execution.rows)
 }
 
@@ -720,6 +720,7 @@ fn equality_literal(expr: &Expr, params: &[Value]) -> Option<(String, serde_json
 
 fn publish_filtered_fulltext_metrics(
     cassie: &Cassie,
+    controls: &QueryExecutionControls,
     started_at: Instant,
     execution: &FulltextFilteredExecution,
 ) {
@@ -732,6 +733,7 @@ fn publish_filtered_fulltext_metrics(
         cassie.runtime.record_fulltext_row_scan_fallback(reason);
     }
     cassie.runtime.record_search_execution(
+        controls,
         started_at.elapsed(),
         execution.candidate_count,
         execution.rows.len(),

@@ -68,12 +68,12 @@ pub(super) fn open(
     let Some(reader) = cassie
         .midge
         .open_column_vector_reader(collection, &requested, traversal)
-        .map_err(|error| controlled_storage_error(cassie, error.into()))?
+        .map_err(|error| controlled_storage_error(cassie, controls, error.into()))?
     else {
         return Ok(None);
     };
     let staged = StagedRowSet::open(session, collection, controls)
-        .map_err(|error| controlled_storage_error(cassie, error))?;
+        .map_err(|error| controlled_storage_error(cassie, controls, error))?;
     Ok(Some(AuthoritativeSource {
         reader,
         staged,
@@ -141,7 +141,7 @@ impl AuthoritativeSource {
         match self
             .reader
             .next_batch(&cassie.midge, limit, &controls.storage_request())
-            .map_err(|error| controlled_storage_error(cassie, error.into()))?
+            .map_err(|error| controlled_storage_error(cassie, controls, error.into()))?
         {
             Some(batch) => self.current = Some((batch, 0)),
             None => self.persisted_done = true,
@@ -215,7 +215,9 @@ impl AuthoritativeSource {
             return Ok(None);
         }
         let batch = TypedBatch::from_columns(controls, schema, &columns, rows, None)?;
-        cassie.runtime.record_storage_access("data", false, true);
+        cassie
+            .runtime
+            .record_statement_storage_access(controls, "data", false, true);
         profile_batch(
             "authoritative-merged",
             &batch,
@@ -300,7 +302,9 @@ pub(super) fn lane_batch(
     drop(slots);
     drop(memory);
     let batch = TypedBatch::from_views(controls, schema, &columns, rows, None)?;
-    cassie.runtime.record_storage_access("data", false, true);
+    cassie
+        .runtime
+        .record_statement_storage_access(controls, "data", false, true);
     profile_batch(
         "authoritative",
         &batch,

@@ -106,10 +106,8 @@ pub(super) fn execute_fulltext_top_k(
     let candidate_count = candidate_ids
         .as_ref()
         .map_or(search_documents.len(), HashSet::len);
-    cassie
-        .runtime
-        .record_search_execution(started_at.elapsed(), candidate_count, rows.len());
-    record_adaptive_candidate_decision(cassie, &adaptive, candidate_count, rows.len());
+    let counts = (candidate_count, rows.len());
+    record_top_k(cassie, controls, &adaptive, started_at, counts);
     cassie
         .runtime
         .record_fulltext_row_scan_fallback(fallback_reason);
@@ -251,12 +249,26 @@ fn try_execute_persisted_fulltext_top_k(
     cassie
         .runtime
         .record_fulltext_retrieval_diagnostics(candidates.posting_block_reads, 0);
-    cassie
-        .runtime
-        .record_search_execution(started_at.elapsed(), candidate_count, rows.len());
-    record_adaptive_candidate_decision(cassie, adaptive, candidate_count, rows.len());
+    let counts = (candidate_count, rows.len());
+    record_top_k(cassie, controls, adaptive, started_at, counts);
     Ok(PersistedFulltextTopK::Selected {
         rows,
         memory: output_memory,
     })
+}
+
+/// Records one top-k execution for the engine and the statement, and the
+/// adaptive candidate decision it made.
+fn record_top_k(
+    cassie: &Cassie,
+    controls: &QueryExecutionControls,
+    adaptive: &vector_topk::AdaptiveCandidateDecision,
+    started_at: Instant,
+    (candidates, results): (usize, usize),
+) {
+    let elapsed = started_at.elapsed();
+    cassie
+        .runtime
+        .record_search_execution(controls, elapsed, candidates, results);
+    record_adaptive_candidate_decision(cassie, adaptive, candidates, results);
 }

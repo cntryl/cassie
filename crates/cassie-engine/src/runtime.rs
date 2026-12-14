@@ -42,6 +42,9 @@ pub use aggregate_test_pause::{
     pause_next_query_after_aggregate_input, QueryAggregateTestPauseGuard,
 };
 pub(crate) use controls::{memory_budget_error, ExplainPhase};
+#[path = "runtime/statement_work.rs"]
+mod statement_work;
+pub(crate) use statement_work::{StatementWork, StatementWorkCounts};
 #[path = "runtime/pgwire_secret_key.rs"]
 mod pgwire_secret_key;
 #[doc(hidden)]
@@ -609,7 +612,15 @@ impl RuntimeState {
     /// # Panics
     ///
     /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_search_execution(&self, elapsed: Duration, candidates: usize, results: usize) {
+    /// Records one search execution engine-wide and for the statement that ran it.
+    pub fn record_search_execution(
+        &self,
+        controls: &QueryExecutionControls,
+        elapsed: Duration,
+        candidates: usize,
+        results: usize,
+    ) {
+        controls.statement_work().record_search(candidates, results);
         let mut metrics = self.metrics.lock().expect("runtime metrics");
         metrics.search.count += 1;
         metrics.search.latency_ms_total += duration_ms(elapsed);
@@ -620,7 +631,15 @@ impl RuntimeState {
     /// # Panics
     ///
     /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_vector_execution(&self, elapsed: Duration, candidates: usize, results: usize) {
+    /// Records one vector execution engine-wide and for the statement that ran it.
+    pub fn record_vector_execution(
+        &self,
+        controls: &QueryExecutionControls,
+        elapsed: Duration,
+        candidates: usize,
+        results: usize,
+    ) {
+        controls.statement_work().record_search(candidates, results);
         let mut metrics = self.metrics.lock().expect("runtime metrics");
         metrics.vector.count += 1;
         metrics.vector.latency_ms_total += duration_ms(elapsed);
@@ -666,7 +685,15 @@ impl RuntimeState {
     /// # Panics
     ///
     /// Panics if an internal invariant required by this operation is violated.
-    pub fn record_hybrid_execution(&self, elapsed: Duration, candidates: usize, results: usize) {
+    /// Records one hybrid execution engine-wide and for the statement that ran it.
+    pub fn record_hybrid_execution(
+        &self,
+        controls: &QueryExecutionControls,
+        elapsed: Duration,
+        candidates: usize,
+        results: usize,
+    ) {
+        controls.statement_work().record_search(candidates, results);
         let mut metrics = self.metrics.lock().expect("runtime metrics");
         metrics.hybrid.count += 1;
         metrics.hybrid.latency_ms_total += duration_ms(elapsed);

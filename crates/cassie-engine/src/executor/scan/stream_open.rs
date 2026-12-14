@@ -44,7 +44,7 @@ pub(crate) fn projected_scan_stream_with_traversal<'a>(
             traversal,
             controls,
         )
-        .map_err(|error| controlled_storage_error(cassie, error))?
+        .map_err(|error| controlled_storage_error(cassie, controls, error))?
     else {
         return Ok(None);
     };
@@ -75,7 +75,7 @@ pub(crate) fn visit_complete_full_rows(
             RowTraversal::CompleteSource,
             controls,
         )
-        .map_err(|error| controlled_storage_error(cassie, error))?
+        .map_err(|error| controlled_storage_error(cassie, controls, error))?
     else {
         let (batches, _memory) =
             super::scan_limit_retained(cassie, None, collection, None, controls)?;
@@ -86,7 +86,7 @@ pub(crate) fn visit_complete_full_rows(
     let mut rows = 0usize;
     while let Some(document) = cursor
         .next_accounted_document(&cassie.midge, controls)
-        .map_err(|error| controlled_storage_error(cassie, error))?
+        .map_err(|error| controlled_storage_error(cassie, controls, error))?
     {
         super::conversion::visit_full_document(
             document.document(),
@@ -98,7 +98,9 @@ pub(crate) fn visit_complete_full_rows(
     }
     super::conversion::check_controls(controls)?;
     cassie.runtime.record_parallel_scan_fallback();
-    cassie.runtime.record_storage_access("data", false, true);
+    cassie
+        .runtime
+        .record_statement_storage_access(controls, "data", false, true);
     let fields = schema.map_or(0, |schema| schema.fields.len());
     cassie
         .runtime

@@ -9,34 +9,51 @@ pub(crate) struct RuntimeFeedbackDeltas {
     pub(crate) temp_writes: u64,
     pub(crate) candidate_count: u64,
     pub(crate) result_count: u64,
+    /// The statement spilled its own output to temporary storage.
+    pub(crate) spilled: bool,
+    /// The statement's own memory budget refused a reservation.
+    pub(crate) memory_pressure: bool,
 }
 
-impl RuntimeFeedbackDeltas {
-    pub(crate) fn from_snapshots(
-        before: &crate::runtime::RuntimeMetricsSnapshot,
-        after: &crate::runtime::RuntimeMetricsSnapshot,
-    ) -> Self {
+/// One statement's own work between two readings of its controls.
+///
+/// Feedback describes the statement that ran, so it reads the statement's own
+/// counters, shared by its workers and captured reads, rather than subtracting
+/// process-wide totals that other sessions move at the same time.
+pub(crate) struct StatementWindow {
+    work: crate::runtime::StatementWorkCounts,
+    refusals: usize,
+}
+
+impl StatementWindow {
+    pub(crate) fn open(controls: &crate::runtime::QueryExecutionControls) -> Self {
         Self {
-            storage_reads: after
-                .storage
-                .data
-                .reads
-                .saturating_sub(before.storage.data.reads),
-            storage_writes: after
-                .storage
-                .data
-                .writes
-                .saturating_sub(before.storage.data.writes),
-            temp_writes: after
-                .storage
-                .temp
-                .writes
-                .saturating_sub(before.storage.temp.writes),
-            candidate_count: search_candidate_delta(before, after),
-            result_count: search_result_delta(before, after),
+            work: controls.statement_work().counts(),
+            refusals: controls.request_memory().budget_refusal_revision(),
         }
     }
 
+    /// The work done since `open`. `spilled` is whether the statement took its
+    /// spill path; only the caller that chose the path knows.
+    pub(crate) fn close(
+        &self,
+        controls: &crate::runtime::QueryExecutionControls,
+        spilled: bool,
+    ) -> RuntimeFeedbackDeltas {
+        let work = controls.statement_work().counts().since(self.work);
+        RuntimeFeedbackDeltas {
+            storage_reads: work.data_reads,
+            storage_writes: work.data_writes,
+            temp_writes: work.temp_writes,
+            candidate_count: work.candidates,
+            result_count: work.results,
+            spilled,
+            memory_pressure: controls.request_memory().budget_refusal_revision() != self.refusals,
+        }
+    }
+}
+
+impl RuntimeFeedbackDeltas {
     pub(crate) fn to_observation(
         &self,
         execution: Result<usize, &CassieError>,
@@ -57,8 +74,8 @@ impl RuntimeFeedbackDeltas {
             error_class: execution
                 .err()
                 .map(|error| crate::runtime::error_class(error).to_string()),
-            spilled: self.temp_writes > 0,
-            memory_pressure: self.temp_writes > 0,
+            spilled: self.spilled,
+            memory_pressure: self.memory_pressure,
         }
     }
 }
@@ -154,12 +171,15 @@ impl GraphReadDeltas {
 }
 
 impl ExplainAnalyzeDeltas {
+    /// `runtime` is the statement's own work; the other deltas are
+    /// engine-wide counters EXPLAIN reports around the statement.
     pub(crate) fn from_snapshots(
         before: &crate::runtime::RuntimeMetricsSnapshot,
         after: &crate::runtime::RuntimeMetricsSnapshot,
+        runtime: RuntimeFeedbackDeltas,
     ) -> Self {
         Self {
-            runtime: RuntimeFeedbackDeltas::from_snapshots(before, after),
+            runtime,
             graph: GraphReadDeltas::from_snapshots(before, after),
             plan_cache_hits: after.plan_cache.hits.saturating_sub(before.plan_cache.hits),
             plan_cache_misses: after
@@ -228,54 +248,10 @@ impl ExplainAnalyzeDeltas {
             candidate_count: self.runtime.candidate_count,
             result_count: self.runtime.result_count,
             error_class: None,
-            spilled: self.runtime.temp_writes > 0,
-            memory_pressure: self.runtime.temp_writes > 0,
+            spilled: self.runtime.spilled,
+            memory_pressure: self.runtime.memory_pressure,
         }
     }
-}
-
-fn search_candidate_delta(
-    before: &crate::runtime::RuntimeMetricsSnapshot,
-    after: &crate::runtime::RuntimeMetricsSnapshot,
-) -> u64 {
-    after
-        .search
-        .candidate_count_total
-        .saturating_sub(before.search.candidate_count_total)
-        .saturating_add(
-            after
-                .vector
-                .candidate_count_total
-                .saturating_sub(before.vector.candidate_count_total),
-        )
-        .saturating_add(
-            after
-                .hybrid
-                .candidate_count_total
-                .saturating_sub(before.hybrid.candidate_count_total),
-        )
-}
-
-fn search_result_delta(
-    before: &crate::runtime::RuntimeMetricsSnapshot,
-    after: &crate::runtime::RuntimeMetricsSnapshot,
-) -> u64 {
-    after
-        .search
-        .result_count_total
-        .saturating_sub(before.search.result_count_total)
-        .saturating_add(
-            after
-                .vector
-                .result_count_total
-                .saturating_sub(before.vector.result_count_total),
-        )
-        .saturating_add(
-            after
-                .hybrid
-                .result_count_total
-                .saturating_sub(before.hybrid.result_count_total),
-        )
 }
 
 pub(crate) fn append_explain_analyze(

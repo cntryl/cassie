@@ -1,5 +1,4 @@
 use super::query_explain::QueryExplainOutput;
-use super::query_metrics::RuntimeFeedbackDeltas;
 #[path = "query_explain_entry.rs"]
 mod query_explain_entry;
 use super::{
@@ -25,7 +24,7 @@ pub(super) struct QueryCacheContext {
 
 pub(super) struct QueryFeedbackCapture {
     keys: Option<Vec<crate::runtime::RuntimeFeedbackKey>>,
-    before: Option<crate::runtime::RuntimeMetricsSnapshot>,
+    window: super::query_metrics::StatementWindow,
     started_at: Instant,
 }
 
@@ -675,16 +674,16 @@ impl Cassie {
         database: Option<&str>,
         search_path: &[String],
         physical: &crate::planner::physical::PhysicalPlan,
+        controls: &QueryExecutionControls,
     ) -> QueryFeedbackCapture {
         let keys = is_select.then(|| {
             let keys = self.feedback_keys_for_plan(database, search_path, physical);
             self.observe_feedback_lookup(&keys);
             keys
         });
-        let before = keys.as_ref().map(|_| self.runtime.snapshot());
         QueryFeedbackCapture {
             keys,
-            before,
+            window: super::query_metrics::StatementWindow::open(controls),
             started_at: Instant::now(),
         }
     }
@@ -724,23 +723,26 @@ impl Cassie {
         )
     }
 
+    /// Records the statement's own work. `spilled` is whether it took its spill path.
     pub(super) fn record_query_feedback(
         &self,
         capture: QueryFeedbackCapture,
+        controls: &QueryExecutionControls,
         execution: Result<usize, &CassieError>,
+        spilled: bool,
     ) {
         let Some(keys) = capture.keys else {
             return;
         };
-        let after = self.runtime.snapshot();
-        let before = capture.before.expect("feedback snapshot");
         let elapsed_ms = capture
             .started_at
             .elapsed()
             .as_millis()
             .try_into()
             .unwrap_or(u64::MAX);
-        let observation = RuntimeFeedbackDeltas::from_snapshots(&before, &after)
+        let observation = capture
+            .window
+            .close(controls, spilled)
             .to_observation(execution, elapsed_ms);
         self.record_feedback_for_keys(keys, &observation);
     }

@@ -146,7 +146,9 @@ impl<'a> TypedScanStream<'a> {
             ) {
                 Ok(crate::midge::adapter::EncodedSourceDecision::Hit(source)) => {
                     cassie.runtime.record_column_batch_scan(&source.metrics);
-                    cassie.runtime.record_storage_access("data", false, true);
+                    cassie
+                        .runtime
+                        .record_statement_storage_access(controls, "data", false, true);
                     return Ok(Some(Self {
                         cassie,
                         cursor: None,
@@ -165,7 +167,7 @@ impl<'a> TypedScanStream<'a> {
                 Ok(crate::midge::adapter::EncodedSourceDecision::TransportBudget) => {
                     return Ok(None);
                 }
-                Err(error) => return Err(controlled_storage_error(cassie, error.into())),
+                Err(error) => return Err(controlled_storage_error(cassie, controls, error.into())),
             }
         }
         if let Some(source) = authoritative::open(
@@ -194,7 +196,7 @@ impl<'a> TypedScanStream<'a> {
                 traversal,
                 controls,
             )
-            .map_err(|error| controlled_storage_error(cassie, error))?
+            .map_err(|error| controlled_storage_error(cassie, controls, error))?
         else {
             return Ok(None);
         };
@@ -322,7 +324,7 @@ impl<'a> TypedScanStream<'a> {
                 DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows),
                 self.controls,
             )
-            .map_err(|error| controlled_storage_error(self.cassie, error))?
+            .map_err(|error| controlled_storage_error(self.cassie, self.controls, error))?
         else {
             return Ok(LaneRead::Declined);
         };
@@ -363,7 +365,7 @@ impl<'a> TypedScanStream<'a> {
         };
         let Some(page) = cursor
             .try_lanes_for_ids(&self.cassie.midge, ids, self.controls)
-            .map_err(|error| controlled_storage_error(self.cassie, error))?
+            .map_err(|error| controlled_storage_error(self.cassie, self.controls, error))?
         else {
             return Ok(None);
         };
@@ -404,7 +406,7 @@ impl<'a> TypedScanStream<'a> {
         let batch = TypedBatch::from_views(self.controls, &self.schema, &columns, rows, None)?;
         self.cassie
             .runtime
-            .record_storage_access("data", false, true);
+            .record_statement_storage_access(self.controls, "data", false, true);
         profile_batch("lanes", &batch, profile);
         Ok(batch)
     }
@@ -419,7 +421,7 @@ impl<'a> TypedScanStream<'a> {
                 DOCUMENT_BATCH_ROWS.min(DEFAULT_BATCH_SIZE).min(max_rows),
                 self.controls,
             )
-            .map_err(|error| controlled_storage_error(self.cassie, error))?;
+            .map_err(|error| controlled_storage_error(self.cassie, self.controls, error))?;
         if documents.is_empty() {
             return Ok(None);
         }
@@ -477,7 +479,7 @@ impl<'a> TypedScanStream<'a> {
             TypedBatch::from_columns(self.controls, &self.schema, &columns, documents.len(), None)?;
         self.cassie
             .runtime
-            .record_storage_access("data", false, true);
+            .record_statement_storage_access(self.controls, "data", false, true);
         profile_batch("documents", &batch, lanes);
         Ok(Some(batch))
     }

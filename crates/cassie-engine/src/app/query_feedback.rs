@@ -500,3 +500,7 @@ fn apply_ordered_join(physical: &mut crate::planner::physical::PhysicalPlan, ind
         .operators
         .retain(|op| !matches!(op, crate::planner::physical::Operator::Sort));
 }
+
+#[cfg(test)]
+#[path = "feedback_attribution_tests.rs"]
+mod feedback_attribution_tests;

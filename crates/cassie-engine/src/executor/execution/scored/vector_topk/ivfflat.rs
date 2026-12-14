@@ -110,12 +110,8 @@ pub(super) fn execute_ivfflat_vector_top_k(
         .saturating_add(1)
         .saturating_add(membership_reads)
         .saturating_add(vector_reads);
-    cassie
-        .runtime
-        .record_vector_execution(started_at.elapsed(), candidate_count, rows.len());
-    cassie
-        .runtime
-        .record_vector_retrieval_diagnostics(ann_reads, candidate_count, candidate_count);
+    let counts = (candidate_count, rows.len());
+    record_ivfflat_metrics(cassie, controls, started_at, ann_reads, counts);
     cassie
         .runtime
         .record_ivfflat_execution(training.lists, probed_lists.len(), candidate_count);
@@ -276,4 +272,19 @@ fn handle_ivfflat_storage_error(
         return Ok(None);
     }
     Err(QueryError::from(error))
+}
+
+/// Records one `IVFFlat` execution for the engine and the statement, and the
+/// reads it took to find its candidates.
+fn record_ivfflat_metrics(
+    cassie: &Cassie,
+    controls: &QueryExecutionControls,
+    started_at: std::time::Instant,
+    ann_reads: usize,
+    (candidates, results): (usize, usize),
+) {
+    let runtime = &cassie.runtime;
+    let elapsed = started_at.elapsed();
+    runtime.record_vector_execution(controls, elapsed, candidates, results);
+    runtime.record_vector_retrieval_diagnostics(ann_reads, candidates, candidates);
 }

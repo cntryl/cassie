@@ -272,6 +272,7 @@ pub(super) fn execute_ranked_filtered_top_k(
         row_fetches,
     );
     cassie.runtime.record_search_execution(
+        controls,
         started_at.elapsed(),
         persisted.candidates.document_stats.len(),
         rows.len(),

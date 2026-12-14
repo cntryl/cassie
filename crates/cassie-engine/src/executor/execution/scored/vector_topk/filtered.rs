@@ -141,9 +141,12 @@ pub(super) fn execute_filtered_vector_top_k(
     } = reranked;
     let rows = vector_rows_from_top(top, spec);
     drop(memory);
-    cassie
-        .runtime
-        .record_vector_execution(started_at.elapsed(), candidates, rows.len());
+    cassie.runtime.record_vector_execution(
+        request.controls,
+        started_at.elapsed(),
+        candidates,
+        rows.len(),
+    );
     record_adaptive_candidate_decision(cassie, &adaptive, candidates, rows.len());
     cassie.runtime.record_vector_filtered_path(path, &work);
     if path == "standalone.bounded-exact" {

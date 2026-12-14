@@ -114,7 +114,7 @@ impl Cassie {
             Ok(result)
         });
         if converted.is_ok() {
-            diagnostics.record_success(self);
+            diagnostics.record_success(self, controls);
         }
         drop(row_memory);
         drop(memory);

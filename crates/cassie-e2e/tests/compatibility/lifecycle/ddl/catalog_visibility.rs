@@ -736,3 +736,121 @@ fn should_preserve_disjoint_namespace_membership_during_concurrent_create() {
         server.shutdown(right_connection).await;
     });
 }
+
+#[test]
+fn should_commit_concurrent_indexed_table_blocks_in_disjoint_schemas() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("disjoint-table-index-blocks").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        let block = |schema: &str| {
+            [
+                "BEGIN".to_owned(),
+                format!("CREATE TABLE {schema}.a (id INT PRIMARY KEY, v TEXT)"),
+                format!("CREATE TABLE {schema}.b (id INT PRIMARY KEY, v TEXT)"),
+                format!("CREATE INDEX ON {schema}.a (v)"),
+            ]
+        };
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA ddl_block_left",
+                "CREATE SCHEMA ddl_block_right",
+            ],
+        )
+        .await
+        .expect("create both projector schemas");
+        for (client, schema) in [(&left, "ddl_block_left"), (&right, "ddl_block_right")] {
+            for statement in block(schema) {
+                client
+                    .batch_execute(&statement)
+                    .await
+                    .unwrap_or_else(|error| panic!("{statement}: {error}"));
+            }
+        }
+
+        // Act
+        let right_commit = right.batch_execute("COMMIT").await;
+        let left_commit = left.batch_execute("COMMIT").await;
+        let indexes = right
+            .query(
+                "SELECT c.oid::bigint, n.nspname::text, c.relname::text \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE c.relkind = 'i' AND n.nspname IN ('ddl_block_left', 'ddl_block_right') \
+                 ORDER BY n.nspname, c.relname",
+                &[],
+            )
+            .await
+            .expect("read both schemas' indexes");
+
+        // Assert
+        right_commit.expect("commit the right block");
+        left_commit.expect("commit the left block over the right one");
+        let names = indexes
+            .iter()
+            .map(|row| (row.get::<_, String>(1), row.get::<_, String>(2)))
+            .collect::<Vec<_>>();
+        assert_eq!(names.len(), 6, "{names:?}");
+        assert!(
+            names
+                .iter()
+                .filter(|(schema, _)| schema == "ddl_block_left")
+                .count()
+                == 3,
+            "{names:?}"
+        );
+        let oids = indexes
+            .iter()
+            .map(|row| row.get::<_, i64>(0))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(oids.len(), indexes.len(), "index OIDs collide: {names:?}");
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}
+
+#[test]
+fn should_conflict_with_an_index_block_over_a_table_changed_in_its_schema() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("overlapping-index-blocks").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA ddl_index_shared",
+                "CREATE TABLE ddl_index_shared.a (id INT PRIMARY KEY, v TEXT)",
+                "BEGIN",
+                "CREATE INDEX ON ddl_index_shared.a (v)",
+            ],
+        )
+        .await
+        .expect("stage an index in the shared schema");
+        right
+            .batch_execute("CREATE TABLE ddl_index_shared.b (id INT PRIMARY KEY)")
+            .await
+            .expect("commit another table in the same schema");
+
+        // Act
+        let commit = left.batch_execute("COMMIT").await;
+        let indexes = right
+            .query(
+                "SELECT count(*) FROM pg_indexes WHERE schemaname = 'ddl_index_shared' \
+                 AND indexname = 'a_v_idx'",
+                &[],
+            )
+            .await
+            .expect("read the shared schema's indexes");
+
+        // Assert
+        let error = commit.expect_err("overlapping schema changes must not rebase");
+        assert_eq!(db_error(&error).code().code(), "40001");
+        assert_eq!(indexes[0].get::<_, i64>(0), 0);
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}

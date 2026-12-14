@@ -390,6 +390,7 @@ impl Cassie {
                     table.as_query.is_some() || table.like.is_some()
                 }
                 QueryStatement::DropTable(_)
+                | QueryStatement::CreateIndex(_)
                 | QueryStatement::CreateSchema(_)
                 | QueryStatement::DropSchema(_) => false,
                 QueryStatement::Truncate(truncate) => truncate.restart_identity,

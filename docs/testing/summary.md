@@ -4,7 +4,7 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 1939 |
+| Files under `tests/` | 1937 |
 | Rust files | 1906 |
 | Rust test declarations | 12213 |
 | Static Rust registration instances | 12240 |

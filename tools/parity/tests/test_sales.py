@@ -1,6 +1,6 @@
 import unittest
 
-from tools.postgres_experiments import sales
+from tools.parity.workloads import sales
 
 
 class SalesFixtureTests(unittest.TestCase):
@@ -16,7 +16,6 @@ class SalesFixtureTests(unittest.TestCase):
         monthly = lookup["monthly_sales_trend"]
 
         # Assert
-        self.assertTrue(fact.columnar)
         self.assertEqual(len(fact.rows), 12_000)
         self.assertEqual(len(subtotals), 8)
         self.assertEqual(

@@ -73,7 +73,7 @@ Compile all benchmark owners with `cargo bench --locked --no-run --bench '*'`; r
 ## Compatibility reference and historical records
 
 - [Scoped SQL dialect profile](sql-dialect-profile.md) — active only for behaviors selected by the roadmap and current issue criteria.
-- [PostgreSQL 18 differential corpus](postgresql18-corpus.md) — comparison harness and retained evidence for selected behavior; not a parity target.
+- [PostgreSQL parity](../tools/parity/README.md) — the single Docker comparison of correctness and performance against PostgreSQL 18.6.
 - [Former PostgreSQL 18 delivery plan](postgresql18-delivery.md) — superseded historical record.
 - [Former expanded SQL dialect profile](sql-dialect-profile-history.md) — historical proposal and implementation notes.
 - [Former parity gap analysis](postgres-sql-parity-gap-analysis.md) — superseded historical survey.

@@ -1,7 +1,7 @@
 import unittest
 from collections import Counter
 
-from tools.postgres_experiments.accounting import Entry, _report_queries, build
+from tools.parity.workloads.accounting import Entry, _report_queries, build
 
 
 class AccountingTests(unittest.TestCase):

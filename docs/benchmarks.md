@@ -201,16 +201,13 @@ cargo bench --locked -p cassie-engine --bench tier2_subsystem_operator_shapes
 
 ## Compare with PostgreSQL in Docker
 
-In-process numbers find costs; they do not decide parity. The
-[PostgreSQL comparison](../tools/postgres_experiments/README.md) runs the
-Cassie image built from the commit under test and the pinned PostgreSQL 18.6
-image in Docker containers with the same CPU and memory limits. Both load
-the same fixtures and answer the same 14 queries over pgwire, and every
-answer is checked against a Python oracle. The Fargate matrix runs the strict
-comparison at 0.25 vCPU with 512 MiB, 1 vCPU with 2 GiB and 2 vCPU with 4 GiB.
-The ship bar is `parity` true on every profile.
+In-process numbers find costs; they do not decide parity.
+[PostgreSQL parity](../tools/parity/README.md) is one command. It runs
+Docker-hosted Cassie, built from the commit under test, against Docker-hosted
+PostgreSQL 18.6 with the same limits. It checks the SQL corpus and the 14
+workload queries, then times those queries at 0.25 vCPU with 512 MiB, 1 vCPU
+with 2 GiB and 2 vCPU with 4 GiB. The ship bar is a passing full run.
 
 ```sh
-python -m unittest discover -s tools/postgres_experiments/tests
-python -m tools.postgres_experiments.matrix postgres "$image" "$out/matrix"
+python -m tools.parity
 ```

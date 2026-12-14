@@ -1,7 +1,7 @@
 """Grant-only application RBAC via users, groups and roles.
 
 A missing grant denies access. The model has no explicit deny rules or
-precedence. Each join or graph path covers one membership and role assignment.
+precedence. Each join path covers one membership and role assignment.
 """
 
 from __future__ import annotations
@@ -32,31 +32,6 @@ PERMISSIONS = tuple(
     )
 )
 
-GRAPH_DDL = """
-CREATE PROPERTY GRAPH rbac_access
-VERTEX TABLES (
-    rbac_users AS app_user KEY (id) LABEL app_user PROPERTIES (id, name),
-    rbac_groups AS app_group KEY (id) LABEL app_group PROPERTIES (id),
-    rbac_roles AS app_role KEY (id) LABEL app_role PROPERTIES (id),
-    rbac_permissions AS permission KEY (id) LABEL permission PROPERTIES (id, code)
-)
-EDGE TABLES (
-    rbac_memberships AS membership KEY (user_id, group_id)
-        SOURCE KEY (user_id) REFERENCES app_user (id)
-        DESTINATION KEY (group_id) REFERENCES app_group (id)
-        LABEL membership PROPERTIES (user_id),
-    rbac_group_roles AS assignment KEY (group_id, role_id)
-        SOURCE KEY (group_id) REFERENCES app_group (id)
-        DESTINATION KEY (role_id) REFERENCES app_role (id)
-        LABEL assignment PROPERTIES (group_id),
-    rbac_role_permissions AS access_grant KEY (role_id, permission_id)
-        SOURCE KEY (role_id) REFERENCES app_role (id)
-        DESTINATION KEY (permission_id) REFERENCES permission (id)
-        LABEL access_grant PROPERTIES (role_id)
-)
-"""
-
-
 def _effective_query(
     name: str,
     user_id: int,
@@ -64,7 +39,6 @@ def _effective_query(
     permission_id: int | None = None,
 ) -> Query:
     sql_filter = f" AND p.id = {permission_id}" if permission_id is not None else ""
-    graph_filter = f" WHERE p.id = {permission_id}" if permission_id is not None else ""
     return Query(
         name=name,
         sql=f"""
@@ -78,17 +52,6 @@ def _effective_query(
             ORDER BY p.id, p.code
         """,
         expected=expected,
-        graph_sql=f"""
-            SELECT DISTINCT t.permission_id, t.code
-            FROM GRAPH_TABLE (
-                rbac_access MATCH (u IS app_user WHERE u.id = {user_id})
-                    -[IS membership]-> (g IS app_group)
-                    -[IS assignment]-> (r IS app_role)
-                    -[IS access_grant]-> (p IS permission{graph_filter})
-                COLUMNS (p.id AS permission_id, p.code AS code)
-            ) AS t
-            ORDER BY t.permission_id, t.code
-        """,
     )
 
 
@@ -106,17 +69,6 @@ def _reverse_query(expected: tuple[tuple[int, str], ...]) -> Query:
             ORDER BY u.id, u.name
         """,
         expected=expected,
-        graph_sql="""
-            SELECT DISTINCT t.user_id, t.user_name
-            FROM GRAPH_TABLE (
-                rbac_access MATCH (p IS permission WHERE p.id = 1)
-                    <-[IS access_grant]- (r IS app_role)
-                    <-[IS assignment]- (g IS app_group)
-                    <-[IS membership]- (u IS app_user)
-                COLUMNS (u.id AS user_id, u.name AS user_name)
-            ) AS t
-            ORDER BY t.user_id, t.user_name
-        """,
     )
 
 
@@ -227,5 +179,4 @@ def build(scale: int, seed: int) -> Workload:
             _effective_query("user_without_membership", user_count, ()),
             _reverse_query(authorized_users),
         ),
-        graph_ddl=(GRAPH_DDL,),
     )

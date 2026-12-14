@@ -1,6 +1,6 @@
 import unittest
 
-from tools.postgres_experiments import rbac
+from tools.parity.workloads import rbac
 
 
 class RbacFixtureTests(unittest.TestCase):
@@ -30,7 +30,6 @@ class RbacFixtureTests(unittest.TestCase):
         self.assertEqual(queries["permission_ungranted"].expected, ())
         self.assertEqual(queries["user_without_membership"].expected, ())
         self.assertIn((1, "user-000001"), queries["users_with_permission"].expected)
-        self.assertTrue(all(query.graph_sql for query in queries.values()))
 
     def test_should_scale_the_user_catalog_deterministically(self):
         # Arrange

@@ -135,8 +135,10 @@ impl PublicationScope {
 
     fn record_constraints(&mut self, constraints: &[FieldConstraint]) -> Result<bool, CassieError> {
         for constraint in constraints {
-            // Unbound expressions can refer to objects outside their schema.
-            if constraint.check.is_some() || constraint.default_expression.is_some() {
+            // A table CHECK admits no subquery or function call, so beyond
+            // its own row it can name only types, which every rebase compares
+            // database-wide. Defaults are classified by form.
+            if !default_names_no_objects(constraint) {
                 return Ok(false);
             }
             for relation in [&constraint.references_table, &constraint.default_sequence]
@@ -150,6 +152,24 @@ impl PublicationScope {
         }
         Ok(true)
     }
+}
+
+/// Whether a column default reads nothing but its own sequence, which the
+/// caller records: the parser stores only these closed forms.
+fn default_names_no_objects(constraint: &FieldConstraint) -> bool {
+    let Some(expression) = constraint.default_expression.as_deref() else {
+        return true;
+    };
+    constraint.default_sequence.as_deref().map_or_else(
+        || {
+            cassie_sql::default_expression::parse_volatile_default_expression(expression)
+                .is_some_and(|canonical| canonical == expression)
+                || cassie_sql::definition_guard::null_safe_default(expression)
+        },
+        |sequence| {
+            expression == cassie_sql::sequence_default::canonical_nextval_expression(sequence)
+        },
+    )
 }
 
 fn visit_changed<V>(

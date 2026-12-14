@@ -114,3 +114,58 @@ fn should_conflict_with_an_identity_restart_after_another_schema_commits() {
     let error = commit.expect_err("an unclassified sequence cursor change must not rebase");
     assert_eq!(db_error(&error).code().code(), "40001");
 }
+
+#[test]
+fn should_commit_disjoint_blocks_that_create_a_bigserial_table() {
+    // Arrange
+    let block = ["CREATE TABLE {s}.a (id BIGSERIAL PRIMARY KEY, v TEXT)"];
+
+    // Act
+    let (commit, ids) = current_thread_runtime().block_on(commit_over_each_other(
+        "disjoint-bigserial",
+        &[],
+        &block,
+        "INSERT INTO {s}.a (v) VALUES ('x') RETURNING id::text",
+    ));
+
+    // Assert
+    commit.expect("commit the left block over the right one");
+    assert_eq!(ids, ["1"]);
+}
+
+#[test]
+fn should_commit_disjoint_blocks_that_declare_a_volatile_default() {
+    // Arrange
+    let block = ["CREATE TABLE {s}.a (id INT PRIMARY KEY, at TIMESTAMPTZ DEFAULT now())"];
+
+    // Act
+    let (commit, stamped) = current_thread_runtime().block_on(commit_over_each_other(
+        "disjoint-volatile-default",
+        &[],
+        &block,
+        "INSERT INTO {s}.a (id) VALUES (1) RETURNING (at IS NOT NULL)::text",
+    ));
+
+    // Assert
+    commit.expect("commit the left block over the right one");
+    assert_eq!(stamped, ["true"]);
+}
+
+#[test]
+fn should_commit_disjoint_blocks_that_declare_a_check_constraint() {
+    // Arrange
+    let block = ["CREATE TABLE {s}.a (id INT PRIMARY KEY CHECK (id > 0))"];
+
+    // Act
+    let (commit, checks) = current_thread_runtime().block_on(commit_over_each_other(
+        "disjoint-check",
+        &[],
+        &block,
+        "SELECT constraint_type::text FROM information_schema.table_constraints \
+         WHERE table_schema = '{s}' AND table_name = 'a' AND constraint_type = 'CHECK'",
+    ));
+
+    // Assert
+    commit.expect("commit the left block over the right one");
+    assert_eq!(checks, ["CHECK"]);
+}

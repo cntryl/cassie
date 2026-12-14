@@ -12,8 +12,7 @@ pub(crate) struct AddedColumnDefault<'a> {
 
 impl<'a> AddedColumnDefault<'a> {
     pub(crate) fn applies_to(self, field: &str) -> bool {
-        crate::sql::ColumnIdentifierPath::stored_field_key(self.field)
-            == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+        crate::sql::ColumnIdentifierPath::same_stored_field(self.field, field)
     }
 
     pub(crate) fn value_for(

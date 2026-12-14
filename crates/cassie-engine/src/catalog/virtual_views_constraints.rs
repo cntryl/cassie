@@ -558,8 +558,10 @@ fn field_number(catalog: &Catalog, collection: &str, field: &str) -> String {
                 .fields
                 .iter()
                 .position(|candidate| {
-                    crate::sql::ColumnIdentifierPath::stored_field_key(&candidate.name)
-                        == crate::sql::ColumnIdentifierPath::reference_field_key(field)
+                    crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                        field,
+                        &candidate.name,
+                    )
                 })
                 .map(|index| (index + 1).to_string())
         })
@@ -632,16 +634,14 @@ fn referenced_unique_constraint_name(catalog: &Catalog, constraint: &FieldConstr
     };
 
     for candidate in catalog.get_constraints(table) {
-        if crate::sql::ColumnIdentifierPath::stored_field_key(&candidate.field)
-            == crate::sql::ColumnIdentifierPath::reference_field_key(field)
+        if crate::sql::ColumnIdentifierPath::reference_matches_stored(field, &candidate.field)
             && candidate.primary_key
         {
             return constraint_name(table, &candidate, ConstraintKind::PrimaryKey);
         }
     }
     for candidate in catalog.get_constraints(table) {
-        if crate::sql::ColumnIdentifierPath::stored_field_key(&candidate.field)
-            == crate::sql::ColumnIdentifierPath::reference_field_key(field)
+        if crate::sql::ColumnIdentifierPath::reference_matches_stored(field, &candidate.field)
             && candidate.unique
         {
             return constraint_name(table, &candidate, ConstraintKind::Unique);
@@ -651,8 +651,7 @@ fn referenced_unique_constraint_name(catalog: &Catalog, constraint: &FieldConstr
         if index.unique && index.kind == IndexKind::Scalar {
             let fields = index.normalized_fields();
             if fields.len() == 1
-                && crate::sql::ColumnIdentifierPath::stored_field_key(&fields[0])
-                    == crate::sql::ColumnIdentifierPath::reference_field_key(field)
+                && crate::sql::ColumnIdentifierPath::reference_matches_stored(field, &fields[0])
             {
                 return index.name;
             }

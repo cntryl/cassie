@@ -117,8 +117,7 @@ fn find_target_fields_by_unique_index(
                 && candidate.normalized_fields().len() == target_fields.len()
                 && candidate.normalized_fields().iter().all(|field| {
                     target_fields.iter().any(|target| {
-                        crate::sql::ColumnIdentifierPath::stored_field_key(target)
-                            == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+                        crate::sql::ColumnIdentifierPath::same_stored_field(target, field)
                     })
                 })
         });

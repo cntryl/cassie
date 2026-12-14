@@ -501,7 +501,6 @@ fn names_projection_output(
     projection_aliases.contains(&ColumnIdentifierPath::reference_field_key(name))
         || select.projection.iter().any(|item| {
             matches!(item, SelectItem::Function { function, alias: None }
-                if ColumnIdentifierPath::stored_field_key(&function.name)
-                    == ColumnIdentifierPath::reference_field_key(name))
+                if ColumnIdentifierPath::reference_matches_stored(name, &function.name))
         })
 }

@@ -235,10 +235,11 @@ fn next_field_id_for_len(len: usize) -> u32 {
 }
 
 fn push_field_alias(field: &mut RowFieldMeta, alias: String) {
-    if field.aliases.iter().any(|candidate| {
-        ColumnIdentifierPath::stored_field_key(candidate)
-            == ColumnIdentifierPath::stored_field_key(&alias)
-    }) {
+    if field
+        .aliases
+        .iter()
+        .any(|candidate| ColumnIdentifierPath::same_stored_field(candidate, &alias))
+    {
         return;
     }
     field.aliases.push(alias);

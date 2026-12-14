@@ -859,8 +859,7 @@ fn constraint_for_field<'a>(
     field: &str,
 ) -> Option<&'a FieldConstraint> {
     constraints.iter().find(|constraint| {
-        crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-            == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+        crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
     })
 }
 

@@ -212,8 +212,7 @@ fn bind_self_foreign_key_reference(
         return Ok(false);
     }
     let Some(declared) = own_unique_fields.iter().find(|field| {
-        crate::sql::ColumnIdentifierPath::stored_field_key(field)
-            == crate::sql::ColumnIdentifierPath::reference_field_key(referenced_field)
+        crate::sql::ColumnIdentifierPath::reference_matches_stored(referenced_field, field)
     }) else {
         return Err(CassieError::Planner(format!(
             "foreign key on '{field_label}' must reference a primary or unique key on '{table}.{referenced_field}'"

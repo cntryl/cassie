@@ -559,8 +559,7 @@ fn staged_add_column_default(
             .get_schema(&statement.table)
             .is_some_and(|schema| {
                 schema.fields.iter().any(|existing| {
-                    crate::sql::ColumnIdentifierPath::stored_field_key(&existing.name)
-                        == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+                    crate::sql::ColumnIdentifierPath::same_stored_field(&existing.name, field)
                 })
             })
     {
@@ -569,8 +568,7 @@ fn staged_add_column_default(
     constraints
         .iter()
         .find(|constraint| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+            crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
         })
         .and_then(|constraint| constraint.default_value.clone())
         .map(|default_value| (field.clone(), default_value))
@@ -770,10 +768,8 @@ fn unregister_indexes_on_column(cassie: &Cassie, table: &str, field: &str) {
         }
     }
     for index in cassie.catalog.list_vector_indexes(table) {
-        if crate::sql::ColumnIdentifierPath::stored_field_key(&index.field)
-            == crate::sql::ColumnIdentifierPath::stored_field_key(field)
-            || crate::sql::ColumnIdentifierPath::stored_field_key(&index.source_field)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+        if crate::sql::ColumnIdentifierPath::same_stored_field(&index.field, field)
+            || crate::sql::ColumnIdentifierPath::same_stored_field(&index.source_field, field)
         {
             cassie
                 .catalog

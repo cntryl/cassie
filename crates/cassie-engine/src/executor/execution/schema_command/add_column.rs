@@ -40,8 +40,7 @@ pub(super) fn alter_table_add_column(
     };
     let existing_field = cassie.catalog.get_schema(table).and_then(|schema| {
         schema.fields.into_iter().find(|existing| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&existing.name)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+            crate::sql::ColumnIdentifierPath::same_stored_field(&existing.name, field)
         })
     });
     let existing = existing_field.is_some();
@@ -76,8 +75,7 @@ pub(super) fn alter_table_add_column(
     let default_value = constraints
         .iter()
         .find(|constraint| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+            crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
         })
         .and_then(|constraint| {
             constraint.default_value.clone().or_else(|| {
@@ -121,8 +119,7 @@ fn reject_unverifiable_legacy_default(
     existing_field: Option<&crate::catalog::FieldMeta>,
 ) -> Result<(), QueryError> {
     let unverifiable_legacy_default = constraints.iter().find_map(|constraint| {
-        if crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-            != crate::sql::ColumnIdentifierPath::stored_field_key(field)
+        if !crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
         {
             return None;
         }

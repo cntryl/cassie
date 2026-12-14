@@ -715,8 +715,7 @@ pub(super) fn validate_returning_items(
                 }
 
                 if !schema.fields.iter().any(|field| {
-                    crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
-                        == crate::sql::ColumnIdentifierPath::reference_field_key(name)
+                    crate::sql::ColumnIdentifierPath::reference_matches_stored(name, &field.name)
                 }) {
                     return Err(CassieError::Planner(format!(
                         "{operation} RETURNING column '{name}' does not exist in '{table}'"

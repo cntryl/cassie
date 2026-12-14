@@ -246,8 +246,10 @@ fn load_tokenized_read_documents(
         if let Some(schema) = cassie.catalog.get_schema(&spec.collection) {
             for field in schema.fields {
                 if !scan_fields.iter().any(|existing| {
-                    crate::sql::ColumnIdentifierPath::reference_field_key(existing)
-                        == crate::sql::ColumnIdentifierPath::stored_field_key(&field.name)
+                    crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                        existing,
+                        &field.name,
+                    )
                 }) {
                     scan_fields.push(field.name);
                 }
@@ -487,8 +489,10 @@ pub(super) fn load_persisted_fulltext_read(
         .into_iter()
         .find(|index| {
             index.kind == crate::catalog::IndexKind::FullText
-                && crate::sql::ColumnIdentifierPath::stored_field_key(&index.field)
-                    == crate::sql::ColumnIdentifierPath::reference_field_key(&spec.text_field)
+                && crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                    &spec.text_field,
+                    &index.field,
+                )
         })
     else {
         return Ok(PersistedFulltextReadSelection::Exact("missing_index"));

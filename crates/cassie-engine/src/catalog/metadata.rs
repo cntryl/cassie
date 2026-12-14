@@ -434,8 +434,10 @@ impl Catalog {
                 constraints
                     .iter()
                     .find(|constraint| {
-                        crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-                            == crate::sql::ColumnIdentifierPath::reference_field_key(field)
+                        crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                            field,
+                            &constraint.field,
+                        )
                     })
                     .cloned()
             })
@@ -594,15 +596,17 @@ impl Catalog {
         self.indexes.write().retain(|_, index| {
             index.collection != collection
                 || index.kind != IndexKind::Column
-                || !index.normalized_fields().iter().any(|field| {
-                    crate::sql::ColumnIdentifierPath::stored_field_key(field)
-                        == crate::sql::ColumnIdentifierPath::stored_field_key(name)
-                })
+                || !index
+                    .normalized_fields()
+                    .iter()
+                    .any(|field| crate::sql::ColumnIdentifierPath::same_stored_field(field, name))
         });
         self.retention_policies.write().retain(|_, policy| {
             policy.collection != collection
-                || crate::sql::ColumnIdentifierPath::stored_field_key(&policy.timestamp_field)
-                    != crate::sql::ColumnIdentifierPath::stored_field_key(name)
+                || !crate::sql::ColumnIdentifierPath::same_stored_field(
+                    &policy.timestamp_field,
+                    name,
+                )
         });
         self.bump_version();
     }
@@ -716,8 +720,7 @@ impl Catalog {
         };
 
         let Some(field) = schema.fields.iter_mut().find(|entry| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(&entry.name)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(current_name)
+            crate::sql::ColumnIdentifierPath::same_stored_field(&entry.name, current_name)
         }) else {
             return;
         };
@@ -726,9 +729,10 @@ impl Catalog {
         let mut constraints = self.constraints.write();
         if let Some(entries) = constraints.get_mut(collection) {
             for constraint in entries {
-                if crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-                    == crate::sql::ColumnIdentifierPath::stored_field_key(current_name)
-                {
+                if crate::sql::ColumnIdentifierPath::same_stored_field(
+                    &constraint.field,
+                    current_name,
+                ) {
                     constraint.field = next_name.to_string();
                 }
                 if let Some(check) = constraint.check.as_mut() {
@@ -762,15 +766,11 @@ impl Catalog {
                 continue;
             };
             let mut changed_key = false;
-            if crate::sql::ColumnIdentifierPath::stored_field_key(&field)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(current_name)
-            {
+            if crate::sql::ColumnIdentifierPath::same_stored_field(&field, current_name) {
                 record.field = next_name.to_string();
                 changed_key = true;
             }
-            if crate::sql::ColumnIdentifierPath::stored_field_key(&source_field)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(current_name)
-            {
+            if crate::sql::ColumnIdentifierPath::same_stored_field(&source_field, current_name) {
                 record.source_field = next_name.to_string();
             }
             let next_key = if changed_key {
@@ -786,9 +786,10 @@ impl Catalog {
             .values_mut()
             .filter(|policy| policy.collection == collection)
         {
-            if crate::sql::ColumnIdentifierPath::stored_field_key(&policy.timestamp_field)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(current_name)
-            {
+            if crate::sql::ColumnIdentifierPath::same_stored_field(
+                &policy.timestamp_field,
+                current_name,
+            ) {
                 policy.timestamp_field = next_name.to_string();
             }
         }

@@ -95,8 +95,10 @@ pub(super) fn filtered_hybrid_rows(
         .into_iter()
         .find(|index| {
             index.kind == crate::catalog::IndexKind::FullText
-                && crate::sql::ColumnIdentifierPath::stored_field_key(&index.field)
-                    == crate::sql::ColumnIdentifierPath::reference_field_key(&spec.text_field)
+                && crate::sql::ColumnIdentifierPath::reference_matches_stored(
+                    &spec.text_field,
+                    &index.field,
+                )
         })
     else {
         return Ok(decline(cassie, "missing-text-index"));

@@ -359,8 +359,7 @@ pub(super) fn mutate_field_constraint(
     let mut constraints = cassie.catalog.get_constraints(table);
     crate::sql::definition_guard::constraints(&constraints).map_err(QueryError::from)?;
     let position = constraints.iter().position(|constraint| {
-        crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-            == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+        crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
     });
     let mut constraint = position
         .and_then(|position| constraints.get(position).cloned())

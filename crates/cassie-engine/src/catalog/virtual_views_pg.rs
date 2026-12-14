@@ -734,8 +734,7 @@ fn index_keys(catalog: &Catalog, index: &IndexMeta) -> String {
                 .fields
                 .iter()
                 .position(|candidate| {
-                    crate::sql::ColumnIdentifierPath::stored_field_key(&candidate.name)
-                        == crate::sql::ColumnIdentifierPath::stored_field_key(&field)
+                    crate::sql::ColumnIdentifierPath::same_stored_field(&candidate.name, &field)
                 })
                 .map_or_else(|| "0".to_string(), |position| (position + 1).to_string())
         })
@@ -750,8 +749,7 @@ fn index_keys(catalog: &Catalog, index: &IndexMeta) -> String {
                 .fields
                 .iter()
                 .position(|candidate| {
-                    crate::sql::ColumnIdentifierPath::stored_field_key(&candidate.name)
-                        == crate::sql::ColumnIdentifierPath::stored_field_key(&field)
+                    crate::sql::ColumnIdentifierPath::same_stored_field(&candidate.name, &field)
                 })
                 .map_or_else(|| "0".to_string(), |position| (position + 1).to_string())
         }))
@@ -798,8 +796,7 @@ fn constraint_for_field<'a>(
     field: &str,
 ) -> Option<&'a FieldConstraint> {
     constraints.iter().find(|constraint| {
-        crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-            == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+        crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
     })
 }
 

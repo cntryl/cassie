@@ -267,10 +267,11 @@ pub(super) fn drop_composite_constraints_on_column(
         .into_iter()
         .chain(crate::catalog::composite_unique_constraints(&constraints));
     for composite in composites {
-        if composite.fields.iter().any(|member| {
-            crate::sql::ColumnIdentifierPath::stored_field_key(member)
-                == crate::sql::ColumnIdentifierPath::stored_field_key(field)
-        }) {
+        if composite
+            .fields
+            .iter()
+            .any(|member| crate::sql::ColumnIdentifierPath::same_stored_field(member, field))
+        {
             alter_table_drop_constraint(cassie, table, &composite.name, false)?;
         }
     }
@@ -344,8 +345,7 @@ pub(super) fn unique_fields_without_constraints(
         .into_iter()
         .filter(|field| {
             !constraints.iter().any(|constraint| {
-                crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-                    == crate::sql::ColumnIdentifierPath::stored_field_key(field)
+                crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
                     && (constraint.unique || constraint.primary_key)
             })
         })

@@ -33,8 +33,7 @@ pub(super) fn probe_scalar_equality(
             index.kind == crate::catalog::IndexKind::Scalar
                 && index.predicate.is_none()
                 && index.normalized_fields().first().is_some_and(|indexed| {
-                    crate::sql::ColumnIdentifierPath::stored_field_key(indexed)
-                        == crate::sql::ColumnIdentifierPath::reference_field_key(field)
+                    crate::sql::ColumnIdentifierPath::reference_matches_stored(field, indexed)
                 })
                 && super::index_read::index_trailing_keys_not_null(cassie, collection, index)
         })

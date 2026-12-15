@@ -186,8 +186,8 @@
     ],
     "files": 1939,
     "rust_files": 1908,
-    "rust_test_declarations": 12229,
-    "registered_rust_instances": 12256,
+    "rust_test_declarations": 12235,
+    "registered_rust_instances": 12262,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -38279,11 +38279,42 @@
       }
     },
     {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_recover_staggered_table_creations_in_one_existing_schema",
+      "name": "should_recover_staggered_table_creations_in_one_existing_schema",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 330,
+      "end_line": 380,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_recover_staggered_table_creations_in_one_existing_schema"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
       "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_recover_both_disjoint_schema_rebuilds_after_reopen",
       "name": "should_recover_both_disjoint_schema_rebuilds_after_reopen",
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
-      "line": 322,
-      "end_line": 402,
+      "line": 383,
+      "end_line": 456,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38313,8 +38344,8 @@
       "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_discard_staged_catalog_changes_after_overlapping_commit",
       "name": "should_discard_staged_catalog_changes_after_overlapping_commit",
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
-      "line": 405,
-      "end_line": 458,
+      "line": 459,
+      "end_line": 512,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38344,8 +38375,8 @@
       "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_conflict_with_a_rebuilt_foreign_key_target_in_another_schema",
       "name": "should_conflict_with_a_rebuilt_foreign_key_target_in_another_schema",
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
-      "line": 461,
-      "end_line": 510,
+      "line": 515,
+      "end_line": 564,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38375,8 +38406,8 @@
       "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_conflict_when_ctas_source_changes_after_staging_the_output",
       "name": "should_conflict_when_ctas_source_changes_after_staging_the_output",
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
-      "line": 513,
-      "end_line": 560,
+      "line": 567,
+      "end_line": 614,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38406,8 +38437,8 @@
       "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_preserve_revocation_during_disjoint_catalog_publication",
       "name": "should_preserve_revocation_during_disjoint_catalog_publication",
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
-      "line": 563,
-      "end_line": 637,
+      "line": 617,
+      "end_line": 691,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38437,8 +38468,8 @@
       "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_publish_staged_table_membership_after_an_independent_create",
       "name": "should_publish_staged_table_membership_after_an_independent_create",
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
-      "line": 640,
-      "end_line": 710,
+      "line": 694,
+      "end_line": 764,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38468,8 +38499,8 @@
       "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_preserve_disjoint_namespace_membership_during_concurrent_create",
       "name": "should_preserve_disjoint_namespace_membership_during_concurrent_create",
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
-      "line": 713,
-      "end_line": 738,
+      "line": 767,
+      "end_line": 792,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38499,8 +38530,8 @@
       "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_commit_concurrent_indexed_table_blocks_in_disjoint_schemas",
       "name": "should_commit_concurrent_indexed_table_blocks_in_disjoint_schemas",
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
-      "line": 741,
-      "end_line": 812,
+      "line": 795,
+      "end_line": 866,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38530,8 +38561,8 @@
       "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_conflict_with_an_index_block_over_a_table_changed_in_its_schema",
       "name": "should_conflict_with_an_index_block_over_a_table_changed_in_its_schema",
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
-      "line": 815,
-      "end_line": 856,
+      "line": 869,
+      "end_line": 910,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38819,6 +38850,161 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_conflict_with_a_comment_on_a_table_whose_schema_changed"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_commit_disjoint_indexed_table_blocks_in_one_existing_schema",
+      "name": "should_commit_disjoint_indexed_table_blocks_in_one_existing_schema",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 326,
+      "end_line": 343,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_commit_disjoint_indexed_table_blocks_in_one_existing_schema"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_retry_a_shared_schema_block_that_reuses_a_published_relation_name",
+      "name": "should_retry_a_shared_schema_block_that_reuses_a_published_relation_name",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 346,
+      "end_line": 420,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_retry_a_shared_schema_block_that_reuses_a_published_relation_name"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_publish_disjoint_ownership_writes_with_new_tables_in_the_default_schema",
+      "name": "should_publish_disjoint_ownership_writes_with_new_tables_in_the_default_schema",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 423,
+      "end_line": 470,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_publish_disjoint_ownership_writes_with_new_tables_in_the_default_schema"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_preserve_existing_references_when_adding_unrelated_indexed_tables",
+      "name": "should_preserve_existing_references_when_adding_unrelated_indexed_tables",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 473,
+      "end_line": 515,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_preserve_existing_references_when_adding_unrelated_indexed_tables"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_retry_shared_table_publications_with_contested_dependencies",
+      "name": "should_retry_shared_table_publications_with_contested_dependencies",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 518,
+      "end_line": 567,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_retry_shared_table_publications_with_contested_dependencies"
         }
       ],
       "attributes": [
@@ -383095,9 +383281,9 @@
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 856,
-      "sha256": "926eb2e3a5affa514ea818392aaadae1cceb141b28f74972884e9fa5372cdc27",
-      "test_declarations": 12,
+      "lines": 910,
+      "sha256": "43700de82736945dbc95bb9c10074852cf5bb9b5735a9f58bdac67e78aa053e6",
+      "test_declarations": 13,
       "registered_suites": [
         "compatibility"
       ],
@@ -383110,9 +383296,9 @@
       "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 249,
-      "sha256": "91ee5cf2f8f2a1eb6cd135c98a728f70dde3c2d000dd9b423cfcc2a5e62c5741",
-      "test_declarations": 9,
+      "lines": 567,
+      "sha256": "52d9d1632d664987f4ac21e42f653c8f4899c24e75f19c1e6de47b7c1347baaf",
+      "test_declarations": 14,
       "registered_suites": [
         "compatibility"
       ],

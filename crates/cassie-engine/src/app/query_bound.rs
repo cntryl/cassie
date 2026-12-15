@@ -398,7 +398,9 @@ impl Cassie {
                 QueryStatement::AlterTable(alter) => {
                     !alter_table_effects_are_tracked(&alter.operation)
                 }
-                QueryStatement::Truncate(truncate) => truncate.restart_identity,
+                // A staged range deletion could erase rows inserted by the
+                // transaction whose catalog changes we would rebase over.
+                QueryStatement::Truncate(_) => true,
                 _ => catalog_statement,
             };
             if untracked {

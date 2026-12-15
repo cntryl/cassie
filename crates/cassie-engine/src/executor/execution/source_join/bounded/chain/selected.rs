@@ -29,7 +29,7 @@ impl SelectedRows {
         let runtime = &env.cassie.runtime;
         let (collection, name) = (self.collection.as_str(), self.index.name.as_str());
         match self.seek {
-            Seek::Equality(_) => {
+            Seek::Equality(_) | Seek::Pair(..) => {
                 runtime.record_read_path_index_seek(collection, self.entries, name);
             }
             Seek::Prefix(_) => runtime.record_read_path_prefix_scan(collection, self.entries, name),

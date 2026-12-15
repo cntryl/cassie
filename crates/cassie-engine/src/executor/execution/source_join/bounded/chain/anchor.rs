@@ -21,6 +21,7 @@ pub(super) struct Anchor {
 #[derive(Clone, Copy)]
 pub(super) enum Seek {
     Equality(i64),
+    Pair(i64, i64),
     Prefix(i64),
     Range { prefix: i64, low: i64, high: i64 },
 }
@@ -30,6 +31,10 @@ impl Seek {
         match self {
             Self::Equality(key) | Self::Prefix(key) => ScalarIndexScanRequest {
                 equality_prefix: vec![key.into()],
+                ..Default::default()
+            },
+            Self::Pair(first, second) => ScalarIndexScanRequest {
+                equality_prefix: vec![first.into(), second.into()],
                 ..Default::default()
             },
             Self::Range { prefix, low, high } => ScalarIndexScanRequest {
@@ -44,6 +49,7 @@ impl Seek {
     pub(super) const fn scratch_bytes(self) -> usize {
         match self {
             Self::Equality(_) | Self::Prefix(_) => INTEGER_PROBE_BYTES,
+            Self::Pair(..) => INTEGER_PROBE_BYTES * 2,
             // Both bound scalars own JSON numbers and their encoding scratch.
             Self::Range { .. } => INTEGER_PROBE_BYTES * 3,
         }
@@ -58,7 +64,7 @@ impl Seek {
     ) {
         let runtime = &env.cassie.runtime;
         match self {
-            Self::Equality(_) => {
+            Self::Equality(_) | Self::Pair(..) => {
                 runtime.record_read_path_index_seek(relation.collection, entries, &index.name);
             }
             Self::Prefix(_) => {
@@ -72,7 +78,7 @@ impl Seek {
 
     fn score(self) -> u8 {
         match self {
-            Self::Equality(_) => 2,
+            Self::Equality(_) | Self::Pair(..) => 2,
             Self::Range { .. } => 1,
             Self::Prefix(_) => 0,
         }

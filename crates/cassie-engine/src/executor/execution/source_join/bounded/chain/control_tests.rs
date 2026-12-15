@@ -936,3 +936,28 @@ fn should_discard_distinct_probe_keys_and_partial_output_on_memory_refusal() {
     );
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_stop_a_distinct_traversal_when_interrupted_at_an_intermediate_key() {
+    // Arrange
+    let (cassie, session) = super::tests::fixture();
+    let cancellation = QueryCancellationHandle::new();
+    let controls = cassie
+        .runtime
+        .query_controls_with_cancellation(Instant::now(), cancellation.clone());
+    let before = cassie.runtime.snapshot().joins.executions;
+
+    // Act
+    let result = run_query(
+        &cassie,
+        &session,
+        &controls,
+        super::tests::FORWARD,
+        [(Step::Remember(30), Fault::Cancel(cancellation))],
+    );
+
+    // Assert
+    assert!(matches!(result, Err(CassieError::QueryCanceled)));
+    assert_eq!(cassie.runtime.snapshot().joins.executions, before);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

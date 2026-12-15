@@ -22,6 +22,19 @@ pub(super) struct ChainOutput {
     _memory: QueryMemoryReservation,
 }
 
+impl ChainOutput {
+    /// A terminal-only traversal passes a one-row slice to `combine_output`.
+    pub(super) fn rebase_to_terminal(&mut self, terminal: usize) -> bool {
+        if self.fields.is_empty() || self.fields.iter().any(|(at, _)| *at != terminal) {
+            return false;
+        }
+        for (at, _) in &mut self.fields {
+            *at = 0;
+        }
+        true
+    }
+}
+
 impl Chain<'_> {
     /// The fields later phases read, or `None` to keep whole joined rows.
     pub(super) fn output_fields(

@@ -458,10 +458,27 @@ catalog, and installs the result only after the staged storage changes commit.
 Collection and namespace directory updates retain other committed memberships.
 The durable transaction asserts the latest directory preimages and the original
 preimages for individual staged objects.
-Changes to overlapping schemas, dependent objects, authorization metadata, or
-DDL with additional untracked dependencies retain the retryable `40001`
-behavior. Writable `REPEATABLE READ` DDL uses the database boundary for
-definition checks before binding.
+
+For [#1896](https://github.com/cntryl/cassie/issues/1896), two blocks can also
+publish in one existing, unchanged schema when both sides independently add
+ordinary tables and optional scalar indexes on their own new tables. Cassie
+checks all additions since the transaction's base. Tables, primary key indexes
+and secondary indexes share a schema-qualified relation namespace. Colliding
+or ambiguous names, overlapping catalog keys and reused index OIDs require a
+retry, including when a statement specified `IF NOT EXISTS`.
+
+Row writes may target the block's new tables or existing tables whose identity
+and definition remain unchanged. The original row commit gates and storage
+preimages still apply. For existing tables the staged catalog must be unchanged.
+The composed catalog retains live cardinality and ordinary collection projection
+maintenance with unchanged collection, projection ID and schema version and no
+materialization.
+
+Other overlapping changes, including schema changes, comments and indexes on
+existing tables, retain the retryable `40001` behavior. The same applies to
+dependent objects, authorization changes and DDL with untracked dependencies.
+Writable `REPEATABLE READ` DDL uses the database boundary for definition checks
+before binding.
 Standalone implicit `CREATE TABLE` without `LIKE` or `AS` stages the owning
 database's catalog records so setup avoids copying unrelated table metadata.
 Cassie does not replay explicit user transactions. The concurrent

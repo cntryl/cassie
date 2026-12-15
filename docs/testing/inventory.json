@@ -186,8 +186,8 @@
     ],
     "files": 1939,
     "rust_files": 1908,
-    "rust_test_declarations": 12235,
-    "registered_rust_instances": 12262,
+    "rust_test_declarations": 12238,
+    "registered_rust_instances": 12265,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -39005,6 +39005,99 @@
         {
           "suite": "compatibility",
           "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_retry_shared_table_publications_with_contested_dependencies"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_reject_a_staged_truncate_during_table_publication",
+      "name": "should_reject_a_staged_truncate_during_table_publication",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 646,
+      "end_line": 662,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_reject_a_staged_truncate_during_table_publication"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_allow_independent_table_publication_after_rolling_back_a_truncate",
+      "name": "should_allow_independent_table_publication_after_rolling_back_a_truncate",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 665,
+      "end_line": 684,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_allow_independent_table_publication_after_rolling_back_a_truncate"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_recover_staged_ddl_when_conflict_resolution_discards_the_only_row",
+      "name": "should_recover_staged_ddl_when_conflict_resolution_discards_the_only_row",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 725,
+      "end_line": 810,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_recover_staged_ddl_when_conflict_resolution_discards_the_only_row"
         }
       ],
       "attributes": [
@@ -383282,7 +383375,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 910,
-      "sha256": "43700de82736945dbc95bb9c10074852cf5bb9b5735a9f58bdac67e78aa053e6",
+      "sha256": "e75cd6dd7f9571b5c0d819bbfb6a74ffee1ef81b7c6f423b7b719ab8129f6c4d",
       "test_declarations": 13,
       "registered_suites": [
         "compatibility"
@@ -383296,9 +383389,9 @@
       "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 567,
-      "sha256": "52d9d1632d664987f4ac21e42f653c8f4899c24e75f19c1e6de47b7c1347baaf",
-      "test_declarations": 14,
+      "lines": 810,
+      "sha256": "c09f5dc2c2136599b5238999e51328a5a5ce3429a984cb9000dc2bb815f0abaa",
+      "test_declarations": 17,
       "registered_suites": [
         "compatibility"
       ],

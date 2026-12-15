@@ -257,7 +257,7 @@ pub(super) async fn commit_shared_blocks(
     execute_statements(
         left,
         &[
-            "CREATE SCHEMA shared",
+            "CREATE SCHEMA IF NOT EXISTS shared",
             "BEGIN",
             "CREATE TABLE IF NOT EXISTS shared.a_2_0 (id INT PRIMARY KEY, v TEXT)",
         ],
@@ -462,6 +462,103 @@ fn should_publish_disjoint_ownership_writes_with_new_tables_in_the_default_schem
         for name in names {
             left.batch_execute(&format!("INSERT INTO {name} VALUES (1, 'ready')"))
                 .await.expect("write through the committed owner table");
+        }
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}
+
+#[test]
+fn should_preserve_existing_references_when_adding_unrelated_indexed_tables() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("shared-stable-references").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA shared",
+                "CREATE SEQUENCE shared.child_ids",
+                "CREATE TABLE shared.parent (id INT PRIMARY KEY)",
+                "CREATE TABLE shared.child (id BIGINT DEFAULT nextval('shared.child_ids') PRIMARY KEY, \
+                 p INT REFERENCES shared.parent(id))",
+                "INSERT INTO shared.parent VALUES (7)",
+            ],
+        )
+        .await
+        .expect("establish the original references");
+
+        // Act
+        commit_shared_blocks(&left, &right, false).await;
+        let indexes = shared_indexes(&right).await;
+        let row = left
+            .query_one("INSERT INTO shared.child (p) VALUES (7) RETURNING id", &[])
+            .await
+            .expect("use the existing sequence default");
+        let missing = right
+            .batch_execute("INSERT INTO shared.child (p) VALUES (8)")
+            .await;
+
+        // Assert
+        let mut expected = SHARED_INDEXES.to_vec();
+        expected.extend(["child_pkey", "parent_pkey"]);
+        assert_eq!(indexes, expected);
+        assert_eq!(row.get::<_, i64>(0), 1);
+        let error = missing.expect_err("the original foreign key must still be enforced");
+        assert_eq!(db_error(&error).code().code(), "23503");
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}
+
+#[test]
+fn should_retry_shared_table_publications_with_contested_dependencies() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("shared-reference-conflicts").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA shared",
+                "CREATE SCHEMA targets",
+                "CREATE SEQUENCE targets.ids",
+                "CREATE TABLE targets.parent (id INT PRIMARY KEY)",
+                "CREATE TABLE shared.child (id INT PRIMARY KEY, p INT REFERENCES targets.parent(id))",
+            ],
+        )
+        .await
+        .expect("establish a cross-schema dependency");
+        let cases = [
+            (
+                "CREATE TABLE shared.fk (id INT PRIMARY KEY, p INT REFERENCES targets.parent(id))",
+                "CREATE TABLE shared.fresh (id INT PRIMARY KEY)",
+            ),
+            (
+                "CREATE TABLE shared.plain (id INT PRIMARY KEY)",
+                "CREATE TABLE shared.generated (id BIGINT DEFAULT nextval('targets.ids') PRIMARY KEY)",
+            ),
+            (
+                "CREATE TABLE shared.another (id INT PRIMARY KEY)",
+                "ALTER TABLE targets.parent ADD COLUMN note TEXT",
+            ),
+        ];
+
+        // Act
+        for (pending, published) in cases {
+            execute_statements(&left, &["BEGIN", pending])
+                .await
+                .expect("stage a table");
+            right.batch_execute(published).await.expect("publish the competing definition");
+            let commit = left.batch_execute("COMMIT").await;
+
+            // Assert
+            let error = commit.expect_err("a dependency keeps the original conflict boundary");
+            assert_eq!(db_error(&error).code().code(), "40001", "{published}");
         }
         drop((left, right));
         left_connection.await.expect("close first connection");

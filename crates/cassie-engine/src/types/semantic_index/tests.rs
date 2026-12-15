@@ -151,9 +151,8 @@ impl Hash for ProbeKey {
 }
 
 #[test]
-fn should_cover_observed_prepaid_collision_directory_replacement_capacity() {
+fn should_cover_observed_prepaid_arena_capacity() {
     // Arrange
-    use std::hash::BuildHasher;
     for count in [0_usize, 1, 2, 3, 4, 7, 8, 9, 16, 17] {
         for collide in [false, true] {
             let required =
@@ -165,37 +164,20 @@ fn should_cover_observed_prepaid_collision_directory_replacement_capacity() {
             let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
             let mut records =
                 KeyedMap::with_prepaid_capacity(&controls, count).expect("full admission");
-            let table = super::hash_table_bytes::<(u64, super::Bucket<ProbeKey, usize>)>(
-                records.buckets.capacity(),
-            )
-            .expect("actual table capacity");
 
             // Act
             for value in 0..count {
-                let key = ProbeKey { value, collide };
-                let hash = records.hasher.hash_one(&key);
-                let before = records
-                    .buckets
-                    .values()
-                    .map(|bucket| bucket.values.capacity())
-                    .sum::<usize>();
-                let old = records
-                    .buckets
-                    .get(&hash)
-                    .map_or(0, |bucket| bucket.values.capacity());
-                records.insert(key, value).expect("admitted record");
-                let new = records
-                    .buckets
-                    .get(&hash)
-                    .expect("inserted fingerprint")
-                    .values
-                    .capacity();
-                let overlap = if new > old { before + new } else { before };
+                records
+                    .insert(ProbeKey { value, collide }, value)
+                    .expect("admitted record");
+                let table = super::hash_table_bytes::<(u64, usize)>(records.heads.capacity())
+                    .expect("actual table capacity");
+                let arena = records.slots.capacity() * size_of::<super::Slot<ProbeKey, usize>>();
 
                 // Assert
                 assert!(
-                    table + overlap * size_of::<(ProbeKey, usize)>() <= required,
-                    "actual live plus replacement directories remain within prepaid storage"
+                    table + arena <= required,
+                    "the live table and arena remain within prepaid storage"
                 );
                 assert_eq!(controls.current_query_memory_bytes(), required);
             }
@@ -204,4 +186,72 @@ fn should_cover_observed_prepaid_collision_directory_replacement_capacity() {
             assert_eq!(controls.current_query_memory_bytes(), 0);
         }
     }
+}
+
+#[test]
+fn should_keep_every_survivor_reachable_after_removing_from_a_chain() {
+    // Arrange
+    let key = |value: usize| ProbeKey {
+        value,
+        collide: value.is_multiple_of(2),
+    };
+    let mut records = KeyedMap::new(None).expect("unaccounted index");
+    for value in 0..8 {
+        records.insert(key(value), value).expect("record");
+    }
+
+    // Act
+    let removed = [0, 3, 6, 7, 7].map(|value| records.remove(&key(value)));
+
+    // Assert
+    assert_eq!(removed, [Some(0), Some(3), Some(6), Some(7), None]);
+    assert_eq!(records.len(), 4);
+    for value in [1, 2, 4, 5] {
+        assert_eq!(records.get(&key(value)), Some(&value));
+    }
+    for value in [0, 3, 6, 7] {
+        assert_eq!(records.get(&key(value)), None);
+    }
+}
+
+#[test]
+fn should_index_distinct_fingerprints_in_one_accounted_arena() {
+    // Arrange
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        std::time::Instant::now(),
+    );
+    let mut records = KeyedMap::new(Some(&controls)).expect("index admission");
+
+    // Act
+    for value in 0..100_usize {
+        records
+            .insert(
+                ProbeKey {
+                    value,
+                    collide: false,
+                },
+                value,
+            )
+            .expect("record");
+    }
+    let lookups = (0..100_usize)
+        .map(|value| {
+            records
+                .get(&ProbeKey {
+                    value,
+                    collide: false,
+                })
+                .copied()
+        })
+        .collect::<Vec<_>>();
+    let accounted = records.index_storage_bytes();
+    let actual = super::hash_table_bytes::<(u64, usize)>(records.heads.capacity()).unwrap()
+        + records.slots.capacity() * size_of::<super::Slot<ProbeKey, usize>>();
+    drop(records);
+
+    // Assert
+    assert_eq!(lookups, (0..100).map(Some).collect::<Vec<_>>());
+    assert!(accounted >= actual);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }

@@ -35,45 +35,64 @@ impl Hasher for Fingerprint {
     }
 }
 
-type Buckets<K, V> = HashMap<u64, Bucket<K, V>, BuildHasherDefault<Fingerprint>>;
+/// Fingerprint to the newest record in that fingerprint's collision chain.
+type Heads = HashMap<u64, usize, BuildHasherDefault<Fingerprint>>;
 
+/// Marks the end of a collision chain.
+const END: usize = usize::MAX;
+
+/// One record in the shared arena, linked to the next record whose key has
+/// the same fingerprint.
 #[derive(Debug)]
-struct Bucket<K, V> {
-    values: Vec<(K, V)>,
-    memory: Option<QueryMemoryReservation>,
+struct Slot<K, V> {
+    record: (K, V),
+    next: usize,
 }
 
+/// A fingerprint index over one record arena.
+///
+/// Records live contiguously in insertion order. Each fingerprint names the
+/// head of a chain through the arena, so a new key costs one arena push and,
+/// for a new fingerprint, one table entry: no per-key directory allocation or
+/// reservation.
 #[derive(Debug)]
 pub(crate) struct KeyedMap<K, V> {
-    buckets: Buckets<K, V>,
+    heads: Heads,
+    slots: Vec<Slot<K, V>>,
+    /// Covers the fingerprint table.
     memory: Option<QueryMemoryReservation>,
+    /// Covers the arena's capacity.
+    slot_memory: Option<QueryMemoryReservation>,
     prepaid: Option<(usize, QueryMemoryReservation)>,
     hasher: RandomState,
-    length: usize,
 }
 
 impl<K, V> Default for KeyedMap<K, V> {
     fn default() -> Self {
         Self {
-            buckets: Buckets::default(),
+            heads: Heads::default(),
+            slots: Vec::new(),
             memory: None,
+            slot_memory: None,
             prepaid: None,
             hasher: RandomState::new(),
-            length: 0,
         }
     }
 }
 
 impl<K: Eq + Hash, V> KeyedMap<K, V> {
     pub(crate) fn new(controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
+        let memory = controls
+            .map(|controls| controls.reserve_query_memory(0))
+            .transpose()?;
+        let slot_memory = memory
+            .as_ref()
+            .map(|memory| memory.try_sibling(0))
+            .transpose()?;
         Ok(Self {
-            buckets: Buckets::default(),
-            memory: controls
-                .map(|controls| controls.reserve_query_memory(0))
-                .transpose()?,
-            prepaid: None,
-            hasher: RandomState::new(),
-            length: 0,
+            memory,
+            slot_memory,
+            ..Self::default()
         })
     }
 
@@ -90,30 +109,32 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
             ..Self::default()
         };
         result.try_reserve(capacity)?;
+        grow(&mut result.slots, capacity, None)?;
         Ok(result)
     }
 
-    /// Full fingerprint table plus collision directories, including replacement overlap.
+    /// Full fingerprint table plus the record arena.
     pub(crate) fn build_storage_bytes(capacity: usize) -> Result<usize, CassieError> {
         add(
-            hash_table_bytes::<(u64, Bucket<K, V>)>(capacity)?,
-            mul(mul(capacity, 3)?, size_of::<(K, V)>())?,
+            hash_table_bytes::<(u64, usize)>(capacity)?,
+            mul(capacity, size_of::<Slot<K, V>>())?,
         )
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.length
+        self.slots.len()
     }
     pub(crate) fn is_empty(&self) -> bool {
-        self.length == 0
+        self.slots.is_empty()
     }
     #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
-        self.buckets.capacity()
+        self.heads.capacity()
     }
 
+    /// Reserves fingerprint table room for `additional` more fingerprints.
     pub(crate) fn try_reserve(&mut self, additional: usize) -> Result<(), CassieError> {
-        let needed = add(self.buckets.len(), additional)?;
+        let needed = add(self.heads.len(), additional)?;
         if self
             .prepaid
             .as_ref()
@@ -123,45 +144,52 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
                 "semantic build capacity exhausted".into(),
             ));
         }
-        if needed <= self.buckets.capacity() {
+        if needed <= self.heads.capacity() {
             return Ok(());
         }
-        let bound = hash_table_bytes::<(u64, Bucket<K, V>)>(needed)?;
+        let bound = hash_table_bytes::<(u64, usize)>(needed)?;
         let replacement_memory = self
             .memory
             .as_ref()
             .map(|memory| memory.try_sibling(bound))
             .transpose()?;
-        let mut replacement = Buckets::default();
+        let mut replacement = Heads::default();
         replacement
             .try_reserve(needed)
             .map_err(|error| allocation(&error))?;
-        if hash_table_bytes::<(u64, Bucket<K, V>)>(replacement.capacity())? > bound {
+        if hash_table_bytes::<(u64, usize)>(replacement.capacity())? > bound {
             return Err(CassieError::ResourceLimit(
                 "semantic index allocator exceeded admission".into(),
             ));
         }
-        replacement.extend(self.buckets.drain());
-        let old = std::mem::replace(&mut self.buckets, replacement);
+        replacement.extend(self.heads.drain());
+        let old = std::mem::replace(&mut self.heads, replacement);
         drop(old);
         self.memory = replacement_memory;
         Ok(())
     }
 
+    /// The arena position of `key`, whose fingerprint is `hash`.
+    fn find(&self, hash: u64, key: &K) -> Option<usize> {
+        let mut position = *self.heads.get(&hash)?;
+        while position != END {
+            let slot = &self.slots[position];
+            if &slot.record.0 == key {
+                return Some(position);
+            }
+            position = slot.next;
+        }
+        None
+    }
+
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
-        self.buckets
-            .get(&self.hasher.hash_one(key))?
-            .values
-            .iter()
-            .find_map(|(stored, value)| (stored == key).then_some(value))
+        let position = self.find(self.hasher.hash_one(key), key)?;
+        Some(&self.slots[position].record.1)
     }
 
     pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        self.buckets
-            .get_mut(&self.hasher.hash_one(key))?
-            .values
-            .iter_mut()
-            .find_map(|(stored, value)| (stored == key).then_some(value))
+        let position = self.find(self.hasher.hash_one(key), key)?;
+        Some(&mut self.slots[position].record.1)
     }
 
     pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
@@ -169,10 +197,48 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
     }
 
     pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
-        let bucket = self.buckets.get_mut(&self.hasher.hash_one(key))?;
-        let position = bucket.values.iter().position(|(stored, _)| stored == key)?;
-        self.length -= 1;
-        Some(bucket.values.swap_remove(position).1)
+        let hash = self.hasher.hash_one(key);
+        let position = self.find(hash, key)?;
+        self.unlink(hash, position, self.slots[position].next);
+        let last = self.slots.len() - 1;
+        if position != last {
+            // The last record moves into `position`: repoint its link.
+            let moved = self.hasher.hash_one(&self.slots[last].record.0);
+            self.relink(moved, last, position);
+        }
+        Some(self.slots.swap_remove(position).record.1)
+    }
+
+    /// Replaces the link to `position` in `hash`'s chain with `next`.
+    fn unlink(&mut self, hash: u64, position: usize, next: usize) {
+        let head = self.heads.get_mut(&hash).expect("linked fingerprint");
+        if *head == position {
+            if next == END {
+                self.heads.remove(&hash);
+            } else {
+                *head = next;
+            }
+            return;
+        }
+        let mut current = *head;
+        while self.slots[current].next != position {
+            current = self.slots[current].next;
+        }
+        self.slots[current].next = next;
+    }
+
+    /// Repoints the link to `from` in `hash`'s chain at `to`.
+    fn relink(&mut self, hash: u64, from: usize, to: usize) {
+        let head = self.heads.get_mut(&hash).expect("linked fingerprint");
+        if *head == from {
+            *head = to;
+            return;
+        }
+        let mut current = *head;
+        while self.slots[current].next != from {
+            current = self.slots[current].next;
+        }
+        self.slots[current].next = to;
     }
 
     #[cfg(test)]
@@ -181,61 +247,35 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
             .as_ref()
             .map_or(0, QueryMemoryReservation::bytes)
             + self
-                .buckets
-                .values()
-                .map(|bucket| {
-                    bucket
-                        .memory
-                        .as_ref()
-                        .map_or(0, QueryMemoryReservation::bytes)
-                })
-                .sum::<usize>()
+                .slot_memory
+                .as_ref()
+                .map_or(0, QueryMemoryReservation::bytes)
     }
 
     pub(crate) fn entry(&mut self, key: K) -> Result<Entry<'_, K, V>, CassieError> {
         let hash = self.hasher.hash_one(&key);
-        let position = self
-            .buckets
-            .get(&hash)
-            .and_then(|bucket| bucket.values.iter().position(|(stored, _)| stored == &key));
-        if let Some(position) = position {
+        if let Some(position) = self.find(hash, &key) {
             return Ok(Entry::Occupied(OccupiedEntry {
-                value: &mut self.buckets.get_mut(&hash).expect("located bucket").values[position],
+                value: &mut self.slots[position].record,
             }));
         }
         if self
             .prepaid
             .as_ref()
-            .is_some_and(|(limit, _)| self.length >= *limit)
+            .is_some_and(|(limit, _)| self.slots.len() >= *limit)
         {
             return Err(CassieError::ResourceLimit(
                 "semantic build capacity exhausted".into(),
             ));
         }
-        self.length
-            .checked_add(1)
-            .ok_or_else(|| CassieError::ResourceLimit("semantic index length overflow".into()))?;
-        if !self.buckets.contains_key(&hash) {
+        if !self.heads.contains_key(&hash) {
             self.try_reserve(1)?;
-            let memory = self
-                .memory
-                .as_ref()
-                .map(|memory| memory.try_sibling(0))
-                .transpose()?;
-            self.buckets.insert(
-                hash,
-                Bucket {
-                    values: Vec::new(),
-                    memory,
-                },
-            );
         }
-        let bucket = self.buckets.get_mut(&hash).expect("admitted bucket");
-        grow(&mut bucket.values, 1, bucket.memory.as_mut())?;
+        grow(&mut self.slots, 1, self.slot_memory.as_mut())?;
         Ok(Entry::Vacant(VacantEntry {
-            bucket,
+            slots: &mut self.slots,
+            head: self.heads.entry(hash).or_insert(END),
             key,
-            length: &mut self.length,
         }))
     }
 
@@ -250,43 +290,38 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.buckets
-            .values()
-            .flat_map(|bucket| bucket.values.iter())
-            .map(|(key, value)| (key, value))
+        self.slots
+            .iter()
+            .map(|slot| (&slot.record.0, &slot.record.1))
     }
     pub(crate) fn values(&self) -> impl Iterator<Item = &V> {
         self.iter().map(|(_, value)| value)
     }
     pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
-        self.buckets
-            .values_mut()
-            .flat_map(|bucket| bucket.values.iter_mut())
-            .map(|(_, value)| value)
+        self.slots.iter_mut().map(|slot| &mut slot.record.1)
     }
 
-    pub(crate) fn into_sorted_entries(mut self) -> Result<OrderedEntries<K, V>, CassieError>
+    pub(crate) fn into_sorted_entries(self) -> Result<OrderedEntries<K, V>, CassieError>
     where
         K: Ord,
     {
+        let length = self.slots.len();
         let memory = self
             .memory
             .as_ref()
             .or_else(|| self.prepaid.as_ref().map(|(_, memory)| memory))
-            .map(|memory| memory.try_sibling(mul(self.length, size_of::<(K, V)>())?))
+            .map(|memory| memory.try_sibling(mul(length, size_of::<(K, V)>())?))
             .transpose()?;
         let mut values = Vec::new();
         values
-            .try_reserve_exact(self.length)
+            .try_reserve_exact(length)
             .map_err(|error| allocation(&error))?;
-        if values.capacity() > self.length && size_of::<(K, V)>() != 0 {
+        if values.capacity() > length && size_of::<(K, V)>() != 0 {
             return Err(CassieError::ResourceLimit(
                 "semantic drain allocator exceeded admission".into(),
             ));
         }
-        for (_, mut bucket) in self.buckets.drain() {
-            values.append(&mut bucket.values);
-        }
+        values.extend(self.slots.into_iter().map(|slot| slot.record));
         // The in-place unstable sort uses no heap scratch and preserves key ordering.
         values.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         Ok(OrderedEntries { values, memory })
@@ -364,11 +399,20 @@ fn grow<T>(
     }
     let needed = add(values.len(), additional)?;
     if needed > values.capacity() {
+        // Double an arena that grows one record at a time; a first reservation
+        // (a prepaid build) takes exactly what it asks for.
+        let capacity = if values.capacity() == 0 {
+            needed
+        } else {
+            needed
+                .checked_next_power_of_two()
+                .ok_or_else(|| CassieError::ResourceLimit("semantic directory overflow".into()))?
+        };
         let mut replacement = Vec::new();
         replacement
-            .try_reserve_exact(needed)
+            .try_reserve_exact(capacity)
             .map_err(|error| allocation(&error))?;
-        if replacement.capacity() > needed && size_of::<T>() != 0 {
+        if replacement.capacity() > capacity && size_of::<T>() != 0 {
             return Err(CassieError::ResourceLimit(
                 "semantic directory exceeded admission".into(),
             ));

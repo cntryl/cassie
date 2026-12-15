@@ -459,6 +459,15 @@ Collection and namespace directory updates retain other committed memberships.
 The durable transaction asserts the latest directory preimages and the original
 preimages for individual staged objects.
 
+For [#1919](https://github.com/cntryl/cassie/issues/1919), Cassie reserves
+query memory before decoding the collection and namespace directories as
+flat JSON lists of strings. Admission covers the input buffers, parser scratch,
+ordered sets and their growth, merge copies, replacement bytes and the exact
+latest preimage. Both directories must pass admission and validation before
+either staged change is replaced. The resulting buffers retain their actual
+capacity charge through commit. An insufficient budget still returns `54000`.
+The general JSON allowance and the persisted directory format stay unchanged.
+
 For [#1896](https://github.com/cntryl/cassie/issues/1896), two blocks can also
 publish in one existing, unchanged schema when both sides independently add
 ordinary tables and optional scalar indexes on their own new tables. Cassie

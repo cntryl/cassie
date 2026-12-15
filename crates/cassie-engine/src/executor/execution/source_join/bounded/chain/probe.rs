@@ -105,7 +105,7 @@ impl Probe<'_> {
     }
 }
 
-fn single_hit(row: BatchRow, column: &str, key: i64, accepted: bool) -> Option<Outcome> {
+pub(super) fn single_hit(row: BatchRow, column: &str, key: i64, accepted: bool) -> Option<Outcome> {
     // Only the authoritative row can establish either kind of hit.
     if !matches!(row.get(column), Some(Value::Int64(value)) if *value == key) {
         return None;

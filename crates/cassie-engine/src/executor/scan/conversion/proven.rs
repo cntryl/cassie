@@ -23,6 +23,11 @@ pub(crate) struct ProvenLayout {
 }
 
 impl ProvenLayout {
+    /// The stored lane for a field bound by exact name in this catalog schema.
+    pub(crate) fn lane(&self, field: usize) -> usize {
+        self.lanes[field]
+    }
+
     /// The layout when the stored `names` are exactly the schema's fields and
     /// every field has a plain type whose document value converts directly.
     pub(crate) fn resolve(names: &[String], schema: &CollectionSchema) -> Option<Self> {

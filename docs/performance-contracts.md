@@ -186,6 +186,16 @@ checks the authoritative row. Each key set and both seek components
 are charged to the request. A fresh refusal discards this attempt and
 uses the same ordinary rerun described below.
 
+In this traversal a predicate-free intermediate step can pass the next
+integer key directly from an authoritative point read. A whole-row proof
+maps the exact catalog names to stored lanes. An explicit projection
+can supply two unambiguous integer fields by exact name. A NULL key
+never joins. When the final whole-row proof covers the selected integer
+and text fields, the join admits the requested entries, qualified aliases,
+lookup and text storage before moving those values into the result.
+Every hit still checks its incoming key. Unproved hits use ordinary
+conversion of that same read, including predicate evaluation.
+
 Each eligible step owns its own directory, even for aliases of one table.
 Only a complete cursor can establish a miss, an authoritative row that
 fails a dimension-only predicate, or a qualified row whose key matches.

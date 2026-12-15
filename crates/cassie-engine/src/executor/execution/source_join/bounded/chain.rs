@@ -40,6 +40,9 @@ use projection::FieldProjection;
 #[path = "chain/probe.rs"]
 mod probe;
 
+#[path = "chain/compact.rs"]
+mod compact;
+
 #[path = "chain/distinct.rs"]
 mod distinct;
 
@@ -489,6 +492,18 @@ fn visit_index(
     seek: Seek,
     mut visit: impl FnMut(BatchRow, bool) -> Result<(), QueryError>,
 ) -> Result<usize, QueryError> {
+    visit_index_hits(env, relation, (index, prepared), seek, |id, hit| {
+        relation.visit_qualified(env, id, hit, &mut visit)
+    })
+}
+
+fn visit_index_hits(
+    env: &SourceExecutionEnv<'_>,
+    relation: &Relation<'_>,
+    (index, prepared): (&IndexMeta, &std::cell::OnceCell<PreparedScalarIndexScan>),
+    seek: Seek,
+    mut visit: impl FnMut(&str, projection::Hit<'_>) -> Result<(), QueryError>,
+) -> Result<usize, QueryError> {
     let _key_memory = env.controls.reserve_query_memory(seek.scratch_bytes())?;
     let request = seek.request();
     let mut entries = 0;
@@ -505,7 +520,7 @@ fn visit_index(
         &env.controls.storage_request(),
         |id| {
             entries += 1;
-            relation.read_indexed(env, &id, &mut visit)?;
+            relation.read_indexed(env, &id, |hit| visit(&id, hit))?;
             Ok::<_, QueryError>(true)
         },
     )?;
@@ -544,7 +559,9 @@ fn visit_anchor(
         if position > 0 && ids[position - 1] == *id {
             continue;
         }
-        relation.read_indexed(env, id, &mut accepted)?;
+        relation.read_indexed(env, id, |hit| {
+            relation.visit_qualified(env, id, hit, &mut accepted)
+        })?;
     }
     anchor.seek.record(env, relation, &anchor.index, entries);
     Ok(entries)
@@ -696,7 +713,8 @@ impl Chain<'_> {
                             .as_mut()
                             .is_some_and(|output| output.rebase_to_terminal(self.probes.len()))
                     {
-                        let mut steps = distinct::steps(env, &self.probes, locators)?;
+                        let mut steps =
+                            distinct::steps(env, &self.probes, self.output.as_ref(), locators)?;
                         return execute_driver(
                             env,
                             self,

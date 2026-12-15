@@ -150,7 +150,8 @@ impl Cassie {
 
     /// Checks that every collected reference has a matching referenced row.
     ///
-    /// Pending references are grouped by referenced table and keyed by
+    /// A reference to a column that is a unique index's whole key is proved by
+    /// one exact lookup. The rest are grouped by referenced table and keyed by
     /// (referenced column, value), so each parent row costs one lookup per
     /// distinct referenced column. Each referenced table is scanned at most once.
     /// The scan loads the whole table, so stopping once every key is found only
@@ -169,8 +170,18 @@ impl Cassie {
             &str,
             KeyedMap<(&str, crate::types::semantic::SemanticKey), Vec<usize>>,
         >::new();
+        let mut found = vec![false; references.len()];
+        let mut lookups = super::foreign_key_lookup::ReferenceLookups::new(self, session);
         for (index, reference) in references.references.iter().enumerate() {
             let value = self.canonical_referenced_value(reference);
+            if let Some(held) = lookups.holds(
+                &reference.referenced_table,
+                &reference.referenced_column,
+                &value,
+            )? {
+                found[index] = held;
+                continue;
+            }
             let referenced_schema = self.catalog.get_schema(&reference.referenced_table);
             let pending = match pending_by_table.entry(reference.referenced_table.as_str()) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -191,7 +202,6 @@ impl Cassie {
                 .push(index);
         }
 
-        let mut found = vec![false; references.len()];
         for (table, mut pending) in pending_by_table {
             let columns = pending
                 .keys()

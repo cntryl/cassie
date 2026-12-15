@@ -229,12 +229,12 @@ fn index_backs_wait_constraint(
     })
 }
 
-enum PublishedOwner {
+pub(super) enum PublishedOwner {
     Unavailable,
     Ready(Option<String>),
 }
 
-fn published_owner(
+pub(super) fn published_owner(
     cassie: &Cassie,
     collection: &str,
     index: &IndexMeta,
@@ -265,7 +265,7 @@ fn published_owner(
         .map_err(CassieError::from)
 }
 
-fn has_conflicting_owner(
+pub(super) fn has_conflicting_owner(
     cassie: &Cassie,
     session: Option<&CassieSession>,
     collection: &str,

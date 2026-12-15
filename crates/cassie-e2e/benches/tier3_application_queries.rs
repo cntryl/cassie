@@ -167,9 +167,23 @@ fn main() {
     }
 }
 
+/// Seeds one workload; with profiling on, the load is profiled as `<workload>.setup`.
+fn seed(workload: &Workload, settings: &Settings) -> Database {
+    let load = || Database::seed(workload, &settings.storage_mode, settings.budget_bytes);
+    let Some(profiling) = &settings.profile else {
+        return load();
+    };
+    let mut db = None;
+    let capture = profile::capture(profiling.hz, std::time::Duration::ZERO, 1, || {
+        db = Some(load());
+    });
+    capture.write(&profiling.directory, &format!("{}.setup", workload.name));
+    db.expect("seeded workload")
+}
+
 fn benchmark(workload: &Workload, settings: &Settings) {
     let started = Instant::now();
-    let db = Database::seed(workload, &settings.storage_mode, settings.budget_bytes);
+    let db = seed(workload, settings);
     println!(
         "{}",
         json!({

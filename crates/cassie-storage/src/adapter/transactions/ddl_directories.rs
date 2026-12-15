@@ -104,3 +104,7 @@ fn directory_conflict() -> CassieError {
             .into(),
     }
 }
+
+#[cfg(test)]
+#[path = "ddl_directories_tests.rs"]
+mod tests;

@@ -19,14 +19,13 @@ fn owner() -> DatabaseMeta {
     }
 }
 
-/// Adds `schema.a` and an index on it whose OID is `oid`.
-fn add_table_and_index(catalog: &Catalog, schema: &str, oid: u32) {
-    let table = canonical_relation_name("example", schema, "a");
+fn add_table_and_index(catalog: &Catalog, schema: &str, table: &str, index: &str, oid: u32) {
+    let table = canonical_relation_name("example", schema, table);
     catalog.register_collection(&table, vec![("v".to_owned(), DataType::Text)]);
     let mut index = IndexMeta {
         definition_semantics_version: 0,
         collection: table,
-        name: "a_v_idx".to_owned(),
+        name: index.to_owned(),
         field: "v".to_owned(),
         fields: vec!["v".to_owned()],
         expressions: Vec::new(),
@@ -50,8 +49,8 @@ fn rebases(staged_oid: u32, published_oid: u32) -> bool {
         .insert(owner.name.clone(), owner.clone());
     let base = live.detached_transaction_snapshot();
     let staged = base.detached_transaction_snapshot();
-    add_table_and_index(&staged, "projector_left", staged_oid);
-    add_table_and_index(&live, "projector_right", published_oid);
+    add_table_and_index(&staged, "projector_left", "a", "a_v_idx", staged_oid);
+    add_table_and_index(&live, "projector_right", "a", "a_v_idx", published_oid);
     live.can_rebase_table_publication(&base, &staged, &owner, &[], &controls())
         .expect("compare publications")
 }
@@ -78,6 +77,63 @@ fn should_retry_a_block_whose_new_index_oid_was_published_meanwhile() {
 
     // Assert
     assert!(!rebased);
+}
+
+fn shared_rebase(pending: (&str, &str, u32), published: &[(&str, &str, u32)], gate: &str) -> bool {
+    let live = Catalog::new();
+    let owner = owner();
+    live.databases
+        .write()
+        .insert(owner.name.clone(), owner.clone());
+    live.register_namespace("example.shared", None);
+    live.register_collection(
+        "example.shared.existing",
+        vec![("v".to_owned(), DataType::Text)],
+    );
+    let base = live.detached_transaction_snapshot();
+    let staged = base.detached_transaction_snapshot();
+    add_table_and_index(&staged, "shared", pending.0, pending.1, pending.2);
+    for &(table, index, oid) in published {
+        add_table_and_index(&live, "shared", table, index, oid);
+    }
+    let collection = canonical_relation_name("example", "shared", gate);
+    live.can_rebase_table_publication(&base, &staged, &owner, &[collection], &controls())
+        .expect("compare shared publications")
+}
+
+#[test]
+fn should_rebase_over_multiple_fresh_tables_in_a_shared_schema() {
+    // Arrange
+    let published = [
+        ("first", "first_pkey", 0x4000_0101),
+        ("second", "example.shared.second_v", 0x4000_0202),
+    ];
+    let pending = ("third", "example.shared.third_v", 0x4000_0303);
+
+    // Act
+    let rebased = shared_rebase(pending, &published, "third");
+
+    // Assert
+    assert!(rebased);
+}
+
+#[test]
+fn should_reject_unsafe_shared_table_publications() {
+    // Arrange
+    let pending = ("a", "example.shared.a_v", 0x4000_0101);
+    let published = ("b", "b_v", 0x4000_0202);
+    let cases = [
+        (pending, published, "b"),
+        (pending, ("b", "b_v", pending.2), "a"),
+        (pending, ("b", "example.shared.\"A_V\"", published.2), "a"),
+        (("a", "b:c", pending.2), ("a:b", "c", published.2), "a"),
+    ];
+
+    // Act
+    let decisions = cases.map(|(staged, live, gate)| shared_rebase(staged, &[live], gate));
+
+    // Assert
+    assert_eq!(decisions, [false; 4]);
 }
 
 fn default_of(expression: &str, sequence: Option<&str>) -> crate::catalog::FieldConstraint {

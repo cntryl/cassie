@@ -1,4 +1,4 @@
-//! Transactional DDL blocks in disjoint schemas commit over each other.
+//! Conflict and publication behavior of concurrent transactional DDL blocks.
 use super::*;
 
 const LEFT: &str = "ddl_forms_left";
@@ -242,6 +242,227 @@ fn should_conflict_with_a_comment_on_a_table_whose_schema_changed() {
         // Assert
         let error = commit.expect_err("overlapping schema changes must not rebase");
         assert_eq!(db_error(&error).code().code(), "40001");
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}
+
+/// Stage the two projector blocks from #1896 on the same catalog snapshot.
+pub(super) async fn commit_shared_blocks(
+    left: &tokio_postgres::Client,
+    right: &tokio_postgres::Client,
+    early_commit: bool,
+) {
+    execute_statements(
+        left,
+        &[
+            "CREATE SCHEMA shared",
+            "BEGIN",
+            "CREATE TABLE IF NOT EXISTS shared.a_2_0 (id INT PRIMARY KEY, v TEXT)",
+        ],
+    )
+    .await
+    .expect("stage the first table on the left");
+    execute_statements(
+        right,
+        &[
+            "BEGIN",
+            "CREATE TABLE IF NOT EXISTS shared.a_2_1 (id INT PRIMARY KEY, v TEXT)",
+        ],
+    )
+    .await
+    .expect("stage the first table on the right");
+    execute_statements(
+        left,
+        &[
+            "CREATE TABLE IF NOT EXISTS shared.b_2_0 (id INT PRIMARY KEY, v TEXT)",
+            "CREATE INDEX IF NOT EXISTS a_2_0_v ON shared.a_2_0 (v)",
+        ],
+    )
+    .await
+    .expect("finish staging the left block");
+    if early_commit {
+        left.batch_execute("COMMIT").await.expect("commit early");
+    }
+    execute_statements(
+        right,
+        &[
+            "CREATE TABLE IF NOT EXISTS shared.b_2_1 (id INT PRIMARY KEY, v TEXT)",
+            "CREATE INDEX IF NOT EXISTS a_2_1_v ON shared.a_2_1 (v)",
+        ],
+    )
+    .await
+    .expect("finish staging the right block");
+    if !early_commit {
+        left.batch_execute("COMMIT").await.expect("commit first");
+    }
+    right.batch_execute("COMMIT").await.expect("commit second");
+}
+
+pub(super) async fn shared_indexes(client: &tokio_postgres::Client) -> Vec<String> {
+    client
+        .query(
+            "SELECT indexname::text FROM pg_indexes WHERE schemaname = 'shared' ORDER BY indexname",
+            &[],
+        )
+        .await
+        .expect("read the committed indexes")
+        .iter()
+        .map(|row| row.get(0))
+        .collect()
+}
+
+pub(super) const SHARED_INDEXES: [&str; 6] = [
+    "a_2_0_pkey",
+    "a_2_0_v",
+    "a_2_1_pkey",
+    "a_2_1_v",
+    "b_2_0_pkey",
+    "b_2_1_pkey",
+];
+
+#[test]
+fn should_commit_disjoint_indexed_table_blocks_in_one_existing_schema() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("shared-indexed-tables").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+
+        // Act
+        commit_shared_blocks(&left, &right, false).await;
+        let indexes = shared_indexes(&left).await;
+
+        // Assert
+        assert_eq!(indexes, SHARED_INDEXES);
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}
+
+#[test]
+fn should_retry_a_shared_schema_block_that_reuses_a_published_relation_name() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("shared-name-clashes").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        left.batch_execute("CREATE SCHEMA shared")
+            .await
+            .expect("create schema");
+        let cases: [(&str, &[&str]); 5] = [
+            (
+                "CREATE TABLE IF NOT EXISTS shared.same_table (id INT PRIMARY KEY)",
+                &["CREATE TABLE IF NOT EXISTS shared.same_table (id INT PRIMARY KEY)"],
+            ),
+            (
+                "CREATE INDEX IF NOT EXISTS same_index ON shared.pending (v)",
+                &[
+                    "CREATE TABLE shared.winner (id INT PRIMARY KEY, v TEXT)",
+                    "CREATE INDEX IF NOT EXISTS same_index ON shared.winner (v)",
+                ],
+            ),
+            (
+                "CREATE INDEX generated_pkey ON shared.pending (v)",
+                &["CREATE TABLE shared.generated (id INT PRIMARY KEY)"],
+            ),
+            (
+                "CREATE TABLE shared.index_first (id INT PRIMARY KEY)",
+                &[
+                    "CREATE TABLE shared.indexed (id INT PRIMARY KEY, v TEXT)",
+                    "CREATE INDEX index_first ON shared.indexed (v)",
+                ],
+            ),
+            (
+                "CREATE INDEX table_first ON shared.pending (v)",
+                &["CREATE TABLE shared.table_first (id INT PRIMARY KEY)"],
+            ),
+        ];
+
+        // Act
+        for (pending, published) in cases {
+            execute_statements(
+                &left,
+                &[
+                    "BEGIN",
+                    "CREATE TABLE shared.pending (id INT PRIMARY KEY, v TEXT)",
+                    pending,
+                ],
+            )
+            .await
+            .expect("stage the pending block");
+            right
+                .batch_execute("BEGIN")
+                .await
+                .expect("begin the winning block");
+            execute_statements(&right, published)
+                .await
+                .expect("stage the winning block");
+            right
+                .batch_execute("COMMIT")
+                .await
+                .expect("commit the winning block");
+            let commit = left.batch_execute("COMMIT").await;
+            let pending_table = right.query("SELECT id FROM shared.pending", &[]).await;
+
+            // Assert
+            let error = commit.expect_err("a table or index name was taken");
+            assert_eq!(db_error(&error).code().code(), "40001", "{pending}");
+            let absent = pending_table.expect_err("the pending block must roll back");
+            assert_eq!(db_error(&absent).code().code(), "42P01", "{pending}");
+        }
+        drop((left, right));
+        left_connection.await.expect("close first connection");
+        server.shutdown(right_connection).await;
+    });
+}
+
+#[test]
+fn should_publish_disjoint_ownership_writes_with_new_tables_in_the_default_schema() {
+    // Arrange
+    current_thread_runtime().block_on(async {
+        let server = CompatibilityServer::start("shared-ownership-writes").await;
+        let (left, left_connection) = server.connect().await;
+        let (right, right_connection) = server.connect().await;
+        execute_statements(
+            &left,
+            &[
+                "CREATE TABLE receipts (id INT PRIMARY KEY, prepared INT NOT NULL)",
+                "INSERT INTO receipts VALUES (1, 0), (2, 0)",
+                "CREATE TABLE ownership (table_name TEXT PRIMARY KEY, owner_id INT NOT NULL)",
+            ],
+        )
+        .await
+        .expect("create the shared metadata tables");
+        for (client, id) in [(&left, 1), (&right, 2)] {
+            execute_statements(client, &[
+                "BEGIN ISOLATION LEVEL READ COMMITTED",
+                &format!("UPDATE receipts SET prepared = 1 WHERE id = {id} AND prepared = 0"),
+                &format!("INSERT INTO ownership VALUES ('items_{id}', {id}) ON CONFLICT (table_name) DO NOTHING"),
+                &format!("DROP TABLE IF EXISTS items_{id}"),
+                &format!("CREATE TABLE items_{id} (id INT PRIMARY KEY, v TEXT)"),
+                &format!("CREATE INDEX items_{id}_v ON items_{id} (v)"),
+            ]).await.expect("stage a distinct claim and its table");
+        }
+
+        // Act
+        left.batch_execute("COMMIT").await.expect("commit the first owner");
+        right.batch_execute("COMMIT").await.expect("commit the second owner");
+        let claims = left.query(
+            "SELECT o.table_name::text FROM ownership o JOIN receipts r ON o.owner_id = r.id \
+             WHERE r.prepared = 1 ORDER BY o.table_name",
+            &[],
+        ).await.expect("read both ownership claims");
+
+        // Assert
+        let names = claims.iter().map(|row| row.get::<_, String>(0)).collect::<Vec<_>>();
+        assert_eq!(names, ["items_1", "items_2"]);
+        for name in names {
+            left.batch_execute(&format!("INSERT INTO {name} VALUES (1, 'ready')"))
+                .await.expect("write through the committed owner table");
+        }
         drop((left, right));
         left_connection.await.expect("close first connection");
         server.shutdown(right_connection).await;

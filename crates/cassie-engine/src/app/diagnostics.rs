@@ -1,20 +1,40 @@
 use super::Cassie;
 
+/// The storage condition readiness reports, most severe first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StorageHealth {
+    RecoveryRequired,
+    CloudUnavailable,
+    /// The writer lease is fenced: every write fails until a restart, so an
+    /// orchestrator must see the server as not ready and replace it.
+    WriterFenced,
+    Writable,
+}
+
+/// The reported status and whether the server is ready.
+fn readiness(started: bool, storage: StorageHealth) -> (&'static str, bool) {
+    match storage {
+        StorageHealth::RecoveryRequired => ("recovery_required", false),
+        StorageHealth::CloudUnavailable => ("storage_unavailable", false),
+        StorageHealth::WriterFenced => ("storage_fenced", false),
+        StorageHealth::Writable if started => ("ok", true),
+        StorageHealth::Writable => ("starting", false),
+    }
+}
+
 impl Cassie {
     #[must_use]
     pub fn health(&self) -> serde_json::Value {
-        let recovery_required = self.check_storage_recovery_required().is_err();
-        let cloud_unavailable = self.midge.cloud_writer_unavailable();
-        let ready = self.is_started() && !recovery_required && !cloud_unavailable;
-        let status = if recovery_required {
-            "recovery_required"
-        } else if cloud_unavailable {
-            "storage_unavailable"
-        } else if ready {
-            "ok"
+        let storage = if self.check_storage_recovery_required().is_err() {
+            StorageHealth::RecoveryRequired
+        } else if self.midge.cloud_writer_unavailable() {
+            StorageHealth::CloudUnavailable
+        } else if self.midge.writer_fenced() {
+            StorageHealth::WriterFenced
         } else {
-            "starting"
+            StorageHealth::Writable
         };
+        let (status, ready) = readiness(self.is_started(), storage);
         serde_json::json!({
             "status": status,
             "ready": ready,
@@ -97,3 +117,7 @@ impl Cassie {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "diagnostics_tests.rs"]
+mod tests;

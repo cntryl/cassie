@@ -163,7 +163,7 @@ fn open_config_from_with_cloud_wal_recovery(
                     "Midge writer handoff requires local or cloud storage; memory storage does not support it".to_string(),
                 ));
             }
-            (OpenOptions::in_memory(), WritePolicy::Local)
+            (memory_open_options(), WritePolicy::Local)
         }
         "local" => (OpenOptions::local(data_dir), WritePolicy::Local),
         "cloud" => {
@@ -253,6 +253,18 @@ fn writer_handoff_from_env(
             }))
         }
     }
+}
+
+/// Memory storage shares no files and has no other writer to fence against,
+/// so its primary lease only guards this process. Midge fences a writer whose
+/// renewal completes more than two thirds of a TTL late, and nothing lifts the
+/// fence, so a host stalled past the default TTL would refuse writes until a
+/// restart. The memory lease outlives any stall a running server survives.
+pub(super) const MEMORY_LEASE_TTL: Duration = Duration::from_hours(365 * 24);
+
+/// Options for an in-memory engine, with the [`MEMORY_LEASE_TTL`] lease.
+pub(super) fn memory_open_options() -> cntryl_midge::OpenOptionsBuilder {
+    OpenOptions::in_memory().lease_ttl(MEMORY_LEASE_TTL)
 }
 
 pub(super) fn reject_handoff_for_memory_storage() -> Result<(), CassieError> {
@@ -583,6 +595,10 @@ mod cloud_replay_tests;
 #[cfg(test)]
 #[path = "storage_config/writer_handoff_tests.rs"]
 mod writer_handoff_tests;
+
+#[cfg(test)]
+#[path = "storage_config/memory_lease_tests.rs"]
+mod memory_lease_tests;
 
 #[cfg(test)]
 mod tests {

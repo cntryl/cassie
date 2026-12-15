@@ -28,6 +28,13 @@ impl Midge {
             && !self.engine.is_primary_lease_healthy()
     }
 
+    /// Reports when the primary writer lease is fenced or lost, so the engine
+    /// refuses every write until the server is restarted.
+    #[must_use]
+    pub fn writer_fenced(&self) -> bool {
+        !self.engine.is_primary_lease_healthy()
+    }
+
     /// Reports whether environment-selected storage uses the cloud replay profile.
     #[doc(hidden)]
     #[must_use]

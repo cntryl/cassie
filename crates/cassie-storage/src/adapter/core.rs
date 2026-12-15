@@ -284,7 +284,7 @@ impl Midge {
     /// Returns an error if Midge cannot initialize its in-memory store.
     pub fn new_in_memory(default_database: impl Into<String>) -> Result<Self, CassieError> {
         super::storage_config::reject_handoff_for_memory_storage()?;
-        let options = cntryl_midge::OpenOptions::in_memory()
+        let options = super::storage_config::memory_open_options()
             .build()
             .map_err(CassieError::from)?;
         Self::open_with_write_policy(
@@ -308,7 +308,7 @@ impl Midge {
         }
         super::storage_config::reject_handoff_for_memory_storage()?;
         let options = super::native_memory::build_options_with_limits(
-            cntryl_midge::OpenOptions::in_memory(),
+            super::storage_config::memory_open_options(),
             budget,
             memtable,
         )?;

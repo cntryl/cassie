@@ -267,7 +267,11 @@ impl PublicationScope {
         }
     }
 
-    fn record_constraints(&mut self, constraints: &[FieldConstraint]) -> Result<bool, CassieError> {
+    fn record_constraints(
+        &mut self,
+        constraints: &[FieldConstraint],
+        stable_base: Option<&CatalogReadGuards<'_>>,
+    ) -> Result<bool, CassieError> {
         for constraint in constraints {
             // A table CHECK admits no subquery or function call, so beyond
             // its own row it can name only types, which every rebase compares
@@ -275,12 +279,20 @@ impl PublicationScope {
             if !default_names_no_objects(constraint) {
                 return Ok(false);
             }
-            for relation in [&constraint.references_table, &constraint.default_sequence]
-                .into_iter()
-                .flatten()
-            {
-                self.only_additions = false;
-                if !self.record_relation(relation, false)? {
+            // Keep recording the dependency on either pass. Only an existing
+            // target can be independent of fresh additions. The collection
+            // and sequence comparisons reject changes to its definition.
+            if let Some(table) = &constraint.references_table {
+                self.only_additions &=
+                    stable_base.is_some_and(|base| base.collections.contains_key(table));
+                if !self.record_relation(table, false)? {
+                    return Ok(false);
+                }
+            }
+            if let Some(sequence) = &constraint.default_sequence {
+                self.only_additions &=
+                    stable_base.is_some_and(|base| base.sequences.contains_key(sequence));
+                if !self.record_relation(sequence, false)? {
                     return Ok(false);
                 }
             }
@@ -439,7 +451,7 @@ impl CatalogReadGuards<'_> {
         );
         collect!(constraints, |key, _| relation(key), |key, constraints| {
             scope.only_additions &= fresh(key) && !self.constraints.contains_key(key);
-            Ok(scope.record_relation(key, true)? && scope.record_constraints(constraints)?)
+            Ok(scope.record_relation(key, true)? && scope.record_constraints(constraints, None)?)
         });
         collect!(
             object_comments,
@@ -594,7 +606,7 @@ impl CatalogReadGuards<'_> {
                 if scope
                     .changed
                     .contains(&relation.schema_id().canonical_name())
-                    && !scope.record_constraints(constraints)?
+                    && !scope.record_constraints(constraints, Some(self))?
                 {
                     return Ok(false);
                 }

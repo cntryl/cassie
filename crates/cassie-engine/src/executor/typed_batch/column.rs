@@ -433,18 +433,24 @@ impl Column {
         let mut entries = Vec::<&Value>::with_capacity(values.len());
         let mut codes = Vec::with_capacity(values.len());
         let mut flags = Vec::with_capacity(values.len());
+        // Sorted and clustered inputs repeat the previous lane's value, so try
+        // its code before searching every entry.
+        let mut previous = None;
         for (lane, value) in values.iter().enumerate() {
             check_lane_controls(controls, lane)?;
-            let code =
-                if let Some(code) = entries.iter().position(|entry| same_carrier(entry, value)) {
-                    code
-                } else {
-                    if entries.len() >= 64 {
-                        return Ok(None);
-                    }
-                    entries.push(value);
-                    entries.len() - 1
-                };
+            let repeated = previous.filter(|&code: &usize| same_carrier(entries[code], value));
+            let code = if let Some(code) =
+                repeated.or_else(|| entries.iter().position(|entry| same_carrier(entry, value)))
+            {
+                code
+            } else {
+                if entries.len() >= 64 {
+                    return Ok(None);
+                }
+                entries.push(value);
+                entries.len() - 1
+            };
+            previous = Some(code);
             codes.push(code);
             flags.push(!value.is_null());
         }
@@ -661,3 +667,7 @@ mod lanes;
 #[cfg(test)]
 #[path = "column/view_tests.rs"]
 mod view_tests;
+
+#[cfg(test)]
+#[path = "column/dictionary_tests.rs"]
+mod dictionary_tests;

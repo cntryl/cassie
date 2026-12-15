@@ -179,15 +179,13 @@ async fn execute_simple_statement(
             session.note_operation_worker_started();
             run_pgwire_blocking(Arc::clone(&cassie), "pgwire_simple_query", move |cassie| {
                 let _input_memory = input_memory;
-                let (result, controls) = cassie.execute_admitted_pgwire_sql_retaining_controls(
+                execute_on_worker(
+                    &cassie,
                     &execution_session,
                     (&sql, &frontend_sql),
                     (&cancellation_handle, admission),
-                )?;
-                let committed = (finishes_query
-                    && transactions::commits_on_statement_worker(&execution_session))
-                .then(|| cassie.commit_transaction_with_controls(&execution_session, &controls));
-                Ok((result, controls, committed))
+                    finishes_query,
+                )
             })
             .await
         }
@@ -213,12 +211,7 @@ async fn execute_simple_statement(
             }
             match write_simple_query_result(write_half, result).await {
                 Ok(()) => {
-                    if let Some(Err(error)) = committed {
-                        transactions::fail_owned_transaction(session).await;
-                        write_error_response(write_half, &cassie_pg_error(&error))
-                            .await
-                            .map_err(|_| ())?;
-                    }
+                    report_worker_commit(write_half, session, committed).await?;
                     Ok(StatementOutcome::Succeeded(registration.map(
                         |registration| transactions::ActiveQuery {
                             registration,
@@ -247,6 +240,50 @@ async fn execute_simple_statement(
             .await
         }
     }
+}
+
+/// A statement's result and controls, plus the outcome of its implicit
+/// COMMIT when that ran on the same worker.
+type WorkerOutcome = (
+    crate::executor::QueryResult,
+    crate::runtime::QueryExecutionControls,
+    Option<Result<(), CassieError>>,
+);
+
+/// Executes one admitted statement. When it finishes the query and its
+/// implicit transaction publishes nothing, it also commits here, so the
+/// query needs no separate commit worker.
+fn execute_on_worker(
+    cassie: &Cassie,
+    session: &CassieSession,
+    query: (&str, &str),
+    admission: (
+        &crate::runtime::QueryCancellationHandle,
+        Option<crate::runtime::PgwireQueryAdmission>,
+    ),
+    finishes_query: bool,
+) -> Result<WorkerOutcome, CassieError> {
+    let (result, controls) =
+        cassie.execute_admitted_pgwire_sql_retaining_controls(session, query, admission)?;
+    let committed = (finishes_query && transactions::commits_on_statement_worker(session))
+        .then(|| cassie.commit_transaction_with_controls(session, &controls));
+    Ok((result, controls, committed))
+}
+
+/// Reports a failed COMMIT that ran on the statement worker, after the
+/// statement's result, as `finish_query` reports its own commit failure.
+async fn report_worker_commit(
+    write_half: &mut (impl AsyncWrite + Unpin),
+    session: &CassieSession,
+    committed: Option<Result<(), CassieError>>,
+) -> Result<(), ()> {
+    if let Some(Err(error)) = committed {
+        transactions::fail_owned_transaction(session).await;
+        write_error_response(write_half, &cassie_pg_error(&error))
+            .await
+            .map_err(|_| ())?;
+    }
+    Ok(())
 }
 
 fn result_pg_error(error: &std::io::Error) -> Option<PgWireError> {

@@ -483,6 +483,13 @@ The composed catalog retains live cardinality and ordinary collection projection
 maintenance with unchanged collection, projection ID and schema version and no
 materialization.
 
+A staged `TRUNCATE` deletes a range that could include a concurrent insert.
+While that deletion is pending, transactional DDL cannot rebase over a change
+to the owning database's catalog. Commit returns `40001` whether the truncate
+preceded or followed the DDL. This covers both identity modes and `CASCADE`.
+Rolling back to a savepoint taken before the truncate restores the earlier
+publication eligibility along with the staged rows.
+
 An unchanged foreign key or a recognized sequence default on an existing
 table still contributes its target schema to the dependency check. It permits
 unrelated table additions when the reference and its existing target definition

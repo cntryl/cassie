@@ -248,7 +248,7 @@ fn should_commit_unchanged_ddl_without_replacing_a_newer_catalog() {
 }
 
 #[test]
-fn should_preserve_explicit_transactional_ddl_conflicts() {
+fn should_commit_explicit_ddl_after_an_independent_standalone_publication() {
     // Arrange
     let cassie = fixture();
     let owner = cassie.create_session("owner", None);
@@ -267,6 +267,34 @@ fn should_preserve_explicit_transactional_ddl_conflicts() {
     let result = cassie.execute_sql(&owner, "COMMIT", vec![]);
 
     // Assert
+    assert_eq!(result.expect("independent publication").command(), "COMMIT");
+    assert!(cassie.catalog.get_schema("private_ddl").is_some());
+    assert!(cassie.catalog.get_schema("public_ddl").is_some());
+}
+
+#[test]
+fn should_preserve_explicit_transactional_ddl_conflicts() {
+    // Arrange
+    let cassie = fixture();
+    let owner = cassie.create_session("owner", None);
+    let concurrent = cassie.create_session("concurrent", None);
+    cassie
+        .execute_sql(&owner, "BEGIN", vec![])
+        .expect("explicit owner");
+    cassie
+        .execute_sql(&owner, "CREATE TABLE private_ddl (n INT)", vec![])
+        .expect("real staged DDL");
+    cassie
+        .execute_sql(&owner, "CREATE TABLE public_ddl (staged_only INT)", vec![])
+        .expect("stage a competing definition");
+    cassie
+        .execute_sql(&concurrent, "CREATE TABLE public_ddl (n INT)", vec![])
+        .expect("concurrent publication");
+
+    // Act
+    let result = cassie.execute_sql(&owner, "COMMIT", vec![]);
+
+    // Assert
     assert_eq!(
         result
             .expect_err("real snapshot conflict")
@@ -275,7 +303,12 @@ fn should_preserve_explicit_transactional_ddl_conflicts() {
         "40001"
     );
     assert!(cassie.catalog.get_schema("private_ddl").is_none());
-    assert!(cassie.catalog.get_schema("public_ddl").is_some());
+    let winner = cassie
+        .catalog
+        .get_schema("public_ddl")
+        .expect("concurrent table");
+    assert_eq!(winner.fields.len(), 1);
+    assert_eq!(winner.fields[0].name, "n");
     owner.rollback_transaction();
 }
 

@@ -142,6 +142,25 @@ impl Catalog {
         out
     }
 
+    /// The projections `keep` accepts, cloned and ordered as
+    /// [`Self::list_projection_metadata`] orders them. Rejected projections
+    /// are never cloned.
+    #[must_use]
+    pub fn list_projection_metadata_matching(
+        &self,
+        keep: impl Fn(&ProjectionMeta) -> bool,
+    ) -> Vec<ProjectionMeta> {
+        let mut out = self
+            .projections
+            .read()
+            .values()
+            .filter(|projection| keep(projection))
+            .cloned()
+            .collect::<Vec<_>>();
+        out.sort_by_key(|projection| projection.collection.to_ascii_lowercase());
+        out
+    }
+
     #[must_use]
     pub fn get_materialized_projection(&self, name: &str) -> Option<ProjectionMeta> {
         let projections = self.projections.read();

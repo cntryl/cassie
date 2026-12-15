@@ -236,6 +236,17 @@ pub fn derive_scoped_name(base: &str, derived_local_name: impl FnOnce(&str) -> S
 
 #[must_use]
 pub fn relation_database_name(raw: &str) -> Option<String> {
+    if !raw.contains('"') {
+        // Validate the three unquoted components; allocate only the first.
+        let mut parts = raw.trim().split('.').map(str::trim);
+        let (Some(database), Some(schema), Some(name), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        return (!database.is_empty() && !schema.is_empty() && !name.is_empty())
+            .then(|| database.to_ascii_lowercase());
+    }
     RelationId::parse_canonical(raw).map(|relation| relation.database)
 }
 
@@ -319,6 +330,30 @@ pub fn is_system_schema(name: &str) -> bool {
 ///
 /// Returns an error when a dotted identifier path is malformed.
 pub fn split_identifier_path(raw: &str) -> Result<Vec<String>, String> {
+    if !raw.contains('"') {
+        return split_unquoted_identifier_path(raw);
+    }
+    split_quoted_identifier_path(raw)
+}
+
+/// The unquoted case of [`split_identifier_path`]: each dotted component is
+/// trimmed, must be non-empty, and folds to ASCII lower case.
+fn split_unquoted_identifier_path(raw: &str) -> Result<Vec<String>, String> {
+    raw.trim()
+        .split('.')
+        .map(|part| {
+            let part = part.trim();
+            if part.is_empty() {
+                Err(format!("invalid qualified name '{raw}'"))
+            } else {
+                Ok(part.to_ascii_lowercase())
+            }
+        })
+        .collect()
+}
+
+/// The general [`split_identifier_path`], which honors quoted components.
+fn split_quoted_identifier_path(raw: &str) -> Result<Vec<String>, String> {
     let mut parts = Vec::new();
     let mut current = String::new();
     let mut chars = raw.trim().chars().peekable();
@@ -402,21 +437,22 @@ pub fn split_identifier_path(raw: &str) -> Result<Vec<String>, String> {
 ///
 /// Returns an error when the identifier path is malformed or too deep.
 pub fn parse_name(raw: &str) -> Result<ParsedName, String> {
-    let parts = split_identifier_path(raw)?;
-    match parts.as_slice() {
-        [name] => Ok(ParsedName::Unqualified(name.clone())),
-        [schema, name] => Ok(ParsedName::SchemaQualified {
-            schema: schema.clone(),
-            name: name.clone(),
-        }),
-        [database, schema, name] => Ok(ParsedName::DatabaseQualified {
-            database: database.clone(),
-            schema: schema.clone(),
-            name: name.clone(),
+    let mut parts = split_identifier_path(raw)?.into_iter();
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(name), None, None, None) => Ok(ParsedName::Unqualified(name)),
+        (Some(schema), Some(name), None, None) => Ok(ParsedName::SchemaQualified { schema, name }),
+        (Some(database), Some(schema), Some(name), None) => Ok(ParsedName::DatabaseQualified {
+            database,
+            schema,
+            name,
         }),
         _ => Err(format!("unsupported qualified name '{raw}'")),
     }
 }
+
+#[cfg(test)]
+#[path = "scope_fast_path_tests.rs"]
+mod fast_path_tests;
 
 #[cfg(test)]
 mod tests {

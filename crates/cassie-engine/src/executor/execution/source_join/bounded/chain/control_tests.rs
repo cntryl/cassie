@@ -902,3 +902,37 @@ fn should_exclude_unaffordable_off_range_rows_after_a_reuse_refusal() {
         assert_eq!(controls.current_query_memory_bytes(), 0);
     }
 }
+
+#[test]
+fn should_discard_distinct_probe_keys_and_partial_output_on_memory_refusal() {
+    // Arrange
+    let (cassie, session) = super::tests::fixture();
+    let controls = cassie.runtime.query_controls(Instant::now());
+    let before = cassie.runtime.snapshot();
+
+    // Act
+    let result = run_query(
+        &cassie,
+        &session,
+        &controls,
+        super::tests::FORWARD,
+        [(Step::Remember(102), Fault::OneByteShort)],
+    )
+    .expect("ordinary traversal after refusal");
+    let after = cassie.runtime.snapshot();
+
+    // Assert
+    assert_eq!(
+        result,
+        [
+            vec![Value::Int64(101), Value::String("read".into())],
+            vec![Value::Int64(102), Value::String("list".into())],
+        ]
+    );
+    assert_eq!(after.joins.executions - before.joins.executions, 1);
+    assert_eq!(
+        after.joins.output_rows_total - before.joins.output_rows_total,
+        3
+    );
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}

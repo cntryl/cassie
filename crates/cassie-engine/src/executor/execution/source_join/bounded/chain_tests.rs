@@ -2,7 +2,7 @@ use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::types::Value;
 
-const FORWARD: &str = "
+pub(super) const FORWARD: &str = "
     SELECT DISTINCT p.id, p.code
     FROM chain_users AS u
     JOIN chain_memberships AS m ON m.user_id = u.id
@@ -505,3 +505,6 @@ fn should_probe_with_a_key_from_an_earlier_relation_than_the_last_matched() {
         "indexed_join_chain"
     );
 }
+
+#[path = "chain/distinct_tests.rs"]
+mod distinct;

@@ -565,3 +565,120 @@ fn should_retry_shared_table_publications_with_contested_dependencies() {
         server.shutdown(right_connection).await;
     });
 }
+
+const CREATE_LEFT: &str = "CREATE TABLE guarded.l (id INT PRIMARY KEY)";
+const TRUNCATE_ITEMS: &str = "TRUNCATE TABLE guarded.items";
+
+struct TruncatePublication {
+    staged_rows: usize,
+    commit: Result<(), tokio_postgres::Error>,
+    tables: Vec<String>,
+    rows: Vec<(i32, String)>,
+}
+
+async fn publish_over_concurrent_insert(block: &[&str]) -> TruncatePublication {
+    let server = CompatibilityServer::start("shared-truncate").await;
+    let (left, left_connection) = server.connect().await;
+    let (right, right_connection) = server.connect().await;
+    execute_statements(
+        &left,
+        &[
+            "CREATE SCHEMA guarded",
+            "CREATE TABLE guarded.items (id INT PRIMARY KEY, v TEXT)",
+            "INSERT INTO guarded.items VALUES (1, 'one')",
+            "BEGIN",
+        ],
+    )
+    .await
+    .expect("start with one committed item");
+    execute_statements(&left, block)
+        .await
+        .expect("stage the left block");
+    let read_items = "SELECT id, v FROM guarded.items ORDER BY id";
+    let staged_rows = left
+        .query(read_items, &[])
+        .await
+        .expect("read the staged items")
+        .len();
+    execute_statements(
+        &right,
+        &[
+            "BEGIN",
+            "CREATE TABLE guarded.r (id INT PRIMARY KEY)",
+            "INSERT INTO guarded.items VALUES (2, 'two')",
+            "COMMIT",
+        ],
+    )
+    .await
+    .expect("publish the right table and its insert");
+
+    let commit = left.batch_execute("COMMIT").await;
+    let tables = right
+        .query(
+            "SELECT table_name::text FROM information_schema.tables \
+             WHERE table_schema = 'guarded' ORDER BY table_name",
+            &[],
+        )
+        .await
+        .expect("read committed tables")
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let rows = right
+        .query(read_items, &[])
+        .await
+        .expect("read committed items")
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect();
+    drop((left, right));
+    left_connection.await.expect("close first connection");
+    server.shutdown(right_connection).await;
+    TruncatePublication {
+        staged_rows,
+        commit,
+        tables,
+        rows,
+    }
+}
+
+#[test]
+fn should_reject_a_staged_truncate_during_table_publication() {
+    // Arrange
+    let runtime = current_thread_runtime();
+    let orders = [[TRUNCATE_ITEMS, CREATE_LEFT], [CREATE_LEFT, TRUNCATE_ITEMS]];
+
+    // Act
+    for block in orders {
+        let result = runtime.block_on(publish_over_concurrent_insert(&block));
+
+        // Assert
+        assert_eq!(result.staged_rows, 0);
+        let error = result.commit.expect_err("a range deletion cannot rebase");
+        assert_eq!(db_error(&error).code().code(), "40001", "{block:?}");
+        assert_eq!(result.tables, ["items", "r"]);
+        assert_eq!(result.rows, [(1, "one".to_owned()), (2, "two".to_owned())]);
+    }
+}
+
+#[test]
+fn should_allow_independent_table_publication_after_rolling_back_a_truncate() {
+    // Arrange
+    let block = [
+        CREATE_LEFT,
+        "SAVEPOINT spare",
+        TRUNCATE_ITEMS,
+        "ROLLBACK TO SAVEPOINT spare",
+    ];
+
+    // Act
+    let result = current_thread_runtime().block_on(publish_over_concurrent_insert(&block));
+
+    // Assert
+    assert_eq!(result.staged_rows, 1);
+    result
+        .commit
+        .expect("the savepoint restored the independent table creation");
+    assert_eq!(result.tables, ["items", "l", "r"]);
+    assert_eq!(result.rows, [(1, "one".to_owned()), (2, "two".to_owned())]);
+}

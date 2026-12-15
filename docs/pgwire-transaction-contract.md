@@ -474,6 +474,12 @@ The composed catalog retains live cardinality and ordinary collection projection
 maintenance with unchanged collection, projection ID and schema version and no
 materialization.
 
+An unchanged foreign key or a recognized sequence default on an existing
+table still contributes its target schema to the dependency check. It permits
+unrelated table additions when the reference and its existing target definition
+stay unchanged. A new reference on either side, a change to a referenced
+definition or an unclassified default prevents this shared-schema exception.
+
 Other overlapping changes, including schema changes, comments and indexes on
 existing tables, retain the retryable `40001` behavior. The same applies to
 dependent objects, authorization changes and DDL with untracked dependencies.

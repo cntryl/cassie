@@ -21,6 +21,10 @@ fn owner() -> DatabaseMeta {
 
 fn add_table_and_index(catalog: &Catalog, schema: &str, table: &str, index: &str, oid: u32) {
     let table = canonical_relation_name("example", schema, table);
+    add_indexed_relation(catalog, table, index, oid);
+}
+
+fn add_indexed_relation(catalog: &Catalog, table: String, index: &str, oid: u32) {
     catalog.register_collection(&table, vec![("v".to_owned(), DataType::Text)]);
     let mut index = IndexMeta {
         definition_semantics_version: 0,
@@ -96,8 +100,11 @@ fn shared_catalog() -> Catalog {
 fn shared_rebase(pending: (&str, &str, u32), published: &[(&str, &str, u32)], gate: &str) -> bool {
     let live = shared_catalog();
     let owner = owner();
-    let base = live.detached_transaction_snapshot();
-    let staged = base.detached_transaction_snapshot();
+    // READ COMMITTED has a database-scoped base and a full overlay. The
+    // unchanged sibling index must not count as a newly staged map key.
+    add_indexed_relation(&live, "other.shared.a".to_owned(), "a_v", 0x4000_0404);
+    let base = live.detached_database_transaction_base(&owner);
+    let staged = live.detached_transaction_snapshot_at(base.version());
     add_table_and_index(&staged, "shared", pending.0, pending.1, pending.2);
     for &(table, index, oid) in published {
         add_table_and_index(&live, "shared", table, index, oid);

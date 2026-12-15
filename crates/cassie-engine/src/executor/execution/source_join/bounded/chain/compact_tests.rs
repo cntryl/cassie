@@ -49,18 +49,21 @@ fn should_follow_nullable_links_by_stored_field_name() {
     // Arrange
     let (cassie, session) = fixture();
     for sql in [
-        "CREATE TABLE links (target INT, parent INT)",
+        "CREATE TABLE links (dest INT, parent INT)",
         "CREATE INDEX links_by_parent ON links (parent)",
+        "CREATE TABLE target_map (target INT, id INT PRIMARY KEY)",
         "CREATE TABLE labels (label TEXT, target INT)",
         "CREATE INDEX labels_by_target ON labels (target)",
-        "INSERT INTO links VALUES (12, 1), (NULL, 1), (12, 1), (3, 2)",
+        "INSERT INTO links VALUES (7, 1), (NULL, 1), (7, 1), (3, 2)",
+        "INSERT INTO target_map VALUES (12, 7)",
         "INSERT INTO labels VALUES ('one', 12), ('two', 12), (NULL, 12), ('other', 3)",
     ] {
         cassie.execute_sql(&session, sql, vec![]).expect("seed");
     }
     let sql = "SELECT DISTINCT t.target, t.label FROM chain_users AS u
         JOIN links AS l ON l.parent = u.id
-        JOIN labels AS t ON t.target = l.target
+        JOIN target_map AS m ON m.id = l.dest
+        JOIN labels AS t ON t.target = m.target
         WHERE u.id = 1 ORDER BY t.target, t.label NULLS LAST";
     let before = cassie.runtime.snapshot();
     QUALIFICATIONS.set(0);
@@ -78,13 +81,15 @@ fn should_follow_nullable_links_by_stored_field_name() {
             vec![Value::Int64(12), Value::Null],
         ]
     );
+    // Only the unique map lookup enables probe reuse. Three link rows
+    // reach one map row, then all three labels under its nonunique key.
     assert_eq!(
         after.read_paths.index_seek_scans - before.read_paths.index_seek_scans,
-        3
+        4
     );
     assert_eq!(
         after.joins.right_input_rows_total - before.joins.right_input_rows_total,
-        6
+        7
     );
     assert_eq!(QUALIFICATIONS.take(), 1);
 }

@@ -79,7 +79,7 @@ fn should_retry_a_block_whose_new_index_oid_was_published_meanwhile() {
     assert!(!rebased);
 }
 
-fn shared_rebase(pending: (&str, &str, u32), published: &[(&str, &str, u32)], gate: &str) -> bool {
+fn shared_catalog() -> Catalog {
     let live = Catalog::new();
     let owner = owner();
     live.databases
@@ -90,6 +90,12 @@ fn shared_rebase(pending: (&str, &str, u32), published: &[(&str, &str, u32)], ga
         "example.shared.existing",
         vec![("v".to_owned(), DataType::Text)],
     );
+    live
+}
+
+fn shared_rebase(pending: (&str, &str, u32), published: &[(&str, &str, u32)], gate: &str) -> bool {
+    let live = shared_catalog();
+    let owner = owner();
     let base = live.detached_transaction_snapshot();
     let staged = base.detached_transaction_snapshot();
     add_table_and_index(&staged, "shared", pending.0, pending.1, pending.2);
@@ -134,6 +140,59 @@ fn should_reject_unsafe_shared_table_publications() {
 
     // Assert
     assert_eq!(decisions, [false; 4]);
+}
+
+#[test]
+fn should_retain_only_live_maintenance_for_unchanged_row_targets() {
+    // Arrange
+    let name = "example.shared.existing";
+    let live = shared_catalog();
+    let base = live.detached_transaction_snapshot();
+    let staged = base.detached_transaction_snapshot();
+    add_table_and_index(&staged, "shared", "a", "a_v", 0x4000_0101);
+    add_table_and_index(&live, "shared", "b", "b_v", 0x4000_0202);
+    let mut metadata = live.get_projection_metadata(name).expect("projection");
+    metadata.lag = 1;
+    live.refresh_collection_projection_metadata(metadata.clone());
+    live.adjust_row_cardinality(name, 1);
+    let changed = live.detached_transaction_snapshot();
+    metadata.schema_version += 1;
+    changed.refresh_collection_projection_metadata(metadata);
+    let can_publish = |catalog: &Catalog| {
+        catalog
+            .can_rebase_table_publication(&base, &staged, &owner(), &[name.to_owned()], &controls())
+            .expect("check the existing row target")
+    };
+
+    // Act
+    let allowed = can_publish(&live);
+    let composed = live
+        .snapshot_with_delta(&base, &staged, &controls())
+        .expect("compose catalog");
+    let changed_version = can_publish(&changed);
+    staged.adjust_row_cardinality(name, 2);
+    let staged_stats = can_publish(&live);
+
+    // Assert
+    assert!(allowed);
+    assert_eq!(
+        composed
+            .catalog()
+            .get_projection_metadata(name)
+            .expect("projection")
+            .lag,
+        1
+    );
+    assert_eq!(
+        composed
+            .catalog()
+            .get_cardinality_stats(name)
+            .expect("cardinality")
+            .row_count,
+        1
+    );
+    assert!(!changed_version);
+    assert!(!staged_stats);
 }
 
 fn default_of(expression: &str, sequence: Option<&str>) -> crate::catalog::FieldConstraint {

@@ -84,6 +84,8 @@ struct Relation<'a> {
     projection: Option<FieldProjection>,
     /// Opened on the first indexed read, after the projection is settled.
     point_reader: std::cell::OnceCell<RelationPointReader>,
+    /// How the reader's proven whole rows map onto the schema, settled by the first one.
+    proven: std::cell::OnceCell<Option<scan::ProvenLayout>>,
 }
 
 impl<'a> Relation<'a> {
@@ -116,6 +118,7 @@ impl<'a> Relation<'a> {
             predicates: Vec::new(),
             projection: None,
             point_reader: std::cell::OnceCell::new(),
+            proven: std::cell::OnceCell::new(),
         })
     }
 
@@ -185,7 +188,7 @@ impl<'a> Relation<'a> {
         env: &SourceExecutionEnv<'_>,
         document: &DocumentRef,
     ) -> Result<BatchRow, QueryError> {
-        let (mut memory, row) = match &self.projection {
+        let (memory, row) = match &self.projection {
             Some(projection) => scan::own_projected_document(
                 &document.id,
                 &document.payload,
@@ -197,6 +200,28 @@ impl<'a> Relation<'a> {
             // as SQL column references.
             None => scan::own_full_document(document, Some(&self.schema), env.controls)?,
         };
+        self.qualify(env, memory, row)
+    }
+
+    /// [`Self::project`] of the whole-row document a proven point read stands for.
+    fn project_proven(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        id: &str,
+        values: Vec<crate::midge::adapter::ProvenValue>,
+        layout: &scan::ProvenLayout,
+    ) -> Result<BatchRow, QueryError> {
+        let (memory, row) =
+            scan::own_proven_document(id, values, layout, &self.schema, env.controls)?;
+        self.qualify(env, memory, row)
+    }
+
+    fn qualify(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        mut memory: QueryMemoryReservation,
+        row: BatchRow,
+    ) -> Result<BatchRow, QueryError> {
         memory.try_grow(add(
             row_qualification_bytes(&self.qualifier, &row)?,
             RESERVATION_OWNER_BYTES,
@@ -663,10 +688,12 @@ impl Chain<'_> {
         // A cached point reader decodes the projection it was opened with.
         self.first.projection = None;
         self.first.point_reader = std::cell::OnceCell::new();
+        self.first.proven = std::cell::OnceCell::new();
         for probe in &mut self.probes {
             probe.prepared = std::cell::OnceCell::new();
             probe.relation.projection = None;
             probe.relation.point_reader = std::cell::OnceCell::new();
+            probe.relation.proven = std::cell::OnceCell::new();
         }
         #[cfg(test)]
         let _pressure = control_tests::at(env.controls, control_tests::Step::Retry)?;

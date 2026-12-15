@@ -861,6 +861,7 @@ dependencies = [
  "jiff",
  "jiff-tzdb",
  "md-5",
+ "mimalloc",
  "num-bigint 0.5.1",
  "num-integer",
  "num-traits",

@@ -6,6 +6,7 @@ use std::mem::size_of;
 
 use crate::catalog::collections::CollectionStorageMode;
 use crate::executor::retained_memory::{add, hash_table_bytes, mul};
+use crate::midge::adapter::fulltext_retrieval::PointRow;
 use crate::midge::adapter::RowDecode;
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryMemoryReservation;
@@ -107,14 +108,34 @@ impl Relation<'_> {
         visit: impl FnOnce(BatchRow, bool) -> Result<(), QueryError>,
     ) -> Result<(), QueryError> {
         let controls = env.controls.storage_request();
-        let source = self.point_reader(env)?.read(id, &controls)?;
-        if let Some(source) = source {
-            let (document, _memory) = source.into_parts();
-            let row = self.project(env, &document)?;
-            let accepted = self.accepts(env, &row)?;
-            visit(row, accepted)?;
-        }
-        Ok(())
+        let reader = self.point_reader(env)?;
+        let layout = self.proven.get_or_init(|| {
+            reader
+                .proven_names()
+                .and_then(|names| scan::ProvenLayout::resolve(names, &self.schema))
+        });
+        let read = if layout.is_some() {
+            reader.read_typed(id, &controls)?
+        } else {
+            reader.read(id, &controls)?.map(PointRow::Document)
+        };
+        let (row, _memory) = match (read, layout) {
+            (Some(PointRow::Proven { values, memory, .. }), Some(layout)) => {
+                (self.project_proven(env, id, values, layout)?, memory)
+            }
+            (Some(PointRow::Document(source)), _) => {
+                let (document, memory) = source.into_parts();
+                (self.project(env, &document)?, memory)
+            }
+            (Some(PointRow::Proven { .. }), None) => {
+                return Err(QueryError::General(
+                    "proven point read without a row layout".to_owned(),
+                ))
+            }
+            (None, _) => return Ok(()),
+        };
+        let accepted = self.accepts(env, &row)?;
+        visit(row, accepted)
     }
 }
 

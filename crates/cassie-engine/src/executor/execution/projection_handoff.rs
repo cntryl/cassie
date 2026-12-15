@@ -167,10 +167,11 @@ impl ProjectionOutputMemory {
             self.memory.shrink_to(retained);
         }
         let memory = Arc::new(self.memory);
+        let shared = Arc::new(controls.clone());
         let attached = batches
             .iter_mut()
             .flatten()
-            .try_for_each(|row| row.attach_operator_memory(controls, Arc::clone(&memory)));
+            .try_for_each(|row| row.attach_operator_memory_shared(&shared, Arc::clone(&memory)));
         if let Err(error) = attached {
             *batches = Vec::new();
             return Err(error.into());

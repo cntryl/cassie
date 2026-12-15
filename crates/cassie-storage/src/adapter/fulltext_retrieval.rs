@@ -28,7 +28,7 @@ mod staged_rebuild;
 mod vocabulary;
 
 pub use controlled::{
-    ControlledFulltextCandidateSet, ControlledRetrievalDocument, RelationPointReader,
+    ControlledFulltextCandidateSet, ControlledRetrievalDocument, PointRow, RelationPointReader,
 };
 pub(crate) use incremental::FulltextCommitChanges;
 pub(crate) use metrics::{FulltextMaintenanceMetrics, FulltextWriteTally};

@@ -12,7 +12,8 @@ pub(crate) struct OperatorMemory {
     _parents: [Option<Arc<Self>>; 2],
     _reservation: Arc<QueryMemoryReservation>,
     _metadata: QueryMemoryReservation,
-    controls: QueryExecutionControls,
+    /// Shared by every node an operator attaches, so a node costs one reference.
+    controls: Arc<QueryExecutionControls>,
 }
 
 impl OperatorMemory {
@@ -30,7 +31,7 @@ impl OperatorMemory {
     }
 
     fn new(
-        controls: &QueryExecutionControls,
+        controls: &Arc<QueryExecutionControls>,
         reservation: Arc<QueryMemoryReservation>,
         parents: [Option<Arc<Self>>; 2],
     ) -> Result<Arc<Self>, CassieError> {
@@ -43,7 +44,7 @@ impl OperatorMemory {
             _parents: parents,
             _reservation: reservation,
             _metadata: metadata,
-            controls: controls.clone(),
+            controls: Arc::clone(controls),
         }))
     }
 
@@ -53,7 +54,7 @@ impl OperatorMemory {
     ) -> Result<Option<Arc<Self>>, CassieError> {
         match (left, right) {
             (Some(left), Some(right)) if !Arc::ptr_eq(&left, &right) => {
-                let controls = left.controls.clone();
+                let controls = Arc::clone(&left.controls);
                 let reservation = Arc::new(controls.reserve_query_memory(
                     size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>(),
                 )?);
@@ -175,9 +176,28 @@ impl BatchRow {
         Ok(self)
     }
 
+    /// As [`Self::retain_operator_memory`], with controls an operator shares across its rows.
+    pub(crate) fn retain_operator_memory_shared(
+        mut self,
+        controls: &Arc<QueryExecutionControls>,
+        reservation: Arc<QueryMemoryReservation>,
+    ) -> Result<Self, CassieError> {
+        self.attach_operator_memory_shared(controls, reservation)?;
+        Ok(self)
+    }
+
     pub(crate) fn attach_operator_memory(
         &mut self,
         controls: &QueryExecutionControls,
+        reservation: Arc<QueryMemoryReservation>,
+    ) -> Result<(), CassieError> {
+        self.attach_operator_memory_shared(&Arc::new(controls.clone()), reservation)
+    }
+
+    /// As [`Self::attach_operator_memory`], with controls an operator shares across its rows.
+    pub(crate) fn attach_operator_memory_shared(
+        &mut self,
+        controls: &Arc<QueryExecutionControls>,
         reservation: Arc<QueryMemoryReservation>,
     ) -> Result<(), CassieError> {
         let previous = self.operator_memory.clone();
@@ -204,3 +224,7 @@ impl BatchRow {
         self
     }
 }
+
+#[cfg(test)]
+#[path = "operator_memory_sharing_tests.rs"]
+mod tests;

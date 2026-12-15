@@ -154,8 +154,9 @@ pub(super) fn top_k_batches(
         },
     )?;
     let memory = Arc::new(memory);
+    let shared = Arc::new(controls.clone());
     for row in output.iter_mut().flatten() {
-        row.attach_operator_memory(controls, Arc::clone(&memory))?;
+        row.attach_operator_memory_shared(&shared, Arc::clone(&memory))?;
     }
     check_query_controls(controls)?;
     relational_diagnostics::publish("top_k", path);
@@ -175,8 +176,9 @@ fn retain_rows(
     memory: &Arc<QueryMemoryReservation>,
     controls: &QueryExecutionControls,
 ) -> Result<Vec<BatchRow>, crate::executor::QueryError> {
+    let shared = Arc::new(controls.clone());
     for row in &mut rows {
-        row.attach_operator_memory(controls, Arc::clone(memory))?;
+        row.attach_operator_memory_shared(&shared, Arc::clone(memory))?;
     }
     Ok(rows)
 }

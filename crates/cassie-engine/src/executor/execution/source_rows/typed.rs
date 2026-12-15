@@ -71,13 +71,14 @@ pub(super) fn distinct(
     let positions = keys.distinct_positions(controls)?;
     let mut input = rows.into_iter().map(Some).collect::<Vec<_>>();
     let memory = Arc::new(memory);
+    let shared = Arc::new(controls.clone());
     let mut output = Vec::with_capacity(positions.len());
     for position in positions {
         super::super::check_timeout(controls)?;
         let row = input[position]
             .take()
             .expect("distinct positions do not repeat");
-        output.push(row.retain_operator_memory(controls, Arc::clone(&memory))?);
+        output.push(row.retain_operator_memory_shared(&shared, Arc::clone(&memory))?);
     }
     super::super::check_timeout(controls)?;
     relational_diagnostics::publish(
@@ -117,6 +118,7 @@ pub(super) fn set(
     let mut left = left.into_iter().map(Some).collect::<Vec<_>>();
     let mut right = right.into_iter().map(Some).collect::<Vec<_>>();
     let memory = Arc::new(memory);
+    let shared = Arc::new(controls.clone());
     let mut output = Vec::with_capacity(positions.get().len());
     for &(is_right, position) in positions.get() {
         super::super::check_timeout(controls)?;
@@ -126,7 +128,7 @@ pub(super) fn set(
             left[position].take()
         }
         .expect("set positions preserve each input occurrence at most once");
-        output.push(row.retain_operator_memory(controls, Arc::clone(&memory))?);
+        output.push(row.retain_operator_memory_shared(&shared, Arc::clone(&memory))?);
     }
     super::super::check_timeout(controls)?;
     relational_diagnostics::publish(

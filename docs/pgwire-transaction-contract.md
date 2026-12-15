@@ -483,6 +483,11 @@ The composed catalog retains live cardinality and ordinary collection projection
 maintenance with unchanged collection, projection ID and schema version and no
 materialization.
 
+If `ON CONFLICT DO NOTHING` discards the last pending row during commit,
+Cassie still commits the transaction's staged storage changes before reporting
+success. Published tables and indexes must survive restart even when the
+transaction ultimately inserts no rows.
+
 A staged `TRUNCATE` deletes a range that could include a concurrent insert.
 While that deletion is pending, transactional DDL cannot rebase over a change
 to the owning database's catalog. Commit returns `40001` whether the truncate

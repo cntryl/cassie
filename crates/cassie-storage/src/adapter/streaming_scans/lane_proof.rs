@@ -37,7 +37,7 @@ enum Kind {
     Text { tag: u8 },
 }
 
-pub(super) struct LaneProof {
+pub(crate) struct LaneProof {
     /// Selected schema positions, ascending, with their lane kinds.
     selected: Vec<(usize, Kind)>,
     /// For each schema position, its lane and kind when selected.
@@ -52,7 +52,7 @@ pub(super) struct LaneProof {
 }
 
 impl LaneProof {
-    pub(super) fn resolve(schema: &RowSchema, projection: &HashSet<String>) -> Option<Self> {
+    pub(crate) fn resolve(schema: &RowSchema, projection: &HashSet<String>) -> Option<Self> {
         let width = schema.fields.len();
         if width > MAX_FIELDS
             || projection.is_empty()
@@ -141,7 +141,7 @@ impl LaneProof {
     }
 
     /// The stored names of the selected fields, in lane order.
-    pub(super) fn names(&self) -> &std::sync::Arc<[String]> {
+    pub(crate) fn names(&self) -> &std::sync::Arc<[String]> {
         &self.names
     }
 
@@ -156,7 +156,7 @@ impl LaneProof {
     /// Appends one row's selected values, or leaves every lane unchanged and
     /// returns `false` when the frame is outside the proof.
     pub(super) fn push_row(&self, raw: &[u8], lanes: &mut [LaneBuilder], rows: usize) -> bool {
-        if self.decode_into(raw, lanes).is_some() {
+        if self.decode_into(raw, &mut Lanes(lanes)).is_some() {
             return true;
         }
         for lane in lanes {
@@ -165,7 +165,15 @@ impl LaneProof {
         false
     }
 
-    fn decode_into(&self, raw: &[u8], lanes: &mut [LaneBuilder]) -> Option<()> {
+    /// One row's selected values in lane order, or `None` when the frame is
+    /// outside the proof and must take the document path.
+    pub(crate) fn decode_row(&self, raw: &[u8]) -> Option<Vec<ProvenValue>> {
+        let mut row = Row(Vec::with_capacity(self.selected.len()));
+        self.decode_into(raw, &mut row)?;
+        Some(row.0)
+    }
+
+    fn decode_into(&self, raw: &[u8], lanes: &mut impl Sink) -> Option<()> {
         let frame = raw.strip_prefix(self.prefix.as_slice())?;
         let (nulls, frame) = frame.split_at_checked(self.bitmap)?;
         let frame = frame.strip_prefix(self.count.as_slice())?;
@@ -192,17 +200,81 @@ impl LaneProof {
                 return None;
             }
             if let Some((lane, kind)) = self.slots[index] {
-                let lane = lanes.get_mut(lane)?;
                 if null {
-                    lane.push_null();
+                    lanes.push_null(lane)?;
                 } else {
-                    lane.push(kind, tag, bytes)?;
+                    lanes.push(lane, kind, tag, bytes)?;
                 }
             }
         }
         // The directory holds exactly `width` entries, so every selected
         // position was visited.
         (covered == payload.len()).then_some(())
+    }
+}
+
+/// One proven field of a single row, decoded as its lane would hold it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProvenValue {
+    Null,
+    Integer(i64),
+    Boolean(bool),
+    /// UTF-8 text stored under the field's text or DATE tag.
+    Text(String),
+}
+
+/// Where a proven frame's selected values go, in lane order.
+trait Sink {
+    fn push_null(&mut self, lane: usize) -> Option<()>;
+    fn push(&mut self, lane: usize, kind: Kind, tag: u8, payload: &[u8]) -> Option<()>;
+}
+
+struct Lanes<'a>(&'a mut [LaneBuilder]);
+
+impl Sink for Lanes<'_> {
+    fn push_null(&mut self, lane: usize) -> Option<()> {
+        self.0.get_mut(lane)?.push_null();
+        Some(())
+    }
+
+    fn push(&mut self, lane: usize, kind: Kind, tag: u8, payload: &[u8]) -> Option<()> {
+        self.0.get_mut(lane)?.push(kind, tag, payload)
+    }
+}
+
+/// A single row's values; lanes arrive in ascending order.
+struct Row(Vec<ProvenValue>);
+
+impl Sink for Row {
+    fn push_null(&mut self, lane: usize) -> Option<()> {
+        (lane == self.0.len()).then(|| self.0.push(ProvenValue::Null))
+    }
+
+    fn push(&mut self, lane: usize, kind: Kind, tag: u8, payload: &[u8]) -> Option<()> {
+        if lane != self.0.len() {
+            return None;
+        }
+        // The same checks as `LaneBuilder::push`.
+        let value = match kind {
+            Kind::Integer { min, max } if tag == TYPE_I64 => {
+                let value = i64::from_be_bytes(payload.try_into().ok()?);
+                (min..=max)
+                    .contains(&value)
+                    .then_some(ProvenValue::Integer(value))?
+            }
+            Kind::Boolean if tag == TYPE_BOOL => {
+                let [byte] = payload else {
+                    return None;
+                };
+                ProvenValue::Boolean(*byte != 0)
+            }
+            Kind::Text { tag: expected } if tag == expected => {
+                ProvenValue::Text(std::str::from_utf8(payload).ok()?.to_owned())
+            }
+            _ => return None,
+        };
+        self.0.push(value);
+        Some(())
     }
 }
 

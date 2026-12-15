@@ -38,7 +38,7 @@ impl ControlledRetrievalDocument {
 
 #[path = "controlled/point_reader.rs"]
 mod point_reader;
-pub use point_reader::RelationPointReader;
+pub use point_reader::{PointRow, RelationPointReader};
 
 /// The heap row one authoritative point read targets.
 #[derive(Clone, Copy)]
@@ -681,6 +681,25 @@ impl Midge {
         retained: impl FnOnce(usize, usize) -> Result<usize, CassieError>,
         decode: impl FnOnce(&[u8]) -> Result<serde_json::Value, CassieError>,
     ) -> Result<Option<ControlledRetrievalDocument>, CassieError> {
+        Ok(self
+            .read_row_store_with(target, controls, retained, decode)?
+            .map(|(payload, memory)| ControlledRetrievalDocument {
+                document: DocumentRef {
+                    id: target.id.to_string(),
+                    payload,
+                },
+                memory,
+            }))
+    }
+
+    /// As [`Self::read_row_store_document_with`], decoding the stored row with `decode`.
+    fn read_row_store_with<T>(
+        &self,
+        target: &HeapRowRead<'_>,
+        controls: &StorageRequestContext<'_>,
+        retained: impl FnOnce(usize, usize) -> Result<usize, CassieError>,
+        decode: impl FnOnce(&[u8]) -> Result<T, CassieError>,
+    ) -> Result<Option<(T, RequestMemoryReservation)>, CassieError> {
         let HeapRowRead {
             tx,
             collection,
@@ -703,15 +722,9 @@ impl Midge {
         };
         let retained_bytes = retained(raw_key_bytes, raw.len())?;
         let memory = controls.reserve(retained_bytes)?;
-        let payload = decode(&raw)?;
+        let decoded = decode(&raw)?;
         controls.check_interruption()?;
-        Ok(Some(ControlledRetrievalDocument {
-            document: DocumentRef {
-                id: id.to_string(),
-                payload,
-            },
-            memory,
-        }))
+        Ok(Some((decoded, memory)))
     }
 }
 

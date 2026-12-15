@@ -7,8 +7,12 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use cassie_core::request::RequestMemoryReservation;
+
 use super::{ControlledRetrievalDocument, HeapRowRead};
-use crate::adapter::streaming_scans::{provisional_page_bytes, ProvisionalTerms};
+use crate::adapter::streaming_scans::{
+    provisional_page_bytes, LaneProof, ProvenValue, ProvisionalTerms,
+};
 use crate::adapter::{CassieError, DataReadTransaction, Midge, StorageRequestContext};
 use crate::row_blob::{RowDecodePlan, RowSchema};
 
@@ -26,6 +30,26 @@ struct HeapState {
     schema: RowSchema,
     plan: RowDecodePlan,
     terms: ProvisionalTerms,
+    /// For a whole-row reader, the frames it can decode without the JSON document.
+    proof: Option<LaneProof>,
+}
+
+/// One row read by [`RelationPointReader::read_typed`].
+pub enum PointRow {
+    /// Every stored field, in stored order, as its typed lane would hold it.
+    /// The document path would name exactly these fields with these values.
+    Proven {
+        names: Arc<[String]>,
+        values: Vec<ProvenValue>,
+        memory: RequestMemoryReservation,
+    },
+    /// A row outside the proof, decoded as [`RelationPointReader::read`] does.
+    Document(ControlledRetrievalDocument),
+}
+
+enum Decoded {
+    Proven(Vec<ProvenValue>),
+    Document(serde_json::Value),
 }
 
 impl Midge {
@@ -49,7 +73,18 @@ impl Midge {
             let terms = terms.ok_or_else(|| {
                 CassieError::Execution("point reader size terms were not resolved".to_owned())
             })?;
+            let proof = if projection.is_none() {
+                let every = schema
+                    .fields
+                    .iter()
+                    .map(|field| field.normalized_name.clone())
+                    .collect::<HashSet<_>>();
+                LaneProof::resolve(&schema, &every)
+            } else {
+                None
+            };
             Some(HeapState {
+                proof,
                 plan: RowDecodePlan::new(&schema, projection.as_ref(), false),
                 terms,
                 tx: self.begin_data_readonly_tx_for(&collection)?,
@@ -110,4 +145,80 @@ impl RelationPointReader {
             },
         )
     }
+
+    /// The stored names, in stored order, of every row [`Self::read_typed`]
+    /// may return as [`PointRow::Proven`], or `None` when it returns none.
+    #[must_use]
+    pub fn proven_names(&self) -> Option<&Arc<[String]>> {
+        self.heap.as_ref()?.proof.as_ref().map(LaneProof::names)
+    }
+
+    /// Reads one row as [`Self::read`] does, but hands a whole row whose
+    /// stored frame the lane proof covers back as typed values instead of a
+    /// JSON document. Storage work, its reservation and its errors are those
+    /// of [`Self::read`].
+    ///
+    /// # Errors
+    /// Returns an interruption, resource-limit, decode or storage error.
+    pub fn read_typed(
+        &self,
+        id: &str,
+        controls: &StorageRequestContext<'_>,
+    ) -> Result<Option<PointRow>, CassieError> {
+        let Some((heap, proof)) = self
+            .heap
+            .as_ref()
+            .and_then(|heap| heap.proof.as_ref().map(|proof| (heap, proof)))
+        else {
+            return Ok(self.read(id, controls)?.map(PointRow::Document));
+        };
+        controls.check_interruption()?;
+        let hooks = heap.tx.value_hooks();
+        let target = HeapRowRead {
+            tx: &heap.tx,
+            collection: &self.collection,
+            row_schema: &heap.schema,
+            id,
+        };
+        let read = self.midge.read_row_store_with(
+            &target,
+            controls,
+            |raw_key_bytes, raw_value_bytes| {
+                provisional_page_bytes(
+                    &mut Some(heap.terms),
+                    &heap.schema,
+                    None,
+                    false,
+                    raw_key_bytes,
+                    raw_value_bytes,
+                )
+            },
+            |raw| match proof.decode_row(raw) {
+                Some(values) => Ok(Decoded::Proven(values)),
+                None => heap
+                    .plan
+                    .decode(raw, &hooks.decode_json)
+                    .map(Decoded::Document)
+                    .map_err(Into::into),
+            },
+        )?;
+        Ok(read.map(|(decoded, memory)| match decoded {
+            Decoded::Proven(values) => PointRow::Proven {
+                names: Arc::clone(proof.names()),
+                values,
+                memory,
+            },
+            Decoded::Document(payload) => PointRow::Document(ControlledRetrievalDocument {
+                document: crate::adapter::DocumentRef {
+                    id: id.to_owned(),
+                    payload,
+                },
+                memory,
+            }),
+        }))
+    }
 }
+
+#[cfg(test)]
+#[path = "point_reader_tests.rs"]
+mod tests;

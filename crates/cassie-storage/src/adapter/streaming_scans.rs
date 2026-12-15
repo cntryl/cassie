@@ -22,6 +22,8 @@ use accounted_page::provisional_document_bytes;
 pub(crate) use accounted_page::provisional_document_bytes as provisional_controlled_document_bytes;
 pub(crate) use accounted_page::{provisional_page_bytes, ProvisionalTerms};
 pub use accounted_page::{AccountedDocument, AccountedDocumentPage};
+pub(crate) use lane_proof::LaneProof;
+pub use lane_proof::ProvenValue;
 pub use typed_lanes::LanePage;
 
 const STORAGE_SCAN_PAGE_ENTRIES: usize = 256;

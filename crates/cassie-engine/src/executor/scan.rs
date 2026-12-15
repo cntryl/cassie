@@ -34,7 +34,8 @@ mod conversion;
 use conversion::FallbackReport;
 pub(crate) use conversion::{
     full_row_bytes, identifier_scratch_bytes, own_full_document, own_projected_document,
-    projected_document_to_row, projected_lookup_bytes, projected_row_bytes,
+    own_proven_document, projected_document_to_row, projected_lookup_bytes, projected_row_bytes,
+    ProvenLayout,
 };
 mod field_lookup;
 mod ordered_projection_accounting;

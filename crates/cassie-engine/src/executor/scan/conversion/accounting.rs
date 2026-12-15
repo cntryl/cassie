@@ -167,15 +167,60 @@ pub(super) fn borrowed_row_bytes(
             add(fields.len(), 2)?
         }
     };
+    finish_row_bytes(
+        &entries,
+        capacity,
+        schema,
+        matches!(shape, Shape::Full),
+        payload.is_object(),
+    )
+}
+
+/// [`borrowed_row_bytes`] of a whole row whose payload object holds exactly
+/// `fields`, the schema's fields in schema order, each with its value's heap
+/// bytes as [`value_heap`] counts them.
+pub(super) fn proven_full_row_bytes<'a>(
+    id: &str,
+    fields: impl Iterator<Item = (&'a str, usize)>,
+    schema: &CollectionSchema,
+) -> Result<usize, CassieError> {
+    let mut entries = EntryBytes::new(id)?;
+    for (name, heap) in fields {
+        entries.push_heap(name, heap)?;
+    }
+    let capacity = grown_capacity(entries.count, 4)?;
+    finish_row_bytes(&entries, capacity, Some(schema), true, true)
+}
+
+/// [`full_document_identifier_scratch`] for a payload object keyed by `names`.
+pub(super) fn proven_identifier_scratch<'a>(
+    names: impl Iterator<Item = &'a str>,
+    schema: &CollectionSchema,
+) -> Result<usize, CassieError> {
+    let schema = Some(schema);
+    if !has_semantic_metadata(schema) {
+        return Ok(0);
+    }
+    let longest = schema_identifier_width(schema).max(names.map(str::len).max().unwrap_or(0));
+    identifier_scratch_bytes(longest, schema)
+}
+
+fn finish_row_bytes(
+    entries: &EntryBytes,
+    capacity: usize,
+    schema: Option<&CollectionSchema>,
+    full: bool,
+    object: bool,
+) -> Result<usize, CassieError> {
     let mut bytes = add(
         size_of::<BatchRow>(),
         mul(capacity, size_of::<(String, Value)>())?,
     )?;
     bytes = add(bytes, entries.heap)?;
-    if matches!(shape, Shape::Full) {
+    if full {
         bytes = add(bytes, hash_table_bytes::<(String, usize)>(entries.count)?)?;
         bytes = add(bytes, entries.names)?;
-        if let Some(schema) = schema.filter(|_| payload.is_object()) {
+        if let Some(schema) = schema.filter(|_| object) {
             let fields = schema
                 .fields
                 .iter()
@@ -217,12 +262,17 @@ impl EntryBytes {
         value: Option<&serde_json::Value>,
         data_type: Option<&DataType>,
     ) -> Result<(), CassieError> {
+        let heap = match value {
+            Some(value) => value_heap(value, data_type)?,
+            None => 0,
+        };
+        self.push_heap(name, heap)
+    }
+
+    fn push_heap(&mut self, name: &str, heap: usize) -> Result<(), CassieError> {
         self.count = add(self.count, 1)?;
         self.names = add(self.names, name.len())?;
-        self.heap = add(self.heap, name.len())?;
-        if let Some(value) = value {
-            self.heap = add(self.heap, value_heap(value, data_type)?)?;
-        }
+        self.heap = add(self.heap, add(name.len(), heap)?)?;
         Ok(())
     }
 }

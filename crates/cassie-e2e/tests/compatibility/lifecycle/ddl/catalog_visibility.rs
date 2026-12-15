@@ -286,7 +286,7 @@ fn should_hide_uncommitted_table_drop_from_other_sessions_until_rollback() {
     });
 }
 
-async fn connect_ddl_reopen_fixture(
+pub(super) async fn connect_ddl_reopen_fixture(
     server: &crate::support_pgwire::PgwireServer,
 ) -> (tokio_postgres::Client, tokio::task::JoinHandle<()>) {
     let (client, connection) = tokio_postgres::Config::new()
@@ -318,7 +318,7 @@ async fn read_disjoint_ddl_rows(client: &tokio_postgres::Client) -> (i32, i32, i
     (left.get(0), right.get(0), later.get(0))
 }
 
-fn open_ddl_fixture(path: &std::path::Path) -> Cassie {
+pub(super) fn open_ddl_fixture(path: &std::path::Path) -> Cassie {
     let config = support::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
     let cassie =
         Cassie::new_local_with_data_dir_and_config(path, config).expect("open local DDL fixture");

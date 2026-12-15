@@ -682,3 +682,121 @@ fn should_allow_independent_table_publication_after_rolling_back_a_truncate() {
     assert_eq!(result.tables, ["items", "l", "r"]);
     assert_eq!(result.rows, [(1, "one".to_owned()), (2, "two".to_owned())]);
 }
+
+#[derive(Debug, PartialEq, Eq)]
+struct ClaimPublication {
+    tables: Vec<String>,
+    indexes: Vec<String>,
+    winner: (i32, String),
+}
+
+async fn read_claim_publication(client: &tokio_postgres::Client) -> ClaimPublication {
+    let tables = client
+        .query(
+            "SELECT table_name::text FROM information_schema.tables \
+             WHERE table_schema = 'shared' ORDER BY table_name",
+            &[],
+        )
+        .await
+        .expect("read the committed tables")
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let indexes = shared_indexes(client).await;
+    let row = client
+        .query_one("SELECT id, code FROM shared.claims", &[])
+        .await
+        .expect("exactly one winning claim");
+    ClaimPublication {
+        tables,
+        indexes,
+        winner: (row.get(0), row.get(1)),
+    }
+}
+
+#[test]
+fn should_recover_staged_ddl_when_conflict_resolution_discards_the_only_row() {
+    use super::catalog_visibility::{connect_ddl_reopen_fixture, open_ddl_fixture};
+
+    // Arrange
+    let runtime = current_thread_runtime();
+    let directory = cassie_test_support::support_temp_dirs::IsolatedDataDir::new("ddl-empty-retry");
+    let cassie = open_ddl_fixture(directory.path());
+
+    // Act
+    let (proposed, before_restart) = runtime.block_on(async {
+        let server = crate::support_pgwire::spawn_server(cassie.clone()).await;
+        let (left, left_connection) = connect_ddl_reopen_fixture(&server).await;
+        let (right, right_connection) = connect_ddl_reopen_fixture(&server).await;
+        // A standalone unique index lets both proposals reach commit resolution.
+        execute_statements(
+            &left,
+            &[
+                "CREATE SCHEMA shared",
+                "CREATE TABLE shared.claims (id INT PRIMARY KEY, code TEXT)",
+                "CREATE UNIQUE INDEX ux_code ON shared.claims (code)",
+                "BEGIN",
+                "CREATE TABLE shared.l (id INT PRIMARY KEY, tag TEXT)",
+                "CREATE INDEX l_tag ON shared.l (tag)",
+            ],
+        )
+        .await
+        .expect("stage the left table and index");
+        execute_statements(
+            &right,
+            &[
+                "BEGIN",
+                "CREATE TABLE shared.r (id INT PRIMARY KEY)",
+                "INSERT INTO shared.claims VALUES (1, 'same') ON CONFLICT (code) DO NOTHING",
+            ],
+        )
+        .await
+        .expect("stage the winning claim");
+        left.batch_execute(
+            "INSERT INTO shared.claims VALUES (2, 'same') ON CONFLICT (code) DO NOTHING",
+        )
+        .await
+        .expect("stage the competing claim");
+        let proposed = left
+            .query_one("SELECT id FROM shared.claims", &[])
+            .await
+            .expect("read the uncommitted proposal")
+            .get::<_, i32>(0);
+        right
+            .batch_execute("COMMIT")
+            .await
+            .expect("commit the winner");
+        left.batch_execute("COMMIT")
+            .await
+            .expect("commit the left DDL");
+        let published = read_claim_publication(&right).await;
+        drop((left, right));
+        left_connection.await.expect("close left connection");
+        right_connection.await.expect("close right connection");
+        server.stop().await;
+        (proposed, published)
+    });
+    cassie.shutdown();
+    drop(cassie);
+    let reopened = open_ddl_fixture(directory.path());
+    let after_restart = runtime.block_on(async {
+        let server = crate::support_pgwire::spawn_server(reopened.clone()).await;
+        let (client, connection) = connect_ddl_reopen_fixture(&server).await;
+        let published = read_claim_publication(&client).await;
+        drop(client);
+        connection.await.expect("close reopened connection");
+        server.stop().await;
+        published
+    });
+    reopened.shutdown();
+
+    // Assert
+    assert_eq!(proposed, 2);
+    assert_eq!(before_restart.tables, ["claims", "l", "r"]);
+    assert_eq!(
+        before_restart.indexes,
+        ["claims_pkey", "l_pkey", "l_tag", "r_pkey", "ux_code"]
+    );
+    assert_eq!(before_restart.winner, (1, "same".to_owned()));
+    assert_eq!(after_restart, before_restart);
+}

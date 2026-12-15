@@ -904,7 +904,7 @@ fn should_exclude_unaffordable_off_range_rows_after_a_reuse_refusal() {
 }
 
 #[test]
-fn should_discard_distinct_probe_keys_and_partial_output_on_memory_refusal() {
+fn should_restart_distinct_traversal_from_scratch_on_memory_refusal() {
     // Arrange
     let (cassie, session) = super::tests::fixture();
     let controls = cassie.runtime.query_controls(Instant::now());

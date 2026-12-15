@@ -83,7 +83,7 @@ fn should_seek_both_grant_keys_before_visiting_the_selected_permission() {
 }
 
 #[test]
-fn should_preserve_path_multiplicity_and_observable_earlier_aliases() {
+fn should_preserve_observable_join_paths() {
     // Arrange
     let (cassie, session) = repeated_paths();
     let select = "SELECT DISTINCT p.id, p.code";
@@ -138,7 +138,7 @@ fn should_preserve_paths_when_a_later_probe_reads_an_earlier_alias() {
 }
 
 #[test]
-fn should_check_the_exact_join_field_and_keep_every_nonunique_payload() {
+fn should_keep_every_nonunique_payload_for_the_exact_join_field() {
     // Arrange
     let (cassie, session) = fixture();
     for sql in [

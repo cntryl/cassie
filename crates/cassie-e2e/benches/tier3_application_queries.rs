@@ -12,6 +12,10 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
+/// The server binary's allocator, so in-process timings and profiles match it.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[cfg(unix)]
 #[path = "tier3_application_queries/classify.rs"]
 mod classify;

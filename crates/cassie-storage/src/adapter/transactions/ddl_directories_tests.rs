@@ -156,6 +156,8 @@ fn should_preserve_the_overlay_on_a_malformed_second_directory() {
     let malformed: &[&[u8]] = &[
         br#""wrong root""#,
         br#"["a","b","unterminated"#,
+        br#"["\u123X"]"#,
+        b"[\"\xff\"]",
         br#"["\u1234",1.1e90]"#,
         br#"["a",{"key":[] }]"#,
     ];

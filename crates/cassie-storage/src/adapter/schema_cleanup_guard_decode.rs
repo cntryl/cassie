@@ -98,6 +98,47 @@ where
     })
 }
 
+/// Keys [`decode_owned`] values apart from [`decode_shared`] values of the
+/// same type, whose decodes may post-process differently.
+struct Owned<T>(std::marker::PhantomData<T>);
+
+/// Decodes `raw` with `parse` once per distinct byte string and type, and
+/// returns a clone of the shared value. `parse` must be a pure function of
+/// the bytes, and every caller for one `T` must parse alike. A failed parse
+/// is returned as `parse` reported it and is never retained.
+pub(in crate::adapter) fn decode_owned<T>(
+    raw: &[u8],
+    parse: impl FnOnce(&[u8]) -> Result<T, CassieError>,
+) -> Result<T, CassieError>
+where
+    T: Clone + Send + Sync + 'static,
+{
+    let mut hasher = DefaultHasher::new();
+    raw.hash(&mut hasher);
+    let key = (TypeId::of::<Owned<T>>(), hasher.finish());
+    let shared = shared_decodes()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+        .filter(|(bytes, _)| **bytes == *raw)
+        .and_then(|(_, value)| Arc::clone(value).downcast::<T>().ok());
+    if let Some(value) = shared {
+        return Ok((*value).clone());
+    }
+    let value = parse(raw)?;
+    if raw.len() <= SHARED_DECODE_MAX_BYTES {
+        let mut decodes = shared_decodes()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if decodes.len() >= SHARED_DECODE_ENTRIES {
+            decodes.clear();
+        }
+        let retained: Arc<dyn Any + Send + Sync> = Arc::new(value.clone());
+        decodes.insert(key, (raw.into(), retained));
+    }
+    Ok(value)
+}
+
 fn reserve_decode(
     raw: &[u8],
     controls: Option<&StorageRequestContext<'_>>,

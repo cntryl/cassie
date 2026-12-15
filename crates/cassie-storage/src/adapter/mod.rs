@@ -710,18 +710,21 @@ impl Midge {
             return Ok(None);
         };
 
-        let mut row_schema: RowSchema = serde_json::from_slice(&raw).map_err(|error| {
-            CassieError::Parse(format!("invalid row schema for '{collection}': {error}"))
-        })?;
-        for field in &mut row_schema.fields {
-            if field.normalized_name.is_empty() {
-                field.normalized_name =
-                    cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(
-                        &field.name,
-                    );
+        schema_cleanup::guard_decode::decode_owned(&raw, |raw| {
+            let mut row_schema: RowSchema = serde_json::from_slice(raw).map_err(|error| {
+                CassieError::Parse(format!("invalid row schema for '{collection}': {error}"))
+            })?;
+            for field in &mut row_schema.fields {
+                if field.normalized_name.is_empty() {
+                    field.normalized_name =
+                        cassie_sql::column_identifier::ColumnIdentifierPath::stored_field_key(
+                            &field.name,
+                        );
+                }
             }
-        }
-        Ok(Some(row_schema))
+            Ok(row_schema)
+        })
+        .map(Some)
     }
 
     fn save_row_schema_to_tx(

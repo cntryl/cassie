@@ -9,6 +9,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
 use super::RuntimeState;
+
+#[cfg(test)]
+#[path = "statement_cache_tests.rs"]
+mod tests;
 use crate::sql::ast::ParsedStatement;
 
 /// Statements longer than this are not retained: a large, unique write batch
@@ -60,6 +64,9 @@ pub(super) struct StatementCacheState {
     entries: HashMap<u64, Arc<CachedStatement>>,
     /// Parameterless statements whose admission succeeded without binding.
     clean_admissions: HashSet<AdmissionContext>,
+    /// Result-cache eligibility by plan-cache fingerprint, with the text it
+    /// was classified from.
+    cacheable: HashMap<u64, (Box<str>, bool)>,
 }
 
 fn statement_hash(sql: &str, context: &StatementContext) -> u64 {
@@ -130,6 +137,44 @@ impl RuntimeState {
         let mut cache = self.statement_cache.lock().expect("statement cache");
         cache.entries.clear();
         cache.clean_admissions.clear();
+    }
+
+    /// Whether the statement `raw_sql`, whose plan-cache fingerprint is
+    /// `fingerprint`, may use the result cache. `classify` decides it once per
+    /// statement: the answer reads only the statement, so a repeat reuses it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an internal invariant required by this operation is violated.
+    pub(crate) fn statement_cacheable(
+        &self,
+        fingerprint: u64,
+        raw_sql: &str,
+        classify: impl FnOnce() -> bool,
+    ) -> bool {
+        if let Some((sql, cacheable)) = self
+            .statement_cache
+            .lock()
+            .expect("statement cache")
+            .cacheable
+            .get(&fingerprint)
+        {
+            if &**sql == raw_sql {
+                return *cacheable;
+            }
+        }
+        let cacheable = classify();
+        if raw_sql.len() <= MAX_CACHED_STATEMENT_BYTES {
+            let max_entries = self.limits.plan_cache_entries.max(1);
+            let mut cache = self.statement_cache.lock().expect("statement cache");
+            if cache.cacheable.len() >= max_entries {
+                cache.cacheable.clear();
+            }
+            cache
+                .cacheable
+                .insert(fingerprint, (raw_sql.into(), cacheable));
+        }
+        cacheable
     }
 
     /// Whether an identical parameterless admission already succeeded.

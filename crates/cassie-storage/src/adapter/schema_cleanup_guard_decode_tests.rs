@@ -82,3 +82,42 @@ fn should_decode_oversized_descriptor_without_retaining_it() {
     assert_eq!(first.value, second.value);
     assert!(!Arc::ptr_eq(&first.value, &second.value));
 }
+
+#[test]
+fn should_parse_identical_owned_bytes_once() {
+    // Arrange
+    let raw = br#"{"owned":"parse-once-probe"}"#;
+    let parsed = std::cell::Cell::new(0);
+    let parse = |raw: &[u8]| {
+        parsed.set(parsed.get() + 1);
+        Ok(String::from_utf8(raw.to_vec()).expect("utf-8 probe"))
+    };
+
+    // Act
+    let first = super::decode_owned(raw, parse).expect("first decode");
+    let repeat = super::decode_owned(raw, |_| -> Result<String, _> { unreachable!() })
+        .expect("shared decode");
+
+    // Assert
+    assert_eq!(first, repeat);
+    assert_eq!(parsed.get(), 1);
+}
+
+#[test]
+fn should_parse_again_after_an_owned_parse_fails() {
+    // Arrange
+    let raw = br#"{"owned":"failure-probe"}"#;
+    let refused = super::decode_owned::<u32>(raw, |_| {
+        Err(crate::adapter::CassieError::Parse("refused".into()))
+    });
+
+    // Act
+    let retried = super::decode_owned::<u32>(raw, |_| Ok(9));
+
+    // Assert
+    assert!(matches!(
+        refused,
+        Err(crate::adapter::CassieError::Parse(message)) if message == "refused"
+    ));
+    assert_eq!(retried.expect("retried decode"), 9);
+}

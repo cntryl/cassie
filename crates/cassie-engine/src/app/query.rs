@@ -477,7 +477,11 @@ impl Cassie {
     ) -> Result<QueryCacheContext, CassieError> {
         controls.check_interruption()?;
         let (mode, parameter_type_oids) = parameter_context;
-        let is_select = Self::is_query_cacheable(&parsed.statement);
+        let is_select = self
+            .runtime
+            .statement_cacheable(sql_fingerprint, &parsed.raw_sql, || {
+                Self::is_query_cacheable(&parsed.statement)
+            });
         // Existing compiled-plan inputs remain separate from the admitted SQL result key.
         let cache_key = is_select.then(|| {
             self.plan_cache_key_from_fingerprint(

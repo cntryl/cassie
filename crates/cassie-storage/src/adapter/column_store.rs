@@ -711,8 +711,12 @@ impl Midge {
         else {
             return Ok(None);
         };
-        let mut metadata: CollectionMeta = serde_json::from_slice(&raw)
-            .map_err(|error| CassieError::Parse(format!("invalid collection metadata: {error}")))?;
+        let mut metadata: CollectionMeta =
+            super::schema_cleanup::guard_decode::decode_owned(&raw, |raw| {
+                serde_json::from_slice(raw).map_err(|error| {
+                    CassieError::Parse(format!("invalid collection metadata: {error}"))
+                })
+            })?;
         metadata.name = name.to_string();
         Ok(Some(metadata))
     }

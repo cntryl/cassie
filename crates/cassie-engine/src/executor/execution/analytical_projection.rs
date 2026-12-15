@@ -71,10 +71,14 @@ fn analytical_projection_fallback(
     plan: &LogicalPlan,
     controls: &QueryExecutionControls,
 ) -> Result<Option<(String, &'static str)>, QueryError> {
+    let candidates = analytical_projection_candidates(cassie, source);
+    if candidates.is_empty() {
+        return Ok(None);
+    }
     let Some(needed) = plan_needed_columns(plan) else {
         return Ok(None);
     };
-    for candidate in analytical_projection_candidates(cassie, source) {
+    for candidate in candidates {
         controls.check_interruption()?;
         if optional_projection_evidence(
             cassie
@@ -128,10 +132,14 @@ fn covered_analytical_projection(
         return Ok(None);
     }
 
+    let candidates = analytical_projection_candidates(cassie, source);
+    if candidates.is_empty() {
+        return Ok(None);
+    }
     let Some(needed) = plan_needed_columns(plan) else {
         return Ok(None);
     };
-    for candidate in analytical_projection_candidates(cassie, source) {
+    for candidate in candidates {
         controls.check_interruption()?;
         if optional_projection_evidence(
             cassie
@@ -188,15 +196,12 @@ fn covers_columns(schema: &crate::types::Schema, needed: &BTreeSet<String>) -> b
     needed.is_subset(&fields)
 }
 
-fn analytical_projection_candidates<'a>(
-    cassie: &Cassie,
-    source: &'a str,
-) -> impl Iterator<Item = catalog::ProjectionMeta> + 'a {
+/// The analytical projections over `source`. Most sources have none, so a
+/// caller checks this before it walks the plan for the columns it needs.
+fn analytical_projection_candidates(cassie: &Cassie, source: &str) -> Vec<catalog::ProjectionMeta> {
     cassie
         .catalog
-        .list_projection_metadata()
-        .into_iter()
-        .filter(move |projection| is_analytical_source(projection, source))
+        .list_projection_metadata_matching(|projection| is_analytical_source(projection, source))
 }
 
 fn is_analytical_source(projection: &catalog::ProjectionMeta, source: &str) -> bool {

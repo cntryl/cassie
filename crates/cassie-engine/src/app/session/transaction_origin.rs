@@ -35,4 +35,29 @@ impl CassieSession {
     pub fn is_implicit_transaction(&self) -> bool {
         self.transaction.lock().implicit
     }
+
+    /// Whether this session's open implicit transaction would publish nothing
+    /// at COMMIT: no staged row, catalog, private output, or conflict intent.
+    /// Its COMMIT then only retires the transaction, so a read can commit on
+    /// the statement's own worker before its result is written.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn implicit_transaction_publishes_nothing(&self) -> bool {
+        let transaction = self.transaction.lock();
+        transaction.implicit
+            && transaction.status == super::SessionTransactionStatus::InTransaction
+            && !transaction.sealed_for_commit
+            && transaction.savepoints.is_empty()
+            && transaction.conflict_intents.is_empty()
+            && transaction.private_outputs.is_none()
+            && transaction
+                .writes
+                .iter()
+                .all(|(_, changes)| changes.is_empty())
+            && transaction
+                .catalog_overlay
+                .as_ref()
+                .is_none_or(|catalog| transaction.catalog_base_version == Some(catalog.version()))
+            && transaction.storage_overlay.lock().publishes_nothing()
+    }
 }

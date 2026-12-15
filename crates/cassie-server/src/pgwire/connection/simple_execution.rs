@@ -24,6 +24,10 @@ use std::sync::Arc;
 use tracing::Instrument as _;
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
+#[cfg(test)]
+#[path = "simple_execution/implicit_commit_tests.rs"]
+mod implicit_commit_tests;
+
 pub(super) async fn run_batch(
     cassie: Arc<Cassie>,
     runtime: &RuntimeState,
@@ -175,11 +179,15 @@ async fn execute_simple_statement(
             session.note_operation_worker_started();
             run_pgwire_blocking(Arc::clone(&cassie), "pgwire_simple_query", move |cassie| {
                 let _input_memory = input_memory;
-                cassie.execute_admitted_pgwire_sql_retaining_controls(
+                let (result, controls) = cassie.execute_admitted_pgwire_sql_retaining_controls(
                     &execution_session,
                     (&sql, &frontend_sql),
                     (&cancellation_handle, admission),
-                )
+                )?;
+                let committed = (finishes_query
+                    && transactions::commits_on_statement_worker(&execution_session))
+                .then(|| cassie.commit_transaction_with_controls(&execution_session, &controls));
+                Ok((result, controls, committed))
             })
             .await
         }
@@ -197,19 +205,27 @@ async fn execute_simple_statement(
     transactions::clear_owned_idle_portals(runtime, state, session);
 
     match query_result {
-        Ok((result, controls)) => {
+        Ok((result, controls, committed)) => {
             if let Some(notice) = notice {
                 write_wire_notice(write_half, &notice)
                     .await
                     .map_err(|_| ())?;
             }
             match write_simple_query_result(write_half, result).await {
-                Ok(()) => Ok(StatementOutcome::Succeeded(registration.map(
-                    |registration| transactions::ActiveQuery {
-                        registration,
-                        controls,
-                    },
-                ))),
+                Ok(()) => {
+                    if let Some(Err(error)) = committed {
+                        transactions::fail_owned_transaction(session).await;
+                        write_error_response(write_half, &cassie_pg_error(&error))
+                            .await
+                            .map_err(|_| ())?;
+                    }
+                    Ok(StatementOutcome::Succeeded(registration.map(
+                        |registration| transactions::ActiveQuery {
+                            registration,
+                            controls,
+                        },
+                    )))
+                }
                 Err(error) => {
                     let Some(error) = result_pg_error(&error) else {
                         return Err(());

@@ -62,6 +62,8 @@ pub use index_cleanup_guard::{IndexCleanupCommitGuard, IndexCleanupGateNames};
 
 #[path = "transactions/mutation_error.rs"]
 mod mutation_error;
+#[path = "transactions/publication.rs"]
+mod publication;
 #[path = "transactions/sequence_owner.rs"]
 pub(super) mod sequence_owner;
 pub use mutation_error::AdapterMutationError;

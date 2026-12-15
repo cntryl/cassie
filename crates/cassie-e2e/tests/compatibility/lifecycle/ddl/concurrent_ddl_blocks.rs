@@ -687,6 +687,7 @@ fn should_allow_independent_table_publication_after_rolling_back_a_truncate() {
 struct ClaimPublication {
     tables: Vec<String>,
     indexes: Vec<String>,
+    left_rows: usize,
     winner: (i32, String),
 }
 
@@ -703,6 +704,11 @@ async fn read_claim_publication(client: &tokio_postgres::Client) -> ClaimPublica
         .map(|row| row.get(0))
         .collect();
     let indexes = shared_indexes(client).await;
+    let left_rows = client
+        .query("SELECT id FROM shared.l", &[])
+        .await
+        .expect("read the new table after the competing claim was discarded")
+        .len();
     let row = client
         .query_one("SELECT id, code FROM shared.claims", &[])
         .await
@@ -710,6 +716,7 @@ async fn read_claim_publication(client: &tokio_postgres::Client) -> ClaimPublica
     ClaimPublication {
         tables,
         indexes,
+        left_rows,
         winner: (row.get(0), row.get(1)),
     }
 }
@@ -797,6 +804,7 @@ fn should_recover_staged_ddl_when_conflict_resolution_discards_the_only_row() {
         before_restart.indexes,
         ["claims_pkey", "l_pkey", "l_tag", "r_pkey", "ux_code"]
     );
+    assert_eq!(before_restart.left_rows, 0);
     assert_eq!(before_restart.winner, (1, "same".to_owned()));
     assert_eq!(after_restart, before_restart);
 }

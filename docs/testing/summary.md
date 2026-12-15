@@ -4,10 +4,10 @@ Generated from `inventory.json`. Counts describe source declarations and static 
 
 | Measure | Count |
 | --- | ---: |
-| Files under `tests/` | 1937 |
-| Rust files | 1906 |
-| Rust test declarations | 12213 |
-| Static Rust registration instances | 12240 |
+| Files under `tests/` | 1939 |
+| Rust files | 1908 |
+| Rust test declarations | 12229 |
+| Static Rust registration instances | 12256 |
 | Cargo test targets | 45 |
 | Reconciled backfill names | 117 |
 | Unregistered Rust declarations | 0 |
@@ -31,14 +31,14 @@ Each declaration appears on one owner page. Shared helper tests appear under `su
 | [bench_operations](inventory/bench_operations.md) | 16 | 0 |
 | [catalog_security](inventory/catalog_security.md) | 664 | 0 |
 | [columnar_surface](inventory/columnar_surface.md) | 102 | 0 |
-| [compatibility](inventory/compatibility.md) | 549 | 0 |
+| [compatibility](inventory/compatibility.md) | 560 | 0 |
 | [composite_types](inventory/composite_types.md) | 237 | 0 |
 | [configuration_isolated](inventory/configuration_isolated.md) | 19 | 0 |
 | [constraint_ingress](inventory/constraint_ingress.md) | 3 | 0 |
 | [domain_models](inventory/domain_models.md) | 100 | 0 |
 | [domain_types](inventory/domain_types.md) | 195 | 0 |
 | [enum_types](inventory/enum_types.md) | 189 | 0 |
-| [executor](inventory/executor.md) | 110 | 0 |
+| [executor](inventory/executor.md) | 115 | 0 |
 | [expression_index_upsert](inventory/expression_index_upsert.md) | 4 | 0 |
 | [graph_guide](inventory/graph_guide.md) | 13 | 0 |
 | [graph_table](inventory/graph_table.md) | 188 | 0 |
@@ -141,7 +141,7 @@ These groups already exceed 800 lines of test bodies, before imports and helpers
 | `tests/catalog_security/catalogs/types/object_identity/user_routines.rs` | 825 | 52 |
 | `tests/compatibility/lifecycle/indexes/pgvector_profile.rs` | 825 | 10 |
 | `tests/compatibility/lifecycle/tables/table_forms/semantics.rs` | 818 | 16 |
-| `tests/executor/commands/semantics.rs` | 801 | 13 |
+| `tests/executor/commands/semantics.rs` | 802 | 13 |
 | `tests/parser_types/grammar/expressions/semantics.rs` | 813 | 37 |
 | `tests/parser_types/grammar/indexes/semantics.rs` | 905 | 30 |
 | `tests/pgwire_extended/functions/math/math.rs` | 908 | 16 |

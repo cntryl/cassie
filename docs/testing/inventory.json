@@ -184,10 +184,10 @@
         "file": "tests/vector_embeddings.rs"
       }
     ],
-    "files": 1937,
-    "rust_files": 1906,
-    "rust_test_declarations": 12213,
-    "registered_rust_instances": 12240,
+    "files": 1939,
+    "rust_files": 1908,
+    "rust_test_declarations": 12229,
+    "registered_rust_instances": 12256,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -223,7 +223,7 @@
       },
       {
         "file": "tests/executor/commands/semantics.rs",
-        "test_body_lines": 801,
+        "test_body_lines": 802,
         "test_declarations": 13
       },
       {
@@ -37600,8 +37600,8 @@
       "id": "tests/compatibility/lifecycle/ddl/atomic_drop.rs::should_keep_all_drop_targets_when_a_later_target_is_missing",
       "name": "should_keep_all_drop_targets_when_a_later_target_is_missing",
       "current_file": "tests/compatibility/lifecycle/ddl/atomic_drop.rs",
-      "line": 9,
-      "end_line": 65,
+      "line": 11,
+      "end_line": 67,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -37631,8 +37631,8 @@
       "id": "tests/compatibility/lifecycle/ddl/atomic_drop.rs::should_skip_missing_targets_in_multi_name_drop_table_if_exists",
       "name": "should_skip_missing_targets_in_multi_name_drop_table_if_exists",
       "current_file": "tests/compatibility/lifecycle/ddl/atomic_drop.rs",
-      "line": 68,
-      "end_line": 102,
+      "line": 70,
+      "end_line": 104,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -37662,8 +37662,8 @@
       "id": "tests/compatibility/lifecycle/ddl/atomic_drop.rs::should_rollback_earlier_multi_drop_target_when_later_restrict_fails",
       "name": "should_rollback_earlier_multi_drop_target_when_later_restrict_fails",
       "current_file": "tests/compatibility/lifecycle/ddl/atomic_drop.rs",
-      "line": 105,
-      "end_line": 168,
+      "line": 107,
+      "end_line": 170,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -37693,8 +37693,8 @@
       "id": "tests/compatibility/lifecycle/ddl/atomic_drop.rs::should_cascade_multi_drop_across_shared_dependencies",
       "name": "should_cascade_multi_drop_across_shared_dependencies",
       "current_file": "tests/compatibility/lifecycle/ddl/atomic_drop.rs",
-      "line": 171,
-      "end_line": 235,
+      "line": 173,
+      "end_line": 237,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -37724,8 +37724,8 @@
       "id": "tests/compatibility/lifecycle/ddl/atomic_drop.rs::should_restore_every_multi_drop_target_after_explicit_rollback",
       "name": "should_restore_every_multi_drop_target_after_explicit_rollback",
       "current_file": "tests/compatibility/lifecycle/ddl/atomic_drop.rs",
-      "line": 238,
-      "end_line": 305,
+      "line": 240,
+      "end_line": 307,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -37755,8 +37755,8 @@
       "id": "tests/compatibility/lifecycle/ddl/atomic_drop.rs::should_resolve_each_quoted_schema_qualified_multi_drop_target",
       "name": "should_resolve_each_quoted_schema_qualified_multi_drop_target",
       "current_file": "tests/compatibility/lifecycle/ddl/atomic_drop.rs",
-      "line": 308,
-      "end_line": 380,
+      "line": 310,
+      "end_line": 382,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -37786,8 +37786,8 @@
       "id": "tests/compatibility/lifecycle/ddl/atomic_drop.rs::should_keep_all_view_targets_when_a_later_view_is_missing",
       "name": "should_keep_all_view_targets_when_a_later_view_is_missing",
       "current_file": "tests/compatibility/lifecycle/ddl/atomic_drop.rs",
-      "line": 383,
-      "end_line": 426,
+      "line": 385,
+      "end_line": 428,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -37817,8 +37817,8 @@
       "id": "tests/compatibility/lifecycle/ddl/atomic_drop.rs::should_skip_missing_targets_in_multi_name_drop_view_if_exists",
       "name": "should_skip_missing_targets_in_multi_name_drop_view_if_exists",
       "current_file": "tests/compatibility/lifecycle/ddl/atomic_drop.rs",
-      "line": 429,
-      "end_line": 464,
+      "line": 431,
+      "end_line": 466,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -38493,6 +38493,347 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_commit_concurrent_indexed_table_blocks_in_disjoint_schemas",
+      "name": "should_commit_concurrent_indexed_table_blocks_in_disjoint_schemas",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 741,
+      "end_line": 812,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_commit_concurrent_indexed_table_blocks_in_disjoint_schemas"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs::should_conflict_with_an_index_block_over_a_table_changed_in_its_schema",
+      "name": "should_conflict_with_an_index_block_over_a_table_changed_in_its_schema",
+      "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+      "line": 815,
+      "end_line": 856,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::catalog_visibility::should_conflict_with_an_index_block_over_a_table_changed_in_its_schema"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/ddl",
+        "directory": "tests/compatibility/lifecycle/ddl",
+        "file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
+        "basis": "reviewed_physical_layout",
+        "review": "selected",
+        "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_commit_disjoint_blocks_that_drop_an_index",
+      "name": "should_commit_disjoint_blocks_that_drop_an_index",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 58,
+      "end_line": 76,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_commit_disjoint_blocks_that_drop_an_index"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_commit_disjoint_blocks_that_add_a_column",
+      "name": "should_commit_disjoint_blocks_that_add_a_column",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 79,
+      "end_line": 95,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_commit_disjoint_blocks_that_add_a_column"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_conflict_with_an_identity_restart_after_another_schema_commits",
+      "name": "should_conflict_with_an_identity_restart_after_another_schema_commits",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 98,
+      "end_line": 116,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_conflict_with_an_identity_restart_after_another_schema_commits"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_commit_disjoint_blocks_that_create_a_bigserial_table",
+      "name": "should_commit_disjoint_blocks_that_create_a_bigserial_table",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 119,
+      "end_line": 134,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_commit_disjoint_blocks_that_create_a_bigserial_table"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_commit_disjoint_blocks_that_declare_a_volatile_default",
+      "name": "should_commit_disjoint_blocks_that_declare_a_volatile_default",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 137,
+      "end_line": 152,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_commit_disjoint_blocks_that_declare_a_volatile_default"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_commit_disjoint_blocks_that_declare_a_check_constraint",
+      "name": "should_commit_disjoint_blocks_that_declare_a_check_constraint",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 155,
+      "end_line": 171,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_commit_disjoint_blocks_that_declare_a_check_constraint"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_commit_disjoint_blocks_that_comment_on_a_new_table",
+      "name": "should_commit_disjoint_blocks_that_comment_on_a_new_table",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 174,
+      "end_line": 192,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_commit_disjoint_blocks_that_comment_on_a_new_table"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_commit_disjoint_blocks_that_comment_on_their_schema",
+      "name": "should_commit_disjoint_blocks_that_comment_on_their_schema",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 195,
+      "end_line": 214,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_commit_disjoint_blocks_that_comment_on_their_schema"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs::should_conflict_with_a_comment_on_a_table_whose_schema_changed",
+      "name": "should_conflict_with_a_comment_on_a_table_whose_schema_changed",
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "line": 217,
+      "end_line": 249,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "compatibility::lifecycle::ddl_extensions::atomic_drop::concurrent_ddl_blocks::should_conflict_with_a_comment_on_a_table_whose_schema_changed"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "lifecycle/transactions",
+        "directory": "tests/compatibility/lifecycle/transactions",
+        "file": "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -73375,7 +73716,7 @@
       "name": "should_fail_unknown_function_during_execution",
       "current_file": "tests/executor/commands/semantics.rs",
       "line": 185,
-      "end_line": 282,
+      "end_line": 283,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73405,8 +73746,8 @@
       "id": "tests/executor/commands/semantics.rs::should_execute_table_lifecycle_commands",
       "name": "should_execute_table_lifecycle_commands",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 285,
-      "end_line": 356,
+      "line": 286,
+      "end_line": 357,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73436,8 +73777,8 @@
       "id": "tests/executor/commands/semantics.rs::should_retry_table_creation_after_primary_key_publication_failure",
       "name": "should_retry_table_creation_after_primary_key_publication_failure",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 359,
-      "end_line": 397,
+      "line": 360,
+      "end_line": 398,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73467,8 +73808,8 @@
       "id": "tests/executor/commands/semantics.rs::should_execute_alter_table_rename_column_command",
       "name": "should_execute_alter_table_rename_column_command",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 400,
-      "end_line": 459,
+      "line": 401,
+      "end_line": 460,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73498,8 +73839,8 @@
       "id": "tests/executor/commands/semantics.rs::should_execute_index_lifecycle_commands",
       "name": "should_execute_index_lifecycle_commands",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 462,
-      "end_line": 523,
+      "line": 463,
+      "end_line": 524,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73529,8 +73870,8 @@
       "id": "tests/executor/commands/semantics.rs::should_execute_create_composite_index_command",
       "name": "should_execute_create_composite_index_command",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 526,
-      "end_line": 581,
+      "line": 527,
+      "end_line": 582,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73560,8 +73901,8 @@
       "id": "tests/executor/commands/semantics.rs::should_evaluate_user_function_body_after_create",
       "name": "should_evaluate_user_function_body_after_create",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 584,
-      "end_line": 663,
+      "line": 585,
+      "end_line": 664,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73591,8 +73932,8 @@
       "id": "tests/executor/commands/semantics.rs::should_reject_function_use_after_drop",
       "name": "should_reject_function_use_after_drop",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 666,
-      "end_line": 723,
+      "line": 667,
+      "end_line": 724,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73622,8 +73963,8 @@
       "id": "tests/executor/commands/semantics.rs::should_execute_procedure_body_with_arguments_after_restart",
       "name": "should_execute_procedure_body_with_arguments_after_restart",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 726,
-      "end_line": 778,
+      "line": 727,
+      "end_line": 779,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73653,8 +73994,8 @@
       "id": "tests/executor/commands/semantics.rs::should_reject_procedure_bodies_with_transaction_control",
       "name": "should_reject_procedure_bodies_with_transaction_control",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 781,
-      "end_line": 809,
+      "line": 782,
+      "end_line": 810,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -73684,8 +74025,8 @@
       "id": "tests/executor/commands/semantics.rs::should_reject_recursive_procedure_calls",
       "name": "should_reject_recursive_procedure_calls",
       "current_file": "tests/executor/commands/semantics.rs",
-      "line": 812,
-      "end_line": 848,
+      "line": 813,
+      "end_line": 849,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -76375,6 +76716,161 @@
         "basis": "reviewed_physical_layout",
         "review": "selected",
         "migration": "keep"
+      }
+    },
+    {
+      "id": "tests/executor/streaming/lane_cache.rs::should_serve_repeated_scans_of_an_unchanged_table_from_the_lane_cache",
+      "name": "should_serve_repeated_scans_of_an_unchanged_table_from_the_lane_cache",
+      "current_file": "tests/executor/streaming/lane_cache.rs",
+      "line": 63,
+      "end_line": 74,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "executor",
+          "name": "executor_lane_cache::should_serve_repeated_scans_of_an_unchanged_table_from_the_lane_cache"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "executor",
+        "category": "execution",
+        "directory": "tests/executor/execution",
+        "file": "tests/executor/execution/lane_cache.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/executor/streaming/lane_cache.rs::should_read_committed_changes_to_a_cached_table",
+      "name": "should_read_committed_changes_to_a_cached_table",
+      "current_file": "tests/executor/streaming/lane_cache.rs",
+      "line": 77,
+      "end_line": 103,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "executor",
+          "name": "executor_lane_cache::should_read_committed_changes_to_a_cached_table"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "executor",
+        "category": "execution",
+        "directory": "tests/executor/execution",
+        "file": "tests/executor/execution/lane_cache.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/executor/streaming/lane_cache.rs::should_read_a_recreated_table_instead_of_its_cached_predecessor",
+      "name": "should_read_a_recreated_table_instead_of_its_cached_predecessor",
+      "current_file": "tests/executor/streaming/lane_cache.rs",
+      "line": 106,
+      "end_line": 123,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "executor",
+          "name": "executor_lane_cache::should_read_a_recreated_table_instead_of_its_cached_predecessor"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "executor",
+        "category": "execution",
+        "directory": "tests/executor/execution",
+        "file": "tests/executor/execution/lane_cache.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/executor/streaming/lane_cache.rs::should_read_own_uncommitted_rows_over_a_cached_table",
+      "name": "should_read_own_uncommitted_rows_over_a_cached_table",
+      "current_file": "tests/executor/streaming/lane_cache.rs",
+      "line": 126,
+      "end_line": 140,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "executor",
+          "name": "executor_lane_cache::should_read_own_uncommitted_rows_over_a_cached_table"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "executor",
+        "category": "execution",
+        "directory": "tests/executor/execution",
+        "file": "tests/executor/execution/lane_cache.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
+      "id": "tests/executor/streaming/lane_cache.rs::should_keep_a_repeatable_read_snapshot_over_lanes_cached_after_a_commit",
+      "name": "should_keep_a_repeatable_read_snapshot_over_lanes_cached_after_a_commit",
+      "current_file": "tests/executor/streaming/lane_cache.rs",
+      "line": 143,
+      "end_line": 162,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "executor",
+          "name": "executor_lane_cache::should_keep_a_repeatable_read_snapshot_over_lanes_cached_after_a_commit"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "executor",
+        "category": "execution",
+        "directory": "tests/executor/execution",
+        "file": "tests/executor/execution/lane_cache.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
       }
     },
     {
@@ -382569,8 +383065,8 @@
       "current_file": "tests/compatibility/lifecycle/ddl/atomic_drop.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 464,
-      "sha256": "536774ec72e1fef7f48c1136397b0540d37b1e2b79df31fc30889949b1a0e5f2",
+      "lines": 466,
+      "sha256": "84564d9cde65cdb968111c54b10871b756d0a5e31c4c257f1ba440cb27620ca9",
       "test_declarations": 8,
       "registered_suites": [
         "compatibility"
@@ -382599,14 +383095,29 @@
       "current_file": "tests/compatibility/lifecycle/ddl/catalog_visibility.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 738,
-      "sha256": "041fc9aba16739e07f587940a3639ed2ac8f686ee1314d6b0c7876e0105212d1",
-      "test_declarations": 10,
+      "lines": 856,
+      "sha256": "926eb2e3a5affa514ea818392aaadae1cceb141b28f74972884e9fa5372cdc27",
+      "test_declarations": 12,
       "registered_suites": [
         "compatibility"
       ],
       "destinations": [
         "tests/compatibility/lifecycle/ddl/catalog_visibility.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
+      "current_file": "tests/compatibility/lifecycle/ddl/concurrent_ddl_blocks.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 249,
+      "sha256": "91ee5cf2f8f2a1eb6cd135c98a728f70dde3c2d000dd9b423cfcc2a5e62c5741",
+      "test_declarations": 9,
+      "registered_suites": [
+        "compatibility"
+      ],
+      "destinations": [
+        "tests/compatibility/lifecycle/transactions/concurrent_ddl_blocks.rs"
       ],
       "line_limit": 1000
     },
@@ -385769,8 +386280,8 @@
       "current_file": "tests/executor/commands/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 848,
-      "sha256": "c1c9011975be5a43a249765a072eb9353f98546fd212c8254b9b4444a2de914f",
+      "lines": 849,
+      "sha256": "ef27a47afb1ea0a2c87469b8dca888547987e96d96b368812e67891a9a7abaa8",
       "test_declarations": 13,
       "registered_suites": [
         "executor"
@@ -386111,6 +386622,21 @@
       "line_limit": 1000
     },
     {
+      "current_file": "tests/executor/streaming/lane_cache.rs",
+      "role": "test_module",
+      "action": "move_with_module_alias",
+      "lines": 162,
+      "sha256": "fed80545afad72ec1acf9f6829a3c01fe3ecc23c961c58472803a52c4a07bc34",
+      "test_declarations": 5,
+      "registered_suites": [
+        "executor"
+      ],
+      "destinations": [
+        "tests/executor/execution/lane_cache.rs"
+      ],
+      "line_limit": 1000
+    },
+    {
       "current_file": "tests/executor/streaming/semantics.rs",
       "role": "test_module",
       "action": "keep",
@@ -386144,8 +386670,8 @@
       "current_file": "tests/executor.rs",
       "role": "cargo_target",
       "action": "keep",
-      "lines": 77,
-      "sha256": "d186ee89899a857dec604e7b639903533ca13a715711e6ab369e33d1f3e97117",
+      "lines": 80,
+      "sha256": "25588506e5717e8e5b00bd11f2bc856c4621475b707ce68be4a110f3ae50e079",
       "test_declarations": 0,
       "registered_suites": [
         "executor"

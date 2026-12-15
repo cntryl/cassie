@@ -286,7 +286,7 @@ fn should_hide_uncommitted_table_drop_from_other_sessions_until_rollback() {
     });
 }
 
-async fn connect_ddl_reopen_fixture(
+pub(super) async fn connect_ddl_reopen_fixture(
     server: &crate::support_pgwire::PgwireServer,
 ) -> (tokio_postgres::Client, tokio::task::JoinHandle<()>) {
     let (client, connection) = tokio_postgres::Config::new()
@@ -318,19 +318,73 @@ async fn read_disjoint_ddl_rows(client: &tokio_postgres::Client) -> (i32, i32, i
     (left.get(0), right.get(0), later.get(0))
 }
 
+pub(super) fn open_ddl_fixture(path: &std::path::Path) -> Cassie {
+    let config = support::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
+    let cassie =
+        Cassie::new_local_with_data_dir_and_config(path, config).expect("open local DDL fixture");
+    cassie.startup().expect("start local DDL fixture");
+    cassie
+}
+
+#[test]
+fn should_recover_staggered_table_creations_in_one_existing_schema() {
+    use super::concurrent_ddl_blocks::{commit_shared_blocks, shared_indexes, SHARED_INDEXES};
+
+    // Arrange
+    let runtime = current_thread_runtime();
+    let directory = cassie_test_support::support_temp_dirs::IsolatedDataDir::new("shared-ddl");
+    let cassie = open_ddl_fixture(directory.path());
+    let tables = ["a_2_0", "a_2_1", "b_2_0", "b_2_1"];
+
+    // Act
+    runtime.block_on(async {
+        let server = crate::support_pgwire::spawn_server(cassie.clone()).await;
+        let (left, left_connection) = connect_ddl_reopen_fixture(&server).await;
+        let (right, right_connection) = connect_ddl_reopen_fixture(&server).await;
+        commit_shared_blocks(&left, &right, true).await;
+        for name in tables {
+            left.batch_execute(&format!("INSERT INTO shared.{name} VALUES (1, '{name}')"))
+                .await
+                .expect("write to the committed table");
+        }
+        drop((left, right));
+        left_connection.await.expect("close left connection");
+        right_connection.await.expect("close right connection");
+        server.stop().await;
+    });
+    cassie.shutdown();
+    drop(cassie);
+    let reopened = open_ddl_fixture(directory.path());
+    let (indexes, rows) = runtime.block_on(async {
+        let server = crate::support_pgwire::spawn_server(reopened.clone()).await;
+        let (client, connection) = connect_ddl_reopen_fixture(&server).await;
+        let indexes = shared_indexes(&client).await;
+        let mut rows = Vec::new();
+        for name in tables {
+            let row = client
+                .query_one(&format!("SELECT v FROM shared.{name} WHERE id = 1"), &[])
+                .await
+                .expect("read the recovered table");
+            rows.push(row.get::<_, String>(0));
+        }
+        drop(client);
+        connection.await.expect("close reopened connection");
+        server.stop().await;
+        (indexes, rows)
+    });
+    reopened.shutdown();
+
+    // Assert
+    assert_eq!(indexes, SHARED_INDEXES);
+    assert_eq!(rows, tables);
+}
+
 #[test]
 fn should_recover_both_disjoint_schema_rebuilds_after_reopen() {
     // Arrange
     let runtime = current_thread_runtime();
     let directory = cassie_test_support::support_temp_dirs::IsolatedDataDir::new("disjoint-ddl");
-    let open = || {
-        let config =
-            support::with_test_root_password(cassie::config::CassieRuntimeConfig::default());
-        let cassie = Cassie::new_local_with_data_dir_and_config(directory.path(), config)
-            .expect("open local DDL fixture");
-        cassie.startup().expect("start local DDL fixture");
-        cassie
-    };
+    let open = || open_ddl_fixture(directory.path());
     let cassie = open();
 
     // Act

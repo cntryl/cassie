@@ -458,10 +458,54 @@ catalog, and installs the result only after the staged storage changes commit.
 Collection and namespace directory updates retain other committed memberships.
 The durable transaction asserts the latest directory preimages and the original
 preimages for individual staged objects.
-Changes to overlapping schemas, dependent objects, authorization metadata, or
-DDL with additional untracked dependencies retain the retryable `40001`
-behavior. Writable `REPEATABLE READ` DDL uses the database boundary for
-definition checks before binding.
+
+For [#1919](https://github.com/cntryl/cassie/issues/1919), Cassie reserves
+query memory before decoding the collection and namespace directories as
+flat JSON lists of strings. Admission covers the input buffers, parser scratch,
+ordered sets and their growth, merge copies, replacement bytes and the exact
+latest preimage. Both directories must pass admission and validation before
+either staged change is replaced. The resulting buffers retain their actual
+capacity charge through commit. An insufficient budget still returns `54000`.
+The general JSON allowance and the persisted directory format stay unchanged.
+
+For [#1896](https://github.com/cntryl/cassie/issues/1896), two blocks can also
+publish in one existing, unchanged schema when both sides independently add
+ordinary tables and optional scalar indexes on their own new tables. Cassie
+checks all additions since the transaction's base. Tables, primary key indexes
+and secondary indexes share a schema-qualified relation namespace. Colliding
+or ambiguous names, overlapping catalog keys and reused index OIDs require a
+retry, including when a statement specified `IF NOT EXISTS`.
+
+Row writes may target the block's new tables or existing tables whose identity
+and definition remain unchanged. The original row commit gates and storage
+preimages still apply. For existing tables the staged catalog must be unchanged.
+The composed catalog retains live cardinality and ordinary collection projection
+maintenance with unchanged collection, projection ID and schema version and no
+materialization.
+
+If `ON CONFLICT DO NOTHING` discards the last pending row during commit
+of a transaction with staged DDL, Cassie still commits that DDL in its owning
+database before reporting success. Published tables and indexes must survive
+restart even when the transaction ultimately inserts no rows.
+
+A staged `TRUNCATE` deletes a range that could include a concurrent insert.
+While that deletion is pending, transactional DDL cannot rebase over a change
+to the owning database's catalog. Commit returns `40001` whether the truncate
+preceded or followed the DDL. This covers both identity modes and `CASCADE`.
+Rolling back to a savepoint taken before the truncate restores the earlier
+publication eligibility along with the staged rows.
+
+An unchanged foreign key or a recognized sequence default on an existing
+table still contributes its target schema to the dependency check. It permits
+unrelated table additions when the reference and its existing target definition
+stay unchanged. A new reference on either side, a change to a referenced
+definition or an unclassified default prevents this shared-schema exception.
+
+Other overlapping changes, including schema changes, comments and indexes on
+existing tables, retain the retryable `40001` behavior. The same applies to
+dependent objects, authorization changes and DDL with untracked dependencies.
+Writable `REPEATABLE READ` DDL uses the database boundary for definition checks
+before binding.
 Standalone implicit `CREATE TABLE` without `LIKE` or `AS` stages the owning
 database's catalog records so setup avoids copying unrelated table metadata.
 Cassie does not replay explicit user transactions. The concurrent

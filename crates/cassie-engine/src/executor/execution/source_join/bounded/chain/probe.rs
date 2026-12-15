@@ -57,6 +57,7 @@ impl Probe<'_> {
         &self,
         env: &SourceExecutionEnv<'_>,
         key: i64,
+        suffix: Option<i64>,
         directory: Option<&mut KeyedMap<i64, Outcome>>,
         mut visit: impl FnMut(&BatchRow) -> Result<(), QueryError>,
     ) -> Result<usize, QueryError> {
@@ -76,7 +77,7 @@ impl Probe<'_> {
             env,
             &self.relation,
             (&self.index, &self.prepared),
-            Seek::Equality(key),
+            suffix.map_or(Seek::Equality(key), |value| Seek::Pair(key, value)),
             |row, accepted| {
                 if !accepted && directory.is_none() {
                     return Ok(());

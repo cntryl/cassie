@@ -40,6 +40,9 @@ use projection::FieldProjection;
 #[path = "chain/probe.rs"]
 mod probe;
 
+#[path = "chain/distinct.rs"]
+mod distinct;
+
 #[path = "chain/output.rs"]
 mod output;
 use output::{combine_output, ChainOutput};
@@ -570,7 +573,7 @@ fn join_probes(
     let _stack = env
         .controls
         .reserve_query_memory(size_of::<&BatchRow>() * (rows.len() + 1))?;
-    let entries = probe.visit(env, key, directory, |right| {
+    let entries = probe.visit(env, key, None, directory, |right| {
         let mut joined = Vec::with_capacity(rows.len() + 1);
         joined.extend_from_slice(rows);
         joined.push(right);
@@ -585,24 +588,30 @@ fn join_probes(
     Ok(())
 }
 
+enum Traversal<'a> {
+    Paths(&'a mut [probe::Directory]),
+    Distinct(&'a mut [distinct::Step]),
+}
+
 fn execute_driver(
     env: &SourceExecutionEnv<'_>,
     chain: &Chain<'_>,
-    directories: &mut [probe::Directory],
+    mut traversal: Traversal<'_>,
     candidates: Option<AccountedVec<String>>,
 ) -> Result<JoinResult, QueryError> {
     let anchor = chain.anchor.as_ref();
     let mut output = JoinRows::try_new(env.controls)?;
     let mut counts = ReadCounts::default();
     let mut consume = |row: BatchRow| {
-        join_probes(
-            env,
-            (&chain.probes, chain.output.as_ref()),
-            directories,
-            &[&row],
-            &mut output,
-            &mut counts,
-        )
+        let probes = (chain.probes.as_slice(), chain.output.as_ref());
+        match &mut traversal {
+            Traversal::Paths(directories) => {
+                join_probes(env, probes, directories, &[&row], &mut output, &mut counts)
+            }
+            Traversal::Distinct(steps) => {
+                distinct::visit(env, probes, steps, &row, &mut output, &mut counts)
+            }
+        }
     };
     counts.first = if let Some(anchor) = anchor {
         visit_anchor(env, &chain.first, anchor, candidates, &mut consume)?
@@ -675,16 +684,37 @@ impl Chain<'_> {
                     .transpose()?;
                 if let Some(started) = reuse_started {
                     *started = true;
+                    if distinct::eligible(plan, &self.probes)
+                        && self
+                            .output
+                            .as_mut()
+                            .is_some_and(|output| output.rebase_to_terminal(self.probes.len()))
+                    {
+                        let mut steps = distinct::steps(env, &self.probes, locators)?;
+                        return execute_driver(
+                            env,
+                            self,
+                            Traversal::Distinct(steps.get_mut()),
+                            candidates,
+                        );
+                    }
                     let mut directories = probe::directories(env, &self.probes, locators)?;
-                    execute_driver(env, self, directories.get_mut(), candidates)
+                    execute_driver(
+                        env,
+                        self,
+                        Traversal::Paths(directories.get_mut()),
+                        candidates,
+                    )
                 } else {
-                    execute_driver(env, self, &mut [], candidates)
+                    execute_driver(env, self, Traversal::Paths(&mut []), candidates)
                 }
             })
             .map(Some)
     }
 
     fn prepare_retry(&mut self, env: &SourceExecutionEnv<'_>) -> Result<(), QueryError> {
+        // An abandoned DISTINCT attempt can have rebased these fields.
+        self.output = None;
         // A cached point reader decodes the projection it was opened with.
         self.first.projection = None;
         self.first.point_reader = std::cell::OnceCell::new();

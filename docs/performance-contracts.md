@@ -169,8 +169,22 @@ An inner join step can reuse a completed integer equality probe within one
 statement after verifying the schema, relation and exact index descriptor
 against the pinned snapshot. The bound scalar index must be unique on that
 one field, with no predicate or expression. Nullable keys are eligible for
-non-NULL equality. NULL inputs skip the probe. A composite prefix or
-nonunique step still visits every candidate for every input.
+non-NULL equality. NULL inputs skip the probe. The ordinary traversal
+visits every candidate of a composite prefix or nonunique step for each input.
+
+With probe directories enabled, a linear chain projecting and ordering
+only plain columns of the final relation under `SELECT DISTINCT` can
+expand each integer key once per step. Every step must read its key
+from the immediately preceding relation. Each first visit checks all
+matching rows and their own predicates. Only the final row supplies
+output fields, and the normal ordering and DISTINCT phases still run.
+Grouping, HAVING, windows, computed outputs and DISTINCT ON retain the
+ordinary traversal. A literal equality on the final join key can reject
+other keys before lookup and bind the second field of the preceding
+two-field index when that field supplies the key. The final join still
+checks the authoritative row. Each key set and both seek components
+are charged to the request. A fresh refusal discards this attempt and
+uses the same ordinary rerun described below.
 
 Each eligible step owns its own directory, even for aliases of one table.
 Only a complete cursor can establish a miss, an authoritative row that

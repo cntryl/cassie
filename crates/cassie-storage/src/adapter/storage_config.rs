@@ -260,7 +260,7 @@ fn writer_handoff_from_env(
 /// renewal completes more than two thirds of a TTL late, and nothing lifts the
 /// fence, so a host stalled past the default TTL would refuse writes until a
 /// restart. The memory lease outlives any stall a running server survives.
-pub(super) const MEMORY_LEASE_TTL: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+pub(super) const MEMORY_LEASE_TTL: Duration = Duration::from_hours(365 * 24);
 
 /// Options for an in-memory engine, with the [`MEMORY_LEASE_TTL`] lease.
 pub(super) fn memory_open_options() -> cntryl_midge::OpenOptionsBuilder {

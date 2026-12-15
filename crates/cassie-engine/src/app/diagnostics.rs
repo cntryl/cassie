@@ -1,39 +1,40 @@
 use super::Cassie;
 
-/// What readiness depends on.
-struct StorageHealth {
-    started: bool,
-    recovery_required: bool,
-    cloud_unavailable: bool,
+/// The storage condition readiness reports, most severe first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StorageHealth {
+    RecoveryRequired,
+    CloudUnavailable,
     /// The writer lease is fenced: every write fails until a restart, so an
     /// orchestrator must see the server as not ready and replace it.
-    writer_fenced: bool,
+    WriterFenced,
+    Writable,
 }
 
 /// The reported status and whether the server is ready.
-fn readiness(health: &StorageHealth) -> (&'static str, bool) {
-    if health.recovery_required {
-        ("recovery_required", false)
-    } else if health.cloud_unavailable {
-        ("storage_unavailable", false)
-    } else if health.writer_fenced {
-        ("storage_fenced", false)
-    } else if health.started {
-        ("ok", true)
-    } else {
-        ("starting", false)
+fn readiness(started: bool, storage: StorageHealth) -> (&'static str, bool) {
+    match storage {
+        StorageHealth::RecoveryRequired => ("recovery_required", false),
+        StorageHealth::CloudUnavailable => ("storage_unavailable", false),
+        StorageHealth::WriterFenced => ("storage_fenced", false),
+        StorageHealth::Writable if started => ("ok", true),
+        StorageHealth::Writable => ("starting", false),
     }
 }
 
 impl Cassie {
     #[must_use]
     pub fn health(&self) -> serde_json::Value {
-        let (status, ready) = readiness(&StorageHealth {
-            started: self.is_started(),
-            recovery_required: self.check_storage_recovery_required().is_err(),
-            cloud_unavailable: self.midge.cloud_writer_unavailable(),
-            writer_fenced: self.midge.writer_fenced(),
-        });
+        let storage = if self.check_storage_recovery_required().is_err() {
+            StorageHealth::RecoveryRequired
+        } else if self.midge.cloud_writer_unavailable() {
+            StorageHealth::CloudUnavailable
+        } else if self.midge.writer_fenced() {
+            StorageHealth::WriterFenced
+        } else {
+            StorageHealth::Writable
+        };
+        let (status, ready) = readiness(self.is_started(), storage);
         serde_json::json!({
             "status": status,
             "ready": ready,

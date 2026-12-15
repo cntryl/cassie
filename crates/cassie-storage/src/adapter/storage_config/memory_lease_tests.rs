@@ -12,7 +12,7 @@ fn should_tolerate_a_renewal_a_full_day_late_in_memory_storage() {
     let tolerated_delay = MEMORY_LEASE_TTL / 3 * 2;
 
     // Act
-    let tolerates_a_day = tolerated_delay >= Duration::from_secs(24 * 60 * 60);
+    let tolerates_a_day = tolerated_delay >= Duration::from_hours(24);
 
     // Assert
     assert!(tolerates_a_day, "tolerates only {tolerated_delay:?}");

@@ -3,25 +3,13 @@ use super::{readiness, StorageHealth};
 use crate::app::Cassie;
 use crate::config::CassieRuntimeConfig;
 
-fn healthy() -> StorageHealth {
-    StorageHealth {
-        started: true,
-        recovery_required: false,
-        cloud_unavailable: false,
-        writer_fenced: false,
-    }
-}
-
 #[test]
 fn should_report_a_fenced_writer_as_not_ready() {
     // Arrange
-    let health = StorageHealth {
-        writer_fenced: true,
-        ..healthy()
-    };
+    let storage = StorageHealth::WriterFenced;
 
     // Act
-    let reported = readiness(&health);
+    let reported = readiness(true, storage);
 
     // Assert
     assert_eq!(reported, ("storage_fenced", false));
@@ -30,10 +18,10 @@ fn should_report_a_fenced_writer_as_not_ready() {
 #[test]
 fn should_report_a_started_healthy_server_as_ready() {
     // Arrange
-    let health = healthy();
+    let storage = StorageHealth::Writable;
 
     // Act
-    let reported = readiness(&health);
+    let reported = readiness(true, storage);
 
     // Assert
     assert_eq!(reported, ("ok", true));

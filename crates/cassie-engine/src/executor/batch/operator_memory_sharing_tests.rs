@@ -10,7 +10,7 @@ fn controls() -> QueryExecutionControls {
 }
 
 #[test]
-fn should_share_one_controls_handle_across_attached_rows_and_merges() {
+fn should_share_one_controls_handle_across_every_attached_node() {
     // Arrange
     let shared = Arc::new(controls());
     let reservation = Arc::new(shared.reserve_query_memory(64).expect("reservation"));

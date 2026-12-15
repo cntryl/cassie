@@ -51,7 +51,7 @@ fn scanned_entries(cassie: &Cassie, act: impl FnOnce()) -> u64 {
         .saturating_sub(before)
 }
 
-fn is_foreign_key_violation(result: Result<impl std::fmt::Debug, CassieError>) -> bool {
+fn is_foreign_key_violation<T>(result: &Result<T, CassieError>) -> bool {
     matches!(result, Err(CassieError::ForeignKeyViolation { .. }))
 }
 
@@ -84,7 +84,7 @@ fn should_reject_a_missing_primary_key_reference_without_scanning_the_parent() {
     });
 
     // Assert
-    assert!(is_foreign_key_violation(result.expect("insert ran")));
+    assert!(is_foreign_key_violation(&result.expect("insert ran")));
     assert!(scanned < PARENTS, "scanned {scanned}");
 }
 
@@ -118,7 +118,7 @@ fn should_reject_a_parent_deleted_earlier_in_the_same_transaction() {
     let inserted = cassie.execute_sql(&session, "INSERT INTO child VALUES (1, 7)", vec![]);
 
     // Assert
-    assert!(is_foreign_key_violation(inserted));
+    assert!(is_foreign_key_violation(&inserted));
     run(&cassie, &session, "ROLLBACK");
 }
 
@@ -138,7 +138,7 @@ fn should_reject_a_parent_key_updated_away_earlier_in_the_same_transaction() {
     let old_key = cassie.execute_sql(&session, "INSERT INTO child VALUES (1, 8)", vec![]);
 
     // Assert
-    assert!(is_foreign_key_violation(old_key));
+    assert!(is_foreign_key_violation(&old_key));
     assert!(new_key.is_ok(), "{new_key:?}");
     run(&cassie, &session, "ROLLBACK");
 }
@@ -159,5 +159,5 @@ fn should_validate_a_reference_to_a_unique_parent_column() {
 
     // Assert
     assert!(present.is_ok(), "{present:?}");
-    assert!(is_foreign_key_violation(missing));
+    assert!(is_foreign_key_violation(&missing));
 }

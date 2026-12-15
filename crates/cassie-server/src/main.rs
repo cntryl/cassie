@@ -7,6 +7,12 @@ use std::pin::Pin;
 use std::process::{ExitCode, Termination};
 use std::sync::Arc;
 
+/// Request execution allocates and frees many small, short-lived values on
+/// whichever blocking worker runs the statement; a thread-caching allocator
+/// keeps that off the shared glibc arenas.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod observability;
 mod server_resources;
 mod server_storage;

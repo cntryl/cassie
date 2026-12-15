@@ -227,8 +227,10 @@ impl Cassie {
                 let writes =
                     WriteOperations::from_snapshot(snapshot.iter(), request, transactional_ddl)?;
                 if writes.rows.is_empty() && additional_data.is_none() {
-                    check_publication_controls(controls)?;
-                    self.commit_empty_staged_overlay(staging, transactional_ddl)?;
+                    if let Some((database, overlay)) = transactional_ddl {
+                        check_publication_controls(controls)?;
+                        self.midge.commit_storage_overlay(database, overlay)?;
+                    }
                     (BTreeMap::new(), false)
                 } else {
                     let retry_collections = writes.rows.keys().cloned().collect::<Vec<_>>();

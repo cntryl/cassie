@@ -147,3 +147,31 @@ fn should_reject_implicit_begin_during_failed_transaction() {
     assert!(session.is_implicit_transaction());
     assert_eq!(session.transaction_generation(), generation);
 }
+
+#[test]
+fn should_publish_nothing_from_an_untouched_implicit_transaction() {
+    // Arrange
+    let session = CassieSession::new("root".to_owned(), None);
+    session
+        .begin_implicit_transaction()
+        .expect("implicit begin");
+
+    // Act
+    let quiet = session.implicit_transaction_publishes_nothing();
+
+    // Assert
+    assert!(quiet);
+}
+
+#[test]
+fn should_leave_an_explicit_transaction_to_its_own_commit() {
+    // Arrange
+    let session = CassieSession::new("root".to_owned(), None);
+    session.begin_transaction(None).expect("explicit begin");
+
+    // Act
+    let quiet = session.implicit_transaction_publishes_nothing();
+
+    // Assert
+    assert!(!quiet);
+}

@@ -97,6 +97,14 @@ pub(super) struct ActiveQuery {
     pub(super) controls: QueryExecutionControls,
 }
 
+/// Whether a query's implicit transaction commits on the statement's own
+/// worker. Only one that publishes nothing qualifies: its result can still
+/// fail to write after the commit without having published anything, and
+/// the query saves the separate commit worker that `finish_query` would run.
+pub(super) fn commits_on_statement_worker(session: &CassieSession) -> bool {
+    !session.operation_was_rejected() && session.implicit_transaction_publishes_nothing()
+}
+
 pub(super) async fn commit_implicit_query(
     cassie: Arc<Cassie>,
     session: &CassieSession,

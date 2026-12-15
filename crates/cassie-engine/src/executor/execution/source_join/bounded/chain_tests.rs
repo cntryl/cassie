@@ -12,7 +12,7 @@ pub(super) const FORWARD: &str = "
     WHERE u.id = 1
     ORDER BY p.id, p.code";
 
-const REVERSE: &str = "
+pub(super) const REVERSE: &str = "
     SELECT DISTINCT u.id, u.name
     FROM chain_permissions AS p
     JOIN chain_grants AS a ON a.permission_id = p.id

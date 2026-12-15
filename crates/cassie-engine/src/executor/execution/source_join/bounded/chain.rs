@@ -60,6 +60,10 @@ mod search_tests;
 mod control_tests;
 
 #[cfg(test)]
+#[path = "chain/compact_tests.rs"]
+mod compact_tests;
+
+#[cfg(test)]
 #[path = "chain/demand_tests.rs"]
 mod demand_tests;
 
@@ -225,6 +229,8 @@ impl<'a> Relation<'a> {
         mut memory: QueryMemoryReservation,
         row: BatchRow,
     ) -> Result<BatchRow, QueryError> {
+        #[cfg(test)]
+        compact_tests::qualified();
         memory.try_grow(add(
             row_qualification_bytes(&self.qualifier, &row)?,
             RESERVATION_OWNER_BYTES,

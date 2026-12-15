@@ -1,0 +1,166 @@
+//! Count actual row qualification, including fallback from a compact step.
+use std::cell::Cell;
+
+use super::tests::{fixture, REVERSE};
+use super::Value;
+
+thread_local! {
+    static QUALIFICATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(super) fn qualified() {
+    QUALIFICATIONS.set(QUALIFICATIONS.get() + 1);
+}
+
+#[test]
+fn should_qualify_only_the_driver_on_a_proven_reverse_chain() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let sql = REVERSE.replace(
+        "SELECT DISTINCT u.id, u.name",
+        "SELECT DISTINCT u.name AS display_name, u.id",
+    );
+    let before = cassie.runtime.snapshot();
+    QUALIFICATIONS.set(0);
+
+    // Act
+    let result = cassie.execute_sql(&session, &sql, vec![]).expect("reverse");
+    let after = cassie.runtime.snapshot();
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![Value::String("Ada".into()), Value::Int64(1)],
+            vec![Value::String("Bea".into()), Value::Int64(2)]
+        ]
+    );
+    assert_eq!(after.joins.last_strategy, "indexed_join_chain");
+    // Two grants, two assignments, three memberships, two terminal users.
+    assert_eq!(
+        after.joins.right_input_rows_total - before.joins.right_input_rows_total,
+        9
+    );
+    assert_eq!(QUALIFICATIONS.take(), 1);
+}
+
+#[test]
+fn should_follow_nullable_links_by_stored_field_name() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE links (target INT, parent INT)",
+        "CREATE INDEX links_by_parent ON links (parent)",
+        "CREATE TABLE labels (label TEXT, target INT)",
+        "CREATE INDEX labels_by_target ON labels (target)",
+        "INSERT INTO links VALUES (12, 1), (NULL, 1), (12, 1), (3, 2)",
+        "INSERT INTO labels VALUES ('one', 12), ('two', 12), (NULL, 12), ('other', 3)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("seed");
+    }
+    let sql = "SELECT DISTINCT t.target, t.label FROM chain_users AS u
+        JOIN links AS l ON l.parent = u.id
+        JOIN labels AS t ON t.target = l.target
+        WHERE u.id = 1 ORDER BY t.target, t.label NULLS LAST";
+    let before = cassie.runtime.snapshot();
+    QUALIFICATIONS.set(0);
+
+    // Act
+    let result = cassie.execute_sql(&session, sql, vec![]).expect("labels");
+    let after = cassie.runtime.snapshot();
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[
+            vec![Value::Int64(12), Value::String("one".into())],
+            vec![Value::Int64(12), Value::String("two".into())],
+            vec![Value::Int64(12), Value::Null],
+        ]
+    );
+    assert_eq!(
+        after.read_paths.index_seek_scans - before.read_paths.index_seek_scans,
+        3
+    );
+    assert_eq!(
+        after.joins.right_input_rows_total - before.joins.right_input_rows_total,
+        6
+    );
+    assert_eq!(QUALIFICATIONS.take(), 1);
+}
+
+#[test]
+fn should_qualify_each_filtered_hit_before_following_its_key() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let sql = REVERSE.replace("WHERE p.id = 101", "WHERE p.id = 101 AND m.group_id = 20");
+    QUALIFICATIONS.set(0);
+
+    // Act
+    let result = cassie.execute_sql(&session, &sql, vec![]).expect("filter");
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[vec![Value::Int64(1), Value::String("Ada".into())]]
+    );
+    // The anchor and all three membership rows still need their WHERE check.
+    assert_eq!(QUALIFICATIONS.take(), 4);
+}
+
+#[test]
+fn should_carry_only_the_projected_integer_link() {
+    // Arrange
+    let (cassie, session) = fixture();
+    for sql in [
+        "CREATE TABLE connections (id INT PRIMARY KEY, src INT, dst INT)",
+        "CREATE INDEX connections_by_src ON connections (src)",
+        "INSERT INTO connections VALUES (3, 1, 2), (4, 1, NULL), (5, 2, 3)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("seed");
+    }
+    let sql = "SELECT DISTINCT n.id, n.name FROM chain_users AS u
+        JOIN connections AS c ON c.src = u.id
+        JOIN chain_users AS n ON n.id = c.dst
+        WHERE u.id = 1 ORDER BY n.id, n.name";
+    QUALIFICATIONS.set(0);
+
+    // Act
+    let result = cassie
+        .execute_sql(&session, sql, vec![])
+        .expect("connections");
+
+    // Assert
+    assert_eq!(
+        result.rows(),
+        &[vec![Value::Int64(2), Value::String("Bea".into())]]
+    );
+    assert_eq!(QUALIFICATIONS.take(), 1);
+}
+
+#[test]
+fn should_decline_projected_integer_shortcuts_for_ambiguous_values() {
+    use crate::midge::adapter::ProvenValue;
+    use serde_json::json;
+
+    // Arrange
+    let payload = json!({"old_dst": 3, "DST": 9, "text": "1", "float": 2.0,
+        "large": u64::MAX, "absent": null, "key": -5});
+    let names = ["dst", "text", "float", "large", "absent", "key"];
+
+    // Act
+    let read = names.map(|name| super::compact::projected_integer(&payload, name));
+
+    // Assert
+    assert_eq!(
+        read,
+        [
+            None,
+            None,
+            None,
+            None,
+            Some(ProvenValue::Null),
+            Some(ProvenValue::Integer(-5))
+        ]
+    );
+}

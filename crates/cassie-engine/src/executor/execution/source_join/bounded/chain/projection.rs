@@ -114,24 +114,25 @@ impl Relation<'_> {
                 .proven_names()
                 .and_then(|names| scan::ProvenLayout::resolve(names, &self.schema))
         });
-        let (row, _memory) = match layout {
-            Some(layout) => match reader.read_typed(id, &controls)? {
-                Some(PointRow::Proven { values, memory, .. }) => {
-                    (self.project_proven(env, id, values, layout)?, memory)
-                }
-                Some(PointRow::Document(source)) => {
-                    let (document, memory) = source.into_parts();
-                    (self.project(env, &document)?, memory)
-                }
-                None => return Ok(()),
-            },
-            None => {
-                let Some(source) = reader.read(id, &controls)? else {
-                    return Ok(());
-                };
+        let read = if layout.is_some() {
+            reader.read_typed(id, &controls)?
+        } else {
+            reader.read(id, &controls)?.map(PointRow::Document)
+        };
+        let (row, _memory) = match (read, layout) {
+            (Some(PointRow::Proven { values, memory, .. }), Some(layout)) => {
+                (self.project_proven(env, id, values, layout)?, memory)
+            }
+            (Some(PointRow::Document(source)), _) => {
                 let (document, memory) = source.into_parts();
                 (self.project(env, &document)?, memory)
             }
+            (Some(PointRow::Proven { .. }), None) => {
+                return Err(QueryError::General(
+                    "proven point read without a row layout".to_owned(),
+                ))
+            }
+            (None, _) => return Ok(()),
         };
         let accepted = self.accepts(env, &row)?;
         visit(row, accepted)

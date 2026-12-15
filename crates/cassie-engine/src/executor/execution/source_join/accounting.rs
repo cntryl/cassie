@@ -58,7 +58,26 @@ impl JoinRows {
         build: impl FnOnce() -> Result<Option<BatchRow>, QueryError>,
     ) -> Result<bool, QueryError> {
         check_timeout(&self.controls)?;
-        let candidate_memory = self.memory.try_sibling(combined_payload_bytes(rows)?)?;
+        self.push_payload(combined_payload_bytes(rows)?, build)
+    }
+
+    /// Admits a compact row directly, without requiring a second input row to copy.
+    pub(super) fn try_push_payload(
+        &mut self,
+        bytes: usize,
+        build: impl FnOnce() -> BatchRow,
+    ) -> Result<(), QueryError> {
+        check_timeout(&self.controls)?;
+        self.push_payload(bytes, || Ok(Some(build())))?;
+        Ok(())
+    }
+
+    fn push_payload(
+        &mut self,
+        bytes: usize,
+        build: impl FnOnce() -> Result<Option<BatchRow>, QueryError>,
+    ) -> Result<bool, QueryError> {
+        let candidate_memory = self.memory.try_sibling(bytes)?;
         let candidate = build()?;
         check_timeout(&self.controls)?;
         let Some(candidate) = candidate else {

@@ -7,7 +7,7 @@ use std::mem::size_of;
 use crate::catalog::collections::CollectionStorageMode;
 use crate::executor::retained_memory::{add, hash_table_bytes, mul};
 use crate::midge::adapter::fulltext_retrieval::PointRow;
-use crate::midge::adapter::RowDecode;
+use crate::midge::adapter::{DocumentRef, ProvenValue, RowDecode};
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryMemoryReservation;
 use crate::sql::ast::{FunctionCall, SelectItem};
@@ -64,6 +64,12 @@ impl FieldProjection {
     }
 }
 
+/// The reader keeps its admission alive through the complete visitor call.
+pub(super) enum Hit<'a> {
+    Proven(Vec<ProvenValue>, &'a scan::ProvenLayout),
+    Document(DocumentRef),
+}
+
 impl Relation<'_> {
     pub(super) fn decode(&self) -> RowDecode {
         self.projection
@@ -105,7 +111,7 @@ impl Relation<'_> {
         &self,
         env: &SourceExecutionEnv<'_>,
         id: &str,
-        visit: impl FnOnce(BatchRow, bool) -> Result<(), QueryError>,
+        visit: impl FnOnce(Hit<'_>) -> Result<(), QueryError>,
     ) -> Result<(), QueryError> {
         let controls = env.controls.storage_request();
         let reader = self.point_reader(env)?;
@@ -119,13 +125,13 @@ impl Relation<'_> {
         } else {
             reader.read(id, &controls)?.map(PointRow::Document)
         };
-        let (row, _memory) = match (read, layout) {
+        let (hit, _memory) = match (read, layout) {
             (Some(PointRow::Proven { values, memory, .. }), Some(layout)) => {
-                (self.project_proven(env, id, values, layout)?, memory)
+                (Hit::Proven(values, layout), memory)
             }
             (Some(PointRow::Document(source)), _) => {
                 let (document, memory) = source.into_parts();
-                (self.project(env, &document)?, memory)
+                (Hit::Document(document), memory)
             }
             (Some(PointRow::Proven { .. }), None) => {
                 return Err(QueryError::General(
@@ -133,6 +139,20 @@ impl Relation<'_> {
                 ))
             }
             (None, _) => return Ok(()),
+        };
+        visit(hit)
+    }
+
+    pub(super) fn visit_qualified(
+        &self,
+        env: &SourceExecutionEnv<'_>,
+        id: &str,
+        hit: Hit<'_>,
+        visit: impl FnOnce(BatchRow, bool) -> Result<(), QueryError>,
+    ) -> Result<(), QueryError> {
+        let row = match hit {
+            Hit::Proven(values, layout) => self.project_proven(env, id, values, layout)?,
+            Hit::Document(document) => self.project(env, &document)?,
         };
         let accepted = self.accepts(env, &row)?;
         visit(row, accepted)
@@ -209,7 +229,7 @@ impl Chain<'_> {
 }
 
 // Simple bound identifiers already have their namespace and stored spelling.
-fn simple_qualified_field(column: &str) -> Option<(&str, &str)> {
+pub(super) fn simple_qualified_field(column: &str) -> Option<(&str, &str)> {
     let (qualifier, field) = column.split_once('.')?;
     let simple = |name: &str| {
         let mut bytes = name.bytes();

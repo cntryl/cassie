@@ -18,7 +18,7 @@ use super::{combine_all, BatchRow, Chain, QueryError, SourceExecutionEnv};
 
 /// The `(relation, stored field)` pairs a joined row keeps, in plan order.
 pub(super) struct ChainOutput {
-    fields: Vec<(usize, String)>,
+    pub(super) fields: Vec<(usize, String)>,
     _memory: QueryMemoryReservation,
 }
 

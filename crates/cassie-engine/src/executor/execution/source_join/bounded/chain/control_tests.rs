@@ -23,6 +23,7 @@ pub(super) enum Step {
     Directories,
     Retry,
     Remember(i64),
+    Emit(i64),
     Reuse(i64),
 }
 
@@ -959,5 +960,33 @@ fn should_stop_a_distinct_traversal_when_interrupted_at_an_intermediate_key() {
     // Assert
     assert!(matches!(result, Err(CassieError::QueryCanceled)));
     assert_eq!(cassie.runtime.snapshot().joins.executions, before);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_retry_on_a_compact_output_reservation_refusal() {
+    // Arrange
+    let (cassie, session) = super::tests::fixture();
+    let controls = cassie.runtime.query_controls(Instant::now());
+
+    // Act
+    let rows = run_query(
+        &cassie,
+        &session,
+        &controls,
+        super::tests::REVERSE,
+        [(Step::Emit(2), Fault::Pressure)],
+    )
+    .expect("ordinary traversal after a refused user row");
+
+    // Assert
+    assert_eq!(
+        rows,
+        [
+            vec![Value::Int64(1), Value::String("Ada".into())],
+            vec![Value::Int64(2), Value::String("Bea".into())]
+        ]
+    );
+    assert_eq!(controls.request_memory().budget_refusal_revision(), 1);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }

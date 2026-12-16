@@ -24,6 +24,9 @@ mod drop_recreate_staged_rows;
 #[path = "multi_database.rs"]
 mod multi_database;
 
+#[path = "truncate_publication.rs"]
+mod truncate_publication;
+
 fn visible_materialized_view(cassie: &Cassie, session: &CassieSession) -> Vec<Vec<Value>> {
     cassie
         .execute_sql(

@@ -495,6 +495,16 @@ preceded or followed the DDL. This covers both identity modes and `CASCADE`.
 Rolling back to a savepoint taken before the truncate restores the earlier
 publication eligibility along with the staged rows.
 
+For [#1920](https://github.com/cntryl/cassie/issues/1920), COMMIT publishes
+a staged `TRUNCATE` in the session's database in the same storage commit as
+the transaction's row writes. This holds when the transaction changed no
+catalog, when it has no other writes, and when `ON CONFLICT DO NOTHING`
+resolution at commit leaves zero or more pending inserts. An autocommit
+`TRUNCATE` likewise publishes in the session's database. Evidence:
+[`truncate_publication.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/truncate_publication.rs).
+A pending truncate does not yet order concurrent writers to the same table;
+that gap is tracked by [#1921](https://github.com/cntryl/cassie/issues/1921).
+
 An unchanged foreign key or a recognized sequence default on an existing
 table still contributes its target schema to the dependency check. It permits
 unrelated table additions when the reference and its existing target definition

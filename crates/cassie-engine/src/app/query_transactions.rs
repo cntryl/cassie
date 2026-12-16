@@ -317,7 +317,9 @@ impl Cassie {
                     |catalog, overlay| commit(Some(catalog), Some(overlay)),
                 )
             } else {
-                commit(None, None)
+                // A staged TRUNCATE lives only in the storage overlay. Publish
+                // it in the session's database with any row writes (#1920).
+                commit(None, Some(&storage_overlay).filter(|o| o.has_changes()))
             }
         };
         let committed = self

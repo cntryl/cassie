@@ -5,9 +5,9 @@ pub(crate) use cassie_core::catalog::projection_reports::{
     ProjectionConsistencyReportMeta, ProjectionRepairReportMeta,
 };
 pub(crate) use cassie_core::catalog::scope::{
-    canonical_relation_name, canonical_schema_name, is_system_schema, local_name, name_matches,
-    parse_name, relation_belongs_to_database, relation_database_name, schema_database_name,
-    DatabaseMeta, ParsedName, DEFAULT_SCHEMA,
+    canonical_relation_name, canonical_schema_name, is_canonical_relation_path, is_system_schema,
+    local_name, name_matches, parse_name, relation_belongs_to_database, relation_database_name,
+    schema_database_name, DatabaseMeta, ParsedName, DEFAULT_SCHEMA,
 };
 pub(crate) use cassie_core::catalog::{graph_schema, object_identity};
 pub(crate) use cassie_core::catalog::{

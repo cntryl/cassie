@@ -1,8 +1,8 @@
 //! Namespace creation and stored metadata lookup.
 use super::{collect_scan, CassieError, Midge, NamespaceMeta, Query};
 use crate::catalog::{
-    canonical_relation_name, canonical_schema_name, is_system_schema, local_name, parse_name,
-    relation_database_name, ParsedName,
+    canonical_relation_name, canonical_schema_name, is_canonical_relation_path, is_system_schema,
+    local_name, parse_name, relation_database_name, ParsedName,
 };
 
 impl Midge {
@@ -91,6 +91,9 @@ impl Midge {
     /// The canonical stored name for `collection` in the default database and schema.
     #[must_use]
     pub fn canonical_collection_name(&self, collection: &str) -> String {
+        if is_canonical_relation_path(collection) {
+            return collection.to_owned();
+        }
         match parse_name(collection) {
             Ok(ParsedName::Unqualified(name)) => canonical_relation_name(
                 &self.default_database,

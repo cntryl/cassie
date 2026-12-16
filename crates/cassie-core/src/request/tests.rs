@@ -493,3 +493,27 @@ fn should_distinguish_accounting_overflow_from_local_memory_exhaustion() {
     );
     assert_eq!(memory.current_bytes(), 1);
 }
+
+#[test]
+fn should_keep_the_highest_live_total_as_peak_on_both_levels() {
+    // Arrange
+    let pool = RequestMemory::new(1_000);
+    let query = RequestMemory::with_shared_budget(400, &pool);
+    let first = query.reserve(100).expect("first lease");
+    let second = query.reserve(50).expect("second lease");
+    drop((first, second));
+    let lower = query.reserve(120).expect("lower lease");
+    let after_lower = (query.peak_bytes(), pool.peak_bytes());
+
+    // Act
+    let mut higher = query.reserve(60).expect("higher lease");
+    higher.try_grow(30).expect("growth within budget");
+    let after_higher = (query.peak_bytes(), pool.peak_bytes());
+    drop((lower, higher));
+
+    // Assert
+    assert_eq!(after_lower, (150, 150));
+    assert_eq!(after_higher, (210, 210));
+    assert_eq!((query.current_bytes(), pool.current_bytes()), (0, 0));
+    assert_eq!((query.peak_bytes(), pool.peak_bytes()), (210, 210));
+}

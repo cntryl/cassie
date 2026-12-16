@@ -514,7 +514,10 @@ impl Cassie {
                 controls,
             )?;
         let parameter_type_oids = parameter_types.types();
-        if crate::sql::parser::is_concurrent_materialized_view_refresh(&parsed.raw_sql) {
+        // Only a parsed refresh needs the text scan for CONCURRENTLY.
+        if matches!(parsed.statement, QueryStatement::RefreshMaterializedView(_))
+            && crate::sql::parser::is_concurrent_materialized_view_refresh(&parsed.raw_sql)
+        {
             return self
                 .execute_concurrent_materialized_view_refresh(session, parsed, controls)
                 .map(PreparedPortalOutput::Fitted);

@@ -705,7 +705,7 @@ fn reserve_local_tracker_memory(
             Ok(_) => {
                 // The root has no later admission check that can refuse this claim.
                 if tracker.shared.is_none() {
-                    tracker.peak.fetch_max(next, Ordering::AcqRel);
+                    raise_peak(&tracker.peak, next);
                 }
                 return Ok(());
             }
@@ -723,7 +723,16 @@ fn record_tracker_admission(tracker: &RequestMemoryTracker, bytes: usize) {
 
 fn record_local_admission(tracker: &RequestMemoryTracker, bytes: usize) {
     let previous = tracker.admitted.fetch_add(bytes, Ordering::AcqRel);
-    tracker.peak.fetch_max(previous + bytes, Ordering::AcqRel);
+    raise_peak(&tracker.peak, previous + bytes);
+}
+
+/// Raises a monotonic peak; a total at or below the observed peak needs no
+/// read-modify-write, which keeps steady-state leases off the locked path.
+#[inline]
+fn raise_peak(peak: &AtomicUsize, total: usize) {
+    if total > peak.load(Ordering::Acquire) {
+        peak.fetch_max(total, Ordering::AcqRel);
+    }
 }
 
 fn release_local_tracker_memory(tracker: &RequestMemoryTracker, bytes: usize) {

@@ -55,8 +55,8 @@ impl Cassie {
         } else {
             let overlay = staging.transaction_storage_overlay_snapshot();
             if overlay.has_changes() {
-                self.midge
-                    .commit_storage_overlay(&self.default_database, &overlay)?;
+                let database = staging.current_database().unwrap_or(&self.default_database);
+                self.midge.commit_storage_overlay(database, &overlay)?;
             }
         }
         Ok(())

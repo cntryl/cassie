@@ -194,9 +194,9 @@ need SST read capacity. Cassie query and connection limits apply separately.
 
 Memory storage never flushes, so its memtables hold all of its data. Writes
 stall with `Memory budget exceeded` once the memtables of all families together
-reach twice the memtable size; the automatic size is 64 MiB whatever the
-budget, so set `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` to hold more. Midge frees
-superseded versions there only once writes reach that limit, and it keeps one
+reach twice the memtable size. The automatic size is at most 64 MiB however
+large the budget, so set `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` to hold more.
+Midge frees superseded versions there only once writes reach that limit, and it keeps one
 entry for every distinct key a family has held until the family is dropped.
 `DROP DATABASE` drops the database's family, so its tables, rows and catalog
 go with it. Memory storage writes no lifecycle journal for creating or dropping
@@ -204,6 +204,8 @@ a database and no plan or full-text statistics entries to its Temp family. What
 remains in the shared families is the database's name, about 200 bytes per
 distinct name ever dropped, plus a similar entry for each role grant on its
 objects. Reusing database names keeps a long-lived server at a steady level.
+Each REST password login likewise leaves a similar entry for its session
+token after the session expires or is revoked.
 
 Cloud storage uses automatic runtime sizing unless you set both
 `CASSIE_STORAGE_MEMORY_BUDGET_BYTES` and

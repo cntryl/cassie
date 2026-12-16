@@ -12,7 +12,8 @@
 //! is anything else; the interpreter then keeps the filter.
 
 use super::validity::Validity;
-use super::TypedBatch;
+use super::{check_lane_controls, QueryError, TypedBatch};
+use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::{DataType, Value};
 
@@ -88,9 +89,36 @@ pub(super) fn compile<'a>(
     }
 }
 
-/// Whether the predicate is TRUE for the lane at `position`.
-pub(super) fn selects(predicate: &IntegerPredicate<'_>, position: usize) -> bool {
-    predicate.is_true(position)
+/// Appends to `positions` the base position of every logical lane, of `len`,
+/// for which the predicate is TRUE, in lane order; `selection` maps lanes to
+/// positions when the batch is narrowed. Each lane checks interruption as an
+/// operator loop must.
+pub(super) fn select(
+    predicate: &IntegerPredicate<'_>,
+    selection: Option<&[usize]>,
+    len: usize,
+    controls: &QueryExecutionControls,
+    positions: &mut Vec<usize>,
+) -> Result<(), QueryError> {
+    match selection {
+        None => {
+            for position in 0..len {
+                check_lane_controls(controls, position)?;
+                if predicate.is_true(position) {
+                    positions.push(position);
+                }
+            }
+        }
+        Some(selected) => {
+            for (lane, &position) in selected.iter().enumerate() {
+                check_lane_controls(controls, lane)?;
+                if predicate.is_true(position) {
+                    positions.push(position);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn contains_or(expression: &Expr) -> bool {

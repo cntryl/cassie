@@ -239,6 +239,13 @@ fn consume_spec(
             return check_controls(controls);
         }
     }
+    if spec.distinct.is_none()
+        && spec.expression.is_none()
+        && !controls.pauses_aggregate_input()
+        && consume_integer_lanes(spec, input, controls)?
+    {
+        return check_controls(controls);
+    }
     let projected;
     let (batch, column) = if let Some(expression) = spec.expression.as_ref() {
         projected = input.project(
@@ -269,6 +276,48 @@ fn consume_spec(
     }
     check_controls(controls)?;
     Ok(())
+}
+
+/// Folds a COUNT, SUM or AVG of stored integers without per-lane cell
+/// dispatch, exactly as the per-lane loop folds them. `false` leaves the spec
+/// untouched for that loop.
+fn consume_integer_lanes(
+    spec: &mut Spec,
+    batch: &TypedBatch,
+    controls: &QueryExecutionControls,
+) -> Result<bool, QueryError> {
+    let Some(column) = spec.column else {
+        // `COUNT(*)` counts every lane and reads no value, so it checks
+        // interruption once, as a loop's first lane does.
+        let State::Count(count) = &mut spec.state else {
+            return Ok(false);
+        };
+        check_lane_controls(controls, 0)?;
+        let lanes = i64::try_from(batch.len()).map_err(|_| count_overflow())?;
+        *count = count.checked_add(lanes).ok_or_else(count_overflow)?;
+        return Ok(true);
+    };
+    let Some(lanes) = batch.integer_lanes(column) else {
+        return Ok(false);
+    };
+    match &mut spec.state {
+        State::Count(count) => lanes.try_for_each_valid(controls, |_| {
+            *count = count.checked_add(1).ok_or_else(count_overflow)?;
+            Ok(())
+        })?,
+        State::Sum { sum, seen } => lanes.try_for_each_valid(controls, |value| {
+            sum.add_int(value);
+            *seen = true;
+            Ok(())
+        })?,
+        State::Avg { sum, count } => lanes.try_for_each_valid(controls, |value| {
+            sum.add_int(value);
+            *count = count.checked_add(1).ok_or_else(count_overflow)?;
+            Ok(())
+        })?,
+        State::Boolean(_) | State::MinMax { .. } => return Ok(false),
+    }
+    Ok(true)
 }
 
 /// What a typed aggregate reads, as EXPLAIN reports it.
@@ -690,6 +739,10 @@ mod star_tests;
 #[cfg(test)]
 #[path = "typed/star_groups_tests.rs"]
 mod star_groups_tests;
+
+#[cfg(test)]
+#[path = "typed/integer_kernel_tests.rs"]
+mod integer_kernel_tests;
 
 #[cfg(test)]
 fn fold_sum(batch: &TypedBatch, controls: &QueryExecutionControls) -> Result<Value, QueryError> {

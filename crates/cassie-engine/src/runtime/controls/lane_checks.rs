@@ -29,6 +29,7 @@ impl QueryExecutionControls {
     /// Whether an operator loop at `lane` reads the deadline: on its first
     /// lane, every [`DEADLINE_CHECK_LANES`] lanes, and on every lane while a
     /// test pause can block this query.
+    #[inline]
     pub(crate) fn deadline_due(&self, lane: usize) -> bool {
         lane.is_multiple_of(DEADLINE_CHECK_LANES) || self.test_pause_configured()
     }
@@ -61,12 +62,21 @@ impl QueryExecutionControls {
         }
     }
 
+    /// Whether anything has canceled this request in any phase. Every phase's
+    /// [`Self::is_canceled`] implies it, so a lane loop skips the phase check
+    /// while it is false.
+    #[inline]
+    pub(crate) fn cancellation_signaled(&self) -> bool {
+        self.cancellation.0.is_canceled()
+    }
+
     /// Whether [`Self::aggregate_input_retained`] can pause this query: a
     /// test boundary after which its caller checks the deadline exactly.
     pub(crate) fn aggregate_pause_configured(&self) -> bool {
         self.cancellation.3.is_some()
     }
 
+    #[inline]
     fn test_pause_configured(&self) -> bool {
         self.cancellation.2.is_some() || self.cancellation.3.is_some()
     }

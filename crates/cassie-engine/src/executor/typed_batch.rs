@@ -14,6 +14,7 @@ pub(crate) mod capability;
 mod column;
 pub(crate) mod column_vector_eligibility;
 mod integer_filter;
+mod integer_lanes;
 pub(crate) mod join;
 mod native_scalar;
 mod operations;

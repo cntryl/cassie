@@ -395,6 +395,12 @@ impl QueryExecutionControls {
             .and_then(|slot| slot.lock().join)
     }
 
+    /// Whether a test pause waits on each retained aggregate input, so an
+    /// aggregate loop must reach [`Self::aggregate_input_retained`] per lane.
+    pub(crate) fn pauses_aggregate_input(&self) -> bool {
+        self.cancellation.3.is_some()
+    }
+
     pub(crate) fn aggregate_input_retained(&self) -> Result<(), CassieError> {
         if let Some(pause) = self.cancellation.3.as_deref() {
             pause.reach()?;

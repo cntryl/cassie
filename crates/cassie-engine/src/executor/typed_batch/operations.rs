@@ -51,15 +51,13 @@ impl TypedBatch {
         let memory = controls.reserve_query_memory(bytes)?;
         let mut positions = Vec::with_capacity(self.len());
         if let Some(ranges) = super::integer_filter::compile(self, expression, params) {
-            for lane in 0..self.len() {
-                if lane % 1024 == 0 {
-                    check_controls(controls)?;
-                }
-                let position = self.position(lane)?;
-                if super::integer_filter::selects(&ranges, position) {
-                    positions.push(position);
-                }
-            }
+            super::integer_filter::select(
+                &ranges,
+                self.selected_positions(),
+                self.len(),
+                controls,
+                &mut positions,
+            )?;
             drop(ranges);
             drop(date_literals);
             drop(literal_memory);

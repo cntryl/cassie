@@ -80,21 +80,27 @@ impl<'a> Having<'a> {
         Self { filter, fast }
     }
 
+    /// The predicate's answer from output values alone, where `output(index)`
+    /// is the group's output at `index`. `None` when only the general
+    /// evaluator, over a finished row, can decide it.
+    pub(super) fn decide<'v>(&self, output: impl Fn(usize) -> Option<&'v Value>) -> Option<bool> {
+        let (left, comparison, right) = self.fast?;
+        let integer = |operand| match operand {
+            Operand::Integer(value) => Some(value),
+            Operand::Output(index) => match output(index) {
+                Some(Value::Int64(value)) => Some(*value),
+                _ => None,
+            },
+        };
+        Some(comparison.holds(integer(left)?.cmp(&integer(right)?)))
+    }
+
     /// Whether `row`, group `position` of the output, satisfies the predicate
     /// (SQL true; false and NULL drop it).
     pub(super) fn keeps(&self, row: &BatchRow, position: usize) -> Result<bool, QueryError> {
-        if let Some((left, comparison, right)) = self.fast {
-            let entries = row.entries();
-            let integer = |operand| match operand {
-                Operand::Integer(value) => Some(value),
-                Operand::Output(index) => match entries.get(index) {
-                    Some((_, Value::Int64(value))) => Some(*value),
-                    _ => None,
-                },
-            };
-            if let (Some(left), Some(right)) = (integer(left), integer(right)) {
-                return Ok(comparison.holds(left.cmp(&right)));
-            }
+        let entries = row.entries();
+        if let Some(kept) = self.decide(|index| entries.get(index).map(|(_, value)| value)) {
+            return Ok(kept);
         }
         self.filter.matches_at(row, position)
     }

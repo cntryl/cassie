@@ -1,6 +1,8 @@
-//! Whether COMMIT of a transaction overlay has anything to publish.
+//! Publishing a transaction overlay: whether COMMIT has anything to write,
+//! and the ordered native operations that apply it.
 
-use super::StorageOverlay;
+use super::{AdapterTransaction, StorageOverlay};
+use crate::adapter::CassieError;
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]
@@ -13,5 +15,37 @@ impl StorageOverlay {
     #[must_use]
     pub fn publishes_nothing(&self) -> bool {
         !self.has_changes() && self.restarted_sequences.is_empty()
+    }
+}
+
+impl StorageOverlay {
+    /// Applies this overlay to the commit transaction: its range deletions,
+    /// the preimage assertions Midge validates against committed state at
+    /// commit, then its writes and deletions.
+    ///
+    /// # Errors
+    /// Returns the native error from registering an assertion or staging a
+    /// deletion or write.
+    pub(crate) fn apply_to_transaction(
+        &self,
+        tx: &mut AdapterTransaction,
+    ) -> Result<(), CassieError> {
+        for (start, end) in &self.ranges {
+            tx.delete_range(start.clone(), end.clone())
+                .map_err(CassieError::from)?;
+        }
+        for (key, change) in &self.changes {
+            tx.assert_expected_value(key.clone(), &change.expected)
+                .map_err(CassieError::from)?;
+        }
+        for (key, change) in &self.changes {
+            if let Some(value) = &change.value {
+                tx.put(key.clone(), value.clone(), change.ttl_seconds)
+                    .map_err(CassieError::from)?;
+            } else {
+                tx.delete(key.clone()).map_err(CassieError::from)?;
+            }
+        }
+        Ok(())
     }
 }

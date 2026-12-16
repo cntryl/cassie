@@ -66,6 +66,8 @@ mod mutation_error;
 mod publication;
 #[path = "transactions/sequence_owner.rs"]
 pub(super) mod sequence_owner;
+#[path = "transactions/truncate_generations.rs"]
+mod truncate_generations;
 pub use mutation_error::AdapterMutationError;
 pub use sequence_owner::PreparedSequenceCursorMetadata;
 
@@ -84,6 +86,8 @@ pub struct StorageOverlay {
     /// Published sequences whose cursor this transaction restarted. They are
     /// allocated from the staged cursor until COMMIT publishes it (#1302).
     restarted_sequences: std::collections::BTreeSet<u64>,
+    /// Write generation of each table a pending `TRUNCATE` cleared (#1921).
+    truncate_generations: BTreeMap<String, u64>,
 }
 
 impl PartialEq for StorageOverlay {
@@ -91,6 +95,7 @@ impl PartialEq for StorageOverlay {
         self.changes == other.changes
             && self.ranges == other.ranges
             && self.restarted_sequences == other.restarted_sequences
+            && self.truncate_generations == other.truncate_generations
             && self.sequence_epochs.as_deref().map(|owner| &owner.epochs)
                 == other.sequence_epochs.as_deref().map(|owner| &owner.epochs)
     }
@@ -311,12 +316,14 @@ impl AdapterTransaction {
         if let Some(change) = self.local_changes.get(key) {
             return Ok(change.expected.clone());
         }
-        if let Some(change) = self
-            .overlay
-            .as_ref()
-            .and_then(|overlay| overlay.lock().changes.get(key).cloned())
-        {
-            return Ok(change.expected);
+        if let Some(overlay) = &self.overlay {
+            let overlay = overlay.lock();
+            if let Some(change) = overlay.changes.get(key) {
+                return Ok(change.expected.clone());
+            }
+            if overlay.stages_range_covering(key) {
+                return Ok(ExpectedStorageValue::Untracked);
+            }
         }
         Ok(self
             .inner()
@@ -810,22 +817,7 @@ impl Midge {
         }
         let mut tx = self.begin_raw_database_adapter_tx(database, TransactionMode::ReadWrite)?;
         tx.set_conflict_policy(ConflictPolicy::AbortOnWriteConflict);
-        for (start, end) in &overlay.ranges {
-            tx.delete_range(start.clone(), end.clone())
-                .map_err(CassieError::from)?;
-        }
-        for (key, change) in &overlay.changes {
-            tx.assert_expected_value(key.clone(), &change.expected)
-                .map_err(CassieError::from)?;
-        }
-        for (key, change) in &overlay.changes {
-            if let Some(value) = &change.value {
-                tx.put(key.clone(), value.clone(), change.ttl_seconds)
-                    .map_err(CassieError::from)?;
-            } else {
-                tx.delete(key.clone()).map_err(CassieError::from)?;
-            }
-        }
+        overlay.apply_to_transaction(&mut tx)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }

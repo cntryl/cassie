@@ -27,6 +27,9 @@ mod multi_database;
 #[path = "truncate_publication.rs"]
 mod truncate_publication;
 
+#[path = "truncate_concurrency.rs"]
+mod truncate_concurrency;
+
 fn visible_materialized_view(cassie: &Cassie, session: &CassieSession) -> Vec<Vec<Value>> {
     cassie
         .execute_sql(

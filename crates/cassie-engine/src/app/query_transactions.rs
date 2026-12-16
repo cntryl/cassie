@@ -7,6 +7,8 @@ use super::{
 mod catalog_publication;
 #[path = "query_transactions/repeatable_write.rs"]
 mod repeatable_write;
+#[path = "query_transactions/truncate.rs"]
+mod truncate;
 
 impl CassieError {
     /// `PostgreSQL` 25P02 for work attempted inside a failed transaction block.
@@ -283,11 +285,14 @@ impl Cassie {
         let collections = gate_names
             .as_ref()
             .map_or(row_collections.as_slice(), |names| names.values.as_slice());
+        let truncated = truncate::TruncateFence::capture(&storage_overlay);
+        let gate_collections = truncated.gate_collections(collections);
         // Release the borrowed plan before rebasing the transaction-local
         // directories. Re-read its assertions under the selected gates only
         // when this commit has staged cleanup or index metadata.
         drop(index_guard);
         let publish = || {
+            truncated.validate(&self.midge)?;
             if gate_names.is_some() {
                 crate::midge::adapter::IndexCleanupCommitGuard::capture(
                     &storage_overlay,
@@ -325,7 +330,7 @@ impl Cassie {
         let committed = self
             .publish_under_commit_write_gates(
                 session,
-                collections,
+                &gate_collections,
                 repeatable_write,
                 referential,
                 controls,

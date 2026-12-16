@@ -415,3 +415,91 @@ fn should_restart_identity_with_another_write_in_a_second_database() {
     assert_eq!(ids(&cassie, &reader, "dbcase.serials"), id_rows(&[1, 2]));
     assert_eq!(ids(&cassie, &reader, "dbcase.claims"), id_rows(&[3]));
 }
+
+/// The commit result, the rows read after a restart, and the other
+/// database's victim rows.
+type DdlOutcome = (Result<(), String>, Vec<Vec<Value>>, Vec<Vec<Value>>);
+
+/// Truncates `victim`, then runs `ddl` in the same transaction and commits.
+/// Returns the commit result and the rows `reader` sees after a restart.
+fn truncate_then_ddl(label: &str, database: &str, ddl: &[&str], reader: &str) -> DdlOutcome {
+    let directory = store(label);
+    let committed = {
+        let cassie = open(&directory);
+        seed_both_databases(&cassie);
+        let owner = session(&cassie, database);
+        run(&cassie, &owner, "BEGIN");
+        run(&cassie, &owner, "TRUNCATE TABLE dbcase.victim");
+        for sql in ddl {
+            run(&cassie, &owner, sql);
+        }
+        cassie
+            .execute_sql(&owner, "COMMIT", vec![])
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    let cassie = open(&directory);
+    let rows = run(&cassie, &session(&cassie, database), reader);
+    let (other, _) = other_database(database);
+    let untouched = observed(&cassie, other).0;
+    (committed, rows, untouched)
+}
+
+fn assert_truncate_then_drop(label: &str, database: &str) {
+    let (committed, tables, untouched) = truncate_then_ddl(
+        label,
+        database,
+        &["DROP TABLE dbcase.victim"],
+        "SELECT count(*) FROM information_schema.tables \
+         WHERE table_schema = 'dbcase' AND table_name = 'victim'",
+    );
+    let (_, other_victim) = other_database(database);
+
+    committed.expect("TRUNCATE then DROP TABLE commits");
+    assert_eq!(tables, vec![vec![Value::Int64(0)]]);
+    assert_eq!(untouched, id_rows(&[other_victim]));
+}
+
+fn assert_truncate_then_add_column(label: &str, database: &str) {
+    let (committed, rows, untouched) = truncate_then_ddl(
+        label,
+        database,
+        &[
+            "ALTER TABLE dbcase.victim ADD COLUMN note TEXT",
+            "INSERT INTO dbcase.victim VALUES (7, 'x')",
+        ],
+        "SELECT id, note FROM dbcase.victim ORDER BY id",
+    );
+    let (_, other_victim) = other_database(database);
+
+    committed.expect("TRUNCATE then ADD COLUMN commits");
+    assert_eq!(
+        rows,
+        vec![vec![Value::Int64(7), Value::String("x".to_owned())]]
+    );
+    assert_eq!(untouched, id_rows(&[other_victim]));
+}
+
+#[test]
+fn should_commit_a_truncate_followed_by_drop_table_in_the_default_database() {
+    // Arrange / Act / Assert
+    assert_truncate_then_drop("truncate_1923_drop_default", "postgres");
+}
+
+#[test]
+fn should_commit_a_truncate_followed_by_drop_table_in_a_second_database() {
+    // Arrange / Act / Assert
+    assert_truncate_then_drop("truncate_1923_drop_tenant", TENANT);
+}
+
+#[test]
+fn should_commit_a_truncate_followed_by_add_column_in_the_default_database() {
+    // Arrange / Act / Assert
+    assert_truncate_then_add_column("truncate_1923_add_column_default", "postgres");
+}
+
+#[test]
+fn should_commit_a_truncate_followed_by_add_column_in_a_second_database() {
+    // Arrange / Act / Assert
+    assert_truncate_then_add_column("truncate_1923_add_column_tenant", TENANT);
+}

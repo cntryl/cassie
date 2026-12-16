@@ -487,7 +487,7 @@ impl Midge {
             let epoch_write = publication.lock_data_epoch_write()?;
             let mut tx = self.begin_data_rw_tx(family)?;
             if let Some(overlay) = overlay {
-                Self::apply_storage_overlay_to_transaction(&mut tx, overlay)?;
+                overlay.apply_to_transaction(&mut tx)?;
             }
             let prepared =
                 self.apply_prepared_document_write_batches(&mut tx, prepared_writes, options)?;
@@ -569,29 +569,6 @@ impl Midge {
             applied.reports.insert(collection.to_owned(), report);
         }
         Ok(applied)
-    }
-
-    fn apply_storage_overlay_to_transaction(
-        tx: &mut crate::adapter::AdapterTransaction,
-        overlay: &super::StorageOverlay,
-    ) -> Result<(), CassieError> {
-        for (start, end) in &overlay.ranges {
-            tx.delete_range(start.clone(), end.clone())
-                .map_err(CassieError::from)?;
-        }
-        for (key, change) in &overlay.changes {
-            tx.assert_expected_value(key.clone(), &change.expected)
-                .map_err(CassieError::from)?;
-        }
-        for (key, change) in &overlay.changes {
-            if let Some(value) = &change.value {
-                tx.put(key.clone(), value.clone(), change.ttl_seconds)
-                    .map_err(CassieError::from)?;
-            } else {
-                tx.delete(key.clone()).map_err(CassieError::from)?;
-            }
-        }
-        Ok(())
     }
 
     fn apply_prepared_collection_writes<A>(

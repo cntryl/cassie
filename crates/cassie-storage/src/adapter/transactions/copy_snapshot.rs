@@ -190,6 +190,7 @@ impl StorageOverlay {
             restarted_sequences: self.restarted_sequences.clone(),
             sequence_epochs: self.sequence_epochs.clone(),
             sequence_fork: None,
+            truncate_generations: self.truncate_generations.clone(),
         };
         overlay.attach_sequence_fork_lease(Some(controls))?;
         controls.check_interruption()?;

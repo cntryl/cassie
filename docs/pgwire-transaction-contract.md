@@ -502,8 +502,23 @@ catalog, when it has no other writes, and when `ON CONFLICT DO NOTHING`
 resolution at commit leaves zero or more pending inserts. An autocommit
 `TRUNCATE` likewise publishes in the session's database. Evidence:
 [`truncate_publication.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/truncate_publication.rs).
-A pending truncate does not yet order concurrent writers to the same table;
-that gap is tracked by [#1921](https://github.com/cntryl/cassie/issues/1921).
+For [#1921](https://github.com/cntryl/cassie/issues/1921), a pending truncate
+never removes a row another session committed after it. Cassie has no
+cross-statement table lock, so other writers do not wait as they would for
+PostgreSQL's `ACCESS EXCLUSIVE`. Instead, each `TRUNCATE` in an explicit
+transaction records the table's committed write generation, and a later
+`TRUNCATE` of the same table replaces that record. COMMIT holds the truncated
+tables' write gates with its other gates and returns `40001`, publishing
+nothing, if any truncated table was written since. Rows committed before the
+`TRUNCATE` ran are visible to it and deleted. This applies in both isolation
+levels, under `CASCADE`, and in every database. Rolling back to a savepoint
+taken before the truncate removes the check. Evidence:
+[`truncate_concurrency.rs`](../crates/cassie-e2e/tests/sql_mutations/transactions/truncate_concurrency.rs).
+For [#1923](https://github.com/cntryl/cassie/issues/1923), a transaction can
+truncate a table and then drop, alter or re-create it. A key the pending
+truncate's range already deletes records no committed preimage when later DDL
+writes it, because the range deletion itself asserts none. Concurrent row
+writes and concurrent DDL on that table still return `40001`.
 
 An unchanged foreign key or a recognized sequence default on an existing
 table still contributes its target schema to the dependency check. It permits

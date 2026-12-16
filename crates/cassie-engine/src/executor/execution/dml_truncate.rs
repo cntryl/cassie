@@ -149,10 +149,23 @@ fn delete_every_row(
         .collection_truncate_ranges(table)
         .map_err(QueryError::from)?;
     working.discard_staged_writes_for_relation(table)?;
+    // The latest committed write generation is this truncate's linearization
+    // point: rows committed before it are visible and deleted, and COMMIT
+    // rejects a pending truncate once a later write advanced it (#1921).
+    let collection = cassie.midge.canonical_collection_name(table);
+    let generation = {
+        let _fresh = crate::midge::adapter::StatementReadScope::enter(None);
+        cassie
+            .midge
+            .collection_generation(&collection)
+            .map_err(QueryError::from)?
+    };
     let overlay = working
         .transaction_storage_overlay()
         .map_err(QueryError::from)?;
-    overlay.lock().stage_ranges(ranges);
+    let mut overlay = overlay.lock();
+    overlay.stage_ranges(ranges);
+    overlay.record_truncate_generation(&collection, generation);
     Ok(())
 }
 

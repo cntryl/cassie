@@ -22,7 +22,8 @@ struct Evidence {
     old_plan_still_readable: bool,
 }
 
-fn memory_fixture() -> Cassie {
+/// Local storage: memory storage keeps no CF2 plan cache (#1910).
+fn cache_fixture() -> crate::app::local_test_storage::LocalTestCassie {
     let config = crate::config::CassieRuntimeConfig {
         password: uuid::Uuid::new_v4().to_string(),
         limits: crate::config::CassieRuntimeLimits {
@@ -32,8 +33,7 @@ fn memory_fixture() -> Cassie {
         },
         ..crate::config::CassieRuntimeConfig::default()
     };
-    let cassie = Cassie::new_in_memory_with_config(config).expect("memory cache fixture");
-    cassie.startup().expect("start cache fixture");
+    let cassie = crate::app::local_test_storage::LocalTestCassie::start("plan-cache", config);
     let session = cassie.create_session("root", None);
     for sql in [
         "CREATE TABLE cache_cost_a(id INT NOT NULL)",
@@ -59,7 +59,7 @@ fn memory_fixture() -> Cassie {
 }
 
 fn probe(layer: Layer) -> Evidence {
-    let cassie = memory_fixture();
+    let cassie = cache_fixture();
     let session = cassie.create_session("root", None);
     let parsed = crate::sql::parse_statement(SQL).expect("join SQL");
     let controls = cassie.runtime.query_controls(Instant::now());

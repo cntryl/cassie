@@ -82,6 +82,17 @@ pub fn new_in_memory_cassie() -> Result<Cassie, cassie::app::CassieError> {
     Cassie::new_in_memory_with_config(config)
 }
 
+/// Opens Cassie on isolated local storage, for behavior memory storage omits,
+/// such as the CF2 plan and full-text statistics caches (#1910).
+///
+/// # Errors
+///
+/// Returns the underlying Cassie error if the configuration or storage fails.
+pub fn new_local_cassie(path: &str) -> Result<Cassie, cassie::app::CassieError> {
+    let config = with_test_root_password(CassieRuntimeConfig::from_env()?);
+    Cassie::new_local_with_data_dir_and_config(path, config)
+}
+
 #[must_use]
 pub fn data_dir(label: &str) -> String {
     crate::support_temp_dirs::data_path(&format!("sql-{label}"))

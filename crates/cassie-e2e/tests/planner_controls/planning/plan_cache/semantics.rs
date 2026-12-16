@@ -519,7 +519,7 @@ fn should_promote_non_durable_l1_plan_without_extra_cf2_reads_on_second_hit() {
         .expect("runtime");
 
     runtime.block_on(async {
-        let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
+        let cassie = crate::support_sql::new_local_cassie(&path).unwrap();
         let collection = "plan_cache_l1_promotion_docs";
         let schema = Schema {
             fields: vec![FieldSchema {

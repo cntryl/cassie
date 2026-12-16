@@ -652,7 +652,7 @@ fn should_cache_fulltext_scoring_metadata_for_repeated_search_queries() {
         .expect("runtime");
 
     runtime.block_on(async {
-        let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
+        let cassie = crate::support_sql::new_local_cassie(&path).unwrap();
         let collection = "metrics_fulltext_scoring_metadata_cache";
         register_collection_with_schema(&cassie, collection, &Schema {
             fields: vec![FieldSchema {

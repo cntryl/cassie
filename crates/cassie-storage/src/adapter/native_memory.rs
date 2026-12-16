@@ -113,6 +113,14 @@ impl Midge {
         &self.native_memory_configuration
     }
 
+    /// Whether this engine keeps all data in process memory. Such storage has
+    /// no restart to recover into, and every distinct key a family has held
+    /// stays resident until that family is dropped.
+    #[must_use]
+    pub fn uses_memory_storage(&self) -> bool {
+        self.native_memory_configuration.mode == "memory"
+    }
+
     /// Returns the native cloud WAL replay observation from the most recent open.
     /// This does not ask the live Midge runtime for metrics.
     #[must_use]

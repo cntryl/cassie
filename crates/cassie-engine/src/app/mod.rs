@@ -253,6 +253,8 @@ mod commit_unknown_outcome_tests;
 mod database_create_retry_restart_tests;
 #[cfg(test)]
 mod implicit_sequence_database_tests;
+#[cfg(test)]
+mod local_test_storage;
 #[cfg(all(test, feature = "replay-benchmark-observation"))]
 mod projection_sql_durability_tests;
 

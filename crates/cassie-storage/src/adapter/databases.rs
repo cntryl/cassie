@@ -882,9 +882,9 @@ mod tests {
 #[path = "databases/publication_tests.rs"]
 mod publication_tests;
 
-#[cfg(feature = "storage-test-hooks")]
 #[path = "databases/lifecycle_journal.rs"]
 mod lifecycle_journal;
 
+#[cfg(feature = "storage-test-hooks")]
 #[path = "databases/create_retry_test_hooks.rs"]
 pub mod create_retry_test_hooks;

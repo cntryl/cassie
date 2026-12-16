@@ -1,5 +1,6 @@
 //! Immutable fingerprint indexes whose values retain leased semantic records.
-use std::collections::{hash_map::RandomState, HashMap};
+use foldhash::fast::RandomState;
+use std::collections::HashMap;
 use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 use std::mem::size_of;
 
@@ -15,7 +16,8 @@ pub(crate) use ordered::OrderedEntries;
 
 /// Passes a key's fingerprint through as its bucket hash. The fingerprint is
 /// already the randomly seeded `hasher` output, so hashing it again would only
-/// repeat the work.
+/// repeat the work. That hasher is the seeded `foldhash` hasher: `SipHash` cost
+/// a visible share of grouping and join lookups.
 #[derive(Default)]
 struct Fingerprint(u64);
 
@@ -75,7 +77,7 @@ impl<K, V> Default for KeyedMap<K, V> {
             memory: None,
             slot_memory: None,
             prepaid: None,
-            hasher: RandomState::new(),
+            hasher: RandomState::default(),
         }
     }
 }

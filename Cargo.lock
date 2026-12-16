@@ -923,6 +923,7 @@ dependencies = [
  "cntryl-lexkey",
  "cntryl-midge",
  "fancy-regex",
+ "foldhash",
  "getrandom 0.4.4",
  "jiff",
  "jiff-tzdb",

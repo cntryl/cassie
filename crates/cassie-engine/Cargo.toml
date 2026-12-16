@@ -34,6 +34,7 @@ cntryl_lexkey.workspace = true
 tracing.workspace = true
 reqwest = { workspace = true, features = ["blocking", "json"] }
 argon2.workspace = true
+foldhash.workspace = true
 getrandom.workspace = true
 sha2.workspace = true
 md-5.workspace = true

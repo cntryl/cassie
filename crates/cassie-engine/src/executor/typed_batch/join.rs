@@ -10,7 +10,9 @@ use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::{DataType, Value};
 
 type Semantic = KeyedMap<SemanticValue, (usize, usize)>;
-type Integers = std::collections::HashMap<i64, (usize, usize)>;
+/// Integer keys hash with a fast, per-process seeded hasher: `SipHash` cost a
+/// large share of every probe, and the seed keeps planted collisions out.
+type Integers = std::collections::HashMap<i64, (usize, usize), foldhash::fast::RandomState>;
 
 /// Each distinct build key's first and last lane; `next` chains the rest.
 enum Index {

@@ -10,7 +10,8 @@ use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 #[derive(Debug)]
 pub(crate) struct OperatorMemory {
     _parents: [Option<Arc<Self>>; 2],
-    _reservation: Arc<QueryMemoryReservation>,
+    /// The origin lease a row attaches; a merge of two nodes has none of its own.
+    _reservation: Option<Arc<QueryMemoryReservation>>,
     _metadata: QueryMemoryReservation,
     /// Shared by every node an operator attaches, so a node costs one reference.
     controls: Arc<QueryExecutionControls>,
@@ -32,7 +33,7 @@ impl OperatorMemory {
 
     fn new(
         controls: &Arc<QueryExecutionControls>,
-        reservation: Arc<QueryMemoryReservation>,
+        reservation: Option<Arc<QueryMemoryReservation>>,
         parents: [Option<Arc<Self>>; 2],
     ) -> Result<Arc<Self>, CassieError> {
         // One merge per combined row: the join loop checks the deadline.
@@ -55,10 +56,7 @@ impl OperatorMemory {
         match (left, right) {
             (Some(left), Some(right)) if !Arc::ptr_eq(&left, &right) => {
                 let controls = Arc::clone(&left.controls);
-                let reservation = Arc::new(controls.reserve_query_memory(
-                    size_of::<QueryMemoryReservation>() + 2 * size_of::<usize>(),
-                )?);
-                Self::new(&controls, reservation, [Some(left), Some(right)]).map(Some)
+                Self::new(&controls, None, [Some(left), Some(right)]).map(Some)
             }
             (Some(left), _) => Ok(Some(left)),
             (_, right) => Ok(right),
@@ -205,11 +203,11 @@ impl BatchRow {
         // Retain that current owner independently, without silently overwriting either origin.
         let origin = self
             .query_memory()
-            .map(|origin| OperatorMemory::new(controls, origin, [None, None]))
+            .map(|origin| OperatorMemory::new(controls, Some(origin), [None, None]))
             .transpose()?;
         self.operator_memory = Some(OperatorMemory::new(
             controls,
-            reservation,
+            Some(reservation),
             [previous, origin],
         )?);
         Ok(())

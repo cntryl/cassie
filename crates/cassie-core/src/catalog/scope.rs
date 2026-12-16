@@ -155,6 +155,30 @@ pub fn canonical_relation_name(database: &str, schema: &str, name: &str) -> Stri
     )
 }
 
+/// Whether `raw` is a three-part relation path that [`canonical_relation_name`]
+/// spells exactly as given: unquoted, already folded, and untrimmed. Callers
+/// skip re-parsing such paths, which are what the catalog stores.
+#[must_use]
+#[inline]
+pub fn is_canonical_relation_path(raw: &str) -> bool {
+    let mut dots = 0_usize;
+    let mut component_len = 0_usize;
+    for character in raw.chars() {
+        if character == '.' {
+            if component_len == 0 {
+                return false;
+            }
+            dots += 1;
+            component_len = 0;
+        } else if character == '"' || character.is_whitespace() || character.is_ascii_uppercase() {
+            return false;
+        } else {
+            component_len += 1;
+        }
+    }
+    dots == 2 && component_len > 0
+}
+
 #[must_use]
 pub fn canonical_identifier_component(name: &str) -> String {
     // Upper-case letters only survive in a quoted identifier, so the canonical

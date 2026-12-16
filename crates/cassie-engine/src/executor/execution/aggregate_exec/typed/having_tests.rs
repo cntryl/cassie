@@ -95,6 +95,30 @@ fn should_compare_a_non_null_count_with_an_integer_literal() {
 }
 
 #[test]
+fn should_compare_a_group_key_with_an_integer_literal() {
+    // Arrange
+    let (cassie, session) = fixture();
+
+    // Act
+    let kept = groups(&cassie, &session, "g > 2");
+
+    // Assert
+    assert_eq!(kept, [Value::Int64(3), Value::Int64(4)]);
+}
+
+#[test]
+fn should_compare_a_group_key_with_a_count() {
+    // Arrange
+    let (cassie, session) = fixture();
+
+    // Act
+    let kept = groups(&cassie, &session, "COUNT(*) = g");
+
+    // Assert
+    assert_eq!(kept, [Value::Int64(2)]);
+}
+
+#[test]
 fn should_compare_numeric_sums_through_the_general_evaluator() {
     // Arrange
     let (cassie, session) = fixture();

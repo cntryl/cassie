@@ -483,27 +483,39 @@ impl Shape {
         )?;
         memory.add(mul(ordered.len(), row_bytes)?)?;
         let mut rows = Vec::with_capacity(ordered.len());
+        // One scratch list of finished aggregates serves every group.
+        let mut finished = Vec::with_capacity(self.aggregates.len());
         for (position, (_key, group)) in ordered.enumerate() {
             check_lane_controls(controls, position)?;
             let Group { values, states } = group;
-            let finished = states
-                .into_iter()
-                .map(State::finish)
-                .collect::<Result<Vec<_>, _>>()?;
+            finished.clear();
+            for state in states {
+                finished.push(state.finish()?);
+            }
+            let output = |output: &Output| match output {
+                Output::Key { index, .. } => &values[*index],
+                Output::Aggregate { index, .. } => &finished[*index],
+            };
+            // A HAVING decided from the outputs alone drops its group before
+            // the group's row is built.
+            let decided = having
+                .and_then(|having| having.decide(|index| self.outputs.get(index).map(output)));
+            if decided == Some(false) {
+                continue;
+            }
             let mut entries = Vec::with_capacity(self.outputs.len());
-            for output in &self.outputs {
-                let (name, value) = match output {
-                    Output::Key { index, name } => (name, &values[*index]),
-                    Output::Aggregate { index, name } => (name, &finished[*index]),
-                };
+            for output_spec in &self.outputs {
+                let (Output::Key { name, .. } | Output::Aggregate { name, .. }) = output_spec;
+                let value = output(output_spec);
                 memory.add(value_clone_bytes(value)?)?;
                 entries.push((name.clone(), value.clone()));
             }
             let row = BatchRow::from_projected_values(entries);
-            if having
-                .map(|having| having.keeps(&row, position))
-                .transpose()?
-                == Some(false)
+            if decided.is_none()
+                && having
+                    .map(|having| having.keeps(&row, position))
+                    .transpose()?
+                    == Some(false)
             {
                 continue;
             }

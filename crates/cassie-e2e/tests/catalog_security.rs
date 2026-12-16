@@ -158,6 +158,9 @@ mod deferred_index_cleanup_rename;
 #[path = "catalog_security/databases/drop_database_pending_cleanup.rs"]
 mod drop_database_pending_cleanup;
 
+#[path = "catalog_security/databases/database_churn_memory.rs"]
+mod database_churn_memory;
+
 #[path = "catalog_security/ddl/add_column_backfill_failure.rs"]
 mod add_column_backfill_failure;
 

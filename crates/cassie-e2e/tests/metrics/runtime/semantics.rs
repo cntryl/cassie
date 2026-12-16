@@ -170,7 +170,7 @@ fn should_report_runtime_metrics_snapshot() {
         .expect("runtime");
 
     runtime.block_on(async {
-        let cassie = crate::support_sql::new_in_memory_cassie().unwrap();
+        let cassie = crate::support_sql::new_local_cassie(&path).unwrap();
         cassie.startup().unwrap();
 
         let collection = "metrics_runtime_docs";

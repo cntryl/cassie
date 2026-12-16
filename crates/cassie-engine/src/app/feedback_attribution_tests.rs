@@ -7,6 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use crate::app::local_test_storage::LocalTestCassie;
 use crate::app::{Cassie, CassieSession};
 use crate::config::{CassieRuntimeConfig, ExecutionResultCacheEnabled};
 use crate::runtime::RuntimeFeedbackRecord;
@@ -16,9 +17,9 @@ const READER: &str =
     "SELECT l.n, r.n FROM feedback_left l LEFT JOIN feedback_right r ON l.id = r.id";
 const OTHER: &str = "SELECT n FROM feedback_other";
 
-fn fixture_with(config: CassieRuntimeConfig) -> Arc<Cassie> {
-    let cassie = Cassie::new_in_memory_with_config(config).expect("memory fixture");
-    cassie.startup().expect("startup");
+/// Local storage: plan promotion writes CF2, which memory storage omits (#1910).
+fn fixture_with(config: CassieRuntimeConfig) -> LocalTestCassie {
+    let cassie = LocalTestCassie::start("feedback-attribution", config);
     let setup = cassie.create_session("setup", None);
     for sql in [
         "CREATE TABLE feedback_left (id INT, n INT)",
@@ -30,10 +31,10 @@ fn fixture_with(config: CassieRuntimeConfig) -> Arc<Cassie> {
     ] {
         cassie.execute_sql(&setup, sql, vec![]).expect(sql);
     }
-    Arc::new(cassie)
+    cassie
 }
 
-fn fixture() -> Arc<Cassie> {
+fn fixture() -> LocalTestCassie {
     let mut config = CassieRuntimeConfig::default();
     // Every read must execute and record feedback, never replay a cached result.
     config.limits.execution_result_cache_enabled = ExecutionResultCacheEnabled::disabled();

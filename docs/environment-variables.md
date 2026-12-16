@@ -192,6 +192,19 @@ configuration. Midge validates that the budget has room for two memtable
 generations and the transaction and compaction pools. Persistent modes also
 need SST read capacity. Cassie query and connection limits apply separately.
 
+Memory storage never flushes, so its memtables hold all of its data. Writes
+stall with `Memory budget exceeded` once the memtables of all families together
+reach twice the memtable size; the automatic size is 64 MiB whatever the
+budget, so set `CASSIE_STORAGE_MEMTABLE_SIZE_BYTES` to hold more. Midge frees
+superseded versions there only once writes reach that limit, and it keeps one
+entry for every distinct key a family has held until the family is dropped.
+`DROP DATABASE` drops the database's family, so its tables, rows and catalog
+go with it. Memory storage writes no lifecycle journal for creating or dropping
+a database and no plan or full-text statistics entries to its Temp family. What
+remains in the shared families is the database's name, about 200 bytes per
+distinct name ever dropped, plus a similar entry for each role grant on its
+objects. Reusing database names keeps a long-lived server at a steady level.
+
 Cloud storage uses automatic runtime sizing unless you set both
 `CASSIE_STORAGE_MEMORY_BUDGET_BYTES` and
 `CASSIE_STORAGE_CLOUD_WAL_RECOVERY_MEMORY_BUDGET_BYTES`. A runtime value on
@@ -451,9 +464,9 @@ timeout passed while it queued for a worker.
 | `CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES` | Unsigned bytes | `67108864` | Maximum serialized SQL result-cache payload bytes; retained capacity is reported separately. |
 | `CASSIE_LANE_CACHE_MAX_BYTES` | Unsigned bytes | `67108864` | Maximum bytes of decoded typed column lanes kept for repeated full scans of unchanged heap tables; `0` disables the cache. A cached table is served only to snapshots that see exactly the rows it was read from, and any committed change to the table retires its entry. Disabled for shared-storage writer handoff (`CASSIE_STORAGE_WRITER_GENERATION`) and cloud storage. Activity is reported under `storage.lane_cache` in `/metrics`. |
 | `CASSIE_PLAN_CACHE_ENTRIES` | Unsigned integer | `128` | Maximum cached plans. |
-| `CASSIE_CF2_PLAN_TTL_SECONDS` | Unsigned seconds | `900` | Stable CF2 plan-cache lifetime. |
+| `CASSIE_CF2_PLAN_TTL_SECONDS` | Unsigned seconds | `900` | Stable CF2 plan-cache lifetime. Memory storage keeps no CF2 plan cache: it would only duplicate the in-process cache. |
 | `CASSIE_CF2_PLAN_CANDIDATE_TTL_SECONDS` | Unsigned seconds | `300` | Candidate CF2 plan-cache lifetime. |
-| `CASSIE_CF2_FULLTEXT_STATS_TTL_SECONDS` | Unsigned seconds | `300` | Cached full-text statistics lifetime. |
+| `CASSIE_CF2_FULLTEXT_STATS_TTL_SECONDS` | Unsigned seconds | `300` | Cached full-text statistics lifetime. Memory storage does not cache them in CF2. |
 | `CASSIE_FEEDBACK_ENTRIES` | Unsigned integer | `128` | Maximum retained operator-feedback entries. |
 | `CASSIE_FEEDBACK_TTL_SECONDS` | Unsigned seconds | `900` | Operator-feedback entry lifetime. |
 | `CASSIE_OPERATOR_FEEDBACK_ENABLED` | Boolean | `false` | Enables feedback-informed planning. |

@@ -91,7 +91,7 @@ impl Midge {
         let handle = self.create_journaled_physical_family(tx, &record)?;
         let mut finalize = self.begin_schema_tx_for_handle(schema, TransactionMode::ReadWrite)?;
         Self::write_database_metadata(&mut finalize, &metadata)?;
-        Self::delete_lifecycle_record(&mut finalize, &record.operation_id)?;
+        self.clear_lifecycle_journal(&mut finalize, &record.operation_id)?;
         finalize
             .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
@@ -384,7 +384,7 @@ impl Midge {
         };
         let mut journal = self.begin_schema_tx_for_handle(schema, TransactionMode::ReadWrite)?;
         Self::assert_drop_owner(&mut journal, metadata)?;
-        Self::write_lifecycle_record(&mut journal, &record)?;
+        self.journal_lifecycle(&mut journal, &record)?;
         journal
             .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
@@ -428,7 +428,7 @@ impl Midge {
         }
 
         let mut cleanup = self.begin_schema_tx_for_handle(schema, TransactionMode::ReadWrite)?;
-        Self::delete_lifecycle_record(&mut cleanup, &record.operation_id)?;
+        self.clear_lifecycle_journal(&mut cleanup, &record.operation_id)?;
         cleanup
             .commit(self.write_options_buffered())
             .map_err(CassieError::from)?;
@@ -542,7 +542,7 @@ impl Midge {
                     }
                     let pending = prepare(&mut tx)?;
                     Self::write_database_metadata(&mut tx, &staged.metadata)?;
-                    Self::delete_lifecycle_record(&mut tx, &staged.operation_id)?;
+                    self.clear_lifecycle_journal(&mut tx, &staged.operation_id)?;
                     tx.commit(self.write_options_buffered())
                         .map_err(CassieError::from)?;
                     let family = DatabaseFamily {
@@ -565,7 +565,7 @@ impl Midge {
         let _completion = super::NativePublicationControlScope::terminal_completion();
         self.drop_physical_family_if_present(&staged.metadata.physical_family)?;
         let mut tx = self.begin_schema_rw_tx()?;
-        Self::delete_lifecycle_record(&mut tx, &staged.operation_id)?;
+        self.clear_lifecycle_journal(&mut tx, &staged.operation_id)?;
         tx.commit(self.write_options_buffered())
             .map_err(CassieError::from)
     }
@@ -661,7 +661,7 @@ impl Midge {
         mut tx: super::AdapterTransaction,
         record: &DatabaseLifecycleRecord,
     ) -> Result<ColumnFamilyHandle, CassieError> {
-        Self::write_lifecycle_record(&mut tx, record)?;
+        self.journal_lifecycle(&mut tx, record)?;
         let sequence = self.commit_before_family_change(tx)?;
         self.wait_before_family_change(sequence)?;
         self.create_physical_family(&record.physical_family)
@@ -775,30 +775,6 @@ impl Midge {
         Ok(())
     }
 
-    fn write_lifecycle_record(
-        tx: &mut crate::adapter::AdapterTransaction,
-        record: &DatabaseLifecycleRecord,
-    ) -> Result<(), CassieError> {
-        let value =
-            serde_json::to_vec(record).map_err(|error| CassieError::Parse(error.to_string()))?;
-        tx.put(
-            key_encoding::database_lifecycle_key(&record.operation_id),
-            value,
-            None,
-        )
-        .map_err(CassieError::from)?;
-        Ok(())
-    }
-
-    fn delete_lifecycle_record(
-        tx: &mut crate::adapter::AdapterTransaction,
-        operation_id: &str,
-    ) -> Result<(), CassieError> {
-        tx.delete(key_encoding::database_lifecycle_key(operation_id))
-            .map_err(CassieError::from)?;
-        Ok(())
-    }
-
     /// # Errors
     ///
     /// Returns an error when the catalog value is malformed.
@@ -905,6 +881,9 @@ mod tests {
 #[cfg(test)]
 #[path = "databases/publication_tests.rs"]
 mod publication_tests;
+
+#[path = "databases/lifecycle_journal.rs"]
+mod lifecycle_journal;
 
 #[cfg(feature = "storage-test-hooks")]
 #[path = "databases/create_retry_test_hooks.rs"]

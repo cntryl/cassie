@@ -51,6 +51,18 @@ struct FulltextStatsKey<'a> {
     data_epoch: u64,
 }
 
+/// The Temp-backed cache only duplicates the in-process plan cache when Temp
+/// itself lives in process memory. Midge memory storage also keeps every
+/// distinct key a family has held, expired or deleted, until the family is
+/// dropped, so per-plan entries there would grow without bound (#1910).
+fn temp_cache_ttl(midge: &Midge, ttl_seconds: u64) -> u64 {
+    if midge.uses_memory_storage() {
+        0
+    } else {
+        ttl_seconds
+    }
+}
+
 fn current_time_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -134,7 +146,7 @@ pub(crate) fn lookup_plan(
     runtime: &RuntimeState,
     key: &PlanCacheKey,
 ) -> Result<Option<Arc<PhysicalPlan>>, CassieError> {
-    if runtime.limits().cf2_plan_ttl_seconds == 0 {
+    if temp_cache_ttl(midge, runtime.limits().cf2_plan_ttl_seconds) == 0 {
         runtime.record_query_cache_l2_miss();
         return Ok(None);
     }
@@ -186,7 +198,8 @@ pub(crate) fn observe_non_durable_plan_usage(
     plan: &Arc<PhysicalPlan>,
     candidate_pending: bool,
 ) -> Result<NonDurablePlanOutcome, CassieError> {
-    if runtime.limits().cf2_plan_ttl_seconds == 0 {
+    let plan_ttl_seconds = temp_cache_ttl(midge, runtime.limits().cf2_plan_ttl_seconds);
+    if plan_ttl_seconds == 0 {
         return Ok(NonDurablePlanOutcome::Transient);
     }
 
@@ -197,13 +210,7 @@ pub(crate) fn observe_non_durable_plan_usage(
             plan: (**plan).clone(),
             created_at_ms: current_time_millis(),
         };
-        put_temp_json(
-            midge,
-            runtime,
-            plan_storage_key,
-            &entry,
-            runtime.limits().cf2_plan_ttl_seconds,
-        )?;
+        put_temp_json(midge, runtime, plan_storage_key, &entry, plan_ttl_seconds)?;
         runtime.record_query_cache_promotion();
         return Ok(NonDurablePlanOutcome::Durable);
     }
@@ -227,7 +234,7 @@ pub(crate) fn lookup_fulltext_stats(
     schema_epoch: u64,
     data_epoch: u64,
 ) -> Result<Option<SearchContext>, CassieError> {
-    if runtime.limits().cf2_fulltext_stats_ttl_seconds == 0 {
+    if temp_cache_ttl(midge, runtime.limits().cf2_fulltext_stats_ttl_seconds) == 0 {
         runtime.record_query_cache_fulltext_stats_miss();
         return Ok(None);
     }
@@ -284,7 +291,7 @@ pub(crate) fn store_fulltext_stats(
     key: FulltextStatsCacheKey<'_>,
     context: &SearchContext,
 ) -> Result<(), CassieError> {
-    let ttl_seconds = runtime.limits().cf2_fulltext_stats_ttl_seconds;
+    let ttl_seconds = temp_cache_ttl(midge, runtime.limits().cf2_fulltext_stats_ttl_seconds);
     if ttl_seconds == 0 {
         return Ok(());
     }

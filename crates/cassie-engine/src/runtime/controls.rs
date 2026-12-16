@@ -105,6 +105,7 @@ impl QueryCancellationHandle {
     }
 
     #[must_use]
+    #[inline]
     pub fn is_canceled(&self) -> bool {
         self.0.is_canceled()
     }

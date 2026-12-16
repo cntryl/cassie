@@ -84,6 +84,7 @@ impl RequestCancellation {
     }
 
     #[must_use]
+    #[inline]
     pub fn is_canceled(&self) -> bool {
         self.state.load(Ordering::Acquire) != CancellationState::Active as u8
     }

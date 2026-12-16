@@ -226,10 +226,22 @@ pub(super) fn invalid(message: &str) -> QueryError {
 
 /// Per-lane interruption check for typed operator loops: cancellation on
 /// every lane, the deadline when [`QueryExecutionControls::deadline_due`].
+/// Inlined so that a lane with nothing signaled and no deadline due costs one
+/// atomic load and a compare.
+#[inline]
 pub(super) fn check_lane_controls(
     controls: &QueryExecutionControls,
     lane: usize,
 ) -> Result<(), QueryError> {
+    if controls.cancellation_signaled() || controls.deadline_due(lane) {
+        lane_interruption(controls, lane)
+    } else {
+        Ok(())
+    }
+}
+
+#[cold]
+fn lane_interruption(controls: &QueryExecutionControls, lane: usize) -> Result<(), QueryError> {
     if controls.is_canceled() {
         Err(CassieError::QueryCanceled.into())
     } else if controls.deadline_due(lane) && controls.is_timed_out() {

@@ -2,7 +2,9 @@
 
 use std::mem::size_of;
 
-use super::{BASELINE, FAMILY_COLUMN_STORE, FAMILY_LEGACY_DOC, FAMILY_ROW, ROOT};
+use super::{
+    BASELINE, FAMILY_COLUMN_STORE, FAMILY_LEGACY_DOC, FAMILY_ROW, FAMILY_SCALAR_INDEX, ROOT,
+};
 
 pub(in crate::adapter) fn is_authoritative_row_key(key: &[u8]) -> bool {
     let Some(key) = key
@@ -65,4 +67,34 @@ pub(in crate::adapter) fn is_heap_row_space_key(key: &[u8]) -> bool {
 pub(in crate::adapter) fn range_may_hold_heap_rows(start: &[u8], end: &[u8]) -> bool {
     let (heap_start, heap_end) = heap_row_space();
     start < heap_end.as_slice() && (end.is_empty() || end > heap_start.as_slice())
+}
+
+/// The storage relation id of a scalar index entry key, or `None` for any
+/// other key. Index entries change with their relation's rows, except when an
+/// index is built, repaired or written directly.
+pub(in crate::adapter) fn scalar_index_relation(key: &[u8]) -> Option<u64> {
+    let relation = key
+        .strip_prefix(ROOT)?
+        .strip_prefix(b"\0")?
+        .strip_prefix(BASELINE)?
+        .strip_prefix(b"\0")?
+        .strip_prefix(FAMILY_SCALAR_INDEX)?
+        .strip_prefix(b"\0")?
+        .get(..size_of::<u64>())?;
+    let relation = u64::from_be_bytes(relation.try_into().ok()?);
+    let encoded = super::encoded_u64_component(relation);
+    key.starts_with(&super::prefix(FAMILY_SCALAR_INDEX, &[encoded.as_slice()]))
+        .then_some(relation)
+}
+
+/// Whether the range `[start, end)` can hold a scalar index entry; an empty
+/// `end` leaves the range unbounded above.
+pub(in crate::adapter) fn range_may_hold_scalar_index_entries(start: &[u8], end: &[u8]) -> bool {
+    let mut low = Vec::with_capacity(ROOT.len() + BASELINE.len() + FAMILY_SCALAR_INDEX.len() + 3);
+    for part in [ROOT, b"\0", BASELINE, b"\0", FAMILY_SCALAR_INDEX, b"\0"] {
+        low.extend_from_slice(part);
+    }
+    let mut high = low.clone();
+    *high.last_mut().expect("framed prefix") += 1;
+    start < high.as_slice() && (end.is_empty() || end > low.as_slice())
 }

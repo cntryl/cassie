@@ -24,6 +24,11 @@ use super::{AdapterTransaction, CassieError, Midge};
 /// The default byte budget for cached rows.
 pub const DEFAULT_ROW_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
 
+/// The index probe cache's share of the row cache budget.
+pub(super) const fn index_probe_budget(row_cache_bytes: usize) -> usize {
+    row_cache_bytes / 4
+}
+
 /// Bookkeeping charged per entry beyond its key and row bytes.
 const ENTRY_OVERHEAD: usize = 96;
 
@@ -255,15 +260,23 @@ impl Midge {
         Ok(row)
     }
 
-    /// Sets the row cache byte budget; zero disables it.
+    /// Sets the row cache byte budget, and a quarter of it for index probe
+    /// results; zero disables both.
     pub fn configure_row_cache_budget(&self, bytes: usize) {
         self.row_cache.set_budget(bytes);
+        self.index_probe_cache.set_budget(index_probe_budget(bytes));
     }
 
     /// Row cache activity and residency.
     #[must_use]
     pub fn row_cache_metrics(&self) -> RowCacheMetrics {
         self.row_cache.metrics()
+    }
+
+    /// Index probe cache activity and residency.
+    #[must_use]
+    pub fn index_probe_cache_metrics(&self) -> RowCacheMetrics {
+        self.index_probe_cache.metrics()
     }
 }
 

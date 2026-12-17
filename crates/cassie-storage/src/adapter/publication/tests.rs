@@ -236,7 +236,7 @@ fn should_use_the_current_publication_request_instead_of_a_capture_request() {
 
     // Act
     let _commit_scope = NativePublicationControlScope::enter(Some(&current.context()));
-    let result = gate.publish_current(false, || {
+    let result = gate.publish_current(false, &[], || {
         submitted.set(true);
         Ok(())
     });
@@ -262,12 +262,12 @@ fn should_preserve_the_outer_rest_deadline_inside_sql_scopes() {
             NativePublicationControlScope::enter_for_rest(&RequestCancellation::new(), deadline);
         let _sql = NativePublicationControlScope::enter(Some(&query.context()));
         let _nested = NativePublicationControlScope::enter(None);
-        gate.publish_current(false, || {
+        gate.publish_current(false, &[], || {
             submitted.set(true);
             Ok(())
         })
     };
-    let restored = gate.publish_current(false, || Ok(()));
+    let restored = gate.publish_current(false, &[], || Ok(()));
 
     // Assert
     assert!(matches!(

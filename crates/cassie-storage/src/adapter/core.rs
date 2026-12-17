@@ -160,6 +160,8 @@ pub struct Midge {
     value_hooks: OnceLock<StorageValueHooks>,
     pub(super) lane_cache: super::lane_cache::LaneCache,
     pub(super) row_cache: super::row_cache::RowCache,
+    /// Scalar index probe results (`scalar_indexes/probe_cache.rs`).
+    pub(super) index_probe_cache: super::row_cache::RowCache,
     /// The native commit generation at which a cleanup check last left nothing pending.
     pub(super) schema_cleanup_clean_generation: AtomicU64,
 }
@@ -377,6 +379,9 @@ impl Midge {
             value_hooks: OnceLock::new(),
             lane_cache: super::lane_cache::LaneCache::default(),
             row_cache: super::row_cache::RowCache::default(),
+            index_probe_cache: super::row_cache::RowCache::new(
+                super::row_cache::index_probe_budget(super::row_cache::DEFAULT_ROW_CACHE_MAX_BYTES),
+            ),
             // Below every generation: the first check after opening always scans.
             schema_cleanup_clean_generation: AtomicU64::new(0),
         })

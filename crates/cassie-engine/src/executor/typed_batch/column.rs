@@ -125,6 +125,28 @@ impl Column {
         if let Some(dictionary) = Self::dictionary_values(controls, data_type, values)? {
             return Ok(dictionary);
         }
+        Self::plain(controls, data_type, values)
+    }
+
+    /// [`Self::from_values`] for values the caller already made distinct, so
+    /// neither a progression nor a repeat search can find anything.
+    pub(crate) fn from_distinct_values(
+        controls: &QueryExecutionControls,
+        data_type: &DataType,
+        values: &[Value],
+    ) -> Result<Self, QueryError> {
+        check_controls(controls)?;
+        validate_values(data_type, values)?;
+        let column = Self::plain(controls, data_type, values)?;
+        check_controls(controls)?;
+        Ok(column)
+    }
+
+    fn plain(
+        controls: &QueryExecutionControls,
+        data_type: &DataType,
+        values: &[Value],
+    ) -> Result<Self, QueryError> {
         let domain = values.len();
         let payload = payload_bytes(data_type, values)?;
         let bitmap =

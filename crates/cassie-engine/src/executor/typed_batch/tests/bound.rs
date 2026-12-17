@@ -540,3 +540,36 @@ fn should_answer_a_dictionary_column_with_nulls_like_the_interpreter() {
         assert_eq!(fused, interpreted);
     }
 }
+
+#[test]
+fn should_read_distinct_values_built_without_a_repeat_search_like_from_values() {
+    // Arrange
+    let controls = controls();
+    let texts = (0..200)
+        .map(|lane| {
+            Value::String(format!(
+                "2025-{:02}-{:02}",
+                lane % 12 + 1,
+                lane % 28 + 1 + lane / 28
+            ))
+        })
+        .collect::<Vec<_>>();
+    let integers = (0..200).map(Value::Int64).collect::<Vec<_>>();
+
+    // Act
+    let direct_text =
+        super::super::column::Column::from_distinct_values(&controls, &DataType::Text, &texts)
+            .expect("text");
+    let direct_integers =
+        super::super::column::Column::from_distinct_values(&controls, &DataType::BigInt, &integers)
+            .expect("integers");
+
+    // Assert
+    let read = |column: &super::super::column::Column| {
+        (0..column.len())
+            .map(|lane| column.cell(lane).map(Cell::to_owned).expect("cell"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read(&direct_text), texts);
+    assert_eq!(read(&direct_integers), integers);
+}

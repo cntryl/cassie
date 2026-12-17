@@ -32,7 +32,8 @@ pub(super) fn date_column(
     // dictionary search, capped at 64 entries, off this path.
     let mut codes = Vec::with_capacity(rows);
     let mut flags = Vec::with_capacity(rows);
-    let mut codes_by_text = std::collections::HashMap::<&str, usize>::new();
+    let mut codes_by_text =
+        std::collections::HashMap::<&str, usize, foldhash::fast::RandomState>::default();
     let mut entries = Vec::<Value>::new();
     for lane in 0..rows {
         check_lane_controls(controls, lane)?;
@@ -81,5 +82,6 @@ pub(super) fn date_column(
             .collect::<Vec<_>>();
         return Column::from_values(controls, data_type, &values);
     }
-    Column::from_values(controls, data_type, &entries)?.dictionary(controls, &codes, &flags)
+    Column::from_distinct_values(controls, data_type, &entries)?
+        .dictionary(controls, &codes, &flags)
 }

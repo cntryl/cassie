@@ -40,6 +40,29 @@ fn outside() -> QueryError {
 }
 
 impl<'a> Lanes<'a> {
+    /// A number that is equal for two positions of one column whenever their
+    /// cells are equal: the integer itself, or the dictionary code. Unequal
+    /// numbers say nothing, as two codes may hold equal values.
+    #[inline]
+    pub(crate) fn identity(&self, position: usize) -> Option<u64> {
+        match self {
+            Self::Integer(values) => values.get(position).map(|value| value.cast_unsigned()),
+            Self::GatheredInteger { positions, values } => positions
+                .get(position)
+                .and_then(|parent| values.get(*parent))
+                .map(|value| value.cast_unsigned()),
+            Self::Coded {
+                positions, codes, ..
+            } => {
+                let parent = match positions {
+                    Some(positions) => *positions.get(position)?,
+                    None => position,
+                };
+                codes.get(parent).and_then(|code| u64::try_from(*code).ok())
+            }
+        }
+    }
+
     /// The cell at `position` of the column these lanes were resolved from.
     ///
     /// # Errors

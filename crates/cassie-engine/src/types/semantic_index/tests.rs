@@ -255,3 +255,31 @@ fn should_index_distinct_fingerprints_in_one_accounted_arena() {
     assert!(accounted >= actual);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
+
+#[test]
+fn should_address_a_record_by_its_stable_position() {
+    // Arrange
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        std::time::Instant::now(),
+    );
+    let mut records = KeyedMap::new(Some(&controls)).expect("index admission");
+    records.insert(Collision(2), "two").expect("second");
+    records.insert(Collision(1), "one").expect("first");
+
+    // Act
+    let positions = (
+        records.position(&Collision(2)),
+        records.position(&Collision(1)),
+        records.position(&Collision(9)),
+    );
+    if let Some(record) = records.record_mut(1) {
+        *record = "changed";
+    }
+    let outside = records.record_mut(2).is_none();
+
+    // Assert
+    assert_eq!(positions, (Some(0), Some(1), None));
+    assert_eq!(records.get(&Collision(1)).copied(), Some("changed"));
+    assert!(outside);
+}

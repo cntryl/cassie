@@ -27,7 +27,7 @@ use crate::executor::QueryError;
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{Expr, QuerySource};
 use crate::types::semantic::SemanticKey;
-use crate::types::semantic_index::{Entry, KeyedMap};
+use crate::types::semantic_index::KeyedMap;
 use crate::types::Value;
 
 /// One aggregate the group rows carry, in `aggregate_specs` order.
@@ -38,6 +38,9 @@ struct Input {
     filter: Option<Expr>,
     grouping: bool,
 }
+
+/// Each input's column position, and the positions its FILTER selects.
+type InputColumns = (Vec<Option<usize>>, Vec<Option<Vec<usize>>>);
 
 struct Group {
     values: Vec<Value>,
@@ -155,17 +158,13 @@ pub(in crate::executor::execution) fn try_execute(
 }
 
 impl Fold<'_> {
-    fn batch(
-        &mut self,
+    /// Each input's column position and its FILTER's selected positions.
+    fn input_columns(
+        &self,
         env: &SourceExecutionEnv<'_>,
         batch: &TypedBatch,
-    ) -> Result<(), QueryError> {
+    ) -> Result<InputColumns, QueryError> {
         let controls = env.controls;
-        let keys = self
-            .keys
-            .iter()
-            .map(|key| batch.column_index(key).ok_or_else(missing_column))
-            .collect::<Result<Vec<_>, _>>()?;
         let mut columns = Vec::with_capacity(self.inputs.len());
         let mut selections = Vec::with_capacity(self.inputs.len());
         for input in self.inputs {
@@ -194,21 +193,72 @@ impl Fold<'_> {
                 None => None,
             });
         }
+        Ok((columns, selections))
+    }
+
+    fn batch(
+        &mut self,
+        env: &SourceExecutionEnv<'_>,
+        batch: &TypedBatch,
+    ) -> Result<(), QueryError> {
+        let controls = env.controls;
+        let keys = self
+            .keys
+            .iter()
+            .map(|key| batch.column_index(key).ok_or_else(missing_column))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (columns, selections) = self.input_columns(env, batch)?;
+        // A lane whose key columns all read directly is identified by a few
+        // numbers, so a group seen earlier in this batch is found without
+        // building and hashing its owned key again.
+        let key_lanes = keys
+            .iter()
+            .map(|key| batch.lanes(*key))
+            .collect::<Option<Vec<_>>>();
+        let input_lanes = columns
+            .iter()
+            .map(|column| column.and_then(|column| batch.lanes(column)))
+            .collect::<Vec<_>>();
+        let mut memo = Memo::new(controls, keys.len())?;
+        let mut identity = Vec::with_capacity(keys.len());
         for lane in 0..batch.len() {
             check_lane_controls(controls, lane)?;
-            let (key, values) = lane_key(&keys, batch, lane)?;
-            let group = match self.groups.entry(key)? {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    self.memory
-                        .add(group_bytes(entry.key(), &values, self.fixed)?)?;
-                    entry.insert(Group {
-                        values,
-                        states: templates(self.inputs),
-                    })
-                }
-            };
             let position = batch.position(lane)?;
+            identity.clear();
+            let remembered = match &key_lanes {
+                Some(key_lanes) => key_lanes
+                    .iter()
+                    .map(|lanes| lanes.identity(position))
+                    .try_for_each(|id| id.map(|id| identity.push(id)))
+                    .and_then(|()| memo.get(&identity)),
+                None => None,
+            };
+            let slot = if let Some(slot) = remembered {
+                slot
+            } else {
+                let (key, values) = lane_key(&keys, batch, lane)?;
+                let slot = if let Some(slot) = self.groups.position(&key) {
+                    slot
+                } else {
+                    self.memory.add(group_bytes(&key, &values, self.fixed)?)?;
+                    self.groups.insert(
+                        key,
+                        Group {
+                            values,
+                            states: templates(self.inputs),
+                        },
+                    )?;
+                    self.groups.len() - 1
+                };
+                if identity.len() == keys.len() {
+                    memo.remember(&identity, slot)?;
+                }
+                slot
+            };
+            let group = self
+                .groups
+                .record_mut(slot)
+                .ok_or_else(|| QueryError::General("typed group position is missing".to_owned()))?;
             for (index, input) in self.inputs.iter().enumerate() {
                 if input.grouping
                     || selections[index]
@@ -217,14 +267,53 @@ impl Fold<'_> {
                 {
                     continue;
                 }
-                let cell = columns[index]
-                    .map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
+                let cell = match (&input_lanes[index], columns[index]) {
+                    (Some(lanes), _) => lanes.cell(position)?,
+                    (None, Some(column)) => batch.cell(column, lane)?,
+                    (None, None) => Cell::Integer(1),
+                };
                 group.states[index].update(cell)?;
                 if let Some(total) = self.total.as_mut() {
                     total[index].update(cell)?;
                 }
             }
             controls.aggregate_input_retained()?;
+        }
+        Ok(())
+    }
+}
+
+/// Groups found earlier in one batch, by lane identity.
+pub(super) struct Memo {
+    slots: std::collections::HashMap<Box<[u64]>, usize>,
+    memory: crate::runtime::QueryMemoryReservation,
+    entry_bytes: usize,
+}
+
+impl Memo {
+    /// Most identities remembered per batch; a batch with more distinct
+    /// groups falls back to the owned key for the rest.
+    pub(super) const LIMIT: usize = 1_024;
+
+    pub(super) fn new(
+        controls: &crate::runtime::QueryExecutionControls,
+        keys: usize,
+    ) -> Result<Self, QueryError> {
+        Ok(Self {
+            slots: std::collections::HashMap::new(),
+            memory: controls.reserve_query_memory(0)?,
+            entry_bytes: add(mul(keys, size_of::<u64>())?, 64)?,
+        })
+    }
+
+    pub(super) fn get(&self, identity: &[u64]) -> Option<usize> {
+        self.slots.get(identity).copied()
+    }
+
+    pub(super) fn remember(&mut self, identity: &[u64], slot: usize) -> Result<(), QueryError> {
+        if self.slots.len() < Self::LIMIT {
+            self.memory.try_grow(self.entry_bytes)?;
+            self.slots.insert(identity.into(), slot);
         }
         Ok(())
     }

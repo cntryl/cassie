@@ -381,3 +381,71 @@ fn should_answer_index_selected_fact_aggregates_as_a_scan_does() {
     assert!(mismatches.is_empty(), "{mismatches:?}");
     assert_eq!(selected, 7, "index-selected answers");
 }
+
+#[test]
+fn should_group_many_keys_across_batches_like_one_pass() {
+    // Arrange
+    let (cassie, session) = ledger();
+    let dims = (0..1_300)
+        .map(|id| format!("({id}, 'd{id}')"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let facts = (1..=3_000)
+        .map(|id| format!("({id}, {})", id % 1_300))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for sql in [
+        "CREATE TABLE dims (id INTEGER PRIMARY KEY, label TEXT NOT NULL)".to_owned(),
+        "CREATE TABLE facts (id INTEGER PRIMARY KEY, dim_id INTEGER NOT NULL)".to_owned(),
+        format!("INSERT INTO dims VALUES {dims}"),
+        format!("INSERT INTO facts VALUES {facts}"),
+    ] {
+        cassie.execute_sql(&session, &sql, vec![]).expect("fixture");
+    }
+    let sql = "SELECT d.label, COUNT(*) FROM facts f JOIN dims d ON d.id = f.dim_id \
+        GROUP BY d.label ORDER BY d.label";
+
+    // Act
+    let (rows, joins) = answer(&cassie, &session, sql);
+
+    // Assert
+    let counts = rows
+        .iter()
+        .map(|row| match row[1] {
+            Value::Int64(count) => count,
+            _ => -1,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 1_300);
+    assert_eq!(counts.iter().sum::<i64>(), 3_000);
+    assert_eq!(counts.iter().filter(|count| **count == 3).count(), 400);
+    assert_eq!(joins, 0);
+}
+
+#[test]
+fn should_stop_remembering_groups_past_the_batch_limit() {
+    // Arrange
+    let controls = crate::runtime::QueryExecutionControls::from_limits(
+        &crate::config::CassieRuntimeLimits::default(),
+        std::time::Instant::now(),
+    );
+    let mut memo = super::star_groups::Memo::new(&controls, 1).expect("memo");
+
+    // Act
+    let limit = super::star_groups::Memo::LIMIT;
+    for key in 0..limit + 5 {
+        memo.remember(&[u64::try_from(key).expect("key")], key)
+            .expect("remember");
+    }
+
+    // Assert
+    assert_eq!(memo.get(&[0]), Some(0));
+    assert_eq!(
+        memo.get(&[super::star_groups::Memo::LIMIT as u64 - 1]),
+        Some(1_023)
+    );
+    assert_eq!(
+        memo.get(&[super::star_groups::Memo::LIMIT as u64 + 4]),
+        None
+    );
+}

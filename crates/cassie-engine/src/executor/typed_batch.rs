@@ -27,7 +27,7 @@ pub(crate) mod scalar;
 mod tests;
 mod validity;
 
-pub(crate) use column::{Cell, Column};
+pub(crate) use column::{Cell, Column, Lanes};
 pub(crate) use column_vector_eligibility::ColumnVectorEligibility;
 
 type Schema = Vec<(String, DataType)>;
@@ -180,6 +180,12 @@ impl TypedBatch {
             .selection
             .as_ref()
             .map_or(lane, |selection| selection.get()[lane]))
+    }
+
+    /// Direct lanes for stored column `column`, when it has a resolvable
+    /// shape; read them at [`Self::position`] of a lane.
+    pub(crate) fn lanes(&self, column: usize) -> Option<Lanes<'_>> {
+        self.columns.get().get(column)?.lanes()
     }
 
     pub(crate) fn cell(&self, column: usize, lane: usize) -> Result<Cell<'_>, QueryError> {

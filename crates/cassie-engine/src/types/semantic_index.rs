@@ -184,6 +184,18 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
         None
     }
 
+    /// The stable arena position of `key`: records are never moved, so a
+    /// position names the same record until it is removed.
+    pub(crate) fn position(&self, key: &K) -> Option<usize> {
+        self.find(self.hasher.hash_one(key), key)
+    }
+
+    /// The record at an arena `position` from [`Self::position`] or, for a
+    /// map only inserted into, from its length before an insertion.
+    pub(crate) fn record_mut(&mut self, position: usize) -> Option<&mut V> {
+        self.slots.get_mut(position).map(|slot| &mut slot.record.1)
+    }
+
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
         let position = self.find(self.hasher.hash_one(key), key)?;
         Some(&self.slots[position].record.1)

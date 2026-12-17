@@ -263,3 +263,41 @@ fn should_not_resolve_lanes_for_columns_with_nulls() {
     // Assert
     assert!(lanes.is_none());
 }
+
+#[test]
+fn should_identify_equal_cells_by_one_lane_identity() {
+    // Arrange
+    let controls = controls();
+    let kinds = (0..32)
+        .map(|lane| Value::String(["asset", "liability", "equity"][lane % 3].to_owned()))
+        .collect::<Vec<_>>();
+    let text = super::super::column::Column::from_values(&controls, &DataType::Text, &kinds)
+        .expect("text");
+    let gathered = text
+        .gather(&controls, &[0, 3, 1, 4, 2, 5])
+        .expect("gathered");
+    let integers = (0..32)
+        .map(|lane| Value::Int64(lane * lane))
+        .collect::<Vec<_>>();
+    let numbers =
+        super::super::column::Column::from_values(&controls, &DataType::BigInt, &integers)
+            .expect("integers");
+
+    // Act
+    let text_identities = gathered
+        .lanes()
+        .map(|lanes| (0..6).map(|lane| lanes.identity(lane)).collect::<Vec<_>>());
+    let number_identities = numbers
+        .lanes()
+        .map(|lanes| (0..4).map(|lane| lanes.identity(lane)).collect::<Vec<_>>());
+
+    // Assert
+    let text_identities = text_identities.expect("coded lanes");
+    assert_eq!(text_identities[0], text_identities[1]);
+    assert_eq!(text_identities[2], text_identities[3]);
+    assert_ne!(text_identities[0], text_identities[2]);
+    assert_eq!(
+        number_identities.expect("integer lanes"),
+        [Some(0), Some(1), Some(4), Some(9)]
+    );
+}

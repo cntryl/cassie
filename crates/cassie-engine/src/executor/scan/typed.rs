@@ -547,6 +547,10 @@ fn profile_batch(source: &'static str, batch: &TypedBatch, lanes: ProfileLanes) 
 }
 
 #[cfg(test)]
+#[path = "typed/date_column_tests.rs"]
+mod date_column_tests;
+
+#[cfg(test)]
 #[path = "typed/profile_tests.rs"]
 mod profile_tests;
 

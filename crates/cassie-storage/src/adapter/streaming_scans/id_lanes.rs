@@ -89,7 +89,7 @@ impl MidgeRowCursor {
                 return Err(CassieError::DeadlineExceeded);
             }
             let key = Midge::row_key(self.row_schema.relation_id, id);
-            let raw = self.tx.get(&key).map_err(CassieError::from)?;
+            let raw = midge.cached_row_get(&self.tx, self.row_schema.relation_id, &key)?;
             midge.record_query_scan_entry();
             if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
                 return Err(CassieError::QueryCanceled);

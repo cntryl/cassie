@@ -238,6 +238,7 @@ impl Cassie {
         } = runtime_config;
         midge.install_value_hooks(crate::midge::adapter::engine_storage_value_hooks())?;
         midge.configure_lane_cache_budget(limits.lane_cache_max_bytes);
+        midge.configure_row_cache_budget(limits.row_cache_max_bytes);
         midge.configure_repeatable_history_budgets(
             limits.repeatable_read_history_memory_budget_bytes,
             limits.effective_repeatable_read_history_aggregate_memory_budget_bytes(),

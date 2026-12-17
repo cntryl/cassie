@@ -213,10 +213,30 @@ fn result_cache_enabled_from(
     }
 }
 
+/// The decoded-lane and row cache byte budgets.
+fn storage_cache_budgets_from(
+    env_reader: &impl Fn(&str) -> Option<String>,
+    defaults: &CassieRuntimeLimits,
+) -> (usize, usize) {
+    let lanes = parse_usize_from(
+        env_reader,
+        "CASSIE_LANE_CACHE_MAX_BYTES",
+        defaults.lane_cache_max_bytes,
+    );
+    let rows = parse_usize_from(
+        env_reader,
+        "CASSIE_ROW_CACHE_MAX_BYTES",
+        defaults.row_cache_max_bytes,
+    );
+    (lanes, rows)
+}
+
 pub(super) fn limits_from_env(
     env_reader: &impl Fn(&str) -> Option<String>,
     defaults: &CassieRuntimeLimits,
 ) -> Result<CassieRuntimeLimits, CassieRuntimeConfigError> {
+    let (lane_cache_max_bytes, row_cache_max_bytes) =
+        storage_cache_budgets_from(env_reader, defaults);
     Ok(CassieRuntimeLimits {
         query_timeout_ms: parse_u64_from(
             env_reader,
@@ -262,11 +282,8 @@ pub(super) fn limits_from_env(
             "CASSIE_EXECUTION_RESULT_CACHE_MAX_BYTES",
             defaults.execution_result_cache_max_bytes,
         ),
-        lane_cache_max_bytes: parse_usize_from(
-            env_reader,
-            "CASSIE_LANE_CACHE_MAX_BYTES",
-            defaults.lane_cache_max_bytes,
-        ),
+        lane_cache_max_bytes,
+        row_cache_max_bytes,
         plan_cache_entries: parse_usize_from(
             env_reader,
             "CASSIE_PLAN_CACHE_ENTRIES",

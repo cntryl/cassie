@@ -226,6 +226,8 @@ pub struct CassieRuntimeLimits {
     pub execution_result_cache_max_bytes: usize,
     /// Bytes of decoded typed lanes kept for unchanged heap relations; zero disables.
     pub lane_cache_max_bytes: usize,
+    /// Bytes of heap rows kept for repeated point reads of unchanged relations; zero disables.
+    pub row_cache_max_bytes: usize,
     pub plan_cache_entries: usize,
     pub cf2_plan_ttl_seconds: u64,
     pub cf2_plan_candidate_ttl_seconds: u64,
@@ -383,6 +385,7 @@ impl Default for CassieRuntimeLimits {
             execution_result_cache_max_entries: 64,
             execution_result_cache_max_bytes: 64 * 1024 * 1024,
             lane_cache_max_bytes: crate::midge::adapter::DEFAULT_LANE_CACHE_MAX_BYTES,
+            row_cache_max_bytes: crate::midge::adapter::DEFAULT_ROW_CACHE_MAX_BYTES,
             plan_cache_entries: 128,
             cf2_plan_ttl_seconds: 900,
             cf2_plan_candidate_ttl_seconds: 300,

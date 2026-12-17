@@ -707,7 +707,7 @@ impl Midge {
             id,
         } = *target;
         let row_key = Self::row_key(row_schema.relation_id, id);
-        let mut raw = tx.get(&row_key).map_err(CassieError::from)?;
+        let mut raw = self.cached_row_get(tx, row_schema.relation_id, &row_key)?;
         record_controlled_read(self, controls)?;
         let raw_key_bytes = if raw.is_some() {
             row_key.len()

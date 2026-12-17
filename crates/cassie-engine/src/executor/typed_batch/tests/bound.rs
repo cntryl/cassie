@@ -1,6 +1,6 @@
 //! A bound native expression answers each lane exactly as the interpreter does.
 use super::super::bound::{self, Bound};
-use super::super::{operations, Cell, TypedBatch};
+use super::super::{operations, Cell, ChunkVisit, TypedBatch};
 use super::native_scalar::{expressions, expressions_over_two_columns};
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;
@@ -572,4 +572,266 @@ fn should_read_distinct_values_built_without_a_repeat_search_like_from_values() 
     };
     assert_eq!(read(&direct_text), texts);
     assert_eq!(read(&direct_integers), integers);
+}
+
+fn large_batch(controls: &QueryExecutionControls, lanes: i64) -> TypedBatch {
+    let kinds = ["revenue", "expense", "asset", "equity"];
+    TypedBatch::from_columns(
+        controls,
+        &[
+            ("i".to_owned(), DataType::Int),
+            ("j".to_owned(), DataType::BigInt),
+            ("t".to_owned(), DataType::Text),
+        ],
+        &[
+            (0..lanes)
+                .map(|lane| Value::Int64(lane * 7 % 1013 - 500))
+                .collect(),
+            (0..lanes)
+                .map(|lane| {
+                    if lane % 11 == 0 {
+                        Value::Null
+                    } else {
+                        Value::Int64(lane * 31 % 4001 - 2000)
+                    }
+                })
+                .collect(),
+            (0..lanes)
+                .map(|lane| {
+                    Value::String(kinds[usize::try_from(lane).expect("lane") % 4].to_owned())
+                })
+                .collect(),
+        ],
+        usize::try_from(lanes).expect("lanes"),
+        None,
+    )
+    .expect("large columns")
+}
+
+fn collect_chunks(
+    batch: &TypedBatch,
+    controls: &QueryExecutionControls,
+    expression: &Expr,
+) -> (Result<bool, String>, Vec<Value>, usize) {
+    let mut values = Vec::new();
+    let mut chunked = 0;
+    let native = batch
+        .visit_integer_chunks(controls, expression, &[], |visit| {
+            match visit {
+                ChunkVisit::Chunk {
+                    values: answered,
+                    valid,
+                } => {
+                    for (value, valid) in answered.iter().zip(valid) {
+                        if *valid {
+                            chunked += 1;
+                            values.push(Value::Int64(*value));
+                        }
+                    }
+                }
+                ChunkVisit::Lane(_, cell) => {
+                    if !matches!(cell, Cell::Null) {
+                        values.push(cell.to_owned());
+                    }
+                }
+            }
+            Ok(())
+        })
+        .map_err(|error| error.to_string());
+    (native, values, chunked)
+}
+
+#[test]
+fn should_visit_integer_chunks_like_the_interpreter() {
+    // Arrange
+    let controls = controls();
+    let batches = [
+        mixed_batch(&controls),
+        valid_batch(&controls),
+        large_batch(&controls, 2_600),
+    ];
+    let mut chunked_forms = 0;
+    for batch in &batches {
+        for expression in expressions() {
+            let interpreted = (0..batch.len())
+                .map(|lane| {
+                    operations::interpreted_value(batch, lane, &expression, &[])
+                        .map(Cell::to_owned)
+                        .map_err(|error| error.to_string())
+                })
+                .collect::<Result<Vec<_>, _>>();
+
+            // Act
+            let (native, visited, chunked) = collect_chunks(batch, &controls, &expression);
+
+            // Assert
+            if let Ok(expected) = interpreted {
+                let expected = expected
+                    .into_iter()
+                    .filter(|value| !value.is_null())
+                    .collect::<Vec<_>>();
+                assert_eq!(native, Ok(true), "{expression:?}");
+                assert_eq!(visited, expected, "{expression:?}");
+                chunked_forms += usize::from(chunked > 0);
+            } else {
+                assert!(native.is_err(), "{expression:?}");
+            }
+        }
+    }
+    assert!(
+        chunked_forms >= 9,
+        "only {chunked_forms} integer forms were answered in chunks"
+    );
+}
+
+#[test]
+fn should_raise_the_lane_error_when_arithmetic_overflows() {
+    // Arrange
+    let controls = controls();
+    let batch = TypedBatch::from_columns(
+        &controls,
+        &[("i".to_owned(), DataType::Int)],
+        &[vec![Value::Int64(1), Value::Int64(i64::from(i32::MAX))]],
+        2,
+        None,
+    )
+    .expect("columns");
+    let expression = binary(
+        column("i"),
+        crate::sql::ast::BinaryOp::Integer {
+            operation: cassie_core::types::IntegerOperation::Add,
+            width: cassie_core::types::IntegerWidth::I32,
+        },
+        Expr::IntegerLiteral(1),
+    );
+
+    // Act
+    let (native, visited, chunked) = collect_chunks(&batch, &controls, &expression);
+    let interpreted = batch.visit_native(&controls, &expression, &[], |_, _| Ok(()));
+
+    // Assert
+    assert_eq!(
+        native.expect_err("overflow"),
+        interpreted.expect_err("overflow").to_string()
+    );
+    assert_eq!(visited, vec![Value::Int64(2)]);
+    assert_eq!(chunked, 0);
+}
+
+#[test]
+fn should_raise_the_lane_error_when_a_later_chunk_declines() {
+    // Arrange
+    let controls = controls();
+    let values = (0..2_100)
+        .map(|lane| {
+            Value::Int64(if lane == 1_500 {
+                i64::from(i32::MAX)
+            } else {
+                lane
+            })
+        })
+        .collect::<Vec<_>>();
+    let batch = TypedBatch::from_columns(
+        &controls,
+        &[("i".to_owned(), DataType::Int)],
+        &[values],
+        2_100,
+        None,
+    )
+    .expect("columns");
+    let expression = binary(
+        column("i"),
+        crate::sql::ast::BinaryOp::Integer {
+            operation: cassie_core::types::IntegerOperation::Add,
+            width: cassie_core::types::IntegerWidth::I32,
+        },
+        Expr::IntegerLiteral(1),
+    );
+    let mut native_seen = 0;
+
+    // Act
+    let (chunked_result, visited, chunked) = collect_chunks(&batch, &controls, &expression);
+    let interpreted = batch.visit_native(&controls, &expression, &[], |_, _| {
+        native_seen += 1;
+        Ok(())
+    });
+
+    // Assert
+    assert_eq!(
+        chunked_result.expect_err("overflow"),
+        interpreted.expect_err("overflow").to_string()
+    );
+    assert_eq!(visited.len(), native_seen);
+    assert_eq!(visited.len(), 1_500);
+    assert_eq!(chunked, 1_024);
+}
+
+#[test]
+fn should_decline_a_chunk_instead_of_raising_a_guarded_division_error() {
+    // Arrange
+    let controls = controls();
+    let divisors = [
+        Value::Int64(0),
+        Value::Int64(3),
+        Value::Int64(-2),
+        Value::Null,
+    ];
+    let batch = TypedBatch::from_columns(
+        &controls,
+        &[
+            ("i".to_owned(), DataType::BigInt),
+            ("j".to_owned(), DataType::BigInt),
+        ],
+        &[
+            (0..1_500)
+                .map(|lane| Value::Int64(lane * 5 - 400))
+                .collect(),
+            (0..1_500)
+                .map(|lane| divisors[usize::try_from(lane).expect("lane") % 4].clone())
+                .collect(),
+        ],
+        1_500,
+        None,
+    )
+    .expect("columns");
+    let guard = binary(
+        column("j"),
+        crate::sql::ast::BinaryOp::NotEq,
+        Expr::IntegerLiteral(0),
+    );
+    let quotient = binary(
+        column("i"),
+        crate::sql::ast::BinaryOp::Integer {
+            operation: cassie_core::types::IntegerOperation::Div,
+            width: cassie_core::types::IntegerWidth::I64,
+        },
+        column("j"),
+    );
+    let expression = Expr::Case {
+        operand: None,
+        branches: vec![(guard, quotient)],
+        else_expr: Some(Box::new(Expr::IntegerLiteral(0))),
+    };
+
+    // Act
+    let interpreted = (0..batch.len())
+        .map(|lane| {
+            operations::interpreted_value(&batch, lane, &expression, &[]).map(Cell::to_owned)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .expect("guarded division never divides by zero");
+    let (native, visited, chunked) = collect_chunks(&batch, &controls, &expression);
+
+    // Assert
+    assert_eq!(native, Ok(true));
+    // Eager evaluation reaches `i / 0`, so the chunk declines to the lane
+    // evaluator instead of raising the error the guard prevents.
+    assert_eq!(chunked, 0);
+    assert_eq!(
+        visited,
+        interpreted
+            .into_iter()
+            .filter(|value| !value.is_null())
+            .collect::<Vec<_>>()
+    );
 }

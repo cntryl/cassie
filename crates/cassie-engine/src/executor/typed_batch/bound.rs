@@ -20,6 +20,30 @@ use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::Value;
 
+mod vector;
+pub(super) use vector::{Chunk, CHUNK, NODE_BYTES};
+
+/// What the results of a [`Bound::Table`] hold, for chunked evaluation.
+#[derive(Clone, Copy)]
+pub(super) enum TableKind {
+    Integer,
+    Boolean,
+    Other,
+}
+
+impl TableKind {
+    fn of(results: &[Cell<'_>], nulls: Cell<'_>) -> Self {
+        let all = |keep: fn(&Cell<'_>) -> bool| results.iter().chain([&nulls]).all(keep);
+        if all(|cell| matches!(cell, Cell::Integer(_) | Cell::Null)) {
+            Self::Integer
+        } else if all(|cell| matches!(cell, Cell::Boolean(_) | Cell::Null)) {
+            Self::Boolean
+        } else {
+            Self::Other
+        }
+    }
+}
+
 pub(super) enum Bound<'a> {
     Column(usize),
     /// A column whose views were resolved once; reads skip them.
@@ -34,6 +58,7 @@ pub(super) enum Bound<'a> {
         results: Vec<Cell<'a>>,
         /// The answer for a NULL lane.
         nulls: Cell<'a>,
+        kind: TableKind,
     },
     Binary {
         op: &'a BinaryOp,
@@ -164,6 +189,14 @@ pub(super) fn admit(
     Ok(controls.reserve_query_memory(bytes)?)
 }
 
+/// Memory for the vectors chunked evaluation of `expr` holds.
+pub(super) fn admit_vectors(
+    controls: &QueryExecutionControls,
+    expr: &Expr,
+) -> Result<QueryMemoryReservation, QueryError> {
+    Ok(controls.reserve_query_memory(mul(node_count(expr), NODE_BYTES)?)?)
+}
+
 impl<'a> Bound<'a> {
     pub(super) fn bind(
         expr: &'a Expr,
@@ -247,11 +280,7 @@ impl<'a> Bound<'a> {
                     match table(&lanes, table_limit(batch), |entry| {
                         super::native_scalar::in_list(entry, values, *negated)
                     }) {
-                        Some((results, nulls)) => Self::Table {
-                            lanes,
-                            results,
-                            nulls,
-                        },
+                        Some((results, nulls)) => Self::table_node(lanes, results, nulls),
                         None => Self::InList {
                             probe: Box::new(Self::Lanes(lanes)),
                             values,
@@ -266,6 +295,20 @@ impl<'a> Bound<'a> {
                 },
             },
             _ => interpret(),
+        }
+    }
+
+    fn table_node(
+        lanes: Box<super::column::Lanes<'a>>,
+        results: Vec<Cell<'a>>,
+        nulls: Cell<'a>,
+    ) -> Self {
+        let kind = TableKind::of(&results, nulls);
+        Self::Table {
+            lanes,
+            results,
+            nulls,
+            kind,
         }
     }
 
@@ -313,21 +356,13 @@ impl<'a> Bound<'a> {
         match (left, right) {
             (Leaf::Lanes(lanes), Leaf::Constant(constant)) => {
                 match table(&lanes, limit, |entry| native_operator(op, entry, constant)) {
-                    Some((results, nulls)) => Self::Table {
-                        lanes: Box::new(lanes),
-                        results,
-                        nulls,
-                    },
+                    Some((results, nulls)) => Self::table_node(Box::new(lanes), results, nulls),
                     None => Self::pair(op, Leaf::Lanes(lanes), Leaf::Constant(constant)),
                 }
             }
             (Leaf::Constant(constant), Leaf::Lanes(lanes)) => {
                 match table(&lanes, limit, |entry| native_operator(op, constant, entry)) {
-                    Some((results, nulls)) => Self::Table {
-                        lanes: Box::new(lanes),
-                        results,
-                        nulls,
-                    },
+                    Some((results, nulls)) => Self::table_node(Box::new(lanes), results, nulls),
                     None => Self::pair(op, Leaf::Constant(constant), Leaf::Lanes(lanes)),
                 }
             }
@@ -355,6 +390,7 @@ impl<'a> Bound<'a> {
                 lanes,
                 results,
                 nulls,
+                ..
             } => match lanes.slot(batch.position(lane)?) {
                 Slot::Code(code) => results.get(code).copied(),
                 Slot::Null => Some(*nulls),

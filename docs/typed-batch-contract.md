@@ -316,6 +316,18 @@ of a domain check, a validity check and a storage match at every layer. A
 column with any NULL, and any other shape, keeps `Column::cell`.
 `should_read_resolved_lanes_like_cells` compares both reads lane by lane.
 
+Two fused nodes cut the walk of a bound tree. An operator over two leaves
+(stored lanes or constants) is one node that reads both and answers. An
+operator or `IN` list over one dictionary-coded column and constants, with at
+most 512 entries and at most half as many entries as the batch has lanes, is a
+table: it is answered once per entry (and once for a NULL lane), and a lane
+looks its entry up. A table is built only when every entry evaluates to a value
+without a borrow, so an expression that would error on some entry keeps its
+per-lane node and raises that error lazily, as the interpreter does.
+`should_evaluate_fused_nodes_like_the_interpreter` and
+`should_fuse_a_dictionary_column_with_nulls_and_answer_like_the_interpreter`
+compare both with the interpreter lane by lane.
+
 **Direction for the next kernels.** Jev selected in-house kernels over
 `arrow-rs` for the column-at-a-time work: integer-width overflow,
 three-valued logic, NUMERIC as a value and DATE literal handling already

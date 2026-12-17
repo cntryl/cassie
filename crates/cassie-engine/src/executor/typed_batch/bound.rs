@@ -9,12 +9,13 @@
 
 use std::mem::size_of;
 
+use super::column::Slot;
 use super::operations::{
     is_null, native_binary, native_operator, native_value_with_date_literals,
     prepared_date_literal, truth, Prepared,
 };
 use super::{Cell, QueryError, TypedBatch};
-use crate::executor::retained_memory::mul;
+use crate::executor::retained_memory::{add, mul};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr};
 use crate::types::Value;
@@ -24,6 +25,16 @@ pub(super) enum Bound<'a> {
     /// A column whose views were resolved once; reads skip them.
     Lanes(Box<super::column::Lanes<'a>>),
     Constant(Cell<'a>),
+    /// An operator over two leaves, read directly without descending.
+    Pair(Box<Pair<'a>>),
+    /// An expression over one dictionary-coded column and constants, answered
+    /// once per distinct entry: a lane looks its entry's result up.
+    Table {
+        lanes: Box<super::column::Lanes<'a>>,
+        results: Vec<Cell<'a>>,
+        /// The answer for a NULL lane.
+        nulls: Cell<'a>,
+    },
     Binary {
         op: &'a BinaryOp,
         left: Box<Self>,
@@ -55,6 +66,82 @@ pub(super) enum Bound<'a> {
     },
 }
 
+/// One operand of a fused node.
+pub(super) enum Leaf<'a> {
+    Lanes(super::column::Lanes<'a>),
+    Constant(Cell<'a>),
+}
+
+impl<'a> Leaf<'a> {
+    #[inline]
+    fn read(&self, position: usize) -> Result<Cell<'a>, QueryError> {
+        match self {
+            Self::Lanes(lanes) => lanes.cell(position),
+            Self::Constant(cell) => Ok(*cell),
+        }
+    }
+}
+
+pub(super) struct Pair<'a> {
+    op: &'a BinaryOp,
+    left: Leaf<'a>,
+    right: Leaf<'a>,
+}
+
+/// Most dictionary entries a table answers for; a larger dictionary keeps
+/// evaluating per lane.
+const TABLE_ENTRIES: usize = 512;
+
+/// The result for each entry of a dictionary column, and for a NULL lane,
+/// when every one evaluates to a value (so no lane could raise an error the
+/// interpreter would raise lazily) that holds no borrow.
+fn table<'a>(
+    lanes: &super::column::Lanes<'a>,
+    limit: usize,
+    answer: impl Fn(Cell<'a>) -> Result<Cell<'a>, QueryError>,
+) -> Option<(Vec<Cell<'a>>, Cell<'a>)> {
+    let count = lanes.entry_count().filter(|count| *count <= limit)?;
+    let owned = |cell: Cell<'a>| {
+        matches!(
+            cell,
+            Cell::Null | Cell::Integer(_) | Cell::Float(_) | Cell::Boolean(_)
+        )
+        .then_some(cell)
+    };
+    let results = (0..count)
+        .map(|code| owned(answer(lanes.entry(code)?).ok()?))
+        .collect::<Option<Vec<_>>>()?;
+    let nulls = if lanes.has_nulls() {
+        owned(answer(Cell::Null).ok()?)?
+    } else {
+        Cell::Null
+    };
+    Some((results, nulls))
+}
+
+/// Entries a table may cover in `batch`: a table answers once per entry what
+/// a lane would otherwise answer, so it must not have more than half as many
+/// entries as the batch has lanes.
+fn table_limit(batch: &TypedBatch) -> usize {
+    TABLE_ENTRIES.min(batch.len() / 2)
+}
+
+/// Nodes that may hold a table, for the memory a tree can retain.
+fn table_nodes(expr: &Expr) -> usize {
+    let own = usize::from(matches!(
+        expr,
+        Expr::InList { .. }
+            | Expr::Binary {
+                op: _,
+                left: _,
+                right: _
+            }
+    ));
+    let mut count = own;
+    expr.for_each_child(|child| count = count.saturating_add(table_nodes(child)));
+    count
+}
+
 fn node_count(expr: &Expr) -> usize {
     let mut count = 1_usize;
     expr.for_each_child(|child| count = count.saturating_add(node_count(child)));
@@ -70,7 +157,10 @@ pub(super) fn admit(
     controls: &QueryExecutionControls,
     expr: &Expr,
 ) -> Result<QueryMemoryReservation, QueryError> {
-    let bytes = mul(node_count(expr), 2 * size_of::<Bound<'_>>())?;
+    let bytes = add(
+        mul(node_count(expr), 2 * size_of::<Bound<'_>>())?,
+        mul(table_nodes(expr), TABLE_ENTRIES * size_of::<Cell<'_>>())?,
+    )?;
     Ok(controls.reserve_query_memory(bytes)?)
 }
 
@@ -129,11 +219,9 @@ impl<'a> Bound<'a> {
                 left: child(left),
                 right: child(right),
             },
-            Expr::Binary { left, op, right } => Self::Binary {
-                op,
-                left: child(left),
-                right: child(right),
-            },
+            Expr::Binary { left, op, right } => {
+                Self::fuse(op, table_limit(batch), *child(left), *child(right))
+            }
             Expr::Case {
                 operand: None,
                 branches,
@@ -154,19 +242,125 @@ impl<'a> Bound<'a> {
                 expr: probe,
                 values,
                 negated,
-            } => Self::InList {
-                probe: child(probe),
-                values,
-                negated: *negated,
+            } => match *child(probe) {
+                Self::Lanes(lanes) => {
+                    match table(&lanes, table_limit(batch), |entry| {
+                        super::native_scalar::in_list(entry, values, *negated)
+                    }) {
+                        Some((results, nulls)) => Self::Table {
+                            lanes,
+                            results,
+                            nulls,
+                        },
+                        None => Self::InList {
+                            probe: Box::new(Self::Lanes(lanes)),
+                            values,
+                            negated: *negated,
+                        },
+                    }
+                }
+                probe => Self::InList {
+                    probe: Box::new(probe),
+                    values,
+                    negated: *negated,
+                },
             },
             _ => interpret(),
         }
+    }
+
+    fn into_leaf(self) -> Result<Leaf<'a>, Self> {
+        match self {
+            Self::Lanes(lanes) => Ok(Leaf::Lanes(*lanes)),
+            Self::Constant(cell) => Ok(Leaf::Constant(cell)),
+            other => Err(other),
+        }
+    }
+
+    fn from_leaf(leaf: Leaf<'a>) -> Self {
+        match leaf {
+            Leaf::Lanes(lanes) => Self::Lanes(Box::new(lanes)),
+            Leaf::Constant(cell) => Self::Constant(cell),
+        }
+    }
+
+    /// `left op right`, as one node when both sides are leaves.
+    fn fuse(op: &'a BinaryOp, limit: usize, left: Self, right: Self) -> Self {
+        let (left, right) = match (left.into_leaf(), right.into_leaf()) {
+            (Ok(left), Ok(right)) => (left, right),
+            (Ok(left), Err(right)) => {
+                return Self::Binary {
+                    op,
+                    left: Box::new(Self::from_leaf(left)),
+                    right: Box::new(right),
+                }
+            }
+            (Err(left), Ok(right)) => {
+                return Self::Binary {
+                    op,
+                    left: Box::new(left),
+                    right: Box::new(Self::from_leaf(right)),
+                }
+            }
+            (Err(left), Err(right)) => {
+                return Self::Binary {
+                    op,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                }
+            }
+        };
+        match (left, right) {
+            (Leaf::Lanes(lanes), Leaf::Constant(constant)) => {
+                match table(&lanes, limit, |entry| native_operator(op, entry, constant)) {
+                    Some((results, nulls)) => Self::Table {
+                        lanes: Box::new(lanes),
+                        results,
+                        nulls,
+                    },
+                    None => Self::pair(op, Leaf::Lanes(lanes), Leaf::Constant(constant)),
+                }
+            }
+            (Leaf::Constant(constant), Leaf::Lanes(lanes)) => {
+                match table(&lanes, limit, |entry| native_operator(op, constant, entry)) {
+                    Some((results, nulls)) => Self::Table {
+                        lanes: Box::new(lanes),
+                        results,
+                        nulls,
+                    },
+                    None => Self::pair(op, Leaf::Constant(constant), Leaf::Lanes(lanes)),
+                }
+            }
+            (left, right) => Self::pair(op, left, right),
+        }
+    }
+
+    fn pair(op: &'a BinaryOp, left: Leaf<'a>, right: Leaf<'a>) -> Self {
+        Self::Pair(Box::new(Pair { op, left, right }))
     }
 
     pub(super) fn eval(&self, batch: &'a TypedBatch, lane: usize) -> Result<Cell<'a>, QueryError> {
         match self {
             Self::Column(index) => batch.cell(*index, lane),
             Self::Lanes(lanes) => lanes.cell(batch.position(lane)?),
+            Self::Pair(pair) => {
+                let position = batch.position(lane)?;
+                native_operator(
+                    pair.op,
+                    pair.left.read(position)?,
+                    pair.right.read(position)?,
+                )
+            }
+            Self::Table {
+                lanes,
+                results,
+                nulls,
+            } => match lanes.slot(batch.position(lane)?) {
+                Slot::Code(code) => results.get(code).copied(),
+                Slot::Null => Some(*nulls),
+                Slot::Outside => None,
+            }
+            .ok_or_else(|| QueryError::General("dictionary table is missing an entry".to_owned())),
             Self::Constant(cell) => Ok(*cell),
             Self::Binary { op, left, right } => {
                 let left = left.eval(batch, lane)?;

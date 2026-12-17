@@ -1,7 +1,7 @@
 use crate::types::Value;
 
 #[derive(Debug)]
-pub(super) enum Validity {
+pub(crate) enum Validity {
     AllValid,
     AllNull,
     Bitmap(Vec<u64>),

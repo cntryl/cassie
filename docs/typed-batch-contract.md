@@ -309,6 +309,13 @@ On the `balance_sheet` workload (six `SUM(CASE ...)` aggregates over a star
 join) this removed the per-lane address searches that were about 15% of the
 query and cut its instruction count 8%.
 
+A column that is fully valid, whether stored integers, a dictionary, or a
+gather of either, is also resolved through its view layers once per batch
+(`column/resolved.rs`), so a lane read is two or three slice lookups instead
+of a domain check, a validity check and a storage match at every layer. A
+column with any NULL, and any other shape, keeps `Column::cell`.
+`should_read_resolved_lanes_like_cells` compares both reads lane by lane.
+
 **Direction for the next kernels.** Jev selected in-house kernels over
 `arrow-rs` for the column-at-a-time work: integer-width overflow,
 three-valued logic, NUMERIC as a value and DATE literal handling already

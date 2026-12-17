@@ -10,6 +10,7 @@ use crate::runtime::accounted::Accounted;
 use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
 
+mod bound;
 pub(crate) mod capability;
 mod column;
 pub(crate) mod column_vector_eligibility;

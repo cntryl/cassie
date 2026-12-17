@@ -287,3 +287,40 @@ unused payload high bits remain accepted; no persistent format is tightened.
 Constant/RLE/Dictionary Boolean and other unsupported cases retain validated
 JSON/Value fallback. This selection reuses existing Boolean cells and 3VL;
 actual qualification is recorded separately, not inferred from an index hit.
+
+## Bound native expressions and the kernel direction (#1864)
+
+A natively admitted expression is resolved once per batch into a bound tree
+(`typed_batch/bound.rs`) and evaluated per lane from that tree. The bound form
+holds each column reference's batch position and each literal, parameter or
+prepared DATE literal as a constant cell, so a lane costs a walk of the tree
+and no lookups. A node the tree does not model, and a column reference that
+does not resolve, keeps an interpreter node that answers exactly as the
+per-lane interpreter did, including its lazy error: an absent column fails
+only when a lane reads it. The tree's heap is charged to the query budget
+before the first lane, and an empty batch binds and charges nothing.
+
+`should_evaluate_a_bound_expression_like_the_interpreter` and its siblings
+(`tests/bound.rs`) compare every admitted form lane by lane with the
+interpreter. The scalar-evaluator differential tests run through the bound
+form.
+
+On the `balance_sheet` workload (six `SUM(CASE ...)` aggregates over a star
+join) this removed the per-lane address searches that were about 15% of the
+query and cut its instruction count 8%.
+
+**Direction for the next kernels.** Jev selected in-house kernels over
+`arrow-rs` for the column-at-a-time work: integer-width overflow,
+three-valued logic, NUMERIC as a value and DATE literal handling already
+follow the scalar oracle, and the lanes, validity and selection vectors those
+kernels need already exist. The slice order, each with its own measured
+instruction-count and differential evidence:
+
+1. Evaluate each distinct subexpression of an aggregate list once per batch
+   into a scratch column, so six aggregates share one `account_kind` compare
+   and one `debit - credit` per lane.
+2. Compile bound trees to flat kernel programs over whole columns and
+   selection vectors (compare, integer arithmetic with overflow checks,
+   boolean masks, CASE as a mask select), chunked over 1,024 lanes, with the
+   row path as the per-expression fallback.
+3. Vectorized grouping and the join-probe gather, from the same programs.

@@ -46,6 +46,7 @@ pub mod data_policy_test_observer;
 #[path = "transactions/native_commit.rs"]
 mod native_commit;
 use native_commit::commit_native_transaction;
+pub(in crate::adapter) use native_commit::native_commit_generation;
 #[path = "transactions/hash_stage.rs"]
 mod hash_stage;
 pub(super) use hash_stage::{HashStageTransaction, ProjectionPut};

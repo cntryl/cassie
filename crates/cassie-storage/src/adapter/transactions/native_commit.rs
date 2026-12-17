@@ -4,6 +4,18 @@ use super::WriteOptions;
 use super::{INJECT_NATIVE_ABORT_UNKNOWN, INJECT_NATIVE_COMMIT_UNKNOWN};
 #[cfg(feature = "replay-benchmark-observation")]
 use crate::adapter::native_metrics::HashCommitProbe;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Advances after every native commit attempt in this process, whatever its
+/// outcome: an unknown outcome may have published. A reader that saw no change
+/// since an earlier observation knows no durable write landed in between.
+/// Shared by every Midge in the process, so a change elsewhere only costs a
+/// redundant re-check.
+static NATIVE_COMMIT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+pub(in crate::adapter) fn native_commit_generation() -> u64 {
+    NATIVE_COMMIT_GENERATION.load(Ordering::Acquire)
+}
 
 impl super::AdapterTransaction {
     pub(in crate::adapter) fn publishes_natively(&self) -> bool {
@@ -99,6 +111,7 @@ fn commit_native_transaction_with_sequence(
     });
     #[cfg(not(feature = "replay-benchmark-observation"))]
     let result = transaction.commit_with_sequence(options);
+    NATIVE_COMMIT_GENERATION.fetch_add(1, Ordering::AcqRel);
     #[cfg(any(test, feature = "storage-test-hooks"))]
     if result.is_ok() && INJECT_NATIVE_COMMIT_UNKNOWN.with(|flag| flag.replace(false)) {
         return Err(cntryl_midge::MidgeError::OutcomeUnknown(

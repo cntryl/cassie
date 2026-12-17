@@ -58,6 +58,29 @@ impl LivePendingSchemaCleanup {
 }
 
 impl Midge {
+    /// The commit generation a cleanup check would begin at, or `None` when a
+    /// check at this generation already left nothing pending: no durable write
+    /// landed since, so no new marker can exist. Storage that admits writers in
+    /// other processes is always checked: their commits never advance this count.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn schema_cleanup_check_generation(&self) -> Option<u64> {
+        let generation = crate::adapter::transactions::native_commit_generation();
+        (self.publication.admits_shared_writers()
+            || self
+                .schema_cleanup_clean_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != generation)
+            .then_some(generation)
+    }
+
+    /// Records that a check begun at `generation` left nothing pending.
+    #[doc(hidden)]
+    pub fn record_schema_cleanup_clean(&self, generation: u64) {
+        self.schema_cleanup_clean_generation
+            .store(generation, std::sync::atomic::Ordering::Release);
+    }
+
     /// Enumerates the durable markers of each database captured for this live pass.
     ///
     /// # Errors

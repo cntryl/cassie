@@ -139,6 +139,11 @@ impl PublicationCoordinator {
 
     /// Declares that other processes may write this storage, so no family
     /// can vouch for an unchanged relation.
+    /// Whether another writer may publish to this storage outside this process.
+    pub(super) fn admits_shared_writers(&self) -> bool {
+        self.shared_writers.load(Ordering::Acquire)
+    }
+
     pub(super) fn admit_shared_writers(&self) {
         let epochs = self.epochs.lock();
         self.shared_writers.store(true, Ordering::Release);

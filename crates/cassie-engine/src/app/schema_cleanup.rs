@@ -8,13 +8,25 @@ impl Cassie {
             // ones cannot be reclaimed through its private overlay.
             return Ok(());
         }
+        // Read the generation before scanning: a marker committed during the scan
+        // advances it, so a later check scans again.
+        let Some(generation) = self.midge.schema_cleanup_check_generation() else {
+            return Ok(());
+        };
+        let mut blocked = false;
         for cleanup in self.midge.pending_live_schema_cleanups()? {
-            if !self
+            if self
                 .runtime
                 .has_active_schema_epoch_at_or_before(cleanup.blocked_by_epoch())
             {
+                // Its epoch ends without a commit, so keep checking.
+                blocked = true;
+            } else {
                 self.midge.complete_live_pending_schema_cleanup(&cleanup)?;
             }
+        }
+        if !blocked {
+            self.midge.record_schema_cleanup_clean(generation);
         }
         Ok(())
     }
@@ -66,6 +78,10 @@ impl Cassie {
             .map_err(CassieError::from)
     }
 }
+
+#[cfg(test)]
+#[path = "schema_cleanup_skip_tests.rs"]
+mod skip_tests;
 
 #[cfg(test)]
 mod tests {

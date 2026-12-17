@@ -20,6 +20,7 @@ cassie-search.workspace = true
 cassie-sql.workspace = true
 cassie-vector.workspace = true
 bytes.workspace = true
+foldhash.workspace = true
 cntryl-midge.workspace = true
 cntryl-midge-core = { version = "=0.11.2", default-features = false, optional = true }
 cntryl-lexkey = { package = "cntryl-lexkey", version = "0.1.1" }

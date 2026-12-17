@@ -257,6 +257,8 @@ mod implicit_sequence_database_tests;
 mod local_test_storage;
 #[cfg(all(test, feature = "replay-benchmark-observation"))]
 mod projection_sql_durability_tests;
+#[cfg(test)]
+mod row_cache_reuse_tests;
 
 #[cfg(test)]
 mod projection_sql_mode_tests;

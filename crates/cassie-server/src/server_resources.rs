@@ -72,6 +72,7 @@ pub(super) fn configure(
                 .map_or(0, NonZeroUsize::get),
             execution_result_cache_max_bytes = limits.execution_result_cache_max_bytes,
             lane_cache_max_bytes = limits.lane_cache_max_bytes,
+            row_cache_max_bytes = limits.row_cache_max_bytes,
             repeatable_read_history_memory_budget_bytes =
                 limits.repeatable_read_history_memory_budget_bytes,
             repeatable_read_history_aggregate_memory_budget_bytes =
@@ -144,6 +145,7 @@ fn apply_container_limits(
     limits.execution_result_cache_max_bytes =
         limits.execution_result_cache_max_bytes.min(auxiliary_cap);
     limits.lane_cache_max_bytes = limits.lane_cache_max_bytes.min(auxiliary_cap);
+    limits.row_cache_max_bytes = limits.row_cache_max_bytes.min(auxiliary_cap);
     limits.repeatable_read_history_memory_budget_bytes = limits
         .repeatable_read_history_memory_budget_bytes
         .min(auxiliary_cap);
@@ -502,6 +504,7 @@ mod tests {
         );
         assert_eq!(config.limits.execution_result_cache_max_bytes, 16 * MIB);
         assert_eq!(config.limits.lane_cache_max_bytes, 16 * MIB);
+        assert_eq!(config.limits.row_cache_max_bytes, 16 * MIB);
         assert_eq!(config.limits.max_query_workers, 1);
         assert_eq!(config.limits.parallel_scan_workers, 1);
         assert_eq!(config.limits.parallel_scoring_workers, 1);

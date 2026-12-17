@@ -669,7 +669,7 @@ mod lanes;
 mod view_tests;
 
 mod resolved;
-pub(crate) use resolved::Lanes;
+pub(crate) use resolved::{Lanes, Slot};
 
 #[cfg(test)]
 #[path = "column/dictionary_tests.rs"]

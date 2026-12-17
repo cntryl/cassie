@@ -301,3 +301,242 @@ fn should_identify_equal_cells_by_one_lane_identity() {
         [Some(0), Some(1), Some(4), Some(9)]
     );
 }
+
+/// Fully valid columns, so every one resolves to direct lanes: `t` repeats three
+/// kinds (a dictionary), `i` and `j` are distinct integers.
+fn valid_batch(controls: &QueryExecutionControls) -> TypedBatch {
+    let kinds = ["revenue", "expense", "asset"];
+    TypedBatch::from_columns(
+        controls,
+        &[
+            ("i".to_owned(), DataType::Int),
+            ("j".to_owned(), DataType::BigInt),
+            ("t".to_owned(), DataType::Text),
+        ],
+        &[
+            (0..40).map(|lane| Value::Int64(lane * lane - 9)).collect(),
+            (0..40)
+                .map(|lane| Value::Int64(lane * 3 % 17 + lane))
+                .collect(),
+            (0..40)
+                .map(|lane| {
+                    Value::String(kinds[usize::try_from(lane).expect("lane") % 3].to_owned())
+                })
+                .collect(),
+        ],
+        40,
+        None,
+    )
+    .expect("valid columns")
+}
+
+/// Like [`valid_batch`], with every fifth `t` NULL (a NULL dictionary entry).
+fn nullable_batch(controls: &QueryExecutionControls) -> TypedBatch {
+    let kinds = ["revenue", "expense", "asset"];
+    TypedBatch::from_columns(
+        controls,
+        &[
+            ("i".to_owned(), DataType::Int),
+            ("t".to_owned(), DataType::Text),
+        ],
+        &[
+            (0..40).map(|lane| Value::Int64(lane * lane - 9)).collect(),
+            (0..40)
+                .map(|lane| {
+                    if lane % 5 == 0 {
+                        Value::Null
+                    } else {
+                        Value::String(kinds[usize::try_from(lane).expect("lane") % 3].to_owned())
+                    }
+                })
+                .collect(),
+        ],
+        40,
+        None,
+    )
+    .expect("nullable columns")
+}
+
+fn column(name: &str) -> Expr {
+    Expr::Column(name.to_owned())
+}
+
+fn binary(left: Expr, op: crate::sql::ast::BinaryOp, right: Expr) -> Expr {
+    Expr::Binary {
+        left: Box::new(left),
+        op,
+        right: Box::new(right),
+    }
+}
+
+fn list(values: &[&str], negated: bool) -> Expr {
+    Expr::InList {
+        expr: Box::new(column("t")),
+        values: values
+            .iter()
+            .map(|value| Expr::StringLiteral((*value).to_owned()))
+            .collect(),
+        negated,
+    }
+}
+
+#[test]
+fn should_fuse_a_comparison_over_a_dictionary_column_into_a_table() {
+    // Arrange
+    let controls = controls();
+    let batch = valid_batch(&controls);
+    let prepared = operations::Prepared::default();
+    let comparison = binary(
+        column("t"),
+        crate::sql::ast::BinaryOp::Eq,
+        Expr::StringLiteral("asset".to_owned()),
+    );
+    let membership = list(&["asset", "revenue"], true);
+
+    // Act
+    let compared = Bound::bind(&comparison, &batch, &[], &prepared);
+    let member = Bound::bind(&membership, &batch, &[], &prepared);
+
+    // Assert
+    assert!(matches!(compared, Bound::Table { .. }));
+    assert!(matches!(member, Bound::Table { .. }));
+}
+
+#[test]
+fn should_fuse_an_operator_over_two_leaves_into_one_node() {
+    // Arrange
+    let controls = controls();
+    let batch = valid_batch(&controls);
+    let prepared = operations::Prepared::default();
+    let difference = binary(
+        column("i"),
+        crate::sql::ast::BinaryOp::Integer {
+            operation: cassie_core::types::IntegerOperation::Sub,
+            width: cassie_core::types::IntegerWidth::I64,
+        },
+        column("j"),
+    );
+
+    // Act
+    let bound = Bound::bind(&difference, &batch, &[], &prepared);
+
+    // Assert
+    assert!(matches!(bound, Bound::Pair(_)));
+}
+
+#[test]
+fn should_evaluate_fused_nodes_like_the_interpreter() {
+    // Arrange
+    let controls = controls();
+    let batch = valid_batch(&controls);
+    let text_plus_one = binary(
+        column("t"),
+        crate::sql::ast::BinaryOp::Integer {
+            operation: cassie_core::types::IntegerOperation::Add,
+            width: cassie_core::types::IntegerWidth::I32,
+        },
+        Expr::IntegerLiteral(1),
+    );
+    let mut all = expressions();
+    all.extend(expressions_over_two_columns());
+    all.extend([
+        list(&["asset", "revenue"], false),
+        list(&["asset", "revenue"], true),
+        list(&["absent"], false),
+        text_plus_one,
+    ]);
+    for expression in all {
+        // Act
+        let interpreted = (0..batch.len())
+            .map(|lane| {
+                operations::interpreted_value(&batch, lane, &expression, &[])
+                    .map(Cell::to_owned)
+                    .map_err(|error| error.to_string())
+            })
+            .collect::<Vec<_>>();
+        let mut bound = Vec::new();
+        let native = batch.visit_native(&controls, &expression, &[], |_, cell| {
+            bound.push(cell.to_owned());
+            Ok(())
+        });
+
+        // Assert
+        match native {
+            Ok(true) => assert_eq!(
+                bound,
+                interpreted
+                    .into_iter()
+                    .collect::<Result<Vec<_>, _>>()
+                    .expect("interpreted values")
+            ),
+            Ok(false) => assert!(interpreted.iter().all(Result::is_err) || bound.is_empty()),
+            Err(error) => assert!(interpreted
+                .iter()
+                .any(|value| value.as_ref().err() == Some(&error.to_string()))),
+        }
+    }
+}
+
+#[test]
+fn should_keep_an_erroring_dictionary_comparison_lazy() {
+    // Arrange
+    let controls = controls();
+    let batch = valid_batch(&controls);
+    let prepared = operations::Prepared::default();
+    let text_minus_one = binary(
+        column("t"),
+        crate::sql::ast::BinaryOp::Integer {
+            operation: cassie_core::types::IntegerOperation::Sub,
+            width: cassie_core::types::IntegerWidth::I32,
+        },
+        Expr::IntegerLiteral(1),
+    );
+
+    // Act
+    let bound = Bound::bind(&text_minus_one, &batch, &[], &prepared);
+
+    // Assert
+    assert!(!matches!(bound, Bound::Table { .. }));
+    assert!(bound.eval(&batch, 0).is_err());
+}
+
+#[test]
+fn should_answer_a_dictionary_column_with_nulls_like_the_interpreter() {
+    // Arrange
+    let controls = controls();
+    let batch = nullable_batch(&controls);
+    let prepared = operations::Prepared::default();
+    let expressions = [
+        binary(
+            column("t"),
+            crate::sql::ast::BinaryOp::Eq,
+            Expr::StringLiteral("asset".to_owned()),
+        ),
+        binary(
+            column("t"),
+            crate::sql::ast::BinaryOp::NotEq,
+            Expr::StringLiteral("asset".to_owned()),
+        ),
+        list(&["asset", "revenue"], false),
+        list(&["asset"], true),
+    ];
+
+    for expression in &expressions {
+        // Act
+        let bound = Bound::bind(expression, &batch, &[], &prepared);
+        let fused = (0..batch.len())
+            .map(|lane| bound.eval(&batch, lane).map(Cell::to_owned))
+            .collect::<Result<Vec<_>, _>>()
+            .expect("fused values");
+        let interpreted = (0..batch.len())
+            .map(|lane| {
+                operations::interpreted_value(&batch, lane, expression, &[]).map(Cell::to_owned)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .expect("interpreted values");
+
+        // Assert
+        assert!(matches!(bound, Bound::Table { .. }));
+        assert_eq!(fused, interpreted);
+    }
+}

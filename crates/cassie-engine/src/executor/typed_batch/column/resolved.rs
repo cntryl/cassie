@@ -11,7 +11,7 @@ use super::{invalid, Cell, Column, QueryError, Storage, Validity};
 use crate::types::Value;
 
 /// The distinct values a dictionary's codes select.
-pub(in crate::executor::typed_batch) enum Entries<'a> {
+pub(crate) enum Entries<'a> {
     Integer(&'a [i64]),
     Scalar(&'a [Value]),
     Text {
@@ -21,7 +21,7 @@ pub(in crate::executor::typed_batch) enum Entries<'a> {
 }
 
 /// The readable lanes of a fully valid column, seen through its views.
-pub(in crate::executor::typed_batch) enum Lanes<'a> {
+pub(crate) enum Lanes<'a> {
     Integer(&'a [i64]),
     GatheredInteger {
         positions: &'a [usize],
@@ -45,10 +45,7 @@ impl<'a> Lanes<'a> {
     /// # Errors
     /// Returns an invalid-column error when `position` is outside the domain.
     #[inline]
-    pub(in crate::executor::typed_batch) fn cell(
-        &self,
-        position: usize,
-    ) -> Result<Cell<'a>, QueryError> {
+    pub(crate) fn cell(&self, position: usize) -> Result<Cell<'a>, QueryError> {
         self.lookup(position).ok_or_else(outside)
     }
 
@@ -86,7 +83,7 @@ impl Column {
     /// Direct lanes for a fully valid integer column or dictionary, or a
     /// gather of one; `None` for any other shape, which keeps reading through
     /// [`Column::cell`].
-    pub(in crate::executor::typed_batch) fn lanes(&self) -> Option<Lanes<'_>> {
+    pub(crate) fn lanes(&self) -> Option<Lanes<'_>> {
         let data = self.0.get();
         if !matches!(data.validity, Validity::AllValid) {
             return None;

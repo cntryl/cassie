@@ -400,31 +400,40 @@ impl DatabasePublication {
     }
 
     /// Publishes a commit without row writes; `heap_ranges` when it deleted
-    /// key ranges, which may hold any relation's rows. The commit still
-    /// advances the family's epoch: snapshots at one epoch hold one committed
-    /// state, metadata included (see `metadata_cache.rs`).
+    /// key ranges, which may hold any relation's rows, and `index_relations`
+    /// whose scalar index entries it wrote. The commit still advances the
+    /// family's epoch: snapshots at one epoch hold one committed state,
+    /// metadata included (see `metadata_cache.rs`).
     pub(super) fn publish_current(
         &self,
         heap_ranges: bool,
+        index_relations: &[u64],
         operation: impl FnOnce() -> Result<(), cntryl_midge::MidgeError>,
     ) -> Result<(), AdapterCommitError> {
         let controls = CURRENT_CONTROLS.with(|slot| slot.borrow().clone());
         self.publish_with_wait_observer(
             controls.as_ref(),
             || {
-                let _in_flight = self.epochs.begin(heap_ranges.then_some(HeapChange::Family));
+                let _in_flight = self.epochs.begin(
+                    heap_ranges
+                        .then_some(HeapChange::Family)
+                        .into_iter()
+                        .chain(index_relations.iter().copied().map(HeapChange::Relation)),
+                );
                 operation()
             },
             observe_publication_boundary,
         )
     }
 
-    /// Publishes row writes `keys`, and `heap_ranges` when the transaction
-    /// also deleted key ranges, which may hold any relation's rows.
+    /// Publishes row writes `keys`, `heap_ranges` when the transaction also
+    /// deleted key ranges, which may hold any relation's rows, and
+    /// `index_relations` whose scalar index entries it wrote.
     pub(super) fn publish_rows_current(
         &self,
         keys: MutationKeys,
         heap_ranges: bool,
+        index_relations: &[u64],
         operation: impl FnOnce() -> Result<(), cntryl_midge::MidgeError>,
     ) -> Result<(), AdapterCommitError> {
         let controls = CURRENT_CONTROLS.with(|slot| slot.borrow().clone());
@@ -433,7 +442,10 @@ impl DatabasePublication {
         self.publish_controlled(
             controls.as_ref(),
             || {
-                let _in_flight = self.epochs.begin(keys.heap_changes(heap_ranges));
+                let _in_flight = self.epochs.begin(
+                    keys.heap_changes(heap_ranges)
+                        .chain(index_relations.iter().copied().map(HeapChange::Relation)),
+                );
                 let result = self.row_history.publish(keys, operation);
                 #[cfg(any(test, feature = "storage-test-hooks"))]
                 if row_write && result.is_ok() {

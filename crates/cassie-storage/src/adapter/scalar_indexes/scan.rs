@@ -8,6 +8,7 @@ use cassie_core::request::accounted::AccountedVec;
 use super::codec::{
     covering_fields_retained_bytes, decode_covering_fields, integer_covering_fields,
 };
+use super::probe_cache::{self, ProbeKey};
 use super::{CassieError, Midge, ScalarIndexScanHit, ScalarIndexScanRequest};
 use crate::adapter::key_encoding;
 
@@ -186,35 +187,86 @@ impl Midge {
             return Ok(());
         }
 
+        let snapshot = tx.heap_snapshot();
+        let probe = match snapshot {
+            Some(_) => {
+                let (relation, index_id) = Self::scalar_index_storage_ids(index)?;
+                ProbeKey::new(relation, index_id, request)
+            }
+            None => None,
+        };
+        if let (Some((epochs, epoch)), Some(probe)) = (snapshot, &probe) {
+            check_controls(controls)?;
+            if let Some(recorded) =
+                self.index_probe_cache
+                    .lookup(epochs, probe.relation, &probe.key, epoch)
+            {
+                let mut visited = 0_usize;
+                probe_cache::replay(&recorded, |key, raw_value| {
+                    self.visit_entry(controls, &mut visited, index, key, raw_value, &mut visit)
+                        .map(|flow| flow.is_continue())
+                })
+                .map_err(Folded::into_error)?;
+                check_controls(controls)?;
+                return Ok(());
+            }
+        }
         let query = Self::scalar_index_query(index, request)?;
         check_controls(controls)?;
+        let mut recorder = probe.as_ref().map(|_| probe_cache::Recorder::default());
+        let mut complete = true;
         let mut visited = 0_usize;
         tx.try_fold_scan(&query, (), |(), key, raw_value| {
-            // Cancellation is checked on every entry and the deadline clock
-            // once per check interval, as the sequential lane reader does.
-            if controls.is_canceled() {
-                return Err(Folded::Storage(CassieError::QueryCanceled));
+            let flow =
+                self.visit_entry(controls, &mut visited, index, key, raw_value, &mut visit)?;
+            if let Some(recorder) = &mut recorder {
+                recorder.push(key, raw_value);
             }
-            if visited.is_multiple_of(DEADLINE_CHECK_ENTRIES) && controls.is_timed_out() {
-                return Err(Folded::Storage(CassieError::DeadlineExceeded));
-            }
-            visited = visited.wrapping_add(1);
-            self.record_query_scan_entry();
-            if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
-                return Err(Folded::Storage(CassieError::QueryCanceled));
-            }
-            Ok(if visit(index, key, raw_value).map_err(Folded::Visit)? {
-                ControlFlow::Continue(())
-            } else {
-                ControlFlow::Break(())
-            })
+            complete &= flow.is_continue();
+            Ok(flow)
         })
-        .map_err(|error| match error {
-            Folded::Storage(error) => E::from(error),
-            Folded::Visit(error) => error,
-        })?;
+        .map_err(Folded::into_error)?;
         check_controls(controls)?;
+        if let (true, Some((epochs, epoch)), Some(probe), Some(recorded)) = (
+            complete,
+            snapshot,
+            probe,
+            recorder.and_then(probe_cache::Recorder::finish),
+        ) {
+            self.index_probe_cache
+                .fill(epochs, probe.relation, &probe.key, epoch, &recorded);
+        }
         Ok(())
+    }
+
+    /// The per-entry work of a scan: controls, scan accounting, then `visit`.
+    fn visit_entry<E>(
+        &self,
+        controls: &StorageRequestContext<'_>,
+        visited: &mut usize,
+        index: &IndexMeta,
+        key: &[u8],
+        raw_value: &[u8],
+        visit: &mut impl FnMut(&IndexMeta, &[u8], &[u8]) -> Result<bool, E>,
+    ) -> Result<ControlFlow<()>, Folded<E>> {
+        // Cancellation is checked on every entry and the deadline clock
+        // once per check interval, as the sequential lane reader does.
+        if controls.is_canceled() {
+            return Err(Folded::Storage(CassieError::QueryCanceled));
+        }
+        if visited.is_multiple_of(DEADLINE_CHECK_ENTRIES) && controls.is_timed_out() {
+            return Err(Folded::Storage(CassieError::DeadlineExceeded));
+        }
+        *visited = visited.wrapping_add(1);
+        self.record_query_scan_entry();
+        if super::super::query_scan_control::should_cancel_controlled_query_scan(controls) {
+            return Err(Folded::Storage(CassieError::QueryCanceled));
+        }
+        Ok(if visit(index, key, raw_value).map_err(Folded::Visit)? {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        })
     }
 
     fn resolve_scalar_scan_index(
@@ -326,6 +378,15 @@ fn check_controls(controls: &StorageRequestContext<'_>) -> Result<(), CassieErro
 enum Folded<E> {
     Storage(CassieError),
     Visit(E),
+}
+
+impl<E: From<CassieError>> Folded<E> {
+    fn into_error(self) -> E {
+        match self {
+            Self::Storage(error) => E::from(error),
+            Self::Visit(error) => error,
+        }
+    }
 }
 
 impl<E> From<cntryl_midge::MidgeError> for Folded<E> {

@@ -1,0 +1,170 @@
+//! A transactional DDL scope's staged changes, range deletions and sequence
+//! cursors, before COMMIT applies them to storage, and the thread's active
+//! scope.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+
+use super::sequence_owner;
+use super::{CassieError, Midge};
+use crate::catalog::{canonical_relation_name, is_system_schema, parse_name, ParsedName};
+
+#[derive(Debug, Clone, Default)]
+pub struct StorageOverlay {
+    pub(crate) changes: BTreeMap<Vec<u8>, StorageMutation>,
+    pub(crate) ranges: BTreeSet<(Vec<u8>, Vec<u8>)>,
+    pub(super) sequence_cursors: Arc<sequence_owner::SequenceOwner>,
+    pub(super) sequence_epochs: Option<Arc<sequence_owner::EpochSelections>>,
+    pub(super) sequence_fork: Option<Arc<sequence_owner::SequenceForkLease>>,
+    /// Published sequences whose cursor this transaction restarted. They are
+    /// allocated from the staged cursor until COMMIT publishes it (#1302).
+    pub(super) restarted_sequences: std::collections::BTreeSet<u64>,
+    /// Write generation of each table a pending `TRUNCATE` cleared (#1921).
+    pub(super) truncate_generations: BTreeMap<String, u64>,
+}
+
+impl PartialEq for StorageOverlay {
+    fn eq(&self, other: &Self) -> bool {
+        self.changes == other.changes
+            && self.ranges == other.ranges
+            && self.restarted_sequences == other.restarted_sequences
+            && self.truncate_generations == other.truncate_generations
+            && self.sequence_epochs.as_deref().map(|owner| &owner.epochs)
+                == other.sequence_epochs.as_deref().map(|owner| &owner.epochs)
+    }
+}
+impl Eq for StorageOverlay {}
+
+impl StorageOverlay {
+    #[must_use]
+    pub fn has_changes(&self) -> bool {
+        !self.changes.is_empty() || !self.ranges.is_empty()
+    }
+
+    pub fn stage_ranges(&mut self, ranges: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>) {
+        for (start, end) in ranges {
+            self.changes.retain(|key, _| {
+                key.as_slice() < start.as_slice() || key.as_slice() >= end.as_slice()
+            });
+            self.ranges.insert((start, end));
+        }
+    }
+
+    /// Routes later allocations of a restarted published sequence through the
+    /// transaction's staged cursor instead of the native, non-transactional one.
+    pub fn mark_sequence_restarted(&mut self, object_id: u64) {
+        self.restarted_sequences.insert(object_id);
+    }
+
+    #[must_use]
+    pub fn schema_write_collections(&self) -> Vec<String> {
+        let prefix = Midge::schema_collection_prefix();
+        self.changes
+            .keys()
+            .filter_map(|key| crate::adapter::key_encoding::utf8_suffix_after_prefix(key, &prefix))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn drops_collection(&self, collection: &str, default_database: &str) -> bool {
+        let canonical = match parse_name(collection) {
+            Ok(ParsedName::Unqualified(name)) => {
+                canonical_relation_name(default_database, crate::catalog::DEFAULT_SCHEMA, &name)
+            }
+            Ok(ParsedName::SchemaQualified { schema, name }) => {
+                if is_system_schema(&schema) {
+                    format!("{schema}.{name}")
+                } else {
+                    canonical_relation_name(default_database, &schema, &name)
+                }
+            }
+            Ok(ParsedName::DatabaseQualified {
+                database,
+                schema,
+                name,
+            }) => canonical_relation_name(&database, &schema, &name),
+            Err(_) => collection.to_string(),
+        };
+        [
+            Midge::collection_schema_key(&canonical),
+            Midge::row_schema_key(&canonical),
+        ]
+        .iter()
+        .any(|key| {
+            self.changes
+                .get(key)
+                .is_some_and(|change| change.value.is_none())
+        })
+    }
+
+    ///
+    /// # Errors
+    /// Returns an error if cursor metadata cannot be decoded, admitted, or prepared.
+    pub fn with_sequence_cursors(
+        mut self,
+        controls: &crate::adapter::StorageRequestContext<'_>,
+    ) -> Result<
+        (
+            Self,
+            Vec<crate::adapter::QueryMemoryReservation>,
+            crate::adapter::QueryMemoryReservation,
+        ),
+        CassieError,
+    > {
+        let (leases, directory) = self.merge_sequence_cursors(controls)?;
+        Ok((self, leases, directory))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ExpectedStorageValue {
+    Untracked,
+    Missing,
+    Present(Vec<u8>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StorageMutation {
+    pub(crate) value: Option<Vec<u8>>,
+    pub(crate) ttl_seconds: Option<u64>,
+    /// The value observed before this transaction first changed the key.
+    pub(crate) expected: ExpectedStorageValue,
+}
+
+#[derive(Clone)]
+pub(super) struct ActiveStorageScope {
+    pub(super) midge_identity: usize,
+    pub(super) family_id: cntryl_midge::ColumnFamilyId,
+    pub(super) overlay: Arc<Mutex<StorageOverlay>>,
+    pub(super) stage_writes: bool,
+}
+
+thread_local! {
+    pub(super) static ACTIVE_STORAGE_SCOPE: RefCell<Option<ActiveStorageScope>> = const { RefCell::new(None) };
+}
+
+pub struct StorageScopeGuard {
+    previous: Option<ActiveStorageScope>,
+    _thread: PhantomData<Rc<()>>,
+}
+
+impl StorageScopeGuard {
+    pub(super) fn enter(scope: ActiveStorageScope) -> Self {
+        let previous = ACTIVE_STORAGE_SCOPE.with(|current| current.replace(Some(scope)));
+        Self {
+            previous,
+            _thread: PhantomData,
+        }
+    }
+}
+
+impl Drop for StorageScopeGuard {
+    fn drop(&mut self) {
+        ACTIVE_STORAGE_SCOPE.with(|current| current.replace(self.previous.take()));
+    }
+}

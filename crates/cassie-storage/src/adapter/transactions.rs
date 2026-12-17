@@ -3,16 +3,10 @@ use super::{
     collect_scan, CassieError, ColumnFamilyHandle, FamilyScope, Midge, Query, RawStorageEntry,
     StorageFamily, TransactionMode, WriteOptions, DEFAULT_FAMILY_NAME,
 };
-use crate::catalog::{
-    canonical_relation_name, is_system_schema, parse_name, relation_database_name,
-    schema_database_name, ParsedName,
-};
+use crate::catalog::{relation_database_name, schema_database_name};
 use cntryl_midge::ConflictPolicy;
 use parking_lot::Mutex;
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::marker::PhantomData;
-use std::rc::Rc;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "storage-test-hooks"))]
@@ -72,165 +66,16 @@ mod truncate_generations;
 pub use mutation_error::AdapterMutationError;
 pub use sequence_owner::PreparedSequenceCursorMetadata;
 
+#[path = "transactions/storage_overlay.rs"]
+mod storage_overlay;
+use storage_overlay::{ActiveStorageScope, ACTIVE_STORAGE_SCOPE};
+pub(crate) use storage_overlay::{ExpectedStorageValue, StorageMutation};
+pub use storage_overlay::{StorageOverlay, StorageScopeGuard};
+
 #[path = "transactions/row_fence/mod.rs"]
 mod row_fence;
 pub(super) use row_fence::admitted_row_keys;
 pub use row_fence::RetainedRowFence;
-
-#[derive(Debug, Clone, Default)]
-pub struct StorageOverlay {
-    pub(crate) changes: BTreeMap<Vec<u8>, StorageMutation>,
-    pub(crate) ranges: BTreeSet<(Vec<u8>, Vec<u8>)>,
-    sequence_cursors: Arc<sequence_owner::SequenceOwner>,
-    sequence_epochs: Option<Arc<sequence_owner::EpochSelections>>,
-    sequence_fork: Option<Arc<sequence_owner::SequenceForkLease>>,
-    /// Published sequences whose cursor this transaction restarted. They are
-    /// allocated from the staged cursor until COMMIT publishes it (#1302).
-    restarted_sequences: std::collections::BTreeSet<u64>,
-    /// Write generation of each table a pending `TRUNCATE` cleared (#1921).
-    truncate_generations: BTreeMap<String, u64>,
-}
-
-impl PartialEq for StorageOverlay {
-    fn eq(&self, other: &Self) -> bool {
-        self.changes == other.changes
-            && self.ranges == other.ranges
-            && self.restarted_sequences == other.restarted_sequences
-            && self.truncate_generations == other.truncate_generations
-            && self.sequence_epochs.as_deref().map(|owner| &owner.epochs)
-                == other.sequence_epochs.as_deref().map(|owner| &owner.epochs)
-    }
-}
-impl Eq for StorageOverlay {}
-
-impl StorageOverlay {
-    #[must_use]
-    pub fn has_changes(&self) -> bool {
-        !self.changes.is_empty() || !self.ranges.is_empty()
-    }
-
-    pub fn stage_ranges(&mut self, ranges: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>) {
-        for (start, end) in ranges {
-            self.changes.retain(|key, _| {
-                key.as_slice() < start.as_slice() || key.as_slice() >= end.as_slice()
-            });
-            self.ranges.insert((start, end));
-        }
-    }
-
-    /// Routes later allocations of a restarted published sequence through the
-    /// transaction's staged cursor instead of the native, non-transactional one.
-    pub fn mark_sequence_restarted(&mut self, object_id: u64) {
-        self.restarted_sequences.insert(object_id);
-    }
-
-    #[must_use]
-    pub fn schema_write_collections(&self) -> Vec<String> {
-        let prefix = Midge::schema_collection_prefix();
-        self.changes
-            .keys()
-            .filter_map(|key| super::key_encoding::utf8_suffix_after_prefix(key, &prefix))
-            .collect()
-    }
-
-    #[must_use]
-    pub fn drops_collection(&self, collection: &str, default_database: &str) -> bool {
-        let canonical = match parse_name(collection) {
-            Ok(ParsedName::Unqualified(name)) => {
-                canonical_relation_name(default_database, crate::catalog::DEFAULT_SCHEMA, &name)
-            }
-            Ok(ParsedName::SchemaQualified { schema, name }) => {
-                if is_system_schema(&schema) {
-                    format!("{schema}.{name}")
-                } else {
-                    canonical_relation_name(default_database, &schema, &name)
-                }
-            }
-            Ok(ParsedName::DatabaseQualified {
-                database,
-                schema,
-                name,
-            }) => canonical_relation_name(&database, &schema, &name),
-            Err(_) => collection.to_string(),
-        };
-        [
-            Midge::collection_schema_key(&canonical),
-            Midge::row_schema_key(&canonical),
-        ]
-        .iter()
-        .any(|key| {
-            self.changes
-                .get(key)
-                .is_some_and(|change| change.value.is_none())
-        })
-    }
-
-    ///
-    /// # Errors
-    /// Returns an error if cursor metadata cannot be decoded, admitted, or prepared.
-    pub fn with_sequence_cursors(
-        mut self,
-        controls: &crate::adapter::StorageRequestContext<'_>,
-    ) -> Result<
-        (
-            Self,
-            Vec<crate::adapter::QueryMemoryReservation>,
-            crate::adapter::QueryMemoryReservation,
-        ),
-        CassieError,
-    > {
-        let (leases, directory) = self.merge_sequence_cursors(controls)?;
-        Ok((self, leases, directory))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ExpectedStorageValue {
-    Untracked,
-    Missing,
-    Present(Vec<u8>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StorageMutation {
-    pub(crate) value: Option<Vec<u8>>,
-    pub(crate) ttl_seconds: Option<u64>,
-    /// The value observed before this transaction first changed the key.
-    pub(crate) expected: ExpectedStorageValue,
-}
-
-#[derive(Clone)]
-struct ActiveStorageScope {
-    midge_identity: usize,
-    family_id: cntryl_midge::ColumnFamilyId,
-    overlay: Arc<Mutex<StorageOverlay>>,
-    stage_writes: bool,
-}
-
-thread_local! {
-    static ACTIVE_STORAGE_SCOPE: RefCell<Option<ActiveStorageScope>> = const { RefCell::new(None) };
-}
-
-pub struct StorageScopeGuard {
-    previous: Option<ActiveStorageScope>,
-    _thread: PhantomData<Rc<()>>,
-}
-
-impl StorageScopeGuard {
-    fn enter(scope: ActiveStorageScope) -> Self {
-        let previous = ACTIVE_STORAGE_SCOPE.with(|current| current.replace(Some(scope)));
-        Self {
-            previous,
-            _thread: PhantomData,
-        }
-    }
-}
-
-impl Drop for StorageScopeGuard {
-    fn drop(&mut self) {
-        ACTIVE_STORAGE_SCOPE.with(|current| current.replace(self.previous.take()));
-    }
-}
 
 pub struct AdapterTransaction {
     inner: Option<cntryl_midge::Transaction>,
@@ -240,8 +85,11 @@ pub struct AdapterTransaction {
     local_changes: BTreeMap<Vec<u8>, StorageMutation>,
     publication: Option<Arc<DatabasePublication>>,
     row_keys: Option<super::publication::MutationKeys>,
-    /// A range delete here may have removed heap rows of any relation.
+    /// A range delete here may have removed heap rows or scalar index
+    /// entries of any relation.
     heap_ranges: bool,
+    /// Relations whose scalar index entries this transaction wrote.
+    index_relations: Vec<u64>,
     /// The publication epoch whose committed heap this read-only snapshot
     /// holds exactly, when known.
     heap_epoch: Option<u64>,
@@ -268,6 +116,7 @@ impl AdapterTransaction {
             publication: None,
             row_keys: None,
             heap_ranges: false,
+            index_relations: Vec::new(),
             heap_epoch: None,
             value_hooks,
         }
@@ -289,6 +138,7 @@ impl AdapterTransaction {
             publication: None,
             row_keys: None,
             heap_ranges: false,
+            index_relations: Vec::new(),
             heap_epoch: None,
             value_hooks,
         }
@@ -369,7 +219,8 @@ impl AdapterTransaction {
         self.inner_mut()
             .delete_range(start_key.clone(), end_key.clone())
             .map_err(AdapterMutationError::Native)?;
-        self.heap_ranges |= super::key_encoding::range_may_hold_heap_rows(&start_key, &end_key);
+        self.heap_ranges |= super::key_encoding::range_may_hold_heap_rows(&start_key, &end_key)
+            || super::key_encoding::range_may_hold_scalar_index_entries(&start_key, &end_key);
         if self.stage_writes {
             if let Some(overlay) = &self.overlay {
                 overlay.lock().ranges.insert((start_key, end_key));
@@ -396,6 +247,7 @@ impl AdapterTransaction {
         self.inner_mut()
             .put(key.clone(), value.clone(), ttl_seconds)?;
         self.install_row_mutation(row_key);
+        self.record_index_write(&key);
         if self.stage_writes {
             self.record_change(key, Some(value), ttl_seconds, expected);
         }
@@ -414,6 +266,7 @@ impl AdapterTransaction {
         };
         self.inner_mut().delete(key.clone())?;
         self.install_row_mutation(row_key);
+        self.record_index_write(&key);
         if self.stage_writes {
             self.record_change(key, None, None, expected);
         }
@@ -439,6 +292,16 @@ impl AdapterTransaction {
             .as_mut()
             .expect("prepared key log")
             .prepare(key)
+    }
+
+    /// Index entries are cached by probe (`scalar_indexes/probe_cache.rs`),
+    /// so a write to one changes its relation like a heap row write does.
+    fn record_index_write(&mut self, key: &[u8]) {
+        if let Some(relation) = super::key_encoding::scalar_index_relation(key) {
+            if !self.index_relations.contains(&relation) {
+                self.index_relations.push(relation);
+            }
+        }
     }
 
     fn install_row_mutation(&mut self, key: Option<super::publication::PreparedKey>) {
@@ -542,6 +405,7 @@ impl AdapterTransaction {
             return Ok(());
         }
         let heap_ranges = self.heap_ranges;
+        let index_relations = self.index_relations;
         let submit = || {
             commit_native_transaction(
                 inner,
@@ -552,7 +416,7 @@ impl AdapterTransaction {
         };
         if let Some(publication) = self.publication {
             if let Some(keys) = self.row_keys {
-                publication.publish_rows_current(keys, heap_ranges, || {
+                publication.publish_rows_current(keys, heap_ranges, &index_relations, || {
                     #[cfg(all(
                         feature = "replay-benchmark-observation",
                         any(test, feature = "storage-test-hooks")
@@ -570,7 +434,7 @@ impl AdapterTransaction {
                     }
                 })
             } else {
-                publication.publish_current(heap_ranges, submit)
+                publication.publish_current(heap_ranges, &index_relations, submit)
             }
         } else {
             submit().map_err(AdapterCommitError::Native)

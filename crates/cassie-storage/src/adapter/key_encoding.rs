@@ -21,6 +21,7 @@ mod role_object_grants;
 mod row_history;
 pub(super) use row_history::{
     heap_row_relation, is_authoritative_row_key, is_heap_row_space_key, range_may_hold_heap_rows,
+    range_may_hold_scalar_index_entries, scalar_index_relation,
 };
 #[path = "key_encoding/time_series.rs"]
 mod time_series;

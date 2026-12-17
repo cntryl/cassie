@@ -1,5 +1,6 @@
 //! A repeated indexed join reads its rows through the row cache and returns
-//! the same rows, and a write between runs is visible to the next run.
+//! the same rows, its index probes through the index probe cache, and a
+//! write between runs is visible to the next run.
 use cassie_bench_support::application_statements::{SCHEMA, STATEMENTS};
 
 use crate::app::{Cassie, CassieSession};
@@ -84,6 +85,87 @@ fn should_read_a_renamed_user_after_a_cached_run() {
         vec![
             Value::String("ada".into()),
             Value::String("bea".into()),
+            Value::String("cy".into())
+        ]
+    );
+}
+
+#[test]
+fn should_serve_repeated_join_probes_from_the_index_probe_cache() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let first = names(&cassie, &session);
+    let before = cassie.midge.index_probe_cache_metrics().hits;
+
+    // Act
+    let second = names(&cassie, &session);
+
+    // Assert
+    assert_eq!(second, first);
+    assert!(cassie.midge.index_probe_cache_metrics().hits > before);
+}
+
+#[test]
+fn should_read_a_new_membership_after_cached_probes() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let _ = names(&cassie, &session);
+    let _ = names(&cassie, &session);
+    cassie
+        .execute_sql(&session, "INSERT INTO rbac_users VALUES (4, 'dee')", vec![])
+        .expect("user");
+    cassie
+        .execute_sql(
+            &session,
+            "INSERT INTO rbac_memberships VALUES (4, 2)",
+            vec![],
+        )
+        .expect("membership");
+    cassie
+        .execute_sql(
+            &session,
+            "DELETE FROM rbac_memberships WHERE user_id = 1",
+            vec![],
+        )
+        .expect("removed membership");
+
+    // Act
+    let after = names(&cassie, &session);
+
+    // Assert
+    assert_eq!(
+        after,
+        vec![
+            Value::String("bob".into()),
+            Value::String("cy".into()),
+            Value::String("dee".into())
+        ]
+    );
+}
+
+#[test]
+fn should_read_the_rebuilt_index_after_cached_probes() {
+    // Arrange
+    let (cassie, session) = fixture();
+    let _ = names(&cassie, &session);
+    let _ = names(&cassie, &session);
+    for sql in [
+        "DROP INDEX rbac_memberships_group_idx",
+        "INSERT INTO rbac_memberships VALUES (2, 2)",
+        "CREATE INDEX rbac_memberships_group_idx ON rbac_memberships (group_id)",
+    ] {
+        cassie.execute_sql(&session, sql, vec![]).expect("rebuild");
+    }
+
+    // Act
+    let after = names(&cassie, &session);
+
+    // Assert
+    assert_eq!(
+        after,
+        vec![
+            Value::String("ada".into()),
+            Value::String("bob".into()),
             Value::String("cy".into())
         ]
     );

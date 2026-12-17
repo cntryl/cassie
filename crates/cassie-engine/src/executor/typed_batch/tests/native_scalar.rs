@@ -44,7 +44,7 @@ fn list(expr: Expr, values: Vec<Expr>, negated: bool) -> Expr {
     }
 }
 
-fn expressions() -> Vec<Expr> {
+pub(super) fn expressions() -> Vec<Expr> {
     use IntegerOperation::{Add, Mul, Sub};
     use IntegerWidth::{I32, I64};
     let revenue = || binary(column("t"), BinaryOp::Eq, text("revenue"));
@@ -296,7 +296,7 @@ fn should_read_the_same_columns_through_per_batch_bound_references() {
     }
 }
 
-fn expressions_over_two_columns() -> Vec<Expr> {
+pub(super) fn expressions_over_two_columns() -> Vec<Expr> {
     use IntegerOperation::{Add, Mul};
     use IntegerWidth::I64;
     vec![

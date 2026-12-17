@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::mem::size_of;
 use std::sync::Arc;
 
+use super::bound::{self, Bound};
 use super::capability::{self, Capability};
 use super::scalar::Environment;
 use super::{
@@ -68,16 +69,18 @@ impl TypedBatch {
                 selection: Some(Arc::new(super::admitted(positions, memory))),
             });
         }
+        let bound_memory = if native && self.len() > 0 {
+            Some(bound::admit(controls, expression)?)
+        } else {
+            None
+        };
+        let bound = bound_memory
+            .as_ref()
+            .map(|_| Bound::bind(expression, self, params, &date_literals));
         for lane in 0..self.len() {
             check_lane_controls(controls, lane)?;
-            let selected = if native {
-                truth(native_value_with_date_literals(
-                    self,
-                    lane,
-                    expression,
-                    params,
-                    &date_literals,
-                )?)?
+            let selected = if let Some(bound) = &bound {
+                truth(bound.eval(self, lane)?)?
             } else {
                 let value = env.evaluate(self, lane, expression)?;
                 truth(Cell::Scalar(value.get()))?
@@ -87,6 +90,8 @@ impl TypedBatch {
             }
         }
         let selection = super::admitted(positions, memory);
+        drop(bound);
+        drop(bound_memory);
         drop(date_literals);
         drop(literal_memory);
         Ok(Self {
@@ -199,11 +204,18 @@ impl TypedBatch {
         let mut values = Vec::with_capacity(self.len());
         let native = capability::expression(expr, self.schema(), params) == Capability::NativeTyped;
         let (date_literals, literal_memory) = prepared_date_literals(controls, expr, self, native)?;
+        let bound_memory = if native && self.len() > 0 {
+            Some(bound::admit(controls, expr)?)
+        } else {
+            None
+        };
+        let bound = bound_memory
+            .as_ref()
+            .map(|_| Bound::bind(expr, self, params, &date_literals));
         for lane in 0..self.len() {
             check_lane_controls(controls, lane)?;
-            if native {
-                let value =
-                    native_value_with_date_literals(self, lane, expr, params, &date_literals)?;
+            if let Some(bound) = &bound {
+                let value = bound.eval(self, lane)?;
                 memory.try_grow(super::scalar::cell_heap(value)?)?;
                 values.push(value.to_owned());
             } else {
@@ -212,6 +224,8 @@ impl TypedBatch {
                 values.push(value.get().clone());
             }
         }
+        drop(bound);
+        drop(bound_memory);
         drop(date_literals);
         drop(literal_memory);
         let column = Column::from_values(controls, type_owner.get(), &values)?;
@@ -232,11 +246,14 @@ impl TypedBatch {
             return Ok(false);
         }
         let (date_literals, literal_memory) = prepared_date_literals(controls, expr, self, true)?;
-        for lane in 0..self.len() {
-            visit(
-                lane,
-                native_value_with_date_literals(self, lane, expr, params, &date_literals)?,
-            )?;
+        if self.len() > 0 {
+            let bound_memory = bound::admit(controls, expr)?;
+            let bound = Bound::bind(expr, self, params, &date_literals);
+            for lane in 0..self.len() {
+                visit(lane, bound.eval(self, lane)?)?;
+            }
+            drop(bound);
+            drop(bound_memory);
         }
         drop(date_literals);
         drop(literal_memory);
@@ -256,8 +273,20 @@ impl TypedBatch {
     }
 }
 
+/// One lane of `expr` as the bound evaluator answers it.
 #[cfg(test)]
 pub(super) fn native_value<'a>(
+    batch: &'a TypedBatch,
+    lane: usize,
+    expr: &'a Expr,
+    params: &'a [Value],
+) -> Result<Cell<'a>, QueryError> {
+    super::bound::Bound::bind(expr, batch, params, &UNPREPARED).eval(batch, lane)
+}
+
+/// One lane of `expr` as the per-lane interpreter answers it.
+#[cfg(test)]
+pub(super) fn interpreted_value<'a>(
     batch: &'a TypedBatch,
     lane: usize,
     expr: &'a Expr,
@@ -266,7 +295,7 @@ pub(super) fn native_value<'a>(
     native_value_with_date_literals(batch, lane, expr, params, &UNPREPARED)
 }
 
-fn native_value_with_date_literals<'a>(
+pub(super) fn native_value_with_date_literals<'a>(
     batch: &'a TypedBatch,
     lane: usize,
     expr: &'a Expr,
@@ -327,18 +356,7 @@ fn native_value_with_date_literals<'a>(
         Expr::Binary { left, op, right } => {
             let left = native_value_with_date_literals(batch, lane, left, params, date_literals)?;
             let right = native_value_with_date_literals(batch, lane, right, params, date_literals)?;
-            match op {
-                BinaryOp::Integer { operation, width } => {
-                    super::native_scalar::integer_arithmetic(*operation, *width, left, right)
-                }
-                BinaryOp::Eq | BinaryOp::NotEq
-                    if super::native_scalar::is_text_cell(left)
-                        || super::native_scalar::is_text_cell(right) =>
-                {
-                    super::native_scalar::text_equality(matches!(op, BinaryOp::NotEq), left, right)
-                }
-                _ => native_binary(op, left, right),
-            }
+            native_operator(op, left, right)
         }
         Expr::Case {
             operand: None,
@@ -374,6 +392,26 @@ fn native_value_with_date_literals<'a>(
     }
 }
 
+/// One non-logical binary operator over two evaluated operands.
+pub(super) fn native_operator<'a>(
+    op: &BinaryOp,
+    left: Cell<'a>,
+    right: Cell<'a>,
+) -> Result<Cell<'a>, QueryError> {
+    match op {
+        BinaryOp::Integer { operation, width } => {
+            super::native_scalar::integer_arithmetic(*operation, *width, left, right)
+        }
+        BinaryOp::Eq | BinaryOp::NotEq
+            if super::native_scalar::is_text_cell(left)
+                || super::native_scalar::is_text_cell(right) =>
+        {
+            super::native_scalar::text_equality(matches!(op, BinaryOp::NotEq), left, right)
+        }
+        _ => native_binary(op, left, right),
+    }
+}
+
 fn native_column<'a>(
     batch: &'a TypedBatch,
     name: &str,
@@ -401,7 +439,7 @@ fn native_logical<'a>(
     native_binary(op, left, right)
 }
 
-fn native_binary<'a>(
+pub(super) fn native_binary<'a>(
     op: &BinaryOp,
     left: Cell<'a>,
     right: Cell<'a>,
@@ -455,13 +493,13 @@ pub(super) struct Prepared {
 }
 
 #[cfg(test)]
-static UNPREPARED: Prepared = Prepared {
+pub(super) static UNPREPARED: Prepared = Prepared {
     literals: Vec::new(),
     columns: Vec::new(),
 };
 
 impl Prepared {
-    fn column(&self, expr: &Expr) -> Option<usize> {
+    pub(super) fn column(&self, expr: &Expr) -> Option<usize> {
         let identity = std::ptr::from_ref(expr) as usize;
         self.columns
             .binary_search_by_key(&identity, |(key, _)| *key)
@@ -470,7 +508,10 @@ impl Prepared {
     }
 }
 
-fn prepared_date_literal<'a>(expr: &Expr, date_literals: &'a Prepared) -> Option<Cell<'a>> {
+pub(super) fn prepared_date_literal<'a>(
+    expr: &Expr,
+    date_literals: &'a Prepared,
+) -> Option<Cell<'a>> {
     let identity = std::ptr::from_ref(expr) as usize;
     let literals = &date_literals.literals;
     literals
@@ -577,11 +618,11 @@ fn date_day(value: Cell<'_>) -> Option<i32> {
     }
 }
 
-fn is_null(value: Cell<'_>) -> bool {
+pub(super) fn is_null(value: Cell<'_>) -> bool {
     matches!(value, Cell::Null | Cell::Scalar(Value::Null))
 }
 
-fn truth(value: Cell<'_>) -> Result<Option<bool>, QueryError> {
+pub(super) fn truth(value: Cell<'_>) -> Result<Option<bool>, QueryError> {
     match value {
         Cell::Null | Cell::Scalar(Value::Null) => Ok(None),
         Cell::Boolean(value) => Ok(Some(value)),

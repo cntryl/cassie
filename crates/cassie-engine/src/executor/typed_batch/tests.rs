@@ -25,6 +25,9 @@ mod integer_filter;
 #[path = "tests/native_scalar.rs"]
 mod native_scalar;
 
+#[path = "tests/bound.rs"]
+mod bound;
+
 use super::TypedBatch;
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;

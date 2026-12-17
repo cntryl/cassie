@@ -19,6 +19,7 @@ mod integer_lanes;
 pub(crate) mod join;
 mod native_scalar;
 mod operations;
+pub(crate) use operations::ChunkVisit;
 pub(crate) mod relational;
 pub(crate) mod relational_diagnostics;
 pub(crate) mod row_bridge;

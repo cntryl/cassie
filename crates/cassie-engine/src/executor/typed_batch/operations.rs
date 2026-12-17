@@ -260,6 +260,57 @@ impl TypedBatch {
         Ok(true)
     }
 
+    /// [`Self::visit_native`] for a consumer that only needs the integers: an
+    /// expression whose shape has a chunked form is answered a chunk of lanes
+    /// at a time and `visit` gets each chunk, in lane order. Any lane
+    /// the chunks cannot answer (the shape has no chunked form, or a chunk
+    /// would raise an error) goes to `visit` as a lane with the lane
+    /// evaluator's answer, NULLs included, so the lane evaluator raises that
+    /// lane's error. `false` means the expression is not native and nothing
+    /// was visited.
+    ///
+    /// # Errors
+    /// Interruption, memory limits, or the first error a visitor returns.
+    pub(crate) fn visit_integer_chunks(
+        &self,
+        controls: &QueryExecutionControls,
+        expr: &Expr,
+        params: &[Value],
+        mut visit: impl FnMut(ChunkVisit<'_>) -> Result<(), QueryError>,
+    ) -> Result<bool, QueryError> {
+        if capability::expression(expr, self.schema(), params) != Capability::NativeTyped {
+            return Ok(false);
+        }
+        if self.len() == 0 {
+            return Ok(true);
+        }
+        let (date_literals, _literal_memory) = prepared_date_literals(controls, expr, self, true)?;
+        let _bound_memory = bound::admit(controls, expr)?;
+        let bound = Bound::bind(expr, self, params, &date_literals);
+        let mut start = 0;
+        if bound.is_chunked() {
+            let _vector_memory = bound::admit_vectors(controls, expr)?;
+            while start < self.len() {
+                super::check_lane_controls(controls, start)?;
+                let answered = bound::Chunk::new(self, start)
+                    .and_then(|chunk| bound.vector(&chunk).map(|vector| (chunk, vector)))
+                    .and_then(|(chunk, vector)| vector.integers(chunk.len()));
+                let Some((values, valid)) = answered else {
+                    break;
+                };
+                visit(ChunkVisit::Chunk {
+                    values: &values,
+                    valid: &valid,
+                })?;
+                start += bound::CHUNK;
+            }
+        }
+        for lane in start..self.len() {
+            visit(ChunkVisit::Lane(lane, bound.eval(self, lane)?))?;
+        }
+        Ok(true)
+    }
+
     fn project_column(
         &self,
         controls: &QueryExecutionControls,
@@ -393,6 +444,17 @@ pub(super) fn native_value_with_date_literals<'a>(
 }
 
 /// One non-logical binary operator over two evaluated operands.
+/// What [`TypedBatch::visit_integer_chunks`] hands its visitor.
+pub(crate) enum ChunkVisit<'a> {
+    /// The values a chunk answered, with `valid` false for a NULL.
+    Chunk {
+        values: &'a [i64],
+        valid: &'a [bool],
+    },
+    /// The lane evaluator's answer for one lane.
+    Lane(usize, Cell<'a>),
+}
+
 pub(super) fn native_operator<'a>(
     op: &BinaryOp,
     left: Cell<'a>,

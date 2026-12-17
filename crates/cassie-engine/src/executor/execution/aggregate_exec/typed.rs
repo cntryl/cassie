@@ -6,7 +6,9 @@ use crate::app::{Cassie, CassieSession};
 use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan;
-use crate::executor::typed_batch::{check_controls, check_lane_controls, Cell, TypedBatch};
+use crate::executor::typed_batch::{
+    check_controls, check_lane_controls, Cell, ChunkVisit, TypedBatch,
+};
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{Expr, QuerySource, SelectItem};
@@ -223,6 +225,12 @@ fn consume_spec(
         batch
     };
     if let Some(expression) = spec.expression.as_ref() {
+        if spec.distinct.is_none()
+            && !controls.pauses_aggregate_input()
+            && consume_expression_chunks(&mut spec.state, input, expression, params, controls)?
+        {
+            return check_controls(controls);
+        }
         let (state, distinct) = (&mut spec.state, &mut spec.distinct);
         let native = input.visit_native(controls, expression, params, |lane, cell| {
             check_lane_controls(controls, lane)?;
@@ -276,6 +284,59 @@ fn consume_spec(
     }
     check_controls(controls)?;
     Ok(())
+}
+
+/// Folds a COUNT, SUM or AVG of an expression, a chunk of lanes at a time
+/// where its shape allows. `false` leaves the state untouched for the
+/// non-native paths.
+fn consume_expression_chunks(
+    state: &mut State,
+    batch: &TypedBatch,
+    expression: &Expr,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+) -> Result<bool, QueryError> {
+    if matches!(state, State::Boolean(_) | State::MinMax { .. }) {
+        return Ok(false);
+    }
+    batch.visit_integer_chunks(controls, expression, params, |visit| match visit {
+        ChunkVisit::Chunk { values, valid } => match &mut *state {
+            State::Count(count) => {
+                let valid = i64::try_from(valid.iter().filter(|valid| **valid).count())
+                    .map_err(|_| count_overflow())?;
+                *count = count.checked_add(valid).ok_or_else(count_overflow)?;
+                Ok(())
+            }
+            State::Sum { sum, seen } => {
+                for (value, valid) in values.iter().zip(valid) {
+                    if *valid {
+                        sum.add_int(*value);
+                        *seen = true;
+                    }
+                }
+                Ok(())
+            }
+            State::Avg { sum, count } => {
+                let mut valid_count = 0_usize;
+                for (value, valid) in values.iter().zip(valid) {
+                    if *valid {
+                        sum.add_int(*value);
+                        valid_count += 1;
+                    }
+                }
+                *count = count.checked_add(valid_count).ok_or_else(count_overflow)?;
+                Ok(())
+            }
+            State::Boolean(_) | State::MinMax { .. } => Err(QueryError::General(
+                "chunked aggregate state is not an integer fold".to_owned(),
+            )),
+        },
+        ChunkVisit::Lane(lane, cell) => {
+            check_lane_controls(controls, lane)?;
+            state.update(cell)?;
+            check_lane_controls(controls, lane.saturating_add(1))
+        }
+    })
 }
 
 /// Folds a COUNT, SUM or AVG of stored integers without per-lane cell

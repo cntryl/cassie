@@ -328,6 +328,19 @@ per-lane node and raises that error lazily, as the interpreter does.
 `should_fuse_a_dictionary_column_with_nulls_and_answer_like_the_interpreter`
 compare both with the interpreter lane by lane.
 
+An aggregate over an integer expression is folded a chunk of 1,024 lanes at a
+time when every node of its bound tree has a chunked form (`bound/vector.rs`):
+stored integer lanes, constants, integer arithmetic, integer comparisons,
+`AND`/`OR`/`NOT`/`IS NULL`, `CASE` and dictionary tables. Each node answers its
+chunk as typed vectors, so no `Cell` is built per lane. A chunk is evaluated
+eagerly, which is why only forms that cannot raise a lazy error qualify and
+why a chunk whose arithmetic would raise a range error declines: the lane
+evaluator then answers that chunk's lanes, from the chunk's first lane, and
+raises the error as before. A chunked fold never runs under a test pause
+(`pauses_aggregate_input`) or for `DISTINCT`, and checks cancellation once per
+chunk. `should_visit_integer_chunks_like_the_interpreter` compares every form
+with the interpreter lane by lane.
+
 **Direction for the next kernels.** Jev selected in-house kernels over
 `arrow-rs` for the column-at-a-time work: integer-width overflow,
 three-valued logic, NUMERIC as a value and DATE literal handling already

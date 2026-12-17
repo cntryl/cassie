@@ -400,7 +400,9 @@ impl DatabasePublication {
     }
 
     /// Publishes a commit without row writes; `heap_ranges` when it deleted
-    /// key ranges, which may hold any relation's rows.
+    /// key ranges, which may hold any relation's rows. The commit still
+    /// advances the family's epoch: snapshots at one epoch hold one committed
+    /// state, metadata included (see `metadata_cache.rs`).
     pub(super) fn publish_current(
         &self,
         heap_ranges: bool,
@@ -410,7 +412,7 @@ impl DatabasePublication {
         self.publish_with_wait_observer(
             controls.as_ref(),
             || {
-                let _in_flight = heap_ranges.then(|| self.epochs.begin([HeapChange::Family]));
+                let _in_flight = self.epochs.begin(heap_ranges.then_some(HeapChange::Family));
                 operation()
             },
             observe_publication_boundary,

@@ -722,6 +722,8 @@ impl Midge {
             if let Some(handle) = self.engine.get_column_family(name) {
                 // Only unpublished families or logically verified empty databases reach here.
                 self.publication.ensure_recovered()?;
+                // A later family may reuse this id: stop vouching for snapshots of it.
+                self.publication.epochs(handle.id()).disable();
                 self.publication
                     .observe_native(
                         self.engine

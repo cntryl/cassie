@@ -705,18 +705,18 @@ impl Midge {
         tx: &crate::adapter::AdapterTransaction,
         name: &str,
     ) -> Result<Option<CollectionMeta>, CassieError> {
-        let Some(raw) = tx
-            .get(&Self::collection_metadata_key(name))
-            .map_err(CassieError::from)?
-        else {
-            return Ok(None);
-        };
-        let mut metadata: CollectionMeta =
-            super::schema_cleanup::guard_decode::decode_owned(&raw, |raw| {
+        let Some(mut metadata) = super::metadata_cache::read_owned::<CollectionMeta>(
+            tx,
+            &Self::collection_metadata_key(name),
+            |raw| {
                 serde_json::from_slice(raw).map_err(|error| {
                     CassieError::Parse(format!("invalid collection metadata: {error}"))
                 })
-            })?;
+            },
+        )?
+        else {
+            return Ok(None);
+        };
         metadata.name = name.to_string();
         Ok(Some(metadata))
     }

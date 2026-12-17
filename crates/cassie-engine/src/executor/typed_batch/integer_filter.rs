@@ -22,14 +22,28 @@ use crate::types::{DataType, Value};
 pub(super) struct IntegerRange<'a> {
     values: &'a [i64],
     validity: &'a Validity,
+    /// No lane is NULL, so the validity test is skipped.
+    all_valid: bool,
     low: i64,
     high: i64,
     negated: bool,
 }
 
-impl IntegerRange<'_> {
+impl<'a> IntegerRange<'a> {
+    fn new(column: (&'a [i64], &'a Validity), low: i64, high: i64, negated: bool) -> Self {
+        Self {
+            values: column.0,
+            validity: column.1,
+            all_valid: matches!(column.1, Validity::AllValid),
+            low,
+            high,
+            negated,
+        }
+    }
+
+    #[inline]
     fn matches(&self, position: usize) -> bool {
-        if !self.validity.is_valid(position) {
+        if !self.all_valid && !self.validity.is_valid(position) {
             return false;
         }
         let value = self.values[position];
@@ -49,6 +63,7 @@ pub(super) enum IntegerPredicate<'a> {
 }
 
 impl IntegerPredicate<'_> {
+    #[inline]
     fn is_true(&self, position: usize) -> bool {
         match self {
             Self::All(ranges) => ranges.iter().all(|range| range.matches(position)),
@@ -100,6 +115,17 @@ pub(super) fn select(
     controls: &QueryExecutionControls,
     positions: &mut Vec<usize>,
 ) -> Result<(), QueryError> {
+    if selection.is_none() {
+        if let Some((first, second)) = single_ranges(predicate) {
+            for position in 0..len {
+                check_lane_controls(controls, position)?;
+                if first.matches(position) || second.is_some_and(|range| range.matches(position)) {
+                    positions.push(position);
+                }
+            }
+            return Ok(());
+        }
+    }
     match selection {
         None => {
             for position in 0..len {
@@ -119,6 +145,29 @@ pub(super) fn select(
         }
     }
     Ok(())
+}
+
+/// A predicate that is one range, or an `OR` of two single ranges, as the
+/// ranges to test in order.
+fn single_ranges<'p, 'a>(
+    predicate: &'p IntegerPredicate<'a>,
+) -> Option<(&'p IntegerRange<'a>, Option<&'p IntegerRange<'a>>)> {
+    match predicate {
+        IntegerPredicate::All(ranges) => match ranges.as_slice() {
+            [only] => Some((only, None)),
+            _ => None,
+        },
+        IntegerPredicate::Either(left, right) => {
+            let (first, None) = single_ranges(left)? else {
+                return None;
+            };
+            let (second, None) = single_ranges(right)? else {
+                return None;
+            };
+            Some((first, Some(second)))
+        }
+        IntegerPredicate::Both(..) => None,
+    }
 }
 
 fn contains_or(expression: &Expr) -> bool {
@@ -163,13 +212,7 @@ fn collect<'a>(
             let Some((low, high, negated)) = comparison_range(&op, literal) else {
                 return false;
             };
-            ranges.push(IntegerRange {
-                values: column.0,
-                validity: column.1,
-                low,
-                high,
-                negated,
-            });
+            ranges.push(IntegerRange::new(column, low, high, negated));
             true
         }
         Expr::Between {
@@ -189,13 +232,7 @@ fn collect<'a>(
             if *symmetric && low > high {
                 std::mem::swap(&mut low, &mut high);
             }
-            ranges.push(IntegerRange {
-                values: column.0,
-                validity: column.1,
-                low,
-                high,
-                negated: *negated,
-            });
+            ranges.push(IntegerRange::new(column, low, high, *negated));
             true
         }
         _ => false,

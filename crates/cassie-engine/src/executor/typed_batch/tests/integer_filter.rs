@@ -275,3 +275,37 @@ fn should_nest_conjunctions_inside_disjunctions() {
     // Assert
     assert_eq!(lanes, [0, 5]);
 }
+
+#[test]
+fn should_select_over_columns_without_nulls_like_columns_with_nulls() {
+    // Arrange
+    let controls = super::controls();
+    let source = TypedBatch::from_columns(
+        &controls,
+        &[
+            ("day".to_owned(), DataType::BigInt),
+            ("qty".to_owned(), DataType::Int),
+        ],
+        &[
+            (0..8).map(|lane| Value::Int64(lane * 10)).collect(),
+            (0..8).map(Value::Int64).collect(),
+        ],
+        8,
+        None,
+    )
+    .expect("integer source");
+    let single = compare(column("day"), BinaryOp::NotEq, int(30));
+    let either = compare(
+        compare(column("day"), BinaryOp::Gte, int(60)),
+        BinaryOp::Or,
+        compare(column("qty"), BinaryOp::Lt, int(2)),
+    );
+
+    // Act
+    let single_lanes = selected(&source, &single);
+    let either_lanes = selected(&source, &either);
+
+    // Assert
+    assert_eq!(single_lanes, [0, 1, 2, 4, 5, 6, 7]);
+    assert_eq!(either_lanes, [0, 1, 6, 7]);
+}

@@ -668,6 +668,9 @@ mod lanes;
 #[path = "column/view_tests.rs"]
 mod view_tests;
 
+mod resolved;
+pub(super) use resolved::Lanes;
+
 #[cfg(test)]
 #[path = "column/dictionary_tests.rs"]
 mod dictionary_tests;

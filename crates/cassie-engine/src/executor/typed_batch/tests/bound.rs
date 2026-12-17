@@ -193,3 +193,73 @@ fn should_charge_no_bound_tree_to_an_empty_batch() {
     assert!(matches!(visited, Ok(true)));
     drop(pressure);
 }
+
+fn read_all(column: &super::super::column::Column) -> Vec<Result<Value, String>> {
+    (0..column.len())
+        .map(|lane| {
+            column
+                .cell(lane)
+                .map(Cell::to_owned)
+                .map_err(|error| error.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn should_read_resolved_lanes_like_cells() {
+    // Arrange
+    let controls = controls();
+    let integers = (0..32)
+        .map(|lane| Value::Int64(lane * lane - 7))
+        .collect::<Vec<_>>();
+    let kinds = (0..32)
+        .map(|lane| Value::String(["asset", "liability", "equity"][lane % 3].to_owned()))
+        .collect::<Vec<_>>();
+    let direct = super::super::column::Column::from_values(&controls, &DataType::BigInt, &integers)
+        .expect("integers");
+    let text = super::super::column::Column::from_values(&controls, &DataType::Text, &kinds)
+        .expect("text");
+    let positions = [31, 0, 5, 5, 17, 2, 30];
+    let gathered_integers = direct
+        .gather(&controls, &positions)
+        .expect("gathered integers");
+    let gathered_text = text.gather(&controls, &positions).expect("gathered text");
+
+    // Act
+    let columns = [direct, gathered_integers, text, gathered_text];
+    let resolved = columns
+        .iter()
+        .map(|column| {
+            column.lanes().map(|lanes| {
+                (0..column.len())
+                    .map(|lane| {
+                        lanes
+                            .cell(lane)
+                            .map(Cell::to_owned)
+                            .map_err(|e| e.to_string())
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect::<Vec<_>>();
+
+    // Assert
+    for (column, resolved) in columns.iter().zip(&resolved) {
+        assert_eq!(resolved.as_ref(), Some(&read_all(column)));
+    }
+}
+
+#[test]
+fn should_not_resolve_lanes_for_columns_with_nulls() {
+    // Arrange
+    let controls = controls();
+    let values = vec![Value::Int64(1), Value::Null, Value::Int64(3)];
+    let column = super::super::column::Column::from_values(&controls, &DataType::BigInt, &values)
+        .expect("integers with a NULL");
+
+    // Act
+    let lanes = column.lanes();
+
+    // Assert
+    assert!(lanes.is_none());
+}

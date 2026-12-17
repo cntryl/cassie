@@ -21,6 +21,8 @@ use crate::types::Value;
 
 pub(super) enum Bound<'a> {
     Column(usize),
+    /// A column whose views were resolved once; reads skip them.
+    Lanes(Box<super::column::Lanes<'a>>),
     Constant(Cell<'a>),
     Binary {
         op: &'a BinaryOp,
@@ -75,7 +77,7 @@ pub(super) fn admit(
 impl<'a> Bound<'a> {
     pub(super) fn bind(
         expr: &'a Expr,
-        batch: &TypedBatch,
+        batch: &'a TypedBatch,
         params: &'a [Value],
         prepared: &'a Prepared,
     ) -> Self {
@@ -89,7 +91,14 @@ impl<'a> Bound<'a> {
             Expr::Column(name) => prepared
                 .column(expr)
                 .or_else(|| batch.column_index(name))
-                .map_or_else(interpret, Self::Column),
+                .map_or_else(interpret, |index| {
+                    batch
+                        .columns
+                        .get()
+                        .get(index)
+                        .and_then(super::column::Column::lanes)
+                        .map_or(Self::Column(index), |lanes| Self::Lanes(Box::new(lanes)))
+                }),
             Expr::Param(index) => {
                 Self::Constant(params.get(*index).map_or(Cell::Null, Cell::Scalar))
             }
@@ -157,6 +166,7 @@ impl<'a> Bound<'a> {
     pub(super) fn eval(&self, batch: &'a TypedBatch, lane: usize) -> Result<Cell<'a>, QueryError> {
         match self {
             Self::Column(index) => batch.cell(*index, lane),
+            Self::Lanes(lanes) => lanes.cell(batch.position(lane)?),
             Self::Constant(cell) => Ok(*cell),
             Self::Binary { op, left, right } => {
                 let left = left.eval(batch, lane)?;

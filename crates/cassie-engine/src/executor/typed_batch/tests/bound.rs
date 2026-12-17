@@ -765,3 +765,73 @@ fn should_raise_the_lane_error_when_a_later_chunk_declines() {
     assert_eq!(visited.len(), 1_500);
     assert_eq!(chunked, 1_024);
 }
+
+#[test]
+fn should_decline_a_chunk_instead_of_raising_a_guarded_division_error() {
+    // Arrange
+    let controls = controls();
+    let divisors = [
+        Value::Int64(0),
+        Value::Int64(3),
+        Value::Int64(-2),
+        Value::Null,
+    ];
+    let batch = TypedBatch::from_columns(
+        &controls,
+        &[
+            ("i".to_owned(), DataType::BigInt),
+            ("j".to_owned(), DataType::BigInt),
+        ],
+        &[
+            (0..1_500)
+                .map(|lane| Value::Int64(lane * 5 - 400))
+                .collect(),
+            (0..1_500)
+                .map(|lane| divisors[usize::try_from(lane).expect("lane") % 4].clone())
+                .collect(),
+        ],
+        1_500,
+        None,
+    )
+    .expect("columns");
+    let guard = binary(
+        column("j"),
+        crate::sql::ast::BinaryOp::NotEq,
+        Expr::IntegerLiteral(0),
+    );
+    let quotient = binary(
+        column("i"),
+        crate::sql::ast::BinaryOp::Integer {
+            operation: cassie_core::types::IntegerOperation::Div,
+            width: cassie_core::types::IntegerWidth::I64,
+        },
+        column("j"),
+    );
+    let expression = Expr::Case {
+        operand: None,
+        branches: vec![(guard, quotient)],
+        else_expr: Some(Box::new(Expr::IntegerLiteral(0))),
+    };
+
+    // Act
+    let interpreted = (0..batch.len())
+        .map(|lane| {
+            operations::interpreted_value(&batch, lane, &expression, &[]).map(Cell::to_owned)
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .expect("guarded division never divides by zero");
+    let (native, visited, chunked) = collect_chunks(&batch, &controls, &expression);
+
+    // Assert
+    assert_eq!(native, Ok(true));
+    // Eager evaluation reaches `i / 0`, so the chunk declines to the lane
+    // evaluator instead of raising the error the guard prevents.
+    assert_eq!(chunked, 0);
+    assert_eq!(
+        visited,
+        interpreted
+            .into_iter()
+            .filter(|value| !value.is_null())
+            .collect::<Vec<_>>()
+    );
+}

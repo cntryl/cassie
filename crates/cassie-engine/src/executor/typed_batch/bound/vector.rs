@@ -142,45 +142,36 @@ fn table_vector(
     chunk: &Chunk,
 ) -> Option<Vector> {
     let len = chunk.len();
-    let mut cells = Vec::with_capacity(len);
+    let mut integers = Vec::with_capacity(len);
+    let mut booleans = Vec::with_capacity(len);
+    let mut valid = Vec::with_capacity(len);
     for position in &chunk.positions {
-        cells.push(match lanes.slot(*position) {
+        let cell = match lanes.slot(*position) {
             Slot::Code(code) => *results.get(code)?,
             Slot::Null => nulls,
             Slot::Outside => return None,
-        });
-    }
-    match kind {
-        TableKind::Integer => {
-            let valid = cells
-                .iter()
-                .map(|cell| !matches!(cell, Cell::Null))
-                .collect();
-            let values = cells
-                .iter()
-                .map(|cell| {
-                    if let Cell::Integer(value) = cell {
-                        *value
-                    } else {
-                        0
-                    }
-                })
-                .collect();
-            Some(Vector::Int { values, valid })
+        };
+        valid.push(!matches!(cell, Cell::Null));
+        match kind {
+            TableKind::Integer => integers.push(if let Cell::Integer(value) = cell {
+                value
+            } else {
+                0
+            }),
+            TableKind::Boolean => booleans.push(matches!(cell, Cell::Boolean(true))),
+            TableKind::Other => return None,
         }
-        TableKind::Boolean => {
-            let valid = cells
-                .iter()
-                .map(|cell| !matches!(cell, Cell::Null))
-                .collect();
-            let values = cells
-                .iter()
-                .map(|cell| matches!(cell, Cell::Boolean(true)))
-                .collect();
-            Some(Vector::Bool { values, valid })
-        }
-        TableKind::Other => None,
     }
+    Some(match kind {
+        TableKind::Integer => Vector::Int {
+            values: integers,
+            valid,
+        },
+        _ => Vector::Bool {
+            values: booleans,
+            valid,
+        },
+    })
 }
 
 fn operator(op: &BinaryOp, left: Vector, right: Vector, len: usize) -> Option<Vector> {

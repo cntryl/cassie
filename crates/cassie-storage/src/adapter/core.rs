@@ -159,6 +159,8 @@ pub struct Midge {
         super::vector_indexes::VectorIndexMaintenanceMetrics,
     value_hooks: OnceLock<StorageValueHooks>,
     pub(super) lane_cache: super::lane_cache::LaneCache,
+    /// The native commit generation at which a cleanup check last left nothing pending.
+    pub(super) schema_cleanup_clean_generation: AtomicU64,
 }
 
 impl Drop for Midge {
@@ -373,6 +375,8 @@ impl Midge {
                 super::vector_indexes::VectorIndexMaintenanceMetrics::default(),
             value_hooks: OnceLock::new(),
             lane_cache: super::lane_cache::LaneCache::default(),
+            // Below every generation: the first check after opening always scans.
+            schema_cleanup_clean_generation: AtomicU64::new(0),
         })
     }
 

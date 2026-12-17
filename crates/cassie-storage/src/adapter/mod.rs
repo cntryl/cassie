@@ -454,6 +454,7 @@ pub use failure_points::{
 mod fresh_documents;
 mod key_encoding;
 mod lane_cache;
+mod metadata_cache;
 mod row_cache;
 pub use lane_cache::{LaneCacheMetrics, DEFAULT_LANE_CACHE_MAX_BYTES};
 pub use row_cache::{RowCacheMetrics, DEFAULT_ROW_CACHE_MAX_BYTES};
@@ -705,14 +706,7 @@ impl Midge {
         tx: &crate::adapter::AdapterTransaction,
         collection: &str,
     ) -> Result<Option<RowSchema>, CassieError> {
-        let raw = tx
-            .get(&Self::row_schema_key(collection))
-            .map_err(CassieError::from)?;
-        let Some(raw) = raw else {
-            return Ok(None);
-        };
-
-        schema_cleanup::guard_decode::decode_owned(&raw, |raw| {
+        metadata_cache::read_owned(tx, &Self::row_schema_key(collection), |raw| {
             let mut row_schema: RowSchema = serde_json::from_slice(raw).map_err(|error| {
                 CassieError::Parse(format!("invalid row schema for '{collection}': {error}"))
             })?;
@@ -726,7 +720,6 @@ impl Midge {
             }
             Ok(row_schema)
         })
-        .map(Some)
     }
 
     fn save_row_schema_to_tx(

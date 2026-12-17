@@ -98,6 +98,8 @@ Typed heap scans keep a decoded-lane cache, configured by `CASSIE_LANE_CACHE_MAX
 
 Point reads of heap rows, through primary-key and secondary-index lookups, keep a row cache configured by `CASSIE_ROW_CACHE_MAX_BYTES` (default `33554432`, `0` disables). It applies the same validity rule per row: an entry records the publication epoch of the snapshot that read it and serves another read-only snapshot only while the row's table is unchanged after the older of the two epochs. Snapshots with staged or uncommitted changes neither read nor fill it. Entries live in two generations bounded by the byte budget; a full current generation retires the previous one.
 
+Every commit published for a database family advances the family's publication epoch, so two read-only snapshots that report the same epoch hold the same committed family state. Catalog metadata decodes (row schemas, collection metadata, constraints and scalar index records) are shared among snapshots at exactly one epoch: each family keeps the decodes of its latest observed epoch, bounded to 4096 entries and 8 MiB of stored bytes, and a read at a newer epoch replaces them. A cached decode reserves the same query memory as a stored decode. Snapshots without a known epoch (writable, staged, native-writer, shared-writer, cloud, retired or dropped families) read storage as before.
+
 ColumnStore table scans enumerate bounded marker pages and reconstruct only requested fields
 under the same shared controls as RowStore. Field reservations grow from fetched compact bytes
 before decoding or retaining output, and the marker and fields use one readonly storage

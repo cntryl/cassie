@@ -1,9 +1,10 @@
 //! Which heap relations a database family's publications changed, and when.
 //!
 //! Every publication of a family runs inside the family's publication
-//! mutex, so publications are totally ordered. A publication that changes
-//! heap rows advances the family's epoch and records it for each relation it
-//! touches before its native commit, and clears the in-flight mark after.
+//! mutex, so publications are totally ordered. Every publication advances the
+//! family's epoch before its native commit and clears the in-flight mark
+//! after; one that changes heap rows also records the epoch for each relation
+//! it touches.
 //!
 //! A read snapshot opened while no publication was in flight, with the epoch
 //! unchanged across the open, holds exactly the heap state at that epoch. Two
@@ -28,11 +29,13 @@ pub(in crate::adapter) enum HeapChange {
 #[derive(Debug, Default)]
 pub(in crate::adapter) struct ChangeEpochs {
     state: Mutex<State>,
+    /// Decoded metadata of this family at its latest observed epoch.
+    pub(in crate::adapter) metadata: crate::adapter::metadata_cache::MetadataCache,
 }
 
 #[derive(Debug, Default)]
 struct State {
-    /// The epoch of the latest publication that changed heap rows.
+    /// The epoch of the latest publication.
     published: u64,
     in_flight: bool,
     /// The latest epoch at which any relation's rows may have changed

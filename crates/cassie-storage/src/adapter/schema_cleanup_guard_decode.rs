@@ -98,6 +98,19 @@ where
     })
 }
 
+/// The decode [`decode_shared`] returns for `raw_len` stored bytes that
+/// decoded to `value`, with the same reservation and interruption check.
+pub(in crate::adapter) fn shared_hit<T>(
+    value: Arc<T>,
+    raw_len: usize,
+    controls: Option<&StorageRequestContext<'_>>,
+) -> Result<Decoded<Arc<T>>, CassieError> {
+    Ok(Decoded {
+        value,
+        _memory: reserve_decode_len(raw_len, controls)?,
+    })
+}
+
 /// Keys [`decode_owned`] values apart from [`decode_shared`] values of the
 /// same type, whose decodes may post-process differently.
 struct Owned<T>(std::marker::PhantomData<T>);
@@ -143,11 +156,18 @@ fn reserve_decode(
     raw: &[u8],
     controls: Option<&StorageRequestContext<'_>>,
 ) -> Result<Option<QueryMemoryReservation>, CassieError> {
+    reserve_decode_len(raw.len(), controls)
+}
+
+fn reserve_decode_len(
+    raw_len: usize,
+    controls: Option<&StorageRequestContext<'_>>,
+) -> Result<Option<QueryMemoryReservation>, CassieError> {
     controls
         .map(|controls| {
             controls.check_interruption()?;
             controls.reserve_query_memory(
-                cassie_core::request::accounted::json::serialized_decode_bytes(raw.len())?,
+                cassie_core::request::accounted::json::serialized_decode_bytes(raw_len)?,
             )
         })
         .transpose()

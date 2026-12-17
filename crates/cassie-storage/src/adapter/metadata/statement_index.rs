@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use super::{CassieError, FieldConstraint, IndexKind, IndexMeta, Midge};
+use crate::adapter::metadata_cache::read_shared;
 use crate::adapter::schema_cleanup::guard_decode;
 use crate::adapter::{
     key_encoding, AdapterTransaction, CollectionMeta, CollectionStorageMode, DataReadTransaction,
@@ -193,14 +194,15 @@ impl Midge {
                 CassieError::ResourceLimit("index descriptor key size overflow".to_owned())
             })?;
         let _key_memory = controls.reserve_query_memory(key_bytes)?;
-        let Some(raw) = tx
-            .get(&Self::index_key(collection, &expected.name))
-            .map_err(CassieError::from)?
+        let Some(record) = read_shared::<IndexMeta>(
+            tx,
+            &Self::index_key(collection, &expected.name),
+            Some(controls),
+            "index metadata",
+        )?
         else {
             return Ok(None);
         };
-        let record =
-            guard_decode::decode_shared::<IndexMeta>(&raw, Some(controls), "index metadata")?;
         let actual = &record.value;
         cassie_sql::definition_guard::version(actual.definition_semantics_version)?;
         cassie_sql::definition_guard::index(
@@ -281,10 +283,12 @@ impl Midge {
         collection: &str,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Option<guard_decode::Decoded<Arc<RowSchema>>>, CassieError> {
-        tx.get(&Self::row_schema_key(collection))
-            .map_err(CassieError::from)?
-            .map(|raw| guard_decode::decode_shared(&raw, Some(controls), "row schema"))
-            .transpose()
+        read_shared(
+            tx,
+            &Self::row_schema_key(collection),
+            Some(controls),
+            "row schema",
+        )
     }
 
     fn pinned_constraints(
@@ -292,17 +296,15 @@ impl Midge {
         collection: &str,
         controls: &StorageRequestContext<'_>,
     ) -> Result<Option<guard_decode::Decoded<Arc<Vec<FieldConstraint>>>>, CassieError> {
-        let Some(raw) = tx
-            .get(&Self::constraints_key(collection))
-            .map_err(CassieError::from)?
+        let Some(constraints) = read_shared::<Vec<FieldConstraint>>(
+            tx,
+            &Self::constraints_key(collection),
+            Some(controls),
+            "constraint metadata",
+        )?
         else {
             return Ok(None);
         };
-        let constraints = guard_decode::decode_shared::<Vec<FieldConstraint>>(
-            &raw,
-            Some(controls),
-            "constraint metadata",
-        )?;
         for constraint in constraints.value.iter() {
             cassie_sql::definition_guard::version(constraint.definition_semantics_version)?;
         }

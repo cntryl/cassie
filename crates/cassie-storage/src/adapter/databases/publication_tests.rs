@@ -589,3 +589,26 @@ fn should_drop_an_empty_database_after_reopening_storage_without_its_native_writ
     drop(reopened);
     std::fs::remove_dir_all(&path).expect("remove local fixture");
 }
+
+#[test]
+fn should_stop_vouching_for_a_dropped_physical_family() {
+    // Arrange
+    let midge = Midge::new_in_memory("postgres").expect("memory adapter");
+    midge
+        .ensure_families_ready()
+        .expect("bootstrap schema family");
+    let handle = midge
+        .create_physical_family("staged_family")
+        .expect("physical family");
+    let epochs = midge.publication.epochs(handle.id());
+    let quiet = epochs.observe(|| Ok::<_, ()>(())).expect("observe").1;
+
+    // Act
+    midge
+        .drop_physical_family_if_present("staged_family")
+        .expect("drop physical family");
+    let dropped = epochs.observe(|| Ok::<_, ()>(())).expect("observe").1;
+
+    // Assert
+    assert_eq!((quiet.is_some(), dropped), (true, None));
+}

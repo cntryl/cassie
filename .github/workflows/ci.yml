@@ -52,11 +52,13 @@ jobs:
         crate:
           - cassie
           - cassie-bench-support
+          - cassie-binder
           - cassie-catalog
           - cassie-core
           - cassie-embeddings
           - cassie-engine
           - cassie-expressions
+          - cassie-planner
           - cassie-runtime
           - cassie-search
           - cassie-sql

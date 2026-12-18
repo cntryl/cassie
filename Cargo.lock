@@ -771,6 +771,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "cassie-bench-support",
+ "cassie-binder",
  "cassie-catalog",
  "cassie-engine",
  "cassie-runtime",
@@ -820,6 +821,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassie-binder"
+version = "0.1.0"
+dependencies = [
+ "cassie-catalog",
+ "cassie-core",
+]
+
+[[package]]
 name = "cassie-catalog"
 version = "0.1.0"
 dependencies = [
@@ -852,6 +861,7 @@ dependencies = [
  "bytes",
  "cassie",
  "cassie-bench-support",
+ "cassie-binder",
  "cassie-core",
  "cassie-engine",
  "cassie-runtime",
@@ -923,10 +933,12 @@ dependencies = [
  "argon2",
  "bytes",
  "cassie-bench-support",
+ "cassie-binder",
  "cassie-catalog",
  "cassie-core",
  "cassie-embeddings",
  "cassie-expressions",
+ "cassie-planner",
  "cassie-runtime",
  "cassie-search",
  "cassie-sql",
@@ -967,6 +979,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cassie-planner"
+version = "0.1.0"
+dependencies = [
+ "cassie-sql",
 ]
 
 [[package]]

@@ -43,7 +43,13 @@ fn should_keep_subsystems_independent_of_engine() {
         .collect();
 
     // Act
-    for subsystem in ["cassie-runtime", "cassie-catalog", "cassie-expressions"] {
+    for subsystem in [
+        "cassie-runtime",
+        "cassie-catalog",
+        "cassie-expressions",
+        "cassie-binder",
+        "cassie-planner",
+    ] {
         let mut pending = vec![subsystem];
         let mut seen = HashSet::new();
         while let Some(name) = pending.pop() {

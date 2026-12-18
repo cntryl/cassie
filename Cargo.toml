@@ -3,6 +3,8 @@ members = [
     "crates/cassie-catalog",
     "crates/cassie-core",
     "crates/cassie-runtime",
+    "crates/cassie-binder",
+    "crates/cassie-planner",
     "crates/cassie-expressions",
     "crates/cassie-search",
     "crates/cassie-vector",
@@ -18,6 +20,8 @@ default-members = [
     "crates/cassie-catalog",
     "crates/cassie-core",
     "crates/cassie-runtime",
+    "crates/cassie-binder",
+    "crates/cassie-planner",
     "crates/cassie-expressions",
     "crates/cassie-search",
     "crates/cassie-vector",
@@ -41,6 +45,8 @@ cassie-bench-support = { path = "crates/cassie-bench-support" }
 cassie-catalog = { path = "crates/cassie-catalog" }
 cassie-core = { path = "crates/cassie-core" }
 cassie-runtime = { path = "crates/cassie-runtime" }
+cassie-binder = { path = "crates/cassie-binder" }
+cassie-planner = { path = "crates/cassie-planner" }
 cassie-expressions = { path = "crates/cassie-expressions" }
 cassie-engine = { path = "crates/cassie-engine" }
 cassie-search = { path = "crates/cassie-search" }

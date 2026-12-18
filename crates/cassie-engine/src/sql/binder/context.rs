@@ -4,6 +4,7 @@ use crate::catalog::{
     is_system_schema, parse_name, Catalog, ParsedName, DEFAULT_SCHEMA,
 };
 use crate::sql::ast::IdentifierPath;
+use cassie_catalog::{normalize_search_path, LookupScope};
 
 #[derive(Debug, Clone)]
 pub struct BindingContext {
@@ -108,46 +109,28 @@ impl BindingContext {
             .collect()
     }
 
-    #[must_use]
-    pub fn current_schema(&self) -> &str {
-        self.search_path
-            .first()
-            .map_or(DEFAULT_SCHEMA, String::as_str)
+    pub(crate) fn lookup_scope(&self) -> LookupScope<'_> {
+        LookupScope {
+            database: &self.database,
+            search_path: &self.search_path,
+            enforce_database_scope: self.enforce_database_scope,
+        }
     }
 
-    /// Schemas searched for an unqualified name. Like PostgreSQL, `pg_catalog`
-    /// is searched first unless `search_path` places it explicitly.
+    #[must_use]
+    pub fn current_schema(&self) -> &str {
+        self.lookup_scope().current_schema()
+    }
+
     #[must_use]
     pub fn relation_search_order(&self) -> Vec<&str> {
-        let mut order = Vec::with_capacity(self.search_path.len() + 1);
-        if !self
-            .search_path
-            .iter()
-            .any(|schema| schema.eq_ignore_ascii_case("pg_catalog"))
-        {
-            order.push("pg_catalog");
-        }
-        order.extend(self.search_path.iter().map(String::as_str));
-        order
+        self.lookup_scope().relation_search_order()
     }
 
     #[must_use]
     pub const fn scopes_database_objects(&self) -> bool {
         self.enforce_database_scope
     }
-}
-
-#[must_use]
-pub fn normalize_search_path(path: Vec<String>) -> Vec<String> {
-    let mut normalized = path
-        .into_iter()
-        .map(|entry| entry.trim().to_string())
-        .filter(|entry| !entry.is_empty())
-        .collect::<Vec<_>>();
-    if normalized.is_empty() {
-        normalized.push(DEFAULT_SCHEMA.to_string());
-    }
-    normalized
 }
 
 /// # Errors

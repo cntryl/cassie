@@ -11,6 +11,7 @@
 //! ([`Catalog::resolve_user_type`]): an unqualified name denotes the type in
 //! the first schema that holds any user type of that name, whatever its kind.
 
+use cassie_catalog::LookupScope;
 use std::rc::Rc;
 
 use super::binder::BindingContext;
@@ -20,7 +21,7 @@ use crate::catalog::{Catalog, UserType};
 use crate::sql::ast::ParsedStatement;
 use crate::types::{CompositeRef, DomainRef, EnumRef};
 
-fn search_order(context: &BindingContext) -> Vec<String> {
+fn search_order(context: LookupScope<'_>) -> Vec<String> {
     context
         .relation_search_order()
         .into_iter()
@@ -28,9 +29,9 @@ fn search_order(context: &BindingContext) -> Vec<String> {
         .collect()
 }
 
-fn type_resolver(catalog: &Catalog, context: &BindingContext) -> TypeResolver {
+fn type_resolver(catalog: &Catalog, context: LookupScope<'_>) -> TypeResolver {
     let catalog = catalog.clone();
-    let database = context.database.clone();
+    let database = context.database.to_owned();
     let order = search_order(context);
     Rc::new(move |raw: &str| -> Option<CompositeRef> {
         let order = order.iter().map(String::as_str).collect::<Vec<_>>();
@@ -42,9 +43,9 @@ fn type_resolver(catalog: &Catalog, context: &BindingContext) -> TypeResolver {
     })
 }
 
-fn domain_resolver(catalog: &Catalog, context: &BindingContext) -> DomainResolver {
+fn domain_resolver(catalog: &Catalog, context: LookupScope<'_>) -> DomainResolver {
     let catalog = catalog.clone();
-    let database = context.database.clone();
+    let database = context.database.to_owned();
     let order = search_order(context);
     Rc::new(move |raw: &str| -> Option<DomainRef> {
         let order = order.iter().map(String::as_str).collect::<Vec<_>>();
@@ -55,9 +56,9 @@ fn domain_resolver(catalog: &Catalog, context: &BindingContext) -> DomainResolve
     })
 }
 
-fn enum_resolver(catalog: &Catalog, context: &BindingContext) -> EnumResolver {
+fn enum_resolver(catalog: &Catalog, context: LookupScope<'_>) -> EnumResolver {
     let catalog = catalog.clone();
-    let database = context.database.clone();
+    let database = context.database.to_owned();
     let order = search_order(context);
     Rc::new(move |raw: &str| -> Option<EnumRef> {
         let order = order.iter().map(String::as_str).collect::<Vec<_>>();
@@ -86,6 +87,7 @@ pub fn parse_statement_in_catalog(
     {
         return parse_statement(sql);
     }
+    let context = context.lookup_scope();
     let domains = domain_resolver(catalog, context);
     let types = type_resolver(catalog, context);
     let enums = enum_resolver(catalog, context);

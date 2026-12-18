@@ -292,7 +292,7 @@ impl Cassie {
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
-    pub fn describe_sql(&self, sql: &str) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
+    pub fn describe_sql(&self, sql: &str) -> Result<Vec<ColumnMeta>, CassieError> {
         self.check_storage_recovery_required()?;
         if let Some(error) = unsupported_sql_error(sql) {
             return Err(error);

@@ -833,6 +833,7 @@ name = "cassie-catalog"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "serde",
 ]
 
 [[package]]
@@ -866,6 +867,7 @@ dependencies = [
  "cassie",
  "cassie-bench-support",
  "cassie-binder",
+ "cassie-catalog",
  "cassie-core",
  "cassie-engine",
  "cassie-runtime",

@@ -19,7 +19,7 @@ owning workspace packages.
 | [`cassie-vector`](../crates/cassie-vector/src/lib.rs) | Vector metrics, normalization, HNSW and IVFFlat data structures |
 | [`cassie-embeddings`](../crates/cassie-embeddings/src/lib.rs) | Embedding providers and request controls |
 | [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Statement counters, cache and observation lifetimes, diagnostic fields and wire column metadata |
-| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Borrowed database and search-path scope, built-in identity tables and OID lookup |
+| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Borrowed database and search-path scope, field and collection schemas, built-in identity tables and OID lookup |
 | [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
 | [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, default schema selection and session inputs for name resolution |
 | [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | CTE dependency closure over borrowed query syntax, including modifying and recursive CTEs |

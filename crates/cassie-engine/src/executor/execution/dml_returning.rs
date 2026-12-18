@@ -26,7 +26,7 @@ pub(super) fn prepare_projection_schema(
         let mut bytes = add(size_of::<CollectionSchema>(), schema.collection.capacity())?;
         bytes = add(
             bytes,
-            mul(schema.fields.len(), size_of::<crate::catalog::FieldMeta>())?,
+            mul(schema.fields.len(), size_of::<cassie_catalog::FieldMeta>())?,
         )?;
         for field in &schema.fields {
             bytes = add(
@@ -261,7 +261,7 @@ fn admit_inputs(
 pub(super) fn finish(
     context: &DmlResultContext<'_>,
     affected_count: usize,
-    columns: &[super::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     rows: Vec<BatchRow>,
 ) -> Result<QueryResult, QueryError> {
     let controls = context.controls;

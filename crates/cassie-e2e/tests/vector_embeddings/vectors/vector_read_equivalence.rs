@@ -369,6 +369,6 @@ fn should_preserve_zero_limit_in_rest_vector_search_execution() {
             .expect("REST vector search executor");
         // Assert
         assert_eq!(result.rows(), [] as [Vec<cassie::types::Value>; 0]);
-        assert_ne!(result.columns(), [] as [cassie::executor::ColumnMeta; 0]);
+        assert_ne!(result.columns(), [] as [cassie_runtime::ColumnMeta; 0]);
     });
 }

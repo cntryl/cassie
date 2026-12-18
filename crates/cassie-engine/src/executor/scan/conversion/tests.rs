@@ -3,11 +3,11 @@ use std::sync::{mpsc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::catalog::FieldMeta;
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
 use crate::executor::batch::BatchRow;
 use crate::runtime::QueryCancellationHandle;
 use crate::types::{DataType, Value};
+use cassie_catalog::FieldMeta;
 
 struct Fixture {
     cassie: Cassie,

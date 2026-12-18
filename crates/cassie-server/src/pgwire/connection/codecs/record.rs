@@ -17,7 +17,7 @@ pub(super) const fn as_record(value: &Value) -> Option<&RecordValue> {
 /// output. `None` for every other cell.
 pub(in crate::pgwire::connection) fn from_rendered(
     value: &Value,
-    column: &crate::executor::ColumnMeta,
+    column: &cassie_runtime::ColumnMeta,
 ) -> io::Result<Option<Value>> {
     let (Value::String(text), Some(descriptor)) = (value, column.record_type.as_ref()) else {
         return Ok(None);

@@ -21,7 +21,7 @@ pub(crate) fn validate(
     parsed: &ParsedStatement,
     parameter_types: &[i32],
     catalog: &crate::catalog::Catalog,
-    context: &super::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
     controls: &QueryExecutionControls,
 ) -> Result<(), CassieError> {
     validate_with_declared_types(parsed, parameter_types, &[], catalog, context, controls)
@@ -32,7 +32,7 @@ pub fn validate_with_declared_types(
     parameter_types: &[i32],
     declared_oids: &[i32],
     catalog: &crate::catalog::Catalog,
-    context: &super::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
     controls: &QueryExecutionControls,
 ) -> Result<(), CassieError> {
     if !is_select(parsed, controls)? {

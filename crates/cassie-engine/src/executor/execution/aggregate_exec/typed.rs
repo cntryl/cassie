@@ -362,20 +362,29 @@ fn consume_integer_lanes(
         return Ok(false);
     };
     match &mut spec.state {
-        State::Count(count) => lanes.try_for_each_valid(controls, |_| {
-            *count = count.checked_add(1).ok_or_else(count_overflow)?;
-            Ok(())
-        })?,
-        State::Sum { sum, seen } => lanes.try_for_each_valid(controls, |value| {
-            sum.add_int(value);
-            *seen = true;
-            Ok(())
-        })?,
-        State::Avg { sum, count } => lanes.try_for_each_valid(controls, |value| {
-            sum.add_int(value);
-            *count = count.checked_add(1).ok_or_else(count_overflow)?;
-            Ok(())
-        })?,
+        State::Count(count) => lanes.try_for_each_valid(
+            |lane| check_lane_controls(controls, lane),
+            |_| {
+                *count = count.checked_add(1).ok_or_else(count_overflow)?;
+                Ok(())
+            },
+        )?,
+        State::Sum { sum, seen } => lanes.try_for_each_valid(
+            |lane| check_lane_controls(controls, lane),
+            |value| {
+                sum.add_int(value);
+                *seen = true;
+                Ok(())
+            },
+        )?,
+        State::Avg { sum, count } => lanes.try_for_each_valid(
+            |lane| check_lane_controls(controls, lane),
+            |value| {
+                sum.add_int(value);
+                *count = count.checked_add(1).ok_or_else(count_overflow)?;
+                Ok(())
+            },
+        )?,
         State::Boolean(_) | State::MinMax { .. } => return Ok(false),
     }
     Ok(true)
@@ -394,7 +403,7 @@ pub(in crate::executor::execution) enum PlanShape {
 /// The decision [`try_execute`] makes before it opens a scan, without opening one.
 pub(in crate::executor::execution) fn explain_shape(
     plan: &LogicalPlan,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     params: &[Value],
     controls: &QueryExecutionControls,
 ) -> Result<PlanShape, QueryError> {
@@ -531,7 +540,7 @@ struct PreparedSpecs {
 
 fn prepare_specs(
     plan: &LogicalPlan,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
 ) -> Result<Option<PreparedSpecs>, QueryError> {
     let mut memory = controls.reserve_query_memory(mul(
@@ -567,7 +576,7 @@ fn prepare_specs(
 fn prepare_spec(
     function: &crate::sql::ast::FunctionCall,
     alias: Option<&str>,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
     fields: &mut Vec<String>,
     memory: &mut crate::runtime::QueryMemoryReservation,
@@ -640,7 +649,7 @@ fn prepare_spec(
 fn prepare_direct_field(
     field: &str,
     state: &State,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     fields: &mut Vec<String>,
     memory: &mut crate::runtime::QueryMemoryReservation,
 ) -> Result<Option<(usize, bool)>, QueryError> {
@@ -676,7 +685,7 @@ fn prepare_direct_field(
 fn prepare_expression(
     expression: &Expr,
     state: &State,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     fields: &mut Vec<String>,
     memory: &mut crate::runtime::QueryMemoryReservation,
     controls: &QueryExecutionControls,

@@ -34,7 +34,7 @@ pub(super) fn plan_projection_query(
     cassie: &Cassie,
     query: &str,
     _user_functions: &HashMap<String, FunctionMeta>,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Result<ProjectionBuildPlan, QueryError> {
     let parsed = crate::sql::parse_statement_in_catalog(&cassie.catalog, context, query)
         .map_err(|error| QueryError::General(error.to_string()))?;
@@ -70,7 +70,7 @@ pub(super) fn projection_binding_context(
     cassie: &Cassie,
     session: Option<&crate::app::CassieSession>,
     projection_name: Option<&str>,
-) -> crate::sql::binder::BindingContext {
+) -> cassie_binder::BindingContext {
     let default_database = cassie.default_database.clone();
     let default_path = vec![crate::catalog::DEFAULT_SCHEMA.to_string()];
     if let Some(session) = session {
@@ -78,12 +78,12 @@ pub(super) fn projection_binding_context(
             .current_database()
             .unwrap_or(default_database.as_str());
         return if cassie.database_catalog_enforced() {
-            crate::sql::binder::BindingContext::scoped(
+            cassie_binder::BindingContext::scoped(
                 database.to_string(),
                 cassie.binding_search_path(session),
             )
         } else {
-            crate::sql::binder::BindingContext::unscoped(
+            cassie_binder::BindingContext::unscoped(
                 database.to_string(),
                 cassie.binding_search_path(session),
             )
@@ -99,16 +99,16 @@ pub(super) fn projection_binding_context(
             path.push(crate::catalog::DEFAULT_SCHEMA.to_string());
         }
         return if cassie.database_catalog_enforced() {
-            crate::sql::binder::BindingContext::scoped(relation.database, path)
+            cassie_binder::BindingContext::scoped(relation.database, path)
         } else {
-            crate::sql::binder::BindingContext::unscoped(relation.database, path)
+            cassie_binder::BindingContext::unscoped(relation.database, path)
         };
     }
 
     if cassie.database_catalog_enforced() {
-        crate::sql::binder::BindingContext::scoped(default_database, default_path)
+        cassie_binder::BindingContext::scoped(default_database, default_path)
     } else {
-        crate::sql::binder::BindingContext::unscoped(default_database, default_path)
+        cassie_binder::BindingContext::unscoped(default_database, default_path)
     }
 }
 

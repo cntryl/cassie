@@ -1,4 +1,3 @@
-pub mod builtin_identity;
 pub mod cardinality;
 pub mod collections;
 pub mod column_defaults;
@@ -33,7 +32,7 @@ pub mod repair;
 pub mod retention;
 pub mod roles;
 pub mod rollups;
-pub mod schemas;
+pub(crate) mod schemas;
 pub use cassie_core::catalog::scope;
 pub mod sequence_state;
 pub mod sequences;
@@ -115,7 +114,7 @@ pub use rollups::{
     output_collection_name, RollupAggregateMeta, RollupDefinition, RollupMeta, RollupRefreshCursor,
     RollupState,
 };
-pub use schemas::{CollectionSchema, FieldMeta};
+
 pub use scope::{
     canonical_identifier_component, canonical_relation_name, canonical_schema_name,
     derive_scoped_name, is_reserved_namespace, is_system_schema, local_name, name_matches,

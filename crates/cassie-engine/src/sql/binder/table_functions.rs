@@ -141,7 +141,7 @@ fn validate_json_element_function(
     lateral_fields: &HashSet<String>,
 ) -> Result<(), CassieError> {
     let undefined = || {
-        CassieError::from(crate::app::DiagnosticError::new(
+        CassieError::from(cassie_runtime::DiagnosticError::new(
             "42883",
             format!("function {}(...) does not exist", source.function_name()),
         ))

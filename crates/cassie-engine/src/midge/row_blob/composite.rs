@@ -100,7 +100,7 @@ pub(super) fn check_stored(
     value: &serde_json::Value,
 ) -> Result<(), CassieError> {
     let corrupt = |detail: String| {
-        CassieError::from(crate::app::DiagnosticError::new(
+        CassieError::from(cassie_runtime::DiagnosticError::new(
             "XX001",
             format!(
                 "stored composite value does not match type {}: {detail}",

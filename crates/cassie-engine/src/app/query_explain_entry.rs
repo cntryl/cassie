@@ -1,11 +1,11 @@
 use super::{
-    Arc, Cassie, CassieError, CassieSession, ColumnMeta, Instant, QueryExecutionControls,
-    QueryResult,
+    Arc, Cassie, CassieError, CassieSession, Instant, QueryExecutionControls, QueryResult,
 };
 use crate::app::query_explain::QueryExplainOutput;
 use crate::app::query_metrics::{
     append_explain_analyze, structured_analyze, ExplainAnalyzeDeltas, ExplainAnalyzeReport,
 };
+use cassie_runtime::ColumnMeta;
 
 impl Cassie {
     pub(in crate::app) fn explain_statement(

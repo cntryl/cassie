@@ -1,5 +1,5 @@
 use crate::app::CassieError;
-use crate::catalog::FieldMeta;
+use cassie_catalog::FieldMeta;
 
 /// Rewrites top-level payload keys to the declared field names.
 ///

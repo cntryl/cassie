@@ -344,9 +344,9 @@ fn source_uses_with_views(
             }
             // Stored view bodies resolve type names from the view's own
             // database and schema, including enum/domain/composite types.
-            let context = crate::sql::binder::BindingContext::unscoped(
+            let context = cassie_binder::BindingContext::unscoped(
                 crate::catalog::relation_database_name(&view.name)
-                    .unwrap_or_else(|| crate::sql::binder::BindingContext::default().database),
+                    .unwrap_or_else(|| cassie_binder::BindingContext::default().database),
                 vec![
                     crate::catalog::relation_schema_name(&view.name),
                     "public".to_string(),

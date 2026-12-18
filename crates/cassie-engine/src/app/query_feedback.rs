@@ -23,7 +23,7 @@ impl Cassie {
     pub fn binding_context_for_session(
         &self,
         session: Option<&CassieSession>,
-    ) -> binder::BindingContext {
+    ) -> cassie_binder::BindingContext {
         self.binding_context_using_catalog(session, &self.catalog)
     }
 
@@ -31,7 +31,7 @@ impl Cassie {
         &self,
         session: Option<&CassieSession>,
         catalog: &crate::catalog::Catalog,
-    ) -> binder::BindingContext {
+    ) -> cassie_binder::BindingContext {
         let database = session
             .and_then(CassieSession::current_database)
             .unwrap_or(self.default_database.as_str());
@@ -40,9 +40,9 @@ impl Cassie {
             |session| super::session_schema::resolved_search_path(catalog, database, session),
         );
         let context = if self.database_catalog_enforced() {
-            binder::BindingContext::scoped(database.to_string(), search_path)
+            cassie_binder::BindingContext::scoped(database.to_string(), search_path)
         } else {
-            binder::BindingContext::unscoped(database.to_string(), search_path)
+            cassie_binder::BindingContext::unscoped(database.to_string(), search_path)
         };
         context
             .with_unqualified_database(self.default_database.clone())

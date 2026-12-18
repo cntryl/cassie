@@ -40,7 +40,7 @@ fn bound(
     };
     if value < 0 {
         return Err(crate::app::CassieError::Diagnostic(Box::new(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 if clause == "LIMIT" { "2201W" } else { "2201X" },
                 format!("{clause} must not be negative"),
             ),
@@ -51,7 +51,7 @@ fn bound(
 }
 
 fn type_error(clause: &str) -> QueryError {
-    crate::app::CassieError::Diagnostic(Box::new(crate::app::DiagnosticError::new(
+    crate::app::CassieError::Diagnostic(Box::new(cassie_runtime::DiagnosticError::new(
         "42804",
         format!("argument of {clause} must be type bigint"),
     )))

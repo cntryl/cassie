@@ -429,7 +429,7 @@ pub(super) fn finish_with_observer(
             for previous in &entries {
                 json::check(context.controls)?;
                 if previous.key == key {
-                    return Err(CassieError::from(crate::app::DiagnosticError::new(
+                    return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
                         "22030",
                         "duplicate JSON object key value",
                     ))
@@ -873,7 +873,7 @@ fn object_key(
     } else {
         match value {
             Value::Null => {
-                return Err(CassieError::from(crate::app::DiagnosticError::new(
+                return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
                     "22004",
                     "JSON object aggregate key must not be null",
                 ))

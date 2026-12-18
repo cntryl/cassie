@@ -117,7 +117,7 @@ impl Cassie {
         session: Option<&CassieSession>,
         statement: &SessionObjectStatement,
         wire_output: bool,
-    ) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
         let Some(session) = session else {
             return Ok(Vec::new());
         };

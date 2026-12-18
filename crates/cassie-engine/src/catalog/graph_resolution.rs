@@ -7,9 +7,10 @@ use uuid::Uuid;
 
 use super::property_graphs::{GraphKeyColumn, PropertyGraphMeta};
 use super::Catalog;
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::types::graph::{ElementKind, ElementRef, KeyPart};
 use crate::types::DataType;
+use cassie_runtime::DiagnosticError;
 
 /// One vertex or edge mapping of a property graph, with its durable identities.
 #[derive(Debug, Clone)]

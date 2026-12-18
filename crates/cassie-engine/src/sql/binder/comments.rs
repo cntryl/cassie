@@ -5,7 +5,8 @@ use crate::catalog::Catalog;
 use crate::sql::ast::{
     CommentOnObjectKind, CommentOnStatement, IdentifierComponent, IdentifierPath,
 };
-use crate::sql::binder::{resolve_relation_name, BindingContext};
+use crate::sql::binder::resolve_relation_name;
+use cassie_binder::BindingContext;
 
 pub(super) fn bind_comment_on(
     mut statement: CommentOnStatement,

@@ -2,7 +2,6 @@ use std::mem::size_of;
 
 use super::{check_controls, InputBatch, Request, Shape};
 use crate::app::CassieError;
-use crate::catalog::CollectionSchema;
 use crate::executor::batch::{Batch, BatchRow};
 use crate::executor::QueryError;
 use crate::midge::adapter::DocumentRef;
@@ -11,6 +10,7 @@ use crate::types::row_identity::{
     is_identity_reference, is_row_identity_column, ROW_IDENTITY_COLUMN,
 };
 use crate::types::{DataType, Value};
+use cassie_catalog::CollectionSchema;
 
 pub(super) fn identifier_scratch(
     inputs: &[InputBatch],

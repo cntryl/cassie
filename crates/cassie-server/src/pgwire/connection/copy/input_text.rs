@@ -1,7 +1,8 @@
 //! COPY text-format payload decoding: record splitting, the `\.` end-of-data
 //! marker, and backslash escape decoding.
 
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
+use cassie_runtime::DiagnosticError;
 
 type CopyRowsWithMemory = (
     Vec<Vec<Option<String>>>,

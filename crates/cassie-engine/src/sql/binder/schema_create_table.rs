@@ -106,7 +106,7 @@ fn validate_and_bind_table_fields(
         if matches!(field.data_type, DataType::Vector(_))
             && catalog.get_extension(&context.database, "vector").is_none()
         {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "42704",
                 "type \"vector\" does not exist",
             )
@@ -120,7 +120,7 @@ fn validate_and_bind_table_fields(
         }
         if let DataType::Composite(descriptor) = &field.data_type {
             if descriptor.is_anonymous() {
-                return Err(crate::app::DiagnosticError::new(
+                return Err(cassie_runtime::DiagnosticError::new(
                     "42P16",
                     format!("column \"{field_name}\" has pseudo-type record"),
                 )

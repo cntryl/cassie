@@ -77,7 +77,7 @@ fn register_cte_name(name: &str, local_names: &mut HashSet<String>) -> Result<St
     }
     let normalized = name.to_owned();
     if !local_names.insert(normalized.clone()) {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42712",
             format!("WITH query name \"{name}\" specified more than once"),
         )
@@ -92,7 +92,7 @@ fn reject_recursive_self_reference(
     query: &crate::sql::ast::ParsedStatement,
 ) -> Result<(), CassieError> {
     if recursive && super::super::recursive_cte_references_self(query, cte_name) {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42P19",
             format!(
                 "recursive query \"{cte_name}\" does not have the form non-recursive-term UNION [ALL] recursive-term"

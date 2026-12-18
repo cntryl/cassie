@@ -153,12 +153,12 @@ fn is_eligible_unique_index(index: &catalog::IndexMeta) -> bool {
 }
 
 fn not_ready(message: String) -> QueryError {
-    QueryError::Cassie(crate::app::DiagnosticError::new("55000", message).into())
+    QueryError::Cassie(cassie_runtime::DiagnosticError::new("55000", message).into())
 }
 
 fn unsupported_no_data() -> QueryError {
     QueryError::Cassie(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "42601",
             "CONCURRENTLY and WITH NO DATA options cannot be used together",
         )

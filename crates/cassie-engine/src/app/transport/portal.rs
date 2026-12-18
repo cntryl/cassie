@@ -2,12 +2,13 @@
 
 use crate::app::{Cassie, CassieError, CassieSession, PortalReadSpec};
 use crate::executor::batch::BatchRow;
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::midge::adapter::{MidgeRowCursor, RowDecode, StatementReadScope};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStatement};
 use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 #[doc(hidden)]
 pub mod sorted;
@@ -220,7 +221,7 @@ fn portal_document_result(
 fn portal_identifier_bytes(
     spec: &PortalReadSpec,
     select: &SelectStatement,
-    schema: Option<&crate::catalog::CollectionSchema>,
+    schema: Option<&cassie_catalog::CollectionSchema>,
 ) -> Result<usize, CassieError> {
     use crate::executor::retained_memory::{add, mul};
 
@@ -259,9 +260,9 @@ fn portal_identifier_bytes(
 fn portal_projection_values<'a>(
     select: &'a SelectStatement,
     row: &'a BatchRow,
-    schema: Option<&'a crate::catalog::CollectionSchema>,
+    schema: Option<&'a cassie_catalog::CollectionSchema>,
 ) -> impl Iterator<Item = &'a Value> + Clone {
-    let schema_has_id = schema.is_some_and(crate::catalog::CollectionSchema::declares_id);
+    let schema_has_id = schema.is_some_and(cassie_catalog::CollectionSchema::declares_id);
     select.projection.iter().flat_map(move |item| {
         let wildcard = matches!(item, SelectItem::Wildcard);
         let column = match item {

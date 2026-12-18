@@ -2,7 +2,7 @@
 
 use super::schema_command::schema_namespace_command::object_in_schema;
 use super::{Cassie, QueryError};
-use crate::app::DiagnosticError;
+use cassie_runtime::DiagnosticError;
 
 /// Whether `schema` still declares a domain.
 pub(super) fn schema_has_domains(cassie: &Cassie, schema: &str) -> bool {

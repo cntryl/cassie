@@ -17,7 +17,7 @@ pub(crate) fn derived_source_schema(
     ctes: &[CommonTableExpression],
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-) -> Option<crate::catalog::CollectionSchema> {
+) -> Option<cassie_catalog::CollectionSchema> {
     derived_source_schema_with_parameters(source, ctes, catalog, user_functions, &[])
 }
 
@@ -36,11 +36,11 @@ pub(crate) fn derived_source_schema_with_parameters(
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     parameter_types: &[i32],
-) -> Option<crate::catalog::CollectionSchema> {
+) -> Option<cassie_catalog::CollectionSchema> {
     let (name, schema) = match source {
         QuerySource::Values { rows } => {
             let schema = super::values::schema(rows, user_functions, parameter_types).ok()?;
-            return Some(crate::catalog::CollectionSchema::from_type_schema(
+            return Some(cassie_catalog::CollectionSchema::from_type_schema(
                 "values", &schema,
             ));
         }
@@ -100,12 +100,12 @@ pub(crate) fn derived_source_schema_with_parameters(
         }
         _ => return None,
     };
-    Some(crate::catalog::CollectionSchema {
+    Some(cassie_catalog::CollectionSchema {
         collection: name.clone(),
         fields: schema
             .fields
             .into_iter()
-            .map(|field| crate::catalog::FieldMeta {
+            .map(|field| cassie_catalog::FieldMeta {
                 name: field.name,
                 data_type: field.data_type,
                 domain: None,
@@ -124,7 +124,7 @@ pub(crate) fn joined_source_schema(
     ctes: &[CommonTableExpression],
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-) -> Option<crate::catalog::CollectionSchema> {
+) -> Option<cassie_catalog::CollectionSchema> {
     if !matches!(source, QuerySource::Join { .. }) {
         return None;
     }
@@ -132,13 +132,13 @@ pub(crate) fn joined_source_schema(
     let schema =
         infer_source_schema_with_parameters(source, catalog, &schemas, user_functions, true, &[])
             .ok()?;
-    Some(crate::catalog::CollectionSchema {
+    Some(cassie_catalog::CollectionSchema {
         // This is the existing logical::source_name label, not a catalog object.
         collection: "join".to_string(),
         fields: schema
             .fields
             .into_iter()
-            .map(|field| crate::catalog::FieldMeta {
+            .map(|field| cassie_catalog::FieldMeta {
                 name: field.name,
                 data_type: field.data_type,
                 domain: None,

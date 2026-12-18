@@ -7,13 +7,13 @@
 //! it to find references to the enum and edits the text where a rename would
 //! otherwise break it.
 
-use super::enum_view_text::{
-    followed_by_cast_to, quote_identifier, quote_literal, replace_ranges, tokens, Token, TokenKind,
-};
 use super::{Cassie, CassieSession};
 use crate::app::CassieError;
 use crate::catalog::enum_types::EnumDependent;
 use crate::catalog::{EnumTypeMeta, ViewMeta};
+use cassie_ddl::enum_view_text::{
+    followed_by_cast_to, quote_identifier, quote_literal, replace_ranges, tokens, Token, TokenKind,
+};
 
 /// A label no enum has, substituted for a literal to learn whether the binder
 /// reads that literal as input of the enum.

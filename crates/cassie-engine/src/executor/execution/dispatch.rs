@@ -38,7 +38,7 @@ struct AccessPathExecutor {
 pub(super) struct PlanExecutionEnv<'a> {
     pub(super) cassie: &'a Cassie,
     pub(super) session: Option<&'a CassieSession>,
-    pub(super) binding_context: Option<&'a crate::sql::binder::BindingContext>,
+    pub(super) binding_context: Option<&'a cassie_binder::BindingContext>,
     pub(super) user_functions: &'a HashMap<String, FunctionMeta>,
     pub(super) params: &'a [Value],
     pub(super) parameter_type_oids: &'a [i32],
@@ -58,7 +58,7 @@ struct AccessPathContext<'a> {
 pub(super) struct ExistsResolutionContext<'a> {
     pub(super) cassie: &'a Cassie,
     pub(super) session: Option<&'a CassieSession>,
-    pub(super) binding_context: Option<&'a crate::sql::binder::BindingContext>,
+    pub(super) binding_context: Option<&'a cassie_binder::BindingContext>,
     pub(super) cte_context: &'a CteContext,
     pub(super) user_functions: &'a HashMap<String, FunctionMeta>,
     pub(super) params: &'a [Value],
@@ -185,7 +185,7 @@ pub(super) fn plan_execution_env_with_parameter_oids<'a>(
 pub(super) fn plan_execution_env_with_binding_context<'a>(
     cassie: &'a Cassie,
     session: Option<&'a CassieSession>,
-    binding_context: &'a crate::sql::binder::BindingContext,
+    binding_context: &'a cassie_binder::BindingContext,
     user_functions: &'a HashMap<String, FunctionMeta>,
     params: &'a [Value],
     parameter_type_oids: &'a [i32],
@@ -267,8 +267,8 @@ fn execute_plan_with_physical(
     // A CTE body is an input relation: the result-row cap applies to the
     // final result only and must not truncate it.
     let cte_controls = env.controls.for_uncapped_input();
-    let live_ctes = super::cte_reachability::used(
-        &super::cte_reachability::SelectParts::plan(plan),
+    let live_ctes = cassie_planner::used(
+        &crate::planner::cte_reachability::plan_parts(plan),
         &cte_controls,
     )?;
     for (index, cte) in plan.ctes.iter().enumerate() {
@@ -921,7 +921,7 @@ pub(super) fn build_exists_logical_plan(
 fn statement_binding_context(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-) -> crate::sql::binder::BindingContext {
+) -> cassie_binder::BindingContext {
     let database = session
         .and_then(CassieSession::current_database)
         .unwrap_or(cassie.default_database.as_str())
@@ -931,18 +931,16 @@ fn statement_binding_context(
         |session| cassie.binding_search_path(session),
     );
     let context = if cassie.database_catalog_enforced() {
-        crate::sql::binder::BindingContext::scoped(database, search_path)
+        cassie_binder::BindingContext::scoped(database, search_path)
     } else {
-        crate::sql::binder::BindingContext::unscoped(database, search_path)
+        cassie_binder::BindingContext::unscoped(database, search_path)
     };
     context
         .with_unqualified_database(cassie.default_database.clone())
         .with_temporal_session(session.and_then(CassieSession::binding_temporal_session))
 }
 
-fn exists_binding_context(
-    context: &ExistsResolutionContext<'_>,
-) -> crate::sql::binder::BindingContext {
+fn exists_binding_context(context: &ExistsResolutionContext<'_>) -> cassie_binder::BindingContext {
     context.binding_context.map_or_else(
         || statement_binding_context(context.cassie, context.session),
         Clone::clone,
@@ -980,7 +978,7 @@ pub(super) fn build_logical_plan_in_session(
 
 pub(super) fn build_logical_plan_in_context(
     cassie: &Cassie,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
     statement: &crate::sql::ast::ParsedStatement,
 ) -> Result<LogicalPlan, QueryError> {
     let bound = crate::sql::binder::bind_with_context(statement.clone(), &cassie.catalog, context)

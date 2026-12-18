@@ -16,9 +16,10 @@ use std::sync::mpsc::Sender;
 use std::sync::OnceLock;
 
 use crate::app::{Cassie, CassieError, CassieSession, TransactionErrorKind, TransactionRowChange};
-use crate::catalog::{Catalog, CollectionSchema, FieldConstraint};
+use crate::catalog::{Catalog, FieldConstraint};
 use crate::midge::adapter::{exact_jsonb_index_key, Midge};
 use crate::runtime::QueryExecutionControls;
+use cassie_catalog::CollectionSchema;
 
 #[cfg(test)]
 static ROW_WAIT_OBSERVER: OnceLock<Mutex<Option<Sender<()>>>> = OnceLock::new();
@@ -718,7 +719,7 @@ pub(crate) fn validate_unique_key_candidate(
                             "unique-key wait lost its duplicate candidate value".to_owned(),
                         )
                     })?;
-                    return Err(crate::app::DiagnosticError::new(
+                    return Err(cassie_runtime::DiagnosticError::new(
                         "23505",
                         format!("duplicate key value violates unique constraint \"{constraint}\""),
                     )

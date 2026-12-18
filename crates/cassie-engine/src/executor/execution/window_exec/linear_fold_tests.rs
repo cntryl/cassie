@@ -6,10 +6,11 @@ use super::super::aggregate_exec::{observe_window_work, WindowWork};
 use super::{apply_window_functions, BatchRow, QueryError, SelectItem};
 use crate::app::{Cassie, CassieError};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::QueryStatement;
 use crate::types::{DataType, Value};
+use cassie_runtime::ColumnMeta;
 
 const PREFIX: &str = "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW";
 

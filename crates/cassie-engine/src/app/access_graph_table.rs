@@ -10,7 +10,7 @@ impl crate::app::Cassie {
     pub(super) fn authorize_graph_table(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         table: &GraphTable,
     ) -> Result<(), CassieError> {
         if let Ok(graph) = crate::sql::binder::resolve_graph(&self.catalog, context, &table.graph) {

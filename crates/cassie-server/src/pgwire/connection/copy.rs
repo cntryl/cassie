@@ -139,16 +139,16 @@ pub(super) async fn handle_simple_copy_candidate(
     outcome
 }
 
-fn binding_context(cassie: &Cassie, session: &CassieSession) -> crate::sql::binder::BindingContext {
+fn binding_context(cassie: &Cassie, session: &CassieSession) -> cassie_binder::BindingContext {
     let database = session
         .current_database()
         .unwrap_or(cassie.default_database())
         .to_string();
     let search_path = cassie.binding_search_path(session);
     if cassie.database_catalog_enforced() {
-        crate::sql::binder::BindingContext::scoped(database, search_path)
+        cassie_binder::BindingContext::scoped(database, search_path)
     } else {
-        crate::sql::binder::BindingContext::unscoped(database, search_path)
+        cassie_binder::BindingContext::unscoped(database, search_path)
     }
 }
 

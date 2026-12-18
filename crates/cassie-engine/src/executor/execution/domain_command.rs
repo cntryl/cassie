@@ -2,7 +2,7 @@
 
 use super::command_output::empty as empty_command;
 use super::{Cassie, CassieSession, QueryError, QueryResult};
-use crate::app::{CassieError, DiagnosticError, DomainRowRule};
+use crate::app::{CassieError, DomainRowRule};
 use crate::catalog::{
     canonical_relation_name, canonical_schema_name, is_system_schema, parse_name,
     same_stored_relation, DomainTypeMeta, ParsedName, DEFAULT_SCHEMA, DOMAIN_TYPE_FORMAT_VERSION,
@@ -13,6 +13,7 @@ use crate::sql::ast::{
 };
 use crate::types::domain::{DOMAIN_VALUE_COLUMN, MAX_DOMAIN_CHECKS};
 use crate::types::{DataType, DomainCheck, DomainDefault};
+use cassie_runtime::DiagnosticError;
 
 const ROOT_OID: u32 = 10;
 /// First revision of a newly created domain descriptor.

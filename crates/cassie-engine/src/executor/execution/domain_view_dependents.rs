@@ -8,7 +8,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use super::domain_view_text::rewrite_cast_targets;
 use super::{Cassie, QueryError};
 use crate::catalog::object_identity::quote_identifier;
 use crate::catalog::{parse_name, relation_database_name, DomainTypeMeta, ParsedName, ViewMeta};
@@ -16,6 +15,7 @@ use crate::sql::ast::{ParsedStatement, QueryStatement};
 use crate::sql::{
     parse_statement, with_domain_scope, with_enum_scope, with_type_scope, DomainResolver,
 };
+use cassie_ddl::domain_view_text::rewrite_cast_targets;
 
 /// Stored names without a database part belong to the instance default database.
 pub(super) fn view_database(cassie: &Cassie, view: &ViewMeta) -> String {

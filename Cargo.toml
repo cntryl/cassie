@@ -1,26 +1,44 @@
 [workspace]
 members = [
+    "crates/cassie-bench-support",
+    "crates/cassie-binder",
+    "crates/cassie-catalog",
     "crates/cassie-core",
-    "crates/cassie-search",
-    "crates/cassie-vector",
+    "crates/cassie-ddl",
+    "crates/cassie-e2e",
     "crates/cassie-embeddings",
+    "crates/cassie-engine",
+    "crates/cassie-executor",
+    "crates/cassie-expressions",
+    "crates/cassie-maintenance",
+    "crates/cassie-mutations",
+    "crates/cassie-planner",
+    "crates/cassie-runtime",
+    "crates/cassie-search",
+    "crates/cassie-server",
     "crates/cassie-sql",
     "crates/cassie-storage",
-    "crates/cassie-engine",
-    "crates/cassie-server",
-    "crates/cassie-e2e",
-    "crates/cassie-bench-support",
+    "crates/cassie-vector",
 ]
 default-members = [
+    "crates/cassie-binder",
+    "crates/cassie-catalog",
     "crates/cassie-core",
-    "crates/cassie-search",
-    "crates/cassie-vector",
+    "crates/cassie-ddl",
+    "crates/cassie-e2e",
     "crates/cassie-embeddings",
+    "crates/cassie-engine",
+    "crates/cassie-executor",
+    "crates/cassie-expressions",
+    "crates/cassie-maintenance",
+    "crates/cassie-mutations",
+    "crates/cassie-planner",
+    "crates/cassie-runtime",
+    "crates/cassie-search",
+    "crates/cassie-server",
     "crates/cassie-sql",
     "crates/cassie-storage",
-    "crates/cassie-engine",
-    "crates/cassie-server",
-    "crates/cassie-e2e",
+    "crates/cassie-vector",
 ]
 resolver = "2"
 
@@ -32,8 +50,17 @@ publish = false
 argon2 = "0.6"
 bytes = "1.12"
 cassie-bench-support = { path = "crates/cassie-bench-support" }
+cassie-binder = { path = "crates/cassie-binder" }
+cassie-catalog = { path = "crates/cassie-catalog" }
 cassie-core = { path = "crates/cassie-core" }
+cassie-ddl = { path = "crates/cassie-ddl" }
 cassie-engine = { path = "crates/cassie-engine" }
+cassie-executor = { path = "crates/cassie-executor" }
+cassie-expressions = { path = "crates/cassie-expressions" }
+cassie-maintenance = { path = "crates/cassie-maintenance" }
+cassie-mutations = { path = "crates/cassie-mutations" }
+cassie-planner = { path = "crates/cassie-planner" }
+cassie-runtime = { path = "crates/cassie-runtime" }
 cassie-search = { path = "crates/cassie-search" }
 cassie-sql = { path = "crates/cassie-sql" }
 cassie-storage = { path = "crates/cassie-storage" }

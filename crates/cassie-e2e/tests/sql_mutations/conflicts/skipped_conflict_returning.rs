@@ -1,8 +1,8 @@
 //! Finite CON-10 qualification for mixed skipped/inserted VALUES and fresh retry.
 
 use super::support_sql_fixture::sql_fixture;
-use cassie::executor::ColumnMeta;
 use cassie::types::{DataType, Value};
+use cassie_runtime::ColumnMeta;
 
 const INSERT: &str = "INSERT INTO skipped_returning (id,note) \
     VALUES (3,'third'),(2,'ignored'),(1,'first') \

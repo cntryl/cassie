@@ -537,8 +537,11 @@ fn execute_drop_function_command(
         }
         if statement.cascade {
             return Err(QueryError::Cassie(
-                crate::app::DiagnosticError::new("0A000", "DROP FUNCTION CASCADE is not supported")
-                    .into(),
+                cassie_runtime::DiagnosticError::new(
+                    "0A000",
+                    "DROP FUNCTION CASCADE is not supported",
+                )
+                .into(),
             ));
         }
         if let Some(function) = cassie.catalog.get_function(&statement.name) {

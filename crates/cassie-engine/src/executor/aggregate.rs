@@ -1,13 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 
-use crate::catalog::{CollectionSchema, FunctionMeta};
-use crate::executor::ColumnMeta;
+use crate::catalog::FunctionMeta;
 use crate::sql::ast::{
     CommonTableExpression, Expr, FunctionCall, QuerySource, SelectItem, WindowFunctionCall,
 };
 use crate::types::row_identity::{is_row_identity_column, LEGACY_ID_COLUMN};
 use crate::types::{DataType, FieldSchema, Schema};
+use cassie_catalog::CollectionSchema;
+use cassie_runtime::ColumnMeta;
 
 #[must_use]
 pub fn columns_from_projection<S: BuildHasher>(
@@ -462,7 +463,7 @@ fn percentile_array_output_oid_for_id(
         return None;
     };
     let element_oid = u32::try_from(element.type_oid()).ok()?;
-    crate::catalog::builtin_identity::builtin_array_oid(element_oid).map(i64::from)
+    cassie_catalog::builtin_identity::builtin_array_oid(element_oid).map(i64::from)
 }
 
 fn wildcard_columns(

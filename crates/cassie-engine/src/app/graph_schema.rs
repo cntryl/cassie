@@ -6,9 +6,10 @@
 //! its composite descriptors, type and array OIDs and relation OIDs are
 //! published in one storage transaction, so a failed bootstrap leaves none of
 //! them visible. The call is idempotent: a system-owned schema is a no-op.
-use super::{Cassie, CassieError, DiagnosticError};
+use super::{Cassie, CassieError};
 use crate::catalog::graph_schema::GraphSchemaState;
 use crate::types::graph::GRAPH_SCHEMA;
+use cassie_runtime::DiagnosticError;
 
 impl Cassie {
     /// Ensures the reserved `cassie_graph` schema and types exist in `database`.

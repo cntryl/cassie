@@ -57,7 +57,7 @@ fn map_row_value_error(error: cassie_storage::row_blob::RowBlobValueError) -> Ca
             CassieError::Unsupported(message)
         }
         cassie_storage::row_blob::RowBlobValueError::TypeInput { sqlstate, message } => {
-            CassieError::from(crate::app::DiagnosticError::new(sqlstate, message))
+            CassieError::from(cassie_runtime::DiagnosticError::new(sqlstate, message))
         }
     }
 }
@@ -123,7 +123,7 @@ fn map_row_decode_error(
         cassie_storage::row_blob::RowBlobDecodeError::Codec(error) => error.into(),
         cassie_storage::row_blob::RowBlobDecodeError::Json(error) => error,
         cassie_storage::row_blob::RowBlobDecodeError::DataCorruption { sqlstate, message } => {
-            CassieError::from(crate::app::DiagnosticError::new(sqlstate, message))
+            CassieError::from(cassie_runtime::DiagnosticError::new(sqlstate, message))
         }
     }
 }

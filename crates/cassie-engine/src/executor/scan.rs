@@ -1,5 +1,5 @@
 use crate::app::{Cassie, CassieError, CassieSession, SessionRowCursor};
-use crate::catalog::{CollectionSchema, IndexKind};
+use crate::catalog::IndexKind;
 use crate::executor::batch::{Batch, BatchRow, BatchStream, DEFAULT_BATCH_SIZE};
 use crate::executor::QueryError;
 use crate::midge::adapter::RowFilter;
@@ -14,6 +14,7 @@ use crate::types::row_identity::{
     is_identity_reference, is_row_identity_column, ROW_IDENTITY_COLUMN,
 };
 use crate::types::{DataType, Value, Vector};
+use cassie_catalog::CollectionSchema;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -839,7 +840,8 @@ pub(crate) fn try_json_to_typed_value(
     )
     .map(|record| Value::Typed(crate::types::typed::TypedValue::Record(record)))
     .map_err(|error| {
-        crate::app::DiagnosticError::new("XX001", format!("corrupt stored value: {error}")).into()
+        cassie_runtime::DiagnosticError::new("XX001", format!("corrupt stored value: {error}"))
+            .into()
     })
 }
 

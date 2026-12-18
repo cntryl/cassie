@@ -3,9 +3,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::catalog::{DatabaseMeta, FieldMeta, RoleMeta};
+use crate::catalog::{DatabaseMeta, RoleMeta};
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryCancellationHandle;
+use cassie_catalog::FieldMeta;
 
 use super::{CaptureBoundary, Catalog, QueryExecutionControls};
 
@@ -106,7 +107,7 @@ fn should_admit_complete_sparse_snapshot_backing() {
     });
     source.schemas.write().insert(
         "example.rows".to_owned(),
-        crate::catalog::CollectionSchema {
+        cassie_catalog::CollectionSchema {
             collection: "example.rows".to_owned(),
             fields,
         },

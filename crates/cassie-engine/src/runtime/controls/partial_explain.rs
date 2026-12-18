@@ -5,7 +5,8 @@ use cassie_core::request::{MemoryBudgetError, MemoryDenialObservation};
 use parking_lot::Mutex;
 
 use super::QueryExecutionControls;
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
+use cassie_runtime::DiagnosticError;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ExplainPhase {

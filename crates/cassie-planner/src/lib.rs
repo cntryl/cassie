@@ -1,26 +1,40 @@
 //! Scope-aware CTE dependency closure shared by planning and materialization.
-use super::{CommonTableExpression, CteQuery, Expr, LogicalPlan, QuerySource, SelectItem};
-use crate::app::CassieError;
-use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
-use crate::sql::ast::{OrderExpr, ParsedStatement, QueryStatement, SelectSet, SelectStatement};
+use cassie_sql::ast::{
+    CommonTableExpression, CteQuery, Expr, OrderExpr, ParsedStatement, QuerySource, QueryStatement,
+    SelectItem, SelectSet, SelectStatement,
+};
 use std::ops::ControlFlow;
 
-pub(super) struct SelectParts<'a> {
-    pub(super) ctes: &'a [CommonTableExpression],
-    pub(super) source: &'a QuerySource,
-    pub(super) projection: &'a [SelectItem],
-    pub(super) filter: Option<&'a Expr>,
-    pub(super) group_by: &'a [Expr],
-    pub(super) having: Option<&'a Expr>,
-    pub(super) order: &'a [OrderExpr],
-    pub(super) distinct_on: &'a [Expr],
-    pub(super) limit: Option<&'a Expr>,
-    pub(super) offset: Option<&'a Expr>,
-    pub(super) set: Option<&'a SelectSet>,
+/// Resources borrowed from the statement during dependency analysis.
+pub trait Controls {
+    type Error;
+    type Reservation;
+    /// # Errors
+    /// Reports cancellation or deadline expiry.
+    fn check_interruption(&self) -> Result<(), Self::Error>;
+    /// # Errors
+    /// Reports failure to admit the scope stack or a dependency mask.
+    fn reserve_query_memory(&self, bytes: usize) -> Result<Self::Reservation, Self::Error>;
+    fn depth_error() -> Self::Error;
 }
 
-impl<'a> SelectParts<'a> {
-    pub(super) fn of(select: &'a SelectStatement) -> Self {
+pub struct SelectParts<'a, A> {
+    pub ctes: &'a [CommonTableExpression<A>],
+    pub source: &'a QuerySource<A>,
+    pub projection: &'a [SelectItem<A>],
+    pub filter: Option<&'a Expr<A>>,
+    pub group_by: &'a [Expr<A>],
+    pub having: Option<&'a Expr<A>>,
+    pub order: &'a [OrderExpr<A>],
+    pub distinct_on: &'a [Expr<A>],
+    pub limit: Option<&'a Expr<A>>,
+    pub offset: Option<&'a Expr<A>>,
+    pub set: Option<&'a SelectSet<A>>,
+}
+
+impl<'a, A> SelectParts<'a, A> {
+    #[must_use]
+    pub fn of(select: &'a SelectStatement<A>) -> Self {
         Self {
             ctes: &select.ctes,
             source: &select.source,
@@ -37,49 +51,36 @@ impl<'a> SelectParts<'a> {
     }
 }
 
-impl<'a> SelectParts<'a> {
-    pub(super) fn plan(plan: &'a LogicalPlan) -> Self {
-        Self {
-            ctes: &plan.ctes,
-            source: &plan.source,
-            projection: &plan.projection,
-            filter: plan.filter.as_ref(),
-            group_by: &plan.group_by,
-            having: plan.having.as_ref(),
-            order: &plan.order,
-            distinct_on: &plan.distinct_on,
-            limit: plan.limit.as_ref(),
-            offset: plan.offset.as_ref(),
-            set: plan.set.as_deref(),
-        }
-    }
-}
-
 const MAX_DEPTH: usize = 128;
 
-pub(crate) struct LiveCtes {
+pub struct LiveCtes<R> {
     states: Vec<u8>,
-    _memory: QueryMemoryReservation,
+    _memory: R,
 }
-impl LiveCtes {
-    pub(crate) fn contains(&self, index: usize) -> bool {
+impl<R> LiveCtes<R> {
+    #[must_use]
+    pub fn contains(&self, index: usize) -> bool {
         self.states[index] != 0
     }
 }
-struct Scope<'a> {
-    ctes: &'a [CommonTableExpression],
+struct Scope<'a, A, R> {
+    ctes: &'a [CommonTableExpression<A>],
     visible: usize,
-    live: LiveCtes,
+    live: LiveCtes<R>,
 }
-struct Walk<'a> {
-    scopes: Vec<Scope<'a>>,
-    controls: &'a QueryExecutionControls,
+struct Walk<'a, A, C: Controls> {
+    scopes: Vec<Scope<'a, A, C::Reservation>>,
+    controls: &'a C,
 }
 
-pub(super) fn used<'a>(
-    select: &SelectParts<'a>,
-    controls: &'a QueryExecutionControls,
-) -> Result<LiveCtes, CassieError> {
+/// Compute the reached CTEs and retain the reservation for the returned mask.
+///
+/// # Errors
+/// Reports interruption, excessive nesting, or failed memory admission.
+pub fn used<'a, A, C: Controls>(
+    select: &SelectParts<'a, A>,
+    controls: &'a C,
+) -> Result<LiveCtes<C::Reservation>, C::Error> {
     controls.check_interruption()?;
     if select.ctes.is_empty() {
         return Ok(LiveCtes {
@@ -88,7 +89,8 @@ pub(super) fn used<'a>(
         });
     }
     // Bound the scope stack before allocating it; every live mask has its own lease.
-    let _stack_memory = controls.reserve_query_memory(size_of::<Scope<'_>>() * MAX_DEPTH)?;
+    let _stack_memory =
+        controls.reserve_query_memory(size_of::<Scope<'_, A, C::Reservation>>() * MAX_DEPTH)?;
     Walk {
         scopes: Vec::with_capacity(MAX_DEPTH),
         controls,
@@ -96,17 +98,19 @@ pub(super) fn used<'a>(
     .select(select, 0)
 }
 
-impl<'a> Walk<'a> {
-    fn check(&self, depth: usize) -> Result<(), CassieError> {
+impl<'a, A, C: Controls> Walk<'a, A, C> {
+    fn check(&self, depth: usize) -> Result<(), C::Error> {
         self.controls.check_interruption()?;
         if depth >= MAX_DEPTH {
-            return Err(CassieError::ResourceLimit(
-                "CTE dependency nesting exceeds 128 levels".into(),
-            ));
+            return Err(C::depth_error());
         }
         Ok(())
     }
-    fn select(&mut self, select: &SelectParts<'a>, depth: usize) -> Result<LiveCtes, CassieError> {
+    fn select(
+        &mut self,
+        select: &SelectParts<'a, A>,
+        depth: usize,
+    ) -> Result<LiveCtes<C::Reservation>, C::Error> {
         self.check(depth)?;
         let memory = self.controls.reserve_query_memory(select.ctes.len())?;
         self.scopes.push(Scope {
@@ -189,9 +193,9 @@ impl<'a> Walk<'a> {
     }
     fn statement(
         &mut self,
-        statement: &'a ParsedStatement,
+        statement: &'a ParsedStatement<A>,
         depth: usize,
-    ) -> Result<(), CassieError> {
+    ) -> Result<(), C::Error> {
         self.check(depth)?;
         if let QueryStatement::Select(select) = &statement.statement {
             self.select(&SelectParts::of(select), depth + 1)?;
@@ -211,7 +215,7 @@ impl<'a> Walk<'a> {
             }
         }
     }
-    fn source(&mut self, source: &'a QuerySource, depth: usize) -> Result<(), CassieError> {
+    fn source(&mut self, source: &'a QuerySource<A>, depth: usize) -> Result<(), C::Error> {
         self.check(depth)?;
         match source {
             QuerySource::Cte(name) => self.relation(name),
@@ -260,7 +264,7 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
-    fn expr(&mut self, expr: &'a Expr, depth: usize) -> Result<(), CassieError> {
+    fn expr(&mut self, expr: &'a Expr<A>, depth: usize) -> Result<(), C::Error> {
         self.check(depth)?;
         if let Expr::Exists(statement) = expr {
             return self.statement(statement, depth + 1);
@@ -278,17 +282,5 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// Share the same reached-definition mask with pre-execution bound resolution.
-pub(crate) fn for_plan(
-    plan: &LogicalPlan,
-    controls: &QueryExecutionControls,
-) -> Result<LiveCtes, CassieError> {
-    used(&SelectParts::plan(plan), controls)
-}
-
-pub(crate) fn for_select(
-    select: &SelectStatement,
-    controls: &QueryExecutionControls,
-) -> Result<LiveCtes, CassieError> {
-    used(&SelectParts::of(select), controls)
-}
+#[cfg(test)]
+mod tests;

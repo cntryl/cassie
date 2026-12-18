@@ -823,7 +823,7 @@ fn validate_slice_length(
     }
     if replacement_length < target_length {
         return Err(QueryError::Cassie(
-            crate::app::DiagnosticError::new("2202E", "source array too small").into(),
+            cassie_runtime::DiagnosticError::new("2202E", "source array too small").into(),
         ));
     }
     Ok(target_length)

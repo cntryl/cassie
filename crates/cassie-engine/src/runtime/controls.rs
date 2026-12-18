@@ -2,11 +2,9 @@
 mod lane_checks;
 #[path = "controls/partial_explain.rs"]
 mod partial_explain;
-#[path = "controls/statement_state.rs"]
-mod statement_state;
 
+use cassie_runtime::statement::{OrderedJoinCounts, StatementControlState};
 pub(crate) use partial_explain::ExplainPhase;
-use statement_state::StatementControlState;
 
 use super::{Arc, CassieError, CassieRuntimeLimits, Duration, Instant, RuntimeState};
 use cassie_core::request::{
@@ -193,17 +191,6 @@ impl QueryMemoryObservation {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct OrderedJoinCounts {
-    pub order_index_entries: usize,
-    pub order_rows: usize,
-    pub dimension_probes: usize,
-    pub dimension_base_fetches: usize,
-    pub intermediate_rows: usize,
-    pub fully_joined_rows: usize,
-    pub joined_rows: usize,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RestDeadlineState {
     Absent,
@@ -346,54 +333,33 @@ impl QueryExecutionControls {
 
     pub(crate) fn observe_ordered_join(&self) -> Self {
         Self {
-            statement_state: Arc::new(StatementControlState {
-                rest_deadline: self.statement_state.rest_deadline,
-                executor: Arc::clone(self.statement_state.executor()).into(),
-                typed_predicates: Arc::clone(self.statement_state.typed_predicates()).into(),
-                ordered_join: Some(Arc::default()),
-                work: Arc::clone(&self.statement_state.work),
-            }),
+            statement_state: Arc::new(self.statement_state.observe_ordered_join()),
             ..self.clone()
         }
     }
 
     pub(crate) fn record_order_proof(&self, visited: usize, reason: &'static str) {
-        if let Some(slot) = &self.statement_state.ordered_join {
-            slot.lock().proof = Some((visited, reason));
-        }
+        self.statement_state.record_order_proof(visited, reason);
     }
 
     pub(crate) fn order_proof(&self) -> Option<(usize, &'static str)> {
-        self.statement_state
-            .ordered_join
-            .as_ref()
-            .and_then(|slot| slot.lock().proof)
+        self.statement_state.order_proof()
     }
 
     pub(crate) fn record_column_vector_top_k(&self) {
-        if let Some(slot) = &self.statement_state.ordered_join {
-            slot.lock().column_vector_top_k = true;
-        }
+        self.statement_state.record_column_vector_top_k();
     }
 
     pub(crate) fn column_vector_top_k_executed(&self) -> bool {
-        self.statement_state
-            .ordered_join
-            .as_ref()
-            .is_some_and(|slot| slot.lock().column_vector_top_k)
+        self.statement_state.column_vector_top_k_executed()
     }
 
     pub(crate) fn record_ordered_join(&self, counts: OrderedJoinCounts) {
-        if let Some(slot) = &self.statement_state.ordered_join {
-            slot.lock().join = Some(counts);
-        }
+        self.statement_state.record_ordered_join(counts);
     }
 
     pub(crate) fn ordered_join_counts(&self) -> Option<OrderedJoinCounts> {
-        self.statement_state
-            .ordered_join
-            .as_ref()
-            .and_then(|slot| slot.lock().join)
+        self.statement_state.ordered_join_counts()
     }
 
     /// Whether a test pause waits on each retained aggregate input, so an
@@ -471,7 +437,7 @@ impl QueryExecutionControls {
             RestDeadlineState::Absent => query,
             RestDeadlineState::Active => self
                 .statement_state
-                .rest_deadline
+                .rest_deadline()
                 .filter(|rest| self.deadline.is_none_or(|deadline| *rest <= deadline))
                 .map_or(query, |rest| {
                     Interruption::new(Some(rest), &self.cancellation.0)
@@ -518,7 +484,7 @@ impl QueryExecutionControls {
 
     /// The work this statement did, shared by every clone and derivation.
     pub(crate) fn statement_work(&self) -> &super::StatementWork {
-        &self.statement_state.work
+        self.statement_state.work()
     }
 
     /// Reserves request-owned memory from the configured query budget.
@@ -542,13 +508,7 @@ impl QueryExecutionControls {
         Self {
             statement_read: owner,
             // Each captured read owns its cache. EXPLAIN observes the whole statement.
-            statement_state: Arc::new(StatementControlState {
-                rest_deadline: self.statement_state.rest_deadline,
-                executor: std::sync::OnceLock::new(),
-                typed_predicates: std::sync::OnceLock::new(),
-                ordered_join: self.statement_state.ordered_join.clone(),
-                work: Arc::clone(&self.statement_state.work),
-            }),
+            statement_state: Arc::new(self.statement_state.captured_read()),
             ..self.clone()
         }
     }
@@ -607,10 +567,7 @@ impl QueryExecutionControls {
                 RestDeadlineState::Absent
             },
             temporal: Arc::default(),
-            statement_state: Arc::new(StatementControlState {
-                rest_deadline,
-                ..StatementControlState::default()
-            }),
+            statement_state: Arc::new(StatementControlState::new(rest_deadline)),
             memory,
         }
     }
@@ -620,14 +577,14 @@ impl QueryExecutionControls {
         &self,
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
     ) -> R {
-        visit(&mut self.statement_state.executor().lock())
+        self.statement_state.with_statement_state(visit)
     }
 
     pub(crate) fn with_typed_predicate_state<R>(
         &self,
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
     ) -> R {
-        visit(&mut self.statement_state.typed_predicates().lock())
+        self.statement_state.with_typed_predicate_state(visit)
     }
 
     /// Installs the statement's temporal session for evaluation and output.
@@ -957,7 +914,7 @@ mod tests {
         let tracker = controls.memory.downgrade();
         let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
         builder
-            .try_push_column(&crate::executor::ColumnMeta::text("owned"))
+            .try_push_column(&cassie_runtime::ColumnMeta::text("owned"))
             .expect("metadata");
         builder
             .try_push_row(&[

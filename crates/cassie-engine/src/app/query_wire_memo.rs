@@ -5,9 +5,9 @@
 //! and session binding, so its columns are derived once and kept with it.
 
 use crate::app::{Cassie, CassieError, CassieSession};
-use crate::executor::ColumnMeta;
 use crate::planner::logical::LogicalPlan;
 use crate::planner::physical::PlanOutputMemo;
+use cassie_runtime::ColumnMeta;
 use std::sync::Arc;
 
 /// Everything outside the plan that the derived columns depend on.

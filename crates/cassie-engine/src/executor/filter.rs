@@ -118,12 +118,11 @@ pub(crate) use casts::cast_scratch_bytes;
 pub(crate) use numeric_comparison::comparison_key_value;
 #[path = "filter/functions.rs"]
 mod functions;
+use cassie_expressions::like;
 pub(crate) use functions::{
     expression_contains_routine_subquery, expression_contains_unresolved_routine_subquery,
     function_contains_routine_subquery,
 };
-#[path = "filter/like.rs"]
-mod like;
 #[path = "filter/number_format.rs"]
 mod number_format;
 #[path = "filter/search.rs"]
@@ -142,7 +141,7 @@ mod temporal_functions;
 mod unary_numeric;
 
 use functions::{evaluate_function, parse_vector_text};
-pub(crate) use like::like_matches;
+
 #[cfg(test)]
 pub(crate) use search::{prepare_query_terms, SingleFieldSearchContext};
 pub(crate) use search::{
@@ -559,7 +558,7 @@ fn cast_vector_scalar(
     }
     let text = value.as_str().ok_or_else(|| {
         QueryError::Cassie(
-            crate::app::DiagnosticError::new("42846", "cannot cast value to VECTOR").into(),
+            cassie_runtime::DiagnosticError::new("42846", "cannot cast value to VECTOR").into(),
         )
     })?;
     crate::vector::text::visit_components_with_dimension(text, expected_dimensions, |_| {})

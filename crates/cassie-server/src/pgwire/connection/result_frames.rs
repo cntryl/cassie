@@ -6,9 +6,10 @@ use std::mem::size_of;
 
 use crate::app::CassieError;
 use crate::executor::retained_memory::{add, mul, serialized_json_bytes};
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 use super::writers::{
     append_command_complete_frame, append_portal_suspended_frame, append_result_data_row_frame_in,
@@ -373,7 +374,7 @@ fn scratch_bytes(
             let enum_column = result
                 .columns()
                 .get(index)
-                .and_then(crate::executor::ColumnMeta::enum_column);
+                .and_then(cassie_runtime::ColumnMeta::enum_column);
             let mut cell = match enum_column {
                 Some(column) => enum_cell_bytes(value, column)?,
                 None => cell_bytes(
@@ -501,7 +502,7 @@ fn cell_bytes(
 /// the `array_send` header and one length word per element to its text bound.
 fn enum_cell_bytes(
     value: &Value,
-    column: crate::executor::EnumColumn,
+    column: cassie_runtime::EnumColumn,
 ) -> Result<CellBytes, CassieError> {
     if matches!(value, Value::Null) || !column.is_array {
         return text_bytes(value);
@@ -649,7 +650,7 @@ fn array_element_oid(array_oid: i64) -> Option<i64> {
         return Some(array_oid - 34_000);
     }
     let array_oid = u32::try_from(array_oid).ok()?;
-    crate::catalog::builtin_identity::builtin_array_element_oid(array_oid).map(i64::from)
+    cassie_catalog::builtin_identity::builtin_array_element_oid(array_oid).map(i64::from)
 }
 
 fn text_bytes(value: &Value) -> Result<CellBytes, CassieError> {

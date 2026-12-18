@@ -11,11 +11,12 @@ use super::source_json_fragment::{
 };
 use super::source_json_record_fields::{base_fields, field_values, not_an_object};
 use super::{BatchRow, QueryError, SourceExecution, SourceExecutionEnv, Value};
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::executor::retained_memory::value_clone_bytes;
 use crate::sql::ast::{FunctionCall, TableFunctionForm};
 use crate::sql::table_sources::{self, RecordSource};
 use crate::types::DataType;
+use cassie_runtime::DiagnosticError;
 
 fn diagnostic(state: &'static str, message: impl Into<String>) -> QueryError {
     QueryError::from(CassieError::from(DiagnosticError::new(state, message)))

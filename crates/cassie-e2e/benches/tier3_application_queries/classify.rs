@@ -41,13 +41,18 @@ const PHASES: Rules = &[
             "cassie_engine::sql::parse_analysis",
         ],
     ),
-    ("bind", &["cassie_engine::sql::binder"]),
-    ("plan", &["cassie_engine::planner::"]),
+    ("bind", &["cassie_engine::sql::binder", "cassie_binder::"]),
+    ("plan", &["cassie_engine::planner::", "cassie_planner::"]),
     // The session's scan cursor feeds the executor; it is execution work.
     (
         "execute",
         &[
             "cassie_engine::executor::",
+            "cassie_executor::",
+            "cassie_expressions::",
+            "cassie_mutations::",
+            "cassie_ddl::",
+            "cassie_maintenance::",
             "cassie_engine::app::document_scans",
         ],
     ),
@@ -96,6 +101,7 @@ const COMPONENTS: Rules = &[
             "cassie_sql::identifier_text",
             "cassie_core::catalog",
             "cassie_engine::catalog::",
+            "cassie_catalog::",
             "cassie_engine::sql::catalog_scope",
         ],
     ),
@@ -104,8 +110,8 @@ const COMPONENTS: Rules = &[
         &["cassie_sql::registry", "cassie_engine::sql::functions"],
     ),
     ("sql_other", &["cassie_sql::"]),
-    ("binder", &["cassie_engine::sql::"]),
-    ("planner", &["cassie_engine::planner::"]),
+    ("binder", &["cassie_engine::sql::", "cassie_binder::"]),
+    ("planner", &["cassie_engine::planner::", "cassie_planner::"]),
     (
         "memory_accounting",
         &[
@@ -146,11 +152,22 @@ const COMPONENTS: Rules = &[
         ],
     ),
     ("values", &["cassie_engine::types::", "cassie_core::types"]),
-    ("executor", &["cassie_engine::executor::"]),
+    (
+        "executor",
+        &[
+            "cassie_engine::executor::",
+            "cassie_executor::",
+            "cassie_expressions::",
+            "cassie_mutations::",
+            "cassie_ddl::",
+            "cassie_maintenance::",
+        ],
+    ),
     (
         "pgwire_protocol",
         &["cassie_server::pgwire", "cassie_server::transport"],
     ),
+    ("runtime", &["cassie_runtime::"]),
     ("session", &["cassie"]),
     (
         "async_io",

@@ -3,17 +3,17 @@
 //! [`ObjectScope`] resolves names to OIDs against the session's database and
 //! `search_path`, and renders OIDs back to names, qualifying a name only when
 //! the search path would not find the same object, as PostgreSQL does.
-use crate::catalog::builtin_identity::{
-    builtin_identities, BOOTSTRAP_ROLE_OID, INFORMATION_SCHEMA_NAMESPACE_OID,
-    PG_CATALOG_NAMESPACE_OID, PG_TOAST_NAMESPACE_OID, PUBLIC_NAMESPACE_OID,
-};
 use crate::catalog::{
     canonical_identifier_component, canonical_relation_name, canonical_schema_name, local_name,
     Catalog, SchemaId, DEFAULT_SCHEMA,
 };
-use crate::sql::binder::BindingContext;
 use crate::types::object_id::{parse_oid_text, FIRST_NORMAL_OBJECT_ID};
 use crate::types::{ObjectIdKind, ObjectIdentifierError};
+use cassie_binder::BindingContext;
+use cassie_catalog::builtin_identity::{
+    builtin_identities, BOOTSTRAP_ROLE_OID, INFORMATION_SCHEMA_NAMESPACE_OID,
+    PG_CATALOG_NAMESPACE_OID, PG_TOAST_NAMESPACE_OID, PUBLIC_NAMESPACE_OID,
+};
 
 #[path = "object_identity/enum_types.rs"]
 mod enum_types;
@@ -666,7 +666,7 @@ pub fn type_oid_for_database(
 
 fn resolve_builtin_name(
     text: &str,
-    rows: &[crate::catalog::builtin_identity::BuiltinNamedRow],
+    rows: &[cassie_catalog::builtin_identity::BuiltinNamedRow],
 ) -> Result<Option<u32>, ObjectIdentifierError> {
     let parts = qualified_name(text)?;
     let name = match parts.as_slice() {
@@ -683,7 +683,7 @@ fn resolve_builtin_name(
 
 fn builtin_label(
     oid: u32,
-    rows: &[crate::catalog::builtin_identity::BuiltinNamedRow],
+    rows: &[cassie_catalog::builtin_identity::BuiltinNamedRow],
 ) -> Option<String> {
     rows.iter()
         .find(|row| row.oid == oid)

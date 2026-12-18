@@ -4,30 +4,11 @@
 //! step with `ADD`, `RENAME` and `DROP COLUMN` without a second copy. Its
 //! identity comes from the table's persisted storage identity, so it survives
 //! renames and restarts and needs no extra allocation.
-use super::{
-    canonical_relation_name, local_name, parse_name, Catalog, CollectionSchema, ParsedName,
-};
+use super::{canonical_relation_name, local_name, parse_name, Catalog, ParsedName};
 use crate::types::composite::{CompositeField, CompositeRef, CompositeType};
 use crate::types::row_identity::is_row_identity_column;
 use crate::types::DataType;
-
-/// `descriptor` with every domain field flattened to its base type. A column
-/// that embeds another table's row type stores this form, so the stale domain
-/// snapshot never enforces; writes check the live domains instead.
-#[must_use]
-pub(crate) fn unconstrained(descriptor: &CompositeRef) -> CompositeRef {
-    CompositeRef::new(CompositeType {
-        fields: descriptor
-            .fields
-            .iter()
-            .map(|field| CompositeField {
-                name: field.name.clone(),
-                data_type: field.data_type.flattened().clone(),
-            })
-            .collect(),
-        ..(**descriptor).clone()
-    })
-}
+use cassie_catalog::CollectionSchema;
 
 impl Catalog {
     /// The fields of `schema`'s row type. With `constrained`, a domain column

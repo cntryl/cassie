@@ -7,15 +7,15 @@ use parking_lot::RwLock;
 use crate::app::CassieError;
 use crate::catalog::{
     local_name, name_matches, parse_name, CollectionCardinalityStats, CollectionMeta,
-    CollectionSchema, CollectionStorageMode, CompositeTypeMeta, DatabaseMeta, DomainTypeMeta,
-    ExtensionMeta, FieldConstraint, FunctionMeta, IndexKind, IndexMeta, MaintenanceDebtMeta,
-    NamespaceMeta, ObjectCommentMeta, OperationalAssignmentMeta, ProcedureMeta,
-    ProjectionComparisonReportMeta, ProjectionConsistencyReportMeta, ProjectionMeta,
-    ProjectionRepairReportMeta, RetentionPolicyMeta, RoleMeta, RoleObjectGrantMeta, RollupMeta,
-    SequenceMeta, ViewMeta,
+    CollectionStorageMode, CompositeTypeMeta, DatabaseMeta, DomainTypeMeta, ExtensionMeta,
+    FieldConstraint, FunctionMeta, IndexKind, IndexMeta, MaintenanceDebtMeta, NamespaceMeta,
+    ObjectCommentMeta, OperationalAssignmentMeta, ProcedureMeta, ProjectionComparisonReportMeta,
+    ProjectionConsistencyReportMeta, ProjectionMeta, ProjectionRepairReportMeta,
+    RetentionPolicyMeta, RoleMeta, RoleObjectGrantMeta, RollupMeta, SequenceMeta, ViewMeta,
 };
 use crate::embeddings::VectorIndexRecord;
 use crate::types::DataType;
+use cassie_catalog::CollectionSchema;
 
 #[path = "metadata/cardinality.rs"]
 mod cardinality;
@@ -230,7 +230,7 @@ impl Catalog {
         let fields = schema
             .into_iter()
             .map(|(name, data_type)| {
-                crate::catalog::FieldMeta::declared(name, data_type, true, Some(1.0))
+                cassie_catalog::FieldMeta::declared(name, data_type, true, Some(1.0))
             })
             .collect();
         schemas.insert(
@@ -590,7 +590,7 @@ impl Catalog {
             return;
         }
 
-        schema.fields.push(crate::catalog::FieldMeta::declared(
+        schema.fields.push(cassie_catalog::FieldMeta::declared(
             name,
             data_type,
             true,

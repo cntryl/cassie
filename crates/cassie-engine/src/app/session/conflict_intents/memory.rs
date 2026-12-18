@@ -3,7 +3,7 @@ use std::mem::{size_of, size_of_val};
 
 use super::{ConflictIntentInput, Functions, OwnedConflictIntent, TransactionConflictIntent};
 use crate::app::CassieError;
-use crate::catalog::{FieldMeta, FunctionMeta};
+use crate::catalog::FunctionMeta;
 use crate::executor::retained_memory::{
     add, data_type_clone_bytes, hash_table_bytes, mul, value_clone_bytes,
 };
@@ -14,6 +14,7 @@ use crate::sql::ast::{
 };
 use crate::sql::parse_analysis::{expression_clone_bytes, select_clone_bytes};
 use crate::types::Value;
+use cassie_catalog::FieldMeta;
 
 pub(super) fn intent_bytes(
     input: &ConflictIntentInput<'_, impl Borrow<serde_json::Value>>,

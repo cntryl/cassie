@@ -2,9 +2,10 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits};
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 use super::{AdmittedVectorResultKey, Cassie, DistanceMetric, VectorSearchInput};
 

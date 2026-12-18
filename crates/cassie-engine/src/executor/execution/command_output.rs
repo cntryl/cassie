@@ -2,9 +2,10 @@
 use std::fmt::{self, Write};
 use std::mem::size_of;
 
-use super::{ColumnMeta, DataType, QueryError, QueryExecutionControls, QueryResult, Value};
+use super::{DataType, QueryError, QueryExecutionControls, QueryResult, Value};
 use crate::executor::retained_memory::{add, mul};
 use crate::runtime::accounted::Accounted;
+use cassie_runtime::ColumnMeta;
 
 pub(super) enum Cell<'a> {
     Text(&'a str),

@@ -258,9 +258,9 @@ fn eligible_sources(
         return None;
     }
     let fact_schema = env.cassie.catalog.get_schema(fact_collection)?;
-    if crate::executor::typed_batch::column_vector_eligibility::type_eligibility(
+    if cassie_executor::column_vector_eligibility::type_eligibility(
         fact_schema.fields.iter().map(|field| &field.data_type),
-    ) != crate::executor::typed_batch::ColumnVectorEligibility::Eligible
+    ) != cassie_executor::column_vector_eligibility::ColumnVectorEligibility::Eligible
     {
         return None;
     }
@@ -286,9 +286,9 @@ fn bind_join_keys(
     )
     .map_err(QueryError::from)?;
     if dimension_fields.is_empty()
-        || crate::executor::typed_batch::column_vector_eligibility::type_eligibility(
+        || cassie_executor::column_vector_eligibility::type_eligibility(
             dimension_fields.iter().map(|field| &field.data_type),
-        ) != crate::executor::typed_batch::ColumnVectorEligibility::Eligible
+        ) != cassie_executor::column_vector_eligibility::ColumnVectorEligibility::Eligible
     {
         return Ok(None);
     }

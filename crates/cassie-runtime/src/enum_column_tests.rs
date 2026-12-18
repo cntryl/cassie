@@ -1,6 +1,6 @@
 use super::{ColumnMeta, EnumColumn};
-use crate::types::enum_type::{EnumMember, EnumType};
-use crate::types::{DataType, EnumRef};
+use cassie_core::types::enum_type::{EnumMember, EnumType};
+use cassie_core::types::{DataType, EnumRef};
 
 fn state_code() -> DataType {
     DataType::Enum(EnumRef::new(EnumType {

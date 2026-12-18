@@ -1,7 +1,7 @@
 use crate::app::{Cassie, CassieError, CassieSession};
-use crate::executor::ColumnMeta;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::sql::ast::{ExtensionAction, QueryStatement, TransactionAction, TypeAction};
+use cassie_runtime::ColumnMeta;
 
 mod catalog;
 mod owned;

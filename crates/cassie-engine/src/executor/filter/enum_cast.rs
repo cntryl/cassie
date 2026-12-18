@@ -6,10 +6,11 @@
 //! is `42846`, as in PostgreSQL.
 
 use super::{cast_scalar, ScalarValue};
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::executor::QueryError;
 use crate::types::typed::TypedValue;
 use crate::types::{DataType, EnumInputError, EnumRef, EnumValue, Value};
+use cassie_runtime::DiagnosticError;
 
 fn query_error(error: DiagnosticError) -> QueryError {
     QueryError::Cassie(CassieError::from(error))

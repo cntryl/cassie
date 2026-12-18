@@ -42,7 +42,7 @@ impl SubqueryExprWidthError for crate::sql::ast::SubqueryExpr {
                 }
             }
         };
-        crate::app::CassieError::Diagnostic(Box::new(crate::app::DiagnosticError::new(
+        crate::app::CassieError::Diagnostic(Box::new(cassie_runtime::DiagnosticError::new(
             "42601", message,
         )))
     }

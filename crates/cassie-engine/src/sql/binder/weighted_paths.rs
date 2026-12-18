@@ -11,7 +11,7 @@ pub(super) fn validate(
     lateral_fields: &HashSet<String>,
 ) -> Result<(), CassieError> {
     if function.args.len() != ARGUMENTS.len() || function.has_modifiers() {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42883",
             format!("function {}(...) does not exist", graph_weighted::NAME),
         )

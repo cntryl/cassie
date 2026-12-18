@@ -5,8 +5,8 @@
 //! [`EnumColumn`] identifies it, and both formats carry the UTF-8 label.
 use std::io;
 
-use crate::executor::EnumColumn;
 use crate::types::{DataType, Value};
+use cassie_runtime::EnumColumn;
 
 use super::{invalid_data, read_i32};
 

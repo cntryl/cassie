@@ -509,8 +509,8 @@ fn items(
 mod retained_relation_tests {
     use super::*;
     use crate::config::CassieRuntimeLimits;
-    use crate::executor::execution::ColumnMeta;
     use crate::runtime::QueryExecutionControls;
+    use cassie_runtime::ColumnMeta;
     use std::time::Instant;
 
     fn controls_with_budget(bytes: usize) -> QueryExecutionControls {

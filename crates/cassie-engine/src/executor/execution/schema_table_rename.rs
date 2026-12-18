@@ -76,7 +76,7 @@ fn view_binding_context(
     cassie: &Cassie,
     catalog: &crate::catalog::Catalog,
     view: &crate::catalog::ViewMeta,
-) -> crate::sql::binder::BindingContext {
+) -> cassie_binder::BindingContext {
     let raw_catalog_names =
         super::super::domain_view_dependents::parse_view(cassie, &view.query, None).is_some_and(
             |parsed| {
@@ -127,11 +127,11 @@ fn view_binding_context(
         } else {
             view.function_dependency_search_path.clone()
         };
-        crate::sql::binder::BindingContext::unscoped(database, search_path)
+        cassie_binder::BindingContext::unscoped(database, search_path)
     } else if view.function_dependency_database.is_empty() {
         cassie.binding_context_for_session(None)
     } else {
-        crate::sql::binder::BindingContext::scoped(
+        cassie_binder::BindingContext::scoped(
             view.function_dependency_database.clone(),
             view.function_dependency_search_path.clone(),
         )
@@ -272,7 +272,7 @@ fn expand_renamed_column_wildcard(
     from: &str,
     to: &str,
 ) -> Result<String, QueryError> {
-    use crate::executor::execution::sql_text_tokens::{tokenize, Kind};
+    use cassie_ddl::sql_text_tokens::{tokenize, Kind};
 
     let tokens = tokenize(&view.query);
     let Some(star) = tokens
@@ -308,7 +308,7 @@ fn rewrite_column_tokens(
     qualifiers: &std::collections::BTreeSet<String>,
     unqualified_safe: bool,
 ) -> Option<String> {
-    use crate::executor::execution::sql_text_tokens::{tokenize, Kind};
+    use cassie_ddl::sql_text_tokens::{tokenize, Kind};
 
     let tokens = tokenize(sql);
     let mut replacements = Vec::new();
@@ -372,7 +372,7 @@ pub(super) fn alter_table_rename_table(
     cassie.catalog.reject_relation_move_target(next_table)?;
     if cassie.catalog.exists(next_table) {
         return Err(QueryError::Cassie(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "42P07",
                 format!(
                     "relation \"{}\" already exists",
@@ -471,8 +471,8 @@ fn prepare_table_view_renames(
 }
 
 fn possible_table_reference(sql: &str, table: &str) -> bool {
-    let tokens = crate::executor::execution::sql_text_tokens::tokenize(sql);
-    crate::executor::execution::sql_text_tokens::chains(sql, &tokens)
+    let tokens = cassie_ddl::sql_text_tokens::tokenize(sql);
+    cassie_ddl::sql_text_tokens::chains(sql, &tokens)
         .into_iter()
         .any(|chain| {
             let name_matches = chain.parts.iter().any(|part| {
@@ -502,9 +502,9 @@ fn rewrite_relation_references(
     target: &str,
     next_relation: &str,
     cassie: &Cassie,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Option<String> {
-    use crate::executor::execution::sql_text_tokens::{chains, tokenize};
+    use cassie_ddl::sql_text_tokens::{chains, tokenize};
 
     let names = RelationRewriteNames::new(target, next_relation);
     let target_references =
@@ -595,9 +595,9 @@ fn relation_reference_tokens(
     target: &str,
     target_local: &str,
     cassie: &Cassie,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Vec<Vec<String>> {
-    use crate::executor::execution::sql_text_tokens::tokenize;
+    use cassie_ddl::sql_text_tokens::tokenize;
 
     let mut found = references
         .iter()
@@ -683,7 +683,7 @@ fn relation_schema(relation: &str, canonical: Option<&str>) -> Option<String> {
 
 fn unsafe_dependent_view_error(view: &str, kind: &str) -> QueryError {
     QueryError::Cassie(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!("cannot rename {kind} because a dependent view cannot be safely rewritten"),
         )

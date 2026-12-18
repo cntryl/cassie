@@ -166,7 +166,7 @@ pub struct PhysicalPlan {
     pub operators: Vec<Operator>,
     pub logical: LogicalPlan,
     #[serde(default)]
-    pub collection_schema: Option<crate::catalog::CollectionSchema>,
+    pub collection_schema: Option<cassie_catalog::CollectionSchema>,
     pub estimates: PlanEstimates,
     #[serde(default)]
     pub operator_feedback: OperatorFeedbackPlanDiagnostics,

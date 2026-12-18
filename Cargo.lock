@@ -771,7 +771,10 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "cassie-bench-support",
+ "cassie-binder",
+ "cassie-catalog",
  "cassie-engine",
+ "cassie-runtime",
  "cntryl-stress",
  "http-body-util",
  "hyper",
@@ -818,6 +821,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassie-binder"
+version = "0.1.0"
+dependencies = [
+ "cassie-catalog",
+ "cassie-core",
+]
+
+[[package]]
+name = "cassie-catalog"
+version = "0.1.0"
+dependencies = [
+ "cassie-core",
+ "serde",
+]
+
+[[package]]
 name = "cassie-core"
 version = "0.1.0"
 dependencies = [
@@ -836,6 +855,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassie-ddl"
+version = "0.1.0"
+
+[[package]]
 name = "cassie-e2e"
 version = "0.1.0"
 dependencies = [
@@ -843,8 +866,11 @@ dependencies = [
  "bytes",
  "cassie",
  "cassie-bench-support",
+ "cassie-binder",
+ "cassie-catalog",
  "cassie-core",
  "cassie-engine",
+ "cassie-runtime",
  "cassie-storage",
  "chrono",
  "cntryl-lexkey",
@@ -913,8 +939,17 @@ dependencies = [
  "argon2",
  "bytes",
  "cassie-bench-support",
+ "cassie-binder",
+ "cassie-catalog",
  "cassie-core",
+ "cassie-ddl",
  "cassie-embeddings",
+ "cassie-executor",
+ "cassie-expressions",
+ "cassie-maintenance",
+ "cassie-mutations",
+ "cassie-planner",
+ "cassie-runtime",
  "cassie-search",
  "cassie-sql",
  "cassie-storage",
@@ -946,6 +981,52 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "cassie-executor"
+version = "0.1.0"
+dependencies = [
+ "cassie-core",
+]
+
+[[package]]
+name = "cassie-expressions"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cassie-maintenance"
+version = "0.1.0"
+dependencies = [
+ "cassie-sql",
+]
+
+[[package]]
+name = "cassie-mutations"
+version = "0.1.0"
+dependencies = [
+ "cassie-core",
+ "cassie-sql",
+]
+
+[[package]]
+name = "cassie-planner"
+version = "0.1.0"
+dependencies = [
+ "cassie-sql",
+]
+
+[[package]]
+name = "cassie-runtime"
+version = "0.1.0"
+dependencies = [
+ "cassie-core",
+ "parking_lot 0.13.0",
+ "serde",
 ]
 
 [[package]]

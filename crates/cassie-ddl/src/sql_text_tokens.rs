@@ -8,7 +8,7 @@
 //! inside them. Comments and whitespace are dropped from the token list.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub enum Kind {
     /// A bare identifier, keyword or number.
     Word,
     /// A double-quoted identifier.
@@ -20,29 +20,33 @@ pub(super) enum Kind {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Token {
+pub struct Token {
     pub kind: Kind,
     pub start: usize,
     pub end: usize,
 }
 
 impl Token {
-    pub(super) fn text<'a>(&self, sql: &'a str) -> &'a str {
+    #[must_use]
+    pub fn text<'a>(&self, sql: &'a str) -> &'a str {
         &sql[self.start..self.end]
     }
 
-    pub(super) fn is_punct(&self, sql: &str, byte: u8) -> bool {
+    #[must_use]
+    pub fn is_punct(&self, sql: &str, byte: u8) -> bool {
         self.kind == Kind::Punct && sql.as_bytes()[self.start] == byte
     }
 
-    pub(super) fn is_keyword(&self, sql: &str, keyword: &str) -> bool {
+    #[must_use]
+    pub fn is_keyword(&self, sql: &str, keyword: &str) -> bool {
         self.kind == Kind::Word && self.text(sql).eq_ignore_ascii_case(keyword)
     }
 
     /// The folded identifier this token names: bare words fold to lower case,
     /// quoted identifiers keep their exact spelling. `None` for other tokens
     /// and for words that start with a digit.
-    pub(super) fn identifier(&self, sql: &str) -> Option<String> {
+    #[must_use]
+    pub fn identifier(&self, sql: &str) -> Option<String> {
         match self.kind {
             Kind::Word if !sql.as_bytes()[self.start].is_ascii_digit() => {
                 Some(self.text(sql).to_ascii_lowercase())
@@ -85,7 +89,7 @@ fn quoted_run_end(bytes: &[u8], start: usize, quote: u8, backslash: bool) -> usi
 
 /// The end of the dollar-quoted string opened at `start`, when a tag opener
 /// (`$$` or `$tag$`) starts there.
-pub(super) fn dollar_quote_end(bytes: &[u8], start: usize) -> Option<usize> {
+pub(crate) fn dollar_quote_end(bytes: &[u8], start: usize) -> Option<usize> {
     let mut index = start + 1;
     if bytes.get(index).is_some_and(u8::is_ascii_digit) {
         return None;
@@ -129,7 +133,8 @@ fn block_comment_end(bytes: &[u8], start: usize) -> usize {
 }
 
 /// Splits `sql` into tokens, skipping whitespace and comments.
-pub(super) fn tokenize(sql: &str) -> Vec<Token> {
+#[must_use]
+pub fn tokenize(sql: &str) -> Vec<Token> {
     let bytes = sql.as_bytes();
     let mut tokens = Vec::new();
     let mut index = 0;
@@ -199,13 +204,14 @@ pub(super) fn tokenize(sql: &str) -> Vec<Token> {
 
 /// A dotted name found in the token stream: the indexes of its identifier
 /// tokens (a trailing `*` is not part of it).
-pub(super) struct Chain {
+pub struct Chain {
     pub parts: Vec<usize>,
 }
 
 /// Every maximal `a.b.c` identifier chain that does not continue a preceding
 /// `.` (so `(expr).field` selections are not chains of their own).
-pub(super) fn chains(sql: &str, tokens: &[Token]) -> Vec<Chain> {
+#[must_use]
+pub fn chains(sql: &str, tokens: &[Token]) -> Vec<Chain> {
     let mut found = Vec::new();
     let mut index = 0;
     while index < tokens.len() {

@@ -6,8 +6,8 @@
 //! object that does not exist yields PostgreSQL's all-`NULL` shape.
 use super::names::quote_identifier;
 use super::{catalog_index_oid, ObjectScope, RelationIdentity};
-use crate::catalog::builtin_identity::{builtin_identities, BuiltinTypeRow};
 use crate::types::object_id::FIRST_NORMAL_OBJECT_ID;
+use cassie_catalog::builtin_identity::{builtin_identities, BuiltinTypeRow};
 
 const RELATION_CLASS: u32 = 1259;
 const TYPE_CLASS: u32 = 1247;

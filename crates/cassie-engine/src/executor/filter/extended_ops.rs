@@ -109,7 +109,7 @@ fn comparison(
     }
     if !null && record_against_text(left, right) {
         return Some(Err(QueryError::Cassie(CassieError::from(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "0A000",
                 "input of anonymous composite types is not implemented",
             ),

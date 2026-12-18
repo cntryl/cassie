@@ -138,7 +138,7 @@ fn rename_constraint_ownership(
                 .any(|name| name == &new)
         })
     {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42710",
             format!("constraint '{new}' already exists"),
         )

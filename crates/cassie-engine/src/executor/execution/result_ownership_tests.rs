@@ -4,7 +4,8 @@ use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
 
-use super::{ColumnMeta, QueryResult};
+use super::QueryResult;
+use cassie_runtime::ColumnMeta;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(

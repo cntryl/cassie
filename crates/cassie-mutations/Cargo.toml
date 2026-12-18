@@ -1,0 +1,12 @@
+[package]
+name = "cassie-mutations"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cassie-core.workspace = true
+cassie-sql.workspace = true

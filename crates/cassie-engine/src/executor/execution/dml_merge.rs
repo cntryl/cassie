@@ -356,7 +356,7 @@ impl<'a> MergeRun<'a> {
         }
         if !self.modified.insert(target_index) {
             return Err(QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "21000",
                     "MERGE command cannot affect row a second time",
                 )

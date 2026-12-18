@@ -1,6 +1,6 @@
 use super::*;
-use crate::catalog::FieldMeta;
 use crate::types::SqlArray;
+use cassie_catalog::FieldMeta;
 use std::time::Instant;
 
 #[test]

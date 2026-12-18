@@ -261,7 +261,7 @@ pub fn cte_collection_schema(
     ctes: &[CommonTableExpression],
     name: &str,
     catalog: &Catalog,
-) -> Option<crate::catalog::CollectionSchema> {
+) -> Option<cassie_catalog::CollectionSchema> {
     let functions = catalog.list_functions();
     let user_functions = crate::catalog::function_resolution::functions_for_scope(
         &functions,
@@ -280,18 +280,18 @@ pub(crate) fn cte_collection_schema_with_functions(
     name: &str,
     catalog: &Catalog,
     user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-) -> Option<crate::catalog::CollectionSchema> {
+) -> Option<cassie_catalog::CollectionSchema> {
     let mut in_scope: HashMap<String, Schema> = HashMap::new();
     for cte in ctes {
         let schema = infer_cte_schema(cte, catalog, &in_scope, user_functions).ok()?;
         let cte_name = cte.name.clone();
         if cte_name == name {
-            return Some(crate::catalog::CollectionSchema {
+            return Some(cassie_catalog::CollectionSchema {
                 collection: name.to_string(),
                 fields: schema
                     .fields
                     .into_iter()
-                    .map(|field| crate::catalog::FieldMeta {
+                    .map(|field| cassie_catalog::FieldMeta {
                         name: field.name,
                         data_type: field.data_type,
                         domain: None,

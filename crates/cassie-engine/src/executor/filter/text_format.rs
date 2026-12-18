@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 
 use super::{QueryError, Value};
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::runtime::QueryExecutionControls;
+use cassie_runtime::DiagnosticError;
 
 enum FormatSegment<'a> {
     Literal(&'a str),

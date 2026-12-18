@@ -3,10 +3,10 @@ use crate::catalog::{
     Catalog, CompositeTypeMeta, EnumTypeMeta, COMPOSITE_TYPE_FORMAT_VERSION,
     ENUM_TYPE_FORMAT_VERSION,
 };
-use crate::sql::binder::BindingContext;
 use crate::types::composite::CompositeField;
 use crate::types::enum_type::EnumMember;
 use crate::types::{DataType, ObjectIdKind, ObjectIdentifierError};
+use cassie_binder::BindingContext;
 
 const DATABASE: &str = "user_type_identity_test";
 

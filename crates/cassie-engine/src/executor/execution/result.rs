@@ -12,7 +12,7 @@ mod shape_tests;
 
 fn apply_query_output_oids(
     plan: &PhysicalPlan,
-    columns: &mut [crate::executor::ColumnMeta],
+    columns: &mut [cassie_runtime::ColumnMeta],
 ) -> Vec<usize> {
     let array_text_columns = aggregate::apply_percentile_array_oids_for_query(
         &plan.logical.source,
@@ -64,7 +64,7 @@ pub(super) fn build_shared_select_result(
 
 /// Output columns of a SELECT plan and how rows map onto them.
 pub(super) struct SelectResultShape {
-    columns: Vec<crate::executor::ColumnMeta>,
+    columns: Vec<cassie_runtime::ColumnMeta>,
     array_text_columns: Vec<usize>,
     keep_internal_identity_as_id: bool,
 }
@@ -116,7 +116,7 @@ fn select_result_shape(
     // Describe types built-in catalog views from their declared schema;
     // without the same arm here every such column executes as text and
     // the DataRow disagrees with the RowDescription.
-    .or_else(|| crate::catalog::CollectionSchema::virtual_view(&plan.logical.collection))
+    .or_else(|| crate::catalog::schemas::virtual_view(&plan.logical.collection))
     // A CTE is not a catalog object, so without this its columns would all
     // be reported as text.
     .or_else(|| {
@@ -151,7 +151,7 @@ fn select_result_shape(
                 .any(|item| matches!(item, crate::sql::ast::SelectItem::Wildcard))
                 && !collection_schema
                     .as_ref()
-                    .is_some_and(crate::catalog::CollectionSchema::declares_id)
+                    .is_some_and(cassie_catalog::CollectionSchema::declares_id)
         },
         |(_, carries_identity)| *carries_identity,
     );
@@ -237,7 +237,7 @@ fn build_select_result_with_shape(
 /// the object's name, resolved against the session's search path.
 struct ObjectLabels {
     catalog: crate::catalog::Catalog,
-    context: crate::sql::binder::BindingContext,
+    context: cassie_binder::BindingContext,
     kinds: Vec<Option<crate::types::ObjectIdKind>>,
 }
 
@@ -245,7 +245,7 @@ impl ObjectLabels {
     fn for_columns(
         cassie: &Cassie,
         session: Option<&crate::app::CassieSession>,
-        columns: &[crate::executor::ColumnMeta],
+        columns: &[cassie_runtime::ColumnMeta],
     ) -> Option<Self> {
         let kinds = columns
             .iter()
@@ -303,10 +303,10 @@ impl ObjectLabels {
 fn materialized_projection_schema(
     cassie: &Cassie,
     collection: &str,
-) -> Option<crate::catalog::CollectionSchema> {
+) -> Option<cassie_catalog::CollectionSchema> {
     let projection = cassie.catalog.get_materialized_projection(collection)?;
     let materialized = projection.materialized?;
-    Some(crate::catalog::CollectionSchema::from_type_schema(
+    Some(cassie_catalog::CollectionSchema::from_type_schema(
         collection.to_owned(),
         &materialized.output_schema,
     ))

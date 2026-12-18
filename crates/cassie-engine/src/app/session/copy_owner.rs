@@ -31,12 +31,12 @@ pub struct CopyCommandOwner {
 }
 
 pub(crate) struct CopyBindingContext {
-    context: crate::sql::binder::BindingContext,
+    context: cassie_binder::BindingContext,
     _memory: QueryMemoryReservation,
 }
 
 impl CopyBindingContext {
-    pub(crate) fn context(&self) -> &crate::sql::binder::BindingContext {
+    pub(crate) fn context(&self) -> &cassie_binder::BindingContext {
         &self.context
     }
 }
@@ -315,7 +315,7 @@ fn copy_binding_context(
     raw_path: &[String],
     scoped: bool,
     controls: &QueryExecutionControls,
-) -> Result<(crate::sql::binder::BindingContext, QueryMemoryReservation), CassieError> {
+) -> Result<(cassie_binder::BindingContext, QueryMemoryReservation), CassieError> {
     let base = controls.reserve_query_memory(0)?;
     let mut memory;
     let mut search_path;
@@ -354,7 +354,7 @@ fn copy_binding_context(
     let (database, lease) = copy_string(database, controls)?;
     memory.absorb(lease);
     Ok((
-        crate::sql::binder::BindingContext {
+        cassie_binder::BindingContext {
             database,
             search_path,
             enforce_database_scope: scoped,

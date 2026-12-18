@@ -52,9 +52,18 @@ jobs:
         crate:
           - cassie
           - cassie-bench-support
+          - cassie-binder
+          - cassie-catalog
           - cassie-core
+          - cassie-ddl
           - cassie-embeddings
           - cassie-engine
+          - cassie-executor
+          - cassie-expressions
+          - cassie-maintenance
+          - cassie-mutations
+          - cassie-planner
+          - cassie-runtime
           - cassie-search
           - cassie-sql
           - cassie-storage

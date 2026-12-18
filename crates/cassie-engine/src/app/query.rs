@@ -3,9 +3,10 @@ use super::query_explain::QueryExplainOutput;
 mod query_explain_entry;
 use super::{
     current_time_millis, query_cache, unsupported_sql_error, Arc, Cassie, CassieError,
-    CassieSession, ColumnMeta, ExecutionMode, Instant, PlanCacheKey, PlanCacheProvenance,
+    CassieSession, ExecutionMode, Instant, PlanCacheKey, PlanCacheProvenance,
     QueryCancellationHandle, QueryExecutionControls, QueryResult, QueryStatement,
 };
+use cassie_runtime::ColumnMeta;
 // Discard compiled plans from earlier Boolean/conditional binding and literal-only pagination.
 // Alias namespaces, expression bounds, concrete integer signatures and numeric
 // unary binding, FETCH pagination, set quantifiers, typed VALUES and explicit
@@ -291,7 +292,7 @@ impl Cassie {
     /// # Errors
     ///
     /// Returns an error when validation, storage, or execution fails.
-    pub fn describe_sql(&self, sql: &str) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    pub fn describe_sql(&self, sql: &str) -> Result<Vec<ColumnMeta>, CassieError> {
         self.check_storage_recovery_required()?;
         if let Some(error) = unsupported_sql_error(sql) {
             return Err(error);

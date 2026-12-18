@@ -71,7 +71,7 @@ fn is_unique_violation_for(error: &CassieError, constraint: &str) -> bool {
 fn should_classify_structured_unique_wait_diagnostics_as_unique_violations() {
     // Arrange
     let error = CassieError::from(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "23505",
             "duplicate key value violates unique constraint \"u_v_key\"",
         )

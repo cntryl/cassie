@@ -6,9 +6,9 @@
 //! A routine stored without an `object_id` publishes no OID.
 use super::names::{builtin_type_oid, qualified_name, quote_identifier, signature};
 use super::ObjectScope;
-use crate::catalog::builtin_identity::{builtin_array_oid, builtin_identities, BuiltinProcRow};
 use crate::catalog::{parse_name, ParsedName, DEFAULT_SCHEMA};
 use crate::types::{DataType, ObjectIdKind, ObjectIdentifierError};
+use cassie_catalog::builtin_identity::{builtin_array_oid, builtin_identities, BuiltinProcRow};
 
 const PG_CATALOG: &str = "pg_catalog";
 const FUNCTION_KIND: char = 'f';

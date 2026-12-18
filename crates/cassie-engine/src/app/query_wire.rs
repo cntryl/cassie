@@ -1,10 +1,11 @@
 //! The finite pgwire output profile over an already compiled logical plan.
 
 use super::query_wire_memo::memoized_wire_columns;
-use super::{Cassie, CassieError, CassieSession, ColumnMeta, QueryExecutionControls};
+use super::{Cassie, CassieError, CassieSession, QueryExecutionControls};
 use crate::planner::logical::{LogicalCommand, LogicalPlan};
 use crate::planner::physical::PhysicalPlan;
 use crate::types::DataType;
+use cassie_runtime::ColumnMeta;
 
 impl Cassie {
     pub(super) fn bound_statement_output_columns(
@@ -121,7 +122,7 @@ impl Cassie {
                     &data_type,
                 )
                 .ok_or_else(|| {
-                    crate::app::DiagnosticError::new("42704", "type \"vector\" does not exist")
+                    cassie_runtime::DiagnosticError::new("42704", "type \"vector\" does not exist")
                 })?;
             }
             if matches!(data_type, DataType::Array(element) if matches!(*element, DataType::Vector(_)))

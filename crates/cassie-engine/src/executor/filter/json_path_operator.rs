@@ -70,7 +70,7 @@ fn jsonpath_runtime_error(error: &sql_json_path::EvalError) -> QueryError {
     } else {
         "2203B"
     };
-    CassieError::from(crate::app::DiagnosticError::new(
+    CassieError::from(cassie_runtime::DiagnosticError::new(
         sqlstate,
         error.to_string(),
     ))

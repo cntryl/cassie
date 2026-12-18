@@ -19,7 +19,7 @@ use std::time::Instant;
 use crate::app::{Cassie, CassieSession};
 use crate::catalog;
 use crate::catalog::virtual_views;
-use crate::catalog::{CollectionSchema, FieldMeta, FunctionMeta, ProcedureMeta, Volatility};
+use crate::catalog::{FunctionMeta, ProcedureMeta, Volatility};
 use crate::embeddings::{DistanceMetric, VectorIndexMetadata, VectorIndexRecord};
 use crate::executor::batch::{self, Batch, BatchRow};
 use crate::executor::{aggregate, filter, projection, scan, sort};
@@ -34,6 +34,7 @@ use crate::sql::ast::{
     QuerySource, QueryStatement, SelectItem, SortDirection,
 };
 use crate::types::{DataType, FieldSchema, Schema, Value};
+use cassie_catalog::{CollectionSchema, FieldMeta};
 
 fn primary_key_indexes(
     table: &str,
@@ -72,20 +73,15 @@ pub use query_result::native_result_text_bound;
 mod types;
 pub use query_result::{OwnedQueryRows, QueryResultBuilder};
 pub(in crate::executor) use types::ExecutionBreakdownDurations;
-pub use types::{
-    ColumnMeta, EnumColumn, ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError,
-    QueryResult,
-};
+pub use types::{ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError, QueryResult};
 
 mod constant_planning;
 mod volatile_plan_inspection;
+pub(crate) use constant_planning::check_plan as check_plan_constants;
+pub(crate) use constant_planning::check_plan_with_parameters as check_bound_plan_constants;
 pub(crate) use volatile_plan_inspection::plan_uses_clock_dependent_builtin_including_views;
 pub(crate) use volatile_plan_inspection::plan_uses_virtual_catalog_including_views;
 pub(crate) use volatile_plan_inspection::plan_uses_volatile_builtin_including_views;
-mod cte_reachability;
-pub(crate) use constant_planning::check_plan as check_plan_constants;
-pub(crate) use constant_planning::check_plan_with_parameters as check_bound_plan_constants;
-pub(crate) use cte_reachability::{for_plan as reached_plan_ctes, for_select as reached_ctes};
 mod cte;
 mod dispatch;
 mod entrypoints;
@@ -176,10 +172,8 @@ mod domain_check_definition;
 mod domain_command;
 mod domain_schema_scope;
 mod domain_view_dependents;
-mod domain_view_text;
 mod enum_command;
 mod enum_schema_scope;
-mod enum_view_text;
 mod enum_views;
 mod extension_command;
 mod property_graph_command;
@@ -194,7 +188,6 @@ mod schema_sql_rewrite;
 mod sequence_command;
 mod sequence_default_dependents;
 mod session_command;
-mod sql_text_tokens;
 mod table_like_comments;
 mod type_alter;
 mod type_command;

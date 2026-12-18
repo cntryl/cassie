@@ -50,7 +50,7 @@ pub(super) fn bound_controlled(
 fn shape_bytes(array: &SqlArray) -> Result<usize, CassieError> {
     let dimensions = array.dimensions();
     if dimensions.len() > 6 {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "54000",
             "number of array dimensions exceeds the maximum allowed (6)",
         )

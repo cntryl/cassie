@@ -1,8 +1,8 @@
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{Catalog, EnumTypeMeta, ENUM_TYPE_FORMAT_VERSION};
-use crate::sql::binder::BindingContext;
 use crate::types::enum_type::EnumMember;
 use crate::types::ObjectIdKind;
+use cassie_binder::BindingContext;
 
 const DATABASE: &str = "enum_identity_test";
 

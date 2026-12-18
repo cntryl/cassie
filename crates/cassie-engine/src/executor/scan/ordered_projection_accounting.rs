@@ -1,11 +1,11 @@
 use std::mem::size_of;
 
 use crate::app::CassieError;
-use crate::catalog::CollectionSchema;
 use crate::executor::batch::BatchRow;
 use crate::midge::adapter::DocumentRef;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::Value;
+use cassie_catalog::CollectionSchema;
 
 use super::conversion;
 

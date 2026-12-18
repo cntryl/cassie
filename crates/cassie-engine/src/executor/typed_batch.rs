@@ -13,7 +13,7 @@ use crate::types::{DataType, Value};
 mod bound;
 pub(crate) mod capability;
 mod column;
-pub(crate) mod column_vector_eligibility;
+
 mod integer_filter;
 mod integer_lanes;
 pub(crate) mod join;
@@ -26,10 +26,8 @@ pub(crate) mod row_bridge;
 pub(crate) mod scalar;
 #[cfg(test)]
 mod tests;
-mod validity;
 
 pub(crate) use column::{Cell, Column, Lanes};
-pub(crate) use column_vector_eligibility::ColumnVectorEligibility;
 
 type Schema = Vec<(String, DataType)>;
 

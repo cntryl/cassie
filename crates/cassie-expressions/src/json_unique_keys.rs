@@ -4,7 +4,10 @@ use serde::{Deserialize, Deserializer};
 use std::collections::HashSet;
 use std::fmt;
 
-pub(super) fn validate(input: &str) -> Result<(), String> {
+///
+/// # Errors
+/// Returns a diagnostic for invalid JSON or duplicate keys.
+pub fn validate(input: &str) -> Result<(), String> {
     let mut deserializer = serde_json::Deserializer::from_str(input);
     UniqueValue::deserialize(&mut deserializer).map_err(|error| error.to_string())?;
     deserializer.end().map_err(|error| error.to_string())

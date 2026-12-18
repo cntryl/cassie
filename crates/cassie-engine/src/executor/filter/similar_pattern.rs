@@ -1,10 +1,7 @@
 //! Controlled PostgreSQL 18 lexical SIMILAR-pattern translation.
 
-use crate::{
-    app::{CassieError, DiagnosticError},
-    runtime::QueryExecutionControls,
-    types::Value,
-};
+use crate::{app::CassieError, runtime::QueryExecutionControls, types::Value};
+use cassie_runtime::DiagnosticError;
 
 use super::pattern_memory::PatternText;
 use super::{check_interruption, resource_limit, text_argument, QueryError};

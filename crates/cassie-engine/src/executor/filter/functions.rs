@@ -18,7 +18,8 @@ use crate::executor::batch::RowAccess;
 
 pub(super) fn invalid_function_signature(name: &str) -> QueryError {
     QueryError::Cassie(
-        crate::app::DiagnosticError::new("42883", format!("function {name} does not exist")).into(),
+        cassie_runtime::DiagnosticError::new("42883", format!("function {name} does not exist"))
+            .into(),
     )
 }
 
@@ -34,8 +35,7 @@ mod catalog_introspection;
 mod catalog_sizes;
 #[path = "datum_size.rs"]
 mod datum_size;
-#[path = "encoding.rs"]
-mod encoding;
+use cassie_expressions::encoding;
 #[path = "enum_functions.rs"]
 mod enum_functions;
 #[path = "graph_functions.rs"]

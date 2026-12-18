@@ -10,11 +10,11 @@ use super::{
     decode_parameter_with_vector, format_for_index, Cassie, CassieSession, ExtendedQueryError,
 };
 use crate::app::enum_parameters::EnumParameter;
-use crate::executor::EnumColumn;
 use crate::runtime::{
     owned_memory::try_reserve_vec, QueryExecutionControls, QueryMemoryReservation,
 };
 use crate::types::Value;
+use cassie_runtime::EnumColumn;
 
 /// The `(values, formats, declared OIDs)` triple of a `Bind` message.
 pub(super) type WireParameters<'a> = (&'a [Option<Vec<u8>>], &'a [i16], &'a [i32]);

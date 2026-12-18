@@ -211,7 +211,7 @@ pub(super) fn rename_owned_table_sequences(cassie: &Cassie, table: &str) -> Resu
             .any(|sequence| cassie.midge.canonical_collection_name(&sequence.name) == next_name)
         {
             return Err(QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "42P07",
                     format!("sequence '{next_name}' already exists"),
                 )
@@ -306,7 +306,7 @@ fn reserve_sequence_move_target(
 ) -> Result<(), QueryError> {
     if !reserved_names.insert(next_name.to_owned()) {
         return Err(QueryError::Cassie(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "42P07",
                 format!("sequence '{next_name}' already exists"),
             )
@@ -323,7 +323,7 @@ fn reserve_sequence_move_target(
                 .any(|index| cassie.midge.canonical_collection_name(&index.name) == next_name))
     {
         return Err(QueryError::Cassie(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "42P07",
                 format!("sequence '{next_name}' already exists"),
             )

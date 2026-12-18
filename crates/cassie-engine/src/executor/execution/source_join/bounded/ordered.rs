@@ -11,7 +11,8 @@ use crate::executor::execution::index_read::ordered_join::{
 };
 use crate::executor::execution::{projected_read, LogicalPlan, PlanExecutionEnv};
 use crate::midge::adapter::{DocumentRef, ScalarIndexScanRequest};
-use crate::runtime::{accounted::AccountedVec, OrderedJoinCounts};
+use crate::runtime::accounted::AccountedVec;
+use cassie_runtime::statement::OrderedJoinCounts;
 use std::sync::Arc;
 
 impl crate::app::Cassie {

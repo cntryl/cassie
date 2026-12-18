@@ -73,7 +73,7 @@ metadata_heap!(crate::catalog::collections::CollectionMeta {
     storage_version,
 });
 
-metadata_heap!(crate::catalog::schemas::CollectionSchema { collection, fields });
+metadata_heap!(cassie_catalog::CollectionSchema { collection, fields });
 
 unit_enum_heap!(crate::catalog::collections::CollectionStorageMode {
     RowStore,
@@ -161,7 +161,7 @@ metadata_heap!(crate::catalog::cardinality::FieldHistogramBucket {
     count,
 });
 
-metadata_heap!(crate::catalog::schemas::FieldMeta {
+metadata_heap!(cassie_catalog::FieldMeta {
     name,
     data_type,
     domain,

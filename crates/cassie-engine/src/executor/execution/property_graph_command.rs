@@ -7,7 +7,6 @@
 
 use super::command_output::empty as empty_command;
 use super::{Cassie, CassieSession, QueryError, QueryResult};
-use crate::app::DiagnosticError;
 use crate::catalog::{
     GraphEdgeMeta, GraphEndpointMeta, GraphKeyColumn, GraphLabelMeta, GraphPropertyMeta,
     GraphVertexMeta, PropertyGraphMeta,
@@ -17,8 +16,9 @@ use crate::sql::ast::{
     CreatePropertyGraph, GraphEndpoint, GraphLabel, IdentifierPath, PropertyGraphAction,
     PropertyGraphStatement,
 };
-use crate::sql::binder::BindingContext;
 use crate::types::DataType;
+use cassie_binder::BindingContext;
+use cassie_runtime::DiagnosticError;
 
 const DUPLICATE_OBJECT: &str = "42710";
 const UNDEFINED_COLUMN: &str = "42703";

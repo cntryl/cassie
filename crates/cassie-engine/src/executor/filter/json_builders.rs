@@ -132,7 +132,7 @@ fn build_standard_object(
             let pairs = text_array(pairs, kinds.first().and_then(Option::as_ref))?;
             if !pairs.len().is_multiple_of(2) {
                 return Err(
-                    crate::app::CassieError::from(crate::app::DiagnosticError::new(
+                    crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
                         "2202E",
                         "argument array must have even number of elements",
                     ))
@@ -151,7 +151,7 @@ fn build_standard_object(
             let values = text_array(value_values, kinds.get(1).and_then(Option::as_ref))?;
             if keys.len() != values.len() {
                 return Err(
-                    crate::app::CassieError::from(crate::app::DiagnosticError::new(
+                    crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
                         "2202E",
                         "JSON object keys and values arrays must have the same length",
                     ))
@@ -182,7 +182,7 @@ fn build_standard_object(
         check(controls)?;
         let Some(key) = key else {
             return Err(
-                crate::app::CassieError::from(crate::app::DiagnosticError::new(
+                crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
                     "22004",
                     "JSON object keys must not be NULL",
                 ))
@@ -375,7 +375,7 @@ fn row_to_json<R: RowAccess + ?Sized>(
             )
             .unwrap_or_else(|| crate::types::composite::value_data_type(other));
             return Err(QueryError::Cassie(CassieError::from(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "42883",
                     format!(
                         "function row_to_json({}) does not exist",

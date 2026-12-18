@@ -9,7 +9,7 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use crate::app::{Cassie, CassieSession};
-use crate::catalog::{CollectionSchema, FunctionMeta};
+use crate::catalog::FunctionMeta;
 use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::scan::TypedScanStream;
@@ -19,6 +19,7 @@ use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, NullsOrder, SelectItem, SortDirection};
 use crate::types::{DataType, Value};
+use cassie_catalog::CollectionSchema;
 
 use super::super::check_timeout;
 
@@ -283,7 +284,7 @@ fn supported_scan_fields(schema: &CollectionSchema, fields: &[String]) -> bool {
     fields.iter().all(|name| {
         crate::types::row_identity::is_identity_reference(name, schema.declares_id())
             || declared_field_type(schema, name).is_some_and(|data_type| {
-                crate::executor::typed_batch::column_vector_eligibility::supports_type(&data_type)
+                cassie_executor::column_vector_eligibility::supports_type(&data_type)
             })
     })
 }

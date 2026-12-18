@@ -62,7 +62,7 @@ pub(super) fn evaluate(
                 if mode == "iregex" { "i" } else { "" },
                 controls,
             )?,
-            "like" | "ilike" => crate::executor::filter::like::controlled(
+            "like" | "ilike" => cassie_expressions::like::controlled(
                 input,
                 pattern,
                 Some('\\'),
@@ -70,10 +70,10 @@ pub(super) fn evaluate(
                 || check_interruption(controls),
             )
             .map_err(|error| match error {
-                crate::executor::filter::like::MatchError::Pattern => {
-                    QueryError::General(crate::executor::filter::like::LikePatternError.to_string())
+                cassie_expressions::like::MatchError::Pattern => {
+                    QueryError::General(cassie_expressions::like::LikePatternError.to_string())
                 }
-                crate::executor::filter::like::MatchError::Interrupted(error) => error,
+                cassie_expressions::like::MatchError::Interrupted(error) => error,
             })?,
             _ => {
                 return Err(CassieError::Execution(

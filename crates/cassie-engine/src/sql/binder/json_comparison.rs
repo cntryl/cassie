@@ -49,7 +49,7 @@ pub(super) fn qualify(
             serde_json::from_str::<serde::de::IgnoredAny>(literal).map_err(|error| {
                 if explicit_jsonb {
                     CassieError::from(
-                        crate::app::DiagnosticError::new(
+                        cassie_runtime::DiagnosticError::new(
                             "22P02",
                             "invalid input syntax for type json",
                         )

@@ -398,7 +398,7 @@ fn result_row_bytes(
 
 fn build_vector_query_result(
     controls: &QueryExecutionControls,
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     rows: &[Vec<Value>],
 ) -> Result<QueryResult, CassieError> {
     let mut builder = QueryResult::try_builder(controls)?;
@@ -416,7 +416,7 @@ fn vector_metadata_bytes(schema: &CollectionSchema) -> Result<usize, CassieError
     let identity_label_bytes = if schema.declares_id() { 3 } else { 2 };
     let initial = 2 * size_of::<QueryResult>()
         + "SELECT".len()
-        + 2 * size_of::<crate::executor::ColumnMeta>()
+        + 2 * size_of::<cassie_runtime::ColumnMeta>()
         + identity_label_bytes
         + "text".len();
     schema
@@ -427,7 +427,7 @@ fn vector_metadata_bytes(schema: &CollectionSchema) -> Result<usize, CassieError
             checked_add(
                 bytes,
                 checked_add(
-                    2 * size_of::<crate::executor::ColumnMeta>(),
+                    2 * size_of::<cassie_runtime::ColumnMeta>(),
                     checked_add(
                         field.name.len(),
                         accounting::type_name_bytes(&field.data_type)?,

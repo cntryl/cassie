@@ -129,7 +129,7 @@ pub(super) fn bind_create_index(
     if !statement.if_not_exists
         && catalog.index_relation_name_occupied(&name, &context.database, false, controls)?
     {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42P07",
             format!("relation \"{}\" already exists", local_name(&name)),
         )

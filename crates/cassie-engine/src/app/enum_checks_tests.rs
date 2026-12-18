@@ -1,7 +1,8 @@
 use super::super::Cassie;
-use crate::catalog::{CollectionSchema, ConstraintCheck, ConstraintOperator, FieldMeta};
+use crate::catalog::{ConstraintCheck, ConstraintOperator};
 use crate::types::enum_type::{EnumMember, EnumType, ENUM_STORAGE_KEY};
 use crate::types::{DataType, EnumRef};
+use cassie_catalog::{CollectionSchema, FieldMeta};
 use serde_json::json;
 
 /// `level` is ('a', 'b', 'c') by sort order while the member ids run the other

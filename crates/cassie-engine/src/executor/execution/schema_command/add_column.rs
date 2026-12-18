@@ -116,7 +116,7 @@ fn reject_unverifiable_legacy_default(
     data_type: &DataType,
     constraints: &[crate::catalog::FieldConstraint],
     pending: bool,
-    existing_field: Option<&crate::catalog::FieldMeta>,
+    existing_field: Option<&cassie_catalog::FieldMeta>,
 ) -> Result<(), QueryError> {
     let unverifiable_legacy_default = constraints.iter().find_map(|constraint| {
         if !crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)
@@ -139,7 +139,7 @@ fn reject_unverifiable_legacy_default(
     if let Some(reason) = unverifiable_legacy_default.filter(|_| {
         pending && existing_field.is_some_and(|existing| existing.data_type == *data_type)
     }) {
-        return Err(CassieError::from(crate::app::DiagnosticError::new(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "55000",
             format!("column '{field}' is durable with a pending backfill; {reason}"),
         ))

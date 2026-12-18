@@ -3,7 +3,7 @@
 use super::command_output::empty as empty_command;
 use super::domain_command::{ensure_droppable, remove_domain};
 use super::{Cassie, CassieSession, QueryError, QueryResult};
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::catalog::{
     canonical_relation_name, canonical_schema_name, is_system_schema, parse_name,
     CompositeTypeMeta, ParsedName, COMPOSITE_TYPE_FORMAT_VERSION, DEFAULT_SCHEMA,
@@ -11,6 +11,7 @@ use crate::catalog::{
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{TypeAction, TypeAttribute, TypeStatement};
 use crate::types::CompositeField;
+use cassie_runtime::DiagnosticError;
 
 pub(super) const ROOT_OID: u32 = 10;
 /// First revision of a newly created composite descriptor.

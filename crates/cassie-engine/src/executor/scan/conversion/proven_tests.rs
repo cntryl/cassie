@@ -1,8 +1,8 @@
 //! A proven row builds what the whole-row document builds, reservation included.
 use super::*;
-use crate::catalog::FieldMeta;
 use crate::config::CassieRuntimeLimits;
 use crate::midge::adapter::DocumentRef;
+use cassie_catalog::FieldMeta;
 use serde_json::json;
 
 fn controls() -> QueryExecutionControls {

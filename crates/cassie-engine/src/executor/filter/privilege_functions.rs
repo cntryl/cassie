@@ -4,9 +4,9 @@ use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{
     normalize_role_name, Catalog, RoleGrantTarget, RoleMeta, RoleObjectPrivilege,
 };
-use crate::sql::binder::BindingContext;
 use crate::types::object_id::FIRST_NORMAL_OBJECT_ID;
 use crate::types::ObjectIdKind;
+use cassie_binder::BindingContext;
 
 #[derive(Clone, Copy)]
 enum ObjectKind {

@@ -15,7 +15,7 @@
 const ESCAPE: char = '\\';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LikePatternError;
+pub struct LikePatternError;
 
 impl std::fmt::Display for LikePatternError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -62,12 +62,15 @@ fn split_first_char(value: &str) -> Option<(char, &str)> {
 /// Returns [`LikePatternError`] when the pattern ends with an unpaired escape
 /// character.
 #[derive(Debug)]
-pub(super) enum MatchError<E> {
+pub enum MatchError<E> {
     Pattern,
     Interrupted(E),
 }
 
-pub(crate) fn like_matches(value: &str, pattern: &str) -> Result<bool, LikePatternError> {
+///
+/// # Errors
+/// Returns a pattern error if matching reaches an incomplete escape.
+pub fn like_matches(value: &str, pattern: &str) -> Result<bool, LikePatternError> {
     controlled(value, pattern, Some(ESCAPE), false, || {
         Ok::<_, std::convert::Infallible>(())
     })
@@ -77,7 +80,10 @@ pub(crate) fn like_matches(value: &str, pattern: &str) -> Result<bool, LikePatte
     })
 }
 
-pub(super) fn controlled<E>(
+///
+/// # Errors
+/// Returns a pattern error or the interruption reported by the caller.
+pub fn controlled<E>(
     value: &str,
     pattern: &str,
     escape: Option<char>,

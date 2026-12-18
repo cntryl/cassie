@@ -157,7 +157,7 @@ fn bind_checks(
             serde_json::Value::String(text) => crate::types::boolean::parse_text(text)
                 .map(serde_json::Value::Bool)
                 .ok_or_else(|| {
-                    crate::app::DiagnosticError::new(
+                    cassie_runtime::DiagnosticError::new(
                         "22P02",
                         format!("invalid input syntax for type boolean: \"{text}\""),
                     )
@@ -168,7 +168,7 @@ fn bind_checks(
                 } else {
                     "unknown"
                 };
-                return Err(crate::app::DiagnosticError::new(
+                return Err(cassie_runtime::DiagnosticError::new(
                     "42883",
                     format!(
                         "operator does not exist: boolean {} {right}",

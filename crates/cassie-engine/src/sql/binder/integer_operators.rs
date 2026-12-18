@@ -16,7 +16,7 @@ pub(super) fn resolve(
             )
         })
     {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42883",
             format!(
                 "operator does not exist: {} % {}",

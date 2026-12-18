@@ -15,7 +15,7 @@ pub(super) fn coerce(
     if !matches!(argument, Expr::StringLiteral(_) | Expr::Null) {
         if let Some(source) = types.expression_type(argument) {
             if !accepts(&source, target) {
-                return Err(crate::app::DiagnosticError::new(
+                return Err(cassie_runtime::DiagnosticError::new(
                     "42883",
                     format!("function {name}({}) does not exist", source.type_name()),
                 )

@@ -44,7 +44,7 @@ pub use aggregate_test_pause::{
 pub(crate) use controls::{memory_budget_error, ExplainPhase};
 #[path = "runtime/statement_work.rs"]
 mod statement_work;
-pub(crate) use statement_work::{StatementWork, StatementWorkCounts};
+pub(crate) use cassie_runtime::controls::{StatementWork, StatementWorkCounts};
 #[path = "runtime/pgwire_secret_key.rs"]
 mod pgwire_secret_key;
 #[doc(hidden)]
@@ -137,7 +137,7 @@ use cache_state::ExecutionResultCacheState;
 pub(crate) use cassie_storage::operation_stats::ProjectionWriteStats;
 pub(crate) use cassie_storage::runtime_feedback::{stable_fingerprint, RuntimeFeedbackMutation};
 pub use cassie_storage::runtime_feedback::{RuntimeFeedbackKey, RuntimeFeedbackRecord};
-pub(crate) use controls::OrderedJoinCounts;
+
 pub use controls::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 pub use feedback::RuntimeFeedbackObservation;
 pub(crate) use feedback::{

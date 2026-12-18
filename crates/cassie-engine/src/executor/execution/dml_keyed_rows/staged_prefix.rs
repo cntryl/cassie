@@ -2,11 +2,12 @@
 
 use super::{eligible_composite_index, equality_parts, DmlRowRequest, Expr};
 use crate::app::CassieError;
-use crate::catalog::{CollectionSchema, IndexMeta};
+use crate::catalog::IndexMeta;
 use crate::executor::{scan, QueryError};
 use crate::runtime::{accounted::AccountedVec, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::{ast::BinaryOp, ColumnIdentifierPath};
 use crate::types::{row_identity::is_row_identity_column, DataType, Value};
+use cassie_catalog::CollectionSchema;
 
 pub(super) struct Prefix<'a> {
     pub(super) index: IndexMeta,

@@ -129,7 +129,7 @@ fn create_view_gated(
 fn selected_function_dependency_ids(
     cassie: &Cassie,
     select: &crate::sql::ast::SelectStatement,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Vec<u64> {
     let user_functions = crate::catalog::function_resolution::functions_for_scope(
         &cassie.catalog.list_functions(),
@@ -152,7 +152,7 @@ fn selected_function_dependency_ids(
 fn selected_extension_dependency_ids(
     cassie: &Cassie,
     select: &crate::sql::ast::SelectStatement,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Vec<u64> {
     let user_functions = crate::catalog::function_resolution::functions_for_scope(
         &cassie.catalog.list_functions(),
@@ -375,7 +375,7 @@ fn dependent_object_error(
         .collect::<Vec<_>>()
         .join(", ");
     QueryError::Cassie(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!("cannot drop {kind} {display_name} because other objects depend on it"),
         )

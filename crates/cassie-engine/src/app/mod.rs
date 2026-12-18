@@ -12,8 +12,7 @@ use uuid::Uuid;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 
 use crate::catalog::{
-    normalize_role_name, Catalog, CollectionSchema, ConstraintCheck, ConstraintOperator,
-    FieldConstraint, RoleMeta,
+    normalize_role_name, Catalog, ConstraintCheck, ConstraintOperator, FieldConstraint, RoleMeta,
 };
 use crate::config::{
     CassieRuntimeConfig, CohereRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig,
@@ -32,8 +31,7 @@ use crate::embeddings::{
     VectorIndexType,
 };
 use crate::executor::{
-    vector_prefilter_fallback_reason, vector_prefilter_supported, ColumnMeta, QueryError,
-    QueryResult,
+    vector_prefilter_fallback_reason, vector_prefilter_supported, QueryError, QueryResult,
 };
 use crate::midge::adapter::{DocumentRef, Midge, MidgeScanTimings, RowDecode, RowFilter};
 use crate::runtime::{
@@ -45,6 +43,7 @@ use crate::sql::ast::{
 };
 use crate::sql::binder;
 use crate::types::{Value, Vector};
+use cassie_catalog::CollectionSchema;
 
 pub(crate) fn field_value_is_sql_null(
     value: Option<&serde_json::Value>,
@@ -101,8 +100,8 @@ pub fn unsupported_sql_error(sql: &str) -> Option<CassieError> {
     error::unsupported_sql_error(sql)
 }
 pub use error::{
-    CassieError, CassieErrorDescriptor, CatalogObjectKind, DiagnosticError,
-    OwnedNumericLiteralError, RetryableStorageError, StorageRetryKind,
+    CassieError, CatalogObjectKind, OwnedNumericLiteralError, RetryableStorageError,
+    StorageRetryKind,
 };
 pub(crate) use existing_constraint_checks::AddedColumnDefault;
 pub(crate) use session::is_projection_write_mode;

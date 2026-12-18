@@ -37,7 +37,7 @@ pub(super) fn scalar(
     let (ScalarValue::Str(value), ScalarValue::Str(pattern)) = (value, pattern) else {
         return Err(QueryError::General("LIKE requires text operands".into()));
     };
-    super::like::controlled(
+    cassie_expressions::like::controlled(
         value,
         pattern,
         escape_character(escape)?,
@@ -46,10 +46,10 @@ pub(super) fn scalar(
     )
     .map(ScalarValue::Bool)
     .map_err(|error| match error {
-        super::like::MatchError::Pattern => {
-            QueryError::General(super::like::LikePatternError.to_string())
+        cassie_expressions::like::MatchError::Pattern => {
+            QueryError::General(cassie_expressions::like::LikePatternError.to_string())
         }
-        super::like::MatchError::Interrupted(error) => error,
+        cassie_expressions::like::MatchError::Interrupted(error) => error,
     })
 }
 

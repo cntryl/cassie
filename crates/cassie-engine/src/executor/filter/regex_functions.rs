@@ -584,7 +584,7 @@ fn regex_search_completed(
 }
 
 fn invalid_regular_expression(message: &str) -> QueryError {
-    CassieError::Diagnostic(Box::new(crate::app::DiagnosticError::new(
+    CassieError::Diagnostic(Box::new(cassie_runtime::DiagnosticError::new(
         "2201B",
         format!("invalid regular expression: {message}"),
     )))

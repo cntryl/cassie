@@ -129,7 +129,7 @@ fn round_to_float4(value: f64) -> Result<f64, QueryError> {
 }
 
 fn invalid_percentage() -> QueryError {
-    crate::app::CassieError::Diagnostic(Box::new(crate::app::DiagnosticError::new(
+    crate::app::CassieError::Diagnostic(Box::new(cassie_runtime::DiagnosticError::new(
         "2202H",
         "TABLESAMPLE percentage must be between 0 and 100",
     )))

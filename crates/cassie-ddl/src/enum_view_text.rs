@@ -7,7 +7,7 @@
 
 /// What a [`Token`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TokenKind {
+pub enum TokenKind {
     /// A single-quoted string literal; `text` is its unescaped value.
     Literal,
     /// An identifier; `text` is folded to lower case unless it was quoted.
@@ -16,7 +16,7 @@ pub(super) enum TokenKind {
 
 /// One literal or identifier of a SQL text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Token {
+pub struct Token {
     pub kind: TokenKind,
     /// Byte range of the token, quotes included.
     pub start: usize,
@@ -82,7 +82,8 @@ fn comment_end(bytes: &[u8], start: usize) -> Option<usize> {
 }
 
 /// The string literals and identifiers of `sql`, in text order.
-pub(super) fn tokens(sql: &str) -> Vec<Token> {
+#[must_use]
+pub fn tokens(sql: &str) -> Vec<Token> {
     let bytes = sql.as_bytes();
     let mut found: Vec<Token> = Vec::new();
     let mut index = 0;
@@ -146,7 +147,8 @@ pub(super) fn tokens(sql: &str) -> Vec<Token> {
 
 /// `sql` with each `(start, end, replacement)` range replaced. Ranges must not
 /// overlap; they are applied from the end of the text backwards.
-pub(super) fn replace_ranges(sql: &str, ranges: &[(usize, usize, String)]) -> String {
+#[must_use]
+pub fn replace_ranges(sql: &str, ranges: &[(usize, usize, String)]) -> String {
     let mut ordered: Vec<&(usize, usize, String)> = ranges.iter().collect();
     ordered.sort_by_key(|range| std::cmp::Reverse(range.0));
     let mut rewritten = sql.to_owned();
@@ -157,12 +159,14 @@ pub(super) fn replace_ranges(sql: &str, ranges: &[(usize, usize, String)]) -> St
 }
 
 /// `value` as a single-quoted SQL string literal.
-pub(super) fn quote_literal(value: &str) -> String {
+#[must_use]
+pub fn quote_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
 /// `name` as a SQL identifier, quoted when folding would change it.
-pub(super) fn quote_identifier(name: &str) -> String {
+#[must_use]
+pub fn quote_identifier(name: &str) -> String {
     let bare = name.as_bytes().first().is_some_and(|first| {
         (first.is_ascii_lowercase() || *first == b'_')
             && name.bytes().all(|byte| {
@@ -178,12 +182,8 @@ pub(super) fn quote_identifier(name: &str) -> String {
 
 /// Whether the literal `tokens[literal]` is cast to a type whose last name
 /// part is `type_name`: `'x'::[schema.]t` or `CAST('x' AS [schema.]t)`.
-pub(super) fn followed_by_cast_to(
-    sql: &str,
-    tokens: &[Token],
-    literal: usize,
-    type_name: &str,
-) -> bool {
+#[must_use]
+pub fn followed_by_cast_to(sql: &str, tokens: &[Token], literal: usize, type_name: &str) -> bool {
     let Some(token) = tokens.get(literal) else {
         return false;
     };

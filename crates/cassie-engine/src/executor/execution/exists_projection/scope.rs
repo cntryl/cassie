@@ -152,7 +152,7 @@ fn insert_name(names: &mut HashSet<String>, name: &str) {
 }
 
 type Schemas = AccountedVec<(
-    Option<crate::catalog::CollectionSchema>,
+    Option<cassie_catalog::CollectionSchema>,
     Option<QueryMemoryReservation>,
 )>;
 

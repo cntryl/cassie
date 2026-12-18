@@ -74,7 +74,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use crate::app::{CassieError, CatalogObjectKind};
-use crate::catalog::{virtual_views, Catalog, CollectionSchema, IndexMeta};
+use crate::catalog::{virtual_views, Catalog, IndexMeta};
 use crate::embeddings::DistanceMetric;
 use crate::search::bm25;
 use crate::sql::ast::{
@@ -89,6 +89,7 @@ use crate::sql::ast::{
     ReindexTarget, RuntimeStatement, SelectItem, SelectSet, SelectStatement, StatementRoute,
 };
 use crate::types::{DataType, FieldSchema, Schema};
+use cassie_catalog::CollectionSchema;
 
 #[derive(Clone)]
 struct CteBinding {
@@ -186,12 +187,14 @@ mod validation;
 #[path = "binder/wildcard.rs"]
 mod wildcard;
 
+use cassie_binder::BindingContext;
 pub(crate) use commands::validate_retention_definition;
 use commands::{
     bind_alter_retention_policy, bind_create_retention_policy, bind_create_rollup, bind_delete,
     bind_enforce_retention_policy, bind_insert, bind_update,
 };
 use comments::bind_comment_on;
+pub(crate) use context::effective_search_path;
 pub(crate) use context::normalize_database_name;
 pub(crate) use context::normalize_new_relation_name;
 pub(crate) use context::normalize_new_relation_path;
@@ -200,7 +203,6 @@ pub(crate) use context::resolve_existing_name;
 pub use context::resolve_relation_name;
 pub(crate) use context::resolve_relation_path;
 use context::resolve_schema_name;
-pub use context::BindingContext;
 pub(crate) use inference::common_case_type;
 pub(crate) use inference::cte_collection_schema_with_functions;
 pub(crate) use inference::infer_projection_expr_type;

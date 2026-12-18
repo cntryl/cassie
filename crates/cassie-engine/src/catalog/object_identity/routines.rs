@@ -1,8 +1,8 @@
 //! `regoper` and `regoperator` over the built-in `pg_operator` rows. Routine
 //! names resolve in `user_routines`.
 use super::names::{builtin_type_oid, qualified_name, signature, Identifier};
-use crate::catalog::builtin_identity::builtin_identities;
 use crate::types::{ObjectIdKind, ObjectIdentifierError};
+use cassie_catalog::builtin_identity::builtin_identities;
 
 /// The operator name with an optional `pg_catalog` qualifier;
 /// `None` names an object in a schema that holds no built-ins.

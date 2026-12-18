@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use super::{payload_bytes, validate_values, Column, ColumnData, Storage};
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
-use crate::executor::typed_batch::validity::Validity;
 use crate::executor::typed_batch::{check_controls, invalid, owner_bytes, QueryError};
 use crate::runtime::accounted::Accounted;
 use crate::runtime::QueryExecutionControls;
 use crate::types::lanes::{LaneValidity, RawLanes};
 use crate::types::DataType;
+use cassie_executor::validity::Validity;
 
 impl Column {
     /// Admits and wraps lanes a storage reader already decoded.

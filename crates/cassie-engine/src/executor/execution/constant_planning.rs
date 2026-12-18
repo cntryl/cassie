@@ -16,7 +16,6 @@
 //! once, at the outermost node that still folds. An `EXISTS` subquery is
 //! checked after discarding the clauses PostgreSQL drops from it.
 
-use super::cte_reachability::{self, SelectParts};
 use super::exists_target::ExistsClauses;
 use super::{filter, Expr, FunctionMeta, HashMap, LogicalCommand, LogicalPlan, QueryError};
 use super::{CteQuery, InsertSource, QuerySource};
@@ -26,6 +25,7 @@ use crate::sql::ast::{
     BinaryOp, FunctionCall, InsertConflictAction, ParsedStatement, SelectStatement,
 };
 use crate::sql::functions::FunctionId;
+use cassie_planner::SelectParts;
 
 /// Reports the first error PostgreSQL would raise while folding the
 /// constant expressions of `plan`.
@@ -59,7 +59,7 @@ fn check_with_parameters(
         controls,
         parameters,
     };
-    folder.check_select(&SelectParts::plan(plan))?;
+    folder.check_select(&crate::planner::cte_reachability::plan_parts(plan))?;
     match &plan.command {
         Some(LogicalCommand::Insert(insert)) => {
             match &insert.source {
@@ -124,7 +124,10 @@ struct Folder<'a> {
 }
 
 impl Folder<'_> {
-    fn check_select(&self, select: &SelectParts<'_>) -> Result<(), QueryError> {
+    fn check_select(
+        &self,
+        select: &SelectParts<'_, crate::sql::SubqueryOutcome>,
+    ) -> Result<(), QueryError> {
         self.check_ctes(select)?;
         self.check_source(select.source)?;
         self.check_items(select.projection)?;
@@ -147,11 +150,14 @@ impl Folder<'_> {
     }
 
     /// PostgreSQL plans only the `WITH` queries that the statement references.
-    fn check_ctes(&self, select: &SelectParts<'_>) -> Result<(), QueryError> {
+    fn check_ctes(
+        &self,
+        select: &SelectParts<'_, crate::sql::SubqueryOutcome>,
+    ) -> Result<(), QueryError> {
         if select.ctes.is_empty() {
             return Ok(());
         }
-        let live = cte_reachability::used(select, self.controls)?;
+        let live = cassie_planner::used(select, self.controls)?;
         for (index, cte) in select.ctes.iter().enumerate() {
             if !live.contains(index) {
                 continue;

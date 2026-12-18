@@ -1,7 +1,7 @@
 use crate::catalog::object_identity::ObjectScope;
 use crate::catalog::{Catalog, FunctionArgMeta, FunctionMeta, ProcedureMeta, Volatility};
-use crate::sql::binder::BindingContext;
 use crate::types::{DataType, ObjectIdKind};
+use cassie_binder::BindingContext;
 
 const DATABASE: &str = "routine_identity_test";
 

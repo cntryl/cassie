@@ -137,7 +137,7 @@ fn should_return_search_path_from_show_statement() {
         let result = result.unwrap();
         assert_eq!(
             result.columns(),
-            vec![cassie::executor::ColumnMeta {
+            vec![cassie_runtime::ColumnMeta {
                 name: "search_path".to_string(),
                 data_type: "text".to_string(),
                 type_oid: DataType::Text.type_oid(),
@@ -212,7 +212,7 @@ fn should_treat_supported_set_statement_as_noop() {
         // Assert
         let result = result.unwrap();
         assert_eq!(result.command(), "SET");
-        assert_eq!(result.columns(), [] as [cassie::executor::ColumnMeta; 0]);
+        assert_eq!(result.columns(), [] as [cassie_runtime::ColumnMeta; 0]);
         assert_eq!(
             result.rows(),
             [] as [std::vec::Vec<cassie::types::Value>; 0]

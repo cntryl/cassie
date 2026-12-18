@@ -1,7 +1,8 @@
 //! Hook of the shared `cassie_graph` validator into record construction (#1268).
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::executor::QueryError;
 use crate::types::RecordValue;
+use cassie_runtime::DiagnosticError;
 
 /// Validates `record` when it is a reserved graph type (SQLSTATE `22023`);
 /// every other record passes untouched.

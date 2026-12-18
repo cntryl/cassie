@@ -3,7 +3,6 @@ use std::mem::size_of;
 
 use super::refresh_table_cardinality_stats;
 use crate::app::{Cassie, CassieError, CassieSession};
-use crate::catalog::CollectionSchema;
 use crate::executor::filter::{self, EvaluationMemory};
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_clone_bytes};
 use crate::executor::{scan, QueryError};
@@ -12,6 +11,7 @@ use crate::runtime::accounted::{json, AccountedVec};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{AlterTableOperation, Expr};
 use crate::types::{DataType, Value};
+use cassie_catalog::CollectionSchema;
 
 pub(super) struct Context<'a> {
     pub(super) cassie: &'a Cassie,

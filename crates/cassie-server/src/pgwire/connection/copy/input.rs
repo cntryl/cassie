@@ -152,7 +152,10 @@ pub(super) fn check_binary_signature(payload: &[u8]) -> Result<(), CassieError> 
     if payload.starts_with(BINARY_SIGNATURE) {
         Ok(())
     } else {
-        Err(crate::app::DiagnosticError::new("22P04", "COPY file signature not recognized").into())
+        Err(
+            cassie_runtime::DiagnosticError::new("22P04", "COPY file signature not recognized")
+                .into(),
+        )
     }
 }
 
@@ -418,7 +421,7 @@ fn decode_json_binary_field(
 #[cfg(test)]
 fn copy_column_types(
     statement: &CopyStatement,
-    fields: &[crate::catalog::FieldMeta],
+    fields: &[cassie_catalog::FieldMeta],
     controls: &crate::runtime::QueryExecutionControls,
 ) -> Result<(Vec<CopyColumnType>, crate::runtime::QueryMemoryReservation), CassieError> {
     copy_column_types_for_database(statement, fields, None, controls)
@@ -427,7 +430,7 @@ fn copy_column_types(
 #[cfg(test)]
 fn copy_column_types_for_database(
     statement: &CopyStatement,
-    fields: &[crate::catalog::FieldMeta],
+    fields: &[cassie_catalog::FieldMeta],
     vector_context: Option<(&crate::catalog::Catalog, &str)>,
     controls: &crate::runtime::QueryExecutionControls,
 ) -> Result<(Vec<CopyColumnType>, crate::runtime::QueryMemoryReservation), CassieError> {

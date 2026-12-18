@@ -4,13 +4,13 @@ use super::function_inputs::{
     infer_function_parameter_type_oids, infer_procedure_parameter_type_oids,
 };
 use super::{ParameterInference, UNKNOWN_PARAMETER_TYPE_OID};
-use crate::catalog::FieldMeta;
 use crate::sql::ast::Expr;
 use crate::sql::{
     ast, binder, column_expr_type, field_type_for_column, field_type_map,
     source_field_type_map_with_ctes, FieldTypeMap, QueryStatement,
 };
 use crate::types::DataType;
+use cassie_catalog::FieldMeta;
 
 #[path = "subquery_parameters.rs"]
 mod subquery_parameters;

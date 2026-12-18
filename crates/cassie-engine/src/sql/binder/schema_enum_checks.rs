@@ -5,9 +5,10 @@
 //! DDL is bound: an unknown label is `22P02` before any metadata is written,
 //! and a later `RENAME VALUE` keeps the constraint on the same member.
 
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::catalog::{ConstraintCheck, ConstraintOperator, FieldConstraint};
 use crate::types::{DataType, EnumRef, EnumValue, FieldSchema};
+use cassie_runtime::DiagnosticError;
 
 pub(super) fn bind(
     constraints: &mut [FieldConstraint],

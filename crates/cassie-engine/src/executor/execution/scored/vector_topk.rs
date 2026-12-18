@@ -126,7 +126,7 @@ pub(crate) fn execute_vector_distance_top_k(
 fn execute_operator_vector_top_k(
     cassie: &Cassie,
     session: Option<&CassieSession>,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     spec: &VectorDistanceTopKSpec,
     inputs: (
         &LogicalPlan,
@@ -323,7 +323,7 @@ pub(super) fn record_adaptive_candidate_decision(
 }
 
 fn validate_vector_top_k_dimensions(
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     spec: &VectorDistanceTopKSpec,
 ) -> Result<String, QueryError> {
     let Some(field) = schema.fields.iter().find(|field| {

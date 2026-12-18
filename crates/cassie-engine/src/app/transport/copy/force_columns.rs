@@ -9,7 +9,7 @@ mod tests;
 
 pub(super) fn validate_force_columns(
     statement: &CopyStatement,
-    fields: &[crate::catalog::FieldMeta],
+    fields: &[cassie_catalog::FieldMeta],
     selection: &CopyForceSelection,
     option: &str,
 ) -> Result<(), CassieError> {
@@ -46,7 +46,7 @@ pub(super) fn validate_force_columns(
                 ),
             )
         };
-        return Err(crate::app::DiagnosticError::new(code, message).into());
+        return Err(cassie_runtime::DiagnosticError::new(code, message).into());
     }
     Ok(())
 }

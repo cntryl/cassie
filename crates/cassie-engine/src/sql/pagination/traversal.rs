@@ -93,7 +93,7 @@ fn visit_select(
     visitor(&mut select.offset, true)?;
     let live = controls
         .filter(|_| !select.ctes.is_empty())
-        .map(|controls| crate::executor::reached_ctes(select, controls))
+        .map(|controls| cassie_planner::used(&cassie_planner::SelectParts::of(select), controls))
         .transpose()?;
     for (index, cte) in select.ctes.iter_mut().enumerate() {
         if live.as_ref().is_some_and(|mask| !mask.contains(index)) {

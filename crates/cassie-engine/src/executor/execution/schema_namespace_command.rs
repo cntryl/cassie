@@ -303,7 +303,7 @@ fn reject_outside_type_dependents(cassie: &Cassie, schema: &str) -> Result<(), Q
             .collect::<Vec<_>>();
         if !outside.is_empty() {
             return Err(QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "2BP01",
                     format!(
                         "cannot drop type {} because other objects depend on it",
@@ -598,8 +598,8 @@ fn validate_schema_rewrites(
 }
 
 fn has_schema_qualified_name(sql: &str, schema: &str) -> bool {
-    let tokens = crate::executor::execution::sql_text_tokens::tokenize(sql);
-    crate::executor::execution::sql_text_tokens::chains(sql, &tokens)
+    let tokens = cassie_ddl::sql_text_tokens::tokenize(sql);
+    cassie_ddl::sql_text_tokens::chains(sql, &tokens)
         .into_iter()
         .any(|chain| {
             (0..chain.parts.len().saturating_sub(1)).any(|part| {
@@ -617,7 +617,7 @@ fn has_schema_qualified_name(sql: &str, schema: &str) -> bool {
 
 fn unsafe_view_rename_error(view: &str) -> QueryError {
     QueryError::Cassie(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             "cannot rename schema because a dependent view cannot be safely rewritten",
         )

@@ -63,7 +63,7 @@ impl crate::app::Cassie {
     pub(super) fn authorize_function_call(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         name: &str,
     ) -> Result<(), CassieError> {
         reject_sequence_function(name)?;
@@ -73,7 +73,7 @@ impl crate::app::Cassie {
     fn authorize_user_routine_body(
         &self,
         session: &CassieSession,
-        context: &crate::sql::binder::BindingContext,
+        context: &cassie_binder::BindingContext,
         name: &str,
     ) -> Result<(), CassieError> {
         let lookup = name.to_ascii_lowercase();

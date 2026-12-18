@@ -16,9 +16,7 @@ pub(crate) use execution::plan_uses_clock_dependent_builtin_including_views;
 pub(crate) use execution::plan_uses_virtual_catalog_including_views;
 pub(crate) use execution::plan_uses_volatile_builtin_including_views;
 pub(crate) use execution::refresh_materialized_view_concurrently_external;
-pub(crate) use execution::{
-    check_bound_plan_constants, check_plan_constants, reached_ctes, reached_plan_ctes,
-};
+pub(crate) use execution::{check_bound_plan_constants, check_plan_constants};
 pub use execution::{OwnedQueryRows, QueryResultBuilder};
 
 pub(crate) fn delete_document_with_referential_actions(
@@ -210,8 +208,8 @@ pub(crate) use execution::{
 };
 pub(crate) use execution::{repeatable_conflict_failure, resolve_transaction_conflict_intents};
 pub use execution::{
-    run, run_with_controls, run_with_execution_breakdown, ColumnMeta, EnumColumn,
-    ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError, QueryResult,
+    run, run_with_controls, run_with_execution_breakdown, ExecutionBreakdownMicros,
+    ExecutionBreakdownOutput, QueryError, QueryResult,
 };
 pub(crate) use execution::{vector_prefilter_fallback_reason, vector_prefilter_supported};
 

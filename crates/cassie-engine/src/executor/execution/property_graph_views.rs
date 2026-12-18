@@ -6,10 +6,10 @@
 
 use super::domain_view_dependents::{parse_view, view_database};
 use super::{Cassie, QueryError};
-use crate::app::DiagnosticError;
 use crate::catalog::{PropertyGraphMeta, ViewMeta};
 use crate::sql::ast::{ParsedStatement, QueryStatement, SelectStatement};
-use crate::sql::binder::BindingContext;
+use cassie_binder::BindingContext;
+use cassie_runtime::DiagnosticError;
 
 const DEPENDENT_OBJECTS: &str = "2BP01";
 

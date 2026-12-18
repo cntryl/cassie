@@ -5,10 +5,11 @@ use std::time::Instant;
 
 use crate::app::{Cassie, CassieError, CassieSession};
 use crate::config::{CassieRuntimeConfig, CassieRuntimeLimits, ExecutionResultCacheEnabled};
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::runtime::{ExecutionMode, QueryExecutionControls};
 use crate::sql::{checked_parameter_types_in_scope, parse_statement, PrivateParameterTypeInput};
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 const BOOLEAN_SQL: &str = "SELECT $1 AS flag WHERE $1";
 const WHERE_ERROR: &str = "argument of WHERE must be type boolean, not type text";

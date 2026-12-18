@@ -74,7 +74,7 @@ pub(super) fn parameter_type_oids(params: &[Value]) -> Vec<i32> {
                         Value::Vector(_) => Some(crate::sql::binder::VECTOR_PARAMETER_TYPE_OID)?,
                         Value::Array(_) | Value::Null => return None,
                     };
-                    crate::catalog::builtin_identity::builtin_array_oid(
+                    cassie_catalog::builtin_identity::builtin_array_oid(
                         u32::try_from(element_oid).ok()?,
                     )
                     .and_then(|oid| i32::try_from(oid).ok())
@@ -154,7 +154,7 @@ pub(super) fn parameter_cache_fingerprint(sql_fingerprint: u64, oids: &[i32]) ->
 pub(super) fn validate_plan_parameters(
     plan: &crate::planner::logical::LogicalPlan,
     catalog: &Catalog,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
     parameter_types: &[i32],
 ) -> Result<(), CassieError> {
     if parameter_types.is_empty() {

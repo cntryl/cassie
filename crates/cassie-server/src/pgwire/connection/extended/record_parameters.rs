@@ -53,7 +53,7 @@ impl RecordParameter {
 }
 
 fn malformed(index: usize, detail: &str) -> ExtendedQueryError {
-    let error: crate::app::CassieError = crate::app::DiagnosticError::new(
+    let error: crate::app::CassieError = cassie_runtime::DiagnosticError::new(
         "22P03",
         format!(
             "incorrect binary data format in bind parameter {}",

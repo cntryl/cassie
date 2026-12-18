@@ -1,9 +1,10 @@
 //! Per-row conversion of decoded COPY fields into document payloads.
 
 use super::{copy_value_to_json, CopyColumn, CopyIngestOptions, CopySkippedRow};
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::DataType;
+use cassie_runtime::DiagnosticError;
 
 pub(super) struct CopyInputRow<'a> {
     pub(super) row_id: Option<String>,

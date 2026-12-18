@@ -499,7 +499,7 @@ fn fallback_copy_context(
     cassie: &Cassie,
     session: &CassieSession,
     needed: bool,
-) -> Option<crate::sql::binder::BindingContext> {
+) -> Option<cassie_binder::BindingContext> {
     if !needed {
         return None;
     }
@@ -509,9 +509,9 @@ fn fallback_copy_context(
         .to_owned();
     let search_path = cassie.binding_search_path(session);
     Some(if cassie.database_catalog_enforced() {
-        crate::sql::binder::BindingContext::scoped(database, search_path)
+        cassie_binder::BindingContext::scoped(database, search_path)
     } else {
-        crate::sql::binder::BindingContext::unscoped(database, search_path)
+        cassie_binder::BindingContext::unscoped(database, search_path)
     })
 }
 
@@ -520,7 +520,7 @@ fn bind_copy_target(
     session: &CassieSession,
     parsed: crate::sql::ast::ParsedStatement,
     owner: Option<&CopyCommandOwner>,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
     force_null: &CopyForceSelection,
     force_not_null: &CopyForceSelection,
 ) -> Result<(Cassie, CopyStatement), CassieError> {

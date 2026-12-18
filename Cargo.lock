@@ -818,6 +818,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassie-catalog"
+version = "0.1.0"
+dependencies = [
+ "cassie-core",
+]
+
+[[package]]
 name = "cassie-core"
 version = "0.1.0"
 dependencies = [
@@ -913,8 +920,10 @@ dependencies = [
  "argon2",
  "bytes",
  "cassie-bench-support",
+ "cassie-catalog",
  "cassie-core",
  "cassie-embeddings",
+ "cassie-runtime",
  "cassie-search",
  "cassie-sql",
  "cassie-storage",
@@ -946,6 +955,15 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "cassie-runtime"
+version = "0.1.0"
+dependencies = [
+ "cassie-core",
+ "parking_lot 0.13.0",
+ "serde",
 ]
 
 [[package]]

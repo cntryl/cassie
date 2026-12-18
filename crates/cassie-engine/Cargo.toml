@@ -13,7 +13,9 @@ transport-test-hooks = ["cassie-storage/storage-test-hooks"]
 scratch-held-write-test-hooks = ["transport-test-hooks", "cassie-storage/scratch-held-write-test-hooks"]
 
 [dependencies]
+cassie-catalog.workspace = true
 cassie-core.workspace = true
+cassie-runtime.workspace = true
 cassie-search.workspace = true
 cassie-vector.workspace = true
 cassie-embeddings = { path = "../cassie-embeddings" }

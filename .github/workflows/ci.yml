@@ -52,7 +52,9 @@ jobs:
         crate:
           - cassie
           - cassie-bench-support
+          - cassie-catalog
           - cassie-core
+          - cassie-runtime
           - cassie-embeddings
           - cassie-engine
           - cassie-search

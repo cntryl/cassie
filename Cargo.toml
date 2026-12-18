@@ -1,6 +1,8 @@
 [workspace]
 members = [
+    "crates/cassie-catalog",
     "crates/cassie-core",
+    "crates/cassie-runtime",
     "crates/cassie-search",
     "crates/cassie-vector",
     "crates/cassie-embeddings",
@@ -12,7 +14,9 @@ members = [
     "crates/cassie-bench-support",
 ]
 default-members = [
+    "crates/cassie-catalog",
     "crates/cassie-core",
+    "crates/cassie-runtime",
     "crates/cassie-search",
     "crates/cassie-vector",
     "crates/cassie-embeddings",
@@ -32,7 +36,9 @@ publish = false
 argon2 = "0.6"
 bytes = "1.12"
 cassie-bench-support = { path = "crates/cassie-bench-support" }
+cassie-catalog = { path = "crates/cassie-catalog" }
 cassie-core = { path = "crates/cassie-core" }
+cassie-runtime = { path = "crates/cassie-runtime" }
 cassie-engine = { path = "crates/cassie-engine" }
 cassie-search = { path = "crates/cassie-search" }
 cassie-sql = { path = "crates/cassie-sql" }

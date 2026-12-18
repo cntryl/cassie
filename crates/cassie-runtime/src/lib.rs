@@ -9,3 +9,4 @@ mod tests;
 
 #[cfg(test)]
 mod enum_column_tests;
+pub mod statement;

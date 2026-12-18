@@ -81,7 +81,7 @@ impl RuntimeFeedbackDeltas {
 }
 
 pub(crate) struct ExplainAnalyzeReport {
-    pub(crate) ordered_join: Option<crate::runtime::OrderedJoinCounts>,
+    pub(crate) ordered_join: Option<cassie_runtime::statement::OrderedJoinCounts>,
     pub(crate) result: QueryResult,
     pub(crate) elapsed_ms: u128,
     pub(crate) deltas: ExplainAnalyzeDeltas,

@@ -137,7 +137,7 @@ use cache_state::ExecutionResultCacheState;
 pub(crate) use cassie_storage::operation_stats::ProjectionWriteStats;
 pub(crate) use cassie_storage::runtime_feedback::{stable_fingerprint, RuntimeFeedbackMutation};
 pub use cassie_storage::runtime_feedback::{RuntimeFeedbackKey, RuntimeFeedbackRecord};
-pub(crate) use controls::OrderedJoinCounts;
+
 pub use controls::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 pub use feedback::RuntimeFeedbackObservation;
 pub(crate) use feedback::{

@@ -74,7 +74,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use crate::app::{CassieError, CatalogObjectKind};
-use crate::catalog::{virtual_views, Catalog, CollectionSchema, IndexMeta};
+use crate::catalog::{virtual_views, Catalog, IndexMeta};
 use crate::embeddings::DistanceMetric;
 use crate::search::bm25;
 use crate::sql::ast::{
@@ -89,6 +89,7 @@ use crate::sql::ast::{
     ReindexTarget, RuntimeStatement, SelectItem, SelectSet, SelectStatement, StatementRoute,
 };
 use crate::types::{DataType, FieldSchema, Schema};
+use cassie_catalog::CollectionSchema;
 
 #[derive(Clone)]
 struct CteBinding {

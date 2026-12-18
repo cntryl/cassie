@@ -5,10 +5,11 @@
 //! beyond 2^53 stay distinct); only a mixed integer/float pair widens to
 //! `f64`, as PostgreSQL does after its implicit cast to `float8`.
 
-use crate::catalog::{CollectionSchema, ConstraintCheck, ConstraintOperator};
+use crate::catalog::{ConstraintCheck, ConstraintOperator};
 use crate::types::extended::{ExtendedFamily, ExtendedType};
 use crate::types::typed::TypedValue;
 use crate::types::DataType;
+use cassie_catalog::CollectionSchema;
 use std::cmp::Ordering;
 
 /// Orders two JSON numbers by value, or `None` when either is not comparable.

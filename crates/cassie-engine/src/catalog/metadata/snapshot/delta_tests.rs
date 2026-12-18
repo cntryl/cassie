@@ -3,11 +3,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::catalog::{
-    CollectionSchema, DatabaseMeta, FieldMeta, NamespaceMeta, RoleGrantTarget, RoleObjectGrantMeta,
-    RoleObjectPrivilege, SequenceMeta,
+    DatabaseMeta, NamespaceMeta, RoleGrantTarget, RoleObjectGrantMeta, RoleObjectPrivilege,
+    SequenceMeta,
 };
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryCancellationHandle;
+use cassie_catalog::{CollectionSchema, FieldMeta};
 use std::collections::BTreeSet;
 
 use super::{CaptureBoundary, Catalog, QueryExecutionControls};

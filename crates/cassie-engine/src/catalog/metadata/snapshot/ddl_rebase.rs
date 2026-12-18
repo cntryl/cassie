@@ -320,7 +320,7 @@ fn default_names_no_objects(constraint: &FieldConstraint) -> bool {
 }
 
 fn independent_row_type(
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
 ) -> Result<bool, CassieError> {
     // Table row types can depend on another table's declaration.

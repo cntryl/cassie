@@ -26,7 +26,7 @@ pub(super) fn prepare_projection_schema(
         let mut bytes = add(size_of::<CollectionSchema>(), schema.collection.capacity())?;
         bytes = add(
             bytes,
-            mul(schema.fields.len(), size_of::<crate::catalog::FieldMeta>())?,
+            mul(schema.fields.len(), size_of::<cassie_catalog::FieldMeta>())?,
         )?;
         for field in &schema.fields {
             bytes = add(

@@ -408,7 +408,7 @@ impl Cassie {
 
     fn validate_payload_schema(
         collection: &str,
-        schema: &crate::catalog::CollectionSchema,
+        schema: &cassie_catalog::CollectionSchema,
         payload: &serde_json::Value,
     ) -> Result<(), CassieError> {
         let object = payload

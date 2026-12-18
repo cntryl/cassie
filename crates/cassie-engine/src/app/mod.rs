@@ -12,8 +12,7 @@ use uuid::Uuid;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 
 use crate::catalog::{
-    normalize_role_name, Catalog, CollectionSchema, ConstraintCheck, ConstraintOperator,
-    FieldConstraint, RoleMeta,
+    normalize_role_name, Catalog, ConstraintCheck, ConstraintOperator, FieldConstraint, RoleMeta,
 };
 use crate::config::{
     CassieRuntimeConfig, CohereRuntimeConfig, EmbeddingsRuntimeConfig, LocalRuntimeConfig,
@@ -44,6 +43,7 @@ use crate::sql::ast::{
 };
 use crate::sql::binder;
 use crate::types::{Value, Vector};
+use cassie_catalog::CollectionSchema;
 
 pub(crate) fn field_value_is_sql_null(
     value: Option<&serde_json::Value>,

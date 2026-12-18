@@ -546,7 +546,7 @@ fn apply_bound_alter_to_schema(schema: &mut CollectionSchema, operation: &AlterT
             if !schema.fields.iter().any(|stored| {
                 crate::sql::ColumnIdentifierPath::same_stored_field(&stored.name, field)
             }) {
-                schema.fields.push(crate::catalog::FieldMeta::declared(
+                schema.fields.push(cassie_catalog::FieldMeta::declared(
                     field.clone(),
                     data_type.clone(),
                     false,

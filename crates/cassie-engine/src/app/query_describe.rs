@@ -298,7 +298,7 @@ impl Cassie {
 
     fn describe_command_columns(
         logical: &crate::planner::logical::LogicalPlan,
-        collection_schema: Option<&crate::catalog::CollectionSchema>,
+        collection_schema: Option<&cassie_catalog::CollectionSchema>,
         user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
     ) -> Option<Vec<cassie_runtime::ColumnMeta>> {
         let returning = match logical.command.as_ref()? {
@@ -354,7 +354,7 @@ impl Cassie {
         &self,
         logical: &crate::planner::logical::LogicalPlan,
         user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    ) -> Option<crate::catalog::CollectionSchema> {
+    ) -> Option<cassie_catalog::CollectionSchema> {
         crate::sql::binder::derived_source_schema(
             &logical.source,
             &logical.ctes,
@@ -374,14 +374,14 @@ impl Cassie {
                 .get_materialized_projection(&logical.collection)
                 .and_then(|projection| projection.materialized)
                 .map(|materialized| {
-                    crate::catalog::CollectionSchema::from_type_schema(
+                    cassie_catalog::CollectionSchema::from_type_schema(
                         logical.collection.clone(),
                         &materialized.output_schema,
                     )
                 })
         })
         .or_else(|| self.catalog.get_schema(&logical.collection))
-        .or_else(|| crate::catalog::CollectionSchema::virtual_view(&logical.collection))
+        .or_else(|| crate::catalog::schemas::virtual_view(&logical.collection))
         .or_else(|| {
             crate::sql::binder::cte_collection_schema_with_functions(
                 &logical.ctes,

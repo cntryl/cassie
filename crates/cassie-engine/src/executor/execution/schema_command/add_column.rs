@@ -116,7 +116,7 @@ fn reject_unverifiable_legacy_default(
     data_type: &DataType,
     constraints: &[crate::catalog::FieldConstraint],
     pending: bool,
-    existing_field: Option<&crate::catalog::FieldMeta>,
+    existing_field: Option<&cassie_catalog::FieldMeta>,
 ) -> Result<(), QueryError> {
     let unverifiable_legacy_default = constraints.iter().find_map(|constraint| {
         if !crate::sql::ColumnIdentifierPath::same_stored_field(&constraint.field, field)

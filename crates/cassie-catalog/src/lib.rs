@@ -80,3 +80,8 @@ mod tests {
         assert_eq!(explicit_order, ["app", "pg_catalog"]);
     }
 }
+
+mod schemas;
+pub use schemas::{CollectionSchema, FieldMeta};
+#[cfg(test)]
+mod schema_tests;

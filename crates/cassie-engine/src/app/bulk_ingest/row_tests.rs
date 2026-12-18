@@ -1,10 +1,10 @@
 use super::{convert_copy_row, CopyRowOutcome};
 use crate::app::bulk_ingest::{CopyColumn, CopyIngestOptions};
 use crate::app::CassieError;
-use crate::catalog::FieldMeta;
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::QueryExecutionControls;
 use crate::types::DataType;
+use cassie_catalog::FieldMeta;
 use std::time::Instant;
 
 fn column(name: &str, data_type: DataType) -> CopyColumn {

@@ -1,5 +1,5 @@
-use crate::catalog::CollectionSchema;
 use crate::sql::ast::{BinaryOp, Expr, SelectItem, SelectStatement};
+use cassie_catalog::CollectionSchema;
 
 pub(super) fn rewrite_select(select: &mut SelectStatement, fields: &crate::sql::FieldTypeMap) {
     for item in &mut select.projection {

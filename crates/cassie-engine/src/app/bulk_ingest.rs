@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use super::{Cassie, CassieError, CassieSession, StatementMutationBatch, Uuid};
-use crate::catalog::FieldMeta;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{CopyFormat, CopyStatement};
 use crate::types::DataType;
+use cassie_catalog::FieldMeta;
 
 #[path = "bulk_ingest/memory.rs"]
 mod memory;

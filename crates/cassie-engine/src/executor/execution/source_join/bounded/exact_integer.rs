@@ -8,7 +8,6 @@ use super::{
     JoinRetentionContext, JoinRetentionPhase, JoinSide, QueryError, SourceExecutionEnv,
     SourceRowShape, StreamingJoinSpec,
 };
-use crate::catalog::CollectionSchema;
 use crate::executor::retained_memory::add;
 use crate::midge::adapter::{DocumentRef, RowDecode, RowTraversal};
 use crate::runtime::accounted::{Accounted, AccountedVec};
@@ -17,6 +16,7 @@ use crate::runtime::QueryMemoryReservation;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::types::semantic_index::{Entry, KeyedMap};
 use crate::types::DataType;
+use cassie_catalog::CollectionSchema;
 
 pub(super) struct IntegerColumns {
     left: IntegerColumn,

@@ -858,7 +858,7 @@ const IDENTITY_ALIAS_MARKER: &str = "__cassie_identity__.id";
 /// these implicitly; they expose only what they project.
 pub(super) fn base_table_fields(
     qualifier: &str,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
 ) -> HashSet<String> {
     let mut names = schema
         .fields

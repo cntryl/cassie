@@ -273,7 +273,7 @@ fn has_transport_budget(controls: &QueryExecutionControls) -> Result<bool, Query
 
 fn scan_fields(
     plan: &LogicalPlan,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
 ) -> Result<Option<(Vec<String>, crate::runtime::QueryMemoryReservation)>, QueryError> {
     let mut fields = Vec::new();

@@ -403,7 +403,7 @@ pub(in crate::executor::execution) enum PlanShape {
 /// The decision [`try_execute`] makes before it opens a scan, without opening one.
 pub(in crate::executor::execution) fn explain_shape(
     plan: &LogicalPlan,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     params: &[Value],
     controls: &QueryExecutionControls,
 ) -> Result<PlanShape, QueryError> {
@@ -540,7 +540,7 @@ struct PreparedSpecs {
 
 fn prepare_specs(
     plan: &LogicalPlan,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
 ) -> Result<Option<PreparedSpecs>, QueryError> {
     let mut memory = controls.reserve_query_memory(mul(
@@ -576,7 +576,7 @@ fn prepare_specs(
 fn prepare_spec(
     function: &crate::sql::ast::FunctionCall,
     alias: Option<&str>,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     controls: &QueryExecutionControls,
     fields: &mut Vec<String>,
     memory: &mut crate::runtime::QueryMemoryReservation,
@@ -649,7 +649,7 @@ fn prepare_spec(
 fn prepare_direct_field(
     field: &str,
     state: &State,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     fields: &mut Vec<String>,
     memory: &mut crate::runtime::QueryMemoryReservation,
 ) -> Result<Option<(usize, bool)>, QueryError> {
@@ -685,7 +685,7 @@ fn prepare_direct_field(
 fn prepare_expression(
     expression: &Expr,
     state: &State,
-    schema: &crate::catalog::CollectionSchema,
+    schema: &cassie_catalog::CollectionSchema,
     fields: &mut Vec<String>,
     memory: &mut crate::runtime::QueryMemoryReservation,
     controls: &QueryExecutionControls,

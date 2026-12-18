@@ -8,10 +8,10 @@ use parking_lot::{RwLock, RwLockReadGuard};
 use crate::app::{relation_readable, Cassie, CassieError, CassieSession};
 use crate::catalog::controlled_name::{name_matches_controlled, parse_parts};
 use crate::catalog::{
-    Catalog, FieldConstraint, FieldMeta, FunctionMeta, IndexMeta, ProcedureMeta, PropertyGraphMeta,
-    ViewMeta,
+    Catalog, FieldConstraint, FunctionMeta, IndexMeta, ProcedureMeta, PropertyGraphMeta, ViewMeta,
 };
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_catalog::FieldMeta;
 
 #[doc(hidden)]
 pub enum RestCatalogSource<'a> {

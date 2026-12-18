@@ -6,11 +6,12 @@ use std::mem::size_of;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use crate::catalog::{CollectionSchema, FunctionMeta};
+use crate::catalog::FunctionMeta;
 use crate::executor::retained_memory::{add, mul};
 use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{IdentifierPath, InsertSource, InsertStatement};
 use crate::types::Value;
+use cassie_catalog::CollectionSchema;
 
 use super::{
     rename_column_reference, rename_expression_column, rename_payload_field, replace_owned_name,

@@ -19,7 +19,7 @@ use std::time::Instant;
 use crate::app::{Cassie, CassieSession};
 use crate::catalog;
 use crate::catalog::virtual_views;
-use crate::catalog::{CollectionSchema, FieldMeta, FunctionMeta, ProcedureMeta, Volatility};
+use crate::catalog::{FunctionMeta, ProcedureMeta, Volatility};
 use crate::embeddings::{DistanceMetric, VectorIndexMetadata, VectorIndexRecord};
 use crate::executor::batch::{self, Batch, BatchRow};
 use crate::executor::{aggregate, filter, projection, scan, sort};
@@ -34,6 +34,7 @@ use crate::sql::ast::{
     QuerySource, QueryStatement, SelectItem, SortDirection,
 };
 use crate::types::{DataType, FieldSchema, Schema, Value};
+use cassie_catalog::{CollectionSchema, FieldMeta};
 
 fn primary_key_indexes(
     table: &str,

@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use cassie::app::{
     Cassie, CassieError, CassieSession, ProjectionReplayBatch, ProjectionReplayEvent,
 };
-use cassie::catalog::{CollectionSchema, FieldMeta};
 use cassie::config::{
     CassieRuntimeConfig, EmbeddingsRuntimeConfig, SelfHostedEmbeddingRuntimeConfig,
 };
@@ -24,6 +23,7 @@ use cassie::runtime::ExecutionMode;
 use cassie::search::{bm25, tokenizer};
 use cassie::sql::{binder, parameter_count, parameter_type_oids, parse_statement};
 use cassie::types::{DataType, FieldSchema, Schema, Value};
+use cassie_catalog::{CollectionSchema, FieldMeta};
 use serde_json::json;
 use uuid::Uuid;
 

@@ -4,8 +4,8 @@ pub(crate) mod literal_inputs;
 pub mod parse_analysis;
 use std::collections::HashMap;
 
-use crate::catalog::FieldMeta;
 use crate::types::DataType;
+use cassie_catalog::FieldMeta;
 
 pub mod ast;
 pub mod binder;

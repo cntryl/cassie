@@ -5,8 +5,9 @@
 //! descriptor: members compare by sort order, never by member id or label.
 
 use super::{Cassie, CassieError};
-use crate::catalog::{CollectionSchema, ConstraintCheck, ConstraintOperator};
+use crate::catalog::{ConstraintCheck, ConstraintOperator};
 use crate::types::{DataType, EnumRef, EnumValue};
+use cassie_catalog::CollectionSchema;
 
 fn enum_descriptor<'a>(schema: Option<&'a CollectionSchema>, field: &str) -> Option<&'a EnumRef> {
     schema?

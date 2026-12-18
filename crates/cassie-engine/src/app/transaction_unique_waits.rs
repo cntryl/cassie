@@ -16,9 +16,10 @@ use std::sync::mpsc::Sender;
 use std::sync::OnceLock;
 
 use crate::app::{Cassie, CassieError, CassieSession, TransactionErrorKind, TransactionRowChange};
-use crate::catalog::{Catalog, CollectionSchema, FieldConstraint};
+use crate::catalog::{Catalog, FieldConstraint};
 use crate::midge::adapter::{exact_jsonb_index_key, Midge};
 use crate::runtime::QueryExecutionControls;
+use cassie_catalog::CollectionSchema;
 
 #[cfg(test)]
 static ROW_WAIT_OBSERVER: OnceLock<Mutex<Option<Sender<()>>>> = OnceLock::new();

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use cassie_core::request::accounted::AccountedVec;
 
 use crate::app::CassieError;
-use crate::catalog::{CollectionSchema, IndexMeta};
+use crate::catalog::IndexMeta;
 use crate::executor::execution::plan_inspection::SearchFields;
 use crate::executor::retained_memory::add;
 use crate::midge::adapter::{DocumentRef, PreparedScalarIndexScan, RowTraversal};
@@ -16,6 +16,7 @@ use crate::runtime::{ExplainPhase, QueryMemoryReservation};
 use crate::sql::ast::BinaryOp;
 use crate::sql::numeric_comparison::NumericComparisonDomain;
 use crate::sql::ColumnIdentifierPath;
+use cassie_catalog::CollectionSchema;
 
 use super::super::super::source_collection::{qualification_scratch, row_qualification_bytes};
 use super::super::{finish_retained_join, Batch};

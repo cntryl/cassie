@@ -3,8 +3,8 @@ use std::{cell::RefCell, collections::HashMap, mem::size_of, sync::Arc};
 use cassie_storage::row_blob::RowSchema;
 use parking_lot::RwLock;
 
-use crate::catalog::FieldMeta;
 use crate::types::Schema;
+use cassie_catalog::FieldMeta;
 
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 

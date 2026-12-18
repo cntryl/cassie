@@ -7,7 +7,7 @@ use super::{
     prefix_top_k::direct_order_and_projection, record_scalar_index_read_path,
     ScalarIndexPredicateResolution, ScalarIndexReadSpec,
 };
-use crate::catalog::{self, CollectionSchema, CollectionStorageMode};
+use crate::catalog::{self, CollectionStorageMode};
 use crate::executor::batch::{Batch, BatchRow};
 use crate::executor::execution::projected_read::{
     finish_projected_top_k, projected_scan_limit, ProjectedReadFinalization,
@@ -22,6 +22,7 @@ use crate::runtime::{owned_memory, QueryExecutionControls, QueryMemoryReservatio
 use crate::sql::ast::{Expr, OrderExpr, QuerySource, TransactionIsolation};
 use crate::sql::ColumnIdentifierPath;
 use crate::types::row_identity::is_identity_reference;
+use cassie_catalog::CollectionSchema;
 
 type Finalization<'a> = ProjectedReadFinalization<'a>;
 

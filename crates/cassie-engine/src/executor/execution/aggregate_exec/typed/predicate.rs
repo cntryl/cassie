@@ -1,6 +1,5 @@
 //! Finite native predicates feed admitted typed aggregate selections.
 use super::{PreparedSpecs, QueryError};
-use crate::catalog::CollectionSchema;
 use crate::executor::execution::ExecutionBreakdownDurations;
 use crate::executor::operator::{Demand, Operator};
 use crate::executor::retained_memory::{add, mul};
@@ -10,6 +9,7 @@ use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{BinaryOp, CastIdentity, Expr};
 use crate::types::extended::ExtendedType;
 use crate::types::{DataType, Value};
+use cassie_catalog::CollectionSchema;
 use std::mem::size_of;
 use std::ops::ControlFlow;
 use std::sync::Arc;

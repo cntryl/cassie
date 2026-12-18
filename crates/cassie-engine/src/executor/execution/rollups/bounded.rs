@@ -4,8 +4,9 @@ use super::{
     aggregate_exec, scan, Batch, Cassie, DataType, Expr, FunctionCall, FunctionMeta, HashMap,
     LogicalPlan, QueryError, QueryExecutionControls, QuerySource, RollupMeta, SelectItem, Value,
 };
-use crate::catalog::{collections::CollectionStorageMode, CollectionSchema};
+use crate::catalog::collections::CollectionStorageMode;
 use crate::sql::ColumnIdentifierPath;
+use cassie_catalog::CollectionSchema;
 
 pub(super) fn try_aggregate(
     cassie: &Cassie,

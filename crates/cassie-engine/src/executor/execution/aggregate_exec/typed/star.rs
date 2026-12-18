@@ -33,7 +33,7 @@ struct Relation<'p> {
     collection: &'p str,
     /// The row qualifier the binder gave this relation's column references.
     qualifier: String,
-    schema: crate::catalog::CollectionSchema,
+    schema: cassie_catalog::CollectionSchema,
     /// Stored fields read from this relation.
     fields: Vec<String>,
     /// Conjuncts that read only this relation, over canonical names.

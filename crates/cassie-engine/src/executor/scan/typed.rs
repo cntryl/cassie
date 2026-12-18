@@ -507,7 +507,7 @@ struct ProfileLanes {
 type ProjectedSchema = (Vec<(String, DataType)>, QueryMemoryReservation);
 
 fn projected_schema(
-    catalog_schema: &crate::catalog::CollectionSchema,
+    catalog_schema: &cassie_catalog::CollectionSchema,
     fields: &[String],
     controls: &QueryExecutionControls,
 ) -> Result<Option<ProjectedSchema>, QueryError> {

@@ -1,8 +1,8 @@
 use super::excluded_local_args;
-use crate::catalog::{CollectionSchema, FieldMeta};
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
 use crate::types::{DataType, Value};
+use cassie_catalog::{CollectionSchema, FieldMeta};
 use std::time::Instant;
 
 fn schema() -> CollectionSchema {

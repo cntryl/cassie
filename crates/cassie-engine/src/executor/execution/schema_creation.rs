@@ -474,7 +474,7 @@ fn copy_table_like_fields(
 /// for the column's type.
 fn copy_like_storage<'a>(
     copied_constraint: &mut FieldConstraint,
-    field: &catalog::FieldMeta,
+    field: &cassie_catalog::FieldMeta,
     field_constraints: &(impl Iterator<Item = &'a FieldConstraint> + Clone),
     options: TableLikeCopyOptions,
 ) {
@@ -500,7 +500,7 @@ fn copy_like_storage<'a>(
 
 fn copy_table_like_field(
     table: &str,
-    field: catalog::FieldMeta,
+    field: cassie_catalog::FieldMeta,
     source_constraints: &[FieldConstraint],
     options: TableLikeCopyOptions,
     primary_key_name: &str,

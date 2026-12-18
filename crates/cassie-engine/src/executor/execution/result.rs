@@ -116,7 +116,7 @@ fn select_result_shape(
     // Describe types built-in catalog views from their declared schema;
     // without the same arm here every such column executes as text and
     // the DataRow disagrees with the RowDescription.
-    .or_else(|| crate::catalog::CollectionSchema::virtual_view(&plan.logical.collection))
+    .or_else(|| crate::catalog::schemas::virtual_view(&plan.logical.collection))
     // A CTE is not a catalog object, so without this its columns would all
     // be reported as text.
     .or_else(|| {
@@ -151,7 +151,7 @@ fn select_result_shape(
                 .any(|item| matches!(item, crate::sql::ast::SelectItem::Wildcard))
                 && !collection_schema
                     .as_ref()
-                    .is_some_and(crate::catalog::CollectionSchema::declares_id)
+                    .is_some_and(cassie_catalog::CollectionSchema::declares_id)
         },
         |(_, carries_identity)| *carries_identity,
     );
@@ -303,10 +303,10 @@ impl ObjectLabels {
 fn materialized_projection_schema(
     cassie: &Cassie,
     collection: &str,
-) -> Option<crate::catalog::CollectionSchema> {
+) -> Option<cassie_catalog::CollectionSchema> {
     let projection = cassie.catalog.get_materialized_projection(collection)?;
     let materialized = projection.materialized?;
-    Some(crate::catalog::CollectionSchema::from_type_schema(
+    Some(cassie_catalog::CollectionSchema::from_type_schema(
         collection.to_owned(),
         &materialized.output_schema,
     ))

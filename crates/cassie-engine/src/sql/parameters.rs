@@ -109,7 +109,7 @@ impl ParameterInference<'_> {
         &self,
         catalog: &crate::catalog::Catalog,
         target: &ast::IdentifierPath,
-    ) -> Option<crate::catalog::CollectionSchema> {
+    ) -> Option<cassie_catalog::CollectionSchema> {
         let Some(scope) = self.scope else {
             return catalog.get_schema(target);
         };

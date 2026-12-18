@@ -383,7 +383,7 @@ catalog_maps! {
     databases: crate::catalog::DatabaseMeta,
     collections: crate::catalog::CollectionMeta,
     namespaces: crate::catalog::NamespaceMeta,
-    schemas: crate::catalog::CollectionSchema,
+    schemas: cassie_catalog::CollectionSchema,
     projections: crate::catalog::ProjectionMeta,
     constraints: Vec<crate::catalog::FieldConstraint>,
     indexes: crate::catalog::IndexMeta,

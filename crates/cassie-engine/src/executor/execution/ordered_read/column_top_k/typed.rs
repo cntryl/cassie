@@ -9,7 +9,7 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use crate::app::{Cassie, CassieSession};
-use crate::catalog::{CollectionSchema, FunctionMeta};
+use crate::catalog::FunctionMeta;
 use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, data_type_clone_bytes, mul};
 use crate::executor::scan::TypedScanStream;
@@ -19,6 +19,7 @@ use crate::planner::logical::LogicalPlan;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{Expr, NullsOrder, SelectItem, SortDirection};
 use crate::types::{DataType, Value};
+use cassie_catalog::CollectionSchema;
 
 use super::super::check_timeout;
 

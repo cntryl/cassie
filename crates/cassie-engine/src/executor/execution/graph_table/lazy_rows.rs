@@ -43,7 +43,7 @@ pub(super) fn detach_row(
 fn hydrate(
     env: &SourceExecutionEnv<'_>,
     document: &DocumentRef,
-    schema: Option<&crate::catalog::CollectionSchema>,
+    schema: Option<&cassie_catalog::CollectionSchema>,
     memory: &mut QueryMemoryReservation,
 ) -> Result<BatchRow, QueryError> {
     memory.try_grow(add(

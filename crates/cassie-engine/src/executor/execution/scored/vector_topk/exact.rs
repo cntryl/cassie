@@ -442,7 +442,7 @@ fn finish_stream(
 /// What the per-document filter step needs besides the document and the request.
 pub(super) struct FilterContext<'a> {
     pub(super) mode: StreamMode,
-    pub(super) schema: Option<&'a crate::catalog::CollectionSchema>,
+    pub(super) schema: Option<&'a cassie_catalog::CollectionSchema>,
     pub(super) skipped_field: Option<&'a str>,
 }
 
@@ -487,7 +487,7 @@ pub(super) fn filter_document(
 
 fn typed_row_matches(
     document: &crate::midge::adapter::DocumentRef,
-    schema: Option<&crate::catalog::CollectionSchema>,
+    schema: Option<&cassie_catalog::CollectionSchema>,
     filter_expr: &Expr,
     request: &ExactVectorRequest<'_>,
 ) -> Result<bool, QueryError> {

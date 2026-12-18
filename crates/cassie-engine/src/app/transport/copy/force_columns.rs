@@ -9,7 +9,7 @@ mod tests;
 
 pub(super) fn validate_force_columns(
     statement: &CopyStatement,
-    fields: &[crate::catalog::FieldMeta],
+    fields: &[cassie_catalog::FieldMeta],
     selection: &CopyForceSelection,
     option: &str,
 ) -> Result<(), CassieError> {

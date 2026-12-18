@@ -14,8 +14,9 @@ use super::document_uniqueness::{has_conflicting_owner, published_owner, Publish
 use super::foreign_key_checks::column_value_key;
 use super::transaction_unique_waits::is_jsonb_constraint_field;
 use super::{Cassie, CassieError, CassieSession};
-use crate::catalog::{CollectionSchema, IndexKind, IndexMeta};
+use crate::catalog::{IndexKind, IndexMeta};
 use crate::midge::scalar_expression;
+use cassie_catalog::CollectionSchema;
 
 /// The unique index whose whole key is one referenced column.
 struct KeyIndex {

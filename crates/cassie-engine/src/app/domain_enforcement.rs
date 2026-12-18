@@ -6,9 +6,9 @@
 //! constraints, so `ALTER DOMAIN` takes effect without rewriting a table.
 
 use super::{field_value_is_sql_null, Cassie, CassieError, CassieSession};
-use crate::catalog::{CollectionSchema, FieldMeta};
 use crate::executor::filter::{evaluate_check, first_violation};
 use crate::types::{DomainCheck, DomainRef, DomainType, Value};
+use cassie_catalog::{CollectionSchema, FieldMeta};
 use cassie_runtime::DiagnosticError;
 
 const SCAN_BATCH_SIZE: usize = 1024;

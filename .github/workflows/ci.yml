@@ -55,9 +55,13 @@ jobs:
           - cassie-binder
           - cassie-catalog
           - cassie-core
+          - cassie-ddl
           - cassie-embeddings
           - cassie-engine
+          - cassie-executor
           - cassie-expressions
+          - cassie-maintenance
+          - cassie-mutations
           - cassie-planner
           - cassie-runtime
           - cassie-search

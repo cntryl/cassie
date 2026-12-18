@@ -1,6 +1,6 @@
 pub mod domain_view_text;
-pub mod sql_text_tokens;
 pub mod enum_view_text;
+pub mod sql_text_tokens;
 
 #[cfg(test)]
 mod tests {
@@ -12,9 +12,8 @@ mod tests {
         let sql = "SELECT 'x::old', y::old";
 
         // Act
-        let rewritten = rewrite_cast_targets(sql, &|name| {
-            (name == "old").then(|| "new".to_owned())
-        });
+        let rewritten =
+            rewrite_cast_targets(sql, &|name| (name == "old").then(|| "new".to_owned()));
 
         // Assert
         assert_eq!(rewritten.as_deref(), Some("SELECT 'x::old', y::new"));

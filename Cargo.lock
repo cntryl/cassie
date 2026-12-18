@@ -854,6 +854,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassie-ddl"
+version = "0.1.0"
+
+[[package]]
 name = "cassie-e2e"
 version = "0.1.0"
 dependencies = [
@@ -936,8 +940,12 @@ dependencies = [
  "cassie-binder",
  "cassie-catalog",
  "cassie-core",
+ "cassie-ddl",
  "cassie-embeddings",
+ "cassie-executor",
  "cassie-expressions",
+ "cassie-maintenance",
+ "cassie-mutations",
  "cassie-planner",
  "cassie-runtime",
  "cassie-search",
@@ -974,11 +982,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassie-executor"
+version = "0.1.0"
+dependencies = [
+ "cassie-core",
+]
+
+[[package]]
 name = "cassie-expressions"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cassie-maintenance"
+version = "0.1.0"
+dependencies = [
+ "cassie-sql",
+]
+
+[[package]]
+name = "cassie-mutations"
+version = "0.1.0"
+dependencies = [
+ "cassie-core",
+ "cassie-sql",
 ]
 
 [[package]]

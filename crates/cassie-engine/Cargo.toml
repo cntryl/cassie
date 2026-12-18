@@ -13,17 +13,21 @@ transport-test-hooks = ["cassie-storage/storage-test-hooks"]
 scratch-held-write-test-hooks = ["transport-test-hooks", "cassie-storage/scratch-held-write-test-hooks"]
 
 [dependencies]
+cassie-binder.workspace = true
 cassie-catalog.workspace = true
 cassie-core.workspace = true
-cassie-runtime.workspace = true
-cassie-binder.workspace = true
-cassie-planner.workspace = true
-cassie-expressions.workspace = true
-cassie-search.workspace = true
-cassie-vector.workspace = true
+cassie-ddl.workspace = true
 cassie-embeddings = { path = "../cassie-embeddings" }
+cassie-executor.workspace = true
+cassie-expressions.workspace = true
+cassie-maintenance.workspace = true
+cassie-mutations.workspace = true
+cassie-planner.workspace = true
+cassie-runtime.workspace = true
+cassie-search.workspace = true
 cassie-sql.workspace = true
 cassie-storage.workspace = true
+cassie-vector.workspace = true
 num-traits.workspace = true
 num-bigint.workspace = true
 num-integer.workspace = true

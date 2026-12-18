@@ -44,11 +44,15 @@ fn should_keep_subsystems_independent_of_engine() {
 
     // Act
     for subsystem in [
-        "cassie-runtime",
-        "cassie-catalog",
-        "cassie-expressions",
         "cassie-binder",
+        "cassie-catalog",
+        "cassie-ddl",
+        "cassie-executor",
+        "cassie-expressions",
+        "cassie-maintenance",
+        "cassie-mutations",
         "cassie-planner",
+        "cassie-runtime",
     ] {
         let mut pending = vec![subsystem];
         let mut seen = HashSet::new();

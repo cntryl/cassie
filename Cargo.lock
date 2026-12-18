@@ -772,6 +772,7 @@ dependencies = [
  "bytes",
  "cassie-bench-support",
  "cassie-engine",
+ "cassie-runtime",
  "cntryl-stress",
  "http-body-util",
  "hyper",
@@ -852,6 +853,7 @@ dependencies = [
  "cassie-bench-support",
  "cassie-core",
  "cassie-engine",
+ "cassie-runtime",
  "cassie-storage",
  "chrono",
  "cntryl-lexkey",
@@ -962,7 +964,6 @@ name = "cassie-runtime"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
- "parking_lot 0.13.0",
  "serde",
 ]
 

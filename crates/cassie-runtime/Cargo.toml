@@ -10,4 +10,3 @@ workspace = true
 [dependencies]
 cassie-core.workspace = true
 serde.workspace = true
-parking_lot.workspace = true

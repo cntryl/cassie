@@ -1,16 +1,22 @@
-use crate::sql::ast::{BinaryOp, Expr, FunctionCall};
+use cassie_sql::ast::{BinaryOp, Expr, FunctionCall};
 
 /// Formats an aggregate function as stable, parseable SQL for durable metadata.
-pub(super) fn canonical_aggregate_expression(function: &FunctionCall) -> Result<String, String> {
+///
+/// # Errors
+/// Returns a diagnostic if the definition cannot be represented as durable SQL.
+pub fn canonical_aggregate_expression<A>(function: &FunctionCall<A>) -> Result<String, String> {
     format_function(function)
 }
 
 /// Formats a rollup `WHERE` predicate as parseable SQL for durable metadata.
-pub(super) fn canonical_filter_expression(filter: &Expr) -> Result<String, String> {
+///
+/// # Errors
+/// Returns a diagnostic if the definition cannot be represented as durable SQL.
+pub fn canonical_filter_expression<A>(filter: &Expr<A>) -> Result<String, String> {
     format_expression(filter)
 }
 
-fn format_expression(expression: &Expr) -> Result<String, String> {
+fn format_expression<A>(expression: &Expr<A>) -> Result<String, String> {
     match expression {
         Expr::Column(name) if name == "*" => Ok("*".to_string()),
         Expr::Column(name) => Ok(quote_identifier(name)),
@@ -76,12 +82,12 @@ fn format_expression(expression: &Expr) -> Result<String, String> {
         Expr::UnaryNumeric { expr, op } => Ok(format!(
             "({} {})",
             match op {
-                crate::sql::ast::UnaryNumericOp::Minus => "-",
-                crate::sql::ast::UnaryNumericOp::Plus => "+",
-                crate::sql::ast::UnaryNumericOp::Complement => "~",
-                crate::sql::ast::UnaryNumericOp::Absolute => "@",
-                crate::sql::ast::UnaryNumericOp::SquareRoot => "|/",
-                crate::sql::ast::UnaryNumericOp::CubeRoot => "||/",
+                cassie_sql::ast::UnaryNumericOp::Minus => "-",
+                cassie_sql::ast::UnaryNumericOp::Plus => "+",
+                cassie_sql::ast::UnaryNumericOp::Complement => "~",
+                cassie_sql::ast::UnaryNumericOp::Absolute => "@",
+                cassie_sql::ast::UnaryNumericOp::SquareRoot => "|/",
+                cassie_sql::ast::UnaryNumericOp::CubeRoot => "||/",
             },
             format_expression(expr)?
         )),
@@ -102,7 +108,7 @@ fn format_expression(expression: &Expr) -> Result<String, String> {
     }
 }
 
-fn format_in_list(expr: &Expr, values: &[Expr], negated: bool) -> Result<String, String> {
+fn format_in_list<A>(expr: &Expr<A>, values: &[Expr<A>], negated: bool) -> Result<String, String> {
     let values = values
         .iter()
         .map(format_expression)
@@ -116,19 +122,19 @@ fn format_in_list(expr: &Expr, values: &[Expr], negated: bool) -> Result<String,
     ))
 }
 
-fn format_array_subscript(
-    array: &Expr,
-    subscripts: &[crate::sql::ast::ArraySubscript],
+fn format_array_subscript<A>(
+    array: &Expr<A>,
+    subscripts: &[cassie_sql::ast::ArraySubscript<A>],
 ) -> Result<String, String> {
     let mut output = format_expression(array)?;
     for subscript in subscripts {
         match subscript {
-            crate::sql::ast::ArraySubscript::Index(index) => {
+            cassie_sql::ast::ArraySubscript::Index(index) => {
                 output.push('[');
                 output.push_str(&format_expression(index)?);
                 output.push(']');
             }
-            crate::sql::ast::ArraySubscript::Slice { lower, upper } => {
+            cassie_sql::ast::ArraySubscript::Slice { lower, upper } => {
                 output.push('[');
                 if let Some(lower) = lower {
                     output.push_str(&format_expression(lower)?);
@@ -144,7 +150,7 @@ fn format_array_subscript(
     Ok(output)
 }
 
-fn format_collated(expr: &Expr, collation: &str) -> Result<String, String> {
+fn format_collated<A>(expr: &Expr<A>, collation: &str) -> Result<String, String> {
     Ok(format!(
         "({}) COLLATE {}",
         format_expression(expr)?,
@@ -152,7 +158,7 @@ fn format_collated(expr: &Expr, collation: &str) -> Result<String, String> {
     ))
 }
 
-fn format_function(function: &FunctionCall) -> Result<String, String> {
+fn format_function<A>(function: &FunctionCall<A>) -> Result<String, String> {
     if function.is_distinct() || function.filter.is_some() || !function.order_by.is_empty() {
         return Err(
             "aggregate modifiers are not supported in incremental rollup definitions".into(),
@@ -179,10 +185,10 @@ fn format_float(value: f64) -> Result<String, String> {
     }
 }
 
-fn format_case(
-    operand: Option<&Expr>,
-    branches: &[(Expr, Expr)],
-    else_expr: Option<&Expr>,
+fn format_case<A>(
+    operand: Option<&Expr<A>>,
+    branches: &[(Expr<A>, Expr<A>)],
+    else_expr: Option<&Expr<A>>,
 ) -> Result<String, String> {
     let mut sql = String::from("CASE");
     if let Some(operand) = operand {
@@ -256,22 +262,24 @@ fn format_binary_operator(operator: &BinaryOp) -> &'static str {
         BinaryOp::PgvectorDot => "<#>",
         BinaryOp::Quantified { comparison, .. } => format_binary_operator(comparison),
         BinaryOp::Typed { operator } => match operator {
-            crate::types::extended::TypedOperator::ContainedOrEqual => "<<=",
-            crate::types::extended::TypedOperator::ContainsOrEqual => ">>=",
+            cassie_sql::types::extended::TypedOperator::ContainedOrEqual => "<<=",
+            cassie_sql::types::extended::TypedOperator::ContainsOrEqual => ">>=",
             _ => "&&",
         },
     }
 }
 
 fn quote_identifier(identifier: &str) -> String {
-    crate::sql::ColumnIdentifierPath::parse(identifier).map_or_else(
+    cassie_sql::column_identifier::ColumnIdentifierPath::parse(identifier).map_or_else(
         |_| format!("\"{}\"", identifier.replace('"', "\"\"")),
         |column| column.canonical_sql(),
     )
 }
 
-fn format_row_comparison(comparison: &crate::sql::ast::RowComparison) -> Result<String, String> {
-    let fields = |fields: &[Expr]| {
+fn format_row_comparison<A>(
+    comparison: &cassie_sql::ast::RowComparison<A>,
+) -> Result<String, String> {
+    let fields = |fields: &[Expr<A>]| {
         fields
             .iter()
             .map(format_expression)
@@ -279,14 +287,14 @@ fn format_row_comparison(comparison: &crate::sql::ast::RowComparison) -> Result<
             .map(|fields| fields.join(", "))
     };
     let op = match comparison.op {
-        crate::sql::ast::RowComparisonOp::Eq => "=",
-        crate::sql::ast::RowComparisonOp::NotEq => "<>",
-        crate::sql::ast::RowComparisonOp::Lt => "<",
-        crate::sql::ast::RowComparisonOp::Lte => "<=",
-        crate::sql::ast::RowComparisonOp::Gt => ">",
-        crate::sql::ast::RowComparisonOp::Gte => ">=",
-        crate::sql::ast::RowComparisonOp::IsDistinctFrom => "IS DISTINCT FROM",
-        crate::sql::ast::RowComparisonOp::IsNotDistinctFrom => "IS NOT DISTINCT FROM",
+        cassie_sql::ast::RowComparisonOp::Eq => "=",
+        cassie_sql::ast::RowComparisonOp::NotEq => "<>",
+        cassie_sql::ast::RowComparisonOp::Lt => "<",
+        cassie_sql::ast::RowComparisonOp::Lte => "<=",
+        cassie_sql::ast::RowComparisonOp::Gt => ">",
+        cassie_sql::ast::RowComparisonOp::Gte => ">=",
+        cassie_sql::ast::RowComparisonOp::IsDistinctFrom => "IS DISTINCT FROM",
+        cassie_sql::ast::RowComparisonOp::IsNotDistinctFrom => "IS NOT DISTINCT FROM",
     };
     Ok(format!(
         "(ROW({}) {op} ROW({}))",
@@ -295,10 +303,10 @@ fn format_row_comparison(comparison: &crate::sql::ast::RowComparison) -> Result<
     ))
 }
 
-fn format_like(
-    expr: &Expr,
-    pattern: &Expr,
-    escape: &Expr,
+fn format_like<A>(
+    expr: &Expr<A>,
+    pattern: &Expr<A>,
+    escape: &Expr<A>,
     case_insensitive: bool,
 ) -> Result<String, String> {
     Ok(format!(
@@ -312,14 +320,14 @@ fn format_like(
 
 #[cfg(test)]
 mod tests {
-    use crate::sql::ast::Expr;
+    use cassie_sql::ast::Expr;
 
     use super::canonical_aggregate_expression;
 
     #[test]
     fn should_round_trip_arithmetic_aggregate_expression_as_sql() {
         // Arrange
-        let Expr::Function(function) = crate::sql::parser::parse_expression("MAX(amount * 10)")
+        let Expr::Function(function) = cassie_sql::parser::parse_expression("MAX(amount * 10)")
             .expect("parse source expression")
         else {
             panic!("aggregate expression should parse as a function")
@@ -328,7 +336,7 @@ mod tests {
         // Act
         let canonical = canonical_aggregate_expression(&function).expect("format expression");
         let reparsed =
-            crate::sql::parser::parse_expression(&canonical).expect("parse canonical SQL");
+            cassie_sql::parser::parse_expression(&canonical).expect("parse canonical SQL");
 
         // Assert
         assert_eq!(canonical, "max((\"amount\" * 10))");
@@ -362,14 +370,14 @@ mod tests {
             .iter()
             .map(|source| {
                 let Expr::Function(function) =
-                    crate::sql::parser::parse_expression(source).expect("parse source expression")
+                    cassie_sql::parser::parse_expression(source).expect("parse source expression")
                 else {
                     panic!("aggregate expression should parse as a function")
                 };
                 let canonical =
                     canonical_aggregate_expression(&function).expect("format expression");
                 let reparsed =
-                    crate::sql::parser::parse_expression(&canonical).expect("parse canonical SQL");
+                    cassie_sql::parser::parse_expression(&canonical).expect("parse canonical SQL");
                 (source, canonical, Expr::Function(function), reparsed)
             })
             .collect::<Vec<_>>();
@@ -388,12 +396,12 @@ mod tests {
         let sources = ["MAX(||/ -8.0)", "MAX(|/ -0.0)", "MAX(@ -7)", "MAX(~ -1)"];
         // Act
         let results = sources.map(|source| {
-            let original = crate::sql::parser::parse_expression(source).expect("source");
+            let original = cassie_sql::parser::parse_expression(source).expect("source");
             let Expr::Function(function) = &original else {
                 panic!("aggregate");
             };
             let canonical = canonical_aggregate_expression(function).expect("canonical SQL");
-            let reparsed = crate::sql::parser::parse_expression(&canonical);
+            let reparsed = cassie_sql::parser::parse_expression(&canonical);
             (original, canonical, reparsed)
         });
         // Assert
@@ -413,13 +421,13 @@ mod tests {
         ];
         // Act
         let results = sources.map(|source| {
-            let original = crate::sql::parser::parse_expression(source).expect("source");
+            let original = cassie_sql::parser::parse_expression(source).expect("source");
             let Expr::Function(function) = &original else {
                 panic!("aggregate");
             };
             let canonical = canonical_aggregate_expression(function).expect("canonical SQL");
             let reparsed =
-                crate::sql::parser::parse_expression(&canonical).expect("parse canonical SQL");
+                cassie_sql::parser::parse_expression(&canonical).expect("parse canonical SQL");
             (original, reparsed)
         });
         // Assert
@@ -438,12 +446,12 @@ mod tests {
         ];
         // Act
         let results = sources.map(|source| {
-            let original = crate::sql::parser::parse_expression(source).expect("qualified source");
+            let original = cassie_sql::parser::parse_expression(source).expect("qualified source");
             let Expr::Function(function) = &original else {
                 panic!("aggregate")
             };
             let canonical = canonical_aggregate_expression(function).expect("canonical SQL");
-            let reparsed = crate::sql::parser::parse_expression(&canonical).expect("reparse");
+            let reparsed = cassie_sql::parser::parse_expression(&canonical).expect("reparse");
             (original, canonical, reparsed)
         });
         // Assert

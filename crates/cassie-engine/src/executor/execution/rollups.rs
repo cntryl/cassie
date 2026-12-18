@@ -32,9 +32,8 @@ mod incremental;
 mod matching;
 #[path = "rollups/output_order.rs"]
 mod output_order;
+use cassie_maintenance::rollup_expression;
 use matching::{eligible_plan_shape, matching_rollup};
-#[path = "rollup_expression.rs"]
-mod rollup_expression;
 #[path = "rollup_payload.rs"]
 mod rollup_payload;
 

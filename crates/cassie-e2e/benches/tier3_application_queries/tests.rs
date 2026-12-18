@@ -504,3 +504,55 @@ fn should_name_a_fallback_reason_only_when_that_fallback_happened() {
         json!({"parallel_aggregation": "below parallel row threshold"})
     );
 }
+
+#[test]
+fn should_attribute_extracted_subsystems_inside_executor_dispatch() {
+    // Arrange
+    let expected = [
+        ("cassie_planner::used", "plan", "planner"),
+        ("cassie_binder::BindingContext::new", "bind", "binder"),
+        (
+            "cassie_catalog::LookupScope::current_schema",
+            "execute",
+            "name_resolution",
+        ),
+        ("cassie_runtime::statement::work", "execute", "runtime"),
+        (
+            "cassie_executor::IntegerLanes::try_for_each_valid",
+            "execute",
+            "executor",
+        ),
+        (
+            "cassie_expressions::like::controlled",
+            "execute",
+            "executor",
+        ),
+        (
+            "cassie_ddl::sql_text_tokens::tokenize",
+            "execute",
+            "executor",
+        ),
+        (
+            "cassie_mutations::apply_identity_policy",
+            "execute",
+            "executor",
+        ),
+        (
+            "cassie_maintenance::rollup_expression::format_case",
+            "execute",
+            "executor",
+        ),
+    ];
+
+    // Act
+    let observed = expected.map(|(frame, _, _)| {
+        let stack = [
+            frame.to_owned(),
+            "cassie_engine::executor::execution::dispatch".to_owned(),
+        ];
+        (frame, classify::phase(&stack), classify::component(&stack))
+    });
+
+    // Assert
+    assert_eq!(observed, expected);
+}

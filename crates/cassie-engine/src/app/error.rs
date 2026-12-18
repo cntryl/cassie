@@ -11,7 +11,7 @@ mod diagnostic;
 mod execution;
 use super::{EmbeddingError, QueryError, TransactionErrorKind};
 use crate::catalog::local_name;
-pub use diagnostic::DiagnosticError;
+pub use cassie_runtime::{CassieErrorDescriptor, DiagnosticError};
 use execution::execution_descriptor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,17 +62,6 @@ impl std::fmt::Display for CatalogObjectKind {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.label())
     }
-}
-
-#[doc(hidden)]
-#[derive(Debug, Clone)]
-pub struct CassieErrorDescriptor {
-    pub http_status: u16,
-    pub sql_state: &'static str,
-    pub message: String,
-    pub table: Option<String>,
-    pub column: Option<String>,
-    pub constraint: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]

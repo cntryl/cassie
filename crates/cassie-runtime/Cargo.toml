@@ -1,0 +1,13 @@
+[package]
+name = "cassie-runtime"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cassie-core.workspace = true
+serde.workspace = true
+parking_lot.workspace = true

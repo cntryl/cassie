@@ -1,7 +1,7 @@
 use super::DiagnosticError;
 
 #[test]
-fn should_preserve_diagnostic_detail_hint_and_position() {
+fn should_preserve_diagnostic_fields() {
     // Arrange
     let diagnostic = DiagnosticError::new("22000", "invalid");
     // Act

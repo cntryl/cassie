@@ -17,7 +17,7 @@ impl Controls for Unlimited {
 }
 
 #[test]
-fn should_preserve_transitive_ctes_and_exclude_unused_siblings() {
+fn should_keep_only_reachable_ctes() {
     // Arrange
     let sql = "WITH a AS (SELECT 1 AS n), b AS (SELECT n FROM a), c AS (SELECT 2) SELECT n FROM b";
     let parsed = cassie_sql::parse_statement(sql).expect("parse");

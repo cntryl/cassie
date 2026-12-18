@@ -1,7 +1,7 @@
 use super::{validity::Validity, IntegerLanes};
 
 #[test]
-fn should_check_selected_null_lanes_and_visit_values_in_selection_order() {
+fn should_visit_non_null_values_in_checked_selection_order() {
     // Arrange
     let validity = Validity::from_flags(&[true, false, true]);
     let lanes = IntegerLanes::new(&[4, 6, 8], &validity, Some(&[2, 1, 0]), 3);

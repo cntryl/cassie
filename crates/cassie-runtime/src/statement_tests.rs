@@ -2,7 +2,7 @@ use super::StatementControlState;
 use std::sync::Arc;
 
 #[test]
-fn should_share_caches_with_observer_and_isolate_them_for_captured_reads() {
+fn should_isolate_captured_reads_from_observed_statement_caches() {
     // Arrange
     let state = StatementControlState::default();
 

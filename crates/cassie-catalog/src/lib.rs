@@ -62,7 +62,7 @@ mod tests {
     use super::LookupScope;
 
     #[test]
-    fn should_resolve_pg_catalog_implicitly_and_explicitly() {
+    fn should_respect_pg_catalog_search_precedence() {
         // Arrange
         let implicit = vec!["public".to_owned()];
         let explicit = vec!["app".to_owned(), "pg_catalog".to_owned()];

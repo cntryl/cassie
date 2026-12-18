@@ -20,6 +20,9 @@ std::thread_local! {
     static PROJECTED_EXPRESSION_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PROJECTION_PRE_COLUMN_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FILTER_SCALAR_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FILTER_FIRST_SCALAR_PEAK_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FILTER_LAST_SCALAR_PEAK_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn projection_width(projection: &[SelectItem], schema_width: usize) -> usize {
@@ -56,6 +59,28 @@ impl TypedBatch {
     #[cfg(test)]
     pub(crate) fn projected_expression_evaluation_peak_for_test() -> usize {
         PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES.with(std::cell::Cell::get)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reset_filter_probe_for_test() {
+        FILTER_SCALAR_EVALUATIONS.with(|evaluations| evaluations.set(0));
+        FILTER_FIRST_SCALAR_PEAK_BYTES.with(|bytes| bytes.set(0));
+        FILTER_LAST_SCALAR_PEAK_BYTES.with(|bytes| bytes.set(0));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filter_scalar_evaluations_for_test() -> usize {
+        FILTER_SCALAR_EVALUATIONS.with(std::cell::Cell::get)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filter_first_lane_peak_for_test() -> usize {
+        FILTER_FIRST_SCALAR_PEAK_BYTES.with(std::cell::Cell::get)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filter_last_lane_peak_for_test() -> usize {
+        FILTER_LAST_SCALAR_PEAK_BYTES.with(std::cell::Cell::get)
     }
 
     pub(crate) fn filter(
@@ -112,6 +137,16 @@ impl TypedBatch {
                 truth(bound.eval(self, lane)?)?
             } else {
                 let value = env.evaluate(self, lane, expression)?;
+                #[cfg(test)]
+                FILTER_SCALAR_EVALUATIONS.with(|evaluations| {
+                    let count = evaluations.get();
+                    let peak = controls.peak_query_memory_bytes();
+                    if count == 0 {
+                        FILTER_FIRST_SCALAR_PEAK_BYTES.with(|bytes| bytes.set(peak));
+                    }
+                    FILTER_LAST_SCALAR_PEAK_BYTES.with(|bytes| bytes.set(peak));
+                    evaluations.set(count.saturating_add(1));
+                });
                 truth(Cell::Scalar(value.get()))?
             };
             if selected == Some(true) {

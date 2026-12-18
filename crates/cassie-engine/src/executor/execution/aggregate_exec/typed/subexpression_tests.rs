@@ -85,6 +85,18 @@ fn direct_column_distinct_spec(controls: &QueryExecutionControls) -> Spec {
     }
 }
 
+fn direct_star_filter_spec(filter: &str) -> Spec {
+    Spec {
+        column: None,
+        name: "count".to_owned(),
+        state: State::new("count").expect("aggregate state"),
+        merge_safe: false,
+        distinct: None,
+        filter: Some(crate::sql::parse_expression(filter).expect("filter")),
+        expression: None,
+    }
+}
+
 fn finish_spec(spec: &mut Spec) -> Value {
     let replacement = State::new(&spec.name).expect("aggregate state");
     std::mem::replace(&mut spec.state, replacement)
@@ -345,6 +357,153 @@ fn should_release_optional_cache_before_distinct_aggregate_state_growth() {
     drop(reuse);
     drop(batch);
     assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_release_optional_cache_before_non_native_filter_without_replay() {
+    // Arrange
+    let filter_text = "lower(kind) = 'credit'";
+    let pilot_batch = direct_batch(
+        &[("kind", DataType::Text), ("n", DataType::BigInt)],
+        &[
+            vec![
+                Value::String("credit".to_owned()),
+                Value::String("debit".to_owned()),
+            ],
+            vec![Value::Int64(2), Value::Int64(9)],
+        ],
+    )
+    .0;
+    let cache_specs = vec![
+        direct_star_filter_spec(filter_text),
+        direct_spec("sum", "n + 1", None),
+        direct_spec("count", "n + 1", None),
+    ];
+    let cache_calibration = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    let cache = ExpressionReuse::new(&pilot_batch, &cache_specs, &[], &cache_calibration)
+        .expect("batch position")
+        .expect("repeated native argument scratch");
+    let cache_bytes = cache_calibration.current_query_memory_bytes();
+    let cache_admission = cache.admitted_bytes_for_test();
+    drop(cache);
+    drop(pilot_batch);
+
+    let late_text_bytes = cache_admission.saturating_mul(4).saturating_add(4_096);
+    let (batch, _batch_controls) = direct_batch(
+        &[("kind", DataType::Text), ("n", DataType::BigInt)],
+        &[
+            vec![
+                Value::String("credit".to_owned()),
+                Value::String(format!("debit{}", "x".repeat(late_text_bytes))),
+            ],
+            vec![Value::Int64(2), Value::Int64(9)],
+        ],
+    );
+    let filter = crate::sql::parse_expression(filter_text).expect("filter");
+    let filter_calibration = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    TypedBatch::reset_filter_probe_for_test();
+    let filtered = predicate::filter_batch(&batch, &filter, &[], &filter_calibration)
+        .expect("baseline scalar filter");
+    let baseline_filter_peak = filter_calibration.peak_query_memory_bytes();
+    let filter_evaluations = TypedBatch::filter_scalar_evaluations_for_test();
+    let first_lane_peak = TypedBatch::filter_first_lane_peak_for_test();
+    let later_lane_peak = TypedBatch::filter_last_lane_peak_for_test();
+    assert_eq!(filter_evaluations, batch.len());
+    assert_eq!(filtered.len(), 1);
+    assert!(later_lane_peak > first_lane_peak);
+    assert!(baseline_filter_peak >= later_lane_peak);
+    drop(filtered);
+
+    let baseline_controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    let mut baseline_spec = direct_star_filter_spec(filter_text);
+    TypedBatch::reset_filter_probe_for_test();
+    consume_spec(&mut baseline_spec, &batch, &[], &baseline_controls, None)
+        .expect("baseline aggregate FILTER");
+    let baseline_consume_peak = baseline_controls.peak_query_memory_bytes();
+    assert_eq!(
+        finish_spec(&mut baseline_spec),
+        Value::Int64(1)
+    );
+    assert_eq!(
+        TypedBatch::filter_scalar_evaluations_for_test(),
+        batch.len()
+    );
+
+    let budget = cache_admission
+        .max(baseline_filter_peak)
+        .max(baseline_consume_peak)
+        .max(cache_bytes.saturating_add(first_lane_peak));
+    assert!(cache_bytes > 0);
+    assert!(budget >= cache_admission);
+    assert!(budget >= baseline_filter_peak);
+    assert!(budget >= baseline_consume_peak);
+    assert!(cache_bytes.saturating_add(first_lane_peak) <= budget);
+    assert!(cache_bytes.saturating_add(later_lane_peak) > budget);
+
+    let limits = CassieRuntimeLimits {
+        query_memory_budget_bytes: budget,
+        ..CassieRuntimeLimits::default()
+    };
+    let refusal_controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let mut refusal_reuse = ExpressionReuse::new(
+        &batch,
+        &cache_specs,
+        &[],
+        &refusal_controls,
+    )
+    .expect("batch position")
+    .expect("full cache admission fits before lane 0");
+    assert!(refusal_reuse.is_enabled());
+    assert_eq!(
+        refusal_controls.current_query_memory_bytes(),
+        cache_bytes
+    );
+    TypedBatch::reset_filter_probe_for_test();
+
+    // The held-cache probe proves lane 0 can finish and lane 1 is refused.
+    let refused = predicate::filter_batch(&batch, &filter, &[], &refusal_controls);
+    let successful_before_release = TypedBatch::filter_scalar_evaluations_for_test();
+    refusal_reuse.disable();
+    TypedBatch::reset_filter_probe_for_test();
+    let after_release = predicate::filter_batch(&batch, &filter, &[], &refusal_controls)
+        .expect("baseline filter fits after cache release");
+    let successful_after_release = TypedBatch::filter_scalar_evaluations_for_test();
+    assert!(refused.as_ref().is_err_and(query_memory_refusal));
+    assert_eq!(successful_before_release, 1);
+    assert_eq!(after_release.len(), 1);
+    assert_eq!(successful_after_release, batch.len());
+    drop(after_release);
+    drop(refusal_reuse);
+
+    let actual_controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let mut specs = cache_specs;
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &actual_controls)
+        .expect("batch position")
+        .expect("cache admission fits before aggregate");
+    assert!(reuse.is_enabled());
+    TypedBatch::reset_filter_probe_for_test();
+
+    // Act
+    consume_spec(&mut specs[0], &batch, &[], &actual_controls, Some(&mut reuse))
+        .expect("scalar FILTER must run once after cache release");
+    let actual_evaluations = TypedBatch::filter_scalar_evaluations_for_test();
+
+    // Assert
+    assert!(!reuse.is_enabled());
+    assert_eq!(actual_evaluations, batch.len());
+    assert_eq!(finish_spec(&mut specs[0]), Value::Int64(1));
+    drop(specs);
+    drop(reuse);
+    drop(batch);
 }
 
 #[test]

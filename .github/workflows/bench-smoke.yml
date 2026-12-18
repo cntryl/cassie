@@ -15,42 +15,84 @@ on:
 permissions:
   contents: read
 
+env:
+  CASSIE_BENCH_DEPLOYMENT_PROFILE_ID: native-linux-arm64-disk
+
 jobs:
-  benchmark-smoke:
+  registry:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
-    env:
-      CASSIE_BENCH_DEPLOYMENT_PROFILE_ID: native-linux-arm64-disk
+    timeout-minutes: 30
+    outputs:
+      packages: ${{ steps.matrix.outputs.packages }}
+      owners: ${{ steps.matrix.outputs.owners }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
-      - name: Check shared benchmark registry
-        run: cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
-      - name: Compile every workspace benchmark target
-        run: cargo bench --locked --workspace --all-features --no-run
-      - name: Run every registered owner at the smoke profile
+      - name: Check benchmark registry and list workspace crates
+        id: matrix
+        shell: bash
+        run: |
+          cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
+          packages="$(cargo metadata --locked --no-deps --format-version 1 | jq -c '[.packages[].name] | sort')"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            owners="$(cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry | jq -c '.')"
+            echo "owners=$owners" >> "$GITHUB_OUTPUT"
+          fi
+
+  benchmark-smoke:
+    name: Smoke (${{ matrix.package }})
+    needs: registry
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.registry.outputs.packages) }}
+    env:
+      PACKAGE: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: bench-smoke-${{ matrix.package }}
+      - name: Compile crate benchmarks
+        run: cargo bench --locked --all-features --no-run -p "$PACKAGE"
+
+      - name: Run registered smoke benchmarks
         if: github.event_name == 'workflow_dispatch'
         env:
+          OWNERS: ${{ needs.registry.outputs.owners }}
           STRESS_PROFILE: smoke
           STRESS_OUTPUT_DIR: ${{ github.workspace }}/target/stress
           CASSIE_BENCH_SOAK_DURATION_SECONDS: "5"
           CASSIE_BENCH_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        shell: bash
         run: |
-          registry="$(cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry)"
-          for owner in $(jq -r '.[] | select(.category == "timed") | .target' <<<"$registry"); do
-            cargo bench --locked --workspace --bench "$owner"
+          owners() {
+            jq -r --arg kind "$1" '.[] | select(.package == env.PACKAGE and .category == $kind) | .target' <<<"$OWNERS"
+          }
+
+          owners timed | while read -r owner; do
+            cargo bench --locked -p "$PACKAGE" --bench "$owner"
           done
-          for owner in $(jq -r '.[] | select(.category == "product") | .target' <<<"$registry"); do
+
+          owners product | while read -r owner; do
             CASSIE_BENCH_PRODUCT_PROFILE=smoke CASSIE_BENCH_PRODUCT_OUTPUT_DIR="$STRESS_OUTPUT_DIR/product/$owner" \
-              cargo bench --locked --workspace --bench "$owner"
+              cargo bench --locked -p "$PACKAGE" --bench "$owner"
           done
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: benchmark-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          name: benchmark-smoke-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             target/stress/
             Cargo.lock

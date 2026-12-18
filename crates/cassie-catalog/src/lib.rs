@@ -1,6 +1,10 @@
 //! Catalog lookup contracts shared by query binding and catalog resolution.
 
 pub mod builtin_identity;
+mod schemas;
+pub use schemas::{CollectionSchema, FieldMeta};
+#[cfg(test)]
+mod schema_tests;
 
 use cassie_core::catalog::scope::{DEFAULT_SCHEMA, PG_CATALOG_SCHEMA};
 
@@ -80,8 +84,3 @@ mod tests {
         assert_eq!(explicit_order, ["app", "pg_catalog"]);
     }
 }
-
-mod schemas;
-pub use schemas::{CollectionSchema, FieldMeta};
-#[cfg(test)]
-mod schema_tests;

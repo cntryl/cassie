@@ -6,21 +6,50 @@ For a diagrammed map of the current module, execution, storage, runtime, and ope
 
 ## Workspace crates
 
-The root `cassie` package composes the server, SQL engine, and Midge adapter.
-The library crates under `crates/` have no dependency on the server or on Midge.
+The server composes the engine with the PostgreSQL wire and administrative
+REST transports. Engine subsystems import their contracts directly from the
+owning workspace packages.
 
-| Crate | Owns |
+| Crate | Current responsibilities |
 | --- | --- |
-| [`cassie-core`](../crates/cassie-core/src/lib.rs) | Shared scalar input, formatting, and identity types |
-| [`cassie-search`](../crates/cassie-search/src/lib.rs) | Lexical analysis, tokenization, BM25 scoring, and the in-memory inverted index |
-| [`cassie-vector`](../crates/cassie-vector/src/lib.rs) | Vector metrics, normalization, brute force, IVFFlat, and index metadata and record types |
+| [`cassie-core`](../crates/cassie-core/src/lib.rs) | Shared values, catalog declarations, request cancellation and memory reservations |
+| [`cassie-sql`](../crates/cassie-sql/src/lib.rs) | Generic AST, SQL syntax and parsing |
+| [`cassie-storage`](../crates/cassie-storage/src/lib.rs) | Concrete Midge adapter, transactions, codecs and storage snapshots |
+| [`cassie-search`](../crates/cassie-search/src/lib.rs) | Lexical analysis, tokenization, BM25 and inverted indexes |
+| [`cassie-vector`](../crates/cassie-vector/src/lib.rs) | Vector metrics, normalization, HNSW and IVFFlat data structures |
+| [`cassie-embeddings`](../crates/cassie-embeddings/src/lib.rs) | Embedding providers and request controls |
+| [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Statement counters, cache and observation lifetimes, diagnostic fields and wire column metadata |
+| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Borrowed database and search-path scope, built-in identity tables and OID lookup |
+| [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
+| [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, default schema selection and session inputs for name resolution |
+| [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | CTE dependency closure over borrowed query syntax, including modifying and recursive CTEs |
+| [`cassie-executor`](../crates/cassie-executor/src/lib.rs) | Typed column scan eligibility, validity bitmaps and selected integer lane iteration |
+| [`cassie-mutations`](../crates/cassie-mutations/src/lib.rs) | INSERT identity generation rules and removal of overridden input values |
+| [`cassie-ddl`](../crates/cassie-ddl/src/lib.rs) | Tokenization and rewriting of stored SQL during type and label changes |
+| [`cassie-maintenance`](../crates/cassie-maintenance/src/lib.rs) | Canonical SQL for durable rollup aggregates and predicates |
+| [`cassie-engine`](../crates/cassie-engine/src/lib.rs) | Sessions, authorization, statement routing, transaction boundaries and publication, plus the remaining database-dependent implementations described below |
+| [`cassie-server`](../crates/cassie-server/src/lib.rs) | PostgreSQL wire transport, administrative REST and the cassie binary |
+| [`cassie-e2e`](../crates/cassie-e2e/Cargo.toml) | Integration suites and subsystem benchmarks |
 
-The root package re-exports moved items through `cassie::types`, `cassie::search`,
-`cassie::vector`, and `cassie::embeddings`. It owns full-text query evaluation
-and storage-backed vocabulary resolution, HNSW with query cancellation and
-memory accounting, and embedding provider orchestration. The default workspace
-members include the library crates so `cargo test --locked` runs their unit
-tests alongside the existing integration suites in `tests/`.
+### Engine extraction boundaries
+
+The [workspace dependency test](../crates/cassie-e2e/tests/compatibility/workspace.rs)
+walks transitive workspace dependencies for the nine extracted crates. They
+must remain independent of the engine, server and integration harness. Both
+CI architectures run the crate tests. The workspace default members also
+include these packages for local `cargo test --locked` runs.
+
+The extraction is in progress. The engine still holds the catalog maps and
+snapshot capture, typed query errors, query controls and result payload leases.
+It also still binds SQL, builds physical plans, evaluates row expressions and
+runs the database-dependent read, write, DDL and maintenance paths.
+
+The planner walks generic SQL syntax using the caller's interruption checks
+and reservations. The returned CTE mask retains its charge. The engine supplies
+the bound plan fields and performs materialization. A captured read receives
+fresh executor and predicate caches while retaining the statement's counters
+and EXPLAIN observer. The engine keeps the native snapshot and transaction
+overlay together for the lifetime of that read.
 
 ## Targets
 

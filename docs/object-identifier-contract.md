@@ -70,7 +70,7 @@ The relevant source is `src/catalog/object_identity.rs`,
 `src/catalog/user_type_resolution.rs`,
 `src/catalog/object_identity/routines.rs`, and
 `src/executor/filter/object_ids.rs`. Built-in type and routine identities are
-read from the pinned data under `src/catalog/builtin_identity/`.
+read from the pinned data under `crates/cassie-catalog/src/builtin_identity/`.
 
 ## Visibility
 

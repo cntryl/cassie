@@ -54,9 +54,10 @@ jobs:
           - cassie-bench-support
           - cassie-catalog
           - cassie-core
-          - cassie-runtime
           - cassie-embeddings
           - cassie-engine
+          - cassie-expressions
+          - cassie-runtime
           - cassie-search
           - cassie-sql
           - cassie-storage

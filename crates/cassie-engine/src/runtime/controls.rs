@@ -339,7 +339,7 @@ impl QueryExecutionControls {
     }
 
     pub(crate) fn record_order_proof(&self, visited: usize, reason: &'static str) {
-        self.statement_state.record_order_proof(visited, reason)
+        self.statement_state.record_order_proof(visited, reason);
     }
 
     pub(crate) fn order_proof(&self) -> Option<(usize, &'static str)> {
@@ -347,7 +347,7 @@ impl QueryExecutionControls {
     }
 
     pub(crate) fn record_column_vector_top_k(&self) {
-        self.statement_state.record_column_vector_top_k()
+        self.statement_state.record_column_vector_top_k();
     }
 
     pub(crate) fn column_vector_top_k_executed(&self) -> bool {
@@ -355,7 +355,7 @@ impl QueryExecutionControls {
     }
 
     pub(crate) fn record_ordered_join(&self, counts: OrderedJoinCounts) {
-        self.statement_state.record_ordered_join(counts)
+        self.statement_state.record_ordered_join(counts);
     }
 
     pub(crate) fn ordered_join_counts(&self) -> Option<OrderedJoinCounts> {

@@ -771,6 +771,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "cassie-bench-support",
+ "cassie-catalog",
  "cassie-engine",
  "cassie-runtime",
  "cntryl-stress",
@@ -925,6 +926,7 @@ dependencies = [
  "cassie-catalog",
  "cassie-core",
  "cassie-embeddings",
+ "cassie-expressions",
  "cassie-runtime",
  "cassie-search",
  "cassie-sql",
@@ -960,10 +962,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cassie-expressions"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cassie-runtime"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "parking_lot 0.13.0",
  "serde",
 ]
 

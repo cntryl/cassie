@@ -6,7 +6,8 @@
 //!
 //! Lookup does not enable a different Cassie client or database encoding.
 
-pub(super) fn encoding_to_char(encoding: i64) -> &'static str {
+#[must_use]
+pub fn encoding_to_char(encoding: i64) -> &'static str {
     usize::try_from(encoding)
         .ok()
         .and_then(|index| ENCODING_NAMES.get(index))
@@ -60,7 +61,8 @@ const ENCODING_NAMES: &[&str] = &[
 ];
 
 // Alias data follows the same pinned encnames.c table as ENCODING_NAMES.
-pub(super) fn char_to_encoding(input: &str) -> i64 {
+#[must_use]
+pub fn char_to_encoding(input: &str) -> i64 {
     // The SQL function takes NAME: apply its 63-byte UTF-8 boundary before
     // native encnames lookup. NAME catalog/wire identity remains separate.
     let mut end = input.len().min(63);

@@ -940,7 +940,7 @@ impl Cassie {
                 let (Some(value), Some(expected)) = (value.as_str(), check.value.as_str()) else {
                     return Ok(false);
                 };
-                crate::executor::filter::like_matches(value, expected)
+                cassie_expressions::like::like_matches(value, expected)
                     .map_err(|error| CassieError::Execution(error.to_string()))?
             }
         })

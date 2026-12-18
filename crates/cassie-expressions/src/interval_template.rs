@@ -22,10 +22,10 @@ fn invalid_keyword(keyword: &str) -> bool {
 }
 
 /// Returns whether a parsed PostgreSQL action is forbidden for intervals.
-pub(super) fn invalid<E>(
-    template: &str,
-    mut check: impl FnMut() -> Result<(), E>,
-) -> Result<bool, E> {
+///
+/// # Errors
+/// Propagates interruption from the supplied check.
+pub fn invalid<E>(template: &str, mut check: impl FnMut() -> Result<(), E>) -> Result<bool, E> {
     let bytes = template.as_bytes();
     let mut position = 0;
     let mut steps = 0;

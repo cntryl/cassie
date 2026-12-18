@@ -14,8 +14,7 @@ use crate::types::typed::TypedValue;
 use crate::types::Value;
 use std::borrow::Cow;
 
-#[path = "temporal_interval_template.rs"]
-mod interval_template;
+use cassie_expressions::interval_template;
 
 #[cfg(test)]
 #[path = "temporal_format_resource_tests.rs"]

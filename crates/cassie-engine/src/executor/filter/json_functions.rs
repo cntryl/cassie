@@ -17,8 +17,7 @@ mod inspection_root_tests;
 #[path = "json_object_keys_owned_tests.rs"]
 mod object_keys_owned_tests;
 
-#[path = "json_unique_keys.rs"]
-mod unique_keys;
+use cassie_expressions::json_unique_keys as unique_keys;
 
 #[cfg(test)]
 pub(super) fn evaluate(

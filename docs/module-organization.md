@@ -35,9 +35,12 @@ owning workspace packages.
 
 The [workspace dependency test](../crates/cassie-e2e/tests/compatibility/workspace.rs)
 walks transitive workspace dependencies for the nine extracted crates. They
-must remain independent of the engine, server and integration harness. Both
-CI architectures run the crate tests. The workspace default members also
-include these packages for local `cargo test --locked` runs.
+must remain independent of the engine, server and integration harness.
+
+CI runs all crate tests on x86_64 and both E2E suites on x86_64 and ARM64.
+One additional ARM64 job exercises platform detection, storage compatibility
+and vector instructions in `cassie-bench-support`, `cassie-storage` and
+`cassie-vector`. Local `cargo test --locked` runs include all nine extracted crates.
 
 The extraction is in progress. The engine still holds the catalog maps and
 snapshot capture, typed query errors, query controls and result payload leases.

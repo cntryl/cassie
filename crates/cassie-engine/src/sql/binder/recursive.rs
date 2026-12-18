@@ -17,7 +17,7 @@ pub(super) fn bind_recursive_cte_query(
     outer_scope: &CteScope<'_>,
     cte_name: &str,
     clauses: &RecursiveCteClauses<'_>,
-    context: &super::context::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Result<CteQuery, CassieError> {
     let CteQuery::Recursive {
         operator,
@@ -111,7 +111,7 @@ fn anchor_fields(
     base: &crate::sql::ast::ParsedStatement,
     outer_scope: &CteScope<'_>,
     catalog: &Catalog,
-    context: &super::context::BindingContext,
+    context: &cassie_binder::BindingContext,
     aliases: &[String],
 ) -> Result<Vec<crate::types::FieldSchema>, CassieError> {
     let super::QueryStatement::Select(select) = &base.statement else {

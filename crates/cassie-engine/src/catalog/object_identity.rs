@@ -7,9 +7,9 @@ use crate::catalog::{
     canonical_identifier_component, canonical_relation_name, canonical_schema_name, local_name,
     Catalog, SchemaId, DEFAULT_SCHEMA,
 };
-use crate::sql::binder::BindingContext;
 use crate::types::object_id::{parse_oid_text, FIRST_NORMAL_OBJECT_ID};
 use crate::types::{ObjectIdKind, ObjectIdentifierError};
+use cassie_binder::BindingContext;
 use cassie_catalog::builtin_identity::{
     builtin_identities, BOOTSTRAP_ROLE_OID, INFORMATION_SCHEMA_NAMESPACE_OID,
     PG_CATALOG_NAMESPACE_OID, PG_TOAST_NAMESPACE_OID, PUBLIC_NAMESPACE_OID,

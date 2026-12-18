@@ -113,16 +113,16 @@ impl ParameterInference<'_> {
         let Some(scope) = self.scope else {
             return catalog.get_schema(target);
         };
-        let path = crate::sql::binder::BindingContext::effective_search_path(
+        let path = crate::sql::binder::effective_search_path(
             catalog,
             scope.database,
             scope.user,
             scope.search_path,
         );
         let context = if scope.enforce_database_scope {
-            crate::sql::binder::BindingContext::scoped(scope.database, path)
+            cassie_binder::BindingContext::scoped(scope.database, path)
         } else {
-            crate::sql::binder::BindingContext::unscoped(scope.database, path)
+            cassie_binder::BindingContext::unscoped(scope.database, path)
         };
         let table = crate::sql::binder::resolve_relation_path(target, catalog, &context).ok()?;
         catalog.get_schema(&table)

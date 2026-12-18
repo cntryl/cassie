@@ -93,7 +93,7 @@ type SourceExecution = Result<(Vec<Batch>, Vec<String>), QueryError>;
 pub(super) struct SourceExecutionEnv<'a> {
     pub(super) cassie: &'a Cassie,
     pub(super) session: Option<&'a CassieSession>,
-    pub(super) binding_context: Option<&'a crate::sql::binder::BindingContext>,
+    pub(super) binding_context: Option<&'a cassie_binder::BindingContext>,
     pub(super) user_functions: &'a HashMap<String, FunctionMeta>,
     pub(super) params: &'a [Value],
     pub(super) parameter_type_oids: &'a [i32],
@@ -675,7 +675,7 @@ fn load_source_batches(
 struct PhaseExecutionEnv<'a> {
     cassie: &'a Cassie,
     session: Option<&'a CassieSession>,
-    binding_context: Option<&'a crate::sql::binder::BindingContext>,
+    binding_context: Option<&'a cassie_binder::BindingContext>,
     params: &'a [Value],
     parameter_type_oids: &'a [i32],
     user_functions: &'a HashMap<String, FunctionMeta>,

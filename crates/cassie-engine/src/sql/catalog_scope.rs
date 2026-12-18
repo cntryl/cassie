@@ -14,12 +14,12 @@
 use cassie_catalog::LookupScope;
 use std::rc::Rc;
 
-use super::binder::BindingContext;
 use super::parser::{parse_statement, with_domain_scope, with_enum_scope, with_type_scope};
 use super::{DomainResolver, EnumResolver, SqlError, TypeResolver};
 use crate::catalog::{Catalog, UserType};
 use crate::sql::ast::ParsedStatement;
 use crate::types::{CompositeRef, DomainRef, EnumRef};
+use cassie_binder::BindingContext;
 
 fn search_order(context: LookupScope<'_>) -> Vec<String> {
     context

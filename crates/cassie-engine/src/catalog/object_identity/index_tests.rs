@@ -3,8 +3,8 @@ use crate::catalog::{
     canonical_relation_name, Catalog, ExtensionMeta, IndexKind, IndexMeta,
     VectorAnnCatalogIdentityIds, VectorCatalogIdentitySet, VectorDistanceOperatorIds,
 };
-use crate::sql::binder::BindingContext;
 use crate::types::ObjectIdKind;
+use cassie_binder::BindingContext;
 
 fn index(kind: IndexKind, name: &str) -> IndexMeta {
     IndexMeta {

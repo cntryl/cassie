@@ -76,7 +76,7 @@ fn main() {
     let setup_time_ns = setup_started.elapsed().as_nanos().max(1).to_string();
 
     if runner.is_enabled(&binding) {
-        let context = binder::BindingContext::scoped(
+        let context = cassie_binder::BindingContext::scoped(
             session.current_database().unwrap_or("postgres"),
             vec!["public".to_owned()],
         );

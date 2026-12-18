@@ -4,7 +4,8 @@ use crate::app::CassieError;
 use crate::catalog::Catalog;
 use crate::config::CassieRuntimeLimits;
 use crate::runtime::{QueryCancellationHandle, QueryExecutionControls};
-use crate::sql::{binder::BindingContext, parse_statement};
+use crate::sql::parse_statement;
+use cassie_binder::BindingContext;
 use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {

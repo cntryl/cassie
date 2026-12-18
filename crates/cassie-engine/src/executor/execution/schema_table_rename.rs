@@ -76,7 +76,7 @@ fn view_binding_context(
     cassie: &Cassie,
     catalog: &crate::catalog::Catalog,
     view: &crate::catalog::ViewMeta,
-) -> crate::sql::binder::BindingContext {
+) -> cassie_binder::BindingContext {
     let raw_catalog_names =
         super::super::domain_view_dependents::parse_view(cassie, &view.query, None).is_some_and(
             |parsed| {
@@ -127,11 +127,11 @@ fn view_binding_context(
         } else {
             view.function_dependency_search_path.clone()
         };
-        crate::sql::binder::BindingContext::unscoped(database, search_path)
+        cassie_binder::BindingContext::unscoped(database, search_path)
     } else if view.function_dependency_database.is_empty() {
         cassie.binding_context_for_session(None)
     } else {
-        crate::sql::binder::BindingContext::scoped(
+        cassie_binder::BindingContext::scoped(
             view.function_dependency_database.clone(),
             view.function_dependency_search_path.clone(),
         )
@@ -502,7 +502,7 @@ fn rewrite_relation_references(
     target: &str,
     next_relation: &str,
     cassie: &Cassie,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Option<String> {
     use crate::executor::execution::sql_text_tokens::{chains, tokenize};
 
@@ -595,7 +595,7 @@ fn relation_reference_tokens(
     target: &str,
     target_local: &str,
     cassie: &Cassie,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
 ) -> Vec<Vec<String>> {
     use crate::executor::execution::sql_text_tokens::tokenize;
 

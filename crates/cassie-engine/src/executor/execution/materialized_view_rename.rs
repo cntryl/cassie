@@ -130,12 +130,12 @@ fn reject_dependencies(
         }
         let schema = crate::catalog::relation_schema_name(&name);
         let context = if database_enforced {
-            crate::sql::binder::BindingContext::scoped(
+            cassie_binder::BindingContext::scoped(
                 database.clone(),
                 vec![schema, "public".to_string()],
             )
         } else {
-            crate::sql::binder::BindingContext::unscoped(
+            cassie_binder::BindingContext::unscoped(
                 database.clone(),
                 vec![schema, "public".to_string()],
             )

@@ -19,8 +19,9 @@ use crate::sql::ast::{
     AlterRetentionPolicyAction, AlterRetentionPolicyStatement, CreateRetentionPolicyStatement,
     EnforceRetentionPolicyStatement, QueryStatement, RetentionEnforcementMode,
 };
-use crate::sql::binder::{bind_with_context, BindingContext};
+use crate::sql::binder::bind_with_context;
 use crate::types::Value;
+use cassie_binder::BindingContext;
 
 const TABLE: &str = "postgres.public.retention_events";
 const POLICY: &str = "postgres.public.retention_policy";

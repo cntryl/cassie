@@ -31,7 +31,7 @@ pub(crate) fn resolved_search_path(
     database: &str,
     session: &CassieSession,
 ) -> Vec<String> {
-    crate::sql::binder::BindingContext::effective_search_path(
+    crate::sql::binder::effective_search_path(
         catalog,
         database,
         &session.user,
@@ -88,7 +88,7 @@ impl CassieSession {
         &self,
     ) -> Option<(
         Catalog,
-        crate::sql::binder::BindingContext,
+        cassie_binder::BindingContext,
         std::sync::Arc<crate::midge::Midge>,
     )> {
         let midge = self.schema_context.lock().as_ref()?.midge.upgrade()?;
@@ -97,9 +97,7 @@ impl CassieSession {
     }
 
     /// The catalog and binding context `reg*` lookups resolve names in.
-    pub(crate) fn object_lookup_context(
-        &self,
-    ) -> Option<(Catalog, crate::sql::binder::BindingContext)> {
+    pub(crate) fn object_lookup_context(&self) -> Option<(Catalog, cassie_binder::BindingContext)> {
         // Read the transaction's overlay before taking the schema context:
         // transaction retirement holds the transaction mutex while it retires
         // the schema context, so the order is always transaction, then context.
@@ -114,7 +112,7 @@ impl CassieSession {
         let search_path = resolved_search_path(&catalog, &database, self);
         Some((
             catalog,
-            crate::sql::binder::BindingContext::scoped(database, search_path),
+            cassie_binder::BindingContext::scoped(database, search_path),
         ))
     }
 

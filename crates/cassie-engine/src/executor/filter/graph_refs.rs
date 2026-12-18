@@ -49,7 +49,7 @@ pub(super) fn evaluate(
         .ok_or_else(|| failure("XX000", "cassie_graph functions require storage"))?;
     // An instance that does not enforce database scoping stores names unqualified; the
     // statement binder resolves those through an unscoped context, so the same is tried here.
-    let unscoped = crate::sql::binder::BindingContext::unscoped(
+    let unscoped = cassie_binder::BindingContext::unscoped(
         binding.database.clone(),
         binding.search_path.clone(),
     );

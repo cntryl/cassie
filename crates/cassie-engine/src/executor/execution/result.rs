@@ -237,7 +237,7 @@ fn build_select_result_with_shape(
 /// the object's name, resolved against the session's search path.
 struct ObjectLabels {
     catalog: crate::catalog::Catalog,
-    context: crate::sql::binder::BindingContext,
+    context: cassie_binder::BindingContext,
     kinds: Vec<Option<crate::types::ObjectIdKind>>,
 }
 

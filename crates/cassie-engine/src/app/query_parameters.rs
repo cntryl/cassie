@@ -154,7 +154,7 @@ pub(super) fn parameter_cache_fingerprint(sql_fingerprint: u64, oids: &[i32]) ->
 pub(super) fn validate_plan_parameters(
     plan: &crate::planner::logical::LogicalPlan,
     catalog: &Catalog,
-    context: &crate::sql::binder::BindingContext,
+    context: &cassie_binder::BindingContext,
     parameter_types: &[i32],
 ) -> Result<(), CassieError> {
     if parameter_types.is_empty() {

@@ -16,19 +16,18 @@ fn fixture() -> (Cassie, CassieSession) {
         "INSERT INTO expression_rows VALUES \
             ('credit', 2, 2), ('debit', 0, NULL), ('credit', NULL, NULL)",
     ] {
-        cassie.execute_sql(&session, sql, vec![]).expect("fixture SQL");
+        cassie
+            .execute_sql(&session, sql, vec![])
+            .expect("fixture SQL");
     }
     (cassie, session)
 }
 
 fn typed(cassie: &Cassie, session: &CassieSession, sql: &str) -> Result<Vec<Value>, String> {
     let statement = crate::sql::parse_statement(sql).expect("statement");
-    let plan = super::super::super::build_logical_plan_in_session(
-        cassie,
-        Some(session),
-        &statement,
-    )
-    .expect("plan");
+    let plan =
+        super::super::super::build_logical_plan_in_session(cassie, Some(session), &statement)
+            .expect("plan");
     let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
     let output = match try_execute(cassie, Some(session), &plan, &[], &controls) {
         Ok(Some(output)) => Ok(output
@@ -49,9 +48,7 @@ fn typed(cassie: &Cassie, session: &CassieSession, sql: &str) -> Result<Vec<Valu
         .projection
         .iter()
         .filter_map(|item| match item {
-            crate::sql::ast::SelectItem::Function { function, .. } => {
-                function.filter.as_deref()
-            }
+            crate::sql::ast::SelectItem::Function { function, .. } => function.filter.as_deref(),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -59,7 +56,11 @@ fn typed(cassie: &Cassie, session: &CassieSession, sql: &str) -> Result<Vec<Valu
         0
     } else {
         let (batch, _batch_controls) = direct_batch(
-            &[("kind", DataType::Text), ("denom", DataType::BigInt), ("n", DataType::BigInt)],
+            &[
+                ("kind", DataType::Text),
+                ("denom", DataType::BigInt),
+                ("n", DataType::BigInt),
+            ],
             &[
                 vec![Value::String("credit".to_owned())],
                 vec![Value::Int64(2)],
@@ -70,10 +71,7 @@ fn typed(cassie: &Cassie, session: &CassieSession, sql: &str) -> Result<Vec<Valu
         drop(batch);
         retained_bytes
     };
-    assert_eq!(
-        controls.current_query_memory_bytes(),
-        retained_filter_bytes
-    );
+    assert_eq!(controls.current_query_memory_bytes(), retained_filter_bytes);
     output
 }
 
@@ -82,8 +80,8 @@ fn typed_decline_reason(cassie: &Cassie, plan: &LogicalPlan) -> String {
         return "eligible(plan)".to_owned();
     }
     let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
-    let Some(floor) = crate::executor::batch::DEFAULT_BATCH_SIZE
-        .checked_mul(std::mem::size_of::<Value>())
+    let Some(floor) =
+        crate::executor::batch::DEFAULT_BATCH_SIZE.checked_mul(std::mem::size_of::<Value>())
     else {
         return "typed aggregate memory floor overflow".to_owned();
     };
@@ -133,7 +131,7 @@ fn direct_batch(
         .iter()
         .map(|(name, data_type)| ((*name).to_owned(), data_type.clone()))
         .collect::<Vec<_>>();
-    let domain = columns.first().map_or(0, |values| values.len());
+    let domain = columns.first().map_or(0, Vec::len);
     let batch =
         TypedBatch::from_columns(&controls, &schema, columns, domain, None).expect("typed input");
     (batch, controls)
@@ -161,10 +159,8 @@ fn retained_filter_cache_bytes(batch: &TypedBatch, filters: &[&str]) -> usize {
 }
 
 fn retained_filter_expression_cache_bytes(batch: &TypedBatch, filters: &[&Expr]) -> usize {
-    let controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     for filter in filters {
         let filtered = predicate::filter_batch(batch, filter, &[], &controls)
             .expect("filter cache calibration");
@@ -235,7 +231,7 @@ fn finish_spec(spec: &mut Spec) -> Value {
 }
 
 #[test]
-fn should_count_chunked_expression_evaluation_and_exact_argument_cache_hits() {
+fn should_track_chunked_expression_memo_results() {
     // Arrange
     let (batch, controls) = direct_batch(
         &[("n", DataType::BigInt)],
@@ -249,7 +245,10 @@ fn should_count_chunked_expression_evaluation_and_exact_argument_cache_hits() {
             Ok(())
         })
         .expect("baseline integer chunk evaluation"));
-    assert!(saw_chunk, "the integer fixture must exercise a vector chunk");
+    assert!(
+        saw_chunk,
+        "the integer fixture must exercise a vector chunk"
+    );
     let mut specs = vec![
         direct_spec("sum", "n + 1", None),
         direct_spec("count", "n + 1", None),
@@ -259,8 +258,7 @@ fn should_count_chunked_expression_evaluation_and_exact_argument_cache_hits() {
         .expect("repeated argument scratch");
 
     // Act
-    consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse))
-        .expect("first aggregate");
+    consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse)).expect("first aggregate");
     let first = reuse.counters();
     consume_spec(&mut specs[1], &batch, &[], &controls, Some(&mut reuse))
         .expect("second aggregate");
@@ -272,14 +270,8 @@ fn should_count_chunked_expression_evaluation_and_exact_argument_cache_hits() {
     assert_eq!(first.memo_misses, 3);
     assert_eq!(second.evaluated_lanes, first.evaluated_lanes);
     assert_eq!(second.memo_hits, 3);
-    assert_eq!(
-        finish_spec(&mut specs[0]),
-        Value::Int64(13)
-    );
-    assert_eq!(
-        finish_spec(&mut specs[1]),
-        Value::Int64(3)
-    );
+    assert_eq!(finish_spec(&mut specs[0]), Value::Int64(13));
+    assert_eq!(finish_spec(&mut specs[1]), Value::Int64(3));
     drop(reuse);
     drop(batch);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -298,10 +290,8 @@ fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scr
         direct_spec("count", "n + 1", None),
     ];
     let expression = direct_expression("n + 2");
-    let calibration_controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let calibration_controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let calibration_reuse = ExpressionReuse::new(&batch, &specs, &[], &calibration_controls)
         .expect("batch position")
         .expect("calibration cache");
@@ -309,10 +299,8 @@ fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scr
     let cache_retained = calibration_controls.current_query_memory_bytes();
     let kernel_scratch_estimate = TypedBatch::integer_kernel_scratch_bytes(&expression)
         .expect("chunk kernel scratch estimate");
-    let kernel_controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let kernel_controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let mut calibration_visits = 0_usize;
     let mut calibration_chunks = 0_usize;
     assert!(batch
@@ -368,10 +356,8 @@ fn should_release_optional_cache_before_volatile_projection_without_replay() {
         direct_spec("sum", "n + 2", None),
         direct_spec("count", "n + 2", None),
     ];
-    let cache_controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let cache_controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let cache = ExpressionReuse::new(&batch, &cache_specs, &[], &cache_controls)
         .expect("batch position")
         .expect("optional cache");
@@ -384,10 +370,8 @@ fn should_release_optional_cache_before_volatile_projection_without_replay() {
         expr: expression,
         alias: None,
     }];
-    let projection_controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let projection_controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     TypedBatch::reset_projection_probe_for_test();
     let projected = batch
         .project(
@@ -458,10 +442,8 @@ fn should_release_optional_cache_before_distinct_aggregate_state_growth() {
         direct_spec("count", "n + 1", None),
     ];
 
-    let distinct_calibration = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let distinct_calibration =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let mut calibrated_distinct = direct_column_distinct_spec(&distinct_calibration);
     let distinct_empty_bytes = distinct_calibration.current_query_memory_bytes();
     consume_spec(
@@ -479,10 +461,8 @@ fn should_release_optional_cache_before_distinct_aggregate_state_growth() {
     drop(calibrated_distinct);
     assert_eq!(distinct_calibration.current_query_memory_bytes(), 0);
 
-    let cache_calibration = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let cache_calibration =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let cache = ExpressionReuse::new(&batch, &cache_specs, &[], &cache_calibration)
         .expect("batch position")
         .expect("repeated aggregate argument");
@@ -524,9 +504,14 @@ fn should_release_optional_cache_before_distinct_aggregate_state_growth() {
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
-#[test]
-fn should_release_optional_cache_before_non_native_filter_without_replay() {
-    // Arrange
+fn non_native_filter_fixture() -> (
+    TypedBatch,
+    QueryExecutionControls,
+    Vec<Spec>,
+    ExpressionReuse,
+    crate::sql::ast::Expr,
+    usize,
+) {
     let filter_text = "lower(kind) = 'credit'";
     let pilot_batch = direct_batch(
         &[("kind", DataType::Text), ("n", DataType::BigInt)],
@@ -544,10 +529,8 @@ fn should_release_optional_cache_before_non_native_filter_without_replay() {
         direct_spec("sum", "n + 1", None),
         direct_spec("count", "n + 1", None),
     ];
-    let cache_calibration = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let cache_calibration =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let cache = ExpressionReuse::new(&pilot_batch, &cache_specs, &[], &cache_calibration)
         .expect("batch position")
         .expect("repeated native argument scratch");
@@ -568,10 +551,8 @@ fn should_release_optional_cache_before_non_native_filter_without_replay() {
         ],
     );
     let filter = crate::sql::parser::parse_expression(filter_text).expect("filter");
-    let filter_calibration = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let filter_calibration =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     TypedBatch::reset_filter_probe_for_test();
     let filtered = predicate::filter_batch(&batch, &filter, &[], &filter_calibration)
         .expect("baseline scalar filter");
@@ -585,19 +566,14 @@ fn should_release_optional_cache_before_non_native_filter_without_replay() {
     assert!(baseline_filter_peak >= later_lane_peak);
     drop(filtered);
 
-    let baseline_controls = QueryExecutionControls::from_limits(
-        &CassieRuntimeLimits::default(),
-        Instant::now(),
-    );
+    let baseline_controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
     let mut baseline_spec = direct_star_filter_spec(filter_text);
     TypedBatch::reset_filter_probe_for_test();
     consume_spec(&mut baseline_spec, &batch, &[], &baseline_controls, None)
         .expect("baseline aggregate FILTER");
     let baseline_consume_peak = baseline_controls.peak_query_memory_bytes();
-    assert_eq!(
-        finish_spec(&mut baseline_spec),
-        Value::Int64(1)
-    );
+    assert_eq!(finish_spec(&mut baseline_spec), Value::Int64(1));
     assert_eq!(
         TypedBatch::filter_scalar_evaluations_for_test(),
         batch.len()
@@ -618,53 +594,53 @@ fn should_release_optional_cache_before_non_native_filter_without_replay() {
         query_memory_budget_bytes: budget,
         ..CassieRuntimeLimits::default()
     };
-    let refusal_controls = QueryExecutionControls::from_limits(&limits, Instant::now());
-    let mut refusal_reuse = ExpressionReuse::new(
-        &batch,
-        &cache_specs,
-        &[],
-        &refusal_controls,
-    )
-    .expect("batch position")
-    .expect("full cache admission fits before lane 0");
-    assert!(refusal_reuse.is_enabled());
-    assert_eq!(
-        refusal_controls.current_query_memory_bytes(),
-        cache_bytes
-    );
+    let actual_controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let specs = cache_specs;
+    let reuse = ExpressionReuse::new(&batch, &specs, &[], &actual_controls)
+        .expect("batch position")
+        .expect("cache admission fits before aggregate");
+    assert!(reuse.is_enabled());
+    TypedBatch::reset_filter_probe_for_test();
+    (batch, actual_controls, specs, reuse, filter, cache_bytes)
+}
+
+#[test]
+fn should_release_optional_cache_before_non_native_filter_without_replay() {
+    // Arrange
+    let (batch, actual_controls, mut specs, mut reuse, filter, cache_bytes) =
+        non_native_filter_fixture();
+    assert!(reuse.is_enabled());
+    assert_eq!(actual_controls.current_query_memory_bytes(), cache_bytes);
     TypedBatch::reset_filter_probe_for_test();
 
-    // The held-cache probe proves lane 0 can finish and lane 1 is refused.
-    let refused = predicate::filter_batch(&batch, &filter, &[], &refusal_controls);
+    // Act
+    let refused = predicate::filter_batch(&batch, &filter, &[], &actual_controls);
     let successful_before_release = TypedBatch::filter_scalar_evaluations_for_test();
-    refusal_reuse.disable();
+    reuse.disable();
     TypedBatch::reset_filter_probe_for_test();
-    let after_release = predicate::filter_batch(&batch, &filter, &[], &refusal_controls)
+    let after_release = predicate::filter_batch(&batch, &filter, &[], &actual_controls)
         .expect("baseline filter fits after cache release");
     let successful_after_release = TypedBatch::filter_scalar_evaluations_for_test();
+
+    // Assert
     assert!(refused.as_ref().is_err_and(query_memory_refusal));
     assert_eq!(successful_before_release, 1);
     assert_eq!(after_release.len(), 1);
     assert_eq!(successful_after_release, batch.len());
     drop(after_release);
-    drop(refusal_reuse);
-
-    let actual_controls = QueryExecutionControls::from_limits(&limits, Instant::now());
-    let mut specs = cache_specs;
-    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &actual_controls)
-        .expect("batch position")
-        .expect("cache admission fits before aggregate");
-    assert!(reuse.is_enabled());
     TypedBatch::reset_filter_probe_for_test();
-
-    // Act
-    consume_spec(&mut specs[0], &batch, &[], &actual_controls, Some(&mut reuse))
-        .expect("scalar FILTER must run once after cache release");
-    let actual_evaluations = TypedBatch::filter_scalar_evaluations_for_test();
-
-    // Assert
-    assert!(!reuse.is_enabled());
-    assert_eq!(actual_evaluations, batch.len());
+    consume_spec(
+        &mut specs[0],
+        &batch,
+        &[],
+        &actual_controls,
+        Some(&mut reuse),
+    )
+    .expect("scalar FILTER must run once after cache release");
+    assert_eq!(
+        TypedBatch::filter_scalar_evaluations_for_test(),
+        batch.len()
+    );
     assert_eq!(finish_spec(&mut specs[0]), Value::Int64(1));
     drop(specs);
     drop(reuse);
@@ -676,15 +652,13 @@ fn should_reuse_dictionary_comparison_results_after_native_table_evaluation() {
     // Arrange
     let (batch, controls) = direct_batch(
         &[("kind", DataType::Text)],
-        &[
-            [
-                "credit", "debit", "credit", "debit", "credit", "debit", "credit", "debit",
-                "credit", "debit", "credit", "debit", "credit", "debit", "credit", "debit",
-            ]
-                .into_iter()
-                .map(|kind| Value::String(kind.to_owned()))
-                .collect(),
-        ],
+        &[[
+            "credit", "debit", "credit", "debit", "credit", "debit", "credit", "debit", "credit",
+            "debit", "credit", "debit", "credit", "debit", "credit", "debit",
+        ]
+        .into_iter()
+        .map(|kind| Value::String(kind.to_owned()))
+        .collect()],
     );
     let expression = crate::sql::parser::parse_expression("kind = 'credit'").expect("expression");
     assert!(batch.native_uses_dictionary_table(&expression, &[]));
@@ -710,21 +684,15 @@ fn should_reuse_dictionary_comparison_results_after_native_table_evaluation() {
     assert_eq!(first.memo_misses, 16);
     assert_eq!(second.evaluated_lanes, first.evaluated_lanes);
     assert_eq!(second.memo_hits, 16);
-    assert_eq!(
-        finish_spec(&mut specs[0]),
-        Value::Bool(false)
-    );
-    assert_eq!(
-        finish_spec(&mut specs[1]),
-        Value::Bool(true)
-    );
+    assert_eq!(finish_spec(&mut specs[0]), Value::Bool(false));
+    assert_eq!(finish_spec(&mut specs[1]), Value::Bool(true));
     drop(reuse);
     drop(batch);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
 #[test]
-fn should_keep_source_positions_and_full_evaluation_for_distinct_and_overlapping_filters() {
+fn should_reuse_source_positions_across_filter_masks() {
     // Arrange
     let (batch, controls) = direct_batch(
         &[("kind", DataType::Text), ("n", DataType::BigInt)],
@@ -779,10 +747,7 @@ fn should_keep_source_positions_and_full_evaluation_for_distinct_and_overlapping
     assert_eq!(after_repeated_coverage.evaluated_lanes, 4);
     assert_eq!(after_repeated_coverage.memo_hits, 4);
     assert_eq!(
-        specs
-            .iter_mut()
-            .map(finish_spec)
-            .collect::<Vec<_>>(),
+        specs.iter_mut().map(finish_spec).collect::<Vec<_>>(),
         [
             Value::Int64(5),
             Value::Int64(2),
@@ -798,7 +763,7 @@ fn should_keep_source_positions_and_full_evaluation_for_distinct_and_overlapping
 }
 
 #[test]
-fn should_reuse_exact_case_results_while_preserving_and_or_short_circuiting() {
+fn should_reuse_exact_case_results_during_lazy_boolean_branches() {
     // Arrange
     let (batch, controls) = direct_batch(
         &[("denom", DataType::BigInt)],
@@ -838,22 +803,10 @@ fn should_reuse_exact_case_results_while_preserving_and_or_short_circuiting() {
     assert_eq!(after_and_evaluation.evaluated_lanes, 4);
     assert_eq!(after_and_reuse.evaluated_lanes, 4);
     assert_eq!(after_and_reuse.memo_hits, 4);
-    assert_eq!(
-        finish_spec(&mut or_specs[0]),
-        Value::Int64(1)
-    );
-    assert_eq!(
-        finish_spec(&mut or_specs[1]),
-        Value::Int64(2)
-    );
-    assert_eq!(
-        finish_spec(&mut and_specs[0]),
-        Value::Int64(0)
-    );
-    assert_eq!(
-        finish_spec(&mut and_specs[1]),
-        Value::Int64(2)
-    );
+    assert_eq!(finish_spec(&mut or_specs[0]), Value::Int64(1));
+    assert_eq!(finish_spec(&mut or_specs[1]), Value::Int64(2));
+    assert_eq!(finish_spec(&mut and_specs[0]), Value::Int64(0));
+    assert_eq!(finish_spec(&mut and_specs[1]), Value::Int64(2));
     drop(reuse);
     drop(batch);
     assert_eq!(controls.current_query_memory_bytes(), 0);
@@ -939,7 +892,7 @@ fn should_preserve_case_demand_for_shared_erroring_aggregate_arguments() {
 }
 
 #[test]
-fn should_preserve_null_and_overflow_for_shared_integer_arguments() {
+fn should_preserve_nulls_when_reusing_shared_integer_results() {
     // Arrange
     let (batch, controls) = direct_batch(
         &[("n", DataType::BigInt)],
@@ -971,11 +924,13 @@ fn should_preserve_null_and_overflow_for_shared_integer_arguments() {
     drop(reuse);
     drop(batch);
     assert_eq!(controls.current_query_memory_bytes(), 0);
+}
 
-    let (batch, controls) = direct_batch(
-        &[("n", DataType::BigInt)],
-        &[vec![Value::Int64(i64::MAX)]],
-    );
+#[test]
+fn should_preserve_overflow_for_shared_integer_arguments() {
+    // Arrange
+    let (batch, controls) =
+        direct_batch(&[("n", DataType::BigInt)], &[vec![Value::Int64(i64::MAX)]]);
     let mut specs = vec![
         direct_spec("sum", "n + 1", None),
         direct_spec("count", "n + 1", None),

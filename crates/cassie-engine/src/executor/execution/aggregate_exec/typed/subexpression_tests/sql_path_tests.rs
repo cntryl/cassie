@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-fn should_reuse_shared_and_evaluate_unshared_supported_case_arguments() {
+fn should_reuse_shared_supported_case_arguments_without_evaluating_unshared_arguments() {
     // Arrange
     let (cassie, session) = fixture();
 

@@ -301,8 +301,7 @@ impl TypedBatch {
         drop(date_literals);
         drop(literal_memory);
         #[cfg(test)]
-        PROJECTION_PRE_COLUMN_BYTES
-            .with(|bytes| bytes.set(controls.current_query_memory_bytes()));
+        PROJECTION_PRE_COLUMN_BYTES.with(|bytes| bytes.set(controls.current_query_memory_bytes()));
         let column = Column::from_values(controls, type_owner.get(), &values)?;
         let label = alias.map_or_else(|| expr.implicit_output_name(), str::to_owned);
         Ok((column, label, type_owner.get().clone()))

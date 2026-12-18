@@ -323,11 +323,11 @@ impl<'a> Bound<'a> {
                     condition.contains_dictionary_table() || value.contains_dictionary_table()
                 }) || otherwise
                     .as_deref()
-                    .is_some_and(|value| value.contains_dictionary_table())
+                    .is_some_and(Bound::contains_dictionary_table)
             }
-            Self::InList { probe, .. }
-            | Self::IsNull { operand: probe, .. }
-            | Self::Not(probe) => probe.contains_dictionary_table(),
+            Self::InList { probe, .. } | Self::IsNull { operand: probe, .. } | Self::Not(probe) => {
+                probe.contains_dictionary_table()
+            }
             Self::Column(_)
             | Self::Lanes(_)
             | Self::Constant(_)
@@ -383,19 +383,15 @@ impl<'a> Bound<'a> {
                         return value.eval(batch, lane);
                     }
                 }
-                otherwise.as_deref().map_or(Ok(Cell::Null), |value| {
-                    value.eval(batch, lane)
-                })
+                otherwise
+                    .as_deref()
+                    .map_or(Ok(Cell::Null), |value| value.eval(batch, lane))
             }
             Self::InList {
                 probe,
                 values,
                 negated,
-            } => super::native_scalar::in_list(
-                probe.eval(batch, lane)?,
-                values,
-                *negated,
-            ),
+            } => super::native_scalar::in_list(probe.eval(batch, lane)?, values, *negated),
             Self::IsNull { operand, negated } => Ok(Cell::Boolean(
                 is_null(operand.eval(batch, lane)?) != *negated,
             )),
@@ -484,7 +480,6 @@ impl<'a> Bound<'a> {
     fn pair(op: &'a BinaryOp, left: Leaf<'a>, right: Leaf<'a>) -> Self {
         Self::Pair(Box::new(Pair { op, left, right }))
     }
-
 }
 
 /// Whether a side-effect-free native form can be represented by a structural cache key.

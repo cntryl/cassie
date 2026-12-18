@@ -31,7 +31,7 @@ mod star_groups;
 mod vector_waves;
 mod workers;
 
-pub(super) use expression_reuse::ExpressionReuse;
+use expression_reuse::ExpressionReuse;
 
 pub(in crate::executor::execution) use star::try_execute as try_execute_star;
 pub(in crate::executor::execution) use star_groups::try_execute as try_execute_star_groups;

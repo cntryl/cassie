@@ -220,7 +220,7 @@ impl<'a> Bound<'a> {
         };
         let child = |expr| Box::new(Self::bind(expr, batch, params, prepared));
         let dictionary_limit = table_limit(batch);
-        let bound = match expr {
+        match expr {
             Expr::Column(name) => prepared
                 .column(expr)
                 .or_else(|| batch.column_index(name))

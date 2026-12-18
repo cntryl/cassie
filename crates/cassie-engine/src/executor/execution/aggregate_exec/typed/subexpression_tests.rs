@@ -3,7 +3,7 @@ mod sql_path_tests;
 
 use super::*;
 use crate::config::CassieRuntimeLimits;
-use crate::executor::typed_batch::TypedBatch;
+use crate::executor::typed_batch::{ChunkVisit, TypedBatch};
 use std::time::Instant;
 
 fn fixture() -> (Cassie, CassieSession) {
@@ -203,8 +203,17 @@ fn should_count_chunked_expression_evaluation_and_exact_argument_cache_hits() {
     // Arrange
     let (batch, controls) = direct_batch(
         &[("n", DataType::BigInt)],
-        &[vec![Value::Int64(1), Value::Int64(2), Value::Int64(3)]],
+        &[vec![Value::Int64(1), Value::Int64(3), Value::Int64(6)]],
     );
+    let expression = direct_expression("n + 1");
+    let mut saw_chunk = false;
+    assert!(batch
+        .visit_integer_chunks(&controls, &expression, &[], |visit| {
+            saw_chunk |= matches!(visit, ChunkVisit::Chunk { .. });
+            Ok(())
+        })
+        .expect("baseline integer chunk evaluation"));
+    assert!(saw_chunk, "the integer fixture must exercise a vector chunk");
     let mut specs = vec![
         direct_spec("sum", "n + 1", None),
         direct_spec("count", "n + 1", None),
@@ -229,7 +238,7 @@ fn should_count_chunked_expression_evaluation_and_exact_argument_cache_hits() {
     assert_eq!(second.memo_hits, 3);
     assert_eq!(
         finish_spec(&mut specs[0]),
-        Value::Int64(9)
+        Value::Int64(13)
     );
     assert_eq!(
         finish_spec(&mut specs[1]),
@@ -245,7 +254,7 @@ fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scr
     // Arrange
     let (batch, _batch_controls) = direct_batch(
         &[("n", DataType::BigInt)],
-        &[vec![Value::Int64(1), Value::Int64(2), Value::Int64(3)]],
+        &[vec![Value::Int64(1), Value::Int64(3), Value::Int64(6)]],
     );
     let mut specs = vec![
         direct_spec("sum", "n + 2", None),
@@ -269,15 +278,23 @@ fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scr
         Instant::now(),
     );
     let mut calibration_visits = 0_usize;
+    let mut calibration_chunks = 0_usize;
     assert!(batch
-        .visit_integer_chunks(&kernel_controls, &expression, &[], |_| {
+        .visit_integer_chunks(&kernel_controls, &expression, &[], |visit| {
             calibration_visits = calibration_visits.saturating_add(1);
+            if matches!(visit, ChunkVisit::Chunk { .. }) {
+                calibration_chunks = calibration_chunks.saturating_add(1);
+            }
             Ok(())
         })
         .expect("baseline chunk evaluation"));
     let kernel_peak = kernel_controls.peak_query_memory_bytes();
     assert_eq!(kernel_controls.current_query_memory_bytes(), 0);
     assert!(calibration_visits > 0);
+    assert!(
+        calibration_chunks > 0,
+        "calibration must exercise a vector chunk"
+    );
     assert!(kernel_peak >= kernel_scratch_estimate);
     drop(calibration_reuse);
     let budget = cache_admission.max(kernel_peak);
@@ -297,7 +314,7 @@ fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scr
 
     // Assert
     assert!(!reuse.is_enabled());
-    assert_eq!(finish_spec(&mut specs[0]), Value::Int64(12));
+    assert_eq!(finish_spec(&mut specs[0]), Value::Int64(16));
     drop(reuse);
     drop(batch);
     assert_eq!(controls.current_query_memory_bytes(), 0);

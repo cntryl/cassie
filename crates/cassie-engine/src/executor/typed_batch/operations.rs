@@ -15,6 +15,13 @@ use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::sql::ast::{BinaryOp, Expr, SelectItem};
 use crate::types::Value;
 
+#[cfg(test)]
+std::thread_local! {
+    static PROJECTED_EXPRESSION_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PROJECTION_PRE_COLUMN_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn projection_width(projection: &[SelectItem], schema_width: usize) -> usize {
     projection
         .iter()
@@ -29,6 +36,28 @@ fn projection_width(projection: &[SelectItem], schema_width: usize) -> usize {
 }
 
 impl TypedBatch {
+    #[cfg(test)]
+    pub(crate) fn reset_projection_probe_for_test() {
+        PROJECTED_EXPRESSION_EVALUATIONS.with(|evaluations| evaluations.set(0));
+        PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES.with(|bytes| bytes.set(0));
+        PROJECTION_PRE_COLUMN_BYTES.with(|bytes| bytes.set(0));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn projected_expression_evaluations_for_test() -> usize {
+        PROJECTED_EXPRESSION_EVALUATIONS.with(std::cell::Cell::get)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn projection_pre_column_bytes_for_test() -> usize {
+        PROJECTION_PRE_COLUMN_BYTES.with(std::cell::Cell::get)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn projected_expression_evaluation_peak_for_test() -> usize {
+        PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES.with(std::cell::Cell::get)
+    }
+
     pub(crate) fn filter(
         &self,
         controls: &QueryExecutionControls,
@@ -219,7 +248,15 @@ impl TypedBatch {
                 memory.try_grow(super::scalar::cell_heap(value)?)?;
                 values.push(value.to_owned());
             } else {
+                #[cfg(test)]
+                PROJECTED_EXPRESSION_EVALUATIONS.with(|evaluations| {
+                    evaluations.set(evaluations.get().saturating_add(1));
+                });
                 let value = env.evaluate(self, lane, expr)?;
+                #[cfg(test)]
+                PROJECTED_EXPRESSION_EVALUATION_PEAK_BYTES.with(|peak| {
+                    peak.set(peak.get().max(controls.peak_query_memory_bytes()));
+                });
                 memory.try_grow(value_clone_bytes(value.get())?)?;
                 values.push(value.get().clone());
             }
@@ -228,6 +265,9 @@ impl TypedBatch {
         drop(bound_memory);
         drop(date_literals);
         drop(literal_memory);
+        #[cfg(test)]
+        PROJECTION_PRE_COLUMN_BYTES
+            .with(|bytes| bytes.set(controls.current_query_memory_bytes()));
         let column = Column::from_values(controls, type_owner.get(), &values)?;
         let label = alias.map_or_else(|| expr.implicit_output_name(), str::to_owned);
         Ok((column, label, type_owner.get().clone()))

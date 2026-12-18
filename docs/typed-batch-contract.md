@@ -365,11 +365,20 @@ instruction-count and differential evidence:
    path, leave that child on the existing evaluator. Admit the optional cache
    scratch before allocation, keep its reservation for the input batch it
    covers, and discard it on refusal without failing solely because of the
-   optimization. If the cache reservation makes an existing kernel's
-   preparatory admission fail before its first row callback, release the cache
-   and retry that kernel without reuse. After a callback begins, propagate its
-   errors without replaying any lane. No cached value crosses a batch boundary.
-   This lets identical aggregate arguments share completed results without
+   optimization. Before evaluating a scalar/non-native aggregate FILTER,
+   release reuse scratch because that predicate may evaluate lanes before a
+   later allocation refusal; only native predicate preflight refusal before
+   its first lane may be retried. If the cache reservation makes an existing
+   kernel's preparatory admission fail before its first row callback, release
+   the cache and retry that kernel without reuse. Before entering a DISTINCT
+   aggregate, release reuse scratch so it cannot consume memory needed by
+   DISTINCT per-value state. Before the projected non-native fallback evaluates any
+   lane, release reuse scratch as well; projection can evaluate lanes before a
+   later allocation refusal, so never retry or replay a projected evaluation.
+   Only retry chunk/native kernels when their admission refusal occurs before
+   the first row callback. After a callback begins, propagate its errors
+   without replaying any lane. No cached value crosses a batch boundary. This
+   lets identical aggregate arguments share completed results without
    sacrificing the evaluator that produced them.
 2. Compile bound trees to flat kernel programs over whole columns and
    selection vectors (compare, integer arithmetic with overflow checks,

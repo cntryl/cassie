@@ -7,6 +7,7 @@ use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan;
 use crate::executor::typed_batch::{
+    capability::{self, Capability},
     check_controls, check_lane_controls, Cell, TypedBatch,
 };
 use crate::planner::logical::LogicalPlan;
@@ -228,8 +229,20 @@ fn consume_spec(
     controls: &QueryExecutionControls,
     mut reuse: Option<&mut ExpressionReuse>,
 ) -> Result<(), QueryError> {
+    if spec.distinct.is_some() {
+        // A DISTINCT callback grows per-value state after evaluation starts.
+        if let Some(reuse) = reuse.as_deref_mut() {
+            reuse.disable();
+        }
+    }
     let filtered;
     let input = if let Some(filter) = spec.filter.as_ref() {
+        if capability::expression(filter, batch.schema(), params) != Capability::NativeTyped {
+            // Scalar predicates may fail after evaluating selected lanes, so never replay them.
+            if let Some(reuse) = reuse.as_deref_mut() {
+                reuse.disable();
+            }
+        }
         filtered = match predicate::filter_batch(batch, filter, params, controls) {
             Ok(filtered) => filtered,
             Err(error)
@@ -365,38 +378,22 @@ fn consume_spec(
     }
     let projected;
     let (batch, column) = if let Some(expression) = spec.expression.as_ref() {
+        // Projection can fail after evaluating lanes; release optional memory first.
+        if let Some(reuse) = reuse.as_deref_mut() {
+            reuse.disable();
+        }
+        reuse_id = None;
         let projection = [SelectItem::Expr {
             expr: expression.clone(),
             alias: None,
         }];
-        let projected_result = input.project(
+        projected = input.project(
             controls,
             &projection,
             params,
             &std::collections::HashMap::new(),
             None,
-        );
-        projected = match projected_result {
-            Err(error)
-                if reuse
-                    .as_deref()
-                    .is_some_and(|reuse| reuse.is_enabled())
-                    && query_memory_refusal(&error) =>
-            {
-                if let Some(reuse) = reuse.as_deref_mut() {
-                    reuse.disable();
-                }
-                reuse_id = None;
-                input.project(
-                    controls,
-                    &projection,
-                    params,
-                    &std::collections::HashMap::new(),
-                    None,
-                )?
-            }
-            result => result?,
-        };
+        )?;
         (&projected, Some(0))
     } else {
         (input, spec.column)

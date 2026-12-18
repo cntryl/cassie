@@ -73,6 +73,18 @@ fn direct_spec(name: &str, expression: &str, filter: Option<&str>) -> Spec {
     }
 }
 
+fn direct_column_distinct_spec(controls: &QueryExecutionControls) -> Spec {
+    Spec {
+        column: Some(0),
+        name: "count".to_owned(),
+        state: State::new("count").expect("aggregate state"),
+        merge_safe: false,
+        distinct: Some(Distinct::new(controls).expect("distinct state")),
+        filter: None,
+        expression: None,
+    }
+}
+
 fn finish_spec(spec: &mut Spec) -> Value {
     let replacement = State::new(&spec.name).expect("aggregate state");
     std::mem::replace(&mut spec.state, replacement)
@@ -165,6 +177,171 @@ fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scr
     // Assert
     assert!(!reuse.is_enabled());
     assert_eq!(finish_spec(&mut specs[0]), Value::Int64(12));
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_release_optional_cache_before_volatile_projection_without_replay() {
+    // Arrange
+    let rows = (0..256).map(|value| Value::Int64(value + 1)).collect();
+    let (batch, _batch_controls) = direct_batch(&[("n", DataType::BigInt)], &[rows]);
+    let repeated = direct_spec("sum", "n + 1", None);
+    let cache_specs = vec![
+        repeated,
+        direct_spec("count", "n + 1", None),
+        direct_spec("sum", "n + 2", None),
+        direct_spec("count", "n + 2", None),
+    ];
+    let cache_controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    let cache = ExpressionReuse::new(&batch, &cache_specs, &[], &cache_controls)
+        .expect("batch position")
+        .expect("optional cache");
+    let cache_bytes = cache_controls.current_query_memory_bytes();
+    let cache_admission = cache.admitted_bytes_for_test();
+    drop(cache);
+
+    let expression = crate::sql::parse_expression("random()").expect("volatile expression");
+    let projection = [SelectItem::Expr {
+        expr: expression,
+        alias: None,
+    }];
+    let projection_controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    TypedBatch::reset_projection_probe_for_test();
+    let projected = batch
+        .project(
+            &projection_controls,
+            &projection,
+            &[],
+            &std::collections::HashMap::new(),
+            None,
+        )
+        .expect("baseline projection");
+    let baseline_peak = projection_controls.peak_query_memory_bytes();
+    let pre_column = TypedBatch::projection_pre_column_bytes_for_test();
+    let baseline_evaluations = TypedBatch::projected_expression_evaluations_for_test();
+    let evaluation_peak = TypedBatch::projected_expression_evaluation_peak_for_test();
+    assert_eq!(baseline_evaluations, batch.len());
+    drop(projected);
+
+    let budget = cache_bytes.saturating_add(evaluation_peak);
+    assert!(cache_bytes > 0);
+    assert!(baseline_peak > pre_column);
+    assert!(baseline_peak > evaluation_peak);
+    assert!(budget >= baseline_peak);
+    assert!(cache_bytes.saturating_add(baseline_peak) > budget);
+    assert!(budget >= cache_admission);
+    let limits = CassieRuntimeLimits {
+        query_memory_budget_bytes: budget,
+        ..CassieRuntimeLimits::default()
+    };
+    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let mut specs = cache_specs;
+    specs.push(direct_spec("count", "random()", None));
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("cache fits before projected aggregate");
+    assert_eq!(controls.current_query_memory_bytes(), cache_bytes);
+    TypedBatch::reset_projection_probe_for_test();
+
+    // Act
+    consume_spec(&mut specs[4], &batch, &[], &controls, Some(&mut reuse))
+        .expect("projection must run after releasing optional cache scratch");
+    let projected_evaluations = TypedBatch::projected_expression_evaluations_for_test();
+
+    // Assert
+    assert!(!reuse.is_enabled());
+    assert_eq!(projected_evaluations, batch.len());
+    let row_count = i64::try_from(batch.len()).expect("batch length fits aggregate count");
+    assert_eq!(finish_spec(&mut specs[4]), Value::Int64(row_count));
+    drop(specs);
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_release_optional_cache_before_distinct_aggregate_state_growth() {
+    // Arrange
+    let (batch, _batch_controls) = direct_batch(
+        &[("n", DataType::BigInt)],
+        &[vec![
+            Value::Int64(1),
+            Value::Int64(2),
+            Value::Int64(1),
+            Value::Int64(3),
+        ]],
+    );
+    let cache_specs = vec![
+        direct_spec("sum", "n + 1", None),
+        direct_spec("count", "n + 1", None),
+    ];
+
+    let distinct_calibration = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    let mut calibrated_distinct = direct_column_distinct_spec(&distinct_calibration);
+    let distinct_empty_bytes = distinct_calibration.current_query_memory_bytes();
+    consume_spec(
+        &mut calibrated_distinct,
+        &batch,
+        &[],
+        &distinct_calibration,
+        None,
+    )
+    .expect("baseline DISTINCT aggregate");
+    let distinct_total_bytes = distinct_calibration.current_query_memory_bytes();
+    assert!(distinct_total_bytes > distinct_empty_bytes);
+    drop(calibrated_distinct);
+    assert_eq!(distinct_calibration.current_query_memory_bytes(), 0);
+
+    let cache_calibration = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    let cache = ExpressionReuse::new(&batch, &cache_specs, &[], &cache_calibration)
+        .expect("batch position")
+        .expect("repeated aggregate argument");
+    let cache_bytes = cache_calibration.current_query_memory_bytes();
+    let cache_admission = cache.admitted_bytes_for_test();
+    drop(cache);
+
+    let initial_cache_and_state = cache_admission.saturating_add(distinct_empty_bytes);
+    let budget = distinct_total_bytes.max(initial_cache_and_state);
+    assert!(cache_bytes > 0);
+    assert!(budget < cache_bytes.saturating_add(distinct_total_bytes));
+    assert!(budget >= initial_cache_and_state);
+    let limits = CassieRuntimeLimits {
+        query_memory_budget_bytes: budget,
+        ..CassieRuntimeLimits::default()
+    };
+    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let mut distinct = direct_column_distinct_spec(&controls);
+    let mut reuse = ExpressionReuse::new(&batch, &cache_specs, &[], &controls)
+        .expect("batch position")
+        .expect("full cache admission fits before DISTINCT growth");
+    assert!(reuse.is_enabled());
+    assert_eq!(
+        controls.current_query_memory_bytes(),
+        cache_bytes + distinct_empty_bytes
+    );
+
+    // Act
+    consume_spec(&mut distinct, &batch, &[], &controls, Some(&mut reuse))
+        .expect("DISTINCT state must fit after optional cache scratch is released");
+
+    // Assert
+    assert!(!reuse.is_enabled());
+    assert_eq!(finish_spec(&mut distinct), Value::Int64(3));
+    drop(distinct);
     drop(reuse);
     drop(batch);
     assert_eq!(controls.current_query_memory_bytes(), 0);

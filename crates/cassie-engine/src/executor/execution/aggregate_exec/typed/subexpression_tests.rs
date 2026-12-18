@@ -28,21 +28,69 @@ fn typed(cassie: &Cassie, session: &CassieSession, sql: &str) -> Result<Vec<Valu
     )
     .expect("plan");
     let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
-    let output = try_execute(cassie, Some(session), &plan, &[], &controls)
-        .map(|output| {
-            output
-                .expect("selected typed aggregate path")
-                .into_iter()
-                .next()
-                .expect("aggregate row")
-                .entries()
-                .iter()
-                .map(|(_, value)| value.clone())
-                .collect()
-        })
-        .map_err(|error| error.to_string());
+    let output = match try_execute(cassie, Some(session), &plan, &[], &controls) {
+        Ok(Some(output)) => Ok(output
+            .into_iter()
+            .next()
+            .expect("aggregate row")
+            .entries()
+            .iter()
+            .map(|(_, value)| value.clone())
+            .collect()),
+        Ok(None) => Err(format!(
+            "typed aggregate path declined at {}",
+            typed_decline_reason(cassie, &plan)
+        )),
+        Err(error) => Err(error.to_string()),
+    };
     assert_eq!(controls.current_query_memory_bytes(), 0);
     output
+}
+
+fn typed_decline_reason(cassie: &Cassie, plan: &LogicalPlan) -> String {
+    if !super::eligible(plan) {
+        return "eligible(plan)".to_owned();
+    }
+    let controls = QueryExecutionControls::from_limits(&cassie.runtime.limits(), Instant::now());
+    let Some(floor) = crate::executor::batch::DEFAULT_BATCH_SIZE
+        .checked_mul(std::mem::size_of::<Value>())
+    else {
+        return "typed aggregate memory floor overflow".to_owned();
+    };
+    if controls
+        .query_memory_budget_bytes
+        .saturating_sub(controls.current_query_memory_bytes())
+        < floor
+    {
+        return "typed aggregate memory floor".to_owned();
+    }
+    let crate::sql::ast::QuerySource::Collection(collection) = &plan.source else {
+        return "QuerySource::Collection".to_owned();
+    };
+    if crate::catalog::virtual_views::schema(collection).is_some()
+        || cassie.catalog.get_view(collection).is_some()
+        || !crate::executor::scan::uses_controlled_row_scan(cassie, collection)
+    {
+        return "view or controlled-row-scan guard".to_owned();
+    }
+    let Ok((schema, _memory)) = cassie
+        .catalog
+        .clone_schema_with_controls(collection, &controls)
+    else {
+        return "catalog schema lookup returned an error".to_owned();
+    };
+    let Some(schema) = schema else {
+        return "catalog schema lookup returned None".to_owned();
+    };
+    match super::explain_shape(plan, &schema, &[], &controls) {
+        Ok(super::PlanShape::Aggregate) => "prepare_specs".to_owned(),
+        Ok(super::PlanShape::Expression) => "predicate preparation".to_owned(),
+        Ok(super::PlanShape::Fields(_)) if !plan.group_by.is_empty() => {
+            "grouped typed path preflight".to_owned()
+        }
+        Ok(super::PlanShape::Fields(_)) => "scan::TypedScanStream::open".to_owned(),
+        Err(error) => format!("explain_shape returned {error}"),
+    }
 }
 
 fn direct_batch(
@@ -69,8 +117,38 @@ fn direct_spec(name: &str, expression: &str, filter: Option<&str>) -> Spec {
         merge_safe: false,
         distinct: None,
         filter: filter.map(|filter| crate::sql::parser::parse_expression(filter).expect("filter")),
-        expression: Some(crate::sql::parser::parse_expression(expression).expect("expression")),
+        expression: Some(direct_expression(expression)),
     }
+}
+
+pub(super) fn direct_expression(source: &str) -> Expr {
+    let mut expression = crate::sql::parser::parse_expression(source).expect("expression");
+    bind_test_integer_arithmetic(&mut expression);
+    expression
+}
+
+fn bind_test_integer_arithmetic(expression: &mut Expr) {
+    expression
+        .try_visit_children_mut(|child| {
+            bind_test_integer_arithmetic(child);
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .expect("infallible expression walk");
+    let Expr::Binary { op, .. } = expression else {
+        return;
+    };
+    let operation = match op {
+        crate::sql::ast::BinaryOp::Add => crate::types::IntegerOperation::Add,
+        crate::sql::ast::BinaryOp::Sub => crate::types::IntegerOperation::Sub,
+        crate::sql::ast::BinaryOp::Mul => crate::types::IntegerOperation::Mul,
+        crate::sql::ast::BinaryOp::Div => crate::types::IntegerOperation::Div,
+        crate::sql::ast::BinaryOp::Modulo => crate::types::IntegerOperation::Rem,
+        _ => return,
+    };
+    *op = crate::sql::ast::BinaryOp::Integer {
+        operation,
+        width: crate::types::IntegerWidth::I64,
+    };
 }
 
 fn direct_column_distinct_spec(controls: &QueryExecutionControls) -> Spec {
@@ -158,7 +236,7 @@ fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scr
         direct_spec("sum", "n + 1", None),
         direct_spec("count", "n + 1", None),
     ];
-    let expression = crate::sql::parser::parse_expression("n + 2").expect("expression");
+    let expression = direct_expression("n + 2");
     let calibration_controls = QueryExecutionControls::from_limits(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -514,6 +592,7 @@ fn should_reuse_dictionary_comparison_results_after_native_table_evaluation() {
         &[
             [
                 "credit", "debit", "credit", "debit", "credit", "debit", "credit", "debit",
+                "credit", "debit", "credit", "debit", "credit", "debit", "credit", "debit",
             ]
                 .into_iter()
                 .map(|kind| Value::String(kind.to_owned()))
@@ -539,11 +618,11 @@ fn should_reuse_dictionary_comparison_results_after_native_table_evaluation() {
     let second = reuse.counters();
 
     // Assert
-    assert_eq!(first.evaluated_lanes, 8);
-    assert_eq!(first.native_lanes, 8);
-    assert_eq!(first.memo_misses, 8);
+    assert_eq!(first.evaluated_lanes, 16);
+    assert_eq!(first.native_lanes, 16);
+    assert_eq!(first.memo_misses, 16);
     assert_eq!(second.evaluated_lanes, first.evaluated_lanes);
-    assert_eq!(second.memo_hits, 8);
+    assert_eq!(second.memo_hits, 16);
     assert_eq!(
         finish_spec(&mut specs[0]),
         Value::Bool(false)

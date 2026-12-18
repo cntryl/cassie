@@ -510,7 +510,7 @@ mod tests {
     use std::time::Instant;
 
     fn specs() -> Vec<Spec> {
-        let expression = crate::sql::parser::parse_expression("n + 1").expect("expression");
+        let expression = super::super::subexpression_tests::direct_expression("n + 1");
         (0..2)
             .map(|_| Spec {
                 column: None,

@@ -3,6 +3,7 @@
 
 use crate::controls::StatementWork;
 use std::{sync::Arc, time::Instant};
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OrderedJoinCounts {
     pub order_index_entries: usize,
@@ -42,9 +43,7 @@ impl StatementControlState {
     fn typed_predicates(&self) -> &Arc<ExecutorCache> {
         self.typed_predicates.get_or_init(Arc::default)
     }
-}
 
-impl StatementControlState {
     #[must_use]
     pub fn new(rest_deadline: Option<Instant>) -> Self {
         Self {
@@ -52,14 +51,17 @@ impl StatementControlState {
             ..Self::default()
         }
     }
+
     #[must_use]
     pub const fn rest_deadline(&self) -> Option<Instant> {
         self.rest_deadline
     }
+
     #[must_use]
     pub fn work(&self) -> &StatementWork {
         &self.work
     }
+
     #[must_use]
     pub fn observe_ordered_join(&self) -> Self {
         Self {
@@ -70,6 +72,7 @@ impl StatementControlState {
             work: Arc::clone(&self.work),
         }
     }
+
     #[must_use]
     pub fn captured_read(&self) -> Self {
         Self {
@@ -80,44 +83,51 @@ impl StatementControlState {
             work: Arc::clone(&self.work),
         }
     }
+
     pub fn record_order_proof(&self, visited: usize, reason: &'static str) {
         if let Some(slot) = &self.ordered_join {
             slot.lock().proof = Some((visited, reason));
         }
     }
+
     #[must_use]
     pub fn order_proof(&self) -> Option<(usize, &'static str)> {
         self.ordered_join
             .as_ref()
             .and_then(|slot| slot.lock().proof)
     }
-    #[must_use]
+
     pub fn record_column_vector_top_k(&self) {
         if let Some(slot) = &self.ordered_join {
             slot.lock().column_vector_top_k = true;
         }
     }
+
     #[must_use]
     pub fn column_vector_top_k_executed(&self) -> bool {
         self.ordered_join
             .as_ref()
             .is_some_and(|slot| slot.lock().column_vector_top_k)
     }
+
     pub fn record_ordered_join(&self, counts: OrderedJoinCounts) {
         if let Some(slot) = &self.ordered_join {
             slot.lock().join = Some(counts);
         }
     }
+
     #[must_use]
     pub fn ordered_join_counts(&self) -> Option<OrderedJoinCounts> {
         self.ordered_join.as_ref().and_then(|slot| slot.lock().join)
     }
+
     pub fn with_statement_state<R>(
         &self,
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
     ) -> R {
         visit(&mut self.executor().lock())
     }
+
     pub fn with_typed_predicate_state<R>(
         &self,
         visit: impl FnOnce(&mut Option<Box<dyn std::any::Any + Send>>) -> R,
@@ -125,6 +135,7 @@ impl StatementControlState {
         visit(&mut self.typed_predicates().lock())
     }
 }
+
 #[cfg(test)]
 #[path = "statement_tests.rs"]
 mod tests;

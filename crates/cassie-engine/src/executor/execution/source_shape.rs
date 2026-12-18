@@ -62,7 +62,7 @@ fn prune_select(
     select: &mut crate::sql::ast::SelectStatement,
     controls: &crate::runtime::QueryExecutionControls,
 ) -> Result<(), crate::app::CassieError> {
-    let live = super::super::cte_reachability::for_select(select, controls)?;
+    let live = cassie_planner::used(&cassie_planner::SelectParts::of(select), controls)?;
     let mut index = 0;
     select.ctes.retain(|_| {
         let reached = live.contains(index);

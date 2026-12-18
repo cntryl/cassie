@@ -32,7 +32,7 @@ pub(crate) fn inline(
     {
         return Ok(None);
     }
-    let live = crate::executor::reached_plan_ctes(plan, controls)?;
+    let live = cassie_planner::used(&super::cte_reachability::plan_parts(plan), controls)?;
     let mut memory = controls.reserve_query_memory(mul(plan_clone_bytes(plan, controls)?, 4)?)?;
     controls.check_interruption()?;
     let mut working = plan.clone();

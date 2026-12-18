@@ -76,13 +76,11 @@ pub use types::{ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError, 
 
 mod constant_planning;
 mod volatile_plan_inspection;
+pub(crate) use constant_planning::check_plan as check_plan_constants;
+pub(crate) use constant_planning::check_plan_with_parameters as check_bound_plan_constants;
 pub(crate) use volatile_plan_inspection::plan_uses_clock_dependent_builtin_including_views;
 pub(crate) use volatile_plan_inspection::plan_uses_virtual_catalog_including_views;
 pub(crate) use volatile_plan_inspection::plan_uses_volatile_builtin_including_views;
-mod cte_reachability;
-pub(crate) use constant_planning::check_plan as check_plan_constants;
-pub(crate) use constant_planning::check_plan_with_parameters as check_bound_plan_constants;
-pub(crate) use cte_reachability::{for_plan as reached_plan_ctes, for_select as reached_ctes};
 mod cte;
 mod dispatch;
 mod entrypoints;

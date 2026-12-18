@@ -267,8 +267,8 @@ fn execute_plan_with_physical(
     // A CTE body is an input relation: the result-row cap applies to the
     // final result only and must not truncate it.
     let cte_controls = env.controls.for_uncapped_input();
-    let live_ctes = super::cte_reachability::used(
-        &super::cte_reachability::SelectParts::plan(plan),
+    let live_ctes = cassie_planner::used(
+        &crate::planner::cte_reachability::plan_parts(plan),
         &cte_controls,
     )?;
     for (index, cte) in plan.ctes.iter().enumerate() {

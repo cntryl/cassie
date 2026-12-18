@@ -598,8 +598,8 @@ fn validate_schema_rewrites(
 }
 
 fn has_schema_qualified_name(sql: &str, schema: &str) -> bool {
-    let tokens = crate::executor::execution::sql_text_tokens::tokenize(sql);
-    crate::executor::execution::sql_text_tokens::chains(sql, &tokens)
+    let tokens = cassie_ddl::sql_text_tokens::tokenize(sql);
+    cassie_ddl::sql_text_tokens::chains(sql, &tokens)
         .into_iter()
         .any(|chain| {
             (0..chain.parts.len().saturating_sub(1)).any(|part| {

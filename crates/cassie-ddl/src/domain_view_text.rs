@@ -48,10 +48,8 @@ fn target_after(sql: &str, tokens: &[Token], index: usize, in_cast: bool) -> Opt
 /// Returns `sql` with every cast target type name that `replace` maps to a new
 /// spelling replaced, or `None` when nothing was replaced. Names inside string
 /// literals of every form, quoted identifiers and comments are never touched.
-pub(super) fn rewrite_cast_targets(
-    sql: &str,
-    replace: &dyn Fn(&str) -> Option<String>,
-) -> Option<String> {
+#[must_use]
+pub fn rewrite_cast_targets(sql: &str, replace: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let tokens = tokenize(sql);
     let mut rewritten = String::with_capacity(sql.len());
     let mut copied = 0;

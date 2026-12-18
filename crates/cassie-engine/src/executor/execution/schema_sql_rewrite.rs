@@ -10,10 +10,10 @@
 use std::collections::BTreeSet;
 
 use super::domain_view_dependents::parse_view;
-use super::sql_text_tokens::{chains, tokenize, Token};
 use super::Cassie;
 use crate::catalog::object_identity::quote_identifier;
 use crate::sql::ast::QueryStatement;
+use cassie_ddl::sql_text_tokens::{chains, tokenize, Token};
 
 /// The folded identifier parts of every relation the statement reads.
 fn referenced_relations(cassie: &Cassie, raw: &str) -> Option<BTreeSet<Vec<String>>> {

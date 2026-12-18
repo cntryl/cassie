@@ -8,10 +8,10 @@
 
 use std::collections::BTreeSet;
 
-use super::domain_view_text::rewrite_cast_targets;
-use super::sql_text_tokens::{chains, tokenize, Token};
 use crate::catalog::object_identity::quote_identifier;
 use crate::catalog::{parse_name, relation_database_name, CompositeTypeMeta, ParsedName, ViewMeta};
+use cassie_ddl::domain_view_text::rewrite_cast_targets;
+use cassie_ddl::sql_text_tokens::{chains, tokenize, Token};
 
 /// Whether the type name `raw` can denote `metadata`: the same unqualified
 /// name, or the same name qualified by its schema (and database).

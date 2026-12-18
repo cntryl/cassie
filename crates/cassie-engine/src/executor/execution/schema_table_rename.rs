@@ -272,7 +272,7 @@ fn expand_renamed_column_wildcard(
     from: &str,
     to: &str,
 ) -> Result<String, QueryError> {
-    use crate::executor::execution::sql_text_tokens::{tokenize, Kind};
+    use cassie_ddl::sql_text_tokens::{tokenize, Kind};
 
     let tokens = tokenize(&view.query);
     let Some(star) = tokens
@@ -308,7 +308,7 @@ fn rewrite_column_tokens(
     qualifiers: &std::collections::BTreeSet<String>,
     unqualified_safe: bool,
 ) -> Option<String> {
-    use crate::executor::execution::sql_text_tokens::{tokenize, Kind};
+    use cassie_ddl::sql_text_tokens::{tokenize, Kind};
 
     let tokens = tokenize(sql);
     let mut replacements = Vec::new();
@@ -471,8 +471,8 @@ fn prepare_table_view_renames(
 }
 
 fn possible_table_reference(sql: &str, table: &str) -> bool {
-    let tokens = crate::executor::execution::sql_text_tokens::tokenize(sql);
-    crate::executor::execution::sql_text_tokens::chains(sql, &tokens)
+    let tokens = cassie_ddl::sql_text_tokens::tokenize(sql);
+    cassie_ddl::sql_text_tokens::chains(sql, &tokens)
         .into_iter()
         .any(|chain| {
             let name_matches = chain.parts.iter().any(|part| {
@@ -504,7 +504,7 @@ fn rewrite_relation_references(
     cassie: &Cassie,
     context: &cassie_binder::BindingContext,
 ) -> Option<String> {
-    use crate::executor::execution::sql_text_tokens::{chains, tokenize};
+    use cassie_ddl::sql_text_tokens::{chains, tokenize};
 
     let names = RelationRewriteNames::new(target, next_relation);
     let target_references =
@@ -597,7 +597,7 @@ fn relation_reference_tokens(
     cassie: &Cassie,
     context: &cassie_binder::BindingContext,
 ) -> Vec<Vec<String>> {
-    use crate::executor::execution::sql_text_tokens::tokenize;
+    use cassie_ddl::sql_text_tokens::tokenize;
 
     let mut found = references
         .iter()

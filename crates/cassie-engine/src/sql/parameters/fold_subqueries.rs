@@ -1,10 +1,10 @@
 //! Carry admitted scalar/ARRAY subquery outputs without a second catalog walk.
 
 use super::{Fold, Frame, Node, Summary};
-use crate::catalog::builtin_identity::{builtin_array_element_oid, builtin_array_oid};
 use crate::sql::ast::{
     Expr, QueryStatement, SelectItem, SelectStatement, SubqueryExpr, SubqueryKind,
 };
+use cassie_catalog::builtin_identity::{builtin_array_element_oid, builtin_array_oid};
 
 impl Fold<'_, '_> {
     pub(super) fn subquery_select_summary(

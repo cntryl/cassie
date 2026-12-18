@@ -180,7 +180,7 @@ pub(in crate::catalog::virtual_views) fn operator_family_rows(
         string("opfname", "float_ops"),
         int_value(
             "opfnamespace",
-            crate::catalog::builtin_identity::PG_CATALOG_NAMESPACE_OID,
+            cassie_catalog::builtin_identity::PG_CATALOG_NAMESPACE_OID,
         ),
         int_value("opfowner", 10),
     ]];

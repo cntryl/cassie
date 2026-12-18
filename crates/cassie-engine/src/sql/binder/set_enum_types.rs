@@ -113,10 +113,10 @@ pub(in crate::sql::binder) fn validate(
 
 fn builtin(
     data_type: &DataType,
-) -> Option<&'static crate::catalog::builtin_identity::BuiltinTypeRow> {
+) -> Option<&'static cassie_catalog::builtin_identity::BuiltinTypeRow> {
     if *data_type == DataType::Null {
         return None;
     }
     let oid = u32::try_from(data_type.flattened().type_oid()).ok()?;
-    crate::catalog::builtin_identity::builtin_identities().type_by_oid(oid)
+    cassie_catalog::builtin_identity::builtin_identities().type_by_oid(oid)
 }

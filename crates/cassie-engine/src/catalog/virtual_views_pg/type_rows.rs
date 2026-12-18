@@ -40,7 +40,7 @@ pub(super) fn type_row_with_oid(
 ) -> VirtualRow {
     let builtin_type = u32::try_from(type_oid)
         .ok()
-        .and_then(|oid| crate::catalog::builtin_identity::builtin_identities().type_by_oid(oid));
+        .and_then(|oid| cassie_catalog::builtin_identity::builtin_identities().type_by_oid(oid));
     let typname =
         builtin_type.map_or_else(|| data_type.type_name(), |metadata| metadata.name.clone());
     vec![
@@ -113,6 +113,6 @@ fn array_type_oid(data_type: &DataType) -> i64 {
 
     u32::try_from(data_type.type_oid())
         .ok()
-        .and_then(crate::catalog::builtin_identity::builtin_array_oid)
+        .and_then(cassie_catalog::builtin_identity::builtin_array_oid)
         .map_or(0, i64::from)
 }

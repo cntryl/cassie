@@ -35,7 +35,7 @@ fn evaluate_signature(
     let Ok(oid) = u32::try_from(*oid) else {
         return Ok(Value::Null);
     };
-    let identities = crate::catalog::builtin_identity::builtin_identities();
+    let identities = cassie_catalog::builtin_identity::builtin_identities();
     let Some(function) = identities.proc_by_oid(oid) else {
         return Ok(Value::Null);
     };

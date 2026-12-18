@@ -103,7 +103,7 @@ fn lower_type_of(function: &FunctionCall, types: &ResultTypes) -> Option<Expr> {
         let percentile_array_oid = match (&data_type, percentile_id) {
             (DataType::Array(element), Some(_)) => u32::try_from(element.type_oid())
                 .ok()
-                .and_then(crate::catalog::builtin_identity::builtin_array_oid)
+                .and_then(cassie_catalog::builtin_identity::builtin_array_oid)
                 .map(i64::from),
             _ => None,
         };

@@ -2,8 +2,8 @@
 //! `reg*` input functions parse them.
 use std::borrow::Cow;
 
-use crate::catalog::builtin_identity::builtin_identities;
 use crate::types::ObjectIdentifierError;
+use cassie_catalog::builtin_identity::builtin_identities;
 pub(super) use cassie_core::catalog::identifier::{
     leading_qualified_name, qualified_name, Identifier,
 };

@@ -134,7 +134,7 @@ pub fn builtin_identities() -> &'static BuiltinIdentities {
 /// PostgreSQL's built-in array identity for a registered element type, when one
 /// exists. Unsupported element families retain the private array fallback.
 #[must_use]
-pub(crate) fn builtin_array_oid(element_oid: u32) -> Option<u32> {
+pub fn builtin_array_oid(element_oid: u32) -> Option<u32> {
     builtin_identities()
         .type_by_oid(element_oid)
         .map(|metadata| metadata.array)
@@ -277,6 +277,16 @@ mod tests {
         assert_eq!(scalar_element, None);
         assert_eq!(array_element, Some(name_oid));
         assert_eq!(array_oid, Some(name_array_oid));
+    }
+
+    #[test]
+    fn should_resolve_integer_array_element_by_oid() {
+        // Arrange
+        let identities = builtin_identities();
+        // Act
+        let integer = identities.type_by_oid(1007);
+        // Assert
+        assert_eq!(integer.map(|row| row.element), Some(23));
     }
 
     #[test]

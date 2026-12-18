@@ -557,7 +557,7 @@ impl QueryResultBuilder<'_> {
         let temporal = if self.columns.iter().any(|column| {
             u32::try_from(column.type_oid)
                 .ok()
-                .and_then(crate::catalog::builtin_identity::builtin_array_element_oid)
+                .and_then(cassie_catalog::builtin_identity::builtin_array_element_oid)
                 .is_some()
         }) {
             let temporal = self.controls.temporal_session();

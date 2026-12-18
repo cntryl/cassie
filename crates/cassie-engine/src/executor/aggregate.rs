@@ -462,7 +462,7 @@ fn percentile_array_output_oid_for_id(
         return None;
     };
     let element_oid = u32::try_from(element.type_oid()).ok()?;
-    crate::catalog::builtin_identity::builtin_array_oid(element_oid).map(i64::from)
+    cassie_catalog::builtin_identity::builtin_array_oid(element_oid).map(i64::from)
 }
 
 fn wildcard_columns(

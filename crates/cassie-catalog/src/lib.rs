@@ -1,5 +1,7 @@
 //! Catalog lookup contracts shared by query binding and catalog resolution.
 
+pub mod builtin_identity;
+
 use cassie_core::catalog::scope::{DEFAULT_SCHEMA, PG_CATALOG_SCHEMA};
 
 /// Borrowed database and schema lookup scope for resolving catalog names.

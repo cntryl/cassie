@@ -1,4 +1,3 @@
-pub mod builtin_identity;
 pub mod cardinality;
 pub mod collections;
 pub mod column_defaults;

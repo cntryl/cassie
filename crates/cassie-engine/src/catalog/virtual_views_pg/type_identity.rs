@@ -1,6 +1,6 @@
 //! Classification of existing builtin and private catalog types.
-use crate::catalog::builtin_identity::BuiltinTypeRow;
 use crate::types::DataType;
+use cassie_catalog::builtin_identity::BuiltinTypeRow;
 
 pub(super) fn kind(data_type: &DataType, builtin: Option<&BuiltinTypeRow>) -> String {
     if let Some(metadata) = builtin {

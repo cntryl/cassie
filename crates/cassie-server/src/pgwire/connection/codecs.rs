@@ -279,7 +279,7 @@ fn encode_bpchar_with_typmod(value: &Value, atttypmod: i32) -> io::Result<Vec<u8
 
 fn builtin_array_element_oid(array_oid: i64) -> Option<i64> {
     let array_oid = u32::try_from(array_oid).ok()?;
-    crate::catalog::builtin_identity::builtin_array_element_oid(array_oid).map(i64::from)
+    cassie_catalog::builtin_identity::builtin_array_element_oid(array_oid).map(i64::from)
 }
 
 fn binary_codec_for_oid(type_oid: i64) -> io::Result<&'static BinaryCodec> {

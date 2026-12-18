@@ -1,10 +1,10 @@
 //! Finite built-in procedure metadata from the pinned PostgreSQL identity table.
 
-use crate::catalog::builtin_identity::builtin_identities;
 use crate::catalog::object_identity::normal_oid;
 use crate::catalog::virtual_views::VirtualRow;
 use crate::catalog::Catalog;
 use crate::types::{DataType, ObjectIdKind, Value};
+use cassie_catalog::builtin_identity::builtin_identities;
 
 pub(super) fn schema() -> Vec<(String, DataType)> {
     vec![

@@ -421,7 +421,7 @@ impl Cassie {
                 .iter()
                 .find(|entry| entry.name == *field)
                 .ok_or_else(|| {
-                    crate::app::DiagnosticError::new(
+                    cassie_runtime::DiagnosticError::new(
                         "42703",
                         format!("field '{field}' is not defined on collection '{collection}'"),
                     )
@@ -480,10 +480,11 @@ impl Cassie {
                 {
                     Ok(())
                 } else if value.is_string() {
-                    Err(
-                        crate::app::DiagnosticError::new("22001", "value too long for type name")
-                            .into(),
+                    Err(cassie_runtime::DiagnosticError::new(
+                        "22001",
+                        "value too long for type name",
                     )
+                    .into())
                 } else {
                     Self::invalid_type_input("name", value)
                 }
@@ -543,7 +544,7 @@ impl Cassie {
     where
         T: std::fmt::Display,
     {
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "22P02",
             format!("invalid input syntax for type {type_name}: {value}"),
         )
@@ -598,7 +599,7 @@ impl Cassie {
         if value.chars().count() <= max {
             Ok(())
         } else {
-            Err(crate::app::DiagnosticError::new(
+            Err(cassie_runtime::DiagnosticError::new(
                 "22001",
                 format!("value too long for type character({max})"),
             )
@@ -619,7 +620,7 @@ impl Cassie {
             if value.chars().count() <= (length as usize) {
                 Ok(())
             } else {
-                Err(crate::app::DiagnosticError::new(
+                Err(cassie_runtime::DiagnosticError::new(
                     "22001",
                     format!("value too long for type character varying({length})"),
                 )
@@ -742,7 +743,7 @@ impl Cassie {
             .is_some_and(|object| object.contains_key("$cassie_array_v1"))
         {
             let array = crate::types::SqlArray::from_storage_json(value).map_err(|error| {
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "22P02",
                     format!("field '{field}' has invalid SQL array: {error}"),
                 )
@@ -773,7 +774,7 @@ impl Cassie {
 
     fn decode_bytea(value: &str) -> Result<Vec<u8>, CassieError> {
         if !value.starts_with("\\x") {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "22P02",
                 "bytea expects hex format '\\x'",
             )
@@ -785,7 +786,7 @@ impl Cassie {
         }
 
         if (value.len() - 2).rem_euclid(2) != 0 {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "22P02",
                 "bytea expects an even number of hex digits",
             )
@@ -797,10 +798,10 @@ impl Cassie {
         let mut index = 2;
         while index < value.len() {
             let high = Self::decode_hex_digit(raw[index]).ok_or_else(|| {
-                crate::app::DiagnosticError::new("22P02", "invalid bytea hex digit")
+                cassie_runtime::DiagnosticError::new("22P02", "invalid bytea hex digit")
             })?;
             let low = Self::decode_hex_digit(raw[index + 1]).ok_or_else(|| {
-                crate::app::DiagnosticError::new("22P02", "invalid bytea hex digit")
+                cassie_runtime::DiagnosticError::new("22P02", "invalid bytea hex digit")
             })?;
             out.push(high << 4 | low);
             index += 2;

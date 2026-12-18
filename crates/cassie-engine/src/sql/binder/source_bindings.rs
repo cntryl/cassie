@@ -279,7 +279,7 @@ fn document_family(
         None | Some(DataType::Null) => Ok(()),
         Some(DataType::Json) if !binary => Ok(()),
         Some(DataType::Jsonb) if binary => Ok(()),
-        Some(_) => Err(CassieError::from(crate::app::DiagnosticError::new(
+        Some(_) => Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "42883",
             format!("function {function_name}(...) does not exist"),
         ))),
@@ -432,7 +432,7 @@ fn typed_function_arguments(
         .name
         .eq_ignore_ascii_case(crate::sql::ast::ARRAY_CONSTRUCTOR_FUNCTION);
     if constructor && function.args.is_empty() && array_type.is_none() {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42P18",
             "cannot determine type of empty array",
         )
@@ -446,7 +446,7 @@ fn typed_function_arguments(
             }
             if let Some(kind) = types.expression_type(argument) {
                 common = super::common_case_type(common, kind).ok_or_else(|| {
-                    crate::app::DiagnosticError::new("42804", "ARRAY types cannot be matched")
+                    cassie_runtime::DiagnosticError::new("42804", "ARRAY types cannot be matched")
                 })?;
             }
         }

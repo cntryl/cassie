@@ -12,12 +12,13 @@ use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 
 use super::{BatchRow, QueryError, SourceExecution, SourceExecutionEnv, Value};
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::runtime::accounted::json_arena::{self, ValueParseError};
 use crate::sql::ast::FunctionCall;
 use crate::sql::table_sources::{self, JsonElementSource};
 use crate::types::extended::TypeInputError;
 use crate::types::DataType;
+use cassie_runtime::DiagnosticError;
 
 /// Object members in input order, retaining duplicate keys (`json` semantics).
 pub(super) struct OrderedObject(pub(super) Vec<(String, Box<RawValue>)>);

@@ -55,7 +55,7 @@ impl Catalog {
         name: &str,
     ) -> Result<(), crate::app::CassieError> {
         if self.composite_type_exists(name) {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "42P07",
                 format!("relation \"{}\" already exists", local_name(name)),
             )

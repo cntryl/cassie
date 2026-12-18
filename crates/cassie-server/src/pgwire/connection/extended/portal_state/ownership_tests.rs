@@ -12,9 +12,9 @@ use super::{
     SuspendedPortalWriteRequest,
 };
 use crate::config::CassieRuntimeLimits;
-use crate::executor::ColumnMeta;
 use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()

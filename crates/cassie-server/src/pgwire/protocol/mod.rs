@@ -53,8 +53,8 @@ pub struct RowDescriptionField {
     pub nullable: bool,
 }
 
-impl From<crate::executor::ColumnMeta> for RowDescriptionField {
-    fn from(column: crate::executor::ColumnMeta) -> Self {
+impl From<cassie_runtime::ColumnMeta> for RowDescriptionField {
+    fn from(column: cassie_runtime::ColumnMeta) -> Self {
         Self {
             name: column.name,
             data_type: column.data_type,
@@ -111,7 +111,7 @@ pub struct PreparedStatement {
 
 #[derive(Debug)]
 pub(crate) struct PreparedResultDescriptor {
-    pub(crate) columns: Vec<crate::executor::ColumnMeta>,
+    pub(crate) columns: Vec<cassie_runtime::ColumnMeta>,
     pub(crate) catalog_version: std::sync::atomic::AtomicU64,
     pub(crate) _memory: crate::runtime::QueryMemoryReservation,
 }

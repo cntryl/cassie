@@ -142,7 +142,7 @@ fn enter_user_function_depth() -> Result<UserFunctionDepthGuard, QueryError> {
         let previous = depth.get();
         if previous >= MAX_USER_FUNCTION_DEPTH {
             return Err(crate::app::CassieError::from(
-                crate::app::DiagnosticError::new("54001", "stack depth limit exceeded")
+                cassie_runtime::DiagnosticError::new("54001", "stack depth limit exceeded")
                     .with_hint("Increase the configuration parameter max_stack_depth"),
             )
             .into());

@@ -718,7 +718,7 @@ pub(crate) fn validate_unique_key_candidate(
                             "unique-key wait lost its duplicate candidate value".to_owned(),
                         )
                     })?;
-                    return Err(crate::app::DiagnosticError::new(
+                    return Err(cassie_runtime::DiagnosticError::new(
                         "23505",
                         format!("duplicate key value violates unique constraint \"{constraint}\""),
                     )

@@ -17,11 +17,11 @@ mod timetz_error;
 #[path = "codecs/utf8_text.rs"]
 pub(super) mod utf8_text;
 
-use crate::executor::ColumnMeta;
 use crate::types::builtin::{
     builtin_for_oid, BuiltinKind as BinaryCodecKind, BuiltinType as BinaryCodec,
 };
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 use std::{io, str};
 use time::{Date, PrimitiveDateTime, Time};
 

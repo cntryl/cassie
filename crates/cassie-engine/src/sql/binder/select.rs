@@ -686,7 +686,7 @@ fn reject_left_reads_on_preserved_side(
         context,
     );
     match probe {
-        Err(CassieError::UndefinedColumn(_)) => Err(crate::app::DiagnosticError::new(
+        Err(CassieError::UndefinedColumn(_)) => Err(cassie_runtime::DiagnosticError::new(
             "42P01",
             "invalid reference to FROM-clause entry for the left side of a RIGHT or FULL JOIN",
         )

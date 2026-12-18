@@ -1,7 +1,7 @@
 //! `HEADER MATCH` validation with PostgreSQL's diagnostics.
 
 use super::{CopyColumn, CopyHeaderMode, CopyOperationError};
-use crate::app::DiagnosticError;
+use cassie_runtime::DiagnosticError;
 
 #[cfg(test)]
 #[path = "header_tests.rs"]

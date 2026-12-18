@@ -372,7 +372,7 @@ pub(super) fn alter_table_rename_table(
     cassie.catalog.reject_relation_move_target(next_table)?;
     if cassie.catalog.exists(next_table) {
         return Err(QueryError::Cassie(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "42P07",
                 format!(
                     "relation \"{}\" already exists",
@@ -683,7 +683,7 @@ fn relation_schema(relation: &str, canonical: Option<&str>) -> Option<String> {
 
 fn unsafe_dependent_view_error(view: &str, kind: &str) -> QueryError {
     QueryError::Cassie(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!("cannot rename {kind} because a dependent view cannot be safely rewritten"),
         )

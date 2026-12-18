@@ -131,7 +131,7 @@ impl Cassie {
         session: &CassieSession,
         execute: &ExecuteStatement,
         wire_output: bool,
-    ) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
         let parsed = bound_statement(self, session, execute)?;
         let fingerprint = crate::runtime::sql_fingerprint(&parsed);
         if wire_output {
@@ -192,7 +192,7 @@ fn parameter_oid(
     let type_oid = if matches!(&data_type, DataType::Vector(_)) {
         crate::catalog::object_identity::type_oid_for_database(catalog, database, &data_type)
             .ok_or_else(|| {
-                crate::app::DiagnosticError::new("42704", "type \"vector\" does not exist")
+                cassie_runtime::DiagnosticError::new("42704", "type \"vector\" does not exist")
             })?
     } else {
         data_type.type_oid()

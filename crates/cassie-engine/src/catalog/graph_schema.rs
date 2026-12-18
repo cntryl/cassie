@@ -27,7 +27,7 @@ pub enum GraphSchemaState {
 /// system-owned schema as `42501`, and so does Cassie.
 #[must_use]
 pub fn reserved_schema_error(action: &str) -> crate::app::CassieError {
-    crate::app::DiagnosticError::new(
+    cassie_runtime::DiagnosticError::new(
         "42501",
         format!("permission denied to {action}: schema \"{GRAPH_SCHEMA}\" is reserved for Cassie graph types"),
     )

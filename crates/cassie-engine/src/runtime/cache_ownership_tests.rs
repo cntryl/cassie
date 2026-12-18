@@ -2,11 +2,12 @@ use std::time::Instant;
 
 use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::runtime::{
     ExecutionMode, ExecutionResultCacheKey, QueryExecutionControls, RuntimeState,
 };
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(

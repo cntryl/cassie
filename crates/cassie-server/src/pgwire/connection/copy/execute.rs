@@ -28,7 +28,7 @@ pub(super) fn execute_decoded_operation(
         }
         // Cassie has no freeze phase: refuse it with the diagnostic PostgreSQL
         // gives outside a table created or truncated in the transaction.
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "55000",
             "cannot perform COPY FREEZE because the table was not created or truncated in the current subtransaction",
         )

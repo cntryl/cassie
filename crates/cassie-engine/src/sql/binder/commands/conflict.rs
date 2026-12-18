@@ -50,7 +50,7 @@ pub(super) fn bind_on_conflict(
             && !on_conflict.target_fields.is_empty()
             && !conflict_target_supported(catalog, table, &on_conflict.target_fields)
         {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "42P10",
                 format!(
                     "ON CONFLICT target {:?} does not match a unique or primary key on '{table}'",
@@ -253,7 +253,7 @@ fn infer_arbiter(
         .filter(|index| index.unique && index.kind == crate::catalog::IndexKind::Scalar)
         .find(|index| index_matches_inference(index, on_conflict))
         .ok_or_else(|| {
-            CassieError::from(crate::app::DiagnosticError::new(
+            CassieError::from(cassie_runtime::DiagnosticError::new(
                 "42P10",
                 "there is no unique or exclusion constraint matching the ON CONFLICT specification",
             ))
@@ -307,7 +307,7 @@ fn named_arbiter(catalog: &Catalog, table: &str, name: &str) -> Result<Arbiter, 
             },
         );
     }
-    Err(crate::app::DiagnosticError::new(
+    Err(cassie_runtime::DiagnosticError::new(
         "42704",
         format!("constraint \"{name}\" for table \"{local}\" does not exist"),
     )

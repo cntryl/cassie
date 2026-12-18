@@ -331,7 +331,7 @@ fn reject_record_arguments(name: &str, args: &[Value]) -> Result<(), QueryError>
         .collect::<Vec<_>>()
         .join(", ");
     Err(crate::app::CassieError::from(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "42883",
             format!("function {name}({types}) does not exist"),
         )
@@ -364,7 +364,7 @@ fn evaluate_field_access(function: &FunctionCall, args: Vec<Value>) -> Result<Va
         ));
     };
     if field == crate::sql::ast::FIELD_ACCESS_ALL {
-        return Err(crate::app::CassieError::from(crate::app::DiagnosticError::new(
+        return Err(crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
             "0A000",
             "(expression).* expansion is supported only for a column or cast in the SELECT list"
                 .to_string(),
@@ -375,7 +375,7 @@ fn evaluate_field_access(function: &FunctionCall, args: Vec<Value>) -> Result<Va
         None | Some(Value::Null) => Ok(Value::Null),
         Some(Value::Typed(crate::types::typed::TypedValue::Record(record))) => {
             record.field(field).cloned().ok_or_else(|| {
-                crate::app::CassieError::from(crate::app::DiagnosticError::new(
+                crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
                     "42703",
                     format!(
                         "column \"{field}\" not found in data type {}",
@@ -386,7 +386,7 @@ fn evaluate_field_access(function: &FunctionCall, args: Vec<Value>) -> Result<Va
             })
         }
         Some(_) => Err(
-            crate::app::CassieError::from(crate::app::DiagnosticError::new(
+            crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
                 "42809",
                 format!("column notation .{field} applied to a non-composite value"),
             ))
@@ -418,7 +418,7 @@ fn evaluate_array_constructor<R: RowAccess + ?Sized>(
                 return crate::app::CassieError::ResourceLimit(message).into();
             }
             QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "2202E",
                     "multidimensional arrays must have array expressions with matching dimensions"
                         .to_string(),

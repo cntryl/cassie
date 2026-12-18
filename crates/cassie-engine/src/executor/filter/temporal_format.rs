@@ -176,7 +176,7 @@ fn to_char(
             Ok::<(), QueryError>(())
         })?
     {
-        let diagnostic = crate::app::DiagnosticError::new(
+        let diagnostic = cassie_runtime::DiagnosticError::new(
             "22007",
             "invalid format specification for an interval value",
         )

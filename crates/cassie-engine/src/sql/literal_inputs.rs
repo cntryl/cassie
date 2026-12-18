@@ -64,7 +64,10 @@ pub(crate) fn validate_with_controls(
         return sql_json_path::JsonPath::new(input)
             .map(|_| ())
             .map_err(|error| {
-                CassieError::from(crate::app::DiagnosticError::new("42601", error.to_string()))
+                CassieError::from(cassie_runtime::DiagnosticError::new(
+                    "42601",
+                    error.to_string(),
+                ))
             });
     }
     let Some(diagnostic) = diagnostic(input, target) else {

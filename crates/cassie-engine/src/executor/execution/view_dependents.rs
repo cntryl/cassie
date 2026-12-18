@@ -157,7 +157,7 @@ pub(super) fn reject_function_view_dependents(
     };
     let display_name = crate::catalog::local_name(&function.name);
     Err(QueryError::Cassie(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!("cannot drop function {display_name} because other objects depend on it"),
         )
@@ -521,7 +521,7 @@ pub(super) fn reject_column_type_under_views(
         return Ok(());
     }
     Err(QueryError::Cassie(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "0A000",
             "cannot alter type of a column used by a view or rule",
         )

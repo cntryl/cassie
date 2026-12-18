@@ -158,7 +158,7 @@ pub(super) fn validate_utf8(
             end -= 1;
         }
         if end == start || std::str::from_utf8(&payload[start..end]).is_err() {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "22P04",
                 "COPY payload is not valid UTF8",
             )

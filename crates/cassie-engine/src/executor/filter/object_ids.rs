@@ -115,7 +115,7 @@ fn oid_argument(name: &str, args: &[Value]) -> Result<Option<u32>, QueryError> {
         }
         _ => {
             return Err(QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "42883",
                     format!("function {name} does not exist for this input type"),
                 )

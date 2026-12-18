@@ -24,7 +24,7 @@ fn should_match_legacy_frames_for_ordinary_values_in_each_json_type() {
                 crate::midge::transport_test_fixtures::owned_row_cell(source, identity, &controls)
                     .expect("cell");
             let mut expected = Vec::new();
-            let columns = [crate::executor::ColumnMeta::from_data_type("doc", &kind)];
+            let columns = [cassie_runtime::ColumnMeta::from_data_type("doc", &kind)];
             crate::pgwire::connection::writers::append_data_row_frame_in(
                 &mut expected,
                 &[crate::types::Value::Json(
@@ -110,7 +110,7 @@ fn should_record_json_value_writer_spelling_difference_from_postgresql() {
     .expect("cell");
     let parsed: serde_json::Value = serde_json::from_str(source).expect("legacy parse");
     let mut legacy = Vec::new();
-    let columns = [crate::executor::ColumnMeta::from_data_type(
+    let columns = [cassie_runtime::ColumnMeta::from_data_type(
         "doc",
         &crate::types::DataType::Json,
     )];

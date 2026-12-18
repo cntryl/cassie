@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 use super::{
     check_timeout, Cassie, CassieSession, QueryError, QueryExecutionControls, QueryResult,
 };
-use crate::app::DiagnosticError;
 use crate::executor::execution::{command_output, materialized_projection, rollups};
 use crate::sql::ast::TruncateStatement;
+use cassie_runtime::DiagnosticError;
 
 pub(in crate::executor::execution) fn execute_truncate(
     cassie: &Cassie,

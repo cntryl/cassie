@@ -2,12 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 
 use crate::catalog::{CollectionSchema, FunctionMeta};
-use crate::executor::ColumnMeta;
 use crate::sql::ast::{
     CommonTableExpression, Expr, FunctionCall, QuerySource, SelectItem, WindowFunctionCall,
 };
 use crate::types::row_identity::{is_row_identity_column, LEGACY_ID_COLUMN};
 use crate::types::{DataType, FieldSchema, Schema};
+use cassie_runtime::ColumnMeta;
 
 #[must_use]
 pub fn columns_from_projection<S: BuildHasher>(

@@ -2,12 +2,13 @@
 
 use crate::app::{Cassie, CassieError, CassieSession, PortalReadSpec};
 use crate::executor::batch::BatchRow;
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::midge::adapter::{MidgeRowCursor, RowDecode, StatementReadScope};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::{ParsedStatement, QueryStatement, SelectItem, SelectStatement};
 use crate::types::row_identity::{is_identity_reference, ROW_IDENTITY_COLUMN};
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 #[doc(hidden)]
 pub mod sorted;

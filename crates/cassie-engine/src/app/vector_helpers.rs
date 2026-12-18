@@ -1,6 +1,5 @@
-use super::{
-    CmpOrdering, CollectionSchema, ColumnMeta, DistanceMetric, DocumentRef, Value, Vector,
-};
+use super::{CmpOrdering, CollectionSchema, DistanceMetric, DocumentRef, Value, Vector};
+use cassie_runtime::ColumnMeta;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ScoredVectorCandidate {

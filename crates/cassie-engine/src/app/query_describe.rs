@@ -7,7 +7,7 @@ impl Cassie {
         &self,
         parsed: crate::sql::ast::ParsedStatement,
         sql_fingerprint: u64,
-    ) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
         self.describe_parsed_statement_with_parameter_oids(parsed, sql_fingerprint, &[])
     }
 
@@ -16,7 +16,7 @@ impl Cassie {
         parsed: crate::sql::ast::ParsedStatement,
         sql_fingerprint: u64,
         parameter_type_oids: &[i32],
-    ) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
         self.describe_parsed_statement_in_session(
             None,
             parsed,
@@ -34,7 +34,7 @@ impl Cassie {
         parsed: crate::sql::ast::ParsedStatement,
         sql_fingerprint: u64,
         parameter_type_oids: &[i32],
-    ) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
         self.describe_parsed_statement_in_session(
             Some(session),
             parsed,
@@ -52,7 +52,7 @@ impl Cassie {
         parsed: crate::sql::ast::ParsedStatement,
         sql_fingerprint: u64,
         parameter_type_oids: &[i32],
-    ) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
         self.describe_parsed_statement_in_session(
             Some(session),
             parsed,
@@ -69,7 +69,7 @@ impl Cassie {
         sql_fingerprint: u64,
         parameter_type_oids: &[i32],
         wire_output: bool,
-    ) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
         self.check_storage_statement_admission(&parsed.statement)?;
         if self.check_storage_recovery_required().is_err() {
             return Ok(Vec::new());
@@ -189,7 +189,7 @@ impl Cassie {
         logical: &crate::planner::logical::LogicalPlan,
         session: Option<&super::CassieSession>,
         parameter_type_oids: &[i32],
-    ) -> Vec<crate::executor::ColumnMeta> {
+    ) -> Vec<cassie_runtime::ColumnMeta> {
         let user_functions = if crate::executor::plan_needs_user_functions(logical) {
             self.user_functions_for_session(session)
         } else {
@@ -248,7 +248,7 @@ impl Cassie {
         &self,
         logical: &crate::planner::logical::LogicalPlan,
         user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    ) -> Option<Vec<crate::executor::ColumnMeta>> {
+    ) -> Option<Vec<cassie_runtime::ColumnMeta>> {
         use crate::planner::logical::LogicalCommand;
         let (table, alias, source, aliases, merge, returning) = match logical.command.as_ref()? {
             LogicalCommand::Update(statement) if crate::executor::update_is_joined(statement) => (
@@ -300,7 +300,7 @@ impl Cassie {
         logical: &crate::planner::logical::LogicalPlan,
         collection_schema: Option<&crate::catalog::CollectionSchema>,
         user_functions: &HashMap<String, crate::catalog::FunctionMeta>,
-    ) -> Option<Vec<crate::executor::ColumnMeta>> {
+    ) -> Option<Vec<cassie_runtime::ColumnMeta>> {
         let returning = match logical.command.as_ref()? {
             crate::planner::logical::LogicalCommand::Insert(statement) => &statement.returning,
             crate::planner::logical::LogicalCommand::Update(statement) => &statement.returning,
@@ -343,10 +343,10 @@ impl Cassie {
 
     fn fixed_result_columns(
         definitions: impl IntoIterator<Item = (&'static str, crate::types::DataType)>,
-    ) -> Vec<crate::executor::ColumnMeta> {
+    ) -> Vec<cassie_runtime::ColumnMeta> {
         definitions
             .into_iter()
-            .map(|(name, data_type)| crate::executor::ColumnMeta::from_data_type(name, &data_type))
+            .map(|(name, data_type)| cassie_runtime::ColumnMeta::from_data_type(name, &data_type))
             .collect()
     }
 
@@ -435,10 +435,10 @@ fn describe_plan_cache_key(
 
 fn describe_utility_columns(
     parsed: &crate::sql::ast::ParsedStatement,
-) -> Option<Vec<crate::executor::ColumnMeta>> {
+) -> Option<Vec<cassie_runtime::ColumnMeta>> {
     match parsed.statement {
         crate::sql::ast::QueryStatement::Explain(_) => {
-            Some(vec![crate::executor::ColumnMeta::text("QUERY PLAN")])
+            Some(vec![cassie_runtime::ColumnMeta::text("QUERY PLAN")])
         }
         crate::sql::ast::QueryStatement::Transaction(_) => Some(Vec::new()),
         _ => None,

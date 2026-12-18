@@ -1,9 +1,10 @@
 //! Set inputs from distinct PostgreSQL type categories cannot share a column.
 //! Different named enum types retain their established conversion diagnostic.
 
-use crate::app::{CassieError, DiagnosticError};
+use crate::app::CassieError;
 use crate::sql::ast::{SelectStatement, SetOperator};
 use crate::types::{DataType, EnumRef};
+use cassie_runtime::DiagnosticError;
 
 use super::super::{inference, BindingContext, Catalog, CteScope, Schema};
 

@@ -10,11 +10,12 @@ use crate::app::{Cassie, CassieSession, SessionRowCursor};
 use crate::catalog::{CollectionSchema, CollectionStorageMode, FunctionMeta};
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::typed_batch::relational_diagnostics;
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::midge::adapter::{DocumentRef, RowDecode};
 use crate::planner::logical::LogicalPlan;
 use crate::sql::ast::{Expr, OrderExpr, QuerySource};
 use crate::types::DataType;
+use cassie_runtime::ColumnMeta;
 
 use super::{
     frame_row_bounds, stable_order, AdmittedWindowBuffer, NullsOrder, QueryError,

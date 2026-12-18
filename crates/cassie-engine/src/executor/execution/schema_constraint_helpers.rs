@@ -299,7 +299,7 @@ pub(super) fn reject_constraint_index_drop(
     });
     if required_by_primary_key || required_by_unique_constraint {
         return Err(QueryError::Cassie(
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "2BP01",
                 format!(
                     "cannot drop index '{index}' because constraint '{index}' on '{table}' requires it; drop the constraint instead"

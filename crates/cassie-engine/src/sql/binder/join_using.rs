@@ -4,8 +4,8 @@ use super::super::{inference, BindingContext, DataType, Expr, HashMap, QuerySour
 use super::{
     namespaces, CassieError, Catalog, ColumnIdentifierPath, CteScope, SelectItem, SelectStatement,
 };
-use crate::app::DiagnosticError;
 use crate::sql::ast::{BinaryOp, CastIdentity, JoinKind};
+use cassie_runtime::DiagnosticError;
 
 #[derive(Clone)]
 struct VisibleColumn {

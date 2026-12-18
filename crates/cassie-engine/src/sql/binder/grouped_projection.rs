@@ -185,7 +185,7 @@ fn projection_alias(item: &SelectItem) -> Option<&str> {
 
 fn reject_ungrouped_column(expr: &Expr, group_by: &[Expr]) -> Result<(), CassieError> {
     match first_ungrouped_column(expr, group_by) {
-        Some(column) => Err(crate::app::DiagnosticError::new(
+        Some(column) => Err(cassie_runtime::DiagnosticError::new(
             "42803",
             format!(
                 "column '{column}' must appear in the GROUP BY clause or be used in an aggregate function"

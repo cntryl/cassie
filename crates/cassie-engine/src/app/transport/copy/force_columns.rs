@@ -46,7 +46,7 @@ pub(super) fn validate_force_columns(
                 ),
             )
         };
-        return Err(crate::app::DiagnosticError::new(code, message).into());
+        return Err(cassie_runtime::DiagnosticError::new(code, message).into());
     }
     Ok(())
 }

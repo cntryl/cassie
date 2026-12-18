@@ -1,9 +1,8 @@
 //! PostgreSQL wire identities for projections of generated SEARCH/CYCLE fields.
 
-use super::{
-    ColumnMeta, CommonTableExpression, DataType, Expr, HashMap, QuerySource, Schema, SelectItem,
-};
+use super::{CommonTableExpression, DataType, Expr, HashMap, QuerySource, Schema, SelectItem};
 use crate::sql::ColumnIdentifierPath;
+use cassie_runtime::ColumnMeta;
 
 /// Bound projections reference physical source fields. The displayed label
 /// can be shared by unrelated expressions or by both halves of a join.

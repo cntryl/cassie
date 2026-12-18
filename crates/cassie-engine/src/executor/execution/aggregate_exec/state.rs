@@ -619,7 +619,7 @@ fn update_collection_values(
     ) && matches!(value, Value::Null)
     {
         return Err(
-            crate::app::CassieError::from(crate::app::DiagnosticError::new(
+            crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
                 "22004",
                 "JSON object aggregate key must not be null",
             ))
@@ -656,8 +656,10 @@ fn update_collection_values(
                 )
             };
             return Err(
-                crate::app::CassieError::from(crate::app::DiagnosticError::new("22030", message))
-                    .into(),
+                crate::app::CassieError::from(cassie_runtime::DiagnosticError::new(
+                    "22030", message,
+                ))
+                .into(),
             );
         }
     }
@@ -696,7 +698,7 @@ fn validate_array_aggregate_input(
 ) -> Result<(), QueryError> {
     let array = match value {
         Value::Null => {
-            return Err(CassieError::from(crate::app::DiagnosticError::new(
+            return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
                 "22004",
                 "cannot accumulate null arrays",
             ))
@@ -706,7 +708,7 @@ fn validate_array_aggregate_input(
         _ => return Ok(()),
     };
     if array.is_empty() {
-        return Err(CassieError::from(crate::app::DiagnosticError::new(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "2202E",
             "cannot accumulate empty arrays",
         ))
@@ -717,7 +719,7 @@ fn validate_array_aggregate_input(
         _ => None,
     });
     if prior_array.is_some_and(|prior| prior.dimensions() != array.dimensions()) {
-        return Err(CassieError::from(crate::app::DiagnosticError::new(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "2202E",
             "cannot accumulate arrays of different dimensionality",
         ))

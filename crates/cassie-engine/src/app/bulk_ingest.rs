@@ -488,7 +488,7 @@ fn apply_autocommit_copy_rows(
 }
 
 fn reject_limit_error(limit: Option<usize>) -> CassieError {
-    super::DiagnosticError::new(
+    cassie_runtime::DiagnosticError::new(
         "22P02",
         format!(
             "skipped more than REJECT_LIMIT ({}) rows due to data type incompatibility",
@@ -595,7 +595,7 @@ fn copy_value_to_json(
                 crate::runtime::accounted::json_arena::ValueParseError::Invalid => {
                     let detail =
                         crate::runtime::accounted::json_arena::syntax_error(value.as_bytes());
-                    super::DiagnosticError::new(
+                    cassie_runtime::DiagnosticError::new(
                         "22P02",
                         format!("field '{}' expects JSON: {detail}", field.name),
                     )
@@ -681,7 +681,7 @@ fn copy_non_json_value(value: String, field: &FieldMeta) -> Result<serde_json::V
             })
         }
         DataType::Vector(_) => serde_json::from_str(&value).map_err(|error| {
-            super::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "22P02",
                 format!("field '{}' expects JSON: {error}", field.name),
             )
@@ -731,7 +731,7 @@ fn copy_integer_value(value: &str, data_type: &DataType) -> Result<serde_json::V
                     ),
                 ),
             };
-            super::DiagnosticError::new(state, message).into()
+            cassie_runtime::DiagnosticError::new(state, message).into()
         })
 }
 
@@ -741,7 +741,7 @@ fn parse_copy_bool(raw: &str) -> Option<bool> {
 
 /// Enum values are not part of the v0.4.0 COPY contract (#827).
 fn enum_copy_unsupported(field: &str) -> CassieError {
-    super::DiagnosticError::new(
+    cassie_runtime::DiagnosticError::new(
         "0A000",
         format!("COPY into enum field '{field}' is not supported"),
     )
@@ -815,7 +815,9 @@ fn parse_csv_payload_with_null_policy(
     }
 
     if in_quotes {
-        return Err(super::DiagnosticError::new("22P04", "unterminated CSV quoted field").into());
+        return Err(
+            cassie_runtime::DiagnosticError::new("22P04", "unterminated CSV quoted field").into(),
+        );
     }
     if field.started || !row.is_empty() {
         push_csv_row(

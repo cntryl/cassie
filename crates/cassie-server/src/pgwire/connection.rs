@@ -123,7 +123,7 @@ use writers::{
 
 pub(crate) fn benchmark_encode_data_row(
     row: &[crate::types::Value],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
 ) -> io::Result<Vec<u8>> {
     let mut frame = Vec::new();

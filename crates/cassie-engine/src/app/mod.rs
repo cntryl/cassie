@@ -32,8 +32,7 @@ use crate::embeddings::{
     VectorIndexType,
 };
 use crate::executor::{
-    vector_prefilter_fallback_reason, vector_prefilter_supported, ColumnMeta, QueryError,
-    QueryResult,
+    vector_prefilter_fallback_reason, vector_prefilter_supported, QueryError, QueryResult,
 };
 use crate::midge::adapter::{DocumentRef, Midge, MidgeScanTimings, RowDecode, RowFilter};
 use crate::runtime::{
@@ -101,8 +100,8 @@ pub fn unsupported_sql_error(sql: &str) -> Option<CassieError> {
     error::unsupported_sql_error(sql)
 }
 pub use error::{
-    CassieError, CassieErrorDescriptor, CatalogObjectKind, DiagnosticError,
-    OwnedNumericLiteralError, RetryableStorageError, StorageRetryKind,
+    CassieError, CatalogObjectKind, OwnedNumericLiteralError, RetryableStorageError,
+    StorageRetryKind,
 };
 pub(crate) use existing_constraint_checks::AddedColumnDefault;
 pub(crate) use session::is_projection_write_mode;

@@ -14,7 +14,7 @@ pub(super) fn validate_collation_pair(left: &Expr, right: &Expr) -> Result<(), C
     }
     if let (Some(left), Some(right)) = (explicit_collation(left), explicit_collation(right)) {
         if left != right {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "42P21",
                 format!("collation mismatch between explicit collations {left:?} and {right:?}"),
             )

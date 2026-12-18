@@ -6,8 +6,8 @@
 //! refused with `2BP01` while another table's default depends on it. `DROP
 //! TABLE ... CASCADE` instead removes those defaults.
 use super::{Cassie, QueryError};
-use crate::app::DiagnosticError;
 use crate::catalog::name_matches;
+use cassie_runtime::DiagnosticError;
 
 /// One column default in `table` that calls `nextval` on `sequence`.
 pub(super) struct DefaultDependent {

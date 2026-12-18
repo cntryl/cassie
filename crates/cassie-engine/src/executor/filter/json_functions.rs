@@ -97,7 +97,7 @@ fn sql_input(
             } else {
                 error
             };
-            CassieError::from(crate::app::DiagnosticError::new("22030", message))
+            CassieError::from(cassie_runtime::DiagnosticError::new("22030", message))
         })?;
     }
     if let Some(controls) = controls {

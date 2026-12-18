@@ -3,9 +3,9 @@ use super::{
     batch, finalize_source_batches, BatchRow, QueryError, SourceExecution, SourceExecutionEnv,
     Value,
 };
-use crate::app::DiagnosticError;
 use crate::catalog::object_identity::{ObjectIdentity, ObjectScope};
 use crate::types::object_id::{oid_from_integer, parse_oid_text, ObjectIdentifierError};
+use cassie_runtime::DiagnosticError;
 
 pub(super) fn execute(
     env: &SourceExecutionEnv<'_>,

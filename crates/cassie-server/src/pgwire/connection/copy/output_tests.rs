@@ -1,7 +1,7 @@
 use super::output::{encode_header, encode_row};
 use super::request::{parse_copy_request, CopyRequest};
-use crate::executor::ColumnMeta;
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 fn request(options: &str) -> CopyRequest {
     parse_copy_request(&format!("COPY (SELECT 1) TO STDOUT {options}"))

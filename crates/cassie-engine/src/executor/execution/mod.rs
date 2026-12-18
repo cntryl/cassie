@@ -72,10 +72,7 @@ pub use query_result::native_result_text_bound;
 mod types;
 pub use query_result::{OwnedQueryRows, QueryResultBuilder};
 pub(in crate::executor) use types::ExecutionBreakdownDurations;
-pub use types::{
-    ColumnMeta, EnumColumn, ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError,
-    QueryResult,
-};
+pub use types::{ExecutionBreakdownMicros, ExecutionBreakdownOutput, QueryError, QueryResult};
 
 mod constant_planning;
 mod volatile_plan_inspection;

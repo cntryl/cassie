@@ -164,7 +164,7 @@ pub(super) fn prepare_create_table_sequences(
             if constraint.default_sequence_owned.is_owned() {
                 if stored_sequence_exists(cassie, sequence) {
                     return Err(QueryError::Cassie(
-                        crate::app::DiagnosticError::new(
+                        cassie_runtime::DiagnosticError::new(
                             "42P07",
                             format!("sequence '{sequence}' already exists"),
                         )
@@ -200,7 +200,7 @@ pub(super) fn prepare_add_column_sequences(
         if constraint.default_sequence_owned.is_owned() {
             if stored_sequence_exists(cassie, sequence) {
                 return Err(QueryError::Cassie(
-                    crate::app::DiagnosticError::new(
+                    cassie_runtime::DiagnosticError::new(
                         "42P07",
                         format!("sequence '{sequence}' already exists"),
                     )

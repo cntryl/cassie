@@ -17,7 +17,7 @@ struct BoundPlan {
     physical: std::sync::Arc<crate::planner::physical::PhysicalPlan>,
     provenance: super::PlanCacheProvenance,
     cache_context: super::query::QueryCacheContext,
-    output_columns: Option<Vec<crate::executor::ColumnMeta>>,
+    output_columns: Option<Vec<cassie_runtime::ColumnMeta>>,
 }
 
 /// Execution mode and the session fence a statement holds while it is admitted.
@@ -744,7 +744,7 @@ impl Cassie {
         parameters: (Vec<Value>, &[i32]),
         is_select: bool,
         scope: OutputScope<'_>,
-        columns: &mut Option<Vec<crate::executor::ColumnMeta>>,
+        columns: &mut Option<Vec<cassie_runtime::ColumnMeta>>,
     ) -> Result<PreparedPortalOutput, CassieError> {
         let (controls, authority, offer) = scope;
         let feedback = self.capture_query_feedback(
@@ -873,7 +873,7 @@ impl Cassie {
         physical: &crate::planner::physical::PhysicalPlan,
         wire: (&[i32], &[i32], bool),
         controls: &QueryExecutionControls,
-    ) -> Result<Option<Vec<crate::executor::ColumnMeta>>, CassieError> {
+    ) -> Result<Option<Vec<cassie_runtime::ColumnMeta>>, CassieError> {
         let (parameter_type_oids, declared_oids, wire_output) = wire;
         if !parameter_type_oids.is_empty() {
             super::query_parameters::validate_plan_parameters(

@@ -1,6 +1,6 @@
 use super::{decode_labels, encode};
-use crate::executor::EnumColumn;
 use crate::types::{SqlArray, Value};
+use cassie_runtime::EnumColumn;
 
 const ELEMENT_OID: u32 = 20_001;
 

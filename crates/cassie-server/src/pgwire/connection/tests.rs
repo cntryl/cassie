@@ -1,6 +1,7 @@
 use super::*;
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::types::{DataType, Value};
+use cassie_runtime::ColumnMeta;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};

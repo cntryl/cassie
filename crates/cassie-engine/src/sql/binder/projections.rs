@@ -327,7 +327,7 @@ pub(super) fn bind_rename_materialized_view_statement(
         if catalog.relation_exists(&statement.name)
             || catalog.is_materialized_projection(&statement.name)
         {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "42809",
                 format!("'{}' is not a materialized view", statement.name),
             )
@@ -368,7 +368,7 @@ pub(super) fn bind_rename_materialized_view_statement(
         }
     };
     if catalog.relation_exists(&new_name) || catalog.get_projection_metadata(&new_name).is_some() {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42P07",
             format!("relation '{new_name}' already exists"),
         )

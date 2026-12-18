@@ -115,7 +115,7 @@ impl Cassie {
     pub(super) fn describe_fetch(
         session: &CassieSession,
         fetch: &FetchStatement,
-    ) -> Result<Vec<crate::executor::ColumnMeta>, CassieError> {
+    ) -> Result<Vec<cassie_runtime::ColumnMeta>, CassieError> {
         session.with_session_objects(|objects| {
             objects
                 .cursor(&fetch.cursor)

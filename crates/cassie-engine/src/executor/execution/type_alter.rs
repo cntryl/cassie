@@ -232,7 +232,7 @@ fn reject_drop_under_views(
     }
     let type_name = current.local_name();
     Err(QueryError::from(crate::app::CassieError::from(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!(
                 "cannot drop column {attribute} of composite type {type_name} because other objects depend on it"
@@ -419,7 +419,7 @@ pub(super) fn reject_row_type_dependents(
         ));
     }
     Err(QueryError::from(crate::app::CassieError::from(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!(
                 "cannot drop table {} because other objects depend on it",

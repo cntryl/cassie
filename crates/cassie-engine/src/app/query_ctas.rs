@@ -184,7 +184,7 @@ impl Cassie {
         &self,
         session: &CassieSession,
         as_query: &CreateTableAsClause,
-        columns: &[crate::executor::ColumnMeta],
+        columns: &[cassie_runtime::ColumnMeta],
     ) -> Result<Vec<FieldDefinition>, CassieError> {
         if !as_query.column_names.is_empty() && as_query.column_names.len() != columns.len() {
             return Err(CassieError::Planner(format!(

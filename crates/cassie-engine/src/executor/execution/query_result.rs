@@ -9,7 +9,7 @@ use crate::runtime::owned_memory::{allocation_error, grow_vec, try_reserve_vec};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::{typed::TypedValue, Value};
 
-use super::types::ColumnMeta;
+use cassie_runtime::ColumnMeta;
 #[path = "result_rendering.rs"]
 mod rendering;
 #[doc(hidden)]

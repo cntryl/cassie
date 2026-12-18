@@ -172,7 +172,7 @@ pub(super) fn reject_referenced_column_drop(
             {
                 let constraint_name = constraint.foreign_key_constraint_name(&collection.name);
                 return Err(QueryError::Cassie(
-                    crate::app::DiagnosticError::new(
+                    cassie_runtime::DiagnosticError::new(
                         "2BP01",
                         format!(
                             "cannot drop column {field} of table {table} because other objects depend on it"

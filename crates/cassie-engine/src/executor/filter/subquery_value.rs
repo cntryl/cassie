@@ -233,15 +233,18 @@ fn array(
             match value {
                 Value::Null => {
                     return Err(QueryError::Cassie(
-                        crate::app::DiagnosticError::new("22004", "cannot accumulate null arrays")
-                            .into(),
+                        cassie_runtime::DiagnosticError::new(
+                            "22004",
+                            "cannot accumulate null arrays",
+                        )
+                        .into(),
                     ))
                 }
                 Value::Array(array) => {
                     if let Some(expected) = dimensions {
                         if array.dimensions() != expected {
                             return Err(QueryError::Cassie(
-                                crate::app::DiagnosticError::new(
+                                cassie_runtime::DiagnosticError::new(
                                     "2202E",
                                     "cannot accumulate arrays of different dimensionality",
                                 )
@@ -251,7 +254,7 @@ fn array(
                     } else {
                         if array.is_empty() {
                             return Err(QueryError::Cassie(
-                                crate::app::DiagnosticError::new(
+                                cassie_runtime::DiagnosticError::new(
                                     "2202E",
                                     "cannot accumulate empty arrays",
                                 )
@@ -292,7 +295,7 @@ fn array(
         .map(Value::Array)
         .map_err(|_| {
             QueryError::Cassie(
-                crate::app::DiagnosticError::new(
+                cassie_runtime::DiagnosticError::new(
                     "2202E",
                     "cannot accumulate arrays of different dimensionality",
                 )

@@ -261,7 +261,7 @@ fn admit_inputs(
 pub(super) fn finish(
     context: &DmlResultContext<'_>,
     affected_count: usize,
-    columns: &[super::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     rows: Vec<BatchRow>,
 ) -> Result<QueryResult, QueryError> {
     let controls = context.controls;

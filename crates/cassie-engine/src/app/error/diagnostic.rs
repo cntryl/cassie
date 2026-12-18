@@ -1,4 +1,4 @@
-use super::DiagnosticError;
+use cassie_runtime::DiagnosticError;
 impl From<DiagnosticError> for super::CassieError {
     fn from(error: DiagnosticError) -> Self {
         Self::Diagnostic(Box::new(error))

@@ -2,9 +2,10 @@ use std::time::Instant;
 
 use crate::app::CassieError;
 use crate::config::CassieRuntimeLimits;
-use crate::executor::{ColumnMeta, QueryResult};
+use crate::executor::QueryResult;
 use crate::runtime::QueryExecutionControls;
 use crate::types::Value;
+use cassie_runtime::ColumnMeta;
 
 use super::RestQueryResult;
 

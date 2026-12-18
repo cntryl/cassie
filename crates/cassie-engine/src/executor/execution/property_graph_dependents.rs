@@ -10,8 +10,8 @@ use super::schema_command::schema_namespace_command::{
     object_in_schema, rewrite_relation_name_from_map, RelationRenames,
 };
 use super::{Cassie, QueryError};
-use crate::app::DiagnosticError;
 use crate::catalog::{FieldConstraint, GraphKeyColumn, PropertyGraphMeta};
+use cassie_runtime::DiagnosticError;
 
 const DEPENDENT_OBJECTS: &str = "2BP01";
 const UNSUPPORTED: &str = "0A000";

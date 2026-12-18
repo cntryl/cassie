@@ -413,7 +413,7 @@ pub(super) fn execute(
 }
 
 fn invalid(message: &str) -> QueryError {
-    QueryError::Cassie(crate::app::DiagnosticError::new("22023", message).into())
+    QueryError::Cassie(cassie_runtime::DiagnosticError::new("22023", message).into())
 }
 fn type_error(error: crate::types::extended::TypeInputError) -> QueryError {
     QueryError::Cassie(error.into())

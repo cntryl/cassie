@@ -93,7 +93,7 @@ pub(crate) fn validate_and_rename_view_schema(
     column_names: &[String],
 ) -> Result<(), CassieError> {
     if column_names.len() > schema.fields.len() {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42601",
             "CREATE VIEW specifies more column names than columns",
         )
@@ -112,7 +112,7 @@ pub(crate) fn validate_unique_output_column_names<'a>(
     for name in names {
         let key = crate::sql::ColumnIdentifierPath::stored_field_key(name);
         if !seen.insert(key) {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "42701",
                 format!("column \"{name}\" specified more than once"),
             )

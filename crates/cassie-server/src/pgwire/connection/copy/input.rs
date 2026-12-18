@@ -152,7 +152,10 @@ pub(super) fn check_binary_signature(payload: &[u8]) -> Result<(), CassieError> 
     if payload.starts_with(BINARY_SIGNATURE) {
         Ok(())
     } else {
-        Err(crate::app::DiagnosticError::new("22P04", "COPY file signature not recognized").into())
+        Err(
+            cassie_runtime::DiagnosticError::new("22P04", "COPY file signature not recognized")
+                .into(),
+        )
     }
 }
 

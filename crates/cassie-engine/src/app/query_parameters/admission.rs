@@ -232,7 +232,7 @@ fn project_error(error: ParameterAdmissionError) -> CassieError {
         }
         ParameterAdmissionError::Semantic(diagnostic) if diagnostic.hint().is_some() => {
             let mut error =
-                crate::app::DiagnosticError::new(diagnostic.code(), diagnostic.message());
+                cassie_runtime::DiagnosticError::new(diagnostic.code(), diagnostic.message());
             if let Some(hint) = diagnostic.hint() {
                 error = error.with_hint(hint);
             }

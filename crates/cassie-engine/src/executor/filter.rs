@@ -559,7 +559,7 @@ fn cast_vector_scalar(
     }
     let text = value.as_str().ok_or_else(|| {
         QueryError::Cassie(
-            crate::app::DiagnosticError::new("42846", "cannot cast value to VECTOR").into(),
+            cassie_runtime::DiagnosticError::new("42846", "cannot cast value to VECTOR").into(),
         )
     })?;
     crate::vector::text::visit_components_with_dimension(text, expected_dimensions, |_| {})

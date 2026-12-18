@@ -12,7 +12,7 @@ pub(crate) fn composite_field_type(
     field: &str,
 ) -> Result<DataType, CassieError> {
     if field == crate::sql::ast::FIELD_ACCESS_ALL {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "0A000",
             "(expression).* expansion is supported only for a column or cast in the SELECT list"
                 .to_string(),
@@ -25,7 +25,7 @@ pub(crate) fn composite_field_type(
         return Ok(DataType::Null);
     }
     let DataType::Composite(descriptor) = operand_type else {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42809",
             format!(
                 "column notation .{field} applied to type {}, which is not a composite type",
@@ -38,7 +38,7 @@ pub(crate) fn composite_field_type(
         .field_index(field)
         .map(|index| descriptor.fields[index].data_type.flattened().clone())
         .ok_or_else(|| {
-            crate::app::DiagnosticError::new(
+            cassie_runtime::DiagnosticError::new(
                 "42703",
                 format!(
                     "column \"{field}\" not found in data type {}",

@@ -12,7 +12,7 @@ mod shape_tests;
 
 fn apply_query_output_oids(
     plan: &PhysicalPlan,
-    columns: &mut [crate::executor::ColumnMeta],
+    columns: &mut [cassie_runtime::ColumnMeta],
 ) -> Vec<usize> {
     let array_text_columns = aggregate::apply_percentile_array_oids_for_query(
         &plan.logical.source,
@@ -64,7 +64,7 @@ pub(super) fn build_shared_select_result(
 
 /// Output columns of a SELECT plan and how rows map onto them.
 pub(super) struct SelectResultShape {
-    columns: Vec<crate::executor::ColumnMeta>,
+    columns: Vec<cassie_runtime::ColumnMeta>,
     array_text_columns: Vec<usize>,
     keep_internal_identity_as_id: bool,
 }
@@ -245,7 +245,7 @@ impl ObjectLabels {
     fn for_columns(
         cassie: &Cassie,
         session: Option<&crate::app::CassieSession>,
-        columns: &[crate::executor::ColumnMeta],
+        columns: &[cassie_runtime::ColumnMeta],
     ) -> Option<Self> {
         let kinds = columns
             .iter()

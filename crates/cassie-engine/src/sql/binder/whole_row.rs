@@ -203,7 +203,7 @@ impl RowScope {
             return Ok(None);
         }
         let Some(descriptor) = self.composite_of(inner) else {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "0A000",
                 "(expression).* expansion is supported only for a column, table row or cast of a composite type"
                     .to_string(),
@@ -417,7 +417,7 @@ fn mentions_in_clauses(select: &SelectStatement, bindings: &Bindings) -> bool {
 }
 
 fn unsupported_whole_row() -> CassieError {
-    crate::app::DiagnosticError::new(
+    cassie_runtime::DiagnosticError::new(
         "0A000",
         "a whole-row table reference is supported only in the projection, WHERE and ORDER BY of a single-table SELECT"
             .to_string(),

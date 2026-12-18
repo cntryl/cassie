@@ -957,7 +957,7 @@ mod tests {
         let tracker = controls.memory.downgrade();
         let mut builder = crate::executor::QueryResult::try_builder(&controls).expect("builder");
         builder
-            .try_push_column(&crate::executor::ColumnMeta::text("owned"))
+            .try_push_column(&cassie_runtime::ColumnMeta::text("owned"))
             .expect("metadata");
         builder
             .try_push_row(&[

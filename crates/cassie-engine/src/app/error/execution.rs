@@ -2,8 +2,8 @@
 use super::{
     bad_request_descriptor, cancellation_descriptor, pagination_sql_state,
     resource_limit_descriptor, service_unavailable_descriptor, timeout_descriptor,
-    CassieErrorDescriptor,
 };
+use cassie_runtime::CassieErrorDescriptor;
 pub(super) fn execution_descriptor(message: &str) -> CassieErrorDescriptor {
     if jsonpath_error(message) {
         return bad_request_descriptor("22039", message.to_owned());

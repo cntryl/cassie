@@ -41,7 +41,7 @@ enum LineEnding {
 }
 
 fn unquoted_error(what: &str, hint: &str) -> CassieError {
-    crate::app::DiagnosticError::new("22P04", format!("unquoted {what} found in data"))
+    cassie_runtime::DiagnosticError::new("22P04", format!("unquoted {what} found in data"))
         .with_hint(format!("Use quoted CSV field to represent {hint}."))
         .into()
 }
@@ -148,7 +148,7 @@ pub fn parse_csv_payload(
     }
     if in_quotes {
         return Err(
-            crate::app::DiagnosticError::new("22P04", "unterminated CSV quoted field").into(),
+            cassie_runtime::DiagnosticError::new("22P04", "unterminated CSV quoted field").into(),
         );
     }
     if started || !row.is_empty() {

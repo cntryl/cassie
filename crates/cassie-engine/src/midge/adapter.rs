@@ -191,7 +191,7 @@ impl From<cassie_storage::StorageError> for crate::app::CassieError {
             StorageError::Execution(message) => Self::Execution(message),
             StorageError::InvalidQuery(message) => Self::InvalidQuery(message),
             StorageError::InvalidParameterValue(message) => Self::InvalidParameterValue(message),
-            StorageError::LegacyJsonbIndex(name) => crate::app::DiagnosticError::new(
+            StorageError::LegacyJsonbIndex(name) => cassie_runtime::DiagnosticError::new(
                 "55000",
                 format!("JSONB index '{name}' uses legacy keys; REINDEX it before writing"),
             )
@@ -246,7 +246,7 @@ impl From<cassie_storage::StorageError> for crate::app::CassieError {
                 detail,
                 hint,
             } => {
-                let mut diagnostic = crate::app::DiagnosticError::new(sql_state, message);
+                let mut diagnostic = cassie_runtime::DiagnosticError::new(sql_state, message);
                 if let Some(detail) = detail {
                     diagnostic = diagnostic.with_detail(detail);
                 }

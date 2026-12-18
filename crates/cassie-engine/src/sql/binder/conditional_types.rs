@@ -58,7 +58,7 @@ fn incompatible_types(name: &str, left: &DataType, right: &DataType) -> CassieEr
     if let (DataType::Enum(left), DataType::Enum(right)) = (left, right) {
         if !name.eq_ignore_ascii_case("nullif") {
             // Two named enum types have no common type (#827).
-            return crate::app::DiagnosticError::new(
+            return cassie_runtime::DiagnosticError::new(
                 "42846",
                 format!(
                     "{} could not convert type {} to {}",

@@ -375,7 +375,7 @@ fn dependent_object_error(
         .collect::<Vec<_>>()
         .join(", ");
     QueryError::Cassie(
-        crate::app::DiagnosticError::new(
+        cassie_runtime::DiagnosticError::new(
             "2BP01",
             format!("cannot drop {kind} {display_name} because other objects depend on it"),
         )

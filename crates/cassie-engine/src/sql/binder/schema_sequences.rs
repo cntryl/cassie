@@ -18,7 +18,7 @@ pub(super) fn bind_create_sequence(
     catalog.reject_composite_relation_name(&name)?;
     catalog.reject_domain_relation_name(&name)?;
     if !statement.if_not_exists && catalog.sequence_exists(&name) {
-        return Err(crate::app::DiagnosticError::new(
+        return Err(cassie_runtime::DiagnosticError::new(
             "42P07",
             format!("sequence '{name}' already exists"),
         )

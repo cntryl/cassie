@@ -258,7 +258,7 @@ pub(super) async fn write_empty_query_response(
 
 pub(super) fn append_row_description_frame(
     frame: &mut Vec<u8>,
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
 ) -> io::Result<()> {
     validate_result_formats(columns, result_formats)?;
@@ -293,7 +293,7 @@ pub(super) fn append_row_description_frame(
 pub(super) fn append_data_row_frame(
     frame: &mut Vec<u8>,
     row: &[Value],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
     postgres_array_text_columns: &[usize],
 ) -> io::Result<()> {
@@ -310,7 +310,7 @@ pub(super) fn append_data_row_frame(
 pub(super) fn append_data_row_frame_in(
     frame: &mut Vec<u8>,
     row: &[Value],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
     postgres_array_text_columns: &[usize],
     session: &crate::types::extended::temporal::TemporalSession,
@@ -329,7 +329,7 @@ pub(super) fn append_data_row_frame_in(
 pub(super) fn append_result_data_row_frame_in(
     frame: &mut Vec<u8>,
     row: &[Value],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
     result_formats: &[i16],
     postgres_array_text_columns: &[usize],
     session: &crate::types::extended::temporal::TemporalSession,
@@ -438,13 +438,13 @@ pub(super) fn is_row_shape_mismatch(error: &io::Error) -> bool {
 
 pub(super) fn ensure_row_widths(
     rows: &[Vec<Value>],
-    columns: &[crate::executor::ColumnMeta],
+    columns: &[cassie_runtime::ColumnMeta],
 ) -> io::Result<()> {
     rows.iter()
         .try_for_each(|row| ensure_row_width(row, columns))
 }
 
-fn ensure_row_width(row: &[Value], columns: &[crate::executor::ColumnMeta]) -> io::Result<()> {
+fn ensure_row_width(row: &[Value], columns: &[cassie_runtime::ColumnMeta]) -> io::Result<()> {
     if row.len() == columns.len() {
         return Ok(());
     }

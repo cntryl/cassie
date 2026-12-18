@@ -69,7 +69,7 @@ fn decode_payload(bytes: &[u8]) -> Result<(u32, u64), CassieError> {
 }
 
 fn corrupt(descriptor: &EnumType, detail: &str) -> CassieError {
-    CassieError::from(crate::app::DiagnosticError::new(
+    CassieError::from(cassie_runtime::DiagnosticError::new(
         "XX001",
         format!(
             "stored enum value does not match type {}: {detail}",

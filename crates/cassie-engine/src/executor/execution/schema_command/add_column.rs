@@ -139,7 +139,7 @@ fn reject_unverifiable_legacy_default(
     if let Some(reason) = unverifiable_legacy_default.filter(|_| {
         pending && existing_field.is_some_and(|existing| existing.data_type == *data_type)
     }) {
-        return Err(CassieError::from(crate::app::DiagnosticError::new(
+        return Err(CassieError::from(cassie_runtime::DiagnosticError::new(
             "55000",
             format!("column '{field}' is durable with a pending backfill; {reason}"),
         ))

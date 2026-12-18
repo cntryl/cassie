@@ -839,7 +839,8 @@ pub(crate) fn try_json_to_typed_value(
     )
     .map(|record| Value::Typed(crate::types::typed::TypedValue::Record(record)))
     .map_err(|error| {
-        crate::app::DiagnosticError::new("XX001", format!("corrupt stored value: {error}")).into()
+        cassie_runtime::DiagnosticError::new("XX001", format!("corrupt stored value: {error}"))
+            .into()
     })
 }
 

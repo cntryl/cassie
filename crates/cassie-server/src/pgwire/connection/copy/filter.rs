@@ -93,7 +93,7 @@ pub(super) fn filter_rows_for_operation(
     for row in rows {
         controls.check_interruption()?;
         if row.len() != columns.len() {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "22P04",
                 format!(
                     "COPY WHERE row has {} columns but target expects {}",

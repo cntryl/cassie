@@ -11,7 +11,7 @@ mod diagnostic;
 mod execution;
 use super::{EmbeddingError, QueryError, TransactionErrorKind};
 use crate::catalog::local_name;
-pub use cassie_runtime::{CassieErrorDescriptor, DiagnosticError};
+use cassie_runtime::{CassieErrorDescriptor, DiagnosticError};
 use execution::execution_descriptor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

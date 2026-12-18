@@ -18,8 +18,8 @@ impl From<CassieError> for CopyWhereError {
     }
 }
 
-impl From<crate::app::DiagnosticError> for CopyWhereError {
-    fn from(error: crate::app::DiagnosticError) -> Self {
+impl From<cassie_runtime::DiagnosticError> for CopyWhereError {
+    fn from(error: cassie_runtime::DiagnosticError) -> Self {
         Self::Cassie(error.into())
     }
 }
@@ -78,7 +78,7 @@ pub(super) fn filter_rows_for_operation(
     for row in rows {
         controls.check_interruption()?;
         if row.len() != columns.len() {
-            return Err(crate::app::DiagnosticError::new(
+            return Err(cassie_runtime::DiagnosticError::new(
                 "22P04",
                 format!(
                     "COPY WHERE row has {} columns but target expects {}",

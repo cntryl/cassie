@@ -1,5 +1,5 @@
 pub use super::query_result::QueryResult;
-pub use cassie_runtime::{ColumnMeta, EnumColumn};
+
 use std::time::Duration;
 
 #[cfg(test)]

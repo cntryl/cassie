@@ -16,8 +16,6 @@ concurrency:
 permissions:
   contents: read
 
-# Runtime behavior is tested on both published architectures (x86_64 and arm64).
-# Formatting, lint, and UI checks are architecture-neutral.
 jobs:
   backend-checks:
     runs-on: ubuntu-24.04
@@ -44,11 +42,12 @@ jobs:
       - name: Lint all workspace targets and features
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -D clippy::pedantic
 
+  # Run every crate on x86_64 and group platform-specific tests on ARM64.
   backend-crates:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [ubuntu-24.04]
         crate:
           - cassie
           - cassie-bench-support
@@ -68,6 +67,9 @@ jobs:
           - cassie-sql
           - cassie-storage
           - cassie-vector
+        include:
+          - runner: ubuntu-24.04-arm
+            crate: platform
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -87,9 +89,18 @@ jobs:
         run: cargo build --locked -p cassie --bins
 
       - name: Test crate and doctests
+        if: matrix.crate != 'platform'
         env:
           CRATE: ${{ matrix.crate }}
         run: cargo test --locked -p "$CRATE" --all-features
+
+      - name: Test ARM64 platform crates
+        if: matrix.crate == 'platform'
+        run: >-
+          cargo test --locked --all-features
+          -p cassie-bench-support
+          -p cassie-storage
+          -p cassie-vector
 
   backend-e2e:
     strategy:

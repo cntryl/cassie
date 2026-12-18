@@ -63,8 +63,12 @@ python3 tools/database_schema_setup.py --image "$CASSIE_IMAGE"
 ```
 
 GitHub Actions uses `ubuntu-24.04-arm` and the Rust 1.100.0 toolchain pinned in
-`rust-toolchain.toml`. Bench Smoke (`bench-smoke.yml`) compiles workspace bench targets on relevant pull requests;
-manual dispatch also runs registered timed and product smoke owners.
+`rust-toolchain.toml`. Bench Smoke (`bench-smoke.yml`) checks the shared registry once,
+then compiles three groups in parallel on ARM64. `cassie-e2e` and
+`cassie-engine` each have a job. A third job covers the rest of the workspace,
+including new crates and default library and binary harnesses. Manual runs
+also execute each group's registered timed and product benchmarks at the
+smoke profile. Artifact names include the group, run and attempt.
 
 | Workflow | Profiles | Trigger |
 | --- | --- | --- |

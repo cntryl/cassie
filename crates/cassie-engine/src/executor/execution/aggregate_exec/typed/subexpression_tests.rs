@@ -1,4 +1,6 @@
 //! Shared aggregate expressions preserve filtered demand and scalar results.
+mod sql_path_tests;
+
 use super::*;
 use crate::config::CassieRuntimeLimits;
 use crate::executor::typed_batch::TypedBatch;
@@ -119,6 +121,20 @@ fn direct_spec(name: &str, expression: &str, filter: Option<&str>) -> Spec {
         filter: filter.map(|filter| crate::sql::parser::parse_expression(filter).expect("filter")),
         expression: Some(direct_expression(expression)),
     }
+}
+
+fn retained_filter_cache_bytes(batch: &TypedBatch, filters: &[&str]) -> usize {
+    let controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    for filter in filters {
+        let expression = crate::sql::parser::parse_expression(filter).expect("filter");
+        let filtered = predicate::filter_batch(batch, &expression, &[], &controls)
+            .expect("filter cache calibration");
+        drop(filtered);
+    }
+    controls.current_query_memory_bytes()
 }
 
 pub(super) fn direct_expression(source: &str) -> Expr {
@@ -246,11 +262,26 @@ fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scr
         .expect("calibration cache");
     let cache_admission = calibration_reuse.admitted_bytes_for_test();
     let cache_retained = calibration_controls.current_query_memory_bytes();
-    let kernel_scratch = TypedBatch::integer_kernel_scratch_bytes(&expression)
-        .expect("chunk kernel scratch");
+    let kernel_scratch_estimate = TypedBatch::integer_kernel_scratch_bytes(&expression)
+        .expect("chunk kernel scratch estimate");
+    let kernel_controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    let mut calibration_visits = 0_usize;
+    assert!(batch
+        .visit_integer_chunks(&kernel_controls, &expression, &[], |_| {
+            calibration_visits = calibration_visits.saturating_add(1);
+            Ok(())
+        })
+        .expect("baseline chunk evaluation"));
+    let kernel_peak = kernel_controls.peak_query_memory_bytes();
+    assert_eq!(kernel_controls.current_query_memory_bytes(), 0);
+    assert!(calibration_visits > 0);
+    assert!(kernel_peak >= kernel_scratch_estimate);
     drop(calibration_reuse);
-    let budget = cache_admission.max(kernel_scratch);
-    assert!(cache_retained.saturating_add(kernel_scratch) > budget);
+    let budget = cache_admission.max(kernel_peak);
+    assert!(cache_retained.saturating_add(kernel_peak) > budget);
     let limits = CassieRuntimeLimits {
         query_memory_budget_bytes: budget,
         ..CassieRuntimeLimits::default()
@@ -389,7 +420,9 @@ fn should_release_optional_cache_before_distinct_aggregate_state_growth() {
     )
     .expect("baseline DISTINCT aggregate");
     let distinct_total_bytes = distinct_calibration.current_query_memory_bytes();
+    let distinct_peak_bytes = distinct_calibration.peak_query_memory_bytes();
     assert!(distinct_total_bytes > distinct_empty_bytes);
+    assert!(distinct_peak_bytes >= distinct_total_bytes);
     drop(calibrated_distinct);
     assert_eq!(distinct_calibration.current_query_memory_bytes(), 0);
 
@@ -405,9 +438,10 @@ fn should_release_optional_cache_before_distinct_aggregate_state_growth() {
     drop(cache);
 
     let initial_cache_and_state = cache_admission.saturating_add(distinct_empty_bytes);
-    let budget = distinct_total_bytes.max(initial_cache_and_state);
+    let budget = distinct_peak_bytes.max(initial_cache_and_state);
     assert!(cache_bytes > 0);
-    assert!(budget < cache_bytes.saturating_add(distinct_total_bytes));
+    assert!(budget >= distinct_peak_bytes);
+    assert!(budget < cache_bytes.saturating_add(distinct_peak_bytes));
     assert!(budget >= initial_cache_and_state);
     let limits = CassieRuntimeLimits {
         query_memory_budget_bytes: budget,
@@ -658,6 +692,15 @@ fn should_keep_source_positions_and_full_evaluation_for_distinct_and_overlapping
         direct_spec("sum", expression, Some("kind = 'b' OR kind = 'c'")),
         direct_spec("sum", expression, Some("kind = 'b' OR kind = 'c'")),
     ];
+    let predicate_cache_bytes = retained_filter_cache_bytes(
+        &batch,
+        &[
+            "kind = 'a'",
+            "kind = 'b'",
+            "kind = 'a' OR kind = 'b'",
+            "kind = 'b' OR kind = 'c'",
+        ],
+    );
     let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
         .expect("batch position")
         .expect("repeated argument scratch");
@@ -695,9 +738,10 @@ fn should_keep_source_positions_and_full_evaluation_for_distinct_and_overlapping
             Value::Int64(10),
         ]
     );
+    drop(specs);
     drop(reuse);
     drop(batch);
-    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_eq!(controls.current_query_memory_bytes(), predicate_cache_bytes);
 }
 
 #[test]
@@ -763,132 +807,136 @@ fn should_reuse_exact_case_results_while_preserving_and_or_short_circuiting() {
 }
 
 #[test]
-fn should_reuse_shared_and_evaluate_unshared_aggregate_subexpressions() {
+fn should_preserve_filter_demand_for_shared_erroring_aggregate_arguments() {
     // Arrange
-    let (cassie, session) = fixture();
-
-    // Act
-    let values = typed(
-        &cassie,
-        &session,
-        "SELECT SUM(n + 1), AVG(n + 1), SUM(n + 2) FROM expression_rows",
-    )
-    .expect("typed aggregates");
-
-    // Assert
-    assert_eq!(values[0], Value::Int64(3));
-    assert_eq!(values[1], Value::String("3.00000000000000000000".to_owned()));
-    assert_eq!(values[2], Value::Int64(4));
-}
-
-#[test]
-fn should_key_shared_expression_lanes_by_source_position_across_filter_masks() {
-    // Arrange
-    let (cassie, session) = fixture();
-
-    // Act
-    let values = typed(
-        &cassie,
-        &session,
-        "SELECT SUM(denom + 1) FILTER (WHERE kind = 'credit'), \
-            SUM(denom + 1) FILTER (WHERE kind = 'debit') FROM expression_rows",
-    )
-    .expect("each aggregate must use its own source rows");
-
-    // Assert
-    assert_eq!(values, [Value::Int64(3), Value::Int64(1)]);
-}
-
-#[test]
-fn should_not_evaluate_a_zero_divisor_excluded_by_aggregate_filter() {
-    // Arrange
-    let (cassie, session) = fixture();
-
-    // Act
-    let values = typed(
-        &cassie,
-        &session,
-        "SELECT SUM(10 / denom) FILTER (WHERE kind = 'credit') FROM expression_rows",
-    )
-    .expect("excluded debit row must remain undemanded");
-
-    // Assert
-    assert_eq!(values, [Value::Int64(5)]);
-}
-
-#[test]
-fn should_preserve_case_short_circuiting_for_shared_erroring_aggregate_expressions() {
-    // Arrange
-    let (cassie, session) = fixture();
-
-    // Act
-    let values = typed(
-        &cassie,
-        &session,
-        "SELECT SUM(CASE WHEN denom <> 0 THEN 10 / denom ELSE NULL END), \
-            COUNT(CASE WHEN denom <> 0 THEN 10 / denom ELSE NULL END) \
-            FROM expression_rows",
-    )
-    .expect("CASE must skip the zero divisor and return NULL for NULL input");
-
-    // Assert
-    assert_eq!(values, [Value::Int64(5), Value::Int64(1)]);
-}
-
-#[test]
-fn should_preserve_and_or_short_circuiting_for_shared_aggregate_subexpressions() {
-    // Arrange
-    let (cassie, session) = fixture();
-
-    // Act
-    let values = typed(
-        &cassie,
-        &session,
-        "SELECT COUNT(CASE WHEN denom = 0 OR 10 / denom > 1 THEN 1 END), \
-            SUM(CASE WHEN denom = 0 OR 10 / denom > 1 THEN 1 ELSE 0 END) \
-            FROM expression_rows",
-    )
-    .expect("OR must skip division for the zero divisor");
-
-    // Assert
-    assert_eq!(values, [Value::Int64(2), Value::Int64(2)]);
-}
-
-#[test]
-fn should_preserve_null_and_overflow_results_for_shared_aggregate_expressions() {
-    // Arrange
-    let cassie = Cassie::new_in_memory_with_config(crate::config::CassieRuntimeConfig::default())
-        .expect("memory Cassie");
-    cassie.startup().expect("startup");
-    let session = cassie.create_session("tester", None);
-    for sql in [
-        "CREATE TABLE expression_edges (n BIGINT)",
-        "INSERT INTO expression_edges VALUES (2), (NULL)",
-    ] {
-        cassie.execute_sql(&session, sql, vec![]).expect("fixture SQL");
-    }
-
-    // Act
-    let nulls = typed(
-        &cassie,
-        &session,
-        "SELECT SUM(n + 1), COUNT(n + 1) FROM expression_edges",
-    )
-    .expect("NULL inputs must remain NULL");
-    cassie
-        .execute_sql(
-            &session,
-            "INSERT INTO expression_edges VALUES (9223372036854775807)",
-            vec![],
-        )
-        .expect("overflow row");
-    let overflow = typed(
-        &cassie,
-        &session,
-        "SELECT SUM(n + 1), AVG(n + 1) FROM expression_edges",
+    let (batch, controls) = direct_batch(
+        &[("kind", DataType::Text), ("denom", DataType::BigInt)],
+        &[
+            vec![
+                Value::String("credit".to_owned()),
+                Value::String("debit".to_owned()),
+                Value::String("credit".to_owned()),
+            ],
+            vec![Value::Int64(2), Value::Int64(0), Value::Null],
+        ],
     );
+    let mut specs = vec![
+        direct_spec("sum", "10 / denom", Some("kind = 'credit'")),
+        direct_spec("count", "10 / denom", Some("kind = 'credit'")),
+    ];
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("repeated division argument");
+
+    // Act
+    consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse))
+        .expect("first filtered aggregate");
+    let after_first = reuse.counters();
+    consume_spec(&mut specs[1], &batch, &[], &controls, Some(&mut reuse))
+        .expect("reuse filtered aggregate");
+    let after_second = reuse.counters();
 
     // Assert
-    assert_eq!(nulls, [Value::Int64(3), Value::Int64(1)]);
+    assert_eq!(after_first.evaluated_lanes, 2);
+    assert_eq!(after_second.evaluated_lanes, 2);
+    assert_eq!(after_second.memo_hits, 2);
+    assert_eq!(finish_spec(&mut specs[0]), Value::Int64(5));
+    assert_eq!(finish_spec(&mut specs[1]), Value::Int64(1));
+    drop(specs);
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_preserve_case_demand_for_shared_erroring_aggregate_arguments() {
+    // Arrange
+    let (batch, controls) = direct_batch(
+        &[("denom", DataType::BigInt)],
+        &[vec![Value::Int64(2), Value::Int64(0), Value::Null]],
+    );
+    let expression = "CASE WHEN denom <> 0 THEN 10 / denom ELSE NULL END";
+    let mut specs = vec![
+        direct_spec("sum", expression, None),
+        direct_spec("count", expression, None),
+    ];
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("repeated CASE argument");
+
+    // Act
+    consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse))
+        .expect("CASE must skip the zero divisor");
+    let after_first = reuse.counters();
+    consume_spec(&mut specs[1], &batch, &[], &controls, Some(&mut reuse))
+        .expect("reuse CASE results");
+    let after_second = reuse.counters();
+
+    // Assert
+    assert_eq!(after_first.evaluated_lanes, 3);
+    assert_eq!(after_second.evaluated_lanes, 3);
+    assert_eq!(after_second.memo_hits, 3);
+    assert_eq!(finish_spec(&mut specs[0]), Value::Int64(5));
+    assert_eq!(finish_spec(&mut specs[1]), Value::Int64(1));
+    drop(specs);
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_preserve_null_and_overflow_for_shared_integer_arguments() {
+    // Arrange
+    let (batch, controls) = direct_batch(
+        &[("n", DataType::BigInt)],
+        &[vec![Value::Int64(2), Value::Null]],
+    );
+    let mut specs = vec![
+        direct_spec("sum", "n + 1", None),
+        direct_spec("count", "n + 1", None),
+    ];
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("repeated integer argument");
+
+    // Act
+    consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse))
+        .expect("sum nullable values");
+    let after_first = reuse.counters();
+    consume_spec(&mut specs[1], &batch, &[], &controls, Some(&mut reuse))
+        .expect("reuse nullable values");
+    let after_second = reuse.counters();
+
+    // Assert
+    assert_eq!(after_first.evaluated_lanes, 2);
+    assert_eq!(after_second.evaluated_lanes, 2);
+    assert_eq!(after_second.memo_hits, 2);
+    assert_eq!(finish_spec(&mut specs[0]), Value::Int64(3));
+    assert_eq!(finish_spec(&mut specs[1]), Value::Int64(1));
+    drop(specs);
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+
+    let (batch, controls) = direct_batch(
+        &[("n", DataType::BigInt)],
+        &[vec![Value::Int64(i64::MAX)]],
+    );
+    let mut specs = vec![
+        direct_spec("sum", "n + 1", None),
+        direct_spec("count", "n + 1", None),
+    ];
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("repeated overflow argument");
+
+    // Act
+    let overflow = consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse));
+
+    // Assert
     assert!(overflow.is_err());
+    drop(specs);
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }

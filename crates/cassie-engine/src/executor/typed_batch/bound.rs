@@ -7,6 +7,7 @@
 //! and a reference that cannot resolve, keeps its interpreter node, so the
 //! answer, including a lazy error that no lane may ever raise, is the same.
 
+use std::collections::HashMap;
 use std::mem::size_of;
 
 use super::column::Slot;
@@ -84,6 +85,12 @@ pub(super) enum Bound<'a> {
         negated: bool,
     },
     Not(Box<Self>),
+    /// A native subtree shared by aggregate expressions, memoized only when
+    /// evaluation demands the node for a source position.
+    Memo {
+        id: usize,
+        inner: Box<Self>,
+    },
     Interpret {
         expr: &'a Expr,
         params: &'a [Value],
@@ -204,13 +211,30 @@ impl<'a> Bound<'a> {
         params: &'a [Value],
         prepared: &'a Prepared,
     ) -> Self {
+        Self::bind_with_reuse(expr, batch, params, prepared, None)
+    }
+
+    pub(super) fn bind_with_reuse(
+        expr: &'a Expr,
+        batch: &'a TypedBatch,
+        params: &'a [Value],
+        prepared: &'a Prepared,
+        reuse: Option<&HashMap<String, usize>>,
+    ) -> Self {
         let interpret = || Self::Interpret {
             expr,
             params,
             prepared,
         };
-        let child = |expr| Box::new(Self::bind(expr, batch, params, prepared));
-        match expr {
+        let child = |expr| Box::new(Self::bind_with_reuse(expr, batch, params, prepared, reuse));
+        // A reused lane tree must not precompute dictionary entries outside
+        // the aggregate FILTER or CASE/boolean demand that reaches this node.
+        let dictionary_limit = if reuse.is_some() {
+            0
+        } else {
+            table_limit(batch)
+        };
+        let bound = match expr {
             Expr::Column(name) => prepared
                 .column(expr)
                 .or_else(|| batch.column_index(name))
@@ -253,7 +277,7 @@ impl<'a> Bound<'a> {
                 right: child(right),
             },
             Expr::Binary { left, op, right } => {
-                Self::fuse(op, table_limit(batch), *child(left), *child(right))
+                Self::fuse(op, dictionary_limit, *child(left), *child(right))
             }
             Expr::Case {
                 operand: None,
@@ -264,8 +288,8 @@ impl<'a> Bound<'a> {
                     .iter()
                     .map(|(condition, value)| {
                         (
-                            Self::bind(condition, batch, params, prepared),
-                            Self::bind(value, batch, params, prepared),
+                            Self::bind_with_reuse(condition, batch, params, prepared, reuse),
+                            Self::bind_with_reuse(value, batch, params, prepared, reuse),
                         )
                     })
                     .collect(),
@@ -277,7 +301,7 @@ impl<'a> Bound<'a> {
                 negated,
             } => match *child(probe) {
                 Self::Lanes(lanes) => {
-                    match table(&lanes, table_limit(batch), |entry| {
+                    match table(&lanes, dictionary_limit, |entry| {
                         super::native_scalar::in_list(entry, values, *negated)
                     }) {
                         Some((results, nulls)) => Self::table_node(lanes, results, nulls),
@@ -295,6 +319,124 @@ impl<'a> Bound<'a> {
                 },
             },
             _ => interpret(),
+        };
+        let id = reuse.and_then(|reuse| memo_key(expr).and_then(|key| reuse.get(&key).copied()));
+        if let Some(id) = id {
+            Self::Memo {
+                id,
+                inner: Box::new(bound),
+            }
+        } else {
+            bound
+        }
+    }
+
+    pub(super) fn eval(&self, batch: &'a TypedBatch, lane: usize) -> Result<Cell<'a>, QueryError> {
+        self.eval_with_reuse(batch, lane, &mut [])
+    }
+
+    pub(super) fn eval_with_reuse(
+        &self,
+        batch: &'a TypedBatch,
+        lane: usize,
+        reuse: &mut [Vec<Option<Cell<'static>>>],
+    ) -> Result<Cell<'a>, QueryError> {
+        match self {
+            Self::Column(index) => batch.cell(*index, lane),
+            Self::Lanes(lanes) => lanes.cell(batch.position(lane)?),
+            Self::Pair(pair) => {
+                let position = batch.position(lane)?;
+                native_operator(
+                    pair.op,
+                    pair.left.read(position)?,
+                    pair.right.read(position)?,
+                )
+            }
+            Self::Table {
+                lanes,
+                results,
+                nulls,
+                ..
+            } => match lanes.slot(batch.position(lane)?) {
+                Slot::Code(code) => results.get(code).copied(),
+                Slot::Null => Some(*nulls),
+                Slot::Outside => None,
+            }
+            .ok_or_else(|| QueryError::General("dictionary table is missing an entry".to_owned())),
+            Self::Constant(cell) => Ok(*cell),
+            Self::Binary { op, left, right } => {
+                let left = left.eval_with_reuse(batch, lane, reuse)?;
+                let right = right.eval_with_reuse(batch, lane, reuse)?;
+                native_operator(op, left, right)
+            }
+            Self::Logical { op, left, right } => {
+                let left = left.eval_with_reuse(batch, lane, reuse)?;
+                // As the scalar evaluator does, a deciding left operand skips the right one.
+                if truth(left)? == Some(matches!(op, BinaryOp::Or)) {
+                    return Ok(left);
+                }
+                let right = right.eval_with_reuse(batch, lane, reuse)?;
+                native_binary(op, left, right)
+            }
+            Self::Case {
+                branches,
+                otherwise,
+            } => {
+                for (condition, value) in branches {
+                    if truth(condition.eval_with_reuse(batch, lane, reuse)?)? == Some(true) {
+                        return value.eval_with_reuse(batch, lane, reuse);
+                    }
+                }
+                otherwise.as_deref().map_or(Ok(Cell::Null), |value| {
+                    value.eval_with_reuse(batch, lane, reuse)
+                })
+            }
+            Self::InList {
+                probe,
+                values,
+                negated,
+            } => super::native_scalar::in_list(
+                probe.eval_with_reuse(batch, lane, reuse)?,
+                values,
+                *negated,
+            ),
+            Self::IsNull { operand, negated } => Ok(Cell::Boolean(
+                is_null(operand.eval_with_reuse(batch, lane, reuse)?) != *negated,
+            )),
+            Self::Not(operand) => Ok(truth(operand.eval_with_reuse(batch, lane, reuse)?)?
+                .map_or(Cell::Null, |value| Cell::Boolean(!value))),
+            Self::Memo { id, inner } => {
+                let position = batch.position(lane)?;
+                if let Some(value) = reuse
+                    .get(*id)
+                    .and_then(|values| values.get(position))
+                    .and_then(Option::as_ref)
+                {
+                    return Ok(*value);
+                }
+                let value = inner.eval_with_reuse(batch, lane, reuse)?;
+                let cached = match value {
+                    Cell::Null => Some(Cell::Null),
+                    Cell::Integer(value) => Some(Cell::Integer(value)),
+                    Cell::Float(value) => Some(Cell::Float(value)),
+                    Cell::Boolean(value) => Some(Cell::Boolean(value)),
+                    Cell::Text(_) | Cell::Scalar(_) => None,
+                };
+                if let (Some(slot), Some(cached)) = (
+                    reuse
+                        .get_mut(*id)
+                        .and_then(|values| values.get_mut(position)),
+                    cached,
+                ) {
+                    *slot = Some(cached);
+                }
+                Ok(value)
+            }
+            Self::Interpret {
+                expr,
+                params,
+                prepared,
+            } => native_value_with_date_literals(batch, lane, expr, params, prepared),
         }
     }
 
@@ -374,72 +516,66 @@ impl<'a> Bound<'a> {
         Self::Pair(Box::new(Pair { op, left, right }))
     }
 
-    pub(super) fn eval(&self, batch: &'a TypedBatch, lane: usize) -> Result<Cell<'a>, QueryError> {
-        match self {
-            Self::Column(index) => batch.cell(*index, lane),
-            Self::Lanes(lanes) => lanes.cell(batch.position(lane)?),
-            Self::Pair(pair) => {
-                let position = batch.position(lane)?;
-                native_operator(
-                    pair.op,
-                    pair.left.read(position)?,
-                    pair.right.read(position)?,
-                )
-            }
-            Self::Table {
-                lanes,
-                results,
-                nulls,
-                ..
-            } => match lanes.slot(batch.position(lane)?) {
-                Slot::Code(code) => results.get(code).copied(),
-                Slot::Null => Some(*nulls),
-                Slot::Outside => None,
-            }
-            .ok_or_else(|| QueryError::General("dictionary table is missing an entry".to_owned())),
-            Self::Constant(cell) => Ok(*cell),
-            Self::Binary { op, left, right } => {
-                let left = left.eval(batch, lane)?;
-                let right = right.eval(batch, lane)?;
-                native_operator(op, left, right)
-            }
-            Self::Logical { op, left, right } => {
-                let left = left.eval(batch, lane)?;
-                // As the scalar evaluator does, a deciding left operand skips the right one.
-                if truth(left)? == Some(matches!(op, BinaryOp::Or)) {
-                    return Ok(left);
-                }
-                let right = right.eval(batch, lane)?;
-                native_binary(op, left, right)
-            }
-            Self::Case {
-                branches,
-                otherwise,
-            } => {
-                for (condition, value) in branches {
-                    if truth(condition.eval(batch, lane)?)? == Some(true) {
-                        return value.eval(batch, lane);
-                    }
-                }
-                otherwise
-                    .as_deref()
-                    .map_or(Ok(Cell::Null), |value| value.eval(batch, lane))
-            }
-            Self::InList {
-                probe,
-                values,
-                negated,
-            } => super::native_scalar::in_list(probe.eval(batch, lane)?, values, *negated),
-            Self::IsNull { operand, negated } => Ok(Cell::Boolean(
-                is_null(operand.eval(batch, lane)?) != *negated,
-            )),
-            Self::Not(operand) => Ok(truth(operand.eval(batch, lane)?)?
-                .map_or(Cell::Null, |value| Cell::Boolean(!value))),
-            Self::Interpret {
-                expr,
-                params,
-                prepared,
-            } => native_value_with_date_literals(batch, lane, expr, params, prepared),
+}
+
+/// Whether a side-effect-free native form can be represented by a structural cache key.
+pub(super) fn memo_eligible(expr: &Expr) -> bool {
+    match expr {
+        Expr::Column(_)
+        | Expr::Param(_)
+        | Expr::StringLiteral(_)
+        | Expr::NumberLiteral(_)
+        | Expr::IntegerLiteral(_)
+        | Expr::BoolLiteral(_)
+        | Expr::Null => true,
+        Expr::Binary { left, right, .. } => memo_eligible(left) && memo_eligible(right),
+        Expr::Case {
+            operand: None,
+            branches,
+            else_expr,
+        } => {
+            branches
+                .iter()
+                .all(|(condition, value)| memo_eligible(condition) && memo_eligible(value))
+                && else_expr.as_deref().is_none_or(memo_eligible)
         }
+        Expr::IsNull { expr, .. } | Expr::Not { expr } => memo_eligible(expr),
+        _ => false,
     }
+}
+
+/// Whether this node does work whose result can be shared across aggregate specs.
+pub(super) fn memo_candidate(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Binary { .. } | Expr::Case { .. } | Expr::IsNull { .. } | Expr::Not { .. }
+    ) && memo_eligible(expr)
+}
+
+struct DebugLength(usize);
+
+impl std::fmt::Write for DebugLength {
+    fn write_str(&mut self, value: &str) -> std::fmt::Result {
+        self.0 = self.0.checked_add(value.len()).ok_or(std::fmt::Error)?;
+        Ok(())
+    }
+}
+
+/// Exact key length without allocating, for pre-admitting the reuse plan.
+pub(super) fn memo_key_len(expr: &Expr) -> Option<usize> {
+    if !memo_candidate(expr) {
+        return None;
+    }
+    let mut length = DebugLength(0);
+    std::fmt::write(&mut length, format_args!("{expr:?}")).ok()?;
+    Some(length.0)
+}
+
+/// A structural key for the side-effect-free forms eligible for reuse.
+pub(super) fn memo_key(expr: &Expr) -> Option<String> {
+    let length = memo_key_len(expr)?;
+    let mut key = String::new();
+    key.try_reserve_exact(length).ok()?;
+    std::fmt::write(&mut key, format_args!("{expr:?}")).ok()?;
+    Some(key)
 }

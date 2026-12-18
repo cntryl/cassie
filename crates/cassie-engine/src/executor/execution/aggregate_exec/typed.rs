@@ -19,6 +19,7 @@ use crate::types::{DataType, Value};
 use std::mem::size_of;
 use std::sync::Arc;
 
+mod expression_reuse;
 mod group_key;
 mod grouped;
 mod having;
@@ -28,6 +29,8 @@ mod star;
 mod star_groups;
 mod vector_waves;
 mod workers;
+
+pub(super) use expression_reuse::ExpressionReuse;
 
 pub(in crate::executor::execution) use star::try_execute as try_execute_star;
 pub(in crate::executor::execution) use star_groups::try_execute as try_execute_star_groups;
@@ -195,6 +198,13 @@ fn invalid_input() -> QueryError {
     QueryError::General("invalid typed aggregate numeric input".to_owned())
 }
 
+fn query_memory_refusal(error: &QueryError) -> bool {
+    matches!(
+        error,
+        QueryError::Cassie(crate::app::CassieError::ResourceLimit(_))
+    )
+}
+
 fn consume(
     state: &mut State,
     column: Option<usize>,
@@ -216,15 +226,63 @@ fn consume_spec(
     batch: &TypedBatch,
     params: &[Value],
     controls: &QueryExecutionControls,
+    mut reuse: Option<&mut ExpressionReuse>,
 ) -> Result<(), QueryError> {
     let filtered;
     let input = if let Some(filter) = spec.filter.as_ref() {
-        filtered = predicate::filter_batch(batch, filter, params, controls)?;
+        filtered = match predicate::filter_batch(batch, filter, params, controls) {
+            Ok(filtered) => filtered,
+            Err(error) if query_memory_refusal(&error) && reuse.is_some() => {
+                if let Some(reuse) = reuse.as_deref_mut() {
+                    reuse.disable();
+                }
+                predicate::filter_batch(batch, filter, params, controls)?
+            }
+            Err(error) => return Err(error),
+        };
         &filtered
     } else {
         batch
     };
     if let Some(expression) = spec.expression.as_ref() {
+        let can_reuse = if spec.distinct.is_none() && !controls.pauses_aggregate_input() {
+            reuse.as_deref_mut().is_some_and(|reuse| {
+                match reuse.contains_shared_node(expression) {
+                    Ok(contains) => contains,
+                    Err(()) => {
+                        reuse.disable();
+                        false
+                    }
+                }
+            })
+        } else {
+            false
+        };
+        if can_reuse {
+            let (state, distinct) = (&mut spec.state, &mut spec.distinct);
+            let reuse = reuse.as_deref_mut().expect("shared expression cache");
+            match input.visit_native_reusing(
+                controls,
+                expression,
+                params,
+                &reuse.ids,
+                &mut reuse.values,
+                |lane, cell| {
+                    check_lane_controls(controls, lane)?;
+                    if let Some(distinct) = distinct.as_mut() {
+                        if !distinct.insert(cell, controls)? {
+                            return Ok(());
+                        }
+                    }
+                    state.update(cell)?;
+                    controls.aggregate_input_retained()?;
+                    check_lane_controls(controls, lane.saturating_add(1))
+                },
+            )? {
+                return check_controls(controls);
+            }
+            reuse.disable();
+        }
         if spec.distinct.is_none()
             && !controls.pauses_aggregate_input()
             && consume_expression_chunks(&mut spec.state, input, expression, params, controls)?
@@ -832,3 +890,6 @@ mod null_safe_tests;
 
 #[cfg(test)]
 mod vector_tests;
+
+#[cfg(test)]
+mod subexpression_tests;

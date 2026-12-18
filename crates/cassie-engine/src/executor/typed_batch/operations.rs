@@ -260,6 +260,73 @@ impl TypedBatch {
         Ok(true)
     }
 
+    /// Key for a side-effect-free native subtree eligible for shared reuse.
+    pub(crate) fn reusable_expression_key(expr: &Expr) -> Option<String> {
+        bound::memo_key(expr)
+    }
+
+    /// Exact byte length of a reusable key, without allocating it.
+    pub(crate) fn reusable_expression_key_len(expr: &Expr) -> Option<usize> {
+        bound::memo_key_len(expr)
+    }
+
+    /// Whether `expr` has a side-effect-free native shape that can be keyed for reuse.
+    pub(crate) fn has_reusable_expression_shape(expr: &Expr) -> bool {
+        bound::memo_candidate(expr)
+    }
+
+    /// Native lane visitor that uses demand-driven results shared by aggregate
+    /// expressions in the same input batch. Cache slots are indexed by the
+    /// original source position, so filtered views can safely reuse them.
+    /// Returns `Ok(false)` without visiting when the shape or mandatory bound
+    /// admission is unavailable. Errors from `visit` propagate after the lanes
+    /// already visited; callers must not replay those lanes through a fallback.
+    pub(crate) fn visit_native_reusing(
+        &self,
+        controls: &QueryExecutionControls,
+        expr: &Expr,
+        params: &[Value],
+        reuse_ids: &HashMap<String, usize>,
+        reuse_values: &mut [Vec<Option<Cell<'static>>>],
+        mut visit: impl FnMut(usize, Cell<'_>) -> Result<(), QueryError>,
+    ) -> Result<bool, QueryError> {
+        if capability::expression(expr, self.schema(), params) != Capability::NativeTyped {
+            return Ok(false);
+        }
+        let (date_literals, literal_memory) = match prepared_date_literals(controls, expr, self, true)
+        {
+            Ok(prepared) => prepared,
+            Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(_))) => {
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
+        if self.len() > 0 {
+            let bound_memory = match bound::admit(controls, expr) {
+                Ok(memory) => memory,
+                Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(_))) => {
+                    return Ok(false);
+                }
+                Err(error) => return Err(error),
+            };
+            let bound = Bound::bind_with_reuse(
+                expr,
+                self,
+                params,
+                &date_literals,
+                Some(reuse_ids),
+            );
+            for lane in 0..self.len() {
+                visit(lane, bound.eval_with_reuse(self, lane, reuse_values)?)?;
+            }
+            drop(bound);
+            drop(bound_memory);
+        }
+        drop(date_literals);
+        drop(literal_memory);
+        Ok(true)
+    }
+
     /// [`Self::visit_native`] for a consumer that only needs the integers: an
     /// expression whose shape has a chunked form is answered a chunk of lanes
     /// at a time and `visit` gets each chunk, in lane order. Any lane

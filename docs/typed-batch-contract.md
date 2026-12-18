@@ -348,9 +348,28 @@ follow the scalar oracle, and the lanes, validity and selection vectors those
 kernels need already exist. The slice order, each with its own measured
 instruction-count and differential evidence:
 
-1. Evaluate each distinct subexpression of an aggregate list once per batch
-   into a scratch column, so six aggregates share one `account_kind` compare
-   and one `debit - credit` per lane.
+1. Reuse repeated, eligible native subexpressions across aggregate specs in
+   one input batch. A cache entry is keyed by the underlying source position
+   (`TypedBatch::position`), not by a filtered view's local lane. Fill an entry
+   only when the current expression evaluation demands that subtree for that
+   source lane; do not pre-evaluate a union of aggregate FILTER selections or
+   fill a whole scratch column eagerly. Process specs in their existing order,
+   apply each aggregate FILTER before its argument, and preserve lane order.
+   The reused lane path also disables eager dictionary-table binding so it
+   does not inspect entries outside that filtered demand.
+   The existing bound evaluator remains responsible for CASE and AND/OR
+   short-circuiting, NULLs and lazy arithmetic errors. A subtree that raises an
+   error still raises it at its first demanded use; an excluded or unchosen
+   lane is never evaluated for cache population. Retain only borrow-free
+   primitive result cells; other carriers are evaluated normally and are not
+   stored. Unsupported or interpreted shapes are left on the existing
+   evaluator. Admit the optional cache's full scratch before allocating it and
+   keep that reservation for only the input batch it covers. If admission or
+   cache allocation is unavailable, discard reuse scratch and evaluate with
+   the existing path without failing solely because of the optimization. No
+   cached value crosses a batch boundary.
+   This allows six aggregates to share one `account_kind` compare and one
+   `debit - credit` per demanded source lane.
 2. Compile bound trees to flat kernel programs over whole columns and
    selection vectors (compare, integer arithmetic with overflow checks,
    boolean masks, CASE as a mask select), chunked over 1,024 lanes, with the

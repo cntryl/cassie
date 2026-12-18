@@ -2,7 +2,6 @@ use cassie_core::request::accounted::Accounted as StorageAccounted;
 use std::mem::size_of;
 use std::sync::Arc;
 
-use super::validity::Validity;
 use super::{
     check_cancellation, check_controls, check_lane_controls, invalid, owner_bytes, QueryError,
 };
@@ -10,6 +9,7 @@ use crate::executor::retained_memory::{add, data_type_clone_bytes, mul, value_cl
 use crate::runtime::accounted::Accounted;
 use crate::runtime::QueryExecutionControls;
 use crate::types::{DataType, Value};
+use cassie_executor::validity::Validity;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Column(Arc<Accounted<ColumnData>>);

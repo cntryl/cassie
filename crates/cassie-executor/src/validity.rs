@@ -1,14 +1,15 @@
-use crate::types::Value;
+use cassie_core::types::Value;
 
 #[derive(Debug)]
-pub(crate) enum Validity {
+pub enum Validity {
     AllValid,
     AllNull,
     Bitmap(Vec<u64>),
 }
 
 impl Validity {
-    pub(super) fn from_values(values: &[Value]) -> Self {
+    #[must_use]
+    pub fn from_values(values: &[Value]) -> Self {
         if values.iter().all(Value::is_null) {
             return Self::AllNull;
         }
@@ -24,7 +25,10 @@ impl Validity {
         Self::Bitmap(words)
     }
 
-    pub(super) fn is_valid(&self, lane: usize) -> bool {
+    /// # Panics
+    /// Panics when a bitmap does not contain the requested lane.
+    #[must_use]
+    pub fn is_valid(&self, lane: usize) -> bool {
         match self {
             Self::AllValid => true,
             Self::AllNull => false,
@@ -38,7 +42,8 @@ impl Validity {
     ///
     /// Returns `None` when the word count does not match `len` or a bit at or
     /// beyond `len` is set.
-    pub(super) fn from_words(words: &[u64], len: usize) -> Option<Self> {
+    #[must_use]
+    pub fn from_words(words: &[u64], len: usize) -> Option<Self> {
         if words.len() != len.div_ceil(64) {
             return None;
         }
@@ -59,7 +64,8 @@ impl Validity {
         })
     }
 
-    pub(super) fn from_flags(flags: &[bool]) -> Self {
+    #[must_use]
+    pub fn from_flags(flags: &[bool]) -> Self {
         if flags.iter().all(|valid| *valid) {
             return Self::AllValid;
         }

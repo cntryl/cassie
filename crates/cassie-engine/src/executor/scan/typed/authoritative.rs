@@ -13,7 +13,6 @@ use super::{
 };
 use crate::app::StagedRowSet;
 use crate::executor::retained_memory::{add, mul, value_clone_bytes};
-use crate::executor::typed_batch::column_vector_eligibility::type_eligibility;
 use crate::executor::typed_batch::{Column, TypedBatch};
 use crate::midge::adapter::{
     identity_lanes, ColumnVectorBatch, ColumnVectorOutput, ColumnVectorReader,
@@ -21,6 +20,7 @@ use crate::midge::adapter::{
 };
 use crate::types::lanes::RawLanes;
 use crate::types::row_identity::is_row_identity_column;
+use cassie_executor::column_vector_eligibility::type_eligibility;
 use std::mem::size_of;
 
 mod partitions;
@@ -58,7 +58,9 @@ pub(super) fn open(
         .iter()
         .filter(|(name, _)| !is_row_identity_column(name))
         .map(|(_, data_type)| data_type);
-    if type_eligibility(stored) != crate::executor::typed_batch::ColumnVectorEligibility::Eligible {
+    if type_eligibility(stored)
+        != cassie_executor::column_vector_eligibility::ColumnVectorEligibility::Eligible
+    {
         return Ok(None);
     }
     let requested = fields

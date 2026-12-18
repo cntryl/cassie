@@ -12,11 +12,11 @@
 //! value lanes). Document-shaped types (JSON, arrays, composites, domains,
 //! enums, vectors, bytea) keep the row path.
 
-use crate::types::DataType;
+use cassie_core::types::DataType;
 
 /// The outcome of the shared eligibility decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ColumnVectorEligibility {
+pub enum ColumnVectorEligibility {
     /// The table is not column-authoritative.
     NotApplicable,
     /// The scan reads vector batches.
@@ -27,7 +27,8 @@ pub(crate) enum ColumnVectorEligibility {
 
 impl ColumnVectorEligibility {
     /// The `column_vector=` EXPLAIN token.
-    pub(crate) fn token(&self) -> &'static str {
+    #[must_use]
+    pub fn token(&self) -> &'static str {
         match self {
             Self::NotApplicable => "not_applicable",
             Self::Eligible => "eligible",
@@ -36,7 +37,8 @@ impl ColumnVectorEligibility {
     }
 
     /// The `column_vector_reason=` EXPLAIN token.
-    pub(crate) fn reason(&self) -> &str {
+    #[must_use]
+    pub fn reason(&self) -> &str {
         match self {
             Self::NotApplicable => "not-column-authoritative",
             Self::Eligible => "none",
@@ -44,36 +46,43 @@ impl ColumnVectorEligibility {
         }
     }
 
-    pub(crate) fn unsupported_type(data_type: &DataType) -> Self {
+    #[must_use]
+    pub fn unsupported_type(data_type: &DataType) -> Self {
         Self::Fallback(format!(
             "column-vector-unsupported-type:{}",
             data_type.type_name()
         ))
     }
 
-    pub(crate) fn expression() -> Self {
+    #[must_use]
+    pub fn expression() -> Self {
         Self::Fallback("column-vector-unsupported-expression".to_owned())
     }
 
-    pub(crate) fn aggregate_shape() -> Self {
+    #[must_use]
+    pub fn aggregate_shape() -> Self {
         Self::Fallback("column-vector-unsupported-aggregate-shape".to_owned())
     }
 
-    pub(crate) fn transport_budget() -> Self {
+    #[must_use]
+    pub fn transport_budget() -> Self {
         Self::Fallback("column-vector-unsupported-transport-budget".to_owned())
     }
 
-    pub(crate) fn join() -> Self {
+    #[must_use]
+    pub fn join() -> Self {
         Self::Fallback("column-vector-unsupported-join".to_owned())
     }
 
-    pub(crate) fn covering_index() -> Self {
+    #[must_use]
+    pub fn covering_index() -> Self {
         Self::Fallback("column-vector-covering-column-index".to_owned())
     }
 }
 
 /// Whether a stored field of this type decodes into vector lanes.
-pub(crate) fn supports_type(data_type: &DataType) -> bool {
+#[must_use]
+pub fn supports_type(data_type: &DataType) -> bool {
     matches!(
         data_type,
         DataType::SmallInt
@@ -94,7 +103,8 @@ pub(crate) fn supports_type(data_type: &DataType) -> bool {
 }
 
 /// The first unsupported type among `types`, as an eligibility fallback.
-pub(crate) fn type_eligibility<'a>(
+#[must_use]
+pub fn type_eligibility<'a>(
     types: impl IntoIterator<Item = &'a DataType>,
 ) -> ColumnVectorEligibility {
     types

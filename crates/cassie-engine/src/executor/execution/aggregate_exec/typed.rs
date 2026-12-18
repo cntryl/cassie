@@ -362,20 +362,29 @@ fn consume_integer_lanes(
         return Ok(false);
     };
     match &mut spec.state {
-        State::Count(count) => lanes.try_for_each_valid(controls, |_| {
-            *count = count.checked_add(1).ok_or_else(count_overflow)?;
-            Ok(())
-        })?,
-        State::Sum { sum, seen } => lanes.try_for_each_valid(controls, |value| {
-            sum.add_int(value);
-            *seen = true;
-            Ok(())
-        })?,
-        State::Avg { sum, count } => lanes.try_for_each_valid(controls, |value| {
-            sum.add_int(value);
-            *count = count.checked_add(1).ok_or_else(count_overflow)?;
-            Ok(())
-        })?,
+        State::Count(count) => lanes.try_for_each_valid(
+            |lane| check_lane_controls(controls, lane),
+            |_| {
+                *count = count.checked_add(1).ok_or_else(count_overflow)?;
+                Ok(())
+            },
+        )?,
+        State::Sum { sum, seen } => lanes.try_for_each_valid(
+            |lane| check_lane_controls(controls, lane),
+            |value| {
+                sum.add_int(value);
+                *seen = true;
+                Ok(())
+            },
+        )?,
+        State::Avg { sum, count } => lanes.try_for_each_valid(
+            |lane| check_lane_controls(controls, lane),
+            |value| {
+                sum.add_int(value);
+                *count = count.checked_add(1).ok_or_else(count_overflow)?;
+                Ok(())
+            },
+        )?,
         State::Boolean(_) | State::MinMax { .. } => return Ok(false),
     }
     Ok(true)

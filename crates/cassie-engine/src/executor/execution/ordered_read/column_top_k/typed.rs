@@ -283,7 +283,7 @@ fn supported_scan_fields(schema: &CollectionSchema, fields: &[String]) -> bool {
     fields.iter().all(|name| {
         crate::types::row_identity::is_identity_reference(name, schema.declares_id())
             || declared_field_type(schema, name).is_some_and(|data_type| {
-                crate::executor::typed_batch::column_vector_eligibility::supports_type(&data_type)
+                cassie_executor::column_vector_eligibility::supports_type(&data_type)
             })
     })
 }

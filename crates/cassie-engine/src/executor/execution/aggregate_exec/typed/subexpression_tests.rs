@@ -68,8 +68,8 @@ fn direct_spec(name: &str, expression: &str, filter: Option<&str>) -> Spec {
         state: State::new(name).expect("aggregate state"),
         merge_safe: false,
         distinct: None,
-        filter: filter.map(|filter| crate::sql::parse_expression(filter).expect("filter")),
-        expression: Some(crate::sql::parse_expression(expression).expect("expression")),
+        filter: filter.map(|filter| crate::sql::parser::parse_expression(filter).expect("filter")),
+        expression: Some(crate::sql::parser::parse_expression(expression).expect("expression")),
     }
 }
 
@@ -92,7 +92,7 @@ fn direct_star_filter_spec(filter: &str) -> Spec {
         state: State::new("count").expect("aggregate state"),
         merge_safe: false,
         distinct: None,
-        filter: Some(crate::sql::parse_expression(filter).expect("filter")),
+        filter: Some(crate::sql::parser::parse_expression(filter).expect("filter")),
         expression: None,
     }
 }
@@ -158,7 +158,7 @@ fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scr
         direct_spec("sum", "n + 1", None),
         direct_spec("count", "n + 1", None),
     ];
-    let expression = crate::sql::parse_expression("n + 2").expect("expression");
+    let expression = crate::sql::parser::parse_expression("n + 2").expect("expression");
     let calibration_controls = QueryExecutionControls::from_limits(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -217,7 +217,7 @@ fn should_release_optional_cache_before_volatile_projection_without_replay() {
     let cache_admission = cache.admitted_bytes_for_test();
     drop(cache);
 
-    let expression = crate::sql::parse_expression("random()").expect("volatile expression");
+    let expression = crate::sql::parser::parse_expression("random()").expect("volatile expression");
     let projection = [SelectItem::Expr {
         expr: expression,
         alias: None,
@@ -402,7 +402,7 @@ fn should_release_optional_cache_before_non_native_filter_without_replay() {
             vec![Value::Int64(2), Value::Int64(9)],
         ],
     );
-    let filter = crate::sql::parse_expression(filter_text).expect("filter");
+    let filter = crate::sql::parser::parse_expression(filter_text).expect("filter");
     let filter_calibration = QueryExecutionControls::from_limits(
         &CassieRuntimeLimits::default(),
         Instant::now(),
@@ -520,7 +520,7 @@ fn should_reuse_dictionary_comparison_results_after_native_table_evaluation() {
                 .collect(),
         ],
     );
-    let expression = crate::sql::parse_expression("kind = 'credit'").expect("expression");
+    let expression = crate::sql::parser::parse_expression("kind = 'credit'").expect("expression");
     assert!(batch.native_uses_dictionary_table(&expression, &[]));
     let mut specs = vec![
         direct_spec("bool_and", "kind = 'credit'", None),

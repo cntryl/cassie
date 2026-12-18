@@ -203,7 +203,7 @@ pub(super) fn integer_kernel_scratch_bytes(expr: &Expr) -> Result<usize, QueryEr
         mul(node_count(expr), 2 * size_of::<Bound<'_>>())?,
         mul(table_nodes(expr), TABLE_ENTRIES * size_of::<Cell<'_>>())?,
     )?;
-    add(bound_bytes, mul(node_count(expr), NODE_BYTES)?)
+    Ok(add(bound_bytes, mul(node_count(expr), NODE_BYTES)?)?)
 }
 
 impl<'a> Bound<'a> {

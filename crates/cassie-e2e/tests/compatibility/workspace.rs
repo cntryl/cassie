@@ -42,8 +42,7 @@ fn should_keep_subsystems_independent_of_engine() {
         .map(|package| (package.name.as_str(), package))
         .collect();
 
-    // Act
-    for subsystem in [
+    let subsystems = [
         "cassie-binder",
         "cassie-catalog",
         "cassie-ddl",
@@ -53,7 +52,10 @@ fn should_keep_subsystems_independent_of_engine() {
         "cassie-mutations",
         "cassie-planner",
         "cassie-runtime",
-    ] {
+    ];
+
+    // Act
+    for subsystem in subsystems {
         let mut pending = vec![subsystem];
         let mut seen = HashSet::new();
         while let Some(name) = pending.pop() {
@@ -69,7 +71,15 @@ fn should_keep_subsystems_independent_of_engine() {
         }
 
         // Assert
-        for forbidden in ["cassie-engine", "cassie", "cassie-e2e"] {
+        for forbidden in ["cassie-engine", "cassie", "cassie-e2e"]
+            .into_iter()
+            .chain(subsystems)
+        {
+            if forbidden == subsystem
+                || (subsystem, forbidden) == ("cassie-binder", "cassie-catalog")
+            {
+                continue;
+            }
             assert!(
                 !seen.contains(forbidden),
                 "{subsystem} depends on {forbidden}"

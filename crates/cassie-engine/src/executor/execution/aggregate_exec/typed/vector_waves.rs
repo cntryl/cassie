@@ -73,7 +73,7 @@ pub(super) fn consume_ungrouped(
             |batches| filtered_batches(batches, predicate, params, controls, &rows),
             |filtered| {
                 for batch in &filtered {
-                    let mut reuse = ExpressionReuse::new(batch, specs, controls)?;
+                    let mut reuse = ExpressionReuse::new(batch, specs, params, controls)?;
                     for spec in &mut *specs {
                         consume_spec(spec, batch, params, controls, reuse.as_mut())?;
                     }

@@ -507,7 +507,7 @@ impl<'p> Star<'p> {
     ) -> Result<Option<Vec<BatchRow>>, QueryError> {
         let specs = &mut self.specs;
         let served = self.join.run(env, selected, &mut |batch| {
-            let mut reuse = ExpressionReuse::new(batch, specs, env.controls)?;
+            let mut reuse = ExpressionReuse::new(batch, specs, env.params, env.controls)?;
             for spec in specs.iter_mut() {
                 consume_spec(spec, batch, env.params, env.controls, reuse.as_mut())?;
             }

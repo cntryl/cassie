@@ -1,5 +1,7 @@
 //! Shared aggregate expressions preserve filtered demand and scalar results.
 use super::*;
+use crate::config::CassieRuntimeLimits;
+use crate::executor::typed_batch::TypedBatch;
 use std::time::Instant;
 
 fn fixture() -> (Cassie, CassieSession) {
@@ -41,6 +43,308 @@ fn typed(cassie: &Cassie, session: &CassieSession, sql: &str) -> Result<Vec<Valu
         .map_err(|error| error.to_string());
     assert_eq!(controls.current_query_memory_bytes(), 0);
     output
+}
+
+fn direct_batch(
+    schema: &[(&str, DataType)],
+    columns: &[Vec<Value>],
+) -> (TypedBatch, QueryExecutionControls) {
+    let controls =
+        QueryExecutionControls::from_limits(&CassieRuntimeLimits::default(), Instant::now());
+    let schema = schema
+        .iter()
+        .map(|(name, data_type)| ((*name).to_owned(), data_type.clone()))
+        .collect::<Vec<_>>();
+    let domain = columns.first().map_or(0, |values| values.len());
+    let batch =
+        TypedBatch::from_columns(&controls, &schema, columns, domain, None).expect("typed input");
+    (batch, controls)
+}
+
+fn direct_spec(name: &str, expression: &str, filter: Option<&str>) -> Spec {
+    Spec {
+        column: None,
+        name: name.to_owned(),
+        state: State::new(name).expect("aggregate state"),
+        merge_safe: false,
+        distinct: None,
+        filter: filter.map(|filter| crate::sql::parse_expression(filter).expect("filter")),
+        expression: Some(crate::sql::parse_expression(expression).expect("expression")),
+    }
+}
+
+fn finish_spec(spec: &mut Spec) -> Value {
+    let replacement = State::new(&spec.name).expect("aggregate state");
+    std::mem::replace(&mut spec.state, replacement)
+        .finish()
+        .expect("aggregate result")
+}
+
+#[test]
+fn should_count_chunked_expression_evaluation_and_exact_argument_cache_hits() {
+    // Arrange
+    let (batch, controls) = direct_batch(
+        &[("n", DataType::BigInt)],
+        &[vec![Value::Int64(1), Value::Int64(2), Value::Int64(3)]],
+    );
+    let mut specs = vec![
+        direct_spec("sum", "n + 1", None),
+        direct_spec("count", "n + 1", None),
+    ];
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("repeated argument scratch");
+
+    // Act
+    consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse))
+        .expect("first aggregate");
+    let first = reuse.counters();
+    consume_spec(&mut specs[1], &batch, &[], &controls, Some(&mut reuse))
+        .expect("second aggregate");
+    let second = reuse.counters();
+
+    // Assert
+    assert_eq!(first.evaluated_lanes, 3);
+    assert_eq!(first.chunked_lanes, 3);
+    assert_eq!(first.memo_misses, 3);
+    assert_eq!(second.evaluated_lanes, first.evaluated_lanes);
+    assert_eq!(second.memo_hits, 3);
+    assert_eq!(
+        finish_spec(&mut specs[0]),
+        Value::Int64(9)
+    );
+    assert_eq!(
+        finish_spec(&mut specs[1]),
+        Value::Int64(3)
+    );
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_retry_chunk_evaluation_when_optional_cache_admission_blocks_kernel_scratch() {
+    // Arrange
+    let (batch, _batch_controls) = direct_batch(
+        &[("n", DataType::BigInt)],
+        &[vec![Value::Int64(1), Value::Int64(2), Value::Int64(3)]],
+    );
+    let mut specs = vec![
+        direct_spec("sum", "n + 2", None),
+        direct_spec("sum", "n + 1", None),
+        direct_spec("count", "n + 1", None),
+    ];
+    let expression = crate::sql::parse_expression("n + 2").expect("expression");
+    let calibration_controls = QueryExecutionControls::from_limits(
+        &CassieRuntimeLimits::default(),
+        Instant::now(),
+    );
+    let calibration_reuse = ExpressionReuse::new(&batch, &specs, &[], &calibration_controls)
+        .expect("batch position")
+        .expect("calibration cache");
+    let cache_admission = calibration_reuse.admitted_bytes_for_test();
+    let cache_retained = calibration_controls.current_query_memory_bytes();
+    let kernel_scratch = TypedBatch::integer_kernel_scratch_bytes(&expression)
+        .expect("chunk kernel scratch");
+    drop(calibration_reuse);
+    let budget = cache_admission.max(kernel_scratch);
+    assert!(cache_retained.saturating_add(kernel_scratch) > budget);
+    let limits = CassieRuntimeLimits {
+        query_memory_budget_bytes: budget,
+        ..CassieRuntimeLimits::default()
+    };
+    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("optional cache fits its budget alone");
+
+    // Act
+    consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse))
+        .expect("the existing chunk evaluator must retry after cache refusal");
+
+    // Assert
+    assert!(!reuse.is_enabled());
+    assert_eq!(finish_spec(&mut specs[0]), Value::Int64(12));
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_reuse_dictionary_comparison_results_after_native_table_evaluation() {
+    // Arrange
+    let (batch, controls) = direct_batch(
+        &[("kind", DataType::Text)],
+        &[
+            [
+                "credit", "debit", "credit", "debit", "credit", "debit", "credit", "debit",
+            ]
+                .into_iter()
+                .map(|kind| Value::String(kind.to_owned()))
+                .collect(),
+        ],
+    );
+    let expression = crate::sql::parse_expression("kind = 'credit'").expect("expression");
+    assert!(batch.native_uses_dictionary_table(&expression, &[]));
+    let mut specs = vec![
+        direct_spec("bool_and", "kind = 'credit'", None),
+        direct_spec("bool_or", "kind = 'credit'", None),
+    ];
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("repeated dictionary comparison");
+
+    // Act
+    consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse))
+        .expect("first dictionary aggregate");
+    let first = reuse.counters();
+    consume_spec(&mut specs[1], &batch, &[], &controls, Some(&mut reuse))
+        .expect("second dictionary aggregate");
+    let second = reuse.counters();
+
+    // Assert
+    assert_eq!(first.evaluated_lanes, 8);
+    assert_eq!(first.native_lanes, 8);
+    assert_eq!(first.memo_misses, 8);
+    assert_eq!(second.evaluated_lanes, first.evaluated_lanes);
+    assert_eq!(second.memo_hits, 8);
+    assert_eq!(
+        finish_spec(&mut specs[0]),
+        Value::Bool(false)
+    );
+    assert_eq!(
+        finish_spec(&mut specs[1]),
+        Value::Bool(true)
+    );
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_keep_source_positions_and_full_evaluation_for_distinct_and_overlapping_filters() {
+    // Arrange
+    let (batch, controls) = direct_batch(
+        &[("kind", DataType::Text), ("n", DataType::BigInt)],
+        &[
+            vec![
+                Value::String("a".to_owned()),
+                Value::String("b".to_owned()),
+                Value::String("c".to_owned()),
+            ],
+            vec![Value::Int64(4), Value::Int64(1), Value::Int64(7)],
+        ],
+    );
+    let expression = "n + 1";
+    let mut specs = vec![
+        direct_spec("sum", expression, Some("kind = 'a'")),
+        direct_spec("sum", expression, Some("kind = 'b'")),
+        direct_spec("sum", expression, Some("kind = 'a' OR kind = 'b'")),
+        direct_spec("sum", expression, Some("kind = 'b' OR kind = 'c'")),
+        direct_spec("sum", expression, Some("kind = 'b' OR kind = 'c'")),
+    ];
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("repeated argument scratch");
+
+    // Act
+    consume_spec(&mut specs[0], &batch, &[], &controls, Some(&mut reuse)).expect("filter a");
+    consume_spec(&mut specs[1], &batch, &[], &controls, Some(&mut reuse)).expect("filter b");
+    let after_distinct_masks = reuse.counters();
+    consume_spec(&mut specs[2], &batch, &[], &controls, Some(&mut reuse)).expect("filter a or b");
+    let after_full_coverage = reuse.counters();
+    consume_spec(&mut specs[3], &batch, &[], &controls, Some(&mut reuse)).expect("filter b or c");
+    let after_partial_coverage = reuse.counters();
+    consume_spec(&mut specs[4], &batch, &[], &controls, Some(&mut reuse)).expect("repeat b or c");
+    let after_repeated_coverage = reuse.counters();
+
+    // Assert
+    assert_eq!(after_distinct_masks.evaluated_lanes, 2);
+    assert_eq!(after_distinct_masks.memo_misses, 2);
+    assert_eq!(after_full_coverage.evaluated_lanes, 2);
+    assert_eq!(after_full_coverage.memo_hits, 2);
+    assert_eq!(after_partial_coverage.evaluated_lanes, 4);
+    assert_eq!(after_partial_coverage.memo_misses, 3);
+    assert_eq!(after_repeated_coverage.evaluated_lanes, 4);
+    assert_eq!(after_repeated_coverage.memo_hits, 4);
+    assert_eq!(
+        specs
+            .iter_mut()
+            .map(finish_spec)
+            .collect::<Vec<_>>(),
+        [
+            Value::Int64(5),
+            Value::Int64(2),
+            Value::Int64(7),
+            Value::Int64(10),
+            Value::Int64(10),
+        ]
+    );
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
+}
+
+#[test]
+fn should_reuse_exact_case_results_while_preserving_and_or_short_circuiting() {
+    // Arrange
+    let (batch, controls) = direct_batch(
+        &[("denom", DataType::BigInt)],
+        &[vec![Value::Int64(0), Value::Int64(10)]],
+    );
+    let or_expression = "CASE WHEN denom = 0 OR 10 / denom > 1 THEN 1 ELSE 0 END";
+    let and_expression = "CASE WHEN denom <> 0 AND 10 / denom > 1 THEN 1 ELSE 0 END";
+    let mut specs = vec![
+        direct_spec("sum", or_expression, None),
+        direct_spec("count", or_expression, None),
+        direct_spec("sum", and_expression, None),
+        direct_spec("count", and_expression, None),
+    ];
+    let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+        .expect("batch position")
+        .expect("repeated CASE arguments");
+    let (or_specs, and_specs) = specs.split_at_mut(2);
+
+    // Act
+    consume_spec(&mut or_specs[0], &batch, &[], &controls, Some(&mut reuse))
+        .expect("OR short circuit");
+    let after_or_evaluation = reuse.counters();
+    consume_spec(&mut or_specs[1], &batch, &[], &controls, Some(&mut reuse))
+        .expect("reuse OR result");
+    let after_or_reuse = reuse.counters();
+    consume_spec(&mut and_specs[0], &batch, &[], &controls, Some(&mut reuse))
+        .expect("AND short circuit");
+    let after_and_evaluation = reuse.counters();
+    consume_spec(&mut and_specs[1], &batch, &[], &controls, Some(&mut reuse))
+        .expect("reuse AND result");
+    let after_and_reuse = reuse.counters();
+
+    // Assert
+    assert_eq!(after_or_evaluation.evaluated_lanes, 2);
+    assert_eq!(after_or_reuse.evaluated_lanes, 2);
+    assert_eq!(after_or_reuse.memo_hits, 2);
+    assert_eq!(after_and_evaluation.evaluated_lanes, 4);
+    assert_eq!(after_and_reuse.evaluated_lanes, 4);
+    assert_eq!(after_and_reuse.memo_hits, 4);
+    assert_eq!(
+        finish_spec(&mut or_specs[0]),
+        Value::Int64(1)
+    );
+    assert_eq!(
+        finish_spec(&mut or_specs[1]),
+        Value::Int64(2)
+    );
+    assert_eq!(
+        finish_spec(&mut and_specs[0]),
+        Value::Int64(0)
+    );
+    assert_eq!(
+        finish_spec(&mut and_specs[1]),
+        Value::Int64(2)
+    );
+    drop(reuse);
+    drop(batch);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }
 
 #[test]

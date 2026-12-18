@@ -348,28 +348,29 @@ follow the scalar oracle, and the lanes, validity and selection vectors those
 kernels need already exist. The slice order, each with its own measured
 instruction-count and differential evidence:
 
-1. Reuse repeated, eligible native subexpressions across aggregate specs in
-   one input batch. A cache entry is keyed by the underlying source position
-   (`TypedBatch::position`), not by a filtered view's local lane. Fill an entry
-   only when the current expression evaluation demands that subtree for that
-   source lane; do not pre-evaluate a union of aggregate FILTER selections or
-   fill a whole scratch column eagerly. Process specs in their existing order,
-   apply each aggregate FILTER before its argument, and preserve lane order.
-   The reused lane path also disables eager dictionary-table binding so it
-   does not inspect entries outside that filtered demand.
-   The existing bound evaluator remains responsible for CASE and AND/OR
-   short-circuiting, NULLs and lazy arithmetic errors. A subtree that raises an
-   error still raises it at its first demanded use; an excluded or unchosen
-   lane is never evaluated for cache population. Retain only borrow-free
-   primitive result cells; other carriers are evaluated normally and are not
-   stored. Unsupported or interpreted shapes are left on the existing
-   evaluator. Admit the optional cache's full scratch before allocating it and
-   keep that reservation for only the input batch it covers. If admission or
-   cache allocation is unavailable, discard reuse scratch and evaluate with
-   the existing path without failing solely because of the optimization. No
-   cached value crosses a batch boundary.
-   This allows six aggregates to share one `account_kind` compare and one
-   `debit - credit` per demanded source lane.
+1. Share repeated aggregate-argument results only through an existing typed
+   kernel. Populate results while the current chunked, bound-native, or
+   dictionary-table path evaluates the first argument; memoization must not
+   force lane-wise evaluation or disable a chunk/Table fast path. A cache entry
+   is keyed by the underlying source position (`TypedBatch::position`), not a
+   filtered view's local lane. Process specs in their existing order and apply
+   each aggregate FILTER before its argument. Reuse an argument only when its
+   current FILTER selection is fully covered by successful cached results. If
+   coverage is partial, run that entire spec through its existing evaluator;
+   retain its newly computed demanded results for a later fully covered spec.
+   Do not evaluate a union of FILTER selections or eagerly fill a result
+   column. Preserve CASE and AND/OR short-circuiting, NULLs and first-observed
+   arithmetic errors through the existing evaluator. Until a kernel exposes a
+   safe result for a repeated child node without displacing its existing fast
+   path, leave that child on the existing evaluator. Admit the optional cache
+   scratch before allocation, keep its reservation for the input batch it
+   covers, and discard it on refusal without failing solely because of the
+   optimization. If the cache reservation makes an existing kernel's
+   preparatory admission fail before its first row callback, release the cache
+   and retry that kernel without reuse. After a callback begins, propagate its
+   errors without replaying any lane. No cached value crosses a batch boundary.
+   This lets identical aggregate arguments share completed results without
+   sacrificing the evaluator that produced them.
 2. Compile bound trees to flat kernel programs over whole columns and
    selection vectors (compare, integer arithmetic with overflow checks,
    boolean masks, CASE as a mask select), chunked over 1,024 lanes, with the

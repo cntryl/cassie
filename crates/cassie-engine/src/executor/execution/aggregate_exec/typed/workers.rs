@@ -77,7 +77,7 @@ pub(super) fn consume_stream(
             break;
         }
         if wave.len() == 1 {
-            let mut reuse = ExpressionReuse::new(&wave[0], specs, controls)?;
+            let mut reuse = ExpressionReuse::new(&wave[0], specs, params, controls)?;
             for spec in &mut *specs {
                 consume_spec(spec, &wave[0], params, controls, reuse.as_mut())?;
             }

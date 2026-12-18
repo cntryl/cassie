@@ -621,6 +621,7 @@ fn collect_chunks(
                 ChunkVisit::Chunk {
                     values: answered,
                     valid,
+                    ..
                 } => {
                     for (value, valid) in answered.iter().zip(valid) {
                         if *valid {

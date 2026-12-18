@@ -7,7 +7,7 @@ use crate::executor::batch::BatchRow;
 use crate::executor::retained_memory::{add, mul};
 use crate::executor::scan;
 use crate::executor::typed_batch::{
-    check_controls, check_lane_controls, Cell, ChunkVisit, TypedBatch,
+    check_controls, check_lane_controls, Cell, TypedBatch,
 };
 use crate::planner::logical::LogicalPlan;
 use crate::runtime::QueryExecutionControls;
@@ -232,7 +232,12 @@ fn consume_spec(
     let input = if let Some(filter) = spec.filter.as_ref() {
         filtered = match predicate::filter_batch(batch, filter, params, controls) {
             Ok(filtered) => filtered,
-            Err(error) if query_memory_refusal(&error) && reuse.is_some() => {
+            Err(error)
+                if query_memory_refusal(&error)
+                    && reuse
+                        .as_deref()
+                        .is_some_and(|reuse| reuse.is_enabled()) =>
+            {
                 if let Some(reuse) = reuse.as_deref_mut() {
                     reuse.disable();
                 }
@@ -244,63 +249,109 @@ fn consume_spec(
     } else {
         batch
     };
+    let mut reuse_id = None;
     if let Some(expression) = spec.expression.as_ref() {
-        let can_reuse = if spec.distinct.is_none() && !controls.pauses_aggregate_input() {
-            reuse.as_deref_mut().is_some_and(|reuse| {
-                match reuse.contains_shared_node(expression) {
-                    Ok(contains) => contains,
+        reuse_id = if spec.distinct.is_none() && !controls.pauses_aggregate_input() {
+            match reuse.as_deref_mut() {
+                Some(reuse) => match reuse.id_for(input, expression, params) {
+                    Ok(id) => id,
                     Err(()) => {
                         reuse.disable();
-                        false
+                        None
+                    }
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
+        let covered = match (reuse_id, reuse.as_deref()) {
+            (Some(id), Some(reuse)) => reuse.covers(id, input, controls)?,
+            _ => false,
+        };
+        if covered {
+            let (state, distinct) = (&mut spec.state, &mut spec.distinct);
+            let retains_row_input = matches!(state, State::Boolean(_) | State::MinMax { .. });
+            let reuse = reuse.as_deref_mut().expect("shared expression cache");
+            for lane in 0..input.len() {
+                check_lane_controls(controls, lane)?;
+                let position = input.position(lane)?;
+                let cell = reuse
+                    .value(reuse_id.expect("covered cache ID"), position)
+                    .expect("covered source position");
+                if let Some(distinct) = distinct.as_mut() {
+                    if !distinct.insert(cell, controls)? {
+                        continue;
                     }
                 }
-            })
-        } else {
-            false
-        };
-        if can_reuse {
-            let (state, distinct) = (&mut spec.state, &mut spec.distinct);
-            let reuse = reuse.as_deref_mut().expect("shared expression cache");
-            match input.visit_native_reusing(
-                controls,
-                expression,
-                params,
-                &reuse.ids,
-                &mut reuse.values,
-                |lane, cell| {
-                    check_lane_controls(controls, lane)?;
-                    if let Some(distinct) = distinct.as_mut() {
-                        if !distinct.insert(cell, controls)? {
-                            return Ok(());
-                        }
-                    }
-                    state.update(cell)?;
+                #[cfg(test)]
+                reuse.note_memo_hit();
+                state.update(cell)?;
+                if retains_row_input {
                     controls.aggregate_input_retained()?;
-                    check_lane_controls(controls, lane.saturating_add(1))
-                },
-            )? {
-                return check_controls(controls);
+                }
+                check_lane_controls(controls, lane.saturating_add(1))?;
             }
-            reuse.disable();
+            return check_controls(controls);
         }
         if spec.distinct.is_none()
             && !controls.pauses_aggregate_input()
-            && consume_expression_chunks(&mut spec.state, input, expression, params, controls)?
+            && expression_reuse::consume_expression_chunks(
+                &mut spec.state,
+                input,
+                expression,
+                params,
+                controls,
+                reuse_id,
+                reuse.as_deref_mut(),
+            )?
         {
             return check_controls(controls);
         }
+        if reuse
+            .as_deref()
+            .is_some_and(|reuse| !reuse.is_enabled())
+        {
+            reuse_id = None;
+        }
         let (state, distinct) = (&mut spec.state, &mut spec.distinct);
-        let native = input.visit_native(controls, expression, params, |lane, cell| {
-            check_lane_controls(controls, lane)?;
-            if let Some(distinct) = distinct.as_mut() {
-                if !distinct.insert(cell, controls)? {
-                    return Ok(());
+        let (native_result, callbacks_started) = expression_reuse::visit_native_expression(
+            &mut *state,
+            &mut *distinct,
+            input,
+            expression,
+            params,
+            controls,
+            reuse_id,
+            reuse.as_deref_mut(),
+        );
+        let native = match native_result {
+            Err(error)
+                if reuse
+                    .as_deref()
+                    .is_some_and(|reuse| reuse.is_enabled())
+                    && !callbacks_started
+                    && query_memory_refusal(&error) =>
+            {
+                if let Some(reuse) = reuse.as_deref_mut() {
+                    reuse.disable();
                 }
+                reuse_id = None;
+                expression_reuse::visit_native_expression(
+                    &mut *state,
+                    &mut *distinct,
+                    input,
+                    expression,
+                    params,
+                    controls,
+                    reuse_id,
+                    None,
+                )
+                .0?
             }
-            state.update(cell)?;
-            controls.aggregate_input_retained()?;
-            check_lane_controls(controls, lane.saturating_add(1))
-        })?;
+            Err(error) => return Err(error),
+            Ok(native) => native,
+        };
         if native {
             return check_controls(controls);
         }
@@ -314,16 +365,38 @@ fn consume_spec(
     }
     let projected;
     let (batch, column) = if let Some(expression) = spec.expression.as_ref() {
-        projected = input.project(
+        let projection = [SelectItem::Expr {
+            expr: expression.clone(),
+            alias: None,
+        }];
+        let projected_result = input.project(
             controls,
-            &[SelectItem::Expr {
-                expr: expression.clone(),
-                alias: None,
-            }],
+            &projection,
             params,
             &std::collections::HashMap::new(),
             None,
-        )?;
+        );
+        projected = match projected_result {
+            Err(error)
+                if reuse
+                    .as_deref()
+                    .is_some_and(|reuse| reuse.is_enabled())
+                    && query_memory_refusal(&error) =>
+            {
+                if let Some(reuse) = reuse.as_deref_mut() {
+                    reuse.disable();
+                }
+                reuse_id = None;
+                input.project(
+                    controls,
+                    &projection,
+                    params,
+                    &std::collections::HashMap::new(),
+                    None,
+                )?
+            }
+            result => result?,
+        };
         (&projected, Some(0))
     } else {
         (input, spec.column)
@@ -331,6 +404,13 @@ fn consume_spec(
     for lane in 0..batch.len() {
         check_lane_controls(controls, lane)?;
         let cell = column.map_or(Ok(Cell::Integer(1)), |column| batch.cell(column, lane))?;
+        if let (Some(id), Some(reuse)) = (reuse_id, reuse.as_deref_mut()) {
+            #[cfg(test)]
+            reuse.note_evaluated_lane(expression_reuse::EvaluationPath::Projected);
+            if !reuse.record(id, input.position(lane)?, cell) {
+                reuse.disable();
+            }
+        }
         if let Some(distinct) = spec.distinct.as_mut() {
             if !distinct.insert(cell, controls)? {
                 continue;
@@ -342,59 +422,6 @@ fn consume_spec(
     }
     check_controls(controls)?;
     Ok(())
-}
-
-/// Folds a COUNT, SUM or AVG of an expression, a chunk of lanes at a time
-/// where its shape allows. `false` leaves the state untouched for the
-/// non-native paths.
-fn consume_expression_chunks(
-    state: &mut State,
-    batch: &TypedBatch,
-    expression: &Expr,
-    params: &[Value],
-    controls: &QueryExecutionControls,
-) -> Result<bool, QueryError> {
-    if matches!(state, State::Boolean(_) | State::MinMax { .. }) {
-        return Ok(false);
-    }
-    batch.visit_integer_chunks(controls, expression, params, |visit| match visit {
-        ChunkVisit::Chunk { values, valid } => match &mut *state {
-            State::Count(count) => {
-                let valid = i64::try_from(valid.iter().filter(|valid| **valid).count())
-                    .map_err(|_| count_overflow())?;
-                *count = count.checked_add(valid).ok_or_else(count_overflow)?;
-                Ok(())
-            }
-            State::Sum { sum, seen } => {
-                for (value, valid) in values.iter().zip(valid) {
-                    if *valid {
-                        sum.add_int(*value);
-                        *seen = true;
-                    }
-                }
-                Ok(())
-            }
-            State::Avg { sum, count } => {
-                let mut valid_count = 0_usize;
-                for (value, valid) in values.iter().zip(valid) {
-                    if *valid {
-                        sum.add_int(*value);
-                        valid_count += 1;
-                    }
-                }
-                *count = count.checked_add(valid_count).ok_or_else(count_overflow)?;
-                Ok(())
-            }
-            State::Boolean(_) | State::MinMax { .. } => Err(QueryError::General(
-                "chunked aggregate state is not an integer fold".to_owned(),
-            )),
-        },
-        ChunkVisit::Lane(lane, cell) => {
-            check_lane_controls(controls, lane)?;
-            state.update(cell)?;
-            check_lane_controls(controls, lane.saturating_add(1))
-        }
-    })
 }
 
 /// Folds a COUNT, SUM or AVG of stored integers without per-lane cell

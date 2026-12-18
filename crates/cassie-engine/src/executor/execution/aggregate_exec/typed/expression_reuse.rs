@@ -1,26 +1,43 @@
-//! Per-batch, demand-driven aggregate expression reuse.
+//! Per-batch results captured from existing aggregate expression kernels.
 use std::collections::HashMap;
 use std::mem::size_of;
 
-use crate::executor::typed_batch::{Cell, TypedBatch};
+use crate::executor::typed_batch::capability::{self, Capability};
+use crate::executor::typed_batch::{check_lane_controls, Cell, ChunkVisit, TypedBatch};
 use crate::runtime::QueryExecutionControls;
 use crate::sql::ast::Expr;
+use crate::types::Value;
 
-use super::{QueryError, Spec};
+use super::{count_overflow, query_memory_refusal, Distinct, QueryError, Spec, State};
 
-/// Demand-driven values shared by eligible expression nodes for one input batch.
-/// Each lane array uses the source batch's position domain, including when a
-/// spec evaluates through its own filtered view.
+/// Results shared by exact aggregate arguments within one input batch.
+/// Slots use the source batch's position domain, including filtered views.
 pub(super) struct ExpressionReuse {
-    pub(super) ids: HashMap<String, usize>,
-    pub(super) values: Vec<Vec<Option<Cell<'static>>>>,
+    ids: HashMap<String, usize>,
+    values: Vec<Vec<Option<Cell<'static>>>>,
     memory: Option<crate::runtime::QueryMemoryReservation>,
+    #[cfg(test)]
+    counters: ReuseCounters,
+    #[cfg(test)]
+    admitted_bytes: usize,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct ReuseCounters {
+    pub(super) evaluated_lanes: usize,
+    pub(super) chunked_lanes: usize,
+    pub(super) native_lanes: usize,
+    pub(super) projected_lanes: usize,
+    pub(super) memo_misses: usize,
+    pub(super) memo_hits: usize,
 }
 
 impl ExpressionReuse {
     pub(super) fn new(
         batch: &TypedBatch,
         specs: &[Spec],
+        params: &[Value],
         controls: &QueryExecutionControls,
     ) -> Result<Option<Self>, QueryError> {
         if controls.pauses_aggregate_input() {
@@ -39,7 +56,13 @@ impl ExpressionReuse {
         for spec in specs {
             if spec.distinct.is_none() {
                 if let Some(expression) = &spec.expression {
-                    if !Self::plan_cost(expression, &mut node_count, &mut plan_bytes) {
+                    if !Self::plan_cost(
+                        batch,
+                        expression,
+                        params,
+                        &mut node_count,
+                        &mut plan_bytes,
+                    ) {
                         return Ok(None);
                     }
                 }
@@ -50,7 +73,7 @@ impl ExpressionReuse {
         }
         let Some(worst_case_values) = node_count
             .checked_mul(source_len)
-            .and_then(|slots| slots.checked_mul(size_of::<Option<Cell<'static>>>())))
+            .and_then(|slots| slots.checked_mul(size_of::<Option<Cell<'static>>>()))
         else {
             return Ok(None);
         };
@@ -68,6 +91,8 @@ impl ExpressionReuse {
         let Ok(mut memory) = controls.reserve_query_memory(admitted_bytes) else {
             return Ok(None);
         };
+        #[cfg(test)]
+        let test_admitted_bytes = admitted_bytes;
 
         let mut ids = HashMap::<String, usize>::new();
         if ids.try_reserve(node_count).is_err() {
@@ -76,7 +101,7 @@ impl ExpressionReuse {
         for spec in specs {
             if spec.distinct.is_none() {
                 if let Some(expression) = &spec.expression {
-                    if !Self::collect_keys(expression, &mut ids) {
+                    if !Self::collect_key(batch, expression, params, &mut ids) {
                         return Ok(None);
                     }
                 }
@@ -94,7 +119,7 @@ impl ExpressionReuse {
 
         let Some(value_bytes) = shared_nodes
             .checked_mul(source_len)
-            .and_then(|slots| slots.checked_mul(size_of::<Option<Cell<'static>>>())))
+            .and_then(|slots| slots.checked_mul(size_of::<Option<Cell<'static>>>()))
         else {
             return Ok(None);
         };
@@ -126,73 +151,175 @@ impl ExpressionReuse {
             ids,
             values,
             memory: Some(memory),
+            #[cfg(test)]
+            counters: ReuseCounters::default(),
+            #[cfg(test)]
+            admitted_bytes: test_admitted_bytes,
         }))
     }
 
-    fn plan_cost(expression: &Expr, node_count: &mut usize, plan_bytes: &mut usize) -> bool {
-        if TypedBatch::has_reusable_expression_shape(expression) {
-            let Some(key_bytes) = TypedBatch::reusable_expression_key_len(expression) else {
-                return false;
-            };
-            let Some(entry_bytes) = key_bytes
-                .checked_add(size_of::<(String, usize)>())
-                .and_then(|bytes| bytes.checked_add(96))
+    fn eligible(batch: &TypedBatch, expression: &Expr, params: &[Value]) -> bool {
+        TypedBatch::has_reusable_expression_shape(expression)
+            && capability::expression(expression, batch.schema(), params) == Capability::NativeTyped
+    }
+
+    fn plan_cost(
+        batch: &TypedBatch,
+        expression: &Expr,
+        params: &[Value],
+        node_count: &mut usize,
+        plan_bytes: &mut usize,
+    ) -> bool {
+        if !Self::eligible(batch, expression, params) {
+            return true;
+        }
+        let Some(key_bytes) = TypedBatch::reusable_expression_key_len(expression) else {
+            return false;
+        };
+        let Some(entry_bytes) = key_bytes
+            .checked_add(size_of::<(String, usize)>())
+            .and_then(|bytes| bytes.checked_add(96))
+        else {
+            return false;
+        };
+        let Some(next_nodes) = node_count.checked_add(1) else {
+            return false;
+        };
+        let Some(next_bytes) = plan_bytes.checked_add(entry_bytes) else {
+            return false;
+        };
+        *node_count = next_nodes;
+        *plan_bytes = next_bytes;
+        true
+    }
+
+    fn collect_key(
+        batch: &TypedBatch,
+        expression: &Expr,
+        params: &[Value],
+        ids: &mut HashMap<String, usize>,
+    ) -> bool {
+        if !Self::eligible(batch, expression, params) {
+            return true;
+        }
+        let Some(key) = TypedBatch::reusable_expression_key(expression) else {
+            return false;
+        };
+        let count = ids.entry(key).or_default();
+        *count = count.saturating_add(1);
+        true
+    }
+
+    /// Returns the cache ID for an exact repeated aggregate argument. Key
+    /// allocation is fallible so optional reuse can be declined before work.
+    pub(super) fn id_for(
+        &self,
+        batch: &TypedBatch,
+        expression: &Expr,
+        params: &[Value],
+    ) -> Result<Option<usize>, ()> {
+        if !Self::eligible(batch, expression, params) {
+            return Ok(None);
+        }
+        let key = TypedBatch::reusable_expression_key(expression).ok_or(())?;
+        Ok(self.ids.get(&key).copied())
+    }
+
+    pub(super) fn covers(
+        &self,
+        id: usize,
+        batch: &TypedBatch,
+        controls: &QueryExecutionControls,
+    ) -> Result<bool, QueryError> {
+        if batch.len() == 0 {
+            return Ok(false);
+        }
+        for lane in 0..batch.len() {
+            check_lane_controls(controls, lane)?;
+            let position = batch.position(lane)?;
+            if self.value(id, position).is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn value(&self, id: usize, source_position: usize) -> Option<Cell<'static>> {
+        self.values.get(id)?.get(source_position).copied().flatten()
+    }
+
+    pub(super) fn is_enabled(&self) -> bool {
+        self.memory.is_some()
+    }
+
+    /// Stores only fixed-size, borrow-free primitive results. `false` means a
+    /// source position fell outside the pre-admitted batch domain.
+    pub(super) fn record(&mut self, id: usize, source_position: usize, cell: Cell<'_>) -> bool {
+        let Some(cell) = Self::cacheable(cell) else {
+            return true;
+        };
+        let filled = {
+            let Some(slot) = self
+                .values
+                .get_mut(id)
+                .and_then(|values| values.get_mut(source_position))
             else {
                 return false;
             };
-            let Some(next_nodes) = node_count.checked_add(1) else {
-                return false;
-            };
-            let Some(next_bytes) = plan_bytes.checked_add(entry_bytes) else {
-                return false;
-            };
-            *node_count = next_nodes;
-            *plan_bytes = next_bytes;
-        }
-        let mut valid = true;
-        expression.for_each_child(|child| {
-            if valid {
-                valid = Self::plan_cost(child, node_count, plan_bytes);
+            if slot.is_some() {
+                false
+            } else {
+                *slot = Some(cell);
+                true
             }
-        });
-        valid
+        };
+        #[cfg(test)]
+        if filled {
+            self.counters.memo_misses = self.counters.memo_misses.saturating_add(1);
+        }
+        let _ = filled;
+        true
     }
 
-    fn collect_keys(expression: &Expr, ids: &mut HashMap<String, usize>) -> bool {
-        if TypedBatch::has_reusable_expression_shape(expression) {
-            let Some(key) = TypedBatch::reusable_expression_key(expression) else {
-                return false;
-            };
-            let count = ids.entry(key).or_default();
-            *count = count.saturating_add(1);
+    fn cacheable(cell: Cell<'_>) -> Option<Cell<'static>> {
+        match cell {
+            Cell::Null => Some(Cell::Null),
+            Cell::Integer(value) => Some(Cell::Integer(value)),
+            Cell::Float(value) => Some(Cell::Float(value)),
+            Cell::Boolean(value) => Some(Cell::Boolean(value)),
+            Cell::Text(_) | Cell::Scalar(_) => None,
         }
-        let mut valid = true;
-        expression.for_each_child(|child| {
-            if valid {
-                valid = Self::collect_keys(child, ids);
-            }
-        });
-        valid
     }
 
-    pub(super) fn contains_shared_node(&self, expression: &Expr) -> Result<bool, ()> {
-        if TypedBatch::has_reusable_expression_shape(expression) {
-            let key = TypedBatch::reusable_expression_key(expression).ok_or(())?;
-            if self.ids.contains_key(&key) {
-                return Ok(true);
+    #[cfg(test)]
+    pub(super) fn counters(&self) -> ReuseCounters {
+        self.counters
+    }
+
+    #[cfg(test)]
+    pub(super) fn admitted_bytes_for_test(&self) -> usize {
+        self.admitted_bytes
+    }
+
+    #[cfg(test)]
+    pub(super) fn note_evaluated_lane(&mut self, path: EvaluationPath) {
+        self.counters.evaluated_lanes = self.counters.evaluated_lanes.saturating_add(1);
+        match path {
+            EvaluationPath::Chunked => {
+                self.counters.chunked_lanes = self.counters.chunked_lanes.saturating_add(1);
+            }
+            EvaluationPath::Native => {
+                self.counters.native_lanes = self.counters.native_lanes.saturating_add(1);
+            }
+            EvaluationPath::Projected => {
+                self.counters.projected_lanes = self.counters.projected_lanes.saturating_add(1);
             }
         }
-        let mut found = false;
-        let mut valid = true;
-        expression.for_each_child(|child| {
-            if !found && valid {
-                match self.contains_shared_node(child) {
-                    Ok(contains) => found = contains,
-                    Err(()) => valid = false,
-                }
-            }
-        });
-        if valid { Ok(found) } else { Err(()) }
+    }
+
+    #[cfg(test)]
+    pub(super) fn note_memo_hit(&mut self) {
+        self.counters.memo_hits = self.counters.memo_hits.saturating_add(1);
     }
 
     pub(super) fn disable(&mut self) {
@@ -200,6 +327,179 @@ impl ExpressionReuse {
         self.values = Vec::new();
         drop(self.memory.take());
     }
+
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(super) enum EvaluationPath {
+    Chunked,
+    Native,
+    Projected,
+}
+
+pub(super) fn visit_native_expression(
+    state: &mut State,
+    distinct: &mut Option<Distinct>,
+    input: &TypedBatch,
+    expression: &Expr,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+    reuse_id: Option<usize>,
+    mut reuse: Option<&mut ExpressionReuse>,
+) -> (Result<bool, QueryError>, bool) {
+    let mut callbacks_started = false;
+    let result = input.visit_native(controls, expression, params, |lane, cell| {
+        callbacks_started = true;
+        check_lane_controls(controls, lane)?;
+        if let (Some(id), Some(reuse)) = (reuse_id, reuse.as_deref_mut()) {
+            #[cfg(test)]
+            reuse.note_evaluated_lane(EvaluationPath::Native);
+            if !reuse.record(id, input.position(lane)?, cell) {
+                reuse.disable();
+            }
+        }
+        if let Some(distinct) = distinct.as_mut() {
+            if !distinct.insert(cell, controls)? {
+                return Ok(());
+            }
+        }
+        state.update(cell)?;
+        controls.aggregate_input_retained()?;
+        check_lane_controls(controls, lane.saturating_add(1))
+    });
+    (result, callbacks_started)
+}
+
+pub(super) fn consume_expression_chunks(
+    state: &mut State,
+    batch: &TypedBatch,
+    expression: &Expr,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+    reuse_id: Option<usize>,
+    mut reuse: Option<&mut ExpressionReuse>,
+) -> Result<bool, QueryError> {
+    if matches!(state, State::Boolean(_) | State::MinMax { .. }) {
+        return Ok(false);
+    }
+    let mut visited = false;
+    let first = consume_expression_chunks_once(
+        state,
+        batch,
+        expression,
+        params,
+        controls,
+        reuse_id,
+        reuse.as_deref_mut(),
+        &mut visited,
+    );
+    match first {
+        Err(error)
+            if reuse
+                .as_deref()
+                .is_some_and(|reuse| reuse.is_enabled())
+                && !visited
+                && query_memory_refusal(&error) =>
+        {
+            if let Some(reuse) = reuse.as_deref_mut() {
+                reuse.disable();
+            }
+            let mut retry_visited = false;
+            consume_expression_chunks_once(
+                state,
+                batch,
+                expression,
+                params,
+                controls,
+                None,
+                None,
+                &mut retry_visited,
+            )
+        }
+        result => result,
+    }
+}
+
+fn consume_expression_chunks_once(
+    state: &mut State,
+    batch: &TypedBatch,
+    expression: &Expr,
+    params: &[Value],
+    controls: &QueryExecutionControls,
+    reuse_id: Option<usize>,
+    mut reuse: Option<&mut ExpressionReuse>,
+    visited: &mut bool,
+) -> Result<bool, QueryError> {
+    batch.visit_integer_chunks(controls, expression, params, |visit| {
+        *visited = true;
+        match visit {
+            ChunkVisit::Chunk {
+                start,
+                values,
+                valid,
+            } => {
+                if let (Some(id), Some(reuse)) = (reuse_id, reuse.as_deref_mut()) {
+                    for (offset, (value, valid)) in values.iter().zip(valid).enumerate() {
+                        let lane = start.saturating_add(offset);
+                        #[cfg(test)]
+                        reuse.note_evaluated_lane(EvaluationPath::Chunked);
+                        let cell = if *valid {
+                            Cell::Integer(*value)
+                        } else {
+                            Cell::Null
+                        };
+                        if !reuse.record(id, batch.position(lane)?, cell) {
+                            reuse.disable();
+                        }
+                    }
+                }
+                match &mut *state {
+                    State::Count(count) => {
+                        let valid = i64::try_from(valid.iter().filter(|valid| **valid).count())
+                            .map_err(|_| count_overflow())?;
+                        *count = count.checked_add(valid).ok_or_else(count_overflow)?;
+                        Ok(())
+                    }
+                    State::Sum { sum, seen } => {
+                        for (value, valid) in values.iter().zip(valid) {
+                            if *valid {
+                                sum.add_int(*value);
+                                *seen = true;
+                            }
+                        }
+                        Ok(())
+                    }
+                    State::Avg { sum, count } => {
+                        let mut valid_count = 0_usize;
+                        for (value, valid) in values.iter().zip(valid) {
+                            if *valid {
+                                sum.add_int(*value);
+                                valid_count += 1;
+                            }
+                        }
+                        *count = count.checked_add(valid_count).ok_or_else(count_overflow)?;
+                        Ok(())
+                    }
+                    State::Boolean(_) | State::MinMax { .. } => Err(QueryError::General(
+                        "chunked aggregate state is not an integer fold".to_owned(),
+                    )),
+                }
+            }
+            ChunkVisit::Lane(lane, cell) => {
+                check_lane_controls(controls, lane)?;
+                if let (Some(id), Some(reuse)) = (reuse_id, reuse.as_deref_mut()) {
+                    #[cfg(test)]
+                    reuse.note_evaluated_lane(EvaluationPath::Chunked);
+                    if !reuse.record(id, batch.position(lane)?, cell) {
+                        reuse.disable();
+                    }
+                }
+                state.update(cell)?;
+                check_lane_controls(controls, lane.saturating_add(1))
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -251,7 +551,8 @@ mod tests {
         let specs = specs();
 
         // Act
-        let reuse = ExpressionReuse::new(&batch, &specs, &controls).expect("batch position");
+        let reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
+            .expect("batch position");
 
         // Assert
         assert!(reuse.is_none());
@@ -269,7 +570,7 @@ mod tests {
         let specs = specs();
 
         // Act
-        let reuse = ExpressionReuse::new(&batch, &specs, &controls)
+        let reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
             .expect("batch position")
             .expect("admitted repeated expression");
 
@@ -290,7 +591,7 @@ mod tests {
             Instant::now(),
         );
         let specs = specs();
-        let mut reuse = ExpressionReuse::new(&batch, &specs, &controls)
+        let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
             .expect("batch position")
             .expect("admitted repeated expression");
         assert!(controls.current_query_memory_bytes() > 0);

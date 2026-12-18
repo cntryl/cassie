@@ -260,7 +260,7 @@ impl TypedBatch {
         Ok(true)
     }
 
-    /// Key for a side-effect-free native subtree eligible for shared reuse.
+    /// Key for a side-effect-free native aggregate argument eligible for reuse.
     pub(crate) fn reusable_expression_key(expr: &Expr) -> Option<String> {
         bound::memo_key(expr)
     }
@@ -275,56 +275,16 @@ impl TypedBatch {
         bound::memo_candidate(expr)
     }
 
-    /// Native lane visitor that uses demand-driven results shared by aggregate
-    /// expressions in the same input batch. Cache slots are indexed by the
-    /// original source position, so filtered views can safely reuse them.
-    /// Returns `Ok(false)` without visiting when the shape or mandatory bound
-    /// admission is unavailable. Errors from `visit` propagate after the lanes
-    /// already visited; callers must not replay those lanes through a fallback.
-    pub(crate) fn visit_native_reusing(
-        &self,
-        controls: &QueryExecutionControls,
-        expr: &Expr,
-        params: &[Value],
-        reuse_ids: &HashMap<String, usize>,
-        reuse_values: &mut [Vec<Option<Cell<'static>>>],
-        mut visit: impl FnMut(usize, Cell<'_>) -> Result<(), QueryError>,
-    ) -> Result<bool, QueryError> {
-        if capability::expression(expr, self.schema(), params) != Capability::NativeTyped {
-            return Ok(false);
-        }
-        let (date_literals, literal_memory) = match prepared_date_literals(controls, expr, self, true)
-        {
-            Ok(prepared) => prepared,
-            Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(_))) => {
-                return Ok(false);
-            }
-            Err(error) => return Err(error),
-        };
-        if self.len() > 0 {
-            let bound_memory = match bound::admit(controls, expr) {
-                Ok(memory) => memory,
-                Err(QueryError::Cassie(crate::app::CassieError::ResourceLimit(_))) => {
-                    return Ok(false);
-                }
-                Err(error) => return Err(error),
-            };
-            let bound = Bound::bind_with_reuse(
-                expr,
-                self,
-                params,
-                &date_literals,
-                Some(reuse_ids),
-            );
-            for lane in 0..self.len() {
-                visit(lane, bound.eval_with_reuse(self, lane, reuse_values)?)?;
-            }
-            drop(bound);
-            drop(bound_memory);
-        }
-        drop(date_literals);
-        drop(literal_memory);
-        Ok(true)
+    /// Test assertion that the ordinary native binding chooses its dictionary
+    /// table kernel for `expr` on this batch.
+    #[cfg(test)]
+    pub(crate) fn native_uses_dictionary_table(&self, expr: &Expr, params: &[Value]) -> bool {
+        Bound::bind(expr, self, params, &UNPREPARED).contains_dictionary_table()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn integer_kernel_scratch_bytes(expr: &Expr) -> Result<usize, QueryError> {
+        bound::integer_kernel_scratch_bytes(expr)
     }
 
     /// [`Self::visit_native`] for a consumer that only needs the integers: an
@@ -366,6 +326,7 @@ impl TypedBatch {
                     break;
                 };
                 visit(ChunkVisit::Chunk {
+                    start,
                     values: &values,
                     valid: &valid,
                 })?;
@@ -515,6 +476,8 @@ pub(super) fn native_value_with_date_literals<'a>(
 pub(crate) enum ChunkVisit<'a> {
     /// The values a chunk answered, with `valid` false for a NULL.
     Chunk {
+        /// The first lane in the batch view answered by this chunk.
+        start: usize,
         values: &'a [i64],
         valid: &'a [bool],
     },

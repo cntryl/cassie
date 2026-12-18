@@ -79,7 +79,8 @@ uuid = { version = "1.29", features = ["v4", "v7", "serde"] }
 pedantic = "warn"
 
 [profile.dev]
-opt-level = 0
+# Keep the macOS binary's unwind section within the compact unwind offset limit.
+opt-level = 1
 # Line tables keep backtraces readable while cutting link time and target size.
 debug = "line-tables-only"
 

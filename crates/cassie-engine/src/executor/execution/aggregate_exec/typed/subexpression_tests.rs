@@ -45,7 +45,35 @@ fn typed(cassie: &Cassie, session: &CassieSession, sql: &str) -> Result<Vec<Valu
         )),
         Err(error) => Err(error.to_string()),
     };
-    assert_eq!(controls.current_query_memory_bytes(), 0);
+    let aggregate_filters = plan
+        .projection
+        .iter()
+        .filter_map(|item| match item {
+            crate::sql::ast::SelectItem::Function { function, .. } => {
+                function.filter.as_deref()
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let retained_filter_bytes = if aggregate_filters.is_empty() {
+        0
+    } else {
+        let (batch, _batch_controls) = direct_batch(
+            &[("kind", DataType::Text), ("denom", DataType::BigInt), ("n", DataType::BigInt)],
+            &[
+                vec![Value::String("credit".to_owned())],
+                vec![Value::Int64(2)],
+                vec![Value::Int64(2)],
+            ],
+        );
+        let retained_bytes = retained_filter_expression_cache_bytes(&batch, &aggregate_filters);
+        drop(batch);
+        retained_bytes
+    };
+    assert_eq!(
+        controls.current_query_memory_bytes(),
+        retained_filter_bytes
+    );
     output
 }
 
@@ -124,13 +152,21 @@ fn direct_spec(name: &str, expression: &str, filter: Option<&str>) -> Spec {
 }
 
 fn retained_filter_cache_bytes(batch: &TypedBatch, filters: &[&str]) -> usize {
+    let expressions = filters
+        .iter()
+        .map(|filter| crate::sql::parser::parse_expression(filter).expect("filter"))
+        .collect::<Vec<_>>();
+    let expressions = expressions.iter().collect::<Vec<_>>();
+    retained_filter_expression_cache_bytes(batch, &expressions)
+}
+
+fn retained_filter_expression_cache_bytes(batch: &TypedBatch, filters: &[&Expr]) -> usize {
     let controls = QueryExecutionControls::from_limits(
         &CassieRuntimeLimits::default(),
         Instant::now(),
     );
     for filter in filters {
-        let expression = crate::sql::parser::parse_expression(filter).expect("filter");
-        let filtered = predicate::filter_batch(batch, &expression, &[], &controls)
+        let filtered = predicate::filter_batch(batch, filter, &[], &controls)
             .expect("filter cache calibration");
         drop(filtered);
     }
@@ -841,6 +877,7 @@ fn should_preserve_filter_demand_for_shared_erroring_aggregate_arguments() {
         direct_spec("sum", "10 / denom", Some("kind = 'credit'")),
         direct_spec("count", "10 / denom", Some("kind = 'credit'")),
     ];
+    let predicate_cache_bytes = retained_filter_cache_bytes(&batch, &["kind = 'credit'"]);
     let mut reuse = ExpressionReuse::new(&batch, &specs, &[], &controls)
         .expect("batch position")
         .expect("repeated division argument");
@@ -862,7 +899,7 @@ fn should_preserve_filter_demand_for_shared_erroring_aggregate_arguments() {
     drop(specs);
     drop(reuse);
     drop(batch);
-    assert_eq!(controls.current_query_memory_bytes(), 0);
+    assert_eq!(controls.current_query_memory_bytes(), predicate_cache_bytes);
 }
 
 #[test]

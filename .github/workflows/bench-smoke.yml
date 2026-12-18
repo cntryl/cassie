@@ -23,37 +23,38 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     outputs:
-      packages: ${{ steps.matrix.outputs.packages }}
-      owners: ${{ steps.matrix.outputs.owners }}
+      owners: ${{ steps.owners.outputs.registry }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: rustup toolchain install
-      - name: Check benchmark registry and list workspace crates
-        id: matrix
+      - name: Check benchmark registry
+        run: cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
+      - name: List manual smoke benchmarks
+        if: github.event_name == 'workflow_dispatch'
+        id: owners
         shell: bash
         run: |
-          cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- check
-          packages="$(cargo metadata --locked --no-deps --format-version 1 | jq -c '[.packages[].name] | sort')"
-          echo "packages=$packages" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            owners="$(cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry | jq -c '.')"
-            echo "owners=$owners" >> "$GITHUB_OUTPUT"
-          fi
+          registry="$(cargo run --locked -q -p cassie-bench-support --bin cassie-bench -- registry | jq -c '.')"
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
 
   benchmark-smoke:
-    name: Smoke (${{ matrix.package }})
+    name: Smoke (${{ matrix.group }})
     needs: registry
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        package: ${{ fromJSON(needs.registry.outputs.packages) }}
-    env:
-      PACKAGE: ${{ matrix.package }}
+        include:
+          - group: cassie-e2e
+            packages: -p cassie-e2e
+          - group: cassie-engine
+            packages: -p cassie-engine
+          - group: remaining
+            packages: --workspace --exclude cassie-e2e --exclude cassie-engine
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,13 +63,14 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          key: bench-smoke-${{ matrix.package }}
-      - name: Compile crate benchmarks
-        run: cargo bench --locked --all-features --no-run -p "$PACKAGE"
+          key: bench-smoke-${{ matrix.group }}
+      - name: Compile benchmarks
+        run: cargo bench --locked --all-features --no-run ${{ matrix.packages }}
 
       - name: Run registered smoke benchmarks
         if: github.event_name == 'workflow_dispatch'
         env:
+          GROUP: ${{ matrix.group }}
           OWNERS: ${{ needs.registry.outputs.owners }}
           STRESS_PROFILE: smoke
           STRESS_OUTPUT_DIR: ${{ github.workspace }}/target/stress
@@ -77,22 +79,26 @@ jobs:
         shell: bash
         run: |
           owners() {
-            jq -r --arg kind "$1" '.[] | select(.package == env.PACKAGE and .category == $kind) | .target' <<<"$OWNERS"
+            jq -r --arg kind "$1" '
+              def group: if .package == "cassie-e2e" or .package == "cassie-engine"
+                         then .package else "remaining" end;
+              .[] | select(group == env.GROUP and .category == $kind) | .target
+            ' <<<"$OWNERS"
           }
 
           owners timed | while read -r owner; do
-            cargo bench --locked -p "$PACKAGE" --bench "$owner"
+            cargo bench --locked --workspace --bench "$owner"
           done
 
           owners product | while read -r owner; do
             CASSIE_BENCH_PRODUCT_PROFILE=smoke CASSIE_BENCH_PRODUCT_OUTPUT_DIR="$STRESS_OUTPUT_DIR/product/$owner" \
-              cargo bench --locked -p "$PACKAGE" --bench "$owner"
+              cargo bench --locked --workspace --bench "$owner"
           done
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: benchmark-smoke-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: benchmark-smoke-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             target/stress/
             Cargo.lock

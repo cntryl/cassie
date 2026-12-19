@@ -6,6 +6,7 @@ use crate::catalog::metadata::AnalyticalOutputSchema;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 use cassie_core::types::DataType;
+use cassie_maintenance::projections::analytical_columns::{collect_expr_columns, covers_columns};
 
 /// The active (non-retired) physical columns of a descriptor, as the catalog compares them.
 pub(crate) fn active_descriptor_fields(
@@ -199,15 +200,6 @@ fn covered_analytical_projection(
     Ok(None)
 }
 
-fn covers_columns(schema: &crate::types::Schema, needed: &BTreeSet<String>) -> bool {
-    let fields = schema
-        .fields
-        .iter()
-        .map(|field| crate::sql::ColumnIdentifierPath::stored_field_key(&field.name))
-        .collect::<BTreeSet<_>>();
-    needed.is_subset(&fields)
-}
-
 /// The analytical projections over `source`. Most sources have none, so a
 /// caller checks this before it walks the plan for the columns it needs.
 fn analytical_projection_candidates(cassie: &Cassie, source: &str) -> Vec<catalog::ProjectionMeta> {
@@ -356,13 +348,6 @@ fn plan_needed_columns(plan: &LogicalPlan) -> Option<BTreeSet<String>> {
         collect_expr_columns(&order.expr, &mut columns);
     }
     Some(columns)
-}
-
-fn collect_expr_columns(expr: &Expr, columns: &mut BTreeSet<String>) {
-    if let Expr::Column(name) = expr {
-        columns.insert(crate::sql::ColumnIdentifierPath::reference_field_key(name));
-    }
-    expr.for_each_child(|child| collect_expr_columns(child, columns));
 }
 
 #[cfg(test)]

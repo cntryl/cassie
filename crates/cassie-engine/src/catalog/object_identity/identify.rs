@@ -4,10 +4,10 @@
 //! Only the classes Cassie models are identified: relations, types, schemas,
 //! routines, extensions and roles. A class outside that set is an error; an
 //! object that does not exist yields PostgreSQL's all-`NULL` shape.
-use super::names::quote_identifier;
 use super::{catalog_index_oid, ObjectScope, RelationIdentity};
 use crate::types::object_id::FIRST_NORMAL_OBJECT_ID;
 use cassie_catalog::builtin_identity::{builtin_identities, BuiltinTypeRow};
+use cassie_catalog::object_identity::quote_identifier;
 
 const RELATION_CLASS: u32 = 1259;
 const TYPE_CLASS: u32 = 1247;
@@ -165,7 +165,7 @@ impl ObjectScope<'_> {
                 .find(|row| row.oid == oid)
                 .map_or('r', |row| row.kind);
         }
-        let database = &self.context.database;
+        let database = self.scope.database;
         if self
             .catalog
             .list_composite_types_for_database(database)
@@ -204,7 +204,7 @@ impl ObjectScope<'_> {
         table_column: &dyn Fn(&str, i32) -> Option<String>,
     ) -> Option<String> {
         let position = usize::try_from(sub_id).ok()?.checked_sub(1)?;
-        let database = &self.context.database;
+        let database = self.scope.database;
         let canonical = self.stored_relation_name(&relation.schema, &relation.name);
         match kind {
             'r' => table_column(&canonical, sub_id),
@@ -282,7 +282,7 @@ impl ObjectScope<'_> {
 
     fn identify_extension(&self, oid: u32) -> ObjectIdentity {
         self.catalog
-            .list_extensions_for_database(&self.context.database)
+            .list_extensions_for_database(self.scope.database)
             .into_iter()
             .find(|extension| super::normal_oid(extension.object_id) == Some(oid))
             .map_or_else(

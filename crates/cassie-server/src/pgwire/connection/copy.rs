@@ -8,6 +8,7 @@ use super::{
 };
 use crate::shutdown::Shutdown;
 use crate::sql::ast::CopyStatement;
+use cassie_catalog::object_identity::quote_identifier;
 use std::collections::HashMap;
 
 #[path = "copy/diagnostics.rs"]
@@ -329,7 +330,7 @@ fn bind_copy_to_stdout(
                 schema
                     .fields
                     .iter()
-                    .map(|field| crate::catalog::object_identity::quote_identifier(&field.name))
+                    .map(|field| quote_identifier(&field.name))
                     .collect::<Vec<_>>()
             })
         }

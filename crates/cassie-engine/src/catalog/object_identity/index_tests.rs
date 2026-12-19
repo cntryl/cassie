@@ -4,7 +4,7 @@ use crate::catalog::{
     VectorAnnCatalogIdentityIds, VectorCatalogIdentitySet, VectorDistanceOperatorIds,
 };
 use crate::types::ObjectIdKind;
-use cassie_binder::BindingContext;
+use cassie_catalog::LookupScope;
 
 fn index(kind: IndexKind, name: &str) -> IndexMeta {
     IndexMeta {
@@ -73,8 +73,15 @@ fn should_resolve_only_index_relations_published_in_postgresql_catalogs() {
     catalog.register_index(scalar_index.clone());
     catalog.register_index(legacy_vector_index.clone());
     catalog.register_index(hnsw_index.clone());
-    let context = BindingContext::new("object_identity_test", vec!["public".to_string()]);
-    let scope = ObjectScope::new(&catalog, &context);
+    let search_path = vec!["public".to_string()];
+    let scope = ObjectScope::new(
+        &catalog,
+        LookupScope {
+            database: "object_identity_test",
+            search_path: &search_path,
+            enforce_database_scope: true,
+        },
+    );
 
     // Act
     let column_name = scope

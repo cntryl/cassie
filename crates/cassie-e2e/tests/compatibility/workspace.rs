@@ -74,6 +74,7 @@ fn should_keep_subsystems_independent_of_engine() {
         for forbidden in ["cassie-engine", "cassie", "cassie-e2e"]
             .into_iter()
             .chain(subsystems)
+            .chain((subsystem == "cassie-catalog").then_some("cassie-storage"))
         {
             if forbidden == subsystem
                 || (subsystem, forbidden) == ("cassie-binder", "cassie-catalog")

@@ -277,7 +277,10 @@ impl ObjectLabels {
         values: impl Iterator<Item = &'v Value>,
         oids: &mut [(usize, Vec<Option<u32>>)],
     ) -> Vec<Value> {
-        let scope = crate::catalog::object_identity::ObjectScope::new(&self.catalog, &self.context);
+        let scope = crate::catalog::object_identity::ObjectScope::new(
+            &self.catalog,
+            self.context.lookup_scope(),
+        );
         values
             .enumerate()
             .map(|(index, value)| {

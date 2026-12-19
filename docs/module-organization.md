@@ -19,7 +19,7 @@ owning workspace packages.
 | [`cassie-vector`](../crates/cassie-vector/src/lib.rs) | Vector metrics, normalization, HNSW and IVFFlat data structures |
 | [`cassie-embeddings`](../crates/cassie-embeddings/src/lib.rs) | Embedding providers and request controls |
 | [`cassie-runtime`](../crates/cassie-runtime/src/lib.rs) | Statement counters, cache and observation lifetimes, diagnostic fields and wire column metadata |
-| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Borrowed database and search-path scope, field and collection schemas, built-in identity tables and OID lookup |
+| [`cassie-catalog`](../crates/cassie-catalog/src/lib.rs) | Borrowed lookup scope, field and collection schemas, object name parsing, built-in identities, catalog revisions and derived metadata caching |
 | [`cassie-expressions`](../crates/cassie-expressions/src/lib.rs) | LIKE and ILIKE matching, encoding names, JSON key uniqueness and interval template validation |
 | [`cassie-binder`](../crates/cassie-binder/src/lib.rs) | Binding context, default schema selection and session inputs for name resolution |
 | [`cassie-planner`](../crates/cassie-planner/src/lib.rs) | CTE dependency closure over borrowed query syntax, including modifying and recursive CTEs |
@@ -36,6 +36,8 @@ owning workspace packages.
 The [workspace dependency test](../crates/cassie-e2e/tests/compatibility/workspace.rs)
 walks transitive workspace dependencies for the nine extracted crates. They
 must remain independent of the engine, server and integration harness.
+The binder can depend on the catalog for lookup scope. The catalog uses
+`cassie-sql` for index metadata and must remain independent of `cassie-storage`.
 
 CI runs all crate tests on x86_64 and both E2E suites on x86_64 and ARM64.
 One additional ARM64 job exercises platform detection, storage compatibility
@@ -46,6 +48,14 @@ The extraction is in progress. The engine still holds the catalog maps and
 snapshot capture, typed query errors, query controls and result payload leases.
 It also still binds SQL, builds physical plans, evaluates row expressions and
 runs the database-dependent read, write, DDL and maintenance paths.
+
+The engine passes a borrowed [lookup scope](../crates/cassie-catalog/src/lib.rs)
+from the binding context to object resolution. The engine checks schema access
+and resolves stored objects against its maps. The catalog crate tracks
+[publication and binding revisions](../crates/cassie-catalog/src/revisions.rs)
+for each set of maps. A detached snapshot starts with an empty cache even if
+it shares the same binding revision. Maintenance alone preserves cached query indexes
+and non-null fields.
 
 The planner walks generic SQL syntax using the caller's interruption checks
 and reservations. The returned CTE mask retains its charge. The engine supplies

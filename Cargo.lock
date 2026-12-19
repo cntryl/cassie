@@ -833,6 +833,8 @@ name = "cassie-catalog"
 version = "0.1.0"
 dependencies = [
  "cassie-core",
+ "cassie-sql",
+ "parking_lot 0.13.0",
  "serde",
 ]
 

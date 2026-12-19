@@ -4,11 +4,12 @@
 //! A user routine's OID comes from the `object_id` allocated when it was
 //! created, so it survives restart and `CREATE OR REPLACE` and is never reused.
 //! A routine stored without an `object_id` publishes no OID.
-use super::names::{builtin_type_oid, qualified_name, quote_identifier, signature};
 use super::ObjectScope;
 use crate::catalog::{parse_name, ParsedName, DEFAULT_SCHEMA};
 use crate::types::{DataType, ObjectIdKind, ObjectIdentifierError};
 use cassie_catalog::builtin_identity::{builtin_array_oid, builtin_identities, BuiltinProcRow};
+use cassie_catalog::object_identity::{builtin_type_oid, quote_identifier, signature};
+use cassie_core::catalog::identifier::qualified_name;
 
 const PG_CATALOG: &str = "pg_catalog";
 const FUNCTION_KIND: char = 'f';
@@ -135,7 +136,7 @@ impl ObjectScope<'_> {
             [name] => Ok((None, name.value.clone())),
             [schema, name] => Ok((Some(schema.value.clone()), name.value.clone())),
             [database, schema, name] => {
-                if database.value.eq_ignore_ascii_case(&self.context.database) {
+                if database.value.eq_ignore_ascii_case(self.scope.database) {
                     Ok((Some(schema.value.clone()), name.value.clone()))
                 } else {
                     Err(ObjectIdentifierError::CrossDatabase(text.to_string()))
@@ -153,7 +154,7 @@ impl ObjectScope<'_> {
     fn visible_routines(&self, qualifier: Option<&str>, name: &str) -> Vec<Routine> {
         let schemas = qualifier.map_or_else(
             || {
-                self.context
+                self.scope
                     .relation_search_order()
                     .into_iter()
                     .map(str::to_string)
@@ -233,7 +234,7 @@ impl ObjectScope<'_> {
                 schema,
                 name,
             } => database
-                .eq_ignore_ascii_case(&self.context.database)
+                .eq_ignore_ascii_case(self.scope.database)
                 .then_some((schema, name)),
             ParsedName::SchemaQualified { schema, name } if unscoped => Some((schema, name)),
             ParsedName::Unqualified(name) if unscoped => Some((DEFAULT_SCHEMA.to_string(), name)),
@@ -284,7 +285,7 @@ impl ObjectScope<'_> {
                 descriptor.oid
             };
         }
-        let oid = super::type_oid_for_database(self.catalog, &self.context.database, element)
+        let oid = super::type_oid_for_database(self.catalog, self.scope.database, element)
             .and_then(|oid| u32::try_from(oid).ok())
             .unwrap_or(0);
         if is_array {

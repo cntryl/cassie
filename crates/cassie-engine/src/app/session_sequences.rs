@@ -169,8 +169,11 @@ impl CassieSession {
         } else {
             crate::catalog::object_identity::normal_oid(*identity)
                 .and_then(|oid| {
-                    crate::catalog::object_identity::ObjectScope::new(&catalog, &context)
-                        .relation_canonical_name(oid)
+                    crate::catalog::object_identity::ObjectScope::new(
+                        &catalog,
+                        context.lookup_scope(),
+                    )
+                    .relation_canonical_name(oid)
                 })
                 .is_some_and(|canonical| catalog.sequence_exists(&canonical))
         };

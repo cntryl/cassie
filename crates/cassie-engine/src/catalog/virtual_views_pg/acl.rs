@@ -3,6 +3,7 @@ use crate::catalog::{
     SchemaId,
 };
 use crate::types::Value;
+use cassie_catalog::object_identity::quote_identifier;
 use std::collections::HashMap;
 
 pub(super) fn schema_acl(catalog: &Catalog, current_database: Option<&str>, schema: &str) -> Value {
@@ -74,11 +75,7 @@ fn acl_value(
             if privileges.is_empty() {
                 return None;
             }
-            Some((
-                grantee.clone(),
-                crate::catalog::object_identity::quote_identifier(grantee),
-                privileges,
-            ))
+            Some((grantee.clone(), quote_identifier(grantee), privileges))
         })
         .collect::<Vec<_>>();
     entries.sort_by(|left, right| left.0.cmp(&right.0));

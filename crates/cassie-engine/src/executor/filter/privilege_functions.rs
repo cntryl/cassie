@@ -198,7 +198,7 @@ fn schema_privilege(
     name: &str,
     requested: &[RequestedPrivilege],
 ) -> Result<bool, QueryError> {
-    let scope = ObjectScope::new(catalog, context);
+    let scope = ObjectScope::new(catalog, context.lookup_scope());
     let oid = resolve_object_oid(&scope, ObjectIdKind::RegNamespace, name)?;
     let system_schema =
         crate::catalog::is_system_schema(&scope.label(ObjectIdKind::RegNamespace, oid));
@@ -230,7 +230,7 @@ fn table_privilege(
     name: &str,
     requested: &[RequestedPrivilege],
 ) -> Result<bool, QueryError> {
-    let scope = ObjectScope::new(catalog, context);
+    let scope = ObjectScope::new(catalog, context.lookup_scope());
     let oid = resolve_object_oid(&scope, ObjectIdKind::RegClass, name)?;
     if role.is_admin || oid < FIRST_NORMAL_OBJECT_ID {
         return Ok(true);

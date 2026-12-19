@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use parking_lot::RwLock;
@@ -15,7 +14,7 @@ use crate::catalog::{
 };
 use crate::embeddings::VectorIndexRecord;
 use crate::types::DataType;
-use cassie_catalog::CollectionSchema;
+use cassie_catalog::{CatalogRevisions, CollectionSchema};
 
 #[path = "metadata/cardinality.rs"]
 mod cardinality;
@@ -73,28 +72,27 @@ pub struct Catalog {
     revisions: Arc<CatalogRevisions>,
 }
 
-#[derive(Debug)]
-struct CatalogRevisions {
-    version: AtomicU64,
-    bindings: AtomicU64,
-    /// Derived metadata for these revisions' catalog maps alone.
-    derived: derived_memo::DerivedMemo,
-}
-
-impl CatalogRevisions {
-    fn new(version: u64, bindings: u64) -> Self {
-        Self {
-            version: AtomicU64::new(version),
-            bindings: AtomicU64::new(bindings),
-            derived: derived_memo::DerivedMemo::default(),
-        }
-    }
-}
-
-#[path = "metadata/derived_memo.rs"]
-mod derived_memo;
 #[cfg(test)]
-pub(crate) use derived_memo::derivations as derived_metadata_derivations;
+thread_local! {
+    static DERIVED_METADATA_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn derived_metadata_derivations() -> usize {
+    DERIVED_METADATA_DERIVATIONS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+fn record_derived_metadata_derivation() {
+    DERIVED_METADATA_DERIVATIONS.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(not(test))]
+const fn record_derived_metadata_derivation() {}
+
+#[cfg(test)]
+#[path = "metadata/derived_memo_tests.rs"]
+mod derived_memo_tests;
 
 #[path = "metadata/index_namespace.rs"]
 mod index_namespace;
@@ -143,17 +141,17 @@ impl Catalog {
             maintenance_debts: Arc::new(RwLock::new(HashMap::new())),
             object_comments: Arc::new(RwLock::new(HashMap::new())),
             role_object_grants: Arc::new(RwLock::new(HashMap::new())),
-            revisions: Arc::new(CatalogRevisions::new(0, 0)),
+            revisions: Arc::new(CatalogRevisions::default()),
         }
     }
 
     #[must_use]
     pub fn version(&self) -> u64 {
-        self.revisions.version.load(Ordering::SeqCst)
+        self.revisions.version()
     }
 
     pub(crate) fn binding_revision(&self) -> u64 {
-        self.revisions.bindings.load(Ordering::SeqCst)
+        self.revisions.binding_revision()
     }
 
     /// `derive`'s query indexes for `collection`, derived once per binding
@@ -163,14 +161,14 @@ impl Catalog {
         collection: &str,
         derive: impl FnOnce() -> Vec<IndexMeta>,
     ) -> Arc<[IndexMeta]> {
-        let revision = self.binding_revision();
-        self.revisions
-            .derived
-            .query_indexes(revision, collection, derive)
+        self.revisions.query_indexes(collection, || {
+            record_derived_metadata_derivation();
+            derive()
+        })
     }
 
     fn detached_revisions_at(&self, version: u64) -> Arc<CatalogRevisions> {
-        Arc::new(CatalogRevisions::new(version, self.binding_revision()))
+        Arc::new(self.revisions.detached_at(version))
     }
 
     /// Publishes a private transaction snapshot while the caller holds the
@@ -468,18 +466,16 @@ impl Catalog {
     #[must_use]
     /// The stored keys of `collection`'s NOT NULL and primary-key fields.
     pub fn not_null_fields(&self, collection: &str) -> Arc<std::collections::BTreeSet<String>> {
-        let revision = self.binding_revision();
-        self.revisions
-            .derived
-            .not_null_fields(revision, collection, || {
-                self.get_constraints(collection)
-                    .into_iter()
-                    .filter(|constraint| constraint.not_null || constraint.primary_key)
-                    .map(|constraint| {
-                        crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
-                    })
-                    .collect()
-            })
+        self.revisions.not_null_fields(collection, || {
+            record_derived_metadata_derivation();
+            self.get_constraints(collection)
+                .into_iter()
+                .filter(|constraint| constraint.not_null || constraint.primary_key)
+                .map(|constraint| {
+                    crate::sql::ColumnIdentifierPath::stored_field_key(&constraint.field)
+                })
+                .collect()
+        })
     }
 
     pub fn register_constraints(&self, collection: &str, constraints: Vec<FieldConstraint>) {
@@ -952,12 +948,11 @@ impl Catalog {
     // Catalog writers default to changing bindings. Only operators that
     // update planner hints or data-maintenance state may use the other bump.
     pub(crate) fn bump_version(&self) {
-        self.revisions.bindings.fetch_add(1, Ordering::SeqCst);
-        self.bump_maintenance_version();
+        self.revisions.bump_catalog_revision();
     }
 
     fn bump_maintenance_version(&self) {
-        self.revisions.version.fetch_add(1, Ordering::SeqCst);
+        self.revisions.bump_maintenance_revision();
     }
 }
 

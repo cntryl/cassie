@@ -58,8 +58,8 @@ pub(super) fn with_scope<T>(
             QueryError::General("object identifier lookup requires a session catalog".to_string())
         })?;
     let unusable = session.map(CassieSession::object_identifier_unusable_schemas);
-    let scope =
-        ObjectScope::new(&catalog, &context).with_unusable_schemas(unusable.unwrap_or_default());
+    let scope = ObjectScope::new(&catalog, context.lookup_scope())
+        .with_unusable_schemas(unusable.unwrap_or_default());
     lookup(&scope).map_err(|error| QueryError::Cassie(error.into()))
 }
 

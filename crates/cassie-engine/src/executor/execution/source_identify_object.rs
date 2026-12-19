@@ -75,7 +75,7 @@ fn identify(
                 }
             })
     };
-    ObjectScope::new(&catalog, &context)
+    ObjectScope::new(&catalog, context.lookup_scope())
         .identify_object(class_id, object_id, sub_id, &table_column)
         .map_err(|unsupported| {
             QueryError::Cassie(

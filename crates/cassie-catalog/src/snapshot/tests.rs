@@ -6,6 +6,7 @@ use cassie_vector::types::{DistanceMetric, HnswGraphNode, HnswGraphState};
 
 use super::{
     name_may_belong_to, sequence_definition_exact_eq, ExactMetadataEq, HeapBytes, SnapshotControls,
+    SnapshotReservation,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,9 +42,37 @@ impl TestControls {
     }
 }
 
+/// Lease that admits every request, since these tests do not measure query memory.
+struct TestReservation;
+
+impl SnapshotReservation for TestReservation {
+    type Error = TestError;
+
+    fn try_grow(&mut self, _additional_bytes: usize) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
 impl SnapshotControls for TestControls {
     type Error = TestError;
     type ExpressionAttachment = ();
+    type Reservation = TestReservation;
+
+    fn reserve(&self, _bytes: usize) -> Result<Self::Reservation, Self::Error> {
+        Ok(TestReservation)
+    }
+
+    fn snapshot_layout_overflow(&self) -> Self::Error {
+        TestError::Accounting
+    }
+
+    // Name parsing is not exercised by these heap and equality tests, so no name is admitted.
+    fn parse_name_parts(
+        &self,
+        _raw: &str,
+    ) -> Result<Option<cassie_core::catalog::controlled_name::Parts>, Self::Error> {
+        Ok(None)
+    }
 
     fn check_interruption(&self) -> Result<(), Self::Error> {
         let check = self.checks.get();

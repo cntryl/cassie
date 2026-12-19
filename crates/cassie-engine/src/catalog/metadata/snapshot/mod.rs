@@ -5,28 +5,22 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::app::CassieError;
-use crate::catalog::{CollectionMeta, DatabaseMeta, NamespaceMeta, ProjectionMeta};
-use crate::executor::retained_memory::add;
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
-use cassie_catalog::snapshot::{
-    clone_delta_map, clone_map, delta_map_bytes, sequence_definitions_exact_eq, ExactMetadataEq,
-    HeapBytes, SnapshotControls,
-};
-use cassie_catalog::state::{CatalogMap, CatalogMapReadGuard, CatalogObjectMaps, CatalogState};
-use cassie_catalog::CollectionSchema;
+use cassie_catalog::snapshot::{ExactMetadataEq, HeapBytes, SnapshotControls, SnapshotReservation};
+use cassie_catalog::state::capture::{self, CaptureBoundary};
 
-use super::{Catalog, CatalogRevisions};
+use super::Catalog;
 
 mod database_scope;
 mod ddl_rebase;
 mod delta;
 mod projection_staleness;
 mod row_wait;
-use delta::is_transaction_map;
 
 impl SnapshotControls for QueryExecutionControls {
     type Error = CassieError;
     type ExpressionAttachment = crate::sql::SubqueryOutcome;
+    type Reservation = QueryMemoryReservation;
 
     fn check_interruption(&self) -> Result<(), Self::Error> {
         QueryExecutionControls::check_interruption(self)
@@ -41,6 +35,29 @@ impl SnapshotControls for QueryExecutionControls {
 
     fn delta_map_allocation_error(&self, error: std::collections::TryReserveError) -> Self::Error {
         CassieError::ResourceLimit(format!("unable to allocate catalog delta map: {error}"))
+    }
+
+    fn reserve(&self, bytes: usize) -> Result<Self::Reservation, Self::Error> {
+        self.reserve_query_memory(bytes)
+    }
+
+    fn snapshot_layout_overflow(&self) -> Self::Error {
+        CassieError::ResourceLimit("catalog snapshot layout overflow".to_owned())
+    }
+
+    fn parse_name_parts(
+        &self,
+        raw: &str,
+    ) -> Result<Option<cassie_core::catalog::controlled_name::Parts>, Self::Error> {
+        crate::catalog::controlled_name::parse_parts(raw, self)
+    }
+}
+
+impl SnapshotReservation for QueryMemoryReservation {
+    type Error = CassieError;
+
+    fn try_grow(&mut self, additional_bytes: usize) -> Result<(), Self::Error> {
+        QueryMemoryReservation::try_grow(self, additional_bytes)
     }
 }
 
@@ -66,13 +83,6 @@ impl fmt::Debug for ControlledCatalogSnapshot {
             .field("version", &self.catalog.version())
             .finish_non_exhaustive()
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CaptureBoundary {
-    WaitingForLocks,
-    BeforeClone,
-    MapCloned,
 }
 
 impl Catalog {
@@ -101,29 +111,18 @@ impl Catalog {
     fn snapshot_with_observer(
         &self,
         controls: &QueryExecutionControls,
-        mut observer: impl FnMut(CaptureBoundary),
+        observer: impl FnMut(CaptureBoundary),
     ) -> Result<Arc<ControlledCatalogSnapshot>, CassieError> {
-        let guards = loop {
-            controls.check_interruption()?;
-            if let Some(guards) = CatalogReadGuards::try_from(self) {
-                break guards;
-            }
-            // Never hold a subset while blocking on another map: existing
-            // catalog writers can acquire multiple maps in different orders.
-            observer(CaptureBoundary::WaitingForLocks);
-            controls.check_interruption()?;
-            std::thread::yield_now();
-        };
-        let bytes = guards.retained_bytes(controls)?;
-        let memory = controls.reserve_query_memory(bytes)?;
-        observer(CaptureBoundary::BeforeClone);
-        controls.check_interruption()?;
-        let catalog = guards.clone_catalog(
-            self.detached_revisions_at(self.version()),
+        let (state, memory) = capture::capture_snapshot(
+            &self.state,
             controls,
-            &mut observer,
+            arc_bytes::<ControlledCatalogSnapshot>,
+            observer,
         )?;
-        let owner = Arc::new(ControlledCatalogSnapshot { catalog, memory });
+        let owner = Arc::new(ControlledCatalogSnapshot {
+            catalog: Self { state },
+            memory,
+        });
         controls.check_interruption()?;
         Ok(owner)
     }
@@ -134,291 +133,6 @@ fn arc_bytes<T>() -> Result<usize, CassieError> {
         .extend(Layout::new::<T>())
         .map(|(layout, _)| layout.pad_to_align().size())
         .map_err(|_| CassieError::ResourceLimit("catalog snapshot layout overflow".to_owned()))
-}
-
-fn catalog_map_arc_bytes<T>() -> Result<usize, CassieError> {
-    CatalogMap::<T>::retained_allocation_bytes()
-        .map_err(|_| CassieError::ResourceLimit("catalog snapshot layout overflow".to_owned()))
-}
-
-macro_rules! catalog_maps {
-    ($($field:ident: $value:ty),* $(,)?) => {
-        struct CatalogReadGuards<'a> {
-            databases: CatalogMapReadGuard<'a, DatabaseMeta>,
-            collections: CatalogMapReadGuard<'a, CollectionMeta>,
-            namespaces: CatalogMapReadGuard<'a, NamespaceMeta>,
-            schemas: CatalogMapReadGuard<'a, CollectionSchema>,
-            projections: CatalogMapReadGuard<'a, ProjectionMeta>,
-            $($field: CatalogMapReadGuard<'a, $value>),*
-        }
-
-        impl<'a> CatalogReadGuards<'a> {
-            fn try_from(catalog: &'a Catalog) -> Option<Self> {
-                Some(Self {
-                    databases: catalog.state.database_map().try_read()?,
-                    collections: catalog.state.collections().try_read()?,
-                    namespaces: catalog.state.namespaces().try_read()?,
-                    schemas: catalog.state.schemas().try_read()?,
-                    projections: catalog.state.projections().try_read()?,
-                    $($field: catalog.state.objects().$field.try_read()?),*
-                })
-            }
-
-            fn retained_bytes(&self, controls: &QueryExecutionControls) -> Result<usize, CassieError> {
-                let mut bytes = add(
-                    arc_bytes::<ControlledCatalogSnapshot>()?,
-                    arc_bytes::<CatalogRevisions>()?,
-                )?;
-                bytes = add(bytes, catalog_map_arc_bytes::<DatabaseMeta>()?)?;
-                bytes = add(bytes, self.databases.heap_bytes(controls)?)?;
-                bytes = add(bytes, catalog_map_arc_bytes::<CollectionMeta>()?)?;
-                bytes = add(bytes, self.collections.heap_bytes(controls)?)?;
-                bytes = add(bytes, catalog_map_arc_bytes::<NamespaceMeta>()?)?;
-                bytes = add(bytes, self.namespaces.heap_bytes(controls)?)?;
-                bytes = add(bytes, catalog_map_arc_bytes::<CollectionSchema>()?)?;
-                bytes = add(bytes, self.schemas.heap_bytes(controls)?)?;
-                bytes = add(bytes, catalog_map_arc_bytes::<ProjectionMeta>()?)?;
-                bytes = add(bytes, self.projections.heap_bytes(controls)?)?;
-                $(
-                    bytes = add(bytes, catalog_map_arc_bytes::<$value>()?)?;
-                    bytes = add(bytes, self.$field.heap_bytes(controls)?)?;
-                )*
-                Ok(bytes)
-            }
-
-            fn clone_catalog(
-                &self,
-                revisions: Arc<CatalogRevisions>,
-                controls: &QueryExecutionControls,
-                observer: &mut impl FnMut(CaptureBoundary),
-            ) -> Result<Catalog, CassieError> {
-                let databases = clone_map(
-                    &self.databases,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let collections = clone_map(
-                    &self.collections,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let namespaces = clone_map(
-                    &self.namespaces,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let schemas = clone_map(
-                    &self.schemas,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let projections = clone_map(
-                    &self.projections,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let mut state = CatalogState::from_snapshot_maps(
-                    revisions,
-                    databases,
-                    collections,
-                    namespaces,
-                    schemas,
-                    projections,
-                );
-                // Fields evaluate in declaration order, preserving the capture order.
-                *state.objects_mut() = CatalogObjectMaps {
-                    $($field: {
-                        let cloned = clone_map(
-                            &self.$field,
-                            controls,
-                            || observer(CaptureBoundary::MapCloned),
-                        )?;
-                        CatalogMap::from_map(cloned)
-                    }),*
-                };
-                Ok(Catalog { state })
-            }
-
-            fn delta_retained_bytes(
-                &self,
-                base: &Self,
-                staged: &Self,
-                controls: &QueryExecutionControls,
-            ) -> Result<usize, CassieError> {
-                let mut bytes = add(
-                    arc_bytes::<ControlledCatalogSnapshot>()?,
-                    arc_bytes::<CatalogRevisions>()?,
-                )?;
-                bytes = add(bytes, catalog_map_arc_bytes::<DatabaseMeta>()?)?;
-                bytes = add(bytes, self.databases.heap_bytes(controls)?)?;
-                bytes = add(bytes, catalog_map_arc_bytes::<CollectionMeta>()?)?;
-                bytes = add(
-                    bytes,
-                    delta_map_bytes(&self.collections, &base.collections, &staged.collections, controls)?,
-                )?;
-                bytes = add(bytes, catalog_map_arc_bytes::<NamespaceMeta>()?)?;
-                bytes = add(
-                    bytes,
-                    delta_map_bytes(&self.namespaces, &base.namespaces, &staged.namespaces, controls)?,
-                )?;
-                bytes = add(bytes, catalog_map_arc_bytes::<CollectionSchema>()?)?;
-                bytes = add(
-                    bytes,
-                    delta_map_bytes(&self.schemas, &base.schemas, &staged.schemas, controls)?,
-                )?;
-                bytes = add(bytes, catalog_map_arc_bytes::<ProjectionMeta>()?)?;
-                bytes = add(
-                    bytes,
-                    delta_map_bytes(
-                        &self.projections,
-                        &base.projections,
-                        &staged.projections,
-                        controls,
-                    )?,
-                )?;
-                $(
-                    bytes = add(bytes, catalog_map_arc_bytes::<$value>()?)?;
-                    bytes = add(bytes, if is_transaction_map(stringify!($field)) {
-                        delta_map_bytes(&self.$field, &base.$field, &staged.$field, controls)?
-                    } else {
-                        self.$field.heap_bytes(controls)?
-                    })?;
-                )*
-                Ok(bytes)
-            }
-
-            fn clone_catalog_delta(
-                &self,
-                base: &Self,
-                staged: &Self,
-                revisions: Arc<CatalogRevisions>,
-                controls: &QueryExecutionControls,
-                observer: &mut impl FnMut(CaptureBoundary),
-            ) -> Result<Catalog, CassieError> {
-                let databases = clone_map(
-                    &self.databases,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let collections = clone_delta_map(
-                    &self.collections,
-                    &base.collections,
-                    &staged.collections,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let namespaces = clone_delta_map(
-                    &self.namespaces,
-                    &base.namespaces,
-                    &staged.namespaces,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let schemas = clone_delta_map(
-                    &self.schemas,
-                    &base.schemas,
-                    &staged.schemas,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let projections = clone_delta_map(
-                    &self.projections,
-                    &base.projections,
-                    &staged.projections,
-                    controls,
-                    || observer(CaptureBoundary::MapCloned),
-                )?;
-                let mut state = CatalogState::from_snapshot_maps(
-                    revisions,
-                    databases,
-                    collections,
-                    namespaces,
-                    schemas,
-                    projections,
-                );
-                // Fields evaluate in declaration order, preserving the capture order.
-                *state.objects_mut() = CatalogObjectMaps {
-                    $($field: if is_transaction_map(stringify!($field)) {
-                        CatalogMap::from_map(clone_delta_map(
-                            &self.$field,
-                            &base.$field,
-                            &staged.$field,
-                            controls,
-                            || observer(CaptureBoundary::MapCloned),
-                        )?)
-                    } else {
-                        CatalogMap::from_map(clone_map(
-                            &self.$field,
-                            controls,
-                            || observer(CaptureBoundary::MapCloned),
-                        )?)
-                    }),*
-                };
-                Ok(Catalog { state })
-            }
-
-            fn matches_transaction_maps(
-                &self,
-                other: &Self,
-                controls: &QueryExecutionControls,
-            ) -> Result<bool, CassieError> {
-                if !self.collections.exact_eq(&other.collections, controls)? {
-                    return Ok(false);
-                }
-                if !self.namespaces.exact_eq(&other.namespaces, controls)? {
-                    return Ok(false);
-                }
-                if !self.schemas.exact_eq(&other.schemas, controls)? {
-                    return Ok(false);
-                }
-                if !self.projections.exact_eq(&other.projections, controls)? {
-                    return Ok(false);
-                }
-                $(
-                    if is_transaction_map(stringify!($field)) {
-                        let equal = if stringify!($field) == "sequences" {
-                            sequence_definitions_exact_eq(
-                                &self.sequences,
-                                &other.sequences,
-                                controls,
-                            )?
-                        } else {
-                            self.$field.exact_eq(&other.$field, controls)?
-                        };
-                        if !equal { return Ok(false); }
-                    }
-                )*
-                controls.check_interruption()?;
-                Ok(true)
-            }
-        }
-    };
-}
-
-catalog_maps! {
-constraints: Vec<crate::catalog::FieldConstraint>,
-    indexes: crate::catalog::IndexMeta,
-    property_graphs: crate::catalog::PropertyGraphMeta,
-    functions: crate::catalog::FunctionMeta,
-    procedures: crate::catalog::ProcedureMeta,
-    extensions: crate::catalog::ExtensionMeta,
-    composite_types: crate::catalog::CompositeTypeMeta,
-    domain_types: crate::catalog::DomainTypeMeta,
-    enum_types: crate::catalog::EnumTypeMeta,
-    views: crate::catalog::ViewMeta,
-    roles: crate::catalog::RoleMeta,
-    sequences: crate::catalog::SequenceMeta,
-    rollups: crate::catalog::RollupMeta,
-    retention_policies: crate::catalog::RetentionPolicyMeta,
-    vector_indexes: crate::embeddings::VectorIndexRecord,
-    cardinality: crate::catalog::CollectionCardinalityStats,
-    projection_comparison_reports: crate::catalog::ProjectionComparisonReportMeta,
-    projection_consistency_reports: crate::catalog::ProjectionConsistencyReportMeta,
-    projection_repair_reports: crate::catalog::ProjectionRepairReportMeta,
-    operational_assignments: crate::catalog::OperationalAssignmentMeta,
-    maintenance_debts: crate::catalog::MaintenanceDebtMeta,
-    object_comments: crate::catalog::ObjectCommentMeta,
-    role_object_grants: crate::catalog::RoleObjectGrantMeta,
 }
 
 #[cfg(test)]

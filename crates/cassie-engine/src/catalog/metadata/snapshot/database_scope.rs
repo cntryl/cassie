@@ -1,109 +1,6 @@
-//! Publication dependencies of a single database's staged catalog.
-
-use super::{Catalog, CatalogReadGuards};
-use crate::app::CassieError;
+use super::Catalog;
 use crate::catalog::DatabaseMeta;
-use crate::runtime::QueryExecutionControls;
-use cassie_catalog::snapshot::{
-    filtered_map, matches_map, name_may_belong_to, replace_map, sequence_definition_exact_eq,
-    ExactMetadataEq,
-};
-
-// These are the maps installed by Catalog::publish_transaction_snapshot.
-// Ordinary relation keys are canonical paths; maps with decorated keys use
-// the record's owner rather than parsing its key.
-macro_rules! transaction_maps {
-    ($visit:ident, $database:expr, $family:expr) => {
-        table_maps!($visit, $database);
-        let relation = |key: &str| name_may_belong_to(key, $database, false);
-        $visit!(composite_types, |_, record| relation(&record.name));
-        $visit!(domain_types, |_, record| relation(&record.name));
-        $visit!(enum_types, |_, record| relation(&record.name));
-        $visit!(property_graphs, |_, record| relation(&record.name));
-        $visit!(views, |_, record| relation(&record.name));
-        $visit!(rollups, |_, record| relation(&record.name));
-        $visit!(retention_policies, |_, record| relation(&record.name));
-        $visit!(namespaces, |key, _| name_may_belong_to(
-            key, $database, true
-        ));
-        $visit!(vector_indexes, |_, record| relation(&record.collection));
-        $visit!(extensions, |_, record| record.database == $database);
-        $visit!(object_comments, |_, record| record
-            .address
-            .database
-            .eq_ignore_ascii_case($database));
-        $visit!(role_object_grants, |_, record| record.database_family
-            == $family);
-    };
-}
-
-// CREATE TABLE without LIKE or AS writes these maps. Its descriptors for
-// namespaces, custom types, routines and other objects are read-only.
-macro_rules! table_maps {
-    ($visit:ident, $database:expr) => {
-        let relation = |key: &str| name_may_belong_to(key, $database, false);
-        $visit!(collections, |key, _| relation(key));
-        $visit!(schemas, |key, _| relation(key));
-        $visit!(constraints, |key, _| relation(key));
-        $visit!(projections, |key, _| relation(key));
-        $visit!(cardinality, |key, _| relation(key));
-        $visit!(indexes, |_, record| relation(&record.collection));
-        $visit!(
-            sequences,
-            |key, _| relation(key),
-            sequence_definition_exact_eq
-        );
-    };
-}
-
-impl CatalogReadGuards<'_> {
-    pub(super) fn matches_database_transaction_maps(
-        &self,
-        other: &Self,
-        database: &str,
-        check_shared_dependencies: bool,
-        controls: &QueryExecutionControls,
-    ) -> Result<bool, CassieError> {
-        let owner = self.databases.get(database);
-        if owner != other.databases.get(database) {
-            return Ok(false);
-        }
-        let Some(owner) = owner else {
-            return Ok(
-                !check_shared_dependencies && self.matches_transaction_maps(other, controls)?
-            );
-        };
-
-        macro_rules! check {
-            ($field:ident, $include:expr) => {
-                check!($field, $include, ExactMetadataEq::exact_eq);
-            };
-            ($field:ident, $include:expr, $equal:path) => {
-                if !matches_map(&self.$field, &other.$field, $include, $equal, controls)? {
-                    return Ok(false);
-                }
-            };
-        }
-        transaction_maps!(check, database, owner.physical_family.as_str());
-        if check_shared_dependencies {
-            // Routines can be bound by other DDL, and roles are server-wide.
-            check!(functions, |_, record| name_may_belong_to(
-                &record.name,
-                database,
-                false
-            ));
-            check!(procedures, |_, record| name_may_belong_to(
-                &record.name,
-                database,
-                false
-            ));
-            if !self.roles.exact_eq(&other.roles, controls)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-}
+use cassie_catalog::snapshot::{filtered_map, name_may_belong_to, replace_map};
 
 impl Catalog {
     /// Captures only the metadata consulted by database publication validation.
@@ -146,7 +43,7 @@ impl Catalog {
             };
         }
         let database = owner.name.as_str();
-        transaction_maps!(capture, database, owner.physical_family.as_str());
+        cassie_catalog::transaction_maps!(capture, database, owner.physical_family.as_str());
         capture!(functions, |_, record| name_may_belong_to(
             &record.name,
             database,
@@ -202,7 +99,7 @@ impl Catalog {
                 );
             };
         }
-        table_maps!(publish, owner.name.as_str());
+        cassie_catalog::table_maps!(publish, owner.name.as_str());
         self.bump_version();
     }
 
@@ -249,7 +146,11 @@ impl Catalog {
                 );
             };
         }
-        transaction_maps!(publish, owner.name.as_str(), owner.physical_family.as_str());
+        cassie_catalog::transaction_maps!(
+            publish,
+            owner.name.as_str(),
+            owner.physical_family.as_str()
+        );
         self.bump_version();
     }
 }

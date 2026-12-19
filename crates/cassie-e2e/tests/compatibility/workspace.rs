@@ -69,6 +69,7 @@ fn should_declare_direct_dependencies_for_sql_semantics() {
     // Arrange
     let packages = workspace_packages();
     let required = [
+        ("cassie-binder", "cassie-sql"),
         ("cassie-expressions", "cassie-core"),
         ("cassie-expressions", "cassie-sql"),
         ("cassie-planner", "cassie-core"),

@@ -3,7 +3,7 @@ use cassie_sql::ast::{CastIdentity, Expr, FunctionCall};
 use cassie_sql::definition_guard::{case_operand, original_operand};
 
 use super::{
-    coerce_coalesce, common_case_type, float_carrier, has_float_domain, result_type,
+    coerce_coalesce, coerce_function, common_case_type, float_carrier, has_float_domain, result_type,
     ConditionalTypeError,
 };
 
@@ -82,7 +82,7 @@ fn should_reject_invalid_conditional_type_inputs() {
 #[test]
 fn should_preserve_float_carrier_case_provenance() {
     // Arrange
-    let operand = Expr::Column("amount".into());
+    let operand: Expr = Expr::Column("amount".into());
 
     // Act
     let generated = float_carrier(operand);
@@ -121,20 +121,29 @@ fn should_preserve_float_carrier_case_provenance() {
 #[test]
 fn should_add_float_coalesce_anchor_once() {
     // Arrange
-    let mut function = FunctionCall {
+    let mut function: FunctionCall = FunctionCall {
         name: "coalesce".into(),
         args: vec![Expr::IntegerLiteral(7), Expr::NumberLiteral(2.5)],
         ..FunctionCall::default()
     };
-    let types = [Some(DataType::Int), Some(DataType::Float)];
+    let mut lookups = 0;
+    let mut infer = |argument: &Expr| {
+        lookups += 1;
+        match argument {
+            Expr::IntegerLiteral(_) => Some(DataType::Int),
+            Expr::NumberLiteral(_) => Some(DataType::Float),
+            _ => None,
+        }
+    };
 
     // Act
-    coerce_coalesce(&mut function, &types, true);
+    coerce_coalesce(&mut function, true, &mut infer);
     let first_count = function.args.len();
-    coerce_coalesce(&mut function, &types, true);
+    coerce_coalesce(&mut function, true, &mut infer);
 
     // Assert
     assert_eq!(first_count, 3);
+    assert_eq!(lookups, 2, "the anchored call skips type inference");
     assert_eq!(function.args.len(), first_count);
     assert!(has_float_domain(&function));
     assert!(matches!(
@@ -150,20 +159,73 @@ fn should_add_float_coalesce_anchor_once() {
 #[test]
 fn should_cast_coalesce_integer_for_numeric_domain() {
     // Arrange
-    let mut function = FunctionCall {
+    let mut function: FunctionCall = FunctionCall {
         name: "coalesce".into(),
         args: vec![Expr::IntegerLiteral(7), Expr::Null],
         ..FunctionCall::default()
     };
     let numeric = DataType::Extended(ExtendedType::Numeric(None));
-    let types = [Some(DataType::Int), Some(numeric.clone())];
 
     // Act
-    coerce_coalesce(&mut function, &types, true);
+    coerce_coalesce(&mut function, true, |argument| match argument {
+        Expr::IntegerLiteral(_) => Some(DataType::Int),
+        _ => Some(numeric.clone()),
+    });
 
     // Assert
     assert!(matches!(
         function.args.first(),
         Some(Expr::Cast { data_type, identity: CastIdentity::Scalar, .. }) if data_type == &numeric
     ));
+}
+
+
+#[test]
+fn should_skip_type_lookup_for_ineligible_coercions() {
+    // Arrange
+    let mut function: FunctionCall = FunctionCall {
+        name: "coalesce".into(),
+        args: vec![Expr::IntegerLiteral(7)],
+        ..FunctionCall::default()
+    };
+    let mut lookups = 0;
+    let mut infer = |_: &Expr| {
+        lookups += 1;
+        Some(DataType::Float)
+    };
+
+    // Act
+    coerce_coalesce(&mut function, false, &mut infer);
+    function.name = "abs".into();
+    coerce_coalesce(&mut function, true, &mut infer);
+    coerce_function(&mut function, &mut infer);
+
+    // Assert
+    assert_eq!(lookups, 0);
+    assert!(matches!(function.args.as_slice(), [Expr::IntegerLiteral(7)]));
+}
+
+#[test]
+fn should_stop_inferring_coalesce_arguments_after_incompatible_types() {
+    // Arrange
+    let mut function: FunctionCall = FunctionCall {
+        name: "coalesce".into(),
+        args: vec![Expr::IntegerLiteral(7), Expr::BoolLiteral(true), Expr::Null],
+        ..FunctionCall::default()
+    };
+    let mut lookups = 0;
+
+    // Act
+    coerce_coalesce(&mut function, true, |argument| {
+        lookups += 1;
+        match argument {
+            Expr::IntegerLiteral(_) => Some(DataType::Int),
+            Expr::BoolLiteral(_) => Some(DataType::Boolean),
+            _ => None,
+        }
+    });
+
+    // Assert
+    assert_eq!(lookups, 2);
+    assert_eq!(function.args.len(), 3);
 }

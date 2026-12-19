@@ -15,20 +15,16 @@ pub use cassie_core::types::{
 #[doc(hidden)]
 pub mod array;
 #[doc(hidden)]
-pub mod context;
-pub mod extended;
-pub mod graph;
+pub use cassie_expressions::values::context;
+pub use cassie_expressions::values::extended;
+pub use cassie_expressions::values::graph;
 #[doc(hidden)]
-pub mod jsonb;
-pub(crate) mod lanes;
-pub(crate) mod numeric_validation;
-pub(crate) mod semantic;
-pub(crate) mod semantic_index;
+pub use cassie_expressions::values::jsonb;
+pub(crate) use cassie_core::types::lanes;
+pub(crate) use cassie_expressions::values::numeric_validation;
+pub(crate) use cassie_expressions::values::semantic;
+pub(crate) use cassie_expressions::values::semantic_index;
 #[doc(hidden)]
 pub use context::parameter_from_text_with_controls as temporal_parameter_from_text_with_controls;
 
-#[path = "primitive_copy.rs"]
-pub(crate) mod primitive_copy;
-#[cfg(test)]
-#[path = "array_value/primitive_copy_tests.rs"]
-mod primitive_copy_tests;
+pub(crate) use cassie_expressions::values::primitive_copy;

@@ -7,6 +7,7 @@ pub mod interval_template;
 pub mod json_unique_keys;
 pub mod like;
 pub mod math;
+pub mod values;
 
 #[cfg(test)]
 mod tests {

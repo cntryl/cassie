@@ -1,7 +1,7 @@
 pub(crate) use crate::types::semantic::*;
+pub(crate) use cassie_expressions::values::executor_semantic::{jsonb_type, record_value_key};
 
 use crate::types::{
-    composite,
     typed::{TypedKey, TypedValue},
     DataType, Value,
 };
@@ -64,50 +64,7 @@ pub(crate) fn typed_value(
     }
 }
 
-pub(super) fn record_value_key(
-    record: &composite::RecordValue,
-    controls: Option<&QueryExecutionControls>,
-) -> Result<composite::RecordKey, CassieError> {
-    let mut memory = controls
-        .filter(|_| composite::RecordKey::needs_jsonb_key_admission(record))
-        .map(|controls| {
-            let bytes = cassie_runtime::memory::retained::add(
-                composite::RecordKey::allocation_bound_with_check(record, &|| {
-                    controls.check_interruption()
-                })?,
-                composite::RecordKey::owner_bytes(),
-            )?;
-            controls.reserve_query_memory(bytes)
-        })
-        .transpose()?;
-    let key = composite::record_key_with_check(record, &|| {
-        controls.map_or(Ok(()), QueryExecutionControls::check_interruption)
-    })?;
-    if let Some(lease) = memory.as_mut() {
-        let retained = cassie_runtime::memory::retained::add(
-            key.retained_bytes(),
-            composite::RecordKey::owner_bytes(),
-        )?;
-        if retained > lease.bytes() {
-            return Err(CassieError::ResourceLimit(
-                "JSONB record key exceeded its admitted shape".into(),
-            ));
-        }
-        lease.shrink_to(retained);
-    }
-    Ok(match memory {
-        Some(lease) => key.with_reservation(lease.into_core()),
-        None => key,
-    })
-}
 
-pub(crate) fn jsonb_type(data_type: &DataType) -> bool {
-    match data_type {
-        DataType::Jsonb => true,
-        DataType::Array(element) => jsonb_type(element),
-        _ => false,
-    }
-}
 
 pub(super) fn jsonb_array(
     value: &Value,

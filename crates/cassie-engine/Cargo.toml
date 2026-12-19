@@ -60,6 +60,7 @@ sql-json-path.workspace = true
 cassie-bench-support.workspace = true
 cassie-core = { workspace = true, features = ["numeric-test-hooks"] }
 cassie-executor = { workspace = true, features = ["test-hooks"] }
+cassie-expressions = { workspace = true, features = ["test-hooks"] }
 cassie-runtime = { workspace = true, features = ["test-hooks"] }
 cassie-storage = { workspace = true, features = ["storage-test-hooks"] }
 cntryl-midge.workspace = true

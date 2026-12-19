@@ -1019,10 +1019,12 @@ dependencies = [
  "cassie-core",
  "cassie-runtime",
  "cassie-sql",
+ "foldhash",
  "num-bigint 0.5.1",
  "num-integer",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

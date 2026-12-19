@@ -22,8 +22,8 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    catalog, execute_plan, virtual_views, BatchRow, Cassie, CteContext, Expr, FunctionCall,
-    FunctionMeta, LogicalPlan, QueryError, QuerySource, QueryStatement, Schema, SelectItem,
+    catalog, execute_plan, virtual_views, BatchRow, Cassie, CteContext, FunctionMeta, LogicalPlan,
+    QueryError, QueryStatement, Schema,
 };
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::QueryResult;

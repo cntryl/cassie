@@ -1,6 +1,6 @@
 use super::command_output::empty as empty_result;
-use ownership::{missing_policy, RetentionOwner};
 use cassie_maintenance::retention::window;
+use ownership::{missing_policy, RetentionOwner};
 use time::OffsetDateTime;
 
 #[path = "retention/explicit_scan.rs"]
@@ -340,10 +340,6 @@ fn enforce_with_held_referential_gates(
         false,
     )?;
     Ok((deleted, skipped, timestamp_millis(enforce_at)))
-}
-
-pub(super) fn parse_duration(raw: &str) -> Result<time::Duration, QueryError> {
-    window::parse_duration(raw).map_err(QueryError::General)
 }
 
 fn retention_delete_before(

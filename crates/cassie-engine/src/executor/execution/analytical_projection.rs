@@ -3,10 +3,10 @@ use std::collections::BTreeSet;
 use cassie_storage::{row_blob::RowSchema, StorageError};
 
 use crate::catalog::metadata::AnalyticalOutputSchema;
-use cassie_runtime::controls::QueryExecutionControls;
-use cassie_runtime::CassieError;
 use cassie_core::types::DataType;
 use cassie_maintenance::projections::analytical_columns::{collect_expr_columns, covers_columns};
+use cassie_runtime::controls::QueryExecutionControls;
+use cassie_runtime::CassieError;
 
 /// The active (non-retired) physical columns of a descriptor, as the catalog compares them.
 pub(crate) fn active_descriptor_fields(
@@ -20,8 +20,8 @@ pub(crate) fn active_descriptor_fields(
 }
 
 use super::{
-    catalog, BatchRow, Cassie, CteContext, Expr, LogicalPlan, PlanExecutionEnv, QueryError,
-    QuerySource, SelectItem,
+    catalog, BatchRow, Cassie, CteContext, LogicalPlan, PlanExecutionEnv, QueryError, QuerySource,
+    SelectItem,
 };
 
 pub(super) fn try_execute_analytical_projection(
@@ -189,10 +189,11 @@ fn covered_analytical_projection(
         else {
             continue;
         };
-        if let Some(schema) = cassie
-            .catalog
-            .admit_analytical_output_schema(output, active_descriptor_fields(&schema), controls)?
-        {
+        if let Some(schema) = cassie.catalog.admit_analytical_output_schema(
+            output,
+            active_descriptor_fields(&schema),
+            controls,
+        )? {
             return Ok(Some((projection.collection, schema)));
         }
     }

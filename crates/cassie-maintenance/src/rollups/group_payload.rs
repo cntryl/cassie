@@ -40,14 +40,12 @@ pub fn aggregate_group_payload<T>(
                 field
             }
         };
-        let inputs = rows
-            .iter()
-            .map(|row| match payload_of(row).get(field) {
-                None | Some(serde_json::Value::Null) => AggregateInput::Null,
-                Some(raw) => raw
-                    .as_i64()
-                    .map_or(AggregateInput::NonInteger, AggregateInput::Integer),
-            });
+        let inputs = rows.iter().map(|row| match payload_of(row).get(field) {
+            None | Some(serde_json::Value::Null) => AggregateInput::Null,
+            Some(raw) => raw
+                .as_i64()
+                .map_or(AggregateInput::NonInteger, AggregateInput::Integer),
+        });
         values.observe(index, inputs).map_err(|error| match error {
             AggregateError::NonIntegerSource => {
                 format!("incremental rollup source field '{field}' is not an integer")

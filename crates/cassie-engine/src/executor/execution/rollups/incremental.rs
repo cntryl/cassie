@@ -8,8 +8,8 @@ use crate::sql::ast::Expr;
 use crate::types::{temporal::parse_timestamp_utc, DataType};
 use cassie_maintenance::rollups::group_payload;
 use cassie_maintenance::rollups::incremental::{
-    self as maintenance, AggregateField, AggregateKind,
-    AggregateSpec, FallbackReason, GroupChange, GroupKey, RefreshCheck, StoredAggregate,
+    self as maintenance, AggregateField, AggregateKind, AggregateSpec, FallbackReason, GroupChange,
+    GroupKey, RefreshCheck, StoredAggregate,
 };
 use cassie_storage::adapter::documents::RollupSourceChangeReport;
 use cassie_storage::adapter::time_series_indexes::{
@@ -517,8 +517,14 @@ fn aggregate_group_payload(
     documents: &[DocumentRef],
     aggregates: &[AggregateSpec],
 ) -> Result<serde_json::Value, QueryError> {
-    group_payload::aggregate_group_payload(meta, group, documents, |document| &document.payload, aggregates)
-        .map_err(QueryError::General)
+    group_payload::aggregate_group_payload(
+        meta,
+        group,
+        documents,
+        |document| &document.payload,
+        aggregates,
+    )
+    .map_err(QueryError::General)
 }
 
 fn snapshot_group(group: &GroupKey) -> Result<RollupGroupSnapshot, QueryError> {

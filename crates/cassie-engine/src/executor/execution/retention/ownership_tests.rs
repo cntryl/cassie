@@ -881,7 +881,8 @@ fn should_reject_retention_duration_unit_overflow() {
     let duration = format!("{} hours", i64::MAX);
 
     // Act
-    let parsed = super::parse_duration(&duration);
+    let parsed = cassie_maintenance::retention::window::parse_duration(&duration)
+        .map_err(QueryError::General);
 
     // Assert
     assert!(matches!(parsed, Err(QueryError::General(_))));

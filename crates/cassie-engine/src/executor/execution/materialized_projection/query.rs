@@ -1,10 +1,12 @@
 use super::{
-    catalog, virtual_views, Cassie, Expr, FunctionCall, FunctionMeta, HashMap, ProjectionBuildPlan,
-    QueryError, QuerySource, QueryStatement, SelectItem,
+    catalog, virtual_views, Cassie, FunctionMeta, HashMap, ProjectionBuildPlan, QueryError,
+    QueryStatement,
 };
 use crate::app::CassieSession;
-use cassie_maintenance::projections::references::{functions_in_select, source_collections as collect_source_collections};
 use cassie_core::catalog::projection::ProjectionSourceGeneration;
+use cassie_maintenance::projections::references::{
+    functions_in_select, source_collections as collect_source_collections,
+};
 use std::collections::BTreeMap;
 
 pub(super) fn capture_source_generations(

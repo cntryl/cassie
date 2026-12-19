@@ -353,6 +353,7 @@ impl RequestMemory {
     ///
     /// # Errors
     /// Returns the configured budget and required byte count when the lease cannot be admitted.
+    #[inline]
     pub fn reserve(&self, bytes: usize) -> Result<RequestMemoryReservation, MemoryBudgetError> {
         self.reserve_classified(bytes)
             .map_err(RequestMemoryRefusal::into_budget_error)
@@ -363,6 +364,7 @@ impl RequestMemory {
     /// # Errors
     /// Returns the original accounting error with its refusal boundary.
     #[doc(hidden)]
+    #[inline]
     pub fn reserve_classified(
         &self,
         bytes: usize,

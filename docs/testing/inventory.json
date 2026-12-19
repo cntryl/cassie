@@ -186,8 +186,8 @@
     ],
     "files": 1943,
     "rust_files": 1912,
-    "rust_test_declarations": 12276,
-    "registered_rust_instances": 12303,
+    "rust_test_declarations": 12277,
+    "registered_rust_instances": 12304,
     "unregistered_rust_tests": [],
     "unresolved_module_paths": [],
     "repeated_module_registrations": [],
@@ -635,8 +635,8 @@
       "id": "tests/analytics/column_store/column_batch_encoded_scans.rs::should_late_materialize_selected_values_despite_unrequested_corruption",
       "name": "should_late_materialize_selected_values_despite_unrequested_corruption",
       "current_file": "tests/analytics/column_store/column_batch_encoded_scans.rs",
-      "line": 86,
-      "end_line": 168,
+      "line": 87,
+      "end_line": 169,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -666,8 +666,8 @@
       "id": "tests/analytics/column_store/column_batch_encoded_scans.rs::should_apply_encoded_conjunctions_with_null_predicates_exactly",
       "name": "should_apply_encoded_conjunctions_with_null_predicates_exactly",
       "current_file": "tests/analytics/column_store/column_batch_encoded_scans.rs",
-      "line": 171,
-      "end_line": 253,
+      "line": 172,
+      "end_line": 254,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -697,8 +697,8 @@
       "id": "tests/analytics/column_store/column_batch_encoded_scans.rs::should_keep_case_distinct_columns_in_encoded_scans",
       "name": "should_keep_case_distinct_columns_in_encoded_scans",
       "current_file": "tests/analytics/column_store/column_batch_encoded_scans.rs",
-      "line": 256,
-      "end_line": 321,
+      "line": 257,
+      "end_line": 322,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -728,8 +728,8 @@
       "id": "tests/analytics/column_store/column_batch_encoded_scans.rs::should_recover_case_distinct_column_batch_fields_after_restart",
       "name": "should_recover_case_distinct_column_batch_fields_after_restart",
       "current_file": "tests/analytics/column_store/column_batch_encoded_scans.rs",
-      "line": 324,
-      "end_line": 397,
+      "line": 325,
+      "end_line": 398,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -759,8 +759,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_preserve_signed_zero_bits_in_constant_codec_candidates",
       "name": "should_preserve_signed_zero_bits_in_constant_codec_candidates",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 15,
-      "end_line": 49,
+      "line": 51,
+      "end_line": 85,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -790,8 +790,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_emit_platform_independent_little_endian_plain_integer_bytes",
       "name": "should_emit_platform_independent_little_endian_plain_integer_bytes",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 52,
-      "end_line": 68,
+      "line": 88,
+      "end_line": 104,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -821,8 +821,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_roundtrip_sparse_validity_with_signed_extremes",
       "name": "should_roundtrip_sparse_validity_with_signed_extremes",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 71,
-      "end_line": 87,
+      "line": 107,
+      "end_line": 123,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -852,8 +852,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_select_each_typed_codec_deterministically",
       "name": "should_select_each_typed_codec_deterministically",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 90,
-      "end_line": 117,
+      "line": 126,
+      "end_line": 153,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -883,8 +883,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_roundtrip_zero_width_frame_of_reference_blocks",
       "name": "should_roundtrip_zero_width_frame_of_reference_blocks",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 120,
-      "end_line": 131,
+      "line": 156,
+      "end_line": 166,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -914,8 +914,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_limit_float_codec_selection_to_supported_encodings",
       "name": "should_limit_float_codec_selection_to_supported_encodings",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 134,
-      "end_line": 148,
+      "line": 169,
+      "end_line": 183,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -945,8 +945,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_roundtrip_repeated_utf8_with_fsst",
       "name": "should_roundtrip_repeated_utf8_with_fsst",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 151,
-      "end_line": 172,
+      "line": 186,
+      "end_line": 207,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -976,8 +976,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_decode_only_selected_fsst_positions",
       "name": "should_decode_only_selected_fsst_positions",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 175,
-      "end_line": 211,
+      "line": 210,
+      "end_line": 246,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1007,8 +1007,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_emit_cross_architecture_stable_fsst_bytes",
       "name": "should_emit_cross_architecture_stable_fsst_bytes",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 214,
-      "end_line": 243,
+      "line": 249,
+      "end_line": 278,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1038,8 +1038,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_roundtrip_alp_finite_values_bit_exactly",
       "name": "should_roundtrip_alp_finite_values_bit_exactly",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 246,
-      "end_line": 266,
+      "line": 281,
+      "end_line": 301,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1069,8 +1069,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_emit_cross_architecture_stable_alp_bytes",
       "name": "should_emit_cross_architecture_stable_alp_bytes",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 269,
-      "end_line": 292,
+      "line": 304,
+      "end_line": 327,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1100,8 +1100,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_reject_alp_values_reconstructed_outside_i64",
       "name": "should_reject_alp_values_reconstructed_outside_i64",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 295,
-      "end_line": 316,
+      "line": 330,
+      "end_line": 351,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1131,8 +1131,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_keep_signed_zero_out_of_alp",
       "name": "should_keep_signed_zero_out_of_alp",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 319,
-      "end_line": 338,
+      "line": 354,
+      "end_line": 373,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1162,8 +1162,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_fall_back_to_plain_when_savings_do_not_clear_the_threshold",
       "name": "should_fall_back_to_plain_when_savings_do_not_clear_the_threshold",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 341,
-      "end_line": 353,
+      "line": 376,
+      "end_line": 388,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1193,8 +1193,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_reduce_representative_compressible_bytes_by_at_least_twenty_five_percent",
       "name": "should_reduce_representative_compressible_bytes_by_at_least_twenty_five_percent",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 356,
-      "end_line": 374,
+      "line": 391,
+      "end_line": 409,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1224,8 +1224,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_validate_selected_dictionary_payload_before_partial_decode",
       "name": "should_validate_selected_dictionary_payload_before_partial_decode",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 377,
-      "end_line": 406,
+      "line": 412,
+      "end_line": 441,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1255,8 +1255,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_reject_every_truncated_column_chunk_boundary",
       "name": "should_reject_every_truncated_column_chunk_boundary",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 409,
-      "end_line": 427,
+      "line": 444,
+      "end_line": 462,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1286,8 +1286,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_reject_unsupported_or_oversized_column_chunks",
       "name": "should_reject_unsupported_or_oversized_column_chunks",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 430,
-      "end_line": 445,
+      "line": 465,
+      "end_line": 480,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1317,8 +1317,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_validate_bounded_row_id_chunk_roundtrips",
       "name": "should_validate_bounded_row_id_chunk_roundtrips",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 448,
-      "end_line": 469,
+      "line": 483,
+      "end_line": 504,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -1348,8 +1348,8 @@
       "id": "tests/analytics/column_store/column_batch_format_v1.rs::should_validate_manifest_roundtrips_against_truncation_or_checksum_failure",
       "name": "should_validate_manifest_roundtrips_against_truncation_or_checksum_failure",
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
-      "line": 472,
-      "end_line": 515,
+      "line": 507,
+      "end_line": 550,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -2433,8 +2433,8 @@
       "id": "tests/analytics/column_store/dictionaries.rs::should_reject_an_unselected_dictionary_index_out_of_range",
       "name": "should_reject_an_unselected_dictionary_index_out_of_range",
       "current_file": "tests/analytics/column_store/dictionaries.rs",
-      "line": 96,
-      "end_line": 115,
+      "line": 108,
+      "end_line": 127,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -2464,8 +2464,8 @@
       "id": "tests/analytics/column_store/dictionaries.rs::should_reject_invalid_utf8_in_an_unselected_dictionary_entry",
       "name": "should_reject_invalid_utf8_in_an_unselected_dictionary_entry",
       "current_file": "tests/analytics/column_store/dictionaries.rs",
-      "line": 118,
-      "end_line": 141,
+      "line": 130,
+      "end_line": 153,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -2495,8 +2495,8 @@
       "id": "tests/analytics/column_store/dictionaries.rs::should_reject_unused_validity_bits_before_selected_dictionary_decode",
       "name": "should_reject_unused_validity_bits_before_selected_dictionary_decode",
       "current_file": "tests/analytics/column_store/dictionaries.rs",
-      "line": 144,
-      "end_line": 163,
+      "line": 156,
+      "end_line": 175,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -4232,7 +4232,7 @@
       "name": "should_reject_replay_prepared_before_checkpoint_changed",
       "current_file": "tests/analytics/projections/projection_lifecycle/metadata.rs",
       "line": 318,
-      "end_line": 381,
+      "end_line": 374,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -4262,8 +4262,8 @@
       "id": "tests/analytics/projections/projection_lifecycle/metadata.rs::should_roll_back_atomic_replay_when_commit_fails",
       "name": "should_roll_back_atomic_replay_when_commit_fails",
       "current_file": "tests/analytics/projections/projection_lifecycle/metadata.rs",
-      "line": 450,
-      "end_line": 553,
+      "line": 443,
+      "end_line": 546,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -4293,8 +4293,8 @@
       "id": "tests/analytics/projections/projection_lifecycle/metadata.rs::should_retry_projection_replay_after_metadata_commit_conflict",
       "name": "should_retry_projection_replay_after_metadata_commit_conflict",
       "current_file": "tests/analytics/projections/projection_lifecycle/metadata.rs",
-      "line": 556,
-      "end_line": 664,
+      "line": 549,
+      "end_line": 650,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -4324,8 +4324,8 @@
       "id": "tests/analytics/projections/projection_lifecycle/metadata.rs::should_keep_projection_replay_checkpoint_after_uncertain_metadata_commit",
       "name": "should_keep_projection_replay_checkpoint_after_uncertain_metadata_commit",
       "current_file": "tests/analytics/projections/projection_lifecycle/metadata.rs",
-      "line": 667,
-      "end_line": 762,
+      "line": 653,
+      "end_line": 748,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -4355,8 +4355,8 @@
       "id": "tests/analytics/projections/projection_lifecycle/metadata.rs::should_keep_hashed_projection_version_inactive_when_build_stops_before_metadata_publish",
       "name": "should_keep_hashed_projection_version_inactive_when_build_stops_before_metadata_publish",
       "current_file": "tests/analytics/projections/projection_lifecycle/metadata.rs",
-      "line": 765,
-      "end_line": 841,
+      "line": 751,
+      "end_line": 827,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -4386,8 +4386,8 @@
       "id": "tests/analytics/projections/projection_lifecycle/metadata.rs::should_publish_projection_metadata_atomically_when_activation_commit_fails",
       "name": "should_publish_projection_metadata_atomically_when_activation_commit_fails",
       "current_file": "tests/analytics/projections/projection_lifecycle/metadata.rs",
-      "line": 844,
-      "end_line": 908,
+      "line": 830,
+      "end_line": 894,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5037,8 +5037,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_parse_projection_repair_commands",
       "name": "should_parse_projection_repair_commands",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 145,
-      "end_line": 167,
+      "line": 146,
+      "end_line": 168,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5068,8 +5068,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_plan_dry_run_repair_from_integrity_findings",
       "name": "should_plan_dry_run_repair_from_integrity_findings",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 170,
-      "end_line": 243,
+      "line": 171,
+      "end_line": 244,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5099,8 +5099,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_execute_verified_local_hash_repair_with_audit",
       "name": "should_execute_verified_local_hash_repair_with_audit",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 246,
-      "end_line": 317,
+      "line": 247,
+      "end_line": 318,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5130,8 +5130,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_repair_large_projection_hash_manifest_after_restart",
       "name": "should_repair_large_projection_hash_manifest_after_restart",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 320,
-      "end_line": 427,
+      "line": 321,
+      "end_line": 428,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5161,8 +5161,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_execute_verified_column_index_repair_with_audit",
       "name": "should_execute_verified_column_index_repair_with_audit",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 430,
-      "end_line": 522,
+      "line": 431,
+      "end_line": 523,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5192,8 +5192,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_execute_verified_full_rebuild_repair_with_audit",
       "name": "should_execute_verified_full_rebuild_repair_with_audit",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 525,
-      "end_line": 612,
+      "line": 526,
+      "end_line": 613,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5223,8 +5223,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_execute_verified_projection_version_repair_without_activation",
       "name": "should_execute_verified_projection_version_repair_without_activation",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 615,
-      "end_line": 724,
+      "line": 616,
+      "end_line": 725,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5254,8 +5254,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_rehearse_snapshot_rollback_after_projection_version_repair",
       "name": "should_rehearse_snapshot_rollback_after_projection_version_repair",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 727,
-      "end_line": 813,
+      "line": 728,
+      "end_line": 814,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5285,8 +5285,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_reject_unsafe_repair_scope_deterministically",
       "name": "should_reject_unsafe_repair_scope_deterministically",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 816,
-      "end_line": 866,
+      "line": 817,
+      "end_line": 867,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -5316,8 +5316,8 @@
       "id": "tests/analytics/projections/projection_repair.rs::should_not_run_repair_from_query_path",
       "name": "should_not_run_repair_from_query_path",
       "current_file": "tests/analytics/projections/projection_repair.rs",
-      "line": 869,
-      "end_line": 928,
+      "line": 870,
+      "end_line": 929,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -50989,11 +50989,42 @@
       }
     },
     {
+      "id": "tests/compatibility/workspace.rs::should_depend_directly_on_subsystem_owners",
+      "name": "should_depend_directly_on_subsystem_owners",
+      "current_file": "tests/compatibility/workspace.rs",
+      "line": 47,
+      "end_line": 65,
+      "inline_modules": [],
+      "inline_module_lines": 0,
+      "language": "rust",
+      "registration": "registered",
+      "instances": [
+        {
+          "suite": "compatibility",
+          "name": "workspace::should_depend_directly_on_subsystem_owners"
+        }
+      ],
+      "attributes": [
+        "#[test]"
+      ],
+      "ignored": false,
+      "execution_status": "not_assessed",
+      "placement": {
+        "suite": "compatibility",
+        "category": "clients",
+        "directory": "tests/compatibility/clients",
+        "file": "tests/compatibility/clients/workspace.rs",
+        "basis": "focused_source_module",
+        "review": "recommended",
+        "migration": "preserve_module_alias_and_fixture_scope"
+      }
+    },
+    {
       "id": "tests/compatibility/workspace.rs::should_keep_subsystems_independent_of_engine",
       "name": "should_keep_subsystems_independent_of_engine",
       "current_file": "tests/compatibility/workspace.rs",
-      "line": 26,
-      "end_line": 90,
+      "line": 68,
+      "end_line": 122,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -55178,7 +55209,7 @@
       "name": "should_keep_the_table_row_type_revision_across_restart",
       "current_file": "tests/composite_types/persistence.rs",
       "line": 174,
-      "end_line": 204,
+      "end_line": 202,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -55208,8 +55239,8 @@
       "id": "tests/composite_types/persistence.rs::should_keep_the_table_row_type_oid_across_restart",
       "name": "should_keep_the_table_row_type_oid_across_restart",
       "current_file": "tests/composite_types/persistence.rs",
-      "line": 207,
-      "end_line": 220,
+      "line": 205,
+      "end_line": 218,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -55239,8 +55270,8 @@
       "id": "tests/composite_types/persistence.rs::should_preserve_jsonb_document_null_in_composite_fields_after_restart",
       "name": "should_preserve_jsonb_document_null_in_composite_fields_after_restart",
       "current_file": "tests/composite_types/persistence.rs",
-      "line": 223,
-      "end_line": 258,
+      "line": 221,
+      "end_line": 256,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56510,8 +56541,8 @@
       "id": "tests/composite_types/row_types.rs::should_advance_the_row_type_revision_when_adding_a_column",
       "name": "should_advance_the_row_type_revision_when_adding_a_column",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 421,
-      "end_line": 433,
+      "line": 418,
+      "end_line": 430,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56541,8 +56572,8 @@
       "id": "tests/composite_types/row_types.rs::should_advance_the_row_type_revision_when_dropping_a_column",
       "name": "should_advance_the_row_type_revision_when_dropping_a_column",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 436,
-      "end_line": 446,
+      "line": 433,
+      "end_line": 443,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56572,8 +56603,8 @@
       "id": "tests/composite_types/row_types.rs::should_advance_the_row_type_revision_when_renaming_a_column",
       "name": "should_advance_the_row_type_revision_when_renaming_a_column",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 449,
-      "end_line": 461,
+      "line": 446,
+      "end_line": 458,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56603,8 +56634,8 @@
       "id": "tests/composite_types/row_types.rs::should_advance_the_row_type_revision_after_add_then_drop",
       "name": "should_advance_the_row_type_revision_after_add_then_drop",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 464,
-      "end_line": 477,
+      "line": 461,
+      "end_line": 474,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56634,8 +56665,8 @@
       "id": "tests/composite_types/row_types.rs::should_refuse_changing_a_column_type_whose_row_type_is_nested_in_a_stored_type",
       "name": "should_refuse_changing_a_column_type_whose_row_type_is_nested_in_a_stored_type",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 480,
-      "end_line": 493,
+      "line": 477,
+      "end_line": 490,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56665,8 +56696,8 @@
       "id": "tests/composite_types/row_types.rs::should_read_a_column_named_like_a_joined_table_instead_of_its_row",
       "name": "should_read_a_column_named_like_a_joined_table_instead_of_its_row",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 503,
-      "end_line": 512,
+      "line": 500,
+      "end_line": 509,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56696,8 +56727,8 @@
       "id": "tests/composite_types/row_types.rs::should_group_by_a_column_named_like_a_joined_table",
       "name": "should_group_by_a_column_named_like_a_joined_table",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 515,
-      "end_line": 524,
+      "line": 512,
+      "end_line": 521,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56727,8 +56758,8 @@
       "id": "tests/composite_types/row_types.rs::should_read_a_real_column_in_a_union_branch_named_like_the_first_table",
       "name": "should_read_a_real_column_in_a_union_branch_named_like_the_first_table",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 527,
-      "end_line": 536,
+      "line": 524,
+      "end_line": 533,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56758,8 +56789,8 @@
       "id": "tests/composite_types/row_types.rs::should_reject_a_union_branch_whole_row_of_another_table_with_sqlstate_0a000",
       "name": "should_reject_a_union_branch_whole_row_of_another_table_with_sqlstate_0a000",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 539,
-      "end_line": 548,
+      "line": 536,
+      "end_line": 545,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56789,8 +56820,8 @@
       "id": "tests/composite_types/row_types.rs::should_keep_the_row_type_revision_when_a_change_is_rolled_back",
       "name": "should_keep_the_row_type_revision_when_a_change_is_rolled_back",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 551,
-      "end_line": 569,
+      "line": 548,
+      "end_line": 566,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56820,8 +56851,8 @@
       "id": "tests/composite_types/row_types.rs::should_keep_the_embedded_row_type_after_a_rolled_back_add_column",
       "name": "should_keep_the_embedded_row_type_after_a_rolled_back_add_column",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 572,
-      "end_line": 589,
+      "line": 569,
+      "end_line": 586,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56851,8 +56882,8 @@
       "id": "tests/composite_types/row_types.rs::should_keep_the_table_attribute_count_after_a_rolled_back_add_column",
       "name": "should_keep_the_table_attribute_count_after_a_rolled_back_add_column",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 592,
-      "end_line": 610,
+      "line": 589,
+      "end_line": 607,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56882,8 +56913,8 @@
       "id": "tests/composite_types/row_types.rs::should_read_a_derived_table_column_named_like_the_joined_table",
       "name": "should_read_a_derived_table_column_named_like_the_joined_table",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 613,
-      "end_line": 622,
+      "line": 610,
+      "end_line": 619,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -56913,8 +56944,8 @@
       "id": "tests/composite_types/row_types.rs::should_create_a_view_over_a_row_type_cast",
       "name": "should_create_a_view_over_a_row_type_cast",
       "current_file": "tests/composite_types/row_types.rs",
-      "line": 627,
-      "end_line": 639,
+      "line": 624,
+      "end_line": 636,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -273069,8 +273100,8 @@
       "id": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs::should_reject_only_whole_tuple_duplicates_of_a_composite_unique_constraint",
       "name": "should_reject_only_whole_tuple_duplicates_of_a_composite_unique_constraint",
       "current_file": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs",
-      "line": 64,
-      "end_line": 131,
+      "line": 62,
+      "end_line": 129,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -273100,8 +273131,8 @@
       "id": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs::should_manage_a_composite_unique_constraint_through_alter_table",
       "name": "should_manage_a_composite_unique_constraint_through_alter_table",
       "current_file": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs",
-      "line": 134,
-      "end_line": 182,
+      "line": 132,
+      "end_line": 180,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -273131,8 +273162,8 @@
       "id": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs::should_manage_a_composite_primary_key_through_alter_table",
       "name": "should_manage_a_composite_primary_key_through_alter_table",
       "current_file": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs",
-      "line": 185,
-      "end_line": 249,
+      "line": 183,
+      "end_line": 247,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -273162,8 +273193,8 @@
       "id": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs::should_keep_a_composite_unique_constraint_across_its_ddl_lifecycle",
       "name": "should_keep_a_composite_unique_constraint_across_its_ddl_lifecycle",
       "current_file": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs",
-      "line": 364,
-      "end_line": 442,
+      "line": 362,
+      "end_line": 440,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -273193,8 +273224,8 @@
       "id": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs::should_arbitrate_on_conflict_against_a_composite_unique_constraint",
       "name": "should_arbitrate_on_conflict_against_a_composite_unique_constraint",
       "current_file": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs",
-      "line": 445,
-      "end_line": 486,
+      "line": 443,
+      "end_line": 484,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -273224,8 +273255,8 @@
       "id": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs::should_preserve_composite_primary_key_enforcement_after_restart",
       "name": "should_preserve_composite_primary_key_enforcement_after_restart",
       "current_file": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs",
-      "line": 489,
-      "end_line": 536,
+      "line": 487,
+      "end_line": 534,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -273255,8 +273286,8 @@
       "id": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs::should_keep_custom_named_composite_primary_key_through_alter_table",
       "name": "should_keep_custom_named_composite_primary_key_through_alter_table",
       "current_file": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs",
-      "line": 539,
-      "end_line": 586,
+      "line": 537,
+      "end_line": 584,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -273286,8 +273317,8 @@
       "id": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs::should_drop_composite_primary_key_when_dropping_a_key_column",
       "name": "should_drop_composite_primary_key_when_dropping_a_key_column",
       "current_file": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs",
-      "line": 589,
-      "end_line": 634,
+      "line": 587,
+      "end_line": 632,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -274650,8 +274681,8 @@
       "id": "tests/sql_mutations/constraints/unique/unique_violation_reporting.rs::should_report_unique_index_violation_as_unique_violation",
       "name": "should_report_unique_index_violation_as_unique_violation",
       "current_file": "tests/sql_mutations/constraints/unique/unique_violation_reporting.rs",
-      "line": 31,
-      "end_line": 60,
+      "line": 29,
+      "end_line": 58,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -274681,8 +274712,8 @@
       "id": "tests/sql_mutations/constraints/unique/unique_violation_reporting.rs::should_report_declared_unique_constraint_name",
       "name": "should_report_declared_unique_constraint_name",
       "current_file": "tests/sql_mutations/constraints/unique/unique_violation_reporting.rs",
-      "line": 63,
-      "end_line": 90,
+      "line": 61,
+      "end_line": 88,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -274712,8 +274743,8 @@
       "id": "tests/sql_mutations/constraints/unique/unique_violation_reporting.rs::should_report_declared_primary_key_name",
       "name": "should_report_declared_primary_key_name",
       "current_file": "tests/sql_mutations/constraints/unique/unique_violation_reporting.rs",
-      "line": 93,
-      "end_line": 136,
+      "line": 91,
+      "end_line": 134,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -274743,8 +274774,8 @@
       "id": "tests/sql_mutations/constraints/unique/unique_violation_reporting.rs::should_keep_unique_violation_given_conflict_outside_on_conflict_target",
       "name": "should_keep_unique_violation_given_conflict_outside_on_conflict_target",
       "current_file": "tests/sql_mutations/constraints/unique/unique_violation_reporting.rs",
-      "line": 139,
-      "end_line": 168,
+      "line": 137,
+      "end_line": 166,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375689,7 +375720,7 @@
       "name": "should_use_hnsw_graph_for_an_other_case_vector_field",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
       "line": 317,
-      "end_line": 349,
+      "end_line": 346,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375719,8 +375750,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_fall_back_deterministically_when_hnsw_graph_is_missing",
       "name": "should_fall_back_deterministically_when_hnsw_graph_is_missing",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 352,
-      "end_line": 390,
+      "line": 349,
+      "end_line": 387,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375750,8 +375781,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_fall_back_when_same_row_count_hnsw_graph_fingerprint_is_stale",
       "name": "should_fall_back_when_same_row_count_hnsw_graph_fingerprint_is_stale",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 393,
-      "end_line": 417,
+      "line": 390,
+      "end_line": 414,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375781,8 +375812,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_fall_back_when_hnsw_graph_neighbor_reference_is_corrupt",
       "name": "should_fall_back_when_hnsw_graph_neighbor_reference_is_corrupt",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 420,
-      "end_line": 444,
+      "line": 417,
+      "end_line": 441,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375812,8 +375843,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_omit_names_from_hnsw_hot_keys",
       "name": "should_omit_names_from_hnsw_hot_keys",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 447,
-      "end_line": 464,
+      "line": 444,
+      "end_line": 461,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375843,8 +375874,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_scale_hnsw_query_reads_with_reachable_nodes_not_corpus_size",
       "name": "should_scale_hnsw_query_reads_with_reachable_nodes_not_corpus_size",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 467,
-      "end_line": 504,
+      "line": 464,
+      "end_line": 501,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -375874,8 +375905,8 @@
       "id": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs::should_remove_hnsw_point_nodes_when_index_is_dropped",
       "name": "should_remove_hnsw_point_nodes_when_index_is_dropped",
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
-      "line": 507,
-      "end_line": 535,
+      "line": 504,
+      "end_line": 532,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376247,7 +376278,7 @@
       "name": "should_use_ivfflat_lists_for_an_other_case_vector_field",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
       "line": 408,
-      "end_line": 439,
+      "end_line": 436,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376277,8 +376308,8 @@
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_read_only_probed_ivfflat_candidates",
       "name": "should_read_only_probed_ivfflat_candidates",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
-      "line": 442,
-      "end_line": 483,
+      "line": 439,
+      "end_line": 480,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376308,8 +376339,8 @@
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_read_persisted_ivfflat_candidate_ids_without_source_scan",
       "name": "should_read_persisted_ivfflat_candidate_ids_without_source_scan",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
-      "line": 486,
-      "end_line": 520,
+      "line": 483,
+      "end_line": 517,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376339,8 +376370,8 @@
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_store_ivfflat_membership_outside_training_manifest",
       "name": "should_store_ivfflat_membership_outside_training_manifest",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
-      "line": 523,
-      "end_line": 560,
+      "line": 520,
+      "end_line": 557,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376370,8 +376401,8 @@
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_refresh_ivfflat_training_after_document_writes",
       "name": "should_refresh_ivfflat_training_after_document_writes",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
-      "line": 563,
-      "end_line": 615,
+      "line": 560,
+      "end_line": 612,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376401,8 +376432,8 @@
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_keep_ivfflat_reads_safe_during_concurrent_mutation",
       "name": "should_keep_ivfflat_reads_safe_during_concurrent_mutation",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
-      "line": 618,
-      "end_line": 675,
+      "line": 615,
+      "end_line": 672,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376432,8 +376463,8 @@
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_fall_back_when_ivfflat_training_assignment_coverage_is_missing",
       "name": "should_fall_back_when_ivfflat_training_assignment_coverage_is_missing",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
-      "line": 678,
-      "end_line": 705,
+      "line": 675,
+      "end_line": 702,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376463,8 +376494,8 @@
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_fall_back_when_ivfflat_training_list_bounds_are_bad",
       "name": "should_fall_back_when_ivfflat_training_list_bounds_are_bad",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
-      "line": 708,
-      "end_line": 737,
+      "line": 705,
+      "end_line": 734,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376494,8 +376525,8 @@
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_fall_back_when_same_row_count_ivfflat_training_fingerprint_is_stale",
       "name": "should_fall_back_when_same_row_count_ivfflat_training_fingerprint_is_stale",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
-      "line": 740,
-      "end_line": 767,
+      "line": 737,
+      "end_line": 764,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376525,8 +376556,8 @@
       "id": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs::should_use_exact_dot_scoring_when_ivfflat_radius_overflows",
       "name": "should_use_exact_dot_scoring_when_ivfflat_radius_overflows",
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
-      "line": 770,
-      "end_line": 842,
+      "line": 767,
+      "end_line": 839,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376866,8 +376897,8 @@
       "id": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs::should_fallback_when_ivfflat_cannot_fill_the_requested_window",
       "name": "should_fallback_when_ivfflat_cannot_fill_the_requested_window",
       "current_file": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs",
-      "line": 21,
-      "end_line": 67,
+      "line": 17,
+      "end_line": 63,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376897,8 +376928,8 @@
       "id": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs::should_fallback_when_ivfflat_candidates_do_not_reach_the_offset",
       "name": "should_fallback_when_ivfflat_candidates_do_not_reach_the_offset",
       "current_file": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs",
-      "line": 70,
-      "end_line": 83,
+      "line": 66,
+      "end_line": 79,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376928,8 +376959,8 @@
       "id": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs::should_preserve_small_ivfflat_result_windows",
       "name": "should_preserve_small_ivfflat_result_windows",
       "current_file": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs",
-      "line": 86,
-      "end_line": 121,
+      "line": 82,
+      "end_line": 117,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376959,8 +376990,8 @@
       "id": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs::should_bound_hnsw_result_windows_by_eligible_vectors",
       "name": "should_bound_hnsw_result_windows_by_eligible_vectors",
       "current_file": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs",
-      "line": 124,
-      "end_line": 155,
+      "line": 120,
+      "end_line": 151,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -376990,8 +377021,8 @@
       "id": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs::should_fallback_when_a_disconnected_hnsw_graph_underfills_top_k",
       "name": "should_fallback_when_a_disconnected_hnsw_graph_underfills_top_k",
       "current_file": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs",
-      "line": 158,
-      "end_line": 228,
+      "line": 154,
+      "end_line": 224,
       "inline_modules": [],
       "inline_module_lines": 0,
       "language": "rust",
@@ -381084,8 +381115,8 @@
       "current_file": "tests/analytics/column_store/column_batch_encoded_scans.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 397,
-      "sha256": "42f220b4a86607351a7fc77552a7419398074776614dff4526e86c6d6614e25a",
+      "lines": 398,
+      "sha256": "335ea2b53c5e7de8b8c8216abca104dbf5d20d0c54b50e9f15fb475e96b10c95",
       "test_declarations": 4,
       "registered_suites": [
         "analytics"
@@ -381099,8 +381130,8 @@
       "current_file": "tests/analytics/column_store/column_batch_format_v1.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 515,
-      "sha256": "2a705f1fb725b0a48f1b2c8d9cf23af4801a40943cedea4b7875d4e1ce3f46c4",
+      "lines": 550,
+      "sha256": "9ce40b2307b6f5e8808dbb9ef768237ac2d9d901eb96658c3001876b581aa74c",
       "test_declarations": 20,
       "registered_suites": [
         "analytics"
@@ -381115,7 +381146,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 580,
-      "sha256": "0504ace4d1e89d840be318a4b106aa0d1dab73c99c77c3405b89409c17c5245a",
+      "sha256": "e386b3c2e15160380a037843ac22733bf66441a169bcf9398414d27f7e0cc8e4",
       "test_declarations": 5,
       "registered_suites": [
         "analytics"
@@ -381145,7 +381176,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 275,
-      "sha256": "b33ea1c929b67609cf06405ef1bc7105bdee17570571be5869c6e90896a05db5",
+      "sha256": "29425a03f0228d1a1a919e993cd2aef465b7c30dfb12798af433562b392eb90c",
       "test_declarations": 0,
       "registered_suites": [
         "analytics"
@@ -381220,7 +381251,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 631,
-      "sha256": "95370e3e0d11b5fb4db679b6a6b11ae4eafb99600a99eff201f125bafac320cd",
+      "sha256": "1194358f8060b71c9cba245c2dac9ee25e129147e55c93d772d1f672b0ce7177",
       "test_declarations": 9,
       "registered_suites": [
         "analytics"
@@ -381234,8 +381265,8 @@
       "current_file": "tests/analytics/column_store/dictionaries.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 163,
-      "sha256": "b940e04f6905f6f80edfafca9bc78d86334cb9e404d623a792abc8d007f29a22",
+      "lines": 175,
+      "sha256": "b2b342a66e9d95054bc24c2870ee8c717e8e167c92f8ee3b53b050eaf8533ead",
       "test_declarations": 3,
       "registered_suites": [
         "analytics"
@@ -381265,7 +381296,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 359,
-      "sha256": "7a2a295fb2429bd57275d07b2591a5185e0476d400eeef6f50da5a6b1754a48b",
+      "sha256": "bd1592a69cbd814bc5748bdf1efa360451fc250664d178d1f471575d3a118c25",
       "test_declarations": 3,
       "registered_suites": [
         "analytics"
@@ -381280,7 +381311,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 354,
-      "sha256": "a1c3b6ca6158d26c5d9f938aee78f300f7dbdafcfd1a54cf92bc785927b1082e",
+      "sha256": "caba478b6d6bc79e7604eb47a9aa0354b556fff0212a66a157da711c56f354c3",
       "test_declarations": 4,
       "registered_suites": [
         "analytics"
@@ -381400,7 +381431,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 84,
-      "sha256": "8600fd402b266ead5099f03410b842625f92882d44e61896e5896d3654227446",
+      "sha256": "7cdf8f4a798bbbc34e044a4bb62d628d14e5afecb84a1057bc818c2cafd2aee2",
       "test_declarations": 1,
       "registered_suites": [
         "analytics"
@@ -381429,8 +381460,8 @@
       "current_file": "tests/analytics/projections/projection_lifecycle/metadata.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 908,
-      "sha256": "6267a9c41e8d29baa742ec219c052f55576b601f174b118a21f3bd0987e8f35f",
+      "lines": 894,
+      "sha256": "d58bcfa087622ed97a07962a3e1972f5846ed4e14f814c27da1a801726413926",
       "test_declarations": 11,
       "registered_suites": [
         "analytics"
@@ -381445,7 +381476,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 143,
-      "sha256": "7165c5ef16de7ad1b4953b529c3d54a7c4f437297b948423d4aaa6187c8ce7a4",
+      "sha256": "d34157d40d65ae37728e3c771e4839a71802a96d0cbb8ca4b9d313837dda7b6f",
       "test_declarations": 0,
       "registered_suites": [
         "analytics"
@@ -381504,8 +381535,8 @@
       "current_file": "tests/analytics/projections/projection_repair.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 928,
-      "sha256": "b5fb957b9c53064cc5c4ecc86e7ba93f24e9b3b2a7f9394b3ac75e1055a8ac7c",
+      "lines": 929,
+      "sha256": "32321880f388a282824db48dbff16e57394a1a4e42e0d8c36fbfcfbe7fac450a",
       "test_declarations": 10,
       "registered_suites": [
         "analytics"
@@ -381520,7 +381551,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 406,
-      "sha256": "cfc82b55c723c27a0f803a8da24240d293568015520304e6502603ef45fe10f7",
+      "sha256": "d911765aa1a47bdf52bfa966b0b835c5f967f88a518c0b795bce5798470a9f7d",
       "test_declarations": 6,
       "registered_suites": [
         "analytics"
@@ -381535,7 +381566,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 982,
-      "sha256": "1b588937cf3dc61d5262abded97e1037a039a03ebebc855feadad709a3d17f34",
+      "sha256": "8b1ad11cb3fd4627b46bd0195188c5c16f7c344dd1f295dc9a20cd7e4423b864",
       "test_declarations": 13,
       "registered_suites": [
         "analytics"
@@ -381565,7 +381596,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 212,
-      "sha256": "b4c9681145721d16a3aa0f7753b4cda787b8a97eb8526d612db39d731a8c8e1c",
+      "sha256": "00af0b41618d75f961fc13b435df8a337a60880f52cb2c5743ce3758d38821ea",
       "test_declarations": 0,
       "registered_suites": [
         "analytics"
@@ -381610,7 +381641,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 183,
-      "sha256": "36a31d8156a9dfea5ba3a1f009ea1a25cf429d1969fabe908664c26486c8de97",
+      "sha256": "85cd8fefc0fb8531c65cd6fab3175198e5466f54048a0cb5fb793a5d6269ef30",
       "test_declarations": 2,
       "registered_suites": [
         "analytics"
@@ -382017,7 +382048,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 418,
-      "sha256": "4cb55426ad1f9a53ae3b877f02aea2dd333ba07f1b3e282ba5386fd96744507d",
+      "sha256": "40bac7938906404a1b1f8e2031c7699229b4d5b736da6cf8fe9bfb6bf3b66ff6",
       "test_declarations": 11,
       "registered_suites": [
         "catalog_security"
@@ -382257,7 +382288,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 61,
-      "sha256": "36bc7fe3a93b772f3ec37124d4c226990052f0cdbf969f2db1566e239cb50039",
+      "sha256": "700de5999a3863ed98655d48b5f055b9c76393306ad15854a5cafcef2ecccffb",
       "test_declarations": 1,
       "registered_suites": [
         "catalog_security"
@@ -383181,7 +383212,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 56,
-      "sha256": "0f7285004fcb1f1cdfa602af01742eb901d3bdb50f378144829b30142e1743a5",
+      "sha256": "f6d4a5d168466fef714198d9214f943fa1f39d691ee77032f20f8ab171cec63e",
       "test_declarations": 2,
       "registered_suites": [
         "catalog_security"
@@ -383226,7 +383257,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 533,
-      "sha256": "091bb580050ff70ec0f13dc5a5b67c1ba8089e9aeb97bd318b1fb494acfc311e",
+      "sha256": "de4039d80e0e287d715da9ae95c613feff9a0de4f755666e5db29e84f51527a9",
       "test_declarations": 7,
       "registered_suites": [
         "catalog_security"
@@ -383256,7 +383287,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 497,
-      "sha256": "495e1d58cac88db10eed968db21a24069b82a846362c04716d6fcd079f3680a4",
+      "sha256": "37ebf08997493d8501d4d6d3f08b6593f8029e72bb06c0d94ff2404a3838954d",
       "test_declarations": 7,
       "registered_suites": [
         "catalog_security"
@@ -383271,7 +383302,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 274,
-      "sha256": "321069869af372435053dffb637094552b01b4a6c56eee1ad71d8abb8d205893",
+      "sha256": "3c3e1db0295e810baeb99f5aefc0b055771de28e0e861c755b352da4b139eb45",
       "test_declarations": 3,
       "registered_suites": [
         "catalog_security"
@@ -383316,7 +383347,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 345,
-      "sha256": "0c91b7e7f38aa99df9d34d4b8d6610fbfc931769028e33894db932e8473ea765",
+      "sha256": "23cca3b981ff316807c22fa2875c0b9a21eb1c32359c83cf160260fea412d349",
       "test_declarations": 12,
       "registered_suites": [
         "catalog_security"
@@ -383541,7 +383572,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 141,
-      "sha256": "9dad5a51a9c855faf394f464d8802208cc73f395de8fc2bf099b571e74a3e825",
+      "sha256": "9fa729c187f4365e471d3608c4e2b312e6f1c8e806623cc26265aa4e28cdd5a4",
       "test_declarations": 6,
       "registered_suites": [
         "catalog_security"
@@ -383589,7 +383620,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 244,
-      "sha256": "e8bc793cfa2c2fd2b707fe71859262f501879ef048277be4a886202a17aabe4d",
+      "sha256": "137587b9ff17b6110569b29d648bad59a3748db48394d154bb09da6810c8b20e",
       "test_declarations": 17,
       "registered_suites": [
         "catalog_security"
@@ -383771,7 +383802,7 @@
       "role": "test_module",
       "action": "split_by_contract",
       "lines": 926,
-      "sha256": "f19845c058f42df5741be03a745f39ac8a6d9290fb224286f9bb6f4b70bde1cf",
+      "sha256": "3edf810fba1581d0836c4c942a490285e452b95d6ac313a1230546785346b67b",
       "test_declarations": 26,
       "registered_suites": [
         "columnar_surface"
@@ -383788,7 +383819,7 @@
       "role": "test_module",
       "action": "split_by_contract",
       "lines": 375,
-      "sha256": "c132262b86b5044d39a722c1e4827b7e6f98b4069510442f96100f3d627ecac4",
+      "sha256": "d119b29b06f41ddfdde6131eaf64835ac4fb8e685204ebadb46c9627e8fca251",
       "test_declarations": 14,
       "registered_suites": [
         "columnar_surface"
@@ -383805,7 +383836,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 247,
-      "sha256": "2db88d84395dd570a113037c227c46c32bf22d5f2e95a68066089198f0edd46f",
+      "sha256": "0c32a70c8e9e92df274d147d82a2b8730e5794b4e22fd662fa66c778f07ead96",
       "test_declarations": 6,
       "registered_suites": [
         "columnar_surface"
@@ -386243,9 +386274,9 @@
       "current_file": "tests/compatibility/workspace.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 90,
-      "sha256": "78cefd5d0b8352e882e43255b4bd96a9c10404eeccebeca8267a2242d4905762",
-      "test_declarations": 1,
+      "lines": 122,
+      "sha256": "865352a193957e325ebc3ab6c945eaee48db787658a270414ad6a6a0de2822e6",
+      "test_declarations": 2,
       "registered_suites": [
         "compatibility"
       ],
@@ -386454,8 +386485,8 @@
       "current_file": "tests/composite_types/persistence.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 258,
-      "sha256": "2bcd0eb6e1d51c8accc15de2c81c5578041bad0dc8384fe20cc0e0efff2af75d",
+      "lines": 256,
+      "sha256": "6d7d0f12a4bcc676d4797f694a032df3b6fd7f3aa1a594a6474a28cb9ea08851",
       "test_declarations": 10,
       "registered_suites": [
         "composite_types"
@@ -386484,8 +386515,8 @@
       "current_file": "tests/composite_types/row_types.rs",
       "role": "test_module",
       "action": "move_with_module_alias",
-      "lines": 639,
-      "sha256": "4e5ac714110001bd926cd7ce524250584e1442b76b560fbbe8c2390b46e9e933",
+      "lines": 636,
+      "sha256": "9d350e7e5e0422cb9345d256beecb7f50b1ccebd33bb586d4da567d59d6d32cb",
       "test_declarations": 41,
       "registered_suites": [
         "composite_types"
@@ -386983,7 +387014,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 638,
-      "sha256": "eaee96436d0409e8cac6626e8ffd22a8504756c35c4d865a76504e30b33a5bb3",
+      "sha256": "576afc0511566e090c69f2b286c4317f2b1410b3b98f2b81c91e2df14e8a99c9",
       "test_declarations": 14,
       "registered_suites": [
         "domain_models"
@@ -387103,7 +387134,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 178,
-      "sha256": "951124caea87e8cb8a2073411314523814a7552c61583aca7107f9f74fdda27e",
+      "sha256": "aae99388e8c5457482330186607217fe54aa71fd21d5aebd19ddd1aa17a9f24d",
       "test_declarations": 2,
       "registered_suites": [
         "domain_models"
@@ -387133,7 +387164,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 936,
-      "sha256": "5226581a624ad47ca5547c2bc6adb5a0f598888f2a3e2b0f58b0e27de1cf7a54",
+      "sha256": "2cf8d402d8d3c7103fa8f28050678aaa6711c95d1e2f8f73058ce3ad098e46f8",
       "test_declarations": 5,
       "registered_suites": [
         "domain_models"
@@ -387148,7 +387179,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 399,
-      "sha256": "64f5c2f9ec9caf335a1ac964c6e087af18e4c771147dd15264e35b8582987cfc",
+      "sha256": "c0b0656abb4a1f310c8c0478b7aec13bc837a77ef730c975ebda34ada0b6fe32",
       "test_declarations": 4,
       "registered_suites": [
         "domain_models"
@@ -387283,7 +387314,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 135,
-      "sha256": "e3c58a5d40952e18f996a464051e0cd86dc1720aab598bade4e4f490aa6085f3",
+      "sha256": "7f3fe6d35d9428db3d950ba678eaa7c22b33cc4f4d69e150d5ee95aadc31df0f",
       "test_declarations": 0,
       "registered_suites": [
         "domain_models"
@@ -387768,7 +387799,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 849,
-      "sha256": "ef27a47afb1ea0a2c87469b8dca888547987e96d96b368812e67891a9a7abaa8",
+      "sha256": "e8f536dcb699a8ccf4b34f6f3db0750b7d2dbface74f20057e3a0ded7a93e5ec",
       "test_declarations": 13,
       "registered_suites": [
         "executor"
@@ -387813,7 +387844,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 304,
-      "sha256": "b6e17e6fc3fc9586628f54a5805f004c0722cccb9e780496fb326c3c3ca8f7de",
+      "sha256": "3a04afe2922f91752d2466bb96ae5b3065d77552f0e1bac67c580ce7d3325c11",
       "test_declarations": 6,
       "registered_suites": [
         "executor"
@@ -388098,7 +388129,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 611,
-      "sha256": "10642afa77c8040391340f517bdc9ab9768d3524583b255f464b90ae3dbd8955",
+      "sha256": "5065b0dd507e78d9a18a49fa9319f0a3641c63f37e4967a9f4f3f6abb8314724",
       "test_declarations": 8,
       "registered_suites": [
         "executor"
@@ -388915,7 +388946,7 @@
       "role": "test_support",
       "action": "keep",
       "lines": 113,
-      "sha256": "292ae5d0660f51f226e6be2c8a4eedec9b24bfb9f8c209735a0813f70fc00e00",
+      "sha256": "3444c90e38eb5b2b1ad49d29445fe35e4f13fb050d7f21c1979cf243bb4e9f6c",
       "test_declarations": 0,
       "registered_suites": [
         "graph_types"
@@ -389411,7 +389442,7 @@
       "role": "test_support",
       "action": "keep",
       "lines": 540,
-      "sha256": "d0c5076202c18d693e7d5fed9378764aa138eb9d8a4aa1ad0fffb391e643e359",
+      "sha256": "9eee23c2ec886c14ea023f072fb3d84d2c9fb0c57ba0b61ca610e3d0f4416d4e",
       "test_declarations": 0,
       "registered_suites": [
         "graph_weighted"
@@ -389651,7 +389682,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 174,
-      "sha256": "101255065cdcf6fe35d2dc927bc1a419d2565b8b2d3d5478c2c298e028832b6c",
+      "sha256": "7b97b814caff90e12e5e7ab97dd9fef5e23fc26cd0218f6fb58a14284e115bc4",
       "test_declarations": 0,
       "registered_suites": [
         "metrics"
@@ -389831,7 +389862,7 @@
       "role": "cargo_target",
       "action": "keep_harness_and_extract_tests",
       "lines": 147,
-      "sha256": "d36f98483e4eeabf37679f9f11bd39b6b8203c4902a628b6759d366eece49900",
+      "sha256": "8bfed97e8581d0b2bbc8f044a3e87ca1e3422dbdf6631e6144d9d26d737c034f",
       "test_declarations": 1,
       "registered_suites": [
         "native_wal_background"
@@ -389862,7 +389893,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 439,
-      "sha256": "47bb58d7b7915b787cb8505cc546eb42d7f7d570b2c3b6751117a4994ad48058",
+      "sha256": "d8312dc1e081bc04d6985580c2cd8566e9f0ae5f471831ad1a7307e6cd17dd47",
       "test_declarations": 14,
       "registered_suites": [
         "null_safe_predicates"
@@ -389877,7 +389908,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 255,
-      "sha256": "370e89596d26d2aabef6d0c8428dd11c9ba995505ffb2d2c15bac36497c004ec",
+      "sha256": "8836fd3b3dcf31155cbaa281923626b1f0d08c601269053e7dcfd5002b7f77f3",
       "test_declarations": 4,
       "registered_suites": [
         "null_safe_predicates"
@@ -389907,7 +389938,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 236,
-      "sha256": "e4efc176189ccbf58cc2adc5bf5139d2bd17e4bb78a623b4e2b1fdd3f33b42e6",
+      "sha256": "4cfc513dadfd2753b7eac39fc358c222c3a680636f308425d99b6e5c106d46f1",
       "test_declarations": 3,
       "registered_suites": [
         "null_safe_predicates"
@@ -389967,7 +389998,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 638,
-      "sha256": "328b5badc7a59c5f1f8ac8410977381cec5325b647748cca69d0e397277d334a",
+      "sha256": "267011f246ed59e98154da2fc19d5f1cbfaf05dc39535acc0b0107f26daf5662",
       "test_declarations": 21,
       "registered_suites": [
         "null_safe_predicates"
@@ -390297,7 +390328,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 96,
-      "sha256": "165c923c0608c79997a3cc8efda3329a20a3e2fe48de3e8ab27f253c85a856f0",
+      "sha256": "d20ac789a2e0e28159df677cec788e730d15383af1211713c97b03627676ef38",
       "test_declarations": 0,
       "registered_suites": [
         "parser_types"
@@ -390387,7 +390418,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 137,
-      "sha256": "3b5ea84c6a3e1685e23d7a0145af729ff6cfceb0bd6f0ef6c5ab909a12f35d6d",
+      "sha256": "adf7f486807af1a7d42afcd44b1d66f2e09c9fe3d0e847f674ebe2615c688e62",
       "test_declarations": 4,
       "registered_suites": [
         "parser_types"
@@ -392802,7 +392833,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 415,
-      "sha256": "dd9cc8a74571dd764185b8280a35b0aa754089fa497c3824809e2a83214ae0f3",
+      "sha256": "083b6f45154486368662a4ad19359c9c527582e5e3165e6554f4598c503e842e",
       "test_declarations": 4,
       "registered_suites": [
         "pgwire_extended"
@@ -400135,7 +400166,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 152,
-      "sha256": "b086b506cae26ce308ffb628b0aa46016d567e12e6fe8f33ef120ac4d737a490",
+      "sha256": "6635f0846e3c4dc5bba9fbcb88a1a7a1532b39f01560173e79004cc654f5c726",
       "test_declarations": 3,
       "registered_suites": [
         "query_scan_controls"
@@ -400165,7 +400196,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 44,
-      "sha256": "d19ec5a4fbda2b939c60f0f7f2ebd665dcc3a02cb8dbbe88e147af0f73d4758c",
+      "sha256": "c74cf41ec72b23b4313a85065b0468a6d2849e6785ad953db9fe9f835886e410",
       "test_declarations": 2,
       "registered_suites": [
         "query_scan_controls"
@@ -400180,7 +400211,7 @@
       "role": "test_module",
       "action": "split_by_contract",
       "lines": 92,
-      "sha256": "e00aff29cbaf9c2dad53acab6801dba8a65bff985cca44a5b81b796796004107",
+      "sha256": "25f7df27ee39c89b51937842784e921442989d3807650a7031438f4351744a7b",
       "test_declarations": 3,
       "registered_suites": [
         "query_scan_controls"
@@ -400196,7 +400227,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 209,
-      "sha256": "b5023b1f3e6175633e6afc13e7bc589a2b540c1ce0097c0d04d10d374d15b111",
+      "sha256": "f42fe28a0bd1feaad24ca10f59c67935eb6f14f8aca3463d32eee084a852e6ba",
       "test_declarations": 2,
       "registered_suites": [
         "query_scan_controls"
@@ -400211,7 +400242,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 834,
-      "sha256": "943ec517a959af6e4950fc366a27a112631d05ff7f3a781e8719ebaf1b8e6752",
+      "sha256": "ce75da065448c3fd5ac199e2ac6c1d44a1923f181370a818a8fe1ad53cd435df",
       "test_declarations": 14,
       "registered_suites": [
         "query_scan_controls"
@@ -400226,7 +400257,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 271,
-      "sha256": "4e991b62bb5ce35394723e3ffe01dda4ae271388ca6676f2c050a27362b1c52c",
+      "sha256": "7f63fb6a8c5d6f27eacdb813a802ebf6e3d03229567772b595d4c6b359dd1b6c",
       "test_declarations": 4,
       "registered_suites": [
         "query_scan_controls"
@@ -400241,7 +400272,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 138,
-      "sha256": "ad6deb09c79f2b540f115bcea26b962bf5f98d420c0c02713956d5604e81dcbc",
+      "sha256": "e3182d08e6fd9a07e4ea10dd69e2ccc363081dc54b53d932f3376a6afce3ccea",
       "test_declarations": 2,
       "registered_suites": [
         "query_scan_controls"
@@ -400256,7 +400287,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 352,
-      "sha256": "2de3bdfe1a1727c238a1e10e77df78e43afae27fd3d20e1515a73558856e798a",
+      "sha256": "a486c681c1f09edc874e986d06a481e9a8436ba8e5f4555d8f3fa393917a338b",
       "test_declarations": 7,
       "registered_suites": [
         "query_scan_controls"
@@ -400271,7 +400302,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 80,
-      "sha256": "17427a8f6e2dbba36936a00e6fd767bdaa6d1b1463e9fd8821b28d3c763171eb",
+      "sha256": "acb0024b56e34b3fe1c1ed4a6866784006520a619c4c163ca707bdd1f15c6635",
       "test_declarations": 1,
       "registered_suites": [
         "query_scan_controls"
@@ -400286,7 +400317,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 513,
-      "sha256": "108ae2cc41e895c5b5f7407a3a0d5ade0f4c5f6298cb1c2138148e01ea2e46b0",
+      "sha256": "778d4b190f858ba56dbda93b90c45a0327602c1298b027c011b95a1fa84aaccf",
       "test_declarations": 3,
       "registered_suites": [
         "query_scan_controls"
@@ -400301,7 +400332,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 725,
-      "sha256": "83358a93c7b04dcc82f53bf3cf7bed9211506fd804616c7a378e75467dd897f8",
+      "sha256": "57851ddb3cbfa615ed4b5ed74e1ad9f556700eebc68aec8bc303021460ff1cc3",
       "test_declarations": 9,
       "registered_suites": [
         "query_scan_controls"
@@ -400316,7 +400347,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 662,
-      "sha256": "35df09967e5de96298cc71f2d68bfba8960fbeb6d693abbe71a0aade452cb6ae",
+      "sha256": "5ae32778734fa74e1c6c7ab903477313b89e8694d407dd9ffb39e1e45203ec58",
       "test_declarations": 9,
       "registered_suites": [
         "query_scan_controls"
@@ -400676,7 +400707,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 453,
-      "sha256": "a8dfde0b6a111cf4fbc293a0f94ee813644b12c75d86fb93b4f9198c6ed57a63",
+      "sha256": "44eb24999bab594b0ac984d7709ffc7c63d0e7b395bb3f5e57e93af3c8bb7dfb",
       "test_declarations": 0,
       "registered_suites": [
         "rest"
@@ -400856,7 +400887,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 44,
-      "sha256": "e470c100a9dc17a8f4f3a1fc5f577c2e704720d8a924f1e33a553ce38d89b2c4",
+      "sha256": "43283d39c6414e037f7fbd65186c2789f78eb3ed542e21ab47e5904455117599",
       "test_declarations": 0,
       "registered_suites": [
         "rest"
@@ -400991,7 +401022,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 176,
-      "sha256": "1ef76cd07f3cfa9d8ab282a611fb6b5da697c56ac421c723d0ceb058b7087747",
+      "sha256": "5ec82580c11f1e274fff15d23b09fcbd26d3bdf0f43dff00bcaa7a265b2a7eab",
       "test_declarations": 5,
       "registered_suites": [
         "search"
@@ -401036,7 +401067,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 95,
-      "sha256": "9c0487e8f3a35b593fa804002ebefef190dd471a3c3682567666be86eba359f4",
+      "sha256": "861cf7b44e520864a37790681de6605861c0606bb0e82facb0d2b97240f09a8c",
       "test_declarations": 2,
       "registered_suites": [
         "search"
@@ -401081,7 +401112,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 185,
-      "sha256": "1a346fcf538d96f9ee07f6632d56409c59896dac76752dfe6f8e15609b13949e",
+      "sha256": "bbaedca9a9aa84741e159af17fdf2c021b6031995c446990fe1c9b325111f82b",
       "test_declarations": 3,
       "registered_suites": [
         "search"
@@ -401096,7 +401127,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 101,
-      "sha256": "f30180f0ac84f1c249cc19a4ffd3c6e768827fb5e1859d26f4f5e45af7b39db0",
+      "sha256": "e91fd1ba1cdea9dcaa01ea6e619bb76cb886cf8e5dbc5ea13c8ad93ab81ed3a8",
       "test_declarations": 2,
       "registered_suites": [
         "search"
@@ -401156,7 +401187,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 419,
-      "sha256": "a49c85139481709de70f2635220aae6aa01fdae2fee671b26276e89deec6967d",
+      "sha256": "56496aca863f3fba3fba4f7a5c99e21be593aade91d4c4e61664c17bd3b02681",
       "test_declarations": 8,
       "registered_suites": [
         "search"
@@ -401186,7 +401217,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 227,
-      "sha256": "3dd099de278a406927305e227fdeb672bcaca9e938d1146ed37d85a387698983",
+      "sha256": "cc9ba10997afa7d8331c5587e490fae0a5b0693bb357c760a0beae44bc791500",
       "test_declarations": 5,
       "registered_suites": [
         "search"
@@ -401201,7 +401232,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 743,
-      "sha256": "368909b8f868d71e8657327e17be3690281aa518ce7fe55a665d30652980e182",
+      "sha256": "75ef71f13ebdf19be9323ac34cc7898bb7a445398db7c17cb134c75be0050dbd",
       "test_declarations": 10,
       "registered_suites": [
         "search"
@@ -401261,7 +401292,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 95,
-      "sha256": "027e2b7570606ba8aa4aba5764c28c4deee836dd1048ada1ba3faf360d2578bb",
+      "sha256": "001a057333af636c0358ba60cd75ed7870357f485e4b0ad74b82e9570ad99243",
       "test_declarations": 2,
       "registered_suites": [
         "search"
@@ -401426,7 +401457,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 430,
-      "sha256": "2d3982e0a6d19ef1c2f1d31a064e8a29916da61815864dfed8339f856649d23b",
+      "sha256": "ea710a2e019829928f545c48699d88d10903323ab15d18b5b77c911d45043a40",
       "test_declarations": 9,
       "registered_suites": [
         "search"
@@ -401726,7 +401757,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 143,
-      "sha256": "593061a6408f74a03145de0da263f4e048da7baac79c8d1158617e0b8739644c",
+      "sha256": "3b8b12a6211dcd47cd8c125b63a6e5e8dc8ae21e36e714d179457370231314e5",
       "test_declarations": 4,
       "registered_suites": [
         "sql_exists_subqueries"
@@ -401831,7 +401862,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 548,
-      "sha256": "2f04d132e4142a6ba5bd35262be25502b3592ff4178195f9dff7b46d40cd2bd1",
+      "sha256": "3481e320189dff15dc74e4356304f1b9893cda894fb937f08ebd3e78da27b279",
       "test_declarations": 11,
       "registered_suites": [
         "sql_mutations"
@@ -401906,7 +401937,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 356,
-      "sha256": "641fb81fb281d8c50da5db5a7420c07af81218a14dc876259416f7481b1b6ca1",
+      "sha256": "32c085f23cc10cba9cd30e85f61e60a5aa05f8cc2df581eda4a82af13470dfb5",
       "test_declarations": 9,
       "registered_suites": [
         "sql_mutations"
@@ -401936,7 +401967,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 740,
-      "sha256": "c934b0bcc857b68d950efdd2fb701b9c214e770328a7ec9a43f89c6511f2d8cd",
+      "sha256": "2f937a02aa59ea1d90399237905d55cb75e3a775424caefe72c054f77469c823",
       "test_declarations": 18,
       "registered_suites": [
         "sql_mutations"
@@ -401966,7 +401997,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 590,
-      "sha256": "c68702d83231f00d2db75076d34174f8d56d27ad0b0bbe46865734f4714f3a9d",
+      "sha256": "389c5b58a90e43410fdd73bf83caf44bad8bbb339b937da8b66b136589b561c0",
       "test_declarations": 8,
       "registered_suites": [
         "sql_mutations"
@@ -402026,7 +402057,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 21,
-      "sha256": "c5d6b3d150e75a361d24f26c0681e2931093997925da22845edf142eeb643b97",
+      "sha256": "31ff6d35a107ff4793dd5ea60ad711e5eac3d95fcdd436de43236c801170732c",
       "test_declarations": 0,
       "registered_suites": [
         "sql_mutations"
@@ -402086,7 +402117,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 72,
-      "sha256": "650ce68454ac3292e2b616b78e48cc7af4adf51d505f6e6eeb399d1de9ca3207",
+      "sha256": "0f787ca230ba7721f27abca7be3b1571818e55843fb2ea28c1d1c74f87894c2d",
       "test_declarations": 1,
       "registered_suites": [
         "sql_mutations"
@@ -402100,8 +402131,8 @@
       "current_file": "tests/sql_mutations/constraints/unique/composite_unique_constraints.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 634,
-      "sha256": "4d9e8ae2f8631f442a6a15d285c9a2583d901b90a80316502d922a164ad26694",
+      "lines": 632,
+      "sha256": "813bc63ff8e08186e9e5e060ce2071a7bb7b0db820cc2c6b2c1907c7499ab5a4",
       "test_declarations": 8,
       "registered_suites": [
         "sql_mutations"
@@ -402161,7 +402192,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 397,
-      "sha256": "04727b7168c5d1075cd9ff098f54e166acfd24fb930f762e32b625e5fc71e712",
+      "sha256": "d843fb8ed2ba9f1d0e11f2df724ebb6ba8579da429801d97a65e4de20c668334",
       "test_declarations": 7,
       "registered_suites": [
         "sql_mutations"
@@ -402176,7 +402207,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 668,
-      "sha256": "b2d44a7ddcb6fc42e8d8a94df5f372825695ff09a4a789ebd2426235f916906d",
+      "sha256": "692dcddf2eba773fbb8483812c927599ed3487a7e094582848c3b3ae54a6b069",
       "test_declarations": 12,
       "registered_suites": [
         "sql_mutations"
@@ -402190,8 +402221,8 @@
       "current_file": "tests/sql_mutations/constraints/unique/unique_violation_reporting.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 168,
-      "sha256": "3458cf5fc5beaf9e563f3e80a8f4f1855c0b955400f12883de74c49186fe3416",
+      "lines": 166,
+      "sha256": "8d300f44d6dc7b71dcbf1ab68fb7646fd07ca3c9c795b7bd8e6f42b21686d3cf",
       "test_declarations": 4,
       "registered_suites": [
         "sql_mutations"
@@ -402296,7 +402327,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 134,
-      "sha256": "1d7d275fba716e6c1f5ae097dd14ee09c590c11b21cbd31606bc99aa41eee874",
+      "sha256": "2394400cffd5cbd8a3df2e9d63295133573c0f74bee79387358e42c9198ea85b",
       "test_declarations": 4,
       "registered_suites": [
         "sql_mutations"
@@ -402386,7 +402417,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 456,
-      "sha256": "98debd1f252504ed5dcd2cff3b093e5acf26ac411574ce4272897c0f5959da5d",
+      "sha256": "5be86a4cf102b0a661687e6e405a82a0affdc84db07491f98be310f8b3eb6959",
       "test_declarations": 12,
       "registered_suites": [
         "sql_mutations"
@@ -402461,7 +402492,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 440,
-      "sha256": "dd2721e08669f926a03f26f36d04879d4a30e2408a2d8e2c602a9d79209c1e80",
+      "sha256": "98b085013901ab376db4dc127fa52dd8636415b5a46020fca54f84d8e8bbebf3",
       "test_declarations": 12,
       "registered_suites": [
         "sql_mutations"
@@ -402551,7 +402582,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 837,
-      "sha256": "c0823f6e435d8463842d7ad7e6698f11fcdcc07f4f14988e3e42235fa5d5de8f",
+      "sha256": "1ae32cfeda073c9d9c64d0e5e7ad2818cbbb6c87a9e386fba4a64a34c7533349",
       "test_declarations": 34,
       "registered_suites": [
         "sql_mutations"
@@ -402566,7 +402597,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 234,
-      "sha256": "66313a712ea211456d8497f18a15ddd4075fb506936176bad3ad71368bdaec6c",
+      "sha256": "97bb3166a043f1417e2702a681e461ff68ecfee12a9b01fdb2c4442bd6c77150",
       "test_declarations": 4,
       "registered_suites": [
         "sql_mutations"
@@ -402626,7 +402657,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 193,
-      "sha256": "6922984212d360603abf83fa68f88b54e14cee9e633291cffdcd7e8b68418451",
+      "sha256": "e63521d222d6141bfe88275962502c41c1b58ef2c1f677b76d295dde82c51c12",
       "test_declarations": 3,
       "registered_suites": [
         "sql_mutations"
@@ -402641,7 +402672,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 892,
-      "sha256": "07917a7d59fefe26b873168ec6eb5a99677bad664db11c0b5a83a1800b91bb80",
+      "sha256": "4770a9da85045321e221b529156fdfa0167e4dc1865431c0327809fee25ab285",
       "test_declarations": 20,
       "registered_suites": [
         "sql_mutations"
@@ -402701,7 +402732,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 275,
-      "sha256": "4f8344d95d306d4fdde5440b3dab2a827eb5e07b44b7c66d5721316b8862b4d4",
+      "sha256": "5e4e14c21a1a5aa499a5565dda22a438af47d3236eaf7fd062ed93d217428ee3",
       "test_declarations": 8,
       "registered_suites": [
         "sql_mutations"
@@ -402776,7 +402807,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 116,
-      "sha256": "73c7190afb1713ac2f30dca9dcb3a9af9df315389ff5e43f140bfea9f8b9377a",
+      "sha256": "db09454010bdc60d793a5983c09210ec1199342a9247111014eed4669296e4c9",
       "test_declarations": 3,
       "registered_suites": [
         "sql_mutations"
@@ -402956,7 +402987,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 388,
-      "sha256": "6569bba0c01b3c0716943fd199458261ed06bd3e8b5f00a8f2949c74b29e372a",
+      "sha256": "113d596d05d77151d7ab34c86c5dda9ea3a1f37d2a9beeb2c79c32ef0a1f992b",
       "test_declarations": 11,
       "registered_suites": [
         "sql_mutations"
@@ -403121,7 +403152,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 59,
-      "sha256": "0f64ca6af9c6f50e28ceadafb6494a473076e4082deccd4e60037a821cd771f6",
+      "sha256": "5b0174e06b863b868ba6cba817220d83a54474e712106440a351d7dc37e5bd71",
       "test_declarations": 0,
       "registered_suites": [
         "sql_mutations"
@@ -403166,7 +403197,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 211,
-      "sha256": "174a0a19c766a9a70348cda4fe4385f9f45919fe98219d49480c0c071a021c6c",
+      "sha256": "8b6649f7b980631af9b1e142571ed86177d5d25f33acc57b2d12a1688407e6ef",
       "test_declarations": 2,
       "registered_suites": [
         "sql_mutations"
@@ -403241,7 +403272,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 186,
-      "sha256": "2d03793914457dad70ba5b0f7ed025edd1d39dfe9c8204d01b3e9fc58d3fc68f",
+      "sha256": "99e440cad1ad7910b982779101acc3bc52c305cf1a1f80addb74c1e46008f476",
       "test_declarations": 0,
       "registered_suites": [
         "sql_mutations"
@@ -403301,7 +403332,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 393,
-      "sha256": "7aa6415e6b704c69ebf9b6e350c233b14fcccb06d7105ba7d959d268512f9524",
+      "sha256": "b37d84010a32de205b96d06a93d713732dc0e80a40b2a3e10fcdebe470b38fcc",
       "test_declarations": 5,
       "registered_suites": [
         "sql_mutations"
@@ -403316,7 +403347,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 219,
-      "sha256": "48fae2d1a3337a1947726354ea56ea0e329093c10269e1b90d57819a54bea6a5",
+      "sha256": "2bf730c2c39e6248c43576ebaa06bf8f6070802f6ea8e4f439d6f5b0090b155c",
       "test_declarations": 4,
       "registered_suites": [
         "sql_mutations"
@@ -403464,7 +403495,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 574,
-      "sha256": "ae259ceeef94659bc6154afa8e81c2bf91d645848e1749d9cc953101c8fa6399",
+      "sha256": "37ca5977c7f98954c45e8ed31e24c6358769086dce361629caace16145b26812",
       "test_declarations": 11,
       "registered_suites": [
         "sql_mutations"
@@ -404004,7 +404035,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 46,
-      "sha256": "909c7a3916942a2602b2aea9ef12f784bc5476304dd66b7927e30d67ceff280e",
+      "sha256": "6395deed8447fa64ffeca16459b3457005a8397e12bd082135d7bfec04742010",
       "test_declarations": 1,
       "registered_suites": [
         "sql_queries"
@@ -404049,7 +404080,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 65,
-      "sha256": "8c7ad6381373aa609184195a2af41a1ae909991296cb7dbc27cf5a3a44a15ff5",
+      "sha256": "e40d9f65159c7ca109591bd30c345ac4cbc6270e8269f79adb93a045d2a1907d",
       "test_declarations": 0,
       "registered_suites": [
         "sql_queries"
@@ -404860,7 +404891,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 287,
-      "sha256": "386e5fe77e712405cf0ab895988a24f85ef2e67753a0972ac909a0372a88b9e2",
+      "sha256": "21fa4b0254fce9451db5ab2e82b184c8acfee14e41487ea8390bc7a8f48ac843",
       "test_declarations": 11,
       "registered_suites": [
         "sql_queries"
@@ -404890,7 +404921,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 317,
-      "sha256": "b5db1d36f490ce41c68ea1f257d277d300c783286fe0b8512c0267fdf8b51f94",
+      "sha256": "8a260991d4b3e208d3e743ea578024bc27d288514c8f57a2a0ea83c72d61bf18",
       "test_declarations": 6,
       "registered_suites": [
         "sql_queries"
@@ -404950,7 +404981,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 901,
-      "sha256": "6715d633fb1886bf7d61d8d110d189a55182847e5b0df403ecbcdca4b370d50a",
+      "sha256": "a1d80e02064a86dbe184c0179496a2c8ef4dfd04ba336599d11500591e9fb7a8",
       "test_declarations": 23,
       "registered_suites": [
         "sql_queries"
@@ -405010,7 +405041,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 245,
-      "sha256": "635f4c9edd68f53601b603e097e4ff1436689f84c6c0c2cd81379f464c1a1fb5",
+      "sha256": "be1acefb1b990df56a97af77a2a3da193cbf1b8c0b2ae909f3011d013fbc06a0",
       "test_declarations": 7,
       "registered_suites": [
         "sql_queries"
@@ -405206,7 +405237,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 466,
-      "sha256": "65cfe7af5790cabf693b9369eddc762fd955b1c604f24167d2716846569948fa",
+      "sha256": "d41768b8381577ddb3ad101020a37a16d6a81747f19032f7cf8cee52c2cfee39",
       "test_declarations": 10,
       "registered_suites": [
         "sql_queries"
@@ -405476,7 +405507,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 363,
-      "sha256": "7b94ef7bd1143a60a1beaaa7de0891fb245487795a246027744c2a8fedd96f5e",
+      "sha256": "12dee46d5ad013caa776a9ce31479af92ee5a677e91231e754e3386f68ca33be",
       "test_declarations": 7,
       "registered_suites": [
         "sql_queries"
@@ -405491,7 +405522,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 889,
-      "sha256": "cb982f6b97c78126a7ed331c72a639fbf9aa4c18c5dc7a2b481587688a6c8589",
+      "sha256": "a54ba1d86226c1ca75ebc123cb584a4cd41ff25776dc54939f000f67012be3e1",
       "test_declarations": 13,
       "registered_suites": [
         "sql_queries"
@@ -405673,7 +405704,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 251,
-      "sha256": "b9481295d86b4ffa43714d7113791ba8b4a3352530a19c8399a2e1bc9c85e804",
+      "sha256": "3e27f37371a7532a7b45e9706aa2f9072c192358b06f2ae3805ad2408d28dd18",
       "test_declarations": 11,
       "registered_suites": [
         "sql_queries"
@@ -405688,7 +405719,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 835,
-      "sha256": "6974979ee548c04daf0a9d99da4f5492fbc578d2e3dcf094586723a7635f5c6f",
+      "sha256": "9fc7286be44db86c4e9970978d322d8f964ba716d891ee2c815b9e129fe00c0b",
       "test_declarations": 12,
       "registered_suites": [
         "sql_queries"
@@ -405928,7 +405959,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 543,
-      "sha256": "7cefc11980817c6ed3ccbb98aeb77c0c4db513bea73aa3de8b33621523784afb",
+      "sha256": "e707b50d3d1ae548da05196f24be75194f714ed188ec64f756e401934c1fd333",
       "test_declarations": 10,
       "registered_suites": [
         "sql_queries"
@@ -405958,7 +405989,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 725,
-      "sha256": "56cdd86d66198fe6e65e404b1704a53205012b4ff4c6537099d8baba9676a62a",
+      "sha256": "dba3f6d0c9f1c6b248e80ef37c2b18fdc70be4339ceff6251faebc6a98346c8f",
       "test_declarations": 13,
       "registered_suites": [
         "sql_queries"
@@ -405973,7 +406004,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 202,
-      "sha256": "3666aab032fe8fa0f26bda45945391bd396f1089c0c9d066ddf999917c053c17",
+      "sha256": "6d4e1294775c2559cabce42d39197deaa599e2b6e2654619b04bd2ba0684da45",
       "test_declarations": 8,
       "registered_suites": [
         "sql_queries"
@@ -405988,7 +406019,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 692,
-      "sha256": "ecd81f6977668f28ed754becdce107f41ef388298d9f3b77807b2a435ca80d64",
+      "sha256": "520c7cb6ad0dc311a8392d3dad6c2632a697d7c45913bcac76bf6d3c896ca37b",
       "test_declarations": 9,
       "registered_suites": [
         "sql_queries"
@@ -406274,7 +406305,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 443,
-      "sha256": "f099aa6acb7ec7711f7aec9526a26529ba0e10a5385c12f8886a53896a38750c",
+      "sha256": "2fff891927b36e11bda72f075ff978142a8bf9c37747918208bf591d6668912e",
       "test_declarations": 8,
       "registered_suites": [
         "sql_queries"
@@ -406723,7 +406754,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 716,
-      "sha256": "c6aa6ea2a460207b9a193c31e57395bf6da175d6278f9141a096f8655769c17b",
+      "sha256": "9c78e0943ab007e56340b416257c664e170ca44a8b80a77f6bf04e5b76d6524f",
       "test_declarations": 21,
       "registered_suites": [
         "sql_queries"
@@ -406888,7 +406919,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 631,
-      "sha256": "2f61c3d421926827403abc63ba2fdcc8294554be346999667bc76b4c28755a34",
+      "sha256": "a0644593dd9221048160f798d91ee0861cbb8c79d6c741f7b9f3dcded93fbdf8",
       "test_declarations": 19,
       "registered_suites": [
         "storage_indexes"
@@ -406903,7 +406934,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 203,
-      "sha256": "87305478845fe07eee57dd38fc4f4ce186d2f9652afd0d2d23087a7f79960dcf",
+      "sha256": "82d60345176be8640e994eeffa54321be5d517666fb22c9ceeb4d3d4f92f5c58",
       "test_declarations": 3,
       "registered_suites": [
         "storage_indexes"
@@ -406918,7 +406949,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 136,
-      "sha256": "f251bb0cb57a9d7cb1535e9dc00d86b23619e5f76cb7f1da1ef30ca6f9e46a2f",
+      "sha256": "0ab7e60fb654f9699c347e2cf52ad4b63993b06bd4505629fef7c7ea3e15ef1f",
       "test_declarations": 0,
       "registered_suites": [
         "storage_indexes"
@@ -406933,7 +406964,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 241,
-      "sha256": "f7d973eaded2601e2f42a536e6032a1797ea554573ed9ba30ab1dcd766fde5c3",
+      "sha256": "60d7dfa2a9bbc955558029bf2ae23c7dfdbc43854230f3eba41ff5f5615b51a9",
       "test_declarations": 10,
       "registered_suites": [
         "storage_indexes"
@@ -406948,7 +406979,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 472,
-      "sha256": "e3117c28606795ce0ff748e2863c00d8b02d229d872e69ba336c89d4ee2d484a",
+      "sha256": "0dd0c310fa8f7af82f378c1658a1295f0daac79b49e788fa215d8df0c67cdc5b",
       "test_declarations": 13,
       "registered_suites": [
         "storage_indexes"
@@ -406978,7 +407009,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 681,
-      "sha256": "04fc900c0be0e447aa8e51e3dfa59b49ceb812093cb398f90ef49877b7eb9402",
+      "sha256": "320d795034335363cb804919910477935a9e82ea388b4687cf3577a7cdecd74f",
       "test_declarations": 12,
       "registered_suites": [
         "storage_indexes"
@@ -406993,7 +407024,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 495,
-      "sha256": "e9b59c456ebf142e19a66dd789be240af8f2a9ea203433580d382069f628d0c6",
+      "sha256": "71f2b7174a8c67cfe1a4dc2da1dbe888fa8d35074798249595c37a82f8be066e",
       "test_declarations": 13,
       "registered_suites": [
         "storage_indexes"
@@ -407008,7 +407039,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 868,
-      "sha256": "2853d96a30647515d6cc6de712a0bf70212f9f3601de73b302d63c79b78c1600",
+      "sha256": "b9f167094703c3deffc4875a2ee820b20e65ecbf018f0813b3861bb9a6d16d47",
       "test_declarations": 25,
       "registered_suites": [
         "storage_indexes"
@@ -407083,7 +407114,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 315,
-      "sha256": "aaaf728383ac307fe906efcd288f153890c2cbb147079d87af0b958ebc4d9d05",
+      "sha256": "56650c1aa7a71b18ccfbcf04f0b8f5960c675c16a497cbabc30c4ccdf83bf68c",
       "test_declarations": 4,
       "registered_suites": [
         "storage_indexes"
@@ -407098,7 +407129,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 138,
-      "sha256": "537a3a9e2c4595d9139cd9eb179a8a3b184213ee5c2371eb0ca017978601413b",
+      "sha256": "c95c0844386240eee788bc73a7cdf1cf017d742b61bafbb2177789c630f07e23",
       "test_declarations": 2,
       "registered_suites": [
         "storage_indexes"
@@ -407143,7 +407174,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 61,
-      "sha256": "dffb40c4aad9962b44322caef60f8f252d71c0bcc0bacc5920c206db78def15e",
+      "sha256": "f92ef956c0e76c646e27c345475851130d66e92da787bf2dc77aae4ff358d9bc",
       "test_declarations": 0,
       "registered_suites": [
         "storage_indexes"
@@ -407248,7 +407279,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 298,
-      "sha256": "801ad79aea32dc30b4717428a633c898ab65dd1519ed8260900a90a4e1b4ddd8",
+      "sha256": "b0f6c331b5f62077b81bf70c37ddf69774530dfdd23499d466fef2cfba79af26",
       "test_declarations": 7,
       "registered_suites": [
         "storage_indexes"
@@ -407263,7 +407294,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 132,
-      "sha256": "9dd6c8680ecc5fc8763c23f71b9048aef9dc91299ceaca11d88a2f0afa65d395",
+      "sha256": "c76697af174e7a8be5775f916c8403a80c61c768751d2c5027d871398fad96e4",
       "test_declarations": 1,
       "registered_suites": [
         "storage_indexes"
@@ -407293,7 +407324,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 447,
-      "sha256": "ce5133b1a3d7141f376dd0d4fcc8ef1a22390a946d6d4091387e5f5d80cf0fd1",
+      "sha256": "5b5dc91c1529cf9141b34ba90bfadd933f325a15d8f50c9c758bff7167837953",
       "test_declarations": 8,
       "registered_suites": [
         "storage_indexes"
@@ -407308,7 +407339,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 476,
-      "sha256": "b24d1261a3021edf9791f3a822dd17c2a876009baafa62cef2b838cecc788d25",
+      "sha256": "c97bf6e8ea0caaabaa85b2b1d74f53d3351a8aa8794a8fa7769efc5e3ebf8221",
       "test_declarations": 7,
       "registered_suites": [
         "storage_indexes"
@@ -407338,7 +407369,7 @@
       "role": "test_module",
       "action": "split_by_contract",
       "lines": 221,
-      "sha256": "428c2daaf5a1a140e46d07e215f90bcc7b6974d3ca99164b23e2406dfe2653d7",
+      "sha256": "ac2ced4b5fb85b589dca2b61ddff2011ee113833df20c4469ebc310f1f92fb75",
       "test_declarations": 7,
       "registered_suites": [
         "storage_indexes"
@@ -407369,7 +407400,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 733,
-      "sha256": "5fd3b5ee1f66533359d00145e4f60e6244b2785603e4866448e03dd17b814673",
+      "sha256": "75bf1e027878a55dc3340791d1f594c4b26c1ff832d77746133e82bf6429e4fa",
       "test_declarations": 22,
       "registered_suites": [
         "storage_indexes"
@@ -407399,7 +407430,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 157,
-      "sha256": "2adf8ff9b547ee429a4cd075eb42f1cefd179e6b435eb0056eca14e3971cfc36",
+      "sha256": "f2a0908def2ab60f7dc21d42d155d32e990a076ca34135c63c4d109676132ecb",
       "test_declarations": 4,
       "registered_suites": [
         "storage_indexes"
@@ -407414,7 +407445,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 141,
-      "sha256": "70e46c7c629a5a4d6a91a74eca9d69058fb543b58a991ecddef614387180b48b",
+      "sha256": "13870668bf4e62797c385361dab591180bef88110ce33072edf9609796b24f51",
       "test_declarations": 1,
       "registered_suites": [
         "storage_indexes"
@@ -407444,7 +407475,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 462,
-      "sha256": "46e96ced301ba9ace313ad23cf63d68c2cc4f0c80cfe3cab8b8fecf018b9c3dc",
+      "sha256": "157a81e38dd2462fc27163d1db4f861cca92528c48e92eb4f575601661b5dcd4",
       "test_declarations": 10,
       "registered_suites": [
         "storage_indexes"
@@ -407459,7 +407490,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 105,
-      "sha256": "6237d435869959a2dca07f847872621533fe6776c83e042a98ea6032fa19bfeb",
+      "sha256": "486121f8de976f4b2b73a83760435fb981bbe2ffd6ac5b27d52051835e1e0248",
       "test_declarations": 3,
       "registered_suites": [
         "storage_indexes"
@@ -407474,7 +407505,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 709,
-      "sha256": "1af4f78c87fb21d8154185fa4f193da7f1f5d59e111fb2172ae233f4f129ecf3",
+      "sha256": "526a0a5908f8455a07c570ba4556033274dc6d7358f460ff9ec5ef1377ca492c",
       "test_declarations": 10,
       "registered_suites": [
         "storage_indexes"
@@ -407489,7 +407520,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 252,
-      "sha256": "2dc677ddb67687d2d5cba73ea78fd80594c9bdfdf342f40c8b3661e16e794494",
+      "sha256": "354c8d51f970c5e13ecff3f338e5fce37868b78800181b154d4694a8cda090b5",
       "test_declarations": 5,
       "registered_suites": [
         "storage_indexes"
@@ -407820,7 +407851,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 144,
-      "sha256": "3ce0d1e93c3ab2b59cb4e1a18198825c20cf1f93e955dde292fcef57df5414d1",
+      "sha256": "cf18e7643ae6ab0acffd31ab71de7af02b0331e7a94b8a0f9067f3e677777748",
       "test_declarations": 0,
       "registered_suites": [
         "query_scan_controls"
@@ -407850,7 +407881,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 49,
-      "sha256": "9dd14ff69af456ee9cbd3105bed48a05c76247b391a73ecad64ed0e42bbb7ff9",
+      "sha256": "545deff42d7bc877f235593a7db856873e0ebff30fa815d0c4888eeed5c7d193",
       "test_declarations": 0,
       "registered_suites": [
         "constraint_ingress"
@@ -407957,7 +407988,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 152,
-      "sha256": "e92b28df0d2228311d01d61b0a69e1fc6f51321d983a711f577a6ff9a79f0080",
+      "sha256": "8b069ce9a4936dcedf3ed4360edd1e2eb067087186e8b4ccffde736f517f1533",
       "test_declarations": 0,
       "registered_suites": [
         "cassie_test_support"
@@ -408035,7 +408066,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 198,
-      "sha256": "5ee2d4c60bed3e499d27791c6e38eabb0d1bf7018ec11e32a8a8c580c311fc84",
+      "sha256": "ced648797841b1158a5f29711c28cbfd68d260e2e1ea72b6b5bca9c46e0ec494",
       "test_declarations": 0,
       "registered_suites": [
         "search"
@@ -408240,7 +408271,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 158,
-      "sha256": "97815f45c44638e747568bd418baa8c39e2cab9717df13a94a808d42607dfced",
+      "sha256": "c9118c27579ed0e291ad0e87634844b6d23038104640d5de5875a05b87e28281",
       "test_declarations": 0,
       "registered_suites": [
         "sql_mutations"
@@ -408555,7 +408586,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 41,
-      "sha256": "97bcbf2dafed6b0cc83e6d974e6166ef814f8e6637774d1e393391ab39500866",
+      "sha256": "64eb60f61c35e5aded2928816802486f298c12b8a2b9ee1519a1a2ccb9b54f8c",
       "test_declarations": 0,
       "registered_suites": [
         "analytics",
@@ -408687,7 +408718,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 109,
-      "sha256": "d5c267cb6a80cbdb85552bd64e1240047e34f91457e46073bf015e25c8b2b70a",
+      "sha256": "9964c5382b41ccdb66ce9549b1fabc57a779a8357cf51367dfd30f0267d2caf4",
       "test_declarations": 0,
       "registered_suites": [
         "relational_qualification"
@@ -408702,7 +408733,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 83,
-      "sha256": "76047c48ce65ac17a35bd2720b31ca473f9b6f768f022570c5913875574fd277",
+      "sha256": "9a71434841b4bb3feb55088b386f57a1a586d0246cfbbe9467ecfeb25d171c36",
       "test_declarations": 0,
       "registered_suites": [
         "relational_qualification"
@@ -408793,7 +408824,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 157,
-      "sha256": "c8200507295da25fc3df8830c8397d89f95c032eef629a138c0c13c7efcbb501",
+      "sha256": "8bebaaffe23ca627a381ebe23c2380500106d5ba5b7d246a19a62e528e7aecf8",
       "test_declarations": 0,
       "registered_suites": [
         "query_scan_controls"
@@ -408838,7 +408869,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 26,
-      "sha256": "37a8f6e4fea5afa569013140674361c29f7c1885a25571375c3f741e826445d3",
+      "sha256": "be7076e8a3663edf3c6d29e3a1a7785ee8560c8dc5e76dc48616891f5152c482",
       "test_declarations": 0,
       "registered_suites": [
         "compatibility",
@@ -408870,7 +408901,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 56,
-      "sha256": "c8da4b03cf41e3a748e3a103356b10b8d8a1a87586dca56063b63a880405a3fd",
+      "sha256": "ccfd5a52fab1fb2a6e3db197ca6e02381bdf3220886d18a291af0225d5861a03",
       "test_declarations": 0,
       "registered_suites": [
         "sql_queries"
@@ -408930,7 +408961,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 253,
-      "sha256": "634eb5e3726d7c81b410fc6aa30d98c200cdf4e201d59604a3a913fbc88ba644",
+      "sha256": "db55f0b4c30c2de3acaf4350af17382fa712e429771a6b814e1b69b6244b64bc",
       "test_declarations": 0,
       "registered_suites": [
         "cassie_test_support"
@@ -408945,7 +408976,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 323,
-      "sha256": "f5359f6e85ddcdf80dee643757f43f3f2f70ff84c20987f03e416e8064abf1cc",
+      "sha256": "e5e060fc5e80d3a548dcb51f2990a476a01234e84aa0e1b7ba693f9bdedb39f7",
       "test_declarations": 4,
       "registered_suites": [
         "cassie_test_support"
@@ -409145,7 +409176,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 51,
-      "sha256": "1590afccf0e5686b59750539e2051ab8387e5514712a106fa14a9c1ea489d755",
+      "sha256": "5f6577fa418fa993f278a1725fcc6c9d82a7c0e594bbfca173d5d3728710d37e",
       "test_declarations": 0,
       "registered_suites": [
         "sql_queries"
@@ -409252,7 +409283,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 383,
-      "sha256": "8963657a482264ec8b49d7199de98ed84ef595be6a95f5004043d59bfa2a88c0",
+      "sha256": "246c62bb5521bf12af85c43209f9adeea32c4eaaad02071308ccca589a9a37b7",
       "test_declarations": 0,
       "registered_suites": [
         "vector_embeddings"
@@ -409267,7 +409298,7 @@
       "role": "shared_support",
       "action": "keep",
       "lines": 304,
-      "sha256": "a1eb3904575cbc064e5b12e40ad05aefad7a8c2413a85c1ebe57251bfd466be1",
+      "sha256": "59b2107c76538c70faaa586a32a1d581329a155c22436f29318b7706d04b30b0",
       "test_declarations": 0,
       "registered_suites": [
         "vector_embeddings"
@@ -409497,7 +409528,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 816,
-      "sha256": "642ef334983ca56099d750329aa547a7b4e51883ef909cd0f2ba9dcef72cc7a7",
+      "sha256": "4f806092d06af1a96b950ecf456c43afce9e8e34a9b3a6064c0b0c7800ac2915",
       "test_declarations": 11,
       "registered_suites": [
         "vector_embeddings"
@@ -409527,7 +409558,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 392,
-      "sha256": "be885a32d6c30aa4b8bd5d738f67520306387731326fd7cfd078e8f38494924f",
+      "sha256": "cebacd47d0ef51b6941665a4218e569fd871c0b6de9926094d397c9dc3d3a12d",
       "test_declarations": 10,
       "registered_suites": [
         "vector_embeddings"
@@ -409557,7 +409588,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 211,
-      "sha256": "6dbbc724d622029aa1c753937d3409c596033e92eedd579cb8effcea7cdae7e9",
+      "sha256": "2b5b5c7a8ded9243cfd7777299b0d3dad2d812599c5aa3afbe4dfa51d4394511",
       "test_declarations": 1,
       "registered_suites": [
         "vector_embeddings"
@@ -409572,7 +409603,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 605,
-      "sha256": "6b70d469b18166da74bca3bf37ebbb0e0208e197621e30586434cc4d274338f2",
+      "sha256": "d43eb753dac3fc3039abeb4f18ca327a99edb6fe45db7aa987c79edc6d220e5e",
       "test_declarations": 9,
       "registered_suites": [
         "vector_embeddings"
@@ -409617,7 +409648,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 428,
-      "sha256": "396d3dab7ef903962f22ac48570869d00d3bbb338d696cc7245e3d54d93bfe02",
+      "sha256": "2a0e59ade4ab67ff0bc59390bf02183be7bac811daca0843c52521fd7c778ba3",
       "test_declarations": 5,
       "registered_suites": [
         "vector_embeddings"
@@ -409632,7 +409663,7 @@
       "role": "test_module",
       "action": "move_with_module_alias",
       "lines": 444,
-      "sha256": "ebda96fdd805245c6205bbc9c49ddc1cea75ad41e6588db1872741393aa61f7b",
+      "sha256": "70779820cb5549f5672f137691a8bb54763301fc758756bd140770e35bc50c35",
       "test_declarations": 4,
       "registered_suites": [
         "vector_embeddings"
@@ -409692,7 +409723,7 @@
       "role": "module_registration",
       "action": "keep",
       "lines": 226,
-      "sha256": "fc63146e4439fc4162675c44b2edc0a37a42aa818ba97e21c671de14b6465839",
+      "sha256": "667efcce9b7f4785e367fbf56e120c86cf6d2ee69703221b7a6e472e69ed7ac6",
       "test_declarations": 0,
       "registered_suites": [
         "vector_embeddings"
@@ -409751,8 +409782,8 @@
       "current_file": "tests/vector_embeddings/indexes/hnsw/hnsw_indexes/semantics.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 535,
-      "sha256": "d4f1ed499291ef7951f100c70fc7db4156641b5636d77092fbe63d57df7870ab",
+      "lines": 532,
+      "sha256": "df64c33e99b8bad140216c053ae2c2cbe6d0fed36d1b31396f70a32028e4758c",
       "test_declarations": 12,
       "registered_suites": [
         "vector_embeddings"
@@ -409767,7 +409798,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 397,
-      "sha256": "da10d5892195775db4cb0cbd95cbf3f874a9d0f804c7eef3317527d4fd3984e2",
+      "sha256": "66cbdf986063444a02a2d5296dea8bdcdac9afbe4881051f87d043e10f5cc829",
       "test_declarations": 7,
       "registered_suites": [
         "vector_embeddings"
@@ -409781,8 +409812,8 @@
       "current_file": "tests/vector_embeddings/indexes/ivfflat/ivfflat_indexes.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 842,
-      "sha256": "91941b85f4152653d2b484d3d0ff1fb2763405cca409a0dac75c997121122c32",
+      "lines": 839,
+      "sha256": "3a488e05dde690fe03fd0be20b774b3d2bbc491616e12c612676310bd39d86e9",
       "test_declarations": 14,
       "registered_suites": [
         "vector_embeddings"
@@ -409812,7 +409843,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 186,
-      "sha256": "e439cc3c7d7f1524bc2215ab6806814ecf9d507dc97077044d329bd8282dbaaf",
+      "sha256": "6086f3f0211eb2bf9f62ba2570a1ae674876c9e6d7bad32d1b4301b93e302198",
       "test_declarations": 1,
       "registered_suites": [
         "vector_embeddings"
@@ -409842,7 +409873,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 254,
-      "sha256": "eee88049020da0b47a26d9ef1012f81fc107bd0600250d7f13241135b88f8a8a",
+      "sha256": "074d1bf700e65bff999c3d00aeb0756ae11f6a83f9e41f8821baed301a63d5f2",
       "test_declarations": 2,
       "registered_suites": [
         "vector_embeddings"
@@ -409856,8 +409887,8 @@
       "current_file": "tests/vector_embeddings/vectors/ann_candidate_exhaustion.rs",
       "role": "test_module",
       "action": "keep",
-      "lines": 228,
-      "sha256": "87f962fd076ed8c3da7c50ce1dbe08f50a274089f26f094936002d5e3fe45e21",
+      "lines": 224,
+      "sha256": "ac71eb91230a0444a7884e475ea290ca4dbec398b5844c5e78ca3ae2a363a596",
       "test_declarations": 5,
       "registered_suites": [
         "vector_embeddings"
@@ -409922,7 +409953,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 96,
-      "sha256": "41b26a5a2fde486b62c46186c07613dad3e1a37d4e61f26f48830b9000539a32",
+      "sha256": "292dfb77b7b66de69c7632bd722cc8a4f4ed5bf019ece7c22699395863f313af",
       "test_declarations": 1,
       "registered_suites": [
         "vector_embeddings"
@@ -409937,7 +409968,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 249,
-      "sha256": "cd4046938c1e7287e44ef25b50f2761dea1d7decfaa9d48273e4b3230d6cf81a",
+      "sha256": "3c1c87d19814dede69150e09b484bf30ca9e81054af65f43c304327e577c3ca8",
       "test_declarations": 5,
       "registered_suites": [
         "vector_embeddings"
@@ -409967,7 +409998,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 575,
-      "sha256": "e6c43656936b057c2c5e478f2d636fb7a472b65709cf39643f752b5cfc034b8e",
+      "sha256": "62c39fa8059cbe31735ad796abceef8697dfc70503c2502d357262fa0932c5c3",
       "test_declarations": 7,
       "registered_suites": [
         "vector_embeddings"
@@ -410012,7 +410043,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 755,
-      "sha256": "d93a76e19360883dad62d3c5b70b6bba4c3dd45e9e96661e9e7453c51e287162",
+      "sha256": "446ed2ae96cccc6b85a2211cd40a1fae44701b8215b2a0279057f4276efe75bd",
       "test_declarations": 8,
       "registered_suites": [
         "vector_embeddings"
@@ -410027,7 +410058,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 60,
-      "sha256": "c29ffafcad3e8467d5c4564d89c5a882508003847fe2cba31c6c55e686971ea2",
+      "sha256": "ec9d8422b270ca879855479b34e53283ee2d13f5fcf008d7ef9eff7daed9a30b",
       "test_declarations": 1,
       "registered_suites": [
         "vector_embeddings"
@@ -410042,7 +410073,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 640,
-      "sha256": "20c2f021155c7a6bd09b64b8090420a935d2b0394ddbd4bf0445d7c704e08fd8",
+      "sha256": "80af2c641f4e5b1130ecfe8193aacc4fbe1a51c2581526a0f77be25abfb4fd2a",
       "test_declarations": 10,
       "registered_suites": [
         "vector_embeddings"
@@ -410072,7 +410103,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 267,
-      "sha256": "a33861ca06aa0916f64f34f2828938a6b656b5a68cc548ddf4168bf9ba17ffb8",
+      "sha256": "19920103e4a1e808532c01e5464519f31b4a6cd443e6c91240204c3db9d6f17c",
       "test_declarations": 4,
       "registered_suites": [
         "vector_embeddings"
@@ -410147,7 +410178,7 @@
       "role": "test_module",
       "action": "keep",
       "lines": 843,
-      "sha256": "596d91c3f0c5b313697967bb19210f7849ebff34598bd43ebd182932359809a7",
+      "sha256": "9384b35fbc99bcac57487c482b074fc0598bf670ea1b753200f28ea015f2ba10",
       "test_declarations": 20,
       "registered_suites": [
         "vector_embeddings"

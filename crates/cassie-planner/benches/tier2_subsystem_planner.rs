@@ -1,55 +1,78 @@
 use std::time::Instant;
 
 use cassie_bench_support::{performance_benchmarks, stress};
-use cassie_planner::{used, SelectParts};
-use cassie_runtime::controls::{
-    ExecutionSettings, QueryCancellationHandle, QueryExecutionControls,
-};
-use cassie_sql::ast::QueryStatement;
+use cassie_core::catalog::storage_metadata::CollectionCardinalityStats;
+use cassie_planner::optimizer::{join_order, join_required_columns, optimize_inner_joins};
+use cassie_sql::ast::{QuerySource, QueryStatement};
+use std::collections::HashMap;
 
-const STATEMENTS: usize = 128;
+const SQL: &str = "SELECT facts.id FROM facts JOIN accounts ON facts.account_id = accounts.id JOIN regions ON accounts.region_id = regions.id";
 
 fn main() {
     let mut runner = stress::runner(
         performance_benchmarks::BenchmarkTier::Tier2,
         "tier2_subsystem_planner",
     );
-    let case = stress::StressCase::new("cte_dependency_mask_batch", "128").runtime_contract(
+    let case = stress::StressCase::new("optimize_inner_joins", "3-relations").runtime_contract(
         stress::FixtureDeclaration::new(
             performance_benchmarks::FixtureClass::Subsystem,
-            STATEMENTS,
-            "tier2_subsystem_planner/128",
+            3,
+            "tier2_subsystem_planner/3-relations",
         ),
         stress::OperationUnit::Plan,
     );
     if runner.is_enabled(&case) {
         let setup_started = Instant::now();
-        let parsed = cassie_sql::parse_statement("WITH cte AS (SELECT 1 AS id) SELECT id FROM cte")
-            .expect("benchmark CTE should parse");
+        let parsed = cassie_sql::parse_statement(SQL).expect("join SQL");
         let QueryStatement::Select(select) = parsed.statement else {
-            panic!("benchmark CTE should be a SELECT");
+            panic!("expected SELECT");
         };
-        let parts = SelectParts::of(&select);
-        let controls = QueryExecutionControls::with_cancellation(
-            ExecutionSettings::default(),
-            Instant::now(),
-            QueryCancellationHandle::new(),
-        );
-        runner.measure_counted(
+        let stats = [("facts", 1024), ("accounts", 128), ("regions", 8)]
+            .into_iter()
+            .map(|(name, row_count)| {
+                (
+                    name.to_owned(),
+                    CollectionCardinalityStats {
+                        row_count,
+                        hydrated: true,
+                        ..CollectionCardinalityStats::default()
+                    },
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        should_reorder_small_inputs_and_preserve_join_dependencies(&select.source, &stats);
+        runner.measure_counted_batch(
             case.metadata(
                 "setup_time_ns",
                 setup_started.elapsed().as_nanos().max(1).to_string(),
             ),
+            128,
             || {
-                let mut masks = 0_u64;
-                for _ in 0..STATEMENTS {
-                    let live = used(&parts, &controls).expect("CTE dependency mask should build");
-                    masks = masks.saturating_add(u64::from(live.contains(0)));
-                }
-                std::hint::black_box(masks);
-                u64::try_from(STATEMENTS).unwrap_or(0)
+                std::hint::black_box(optimize_inner_joins(select.source.clone(), &stats));
+                1
             },
         );
     }
     runner.finish();
+}
+
+fn should_reorder_small_inputs_and_preserve_join_dependencies(
+    source: &QuerySource,
+    stats: &HashMap<String, CollectionCardinalityStats>,
+) {
+    // Arrange
+    assert_eq!(join_order(source), ["facts", "accounts", "regions"]);
+    // Act
+    let plan = optimize_inner_joins(source.clone(), stats);
+    // Assert
+    assert_eq!(join_order(&plan), ["regions", "accounts", "facts"]);
+    assert_eq!(
+        join_required_columns(&plan),
+        [
+            "accounts.id",
+            "accounts.region_id",
+            "facts.account_id",
+            "regions.id"
+        ]
+    );
 }

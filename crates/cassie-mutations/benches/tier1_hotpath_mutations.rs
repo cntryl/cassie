@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use cassie_bench_support::{performance_benchmarks, stress};
-use cassie_mutations::decide_insert_conflict;
+use cassie_mutations::{decide_insert_conflict, ConflictDecisionError, InsertConflictDecision};
 use cassie_sql::ast::InsertConflictAction;
 
 const DECISIONS_PER_SAMPLE: u64 = 65_536;
@@ -11,7 +11,7 @@ fn main() {
         performance_benchmarks::BenchmarkTier::Tier1,
         "tier1_hotpath_mutations",
     );
-    let case = stress::StressCase::new("insert_conflict_decision", "micro")
+    let case = stress::StressCase::new("insert_conflict_targets", "micro")
         .metadata("validated_micro", "true")
         .runtime_contract(
             stress::FixtureDeclaration::new(
@@ -28,36 +28,44 @@ fn main() {
             assignments: Vec::new(),
             filter: None,
         };
+        should_detect_duplicate_updates_and_preserve_fresh_targets(&action, &affected);
         runner.measure_micro_batch(case, DECISIONS_PER_SAMPLE, || {
-            let mut count = 0_u64;
-            for _ in 0..DECISIONS_PER_SAMPLE {
-                let conflict_row = if count.is_multiple_of(2) {
+            for index in 0..DECISIONS_PER_SAMPLE {
+                let target = if index % 2 == 0 {
                     "benchmark_row"
                 } else {
                     "other_row"
                 };
-                match decide_insert_conflict::<(), std::collections::hash_map::RandomState>(
+                let result = decide_insert_conflict(
                     Some(&action),
                     false,
-                    Some(conflict_row),
+                    Some(std::hint::black_box(target)),
                     false,
                     &affected,
-                ) {
-                    Ok(decision) => {
-                        std::hint::black_box(&decision);
-                        count = count.saturating_add(u64::from(matches!(
-                            decision,
-                            cassie_mutations::InsertConflictDecision::DoUpdate(_)
-                        )));
-                    }
-                    Err(error) => {
-                        std::hint::black_box(error);
-                        count = count.saturating_add(1);
-                    }
-                }
+                );
+                let _ = std::hint::black_box(result);
             }
-            count
+            DECISIONS_PER_SAMPLE
         });
     }
     runner.finish();
+}
+
+fn should_detect_duplicate_updates_and_preserve_fresh_targets(
+    action: &InsertConflictAction<()>,
+    affected: &HashSet<String>,
+) {
+    // Arrange
+    let targets = ["benchmark_row", "other_row"];
+    // Act
+    let decisions = targets
+        .map(|target| decide_insert_conflict(Some(action), false, Some(target), false, affected));
+    // Assert
+    assert_eq!(
+        decisions,
+        [
+            Err(ConflictDecisionError::CardinalityViolation),
+            Ok(InsertConflictDecision::DoUpdate("other_row"))
+        ]
+    );
 }

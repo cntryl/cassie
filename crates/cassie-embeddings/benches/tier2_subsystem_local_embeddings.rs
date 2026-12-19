@@ -61,6 +61,7 @@ fn main() {
         let setup_started = Instant::now();
         let provider = provider();
         let inputs = INPUTS.iter().map(ToString::to_string).collect::<Vec<_>>();
+        should_preserve_input_order_and_document_domain(&provider, &inputs);
         runner.measure_counted(
             case.metadata(
                 "setup_time_ns",
@@ -74,8 +75,8 @@ fn main() {
                 assert!(embeddings
                     .iter()
                     .all(|embedding| embedding.values.len() == DIMENSIONS));
-                std::hint::black_box(embeddings);
-                u64::try_from(DOCUMENTS).expect("document count fits u64")
+                let completed = std::hint::black_box(embeddings).len();
+                u64::try_from(completed).expect("document count fits u64")
             },
         );
     }
@@ -88,4 +89,24 @@ fn provider() -> LocalProvider {
         dimensions: DIMENSIONS,
     })
     .expect("benchmark local provider config")
+}
+
+fn should_preserve_input_order_and_document_domain(provider: &LocalProvider, inputs: &[String]) {
+    // Arrange
+    let query = provider.embed_query(&inputs[0]).expect("local query");
+    // Act
+    let batch = provider.embed_documents(inputs).expect("document batch");
+    // Assert
+    assert_eq!(batch.len(), DOCUMENTS);
+    assert_ne!(batch[0].values, query.values);
+    for (input, output) in inputs.iter().zip(&batch) {
+        let single = provider
+            .embed_documents(std::slice::from_ref(input))
+            .expect("single document");
+        assert_eq!(output.values, single[0].values);
+        assert_eq!(output.values.len(), DIMENSIONS);
+    }
+    assert!(batch
+        .windows(2)
+        .all(|pair| pair[0].values != pair[1].values));
 }

@@ -35,6 +35,7 @@ fn main() {
     if runner.is_enabled(&case) {
         let setup_started = Instant::now();
         let provider = provider();
+        should_produce_unit_length_query_vectors(&provider);
         runner.measure_micro_batch(
             case.metadata(
                 "setup_time_ns",
@@ -66,4 +67,20 @@ fn provider() -> LocalProvider {
         dimensions: DIMENSIONS,
     })
     .expect("benchmark local provider config")
+}
+
+fn should_produce_unit_length_query_vectors(provider: &LocalProvider) {
+    // Arrange
+    for input in INPUTS {
+        // Act
+        let query = provider.embed_query(input).expect("local query");
+        let norm_squared = query
+            .values
+            .iter()
+            .map(|&value| f64::from(value).powi(2))
+            .sum::<f64>();
+        // Assert
+        assert_eq!(query.values.len(), DIMENSIONS);
+        assert!((norm_squared - 1.0).abs() < 1e-5);
+    }
 }

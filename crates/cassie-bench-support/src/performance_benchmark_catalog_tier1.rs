@@ -502,11 +502,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.binder.expression_parse_rebind",
+        "perf.binder.common_case_type",
         "core_read",
-        "binder",
+        "case_type",
         "tier1_hotpath_binder",
-        "expression_parse_rebind",
+        "common_case_type",
         "micro",
         0,
         Tier1,
@@ -566,11 +566,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.expressions.like_match",
+        "perf.expressions.like_prebuilt_escape",
         "core_read",
         "expression",
         "tier1_hotpath_expressions",
-        "like_match",
+        "like_prebuilt_escape",
         "micro",
         0,
         Tier1,
@@ -582,11 +582,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.mutations.insert_conflict_decision",
+        "perf.mutations.insert_conflict_targets",
         "write_path",
         "mutation",
         "tier1_hotpath_mutations",
-        "insert_conflict_decision",
+        "insert_conflict_targets",
         "micro",
         0,
         Tier1,
@@ -614,11 +614,11 @@ pub const SCENARIOS: &[PerformanceBenchmarkScenario] = &[
         None
     ),
     scenario!(
-        "perf.maintenance.retention_due_window",
+        "perf.maintenance.retention_schedule_states",
         "maintenance",
         "retention",
         "tier1_hotpath_maintenance",
-        "retention_due_window",
+        "retention_schedule_states",
         "micro",
         0,
         Tier1,

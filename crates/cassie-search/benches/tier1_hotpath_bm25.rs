@@ -32,6 +32,7 @@ fn main() {
     );
     if runner.is_enabled(&case) {
         let setup_started = Instant::now();
+        should_score_one_average_length_term_as_its_idf();
         assert_eq!(
             u64::try_from(BM25_INPUTS.len()).expect("term count fits u64"),
             BM25_TERMS_PER_SCORE
@@ -71,4 +72,13 @@ fn bm25_score_batch() -> u64 {
     }
     std::hint::black_box(accumulated_score);
     BM25_BATCH_SIZE
+}
+
+fn should_score_one_average_length_term_as_its_idf() {
+    // Arrange
+    let expected = std::f64::consts::LN_2;
+    // Act
+    let score = bm25_score(1.0, 50.0, 100.0, 1.2, 0.75, 10.0, 10.0);
+    // Assert
+    assert!((score - expected).abs() < 1e-12);
 }

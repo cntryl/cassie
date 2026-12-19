@@ -23,6 +23,7 @@ fn main() {
     if runner.is_enabled(&case) {
         let setup_started = Instant::now();
         let fixture = PostingMergeFixture::new(DOCUMENTS);
+        should_merge_only_the_requested_postings(&fixture);
         runner.measure_counted(
             case.parameter(
                 "fixture_invocations_per_sample",
@@ -123,4 +124,20 @@ impl CountedObservation for CountedBatch {
     }
 
     fn finish_sample(self) {}
+}
+
+fn should_merge_only_the_requested_postings(fixture: &PostingMergeFixture) {
+    // Arrange
+    let expected = (0..DOCUMENTS)
+        .map(|row| format!("doc-{row}"))
+        .collect::<std::collections::HashSet<_>>();
+    // Act
+    let union = fixture.index.candidate_documents(&fixture.query_tokens);
+    let alpha = fixture
+        .index
+        .candidate_documents(&fixture.query_tokens[..1]);
+    // Assert
+    assert_eq!(union, expected);
+    assert_eq!(alpha.len(), DOCUMENTS / 2);
+    assert!((0..DOCUMENTS).all(|row| alpha.contains(&format!("doc-{row}")) == (row % 2 == 0)));
 }

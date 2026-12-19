@@ -124,7 +124,8 @@ STRESS_PROFILE=smoke cargo bench --locked -p cassie-e2e --bench tier3_system_que
 Read the `operation_unit` and `fixture_rows` metadata together. One core
 batch includes admission and release of all 128 leases. One catalog batch
 creates a detached snapshot and looks up all 128 databases. Runtime reports
-each row materialized into a tracked query result. DDL reports each drop
+each row materialized into a tracked query result. Both core and runtime
+record the measured tracker's peak in bytes after timing. DDL reports each drop
 plan, including the owned copy of the 128 declarations it consumes.
 
 The following workloads replace older measurements. Capture a fresh
@@ -139,8 +140,30 @@ catalogs list the corresponding scenario IDs.
 | SQL | `identifier_reference_key` | `prebuilt_identifier_key` |
 | Catalog | `catalog_database_map_batch` | `snapshot_database_lookups` |
 | DDL | `composite_primary_key_name`, `constraint_drop_plan` | `assign_prebuilt_key_name`, `owned_constraint_drop_plan` |
+| Expressions | `like_match`, `like_match_batch` | `like_prebuilt_escape`, `numeric_template_eval` |
+| Planner | `cte_dependency_mask_batch` | `optimize_inner_joins` |
+| Binder | `expression_parse_rebind`, `statement_parse_rebind` | `common_case_type`, `resolve_aliased_columns` |
+| Maintenance | `retention_due_window`, `retention_due_batch` | `retention_schedule_states`, `retention_window_plan` |
+| Mutations | `insert_conflict_decision`, `insert_payload_batch` | `insert_conflict_targets`, `insert_payload_rows` |
 
 The additional SQL kernel `dollar_quoted_content` isolates matching delimiters.
+The planner takes one parsed three-relation join and hydrated statistics as
+input. It counts each reordering as one plan. The binder resolves 128
+qualified references against two namespaces. For separate binding, logical
+planning and physical planning measurements, run the engine's
+`tier2_subsystem_sql_planning` target.
+
+For mutations, discard the old `insert_payload_batch` row rates. The owner
+counted the 128 fields of a single payload as 128 rows. Each invocation of
+`insert_payload_rows` builds 128 independent three-field payloads and counts
+only completed rows. A sample with 32 invocations therefore covers 4,096 rows.
+
+The search and vector owners preflight known results before timing tokenization,
+BM25, posting merges, distances and candidate or probe selection. For full
+retrieval, `tier3_system_query` uses a supplied vector. To measure generation,
+run `tier1_hotpath_local_embedding` and `tier2_subsystem_local_embeddings`
+in `cassie-embeddings`.
+
 For system measurements, follow the [Tier 3 accounting rules](performance-contracts.md#tier-3-query-accounting)
 before comparing historical results.
 

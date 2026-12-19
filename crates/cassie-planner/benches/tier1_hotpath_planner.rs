@@ -30,10 +30,14 @@ fn main() {
         };
         let parts = SelectParts::of(&select);
         let controls = QueryExecutionControls::with_cancellation(
-            ExecutionSettings::default(),
+            ExecutionSettings {
+                query_timeout_ms: 0,
+                ..ExecutionSettings::default()
+            },
             Instant::now(),
             QueryCancellationHandle::new(),
         );
+        should_select_only_live_dependencies(&controls);
         runner.measure_micro_batch(case, CTE_VISITS_PER_SAMPLE, || {
             let mut masks = 0_u64;
             for _ in 0..CTE_VISITS_PER_SAMPLE {
@@ -42,6 +46,23 @@ fn main() {
             }
             masks
         });
+        assert_eq!(controls.current_query_memory_bytes(), 0);
     }
     runner.finish();
+}
+
+fn should_select_only_live_dependencies(controls: &QueryExecutionControls) {
+    // Arrange
+    let parsed = cassie_sql::parse_statement("WITH first_cte AS (SELECT 1 AS id), unused AS (SELECT 2 AS id), second_cte AS (SELECT id FROM first_cte) SELECT id FROM second_cte").expect("CTE preflight");
+    let QueryStatement::Select(select) = parsed.statement else {
+        panic!("expected SELECT")
+    };
+    // Act
+    let live = used(&SelectParts::of(&select), controls).expect("live CTEs");
+    // Assert
+    assert!(live.contains(0));
+    assert!(!live.contains(1));
+    assert!(live.contains(2));
+    drop(live);
+    assert_eq!(controls.current_query_memory_bytes(), 0);
 }

@@ -173,7 +173,7 @@ impl Catalog {
     #[must_use]
     pub fn domain_type_dependents_with_owner(&self, oid: u32) -> Vec<(String, String)> {
         let mut dependents = Vec::new();
-        for schema in self.schemas.read().values() {
+        for schema in self.state.schemas().read().values() {
             for field in &schema.fields {
                 if field
                     .domain
@@ -201,7 +201,7 @@ impl Catalog {
     #[must_use]
     pub fn domain_columns(&self, oid: u32) -> Vec<(String, String)> {
         let mut columns = Vec::new();
-        for schema in self.schemas.read().values() {
+        for schema in self.state.schemas().read().values() {
             for field in &schema.fields {
                 if field
                     .domain
@@ -222,7 +222,13 @@ impl Catalog {
     /// of the domain. `ALTER DOMAIN` cannot validate values stored this way.
     #[must_use]
     pub fn domain_container_columns(&self, oid: u32) -> Vec<(String, String)> {
-        let schemas = self.schemas.read().values().cloned().collect::<Vec<_>>();
+        let schemas = self
+            .state
+            .schemas()
+            .read()
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
         let mut columns = Vec::new();
         for schema in &schemas {
             for field in &schema.fields {

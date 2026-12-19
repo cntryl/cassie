@@ -185,7 +185,7 @@ impl Catalog {
         };
         drop(indexes);
         if removed {
-            let mut collections = self.collections.write();
+            let mut collections = self.state.collections().write();
             let stored_name = collections
                 .keys()
                 .find(|stored| name_matches(stored, &collection))
@@ -234,7 +234,8 @@ impl Catalog {
     pub(crate) fn contains_index_read_identity(&self, current: &Self, index: &IndexMeta) -> bool {
         let collection_id = |catalog: &Self| {
             catalog
-                .collections
+                .state
+                .collections()
                 .read()
                 .values()
                 .find(|collection| name_matches(&collection.name, &index.collection))

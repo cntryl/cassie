@@ -3,6 +3,7 @@ use super::Catalog;
 use crate::app::CassieError;
 use crate::catalog::{parse_name, ParsedName, DEFAULT_SCHEMA};
 use crate::runtime::QueryExecutionControls;
+use cassie_catalog::state::{CatalogMap, CatalogMapReadGuard};
 
 #[path = "index_namespace_snapshot.rs"]
 mod snapshot;
@@ -150,6 +151,26 @@ fn read<'a, T>(
     }
 }
 
+fn read_catalog_map<'a, T>(
+    map: &'a CatalogMap<T>,
+    controls: Option<&QueryExecutionControls>,
+    after_wait: &mut impl FnMut(),
+    after_acquire: &mut impl FnMut(),
+) -> Result<CatalogMapReadGuard<'a, T>, CassieError> {
+    let Some(controls) = controls else {
+        return Ok(map.read());
+    };
+    loop {
+        controls.check_interruption()?;
+        if let Some(guard) = map.try_read_for(std::time::Duration::from_millis(2)) {
+            after_acquire();
+            controls.check_interruption()?;
+            return Ok(guard);
+        }
+        after_wait();
+    }
+}
+
 impl Catalog {
     pub(crate) fn index_relation_name_occupied(
         &self,
@@ -188,8 +209,8 @@ impl Catalog {
         // collection or index guard held. Direct Catalog mutation fencing remains pending.
         let mut collections = snapshot::Snapshot::new(controls)?;
         let mut after_acquire = || {};
-        let collection_guard = read(
-            &self.collections,
+        let collection_guard = read_catalog_map(
+            self.state.collections(),
             controls,
             &mut after_wait,
             &mut after_acquire,
@@ -205,8 +226,8 @@ impl Catalog {
             indexes.push_index(&index.collection, &index.name, controls)?;
         }
         drop(index_guard);
-        let projections = read(
-            &self.projections,
+        let projections = read_catalog_map(
+            self.state.projections(),
             controls,
             &mut after_wait,
             &mut after_acquire,

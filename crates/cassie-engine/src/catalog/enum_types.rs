@@ -215,7 +215,7 @@ impl Catalog {
     #[must_use]
     pub fn enum_type_dependents(&self, oid: u32) -> Vec<EnumDependent> {
         let mut dependents = Vec::new();
-        for schema in self.schemas.read().values() {
+        for schema in self.state.schemas().read().values() {
             let relation = dependent_relation(&schema.collection);
             for field in &schema.fields {
                 if data_type_depends_on_enum(&field.data_type, oid) {

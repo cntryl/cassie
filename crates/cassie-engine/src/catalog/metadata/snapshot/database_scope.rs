@@ -109,8 +109,36 @@ impl Catalog {
     /// Captures only the metadata consulted by database publication validation.
     pub(crate) fn detached_database_transaction_base(&self, owner: &DatabaseMeta) -> Self {
         let mut snapshot = self.clone();
-        snapshot.revisions = self.detached_revisions_at(self.version());
+        snapshot.state = self.state.detached_revision_owner(self.version());
         macro_rules! capture {
+            (databases, $include:expr $(, $equal:path)?) => {
+                snapshot.state.replace_database_map(filtered_map(
+                    &self.state.database_map().read(),
+                    $include,
+                ));
+            };
+            (collections, $include:expr $(, $equal:path)?) => {
+                snapshot.state.replace_collection_map(filtered_map(
+                    &self.state.collections().read(),
+                    $include,
+                ));
+            };
+            (namespaces, $include:expr $(, $equal:path)?) => {
+                snapshot
+                    .state
+                    .replace_namespace_map(filtered_map(&self.state.namespaces().read(), $include));
+            };
+            (schemas, $include:expr $(, $equal:path)?) => {
+                snapshot
+                    .state
+                    .replace_schema_map(filtered_map(&self.state.schemas().read(), $include));
+            };
+            (projections, $include:expr $(, $equal:path)?) => {
+                snapshot.state.replace_projection_map(filtered_map(
+                    &self.state.projections().read(),
+                    $include,
+                ));
+            };
             ($field:ident, $include:expr $(, $equal:path)?) => {
                 snapshot.$field = std::sync::Arc::new(parking_lot::RwLock::new(filtered_map(
                     &self.$field.read(),
@@ -137,7 +165,7 @@ impl Catalog {
 
     pub(crate) fn fork_guarded_table_snapshot(&self) -> Self {
         let mut snapshot = self.clone();
-        snapshot.revisions = self.detached_revisions_at(self.version());
+        snapshot.state = self.state.fork_guarded_table_snapshot(self.version());
         macro_rules! fork {
             ($field:ident) => {
                 snapshot.$field =
@@ -145,10 +173,7 @@ impl Catalog {
             };
         }
         // Every map modified by this statement is already scoped in the base.
-        fork!(collections);
-        fork!(schemas);
         fork!(constraints);
-        fork!(projections);
         fork!(cardinality);
         fork!(indexes);
         fork!(sequences);
@@ -159,6 +184,27 @@ impl Catalog {
     /// guard and storage owner guard spanning the durable commit.
     pub(crate) fn publish_guarded_table_snapshot(&self, staged: &Self, owner: &DatabaseMeta) {
         macro_rules! publish {
+            (collections, $include:expr $(, $equal:path)?) => {
+                replace_map(
+                    &mut self.state.collections().write(),
+                    &staged.state.collections().read(),
+                    $include,
+                );
+            };
+            (schemas, $include:expr $(, $equal:path)?) => {
+                replace_map(
+                    &mut self.state.schemas().write(),
+                    &staged.state.schemas().read(),
+                    $include,
+                );
+            };
+            (projections, $include:expr $(, $equal:path)?) => {
+                replace_map(
+                    &mut self.state.projections().write(),
+                    &staged.state.projections().read(),
+                    $include,
+                );
+            };
             ($field:ident, $include:expr $(, $equal:path)?) => {
                 replace_map(&mut self.$field.write(), &staged.$field.read(), $include);
             };
@@ -174,6 +220,34 @@ impl Catalog {
     ) {
         staged.clear_uncommitted_enum_labels();
         macro_rules! publish {
+            (collections, $include:expr $(, $equal:path)?) => {
+                replace_map(
+                    &mut self.state.collections().write(),
+                    &staged.state.collections().read(),
+                    $include,
+                );
+            };
+            (namespaces, $include:expr $(, $equal:path)?) => {
+                replace_map(
+                    &mut self.state.namespaces().write(),
+                    &staged.state.namespaces().read(),
+                    $include,
+                );
+            };
+            (schemas, $include:expr $(, $equal:path)?) => {
+                replace_map(
+                    &mut self.state.schemas().write(),
+                    &staged.state.schemas().read(),
+                    $include,
+                );
+            };
+            (projections, $include:expr $(, $equal:path)?) => {
+                replace_map(
+                    &mut self.state.projections().write(),
+                    &staged.state.projections().read(),
+                    $include,
+                );
+            };
             ($field:ident, $include:expr $(, $equal:path)?) => {
                 replace_map(&mut self.$field.write(), &staged.$field.read(), $include);
             };

@@ -7,31 +7,25 @@ impl Catalog {
     }
 
     pub fn register_database_metadata(&self, database: DatabaseMeta) {
-        self.databases
-            .write()
-            .insert(database.name.clone(), database);
-        self.bump_version();
+        self.state.register_database(database);
     }
 
     pub fn unregister_database(&self, name: &str) {
-        self.databases.write().remove(name);
-        self.bump_version();
+        self.state.unregister_database(name);
     }
 
     #[must_use]
     pub fn get_database(&self, name: &str) -> Option<DatabaseMeta> {
-        self.databases.read().get(name).cloned()
+        self.state.get_database(name)
     }
 
     #[must_use]
     pub fn database_exists(&self, name: &str) -> bool {
-        self.databases.read().contains_key(name)
+        self.state.database_exists(name)
     }
 
     #[must_use]
     pub fn list_databases(&self) -> Vec<DatabaseMeta> {
-        let mut out = self.databases.read().values().cloned().collect::<Vec<_>>();
-        out.sort_by_key(|database| database.name.to_ascii_lowercase());
-        out
+        self.state.list_databases()
     }
 }

@@ -1,7 +1,6 @@
-use std::{cell::RefCell, collections::HashMap, mem::size_of, sync::Arc};
+use std::{cell::RefCell, mem::size_of};
 
 use cassie_storage::row_blob::RowSchema;
-use parking_lot::RwLock;
 
 use crate::types::Schema;
 use cassie_catalog::FieldMeta;
@@ -11,7 +10,7 @@ use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use super::{name_matches, CassieError, Catalog, CollectionSchema, DataType};
 
 pub(crate) struct AnalyticalOutputSchema {
-    schemas: *const RwLock<HashMap<String, CollectionSchema>>,
+    schemas: *const (),
     schema: CollectionSchema,
     _memory: QueryMemoryReservation,
 }
@@ -60,7 +59,7 @@ impl Catalog {
             .transpose()?;
         controls.check_interruption()?;
         Ok(captured.map(|(schema, memory)| AnalyticalOutputSchema {
-            schemas: Arc::as_ptr(&self.schemas),
+            schemas: self.state.schemas().backing_identity(),
             schema,
             _memory: memory,
         }))
@@ -81,7 +80,7 @@ impl Catalog {
         row_schema: &RowSchema,
         inspect: impl FnOnce(&CollectionSchema) -> T,
     ) -> Option<T> {
-        let schemas = self.schemas.read();
+        let schemas = self.state.schemas().read();
         let schema = schemas.get(collection)?;
         let mut active = row_schema.fields.iter().filter(|field| !field.retired);
         let matches = schema.fields.iter().all(|field| {
@@ -100,7 +99,7 @@ impl Catalog {
         ANALYTICAL_OUTPUT_SCHEMA.with(|slot| {
             let selected = slot.borrow();
             let selected = selected.as_ref().filter(|selected| {
-                std::ptr::eq(selected.schemas, Arc::as_ptr(&self.schemas))
+                std::ptr::eq(selected.schemas, self.state.schemas().backing_identity())
                     && selected.schema.collection == collection
             })?;
             Some(inspect(&selected.schema))
@@ -124,7 +123,7 @@ impl Catalog {
         if let Some(selected) = self.inspect_analytical_output_schema(collection, &inspect) {
             return Some(selected);
         }
-        let schemas = self.schemas.read();
+        let schemas = self.state.schemas().read();
         schemas
             .get(collection)
             .or_else(|| {
@@ -146,7 +145,7 @@ impl Catalog {
         }) {
             return schema;
         }
-        let schemas = self.schemas.read();
+        let schemas = self.state.schemas().read();
         if let Some(schema) = schemas.get(collection).or_else(|| {
             schemas
                 .iter()

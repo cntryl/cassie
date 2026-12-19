@@ -85,7 +85,7 @@ fn should_release_names_when_cancelled_during_collection_snapshot() {
 fn should_interrupt_while_waiting_for_a_catalog_guard() {
     // Arrange
     let catalog = Catalog::new();
-    let held = catalog.collections.write();
+    let held = catalog.state.collections().write();
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),

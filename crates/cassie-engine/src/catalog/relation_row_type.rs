@@ -6,7 +6,7 @@ impl Catalog {
     /// Whether any table exists and can therefore contribute a row type.
     #[must_use]
     pub fn has_collections(&self) -> bool {
-        !self.collections.read().is_empty()
+        !self.state.collections().read().is_empty()
     }
 
     /// Records the layout revision of the row type of table `canonical`.
@@ -14,7 +14,7 @@ impl Catalog {
         {
             // A catalog hydrated from storage may key the table by a name
             // that only matches `canonical` by scope.
-            let mut collections = self.collections.write();
+            let mut collections = self.state.collections().write();
             let key = if collections.contains_key(canonical) {
                 Some(canonical.to_owned())
             } else {

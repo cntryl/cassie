@@ -6,7 +6,7 @@ use cassie_catalog::CollectionSchema;
 impl Catalog {
     #[must_use]
     pub fn get_field_boost(&self, collection: &str, field: &str) -> Option<f32> {
-        let schemas = self.schemas.read();
+        let schemas = self.state.schemas().read();
         schemas
             .get(collection)
             .and_then(|schema| schema.field(field))
@@ -15,7 +15,7 @@ impl Catalog {
 
     #[must_use]
     pub fn set_field_boost(&self, collection: &str, field: &str, boost: f32) -> bool {
-        let mut schemas = self.schemas.write();
+        let mut schemas = self.state.schemas().write();
         let Some(schema) = schemas.get_mut(collection) else {
             return false;
         };
@@ -34,7 +34,7 @@ impl Catalog {
         if let Some(fields) = self.inspect_analytical_output_schema(collection, text_fields) {
             return fields;
         }
-        let schemas = self.schemas.read();
+        let schemas = self.state.schemas().read();
         schemas.get(collection).map_or_default(text_fields)
     }
 }

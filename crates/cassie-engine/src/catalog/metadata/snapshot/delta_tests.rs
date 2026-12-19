@@ -46,11 +46,12 @@ fn example() -> (Catalog, Catalog, Catalog) {
     let initial = Catalog::new();
     for name in ["kept", "removed", "changed"] {
         initial
-            .namespaces
+            .state
+            .namespaces()
             .write()
             .insert(name.into(), namespace(name, "initial"));
     }
-    initial.databases.write().insert(
+    initial.state.database_map().write().insert(
         "example".into(),
         DatabaseMeta {
             name: "example".into(),
@@ -59,21 +60,25 @@ fn example() -> (Catalog, Catalog, Catalog) {
         },
     );
     let base = initial.detached_transaction_snapshot();
-    base.namespaces
+    base.state
+        .namespaces()
         .write()
         .insert("outside".into(), namespace("outside", "outside"));
     let overlay = base.detached_transaction_snapshot();
-    overlay.namespaces.write().remove("removed");
+    overlay.state.namespaces().write().remove("removed");
     overlay
-        .namespaces
+        .state
+        .namespaces()
         .write()
         .insert("changed".into(), namespace("changed", "own"));
     overlay
-        .namespaces
+        .state
+        .namespaces()
         .write()
         .insert("created".into(), namespace("created", "own"));
     overlay
-        .databases
+        .state
+        .database_map()
         .write()
         .get_mut("example")
         .expect("database")
@@ -91,7 +96,7 @@ fn should_compose_only_own_catalog_delta_over_the_initial_view() {
     let owner = initial
         .snapshot_with_delta(&base, &overlay, &controls)
         .expect("merged snapshot");
-    let namespaces = owner.catalog().namespaces.read();
+    let namespaces = owner.catalog().state.namespaces().read();
 
     // Assert
     assert_eq!(namespaces.len(), 3);
@@ -101,7 +106,7 @@ fn should_compose_only_own_catalog_delta_over_the_initial_view() {
     assert!(!namespaces.contains_key("removed"));
     assert!(!namespaces.contains_key("outside"));
     assert_eq!(
-        owner.catalog().databases.read()["example"]
+        owner.catalog().state.database_map().read()["example"]
             .description
             .as_deref(),
         Some("initial database")
@@ -118,10 +123,10 @@ fn should_apply_own_catalog_delta_over_current_descriptor_metadata() {
     let owner = base
         .snapshot_with_delta(&base, &overlay, &controls)
         .expect("live descriptors plus own DDL");
-    overlay.namespaces.write().clear();
+    overlay.state.namespaces().write().clear();
 
     // Assert
-    let namespaces = owner.catalog().namespaces.read();
+    let namespaces = owner.catalog().state.namespaces().read();
     assert_eq!(namespaces.len(), 4);
     assert!(namespaces.contains_key("outside"));
     assert!(namespaces.contains_key("created"));
@@ -191,7 +196,7 @@ fn should_admit_the_complete_delta_owner_before_cloning_any_map() {
     assert_eq!(copied.get(), 0);
     assert_eq!(below.current_query_memory_bytes(), 0);
     assert_eq!(exact.current_query_memory_bytes(), required);
-    let map = Arc::downgrade(&admitted.catalog().namespaces);
+    let map = admitted.catalog().state.namespaces().downgrade();
     let sibling = Arc::clone(&admitted);
     drop(admitted);
     assert_eq!(exact.current_query_memory_bytes(), required);
@@ -219,7 +224,7 @@ fn should_admit_sparse_nested_delta_backing_before_any_output_copy() {
         is_indexed: false,
         boost: Some(-0.0),
     });
-    overlay.schemas.write().insert(
+    overlay.state.schemas().write().insert(
         "rows".into(),
         CollectionSchema {
             collection: "rows".into(),
@@ -245,7 +250,7 @@ fn should_admit_sparse_nested_delta_backing_before_any_output_copy() {
     let admitted = initial
         .snapshot_with_delta(&base, &overlay, &exact)
         .expect("complete sparse admission");
-    overlay.schemas.write().clear();
+    overlay.state.schemas().write().clear();
 
     // Assert
     assert!(matches!(
@@ -255,7 +260,7 @@ fn should_admit_sparse_nested_delta_backing_before_any_output_copy() {
     assert_eq!(copied.get(), 0);
     assert_eq!(below.current_query_memory_bytes(), 0);
     assert_eq!(
-        admitted.catalog().schemas.read()["rows"].fields[0].name,
+        admitted.catalog().state.schemas().read()["rows"].fields[0].name,
         "nested"
     );
     assert_eq!(exact.current_query_memory_bytes(), required);
@@ -305,8 +310,8 @@ fn should_compare_transaction_metadata_without_capacity_or_version_identity() {
     // Arrange
     let (initial, _, _) = example();
     let other = initial.detached_transaction_snapshot();
-    other.namespaces.write().reserve(64);
-    other.databases.write().clear();
+    other.state.namespaces().write().reserve(64);
+    other.state.database_map().write().clear();
     other.bump_version();
     let controls = controls(0);
 
@@ -314,7 +319,7 @@ fn should_compare_transaction_metadata_without_capacity_or_version_identity() {
     let same = initial
         .matches_transaction_metadata(&other, &controls)
         .expect("allocation-free comparison");
-    other.namespaces.write().remove("kept");
+    other.state.namespaces().write().remove("kept");
     let changed = initial
         .matches_transaction_metadata(&other, &controls)
         .expect("removed metadata");
@@ -372,7 +377,7 @@ fn should_compare_nested_float_metadata_by_its_exact_bits() {
     // Arrange
     let initial = Catalog::new();
     let nan = f32::from_bits(0x7fc0_0011);
-    initial.schemas.write().insert(
+    initial.state.schemas().write().insert(
         "rows".into(),
         CollectionSchema {
             collection: "rows".into(),
@@ -393,7 +398,8 @@ fn should_compare_nested_float_metadata_by_its_exact_bits() {
         .matches_transaction_metadata(&other, &controls)
         .expect("same NaN payload");
     other
-        .schemas
+        .state
+        .schemas()
         .write()
         .get_mut("rows")
         .expect("schema")
@@ -435,7 +441,7 @@ fn should_cancel_metadata_comparison_at_the_actual_map_lock_wait() {
     // Arrange
     let initial = Catalog::new();
     let other = initial.detached_transaction_snapshot();
-    let held = other.schemas.write();
+    let held = other.state.schemas().write();
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
         &CassieRuntimeLimits::default(),

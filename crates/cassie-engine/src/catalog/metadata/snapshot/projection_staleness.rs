@@ -20,7 +20,7 @@ impl Catalog {
             collection.clone_into(&mut previous.collection);
             collection.clone_into(&mut updated.collection);
         }
-        let mut projections = self.projections.write();
+        let mut projections = self.state.projections().write();
         let Some(current) = projections
             .get_mut(collection)
             .filter(|current| current.exact_eq(&previous, controls).unwrap_or(false))

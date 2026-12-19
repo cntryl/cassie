@@ -6,6 +6,7 @@ pub mod object_identity;
 mod revisions;
 mod schemas;
 pub mod snapshot;
+pub mod state;
 pub mod user_types;
 pub use revisions::CatalogRevisions;
 pub use schemas::{CollectionSchema, FieldMeta};

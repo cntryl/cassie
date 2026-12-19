@@ -165,7 +165,7 @@ impl Catalog {
                 }
             }
         }
-        for schema in self.schemas.read().values() {
+        for schema in self.state.schemas().read().values() {
             for field in &schema.fields {
                 if data_type_depends_on(&field.data_type, oid) {
                     dependents.push((

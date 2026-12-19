@@ -50,7 +50,7 @@ impl Catalog {
     #[must_use]
     pub fn composite_type_stored_in(&self, oid: u32) -> Vec<String> {
         let mut columns = Vec::new();
-        for schema in self.schemas.read().values() {
+        for schema in self.state.schemas().read().values() {
             for field in &schema.fields {
                 if data_type_depends_on(&field.data_type, oid) {
                     columns.push(format!("{}.{}", local_name(&schema.collection), field.name));
@@ -108,7 +108,7 @@ impl Catalog {
 
     fn retyped_columns(&self, replacements: &HashMap<u32, CompositeRef>) -> Vec<ColumnRetype> {
         let mut columns = Vec::new();
-        for schema in self.schemas.read().values() {
+        for schema in self.state.schemas().read().values() {
             for field in &schema.fields {
                 if let Some(data_type) = rebuild_data_type(&field.data_type, replacements) {
                     columns.push(ColumnRetype {

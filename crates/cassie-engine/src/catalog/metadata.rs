@@ -6,14 +6,15 @@ use parking_lot::RwLock;
 use crate::app::CassieError;
 use crate::catalog::{
     local_name, name_matches, parse_name, CollectionCardinalityStats, CollectionMeta,
-    CollectionStorageMode, CompositeTypeMeta, DatabaseMeta, DomainTypeMeta, ExtensionMeta,
-    FieldConstraint, FunctionMeta, IndexKind, IndexMeta, MaintenanceDebtMeta, NamespaceMeta,
-    ObjectCommentMeta, OperationalAssignmentMeta, ProcedureMeta, ProjectionComparisonReportMeta,
+    CollectionStorageMode, CompositeTypeMeta, DomainTypeMeta, ExtensionMeta, FieldConstraint,
+    FunctionMeta, IndexKind, IndexMeta, MaintenanceDebtMeta, ObjectCommentMeta,
+    OperationalAssignmentMeta, ProcedureMeta, ProjectionComparisonReportMeta,
     ProjectionConsistencyReportMeta, ProjectionMeta, ProjectionRepairReportMeta,
     RetentionPolicyMeta, RoleMeta, RoleObjectGrantMeta, RollupMeta, SequenceMeta, ViewMeta,
 };
 use crate::embeddings::VectorIndexRecord;
 use crate::types::DataType;
+use cassie_catalog::state::CatalogState;
 use cassie_catalog::{CatalogRevisions, CollectionSchema};
 
 #[path = "metadata/cardinality.rs"]
@@ -38,11 +39,7 @@ pub use function_inputs::FunctionInputScope;
 
 #[derive(Debug, Clone)]
 pub struct Catalog {
-    pub(super) databases: Arc<RwLock<HashMap<String, DatabaseMeta>>>,
-    pub(super) collections: Arc<RwLock<HashMap<String, CollectionMeta>>>,
-    pub(super) namespaces: Arc<RwLock<HashMap<String, NamespaceMeta>>>,
-    pub(super) schemas: Arc<RwLock<HashMap<String, CollectionSchema>>>,
-    pub(super) projections: Arc<RwLock<HashMap<String, ProjectionMeta>>>,
+    pub(super) state: CatalogState,
     pub(super) constraints: Arc<RwLock<HashMap<String, Vec<FieldConstraint>>>>,
     pub(super) indexes: Arc<RwLock<HashMap<String, IndexMeta>>>,
     pub(super) property_graphs:
@@ -69,7 +66,6 @@ pub struct Catalog {
     pub(super) maintenance_debts: Arc<RwLock<HashMap<String, MaintenanceDebtMeta>>>,
     pub(super) object_comments: Arc<RwLock<HashMap<String, ObjectCommentMeta>>>,
     pub(super) role_object_grants: Arc<RwLock<HashMap<String, RoleObjectGrantMeta>>>,
-    revisions: Arc<CatalogRevisions>,
 }
 
 #[cfg(test)]
@@ -113,11 +109,7 @@ impl Catalog {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            databases: Arc::new(RwLock::new(HashMap::new())),
-            collections: Arc::new(RwLock::new(HashMap::new())),
-            namespaces: Arc::new(RwLock::new(HashMap::new())),
-            schemas: Arc::new(RwLock::new(HashMap::new())),
-            projections: Arc::new(RwLock::new(HashMap::new())),
+            state: CatalogState::new(),
             constraints: Arc::new(RwLock::new(HashMap::new())),
             indexes: Arc::new(RwLock::new(HashMap::new())),
             property_graphs: Arc::new(RwLock::new(HashMap::new())),
@@ -141,17 +133,16 @@ impl Catalog {
             maintenance_debts: Arc::new(RwLock::new(HashMap::new())),
             object_comments: Arc::new(RwLock::new(HashMap::new())),
             role_object_grants: Arc::new(RwLock::new(HashMap::new())),
-            revisions: Arc::new(CatalogRevisions::default()),
         }
     }
 
     #[must_use]
     pub fn version(&self) -> u64 {
-        self.revisions.version()
+        self.state.version()
     }
 
     pub(crate) fn binding_revision(&self) -> u64 {
-        self.revisions.binding_revision()
+        self.state.binding_revision()
     }
 
     /// `derive`'s query indexes for `collection`, derived once per binding
@@ -161,22 +152,22 @@ impl Catalog {
         collection: &str,
         derive: impl FnOnce() -> Vec<IndexMeta>,
     ) -> Arc<[IndexMeta]> {
-        self.revisions.query_indexes(collection, || {
+        self.state.revisions().query_indexes(collection, || {
             record_derived_metadata_derivation();
             derive()
         })
     }
 
-    fn detached_revisions_at(&self, version: u64) -> Arc<CatalogRevisions> {
-        Arc::new(self.revisions.detached_at(version))
+    fn detached_revisions_at(&self, version: u64) -> Arc<cassie_catalog::CatalogRevisions> {
+        self.state.detached_revisions_at(version)
     }
 
     /// Publishes a private transaction snapshot while the caller holds the
     /// catalog publication write guard.
     pub(crate) fn publish_transaction_snapshot(&self, snapshot: &Self) {
-        (*self.collections.write()).clone_from(&snapshot.collections.read());
-        (*self.namespaces.write()).clone_from(&snapshot.namespaces.read());
-        (*self.schemas.write()).clone_from(&snapshot.schemas.read());
+        (*self.state.collections().write()).clone_from(&snapshot.state.collections().read());
+        (*self.state.namespaces().write()).clone_from(&snapshot.state.namespaces().read());
+        (*self.state.schemas().write()).clone_from(&snapshot.state.schemas().read());
         (*self.constraints.write()).clone_from(&snapshot.constraints.read());
         (*self.indexes.write()).clone_from(&snapshot.indexes.read());
         (*self.property_graphs.write()).clone_from(&snapshot.property_graphs.read());
@@ -190,7 +181,7 @@ impl Catalog {
         (*self.rollups.write()).clone_from(&snapshot.rollups.read());
         (*self.retention_policies.write()).clone_from(&snapshot.retention_policies.read());
         (*self.vector_indexes.write()).clone_from(&snapshot.vector_indexes.read());
-        (*self.projections.write()).clone_from(&snapshot.projections.read());
+        (*self.state.projections().write()).clone_from(&snapshot.state.projections().read());
         (*self.cardinality.write()).clone_from(&snapshot.cardinality.read());
         (*self.object_comments.write()).clone_from(&snapshot.object_comments.read());
         (*self.role_object_grants.write()).clone_from(&snapshot.role_object_grants.read());
@@ -220,11 +211,11 @@ impl Catalog {
         schema: Vec<(String, DataType)>,
         constraints: Vec<FieldConstraint>,
     ) {
-        let mut collections = self.collections.write();
+        let mut collections = self.state.collections().write();
         let name = metadata.name.clone();
         collections.insert(name.clone(), metadata);
 
-        let mut schemas = self.schemas.write();
+        let mut schemas = self.state.schemas().write();
         let fields = schema
             .into_iter()
             .map(|(name, data_type)| {
@@ -257,7 +248,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_collection(&self, name: &str) -> Option<CollectionMeta> {
-        let collections = self.collections.read();
+        let collections = self.state.collections().read();
         collections.get(name).cloned().or_else(|| {
             collections
                 .iter()
@@ -267,7 +258,7 @@ impl Catalog {
     }
 
     pub(crate) fn collection_storage_id(&self, name: &str) -> Option<u64> {
-        let collections = self.collections.read();
+        let collections = self.state.collections().read();
         collections
             .get(name)
             .or_else(|| {
@@ -280,7 +271,8 @@ impl Catalog {
     }
 
     pub(crate) fn contains_collection_storage_id(&self, storage_id: u64) -> bool {
-        self.collections
+        self.state
+            .collections()
             .read()
             .values()
             .any(|metadata| metadata.storage_id == storage_id)
@@ -288,7 +280,7 @@ impl Catalog {
 
     /// Records the authoritative storage mode after a committed conversion.
     pub(crate) fn set_collection_storage_mode(&self, name: &str, mode: CollectionStorageMode) {
-        let mut collections = self.collections.write();
+        let mut collections = self.state.collections().write();
         let key = if collections.contains_key(name) {
             Some(name.to_string())
         } else {
@@ -336,12 +328,12 @@ impl Catalog {
 
     /// Cached registration count for storage-independent health probes.
     pub(crate) fn registered_collection_count(&self) -> usize {
-        self.collections.read().len()
+        self.state.collections().read().len()
     }
 
     #[must_use]
     pub fn list_collections_canonical(&self) -> Vec<CollectionMeta> {
-        let collections = self.collections.read();
+        let collections = self.state.collections().read();
         let mut out = collections.values().cloned().collect::<Vec<_>>();
         out.sort_by_key(|entry| entry.name.to_ascii_lowercase());
         out
@@ -349,7 +341,7 @@ impl Catalog {
 
     #[must_use]
     pub fn namespace_exists(&self, namespace: &str) -> bool {
-        let namespaces = self.namespaces.read();
+        let namespaces = self.state.namespaces().read();
         namespaces.contains_key(namespace)
             || namespaces
                 .keys()
@@ -357,11 +349,11 @@ impl Catalog {
     }
 
     pub fn clear(&self) {
-        self.databases.write().clear();
-        self.collections.write().clear();
-        self.namespaces.write().clear();
-        self.schemas.write().clear();
-        self.projections.write().clear();
+        self.state.database_map().write().clear();
+        self.state.collections().write().clear();
+        self.state.namespaces().write().clear();
+        self.state.schemas().write().clear();
+        self.state.projections().write().clear();
         self.constraints.write().clear();
         self.functions.write().clear();
         self.procedures.write().clear();
@@ -395,9 +387,14 @@ impl Catalog {
     /// Returns `CollectionNotFound` when no collection is stored under exactly
     /// `collection`; dependent entries under that key are still cleared.
     pub fn unregister_collection(&self, collection: &str) -> Result<(), CassieError> {
-        let removed = self.collections.write().remove(collection).is_some();
-        self.schemas.write().remove(collection);
-        self.projections.write().remove(collection);
+        let removed = self
+            .state
+            .collections()
+            .write()
+            .remove(collection)
+            .is_some();
+        self.state.schemas().write().remove(collection);
+        self.state.projections().write().remove(collection);
         self.constraints.write().remove(collection);
         self.indexes
             .write()
@@ -466,7 +463,7 @@ impl Catalog {
     #[must_use]
     /// The stored keys of `collection`'s NOT NULL and primary-key fields.
     pub fn not_null_fields(&self, collection: &str) -> Arc<std::collections::BTreeSet<String>> {
-        self.revisions.not_null_fields(collection, || {
+        self.state.revisions().not_null_fields(collection, || {
             record_derived_metadata_derivation();
             self.get_constraints(collection)
                 .into_iter()
@@ -527,7 +524,7 @@ impl Catalog {
         if let Some(schema) = self.inspect_analytical_output_schema(collection, Clone::clone) {
             return Some(schema);
         }
-        let schemas = self.schemas.read();
+        let schemas = self.state.schemas().read();
         if let Some(schema) = schemas.get(collection).cloned() {
             return Some(schema);
         }
@@ -577,7 +574,7 @@ impl Catalog {
     }
 
     pub fn add_collection_field(&self, collection: &str, name: String, data_type: DataType) {
-        let mut schemas = self.schemas.write();
+        let mut schemas = self.state.schemas().write();
         let Some(schema) = schemas.get_mut(collection) else {
             return;
         };
@@ -601,7 +598,7 @@ impl Catalog {
         name: &str,
         data_type: DataType,
     ) {
-        let mut schemas = self.schemas.write();
+        let mut schemas = self.state.schemas().write();
         if let Some(field) = schemas
             .get_mut(collection)
             .and_then(|schema| schema.fields.iter_mut().find(|field| field.name == name))
@@ -612,7 +609,7 @@ impl Catalog {
     }
 
     pub fn remove_collection_field(&self, collection: &str, name: &str) {
-        let mut schemas = self.schemas.write();
+        let mut schemas = self.state.schemas().write();
         let Some(schema) = schemas.get_mut(collection) else {
             return;
         };
@@ -647,14 +644,14 @@ impl Catalog {
         current_name: &str,
         next_name: &str,
     ) -> Result<(), CassieError> {
-        let mut collections = self.collections.write();
+        let mut collections = self.state.collections().write();
         let Some(mut metadata) = collections.remove(current_name) else {
             return Err(CassieError::CollectionNotFound(current_name.to_string()));
         };
         metadata.name = next_name.to_string();
         collections.insert(next_name.to_string(), metadata);
 
-        let mut schemas = self.schemas.write();
+        let mut schemas = self.state.schemas().write();
         if let Some(schema) = schemas.remove(current_name) {
             schemas.insert(
                 next_name.to_string(),
@@ -664,7 +661,7 @@ impl Catalog {
                 },
             );
         }
-        let mut projections = self.projections.write();
+        let mut projections = self.state.projections().write();
         if let Some(mut projection) = projections.remove(current_name) {
             projection.collection = next_name.to_string();
             if projection.projection_id == current_name {
@@ -739,7 +736,7 @@ impl Catalog {
     }
 
     pub fn rename_collection_field(&self, collection: &str, current_name: &str, next_name: &str) {
-        let mut schemas = self.schemas.write();
+        let mut schemas = self.state.schemas().write();
         let Some(schema) = schemas.get_mut(collection) else {
             return;
         };
@@ -824,7 +821,7 @@ impl Catalog {
 
     #[must_use]
     pub fn exists(&self, collection: &str) -> bool {
-        let collections = self.collections.read();
+        let collections = self.state.collections().read();
         collections.contains_key(collection)
             || collections
                 .keys()
@@ -948,11 +945,11 @@ impl Catalog {
     // Catalog writers default to changing bindings. Only operators that
     // update planner hints or data-maintenance state may use the other bump.
     pub(crate) fn bump_version(&self) {
-        self.revisions.bump_catalog_revision();
+        self.state.bump_catalog_revision();
     }
 
     fn bump_maintenance_version(&self) {
-        self.revisions.bump_maintenance_revision();
+        self.state.bump_maintenance_revision();
     }
 }
 

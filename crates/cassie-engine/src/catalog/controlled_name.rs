@@ -47,7 +47,8 @@ impl super::Catalog {
         let namespaces = loop {
             controls.check_interruption()?;
             if let Some(namespaces) = self
-                .namespaces
+                .state
+                .namespaces()
                 .try_read_for(std::time::Duration::from_millis(2))
             {
                 break namespaces;

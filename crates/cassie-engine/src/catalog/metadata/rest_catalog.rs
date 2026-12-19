@@ -11,6 +11,7 @@ use crate::catalog::{
     Catalog, FieldConstraint, FunctionMeta, IndexMeta, ProcedureMeta, PropertyGraphMeta, ViewMeta,
 };
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_catalog::state::{CatalogMap, CatalogMapReadGuard};
 use cassie_catalog::FieldMeta;
 
 #[doc(hidden)]
@@ -84,7 +85,7 @@ impl Catalog {
         visit: &mut impl FnMut(RestCatalogSource<'_>) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
         let table_names = {
-            let collections = read(&self.collections, controls)?;
+            let collections = read_catalog_map(self.state.collections(), controls)?;
             names(
                 collections.values().map(|table| table.name.as_str()),
                 database,
@@ -126,7 +127,7 @@ impl Catalog {
         visit: &mut impl FnMut(RestCatalogSource<'_>) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
         let (schemas, constraints) = loop {
-            let schemas = read(&self.schemas, controls)?;
+            let schemas = read_catalog_map(self.state.schemas(), controls)?;
             if let Some(constraints) = self.constraints.try_read() {
                 break (schemas, constraints);
             }
@@ -147,7 +148,7 @@ impl Catalog {
         visit: &mut impl FnMut(RestCatalogSource<'_>) -> Result<(), CassieError>,
     ) -> Result<(), CassieError> {
         let output = {
-            let projections = read(&self.projections, controls)?;
+            let projections = read_catalog_map(self.state.projections(), controls)?;
             lookup(&projections, name, controls)?
                 .filter(|projection| {
                     projection.kind == crate::catalog::ProjectionKind::Materialized
@@ -225,6 +226,18 @@ fn read<'a, T>(
     loop {
         controls.check_interruption()?;
         if let Some(guard) = lock.try_read_for(Duration::from_millis(2)) {
+            return Ok(guard);
+        }
+    }
+}
+
+fn read_catalog_map<'a, T>(
+    map: &'a CatalogMap<T>,
+    controls: &QueryExecutionControls,
+) -> Result<CatalogMapReadGuard<'a, T>, CassieError> {
+    loop {
+        controls.check_interruption()?;
+        if let Some(guard) = map.try_read_for(Duration::from_millis(2)) {
             return Ok(guard);
         }
     }

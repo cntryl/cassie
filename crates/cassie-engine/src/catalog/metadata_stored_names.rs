@@ -1,14 +1,13 @@
-use std::collections::HashMap;
-
 use super::Catalog;
-use crate::catalog::{name_matches, ProjectionKind};
+use crate::catalog::ProjectionKind;
+use cassie_catalog::state::{matching_names, stored_name};
 
 impl Catalog {
     /// Returns the stored collection key for `collection`, preferring an exact
     /// key and otherwise using the same matching as `exists`.
     #[must_use]
     pub fn stored_collection_name(&self, collection: &str) -> Option<String> {
-        stored_key(&self.collections.read(), collection, |_| true)
+        stored_name(&self.state.collections().read(), collection, |_| true)
     }
 
     /// Returns the stored table, view, or materialized projection key for
@@ -16,9 +15,9 @@ impl Catalog {
     #[must_use]
     pub fn stored_relation_name(&self, name: &str) -> Option<String> {
         self.stored_collection_name(name)
-            .or_else(|| stored_key(&self.views.read(), name, |_| true))
+            .or_else(|| stored_name(&self.views.read(), name, |_| true))
             .or_else(|| {
-                stored_key(&self.projections.read(), name, |projection| {
+                stored_name(&self.state.projections().read(), name, |projection| {
                     projection.kind == ProjectionKind::Materialized
                 })
             })
@@ -29,14 +28,14 @@ impl Catalog {
     /// ambiguous and cannot be resolved.
     #[must_use]
     pub fn matching_relation_names(&self, name: &str) -> Vec<String> {
-        let collections = matching_keys(&self.collections.read(), name, |_| true);
+        let collections = matching_names(&self.state.collections().read(), name, |_| true);
         if collections.len() == 1 && collections[0] == name {
             return collections;
         }
         let mut matches = collections;
-        matches.extend(matching_keys(&self.views.read(), name, |_| true));
-        matches.extend(matching_keys(
-            &self.projections.read(),
+        matches.extend(matching_names(&self.views.read(), name, |_| true));
+        matches.extend(matching_names(
+            &self.state.projections().read(),
             name,
             |projection| projection.kind == ProjectionKind::Materialized,
         ));
@@ -49,39 +48,8 @@ impl Catalog {
     /// matching as `namespace_exists`.
     #[must_use]
     pub fn stored_namespace_name(&self, namespace: &str) -> Option<String> {
-        stored_key(&self.namespaces.read(), namespace, |_| true)
+        stored_name(&self.state.namespaces().read(), namespace, |_| true)
     }
-}
-
-/// Returns the single stored key matching `requested`, or `None` when nothing
-/// matches or when more than one stored key matches. Resolution never picks an
-/// arbitrary match: an ambiguous reference resolves to nothing.
-fn stored_key<V>(
-    entries: &HashMap<String, V>,
-    requested: &str,
-    eligible: impl Fn(&V) -> bool,
-) -> Option<String> {
-    let mut matches = matching_keys(entries, requested, eligible);
-    (matches.len() == 1).then(|| matches.remove(0))
-}
-
-/// Returns every stored key matching `requested`, sorted, or just the exact key
-/// when one exists.
-fn matching_keys<V>(
-    entries: &HashMap<String, V>,
-    requested: &str,
-    eligible: impl Fn(&V) -> bool,
-) -> Vec<String> {
-    if entries.get(requested).is_some_and(&eligible) {
-        return vec![requested.to_string()];
-    }
-    let mut matches = entries
-        .iter()
-        .filter(|(stored, value)| eligible(value) && name_matches(stored, requested))
-        .map(|(stored, _)| stored.clone())
-        .collect::<Vec<_>>();
-    matches.sort();
-    matches
 }
 
 #[cfg(test)]

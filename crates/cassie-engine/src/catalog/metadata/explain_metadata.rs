@@ -37,7 +37,7 @@ impl Catalog {
         source: &str,
         use_name: impl FnOnce(Option<&str>) -> R,
     ) -> R {
-        let projections = self.projections.read();
+        let projections = self.state.projections().read();
         // Stable sorting in list_projection_metadata chooses the first original value on a tie.
         let selected = projections
             .values()
@@ -72,7 +72,7 @@ impl Catalog {
     }
 
     pub(crate) fn materialized_projection_freshness(&self, collection: &str) -> &'static str {
-        let projections = self.projections.read();
+        let projections = self.state.projections().read();
         let named = projections
             .get(collection)
             .or_else(|| {

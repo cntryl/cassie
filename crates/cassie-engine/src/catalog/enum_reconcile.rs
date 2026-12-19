@@ -49,7 +49,7 @@ impl Catalog {
 
     fn retyped_enum_columns(&self, replacements: &HashMap<u32, EnumRef>) -> Vec<ColumnRetype> {
         let mut columns = Vec::new();
-        for schema in self.schemas.read().values() {
+        for schema in self.state.schemas().read().values() {
             for field in &schema.fields {
                 if let Some(data_type) = rebuild_data_type(&field.data_type, replacements) {
                     columns.push(ColumnRetype {

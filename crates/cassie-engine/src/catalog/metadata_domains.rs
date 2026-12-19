@@ -83,7 +83,8 @@ impl Catalog {
     }
 
     pub fn register_projection_metadata(&self, metadata: ProjectionMeta) {
-        self.projections
+        self.state
+            .projections()
             .write()
             .insert(metadata.collection.clone(), metadata);
         self.bump_version();
@@ -92,7 +93,7 @@ impl Catalog {
     /// Refresh a collection's data-maintenance metadata after a write. A
     /// different or previously unknown projection still changes bindings.
     pub(crate) fn refresh_collection_projection_metadata(&self, metadata: ProjectionMeta) {
-        let mut projections = self.projections.write();
+        let mut projections = self.state.projections().write();
         let same_collection_projection =
             projections
                 .get(&metadata.collection)
@@ -114,7 +115,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_projection_metadata(&self, collection: &str) -> Option<ProjectionMeta> {
-        let projections = self.projections.read();
+        let projections = self.state.projections().read();
         let metadata = projections.get(collection).cloned().or_else(|| {
             projections
                 .iter()
@@ -133,7 +134,8 @@ impl Catalog {
     #[must_use]
     pub fn list_projection_metadata(&self) -> Vec<ProjectionMeta> {
         let mut out = self
-            .projections
+            .state
+            .projections()
             .read()
             .values()
             .cloned()
@@ -151,7 +153,8 @@ impl Catalog {
         keep: impl Fn(&ProjectionMeta) -> bool,
     ) -> Vec<ProjectionMeta> {
         let mut out = self
-            .projections
+            .state
+            .projections()
             .read()
             .values()
             .filter(|projection| keep(projection))
@@ -163,7 +166,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_materialized_projection(&self, name: &str) -> Option<ProjectionMeta> {
-        let projections = self.projections.read();
+        let projections = self.state.projections().read();
         projections
             .get(name)
             .or_else(|| {
@@ -185,7 +188,8 @@ impl Catalog {
 
     #[must_use]
     pub fn materialized_projection_for_output(&self, output: &str) -> Option<ProjectionMeta> {
-        self.projections
+        self.state
+            .projections()
             .read()
             .values()
             .find(|projection| {
@@ -199,7 +203,7 @@ impl Catalog {
     }
 
     pub fn unregister_projection_metadata(&self, collection: &str) {
-        self.projections.write().remove(collection);
+        self.state.projections().write().remove(collection);
         self.bump_version();
     }
 
@@ -208,18 +212,18 @@ impl Catalog {
     }
 
     pub fn register_namespace_meta(&self, metadata: NamespaceMeta) {
-        let mut namespaces = self.namespaces.write();
+        let mut namespaces = self.state.namespaces().write();
         namespaces.insert(metadata.name.clone(), metadata);
         self.bump_version();
     }
 
     pub fn unregister_namespace(&self, name: &str) {
-        self.namespaces.write().remove(name);
+        self.state.namespaces().write().remove(name);
         self.bump_version();
     }
 
     pub fn rename_namespace(&self, current_name: &str, next_name: &str) {
-        let mut namespaces = self.namespaces.write();
+        let mut namespaces = self.state.namespaces().write();
         let Some(mut namespace) = namespaces.remove(current_name) else {
             return;
         };
@@ -230,7 +234,7 @@ impl Catalog {
 
     #[must_use]
     pub fn get_namespace(&self, name: &str) -> Option<NamespaceMeta> {
-        let namespaces = self.namespaces.read();
+        let namespaces = self.state.namespaces().read();
         namespaces.get(name).cloned().or_else(|| {
             namespaces
                 .iter()
@@ -241,7 +245,7 @@ impl Catalog {
 
     #[must_use]
     pub fn list_namespaces(&self) -> Vec<NamespaceMeta> {
-        let namespaces = self.namespaces.read();
+        let namespaces = self.state.namespaces().read();
         let mut out = namespaces.values().cloned().collect::<Vec<_>>();
         out.sort_by_key(|entry| entry.name.to_ascii_lowercase());
         out
@@ -624,7 +628,7 @@ impl Catalog {
         previous: &str,
         metadata: ProjectionMeta,
     ) {
-        let mut projections = self.projections.write();
+        let mut projections = self.state.projections().write();
         projections.remove(previous);
         projections.insert(metadata.collection.clone(), metadata);
         self.bump_version();

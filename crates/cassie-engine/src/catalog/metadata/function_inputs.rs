@@ -13,6 +13,7 @@ use crate::catalog::{
 };
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
 use crate::types::DataType;
+use cassie_catalog::state::{CatalogMap, CatalogMapReadGuard};
 
 use super::Catalog;
 
@@ -172,7 +173,7 @@ impl Catalog {
             .and_then(|parts| <[String; 1]>::try_from(parts).ok())
             .map(|[part]| part);
         let canonical = canonical_schema_name(database, folded.as_deref().unwrap_or(schema));
-        let namespaces = read_catalog(&self.namespaces, controls)?;
+        let namespaces = read_catalog_map(self.state.namespaces(), controls)?;
         if namespaces.contains_key(&canonical) {
             return Ok(true);
         }
@@ -298,6 +299,22 @@ fn read_catalog<'a, T>(
     catalog: &'a RwLock<T>,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<RwLockReadGuard<'a, T>, CassieError> {
+    if controls.is_none() {
+        return Ok(catalog.read());
+    }
+    loop {
+        check(controls)?;
+        if let Some(guard) = catalog.try_read_for(Duration::from_millis(1)) {
+            check(controls)?;
+            return Ok(guard);
+        }
+    }
+}
+
+fn read_catalog_map<'a, T>(
+    catalog: &'a CatalogMap<T>,
+    controls: Option<&QueryExecutionControls>,
+) -> Result<CatalogMapReadGuard<'a, T>, CassieError> {
     if controls.is_none() {
         return Ok(catalog.read());
     }

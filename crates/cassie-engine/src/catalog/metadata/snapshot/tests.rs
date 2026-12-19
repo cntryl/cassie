@@ -23,7 +23,7 @@ fn controls(budget: usize) -> QueryExecutionControls {
 
 fn catalog() -> Catalog {
     let catalog = Catalog::new();
-    catalog.databases.write().insert(
+    catalog.state.database_map().write().insert(
         "example".to_owned(),
         DatabaseMeta {
             name: "example".to_owned(),
@@ -45,13 +45,13 @@ fn should_retain_the_catalog_charge_until_its_last_snapshot_owner_is_dropped() {
     let retained = controls.current_query_memory_bytes();
     let sibling = Arc::clone(&snapshot);
     drop(snapshot);
-    source.databases.write().clear();
+    source.state.database_map().write().clear();
 
     // Assert
     assert!(retained > 0);
     assert_eq!(controls.current_query_memory_bytes(), retained);
-    assert_eq!(sibling.catalog().databases.read().len(), 1);
-    assert_eq!(source.databases.read().len(), 0);
+    assert_eq!(sibling.catalog().state.database_map().read().len(), 1);
+    assert_eq!(source.state.database_map().read().len(), 0);
     drop(sibling);
     assert_eq!(controls.current_query_memory_bytes(), 0);
 }
@@ -94,7 +94,7 @@ fn should_reject_a_catalog_clone_before_copying_when_one_byte_below_its_admissio
 fn should_admit_complete_sparse_snapshot_backing() {
     // Arrange
     let source = catalog();
-    source.databases.write().reserve(4096);
+    source.state.database_map().write().reserve(4096);
     let mut fields = Vec::with_capacity(512);
     fields.push(FieldMeta {
         name: "nested".to_owned(),
@@ -105,14 +105,14 @@ fn should_admit_complete_sparse_snapshot_backing() {
         is_indexed: false,
         boost: None,
     });
-    source.schemas.write().insert(
+    source.state.schemas().write().insert(
         "example.rows".to_owned(),
         cassie_catalog::CollectionSchema {
             collection: "example.rows".to_owned(),
             fields,
         },
     );
-    let serialized = serde_json::to_vec(&*source.schemas.read()).expect("fixture JSON");
+    let serialized = serde_json::to_vec(&*source.state.schemas().read()).expect("fixture JSON");
     let budget = controls(serialized.len() + 1024);
     let copying_started = Cell::new(false);
 
@@ -163,7 +163,7 @@ fn should_retire_partial_catalog_snapshot_ownership_when_capture_is_canceled() {
     ));
     assert_eq!(copied.get(), 1);
     assert_eq!(controls.current_query_memory_bytes(), 0);
-    assert_eq!(source.databases.read().len(), 1);
+    assert_eq!(source.state.database_map().read().len(), 1);
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn should_check_cancellation_while_waiting_for_catalog_read_guards() {
     // Act
     let result = source.snapshot_with_observer(&controls, |boundary| {
         if boundary == CaptureBoundary::WaitingForLocks {
-            earlier_guards_released.set(source.databases.try_write().is_some());
+            earlier_guards_released.set(source.state.database_map().try_write().is_some());
             cancellation.cancel();
         }
     });

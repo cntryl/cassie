@@ -48,7 +48,8 @@ fn add_indexed_relation(catalog: &Catalog, table: String, index: &str, oid: u32)
 fn rebases(staged_oid: u32, published_oid: u32) -> bool {
     let live = Catalog::new();
     let owner = owner();
-    live.databases
+    live.state
+        .database_map()
         .write()
         .insert(owner.name.clone(), owner.clone());
     let base = live.detached_transaction_snapshot();
@@ -86,7 +87,8 @@ fn should_retry_a_block_whose_new_index_oid_was_published_meanwhile() {
 fn shared_catalog() -> Catalog {
     let live = Catalog::new();
     let owner = owner();
-    live.databases
+    live.state
+        .database_map()
         .write()
         .insert(owner.name.clone(), owner.clone());
     live.register_namespace("example.shared", None);

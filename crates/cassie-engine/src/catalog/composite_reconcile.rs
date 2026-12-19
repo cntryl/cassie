@@ -55,7 +55,7 @@ impl Catalog {
             return 0;
         }
         let mut changes = Vec::new();
-        for (table, schema) in self.schemas.read().iter() {
+        for (table, schema) in self.state.schemas().read().iter() {
             for field in &schema.fields {
                 if let Some(data_type) = reconciled(&field.data_type, &types) {
                     changes.push((table.clone(), field.name.clone(), data_type));

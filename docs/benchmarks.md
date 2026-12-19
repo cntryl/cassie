@@ -339,3 +339,7 @@ workload queries, then times those queries with 2 vCPU and 4 GiB per server. The
 ```sh
 python -m tools.parity
 ```
+
+The [PostgreSQL 19.0 baseline](evidence/postgresql-19-baseline-2026-12-19/README.md)
+records the 14-query matrix and performance goal for PR #1952. It includes
+raw measurements and exact reproduction steps.

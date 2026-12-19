@@ -18,6 +18,9 @@ use super::{
 };
 use crate::sql::ast::{SubqueryExpr, SubqueryKind, SubqueryOutcome, SubqueryRows};
 use crate::sql::SubqueryExprWidthError;
+use cassie_executor::join::subquery_cardinality::{
+    single_row_limit, violates_single_row, LimitBound,
+};
 
 #[cfg(test)]
 #[path = "subquery_eval_tests.rs"]
@@ -112,7 +115,7 @@ fn retain_rows_observing(
         subquery.kind,
         SubqueryKind::Scalar | SubqueryKind::Row { .. }
     );
-    if single_row && rows.len() > 1 {
+    if violates_single_row(single_row, rows.len()) {
         return Err(crate::app::CassieError::CardinalityViolation(MULTIPLE_ROWS.into()).into());
     }
     // The rows stay attached to the expression for every outer row that
@@ -172,12 +175,14 @@ fn bounded(mut logical: LogicalPlan, kind: &SubqueryKind) -> LogicalPlan {
     if !matches!(kind, SubqueryKind::Scalar | SubqueryKind::Row { .. }) {
         return logical;
     }
-    let limit = match (&logical.limit, logical.limit_value()) {
-        (None, _) => 2,
-        (Some(_), Some(limit)) => limit.min(2),
-        (Some(_), None) => return logical,
+    let declared = match (&logical.limit, logical.limit_value()) {
+        (None, _) => LimitBound::Absent,
+        (Some(_), Some(limit)) => LimitBound::Known(limit),
+        (Some(_), None) => LimitBound::Unknown,
     };
-    logical.limit = Some(Expr::IntegerLiteral(limit));
+    if let Some(limit) = single_row_limit(declared) {
+        logical.limit = Some(Expr::IntegerLiteral(limit));
+    }
     logical
 }
 

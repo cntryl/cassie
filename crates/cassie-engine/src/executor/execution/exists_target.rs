@@ -6,6 +6,7 @@
 //! a subquery that uses one keeps every clause.
 
 use super::{Expr, LogicalPlan, SelectItem};
+use cassie_executor::join::semi::{ExistsTargetFacts, LimitShape};
 use crate::sql::ast::{OrderExpr, SelectStatement};
 
 /// The clauses that decide whether an `EXISTS` subquery's target is relevant.
@@ -47,24 +48,28 @@ impl<'a> ExistsClauses<'a> {
     /// Returns whether only row existence matters, so the target list and the
     /// clauses that depend on it can be discarded.
     pub(super) fn target_is_irrelevant(&self) -> bool {
-        !self.has_subtotal
-            && !self.has_set
-            && self.having.is_none()
-            && self.offset.is_none()
-            && limit_is_irrelevant(self.limit)
-            && !self.projection.iter().any(item_changes_row_count)
-            && !self
+        ExistsTargetFacts {
+            grouping_subtotal: self.has_subtotal,
+            set_operation: self.has_set,
+            having: self.having.is_some(),
+            offset: self.offset.is_some(),
+            limit: limit_shape(self.limit),
+            projection_changes_row_count: self.projection.iter().any(item_changes_row_count),
+            order_has_aggregate: self
                 .order
                 .iter()
-                .any(|order| crate::sql::functions::contains_aggregate(&order.expr))
+                .any(|order| crate::sql::functions::contains_aggregate(&order.expr)),
+        }
+        .target_is_irrelevant()
     }
 }
 
-fn limit_is_irrelevant(limit: Option<&Expr>) -> bool {
+fn limit_shape(limit: Option<&Expr>) -> LimitShape {
     match limit {
-        None | Some(Expr::Null) => true,
-        Some(Expr::IntegerLiteral(value)) => *value > 0,
-        Some(_) => false,
+        None => LimitShape::Absent,
+        Some(Expr::Null) => LimitShape::Null,
+        Some(Expr::IntegerLiteral(value)) => LimitShape::Integer(*value),
+        Some(_) => LimitShape::Other,
     }
 }
 

@@ -155,7 +155,7 @@ impl Cassie {
             && !catalog.has_domain_types()
             && !catalog.has_enum_types()
         {
-            return parse_statement(sql).map_err(crate::app::sql_error);
+            return parse_statement(sql).map_err(|error| crate::app::sql_error(&error));
         }
         let resolver = self.composite_type_resolver(session);
         let domains = self.domain_type_resolver(session);
@@ -165,7 +165,7 @@ impl Cassie {
                 with_type_scope(resolver, || parse_statement(sql))
             })
         })
-        .map_err(crate::app::sql_error)
+        .map_err(|error| crate::app::sql_error(&error))
     }
 
     /// Parses a data type name with `session`'s composite and domain type

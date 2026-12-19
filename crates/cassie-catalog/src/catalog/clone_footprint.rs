@@ -35,10 +35,12 @@ pub struct Footprint<'a> {
 }
 
 impl<'a> Footprint<'a> {
+    #[must_use]
     pub const fn new(controls: &'a QueryExecutionControls) -> Self {
         Self::optional(Some(controls), None)
     }
 
+    #[must_use]
     pub const fn optional(
         controls: Option<&'a QueryExecutionControls>,
         reject_probe: Option<RejectProbe>,
@@ -50,6 +52,10 @@ impl<'a> Footprint<'a> {
         }
     }
 
+    /// Checks interruption and the finite parse-analysis depth.
+    ///
+    /// # Errors
+    /// Returns an interruption or parse-analysis nesting resource error.
     pub fn check(&self, depth: usize) -> Result<(), CassieError> {
         if let Some(controls) = self.controls {
             controls.check_interruption()?;
@@ -62,6 +68,10 @@ impl<'a> Footprint<'a> {
         Ok(())
     }
 
+    /// Accounts for a parsed statement and its nested CTE or expression state.
+    ///
+    /// # Errors
+    /// Returns interruption, unsupported-syntax, serialization, or memory errors.
     pub fn statement(&self, parsed: &ParsedStatement, depth: usize) -> Result<usize, CassieError> {
         self.check(depth)?;
         let bytes = add(size_of::<ParsedStatement>(), parsed.raw_sql.len())?;
@@ -114,6 +124,10 @@ impl<'a> Footprint<'a> {
         Ok(bytes)
     }
 
+    /// Accounts for one expression and its nested subexpressions.
+    ///
+    /// # Errors
+    /// Returns interruption or clone-accounting errors.
     pub fn expression(&self, expr: &Expr, depth: usize) -> Result<usize, CassieError> {
         self.check(depth)?;
         if let Some(probe) = self.reject_probe {
@@ -288,6 +302,10 @@ impl<'a> Footprint<'a> {
         Ok(bytes)
     }
 
+    /// Accounts for a SELECT statement and all of its child state.
+    ///
+    /// # Errors
+    /// Returns interruption or clone-accounting errors.
     pub fn select(&self, select: &SelectStatement, depth: usize) -> Result<usize, CassieError> {
         self.check(depth)?;
         let mut bytes = add(
@@ -326,18 +344,30 @@ impl<'a> Footprint<'a> {
 }
 
 // Shared controlled AST clone accounting for the CTE planner's temporary copy.
+/// Counts clone footprint for a query source.
+///
+/// # Errors
+/// Returns interruption or clone-accounting errors.
 pub fn source_clone_bytes(
     source: &QuerySource,
     controls: &QueryExecutionControls,
 ) -> Result<usize, CassieError> {
     Footprint::new(controls).source(source, 0)
 }
+/// Counts clone footprint for a common-table expression.
+///
+/// # Errors
+/// Returns interruption or clone-accounting errors.
 pub fn cte_clone_bytes(
     cte: &CommonTableExpression,
     controls: &QueryExecutionControls,
 ) -> Result<usize, CassieError> {
     Footprint::new(controls).cte(cte, 0)
 }
+/// Counts clone footprint for a select item.
+///
+/// # Errors
+/// Returns interruption or clone-accounting errors.
 pub fn item_clone_bytes(
     item: &SelectItem,
     depth: usize,
@@ -345,6 +375,10 @@ pub fn item_clone_bytes(
 ) -> Result<usize, CassieError> {
     Footprint::new(controls).item(item, depth)
 }
+/// Counts clone footprint for an expression.
+///
+/// # Errors
+/// Returns interruption or clone-accounting errors.
 pub fn expression_clone_bytes(
     expr: &Expr,
     depth: usize,
@@ -352,6 +386,10 @@ pub fn expression_clone_bytes(
 ) -> Result<usize, CassieError> {
     Footprint::new(controls).expression(expr, depth)
 }
+/// Counts clone footprint for a SELECT statement.
+///
+/// # Errors
+/// Returns interruption or clone-accounting errors.
 pub fn select_clone_bytes(
     select: &SelectStatement,
     controls: &QueryExecutionControls,

@@ -42,6 +42,7 @@ impl QueryCancellationHandle {
         Self::default()
     }
 
+    #[must_use]
     pub const fn request_cancellation(&self) -> &RequestCancellation {
         &self.0
     }
@@ -110,6 +111,7 @@ impl QueryCancellationHandle {
         self.0.wait_canceled().await;
     }
 
+    #[must_use]
     pub fn is_same_request(&self, other: &Self) -> bool {
         self.0.is_same_request(&other.0)
     }
@@ -134,14 +136,17 @@ pub struct QueryMemoryReservation {
 }
 
 impl QueryMemoryReservation {
+    #[must_use]
     pub fn from_core(core: RequestMemoryReservation) -> Self {
         Self { core }
     }
 
+    #[must_use]
     pub fn into_core(self) -> RequestMemoryReservation {
         self.core
     }
 
+    #[must_use]
     pub const fn as_core(&self) -> &RequestMemoryReservation {
         &self.core
     }
@@ -174,6 +179,7 @@ impl QueryMemoryReservation {
             .map_err(memory_budget_error)
     }
 
+    #[must_use]
     pub fn shares_tracker(&self, controls: &QueryExecutionControls) -> bool {
         self.core.belongs_to(controls.request.memory())
     }
@@ -227,6 +233,10 @@ impl From<RequestMemoryReservation> for QueryMemoryReservation {
 }
 
 impl QueryExecutionControls {
+    /// Reserves an exposure for a shared result payload.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn reserve_shared_result_exposure(
         &self,
         payload: &QueryMemoryReservation,
@@ -237,6 +247,7 @@ impl QueryExecutionControls {
             .map_err(memory_budget_error)
     }
 
+    #[must_use]
     pub fn observe_ordered_join(&self) -> Self {
         Self {
             request: self.request.observe_ordered_join(),
@@ -248,6 +259,7 @@ impl QueryExecutionControls {
         self.request.statement().record_order_proof(visited, reason);
     }
 
+    #[must_use]
     pub fn order_proof(&self) -> Option<(usize, &'static str)> {
         self.request.statement().order_proof()
     }
@@ -256,6 +268,7 @@ impl QueryExecutionControls {
         self.request.statement().record_column_vector_top_k();
     }
 
+    #[must_use]
     pub fn column_vector_top_k_executed(&self) -> bool {
         self.request.statement().column_vector_top_k_executed()
     }
@@ -264,16 +277,22 @@ impl QueryExecutionControls {
         self.request.statement().record_ordered_join(counts);
     }
 
+    #[must_use]
     pub fn ordered_join_counts(&self) -> Option<OrderedJoinCounts> {
         self.request.statement().ordered_join_counts()
     }
 
     /// Whether a test pause waits on each retained aggregate input, so an
     /// aggregate loop must reach [`Self::aggregate_input_retained`] per lane.
+    #[must_use]
     pub fn pauses_aggregate_input(&self) -> bool {
         self.cancellation.3.is_some()
     }
 
+    /// Services the test pause after aggregate input is retained.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
     pub fn aggregate_input_retained(&self) -> Result<(), CassieError> {
         if let Some(pause) = self.cancellation.3.as_deref() {
             pause.reach()?;
@@ -281,6 +300,10 @@ impl QueryExecutionControls {
         Ok(())
     }
 
+    /// Services the test pause after a sleep function enters.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
     pub fn sleep_function_entered(&self) -> Result<(), CassieError> {
         if let Some(QueryTestPause::Sleep(pause)) = self.cancellation.2.as_deref() {
             pause.reach()?;
@@ -288,6 +311,10 @@ impl QueryExecutionControls {
         Ok(())
     }
 
+    /// Services the test pause after regex search completes.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
     pub fn regex_search_completed(&self, matched: bool) -> Result<(), CassieError> {
         if let Some(QueryTestPause::Regex(pause)) = self.cancellation.2.as_deref() {
             pause.reach(matched)?;
@@ -295,6 +322,10 @@ impl QueryExecutionControls {
         Ok(())
     }
 
+    /// Services the test pause after a scored candidate is retained.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
     pub fn scored_candidate(&self, boundary: QueryScoringTestBoundary) -> Result<(), CassieError> {
         if let Some(QueryTestPause::Scoring(pause)) = self.cancellation.2.as_deref() {
             pause.reach(boundary)?;
@@ -302,6 +333,10 @@ impl QueryExecutionControls {
         Ok(())
     }
 
+    /// Services the test pause after a COPY row is staged.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
     pub fn copy_row_staged(&self, ordinal: usize) -> Result<(), CassieError> {
         if let Some(QueryTestPause::Copy(pause)) = self.cancellation.2.as_deref() {
             pause.reach(ordinal)?;
@@ -348,6 +383,7 @@ impl QueryExecutionControls {
         }
     }
 
+    #[must_use]
     pub fn with_deadline_provenance(&self, error: CassieError) -> CassieError {
         match error {
             CassieError::ExplainReportDeadlineExceeded => CassieError::DeadlineExceeded,
@@ -364,6 +400,7 @@ impl QueryExecutionControls {
         }
     }
 
+    #[must_use]
     pub fn rest_explain_report_controls(&self) -> Option<Self> {
         self.request.rest_report_controls().map(|request| Self {
             request,
@@ -381,6 +418,7 @@ impl QueryExecutionControls {
     }
 
     /// The work this statement did, shared by every clone and derivation.
+    #[must_use]
     pub fn statement_work(&self) -> &StatementWork {
         self.request.statement().work()
     }
@@ -500,6 +538,10 @@ impl QueryExecutionControls {
         self.temporal.read().session()
     }
 
+    /// Reports whether a temporal session uses POSIX timezone rules.
+    ///
+    /// # Errors
+    /// Returns an interruption or deadline error while waiting for the slot.
     pub fn temporal_session_is_posix(
         &self,
         session: &cassie_core::types::extended::temporal::TemporalSession,
@@ -525,10 +567,12 @@ impl QueryExecutionControls {
         }
     }
 
+    #[must_use]
     pub fn query_scan_control_scope(&self) -> Option<&QueryScanControlScope> {
         self.cancellation.1.as_deref()
     }
 
+    #[must_use]
     pub fn for_relational_scalar_cte(&self) -> Self {
         Self {
             request: self.request.for_relational_scalar_cte(),
@@ -536,6 +580,7 @@ impl QueryExecutionControls {
         }
     }
 
+    #[must_use]
     pub const fn uses_relational_cte_boundary(&self) -> bool {
         self.request.uses_relational_cte_boundary()
     }
@@ -623,6 +668,7 @@ fn memory_limit_error(budget: usize, requested: usize) -> CassieError {
     ))
 }
 
+#[must_use]
 pub fn memory_budget_error(error: cassie_core::request::MemoryBudgetError) -> CassieError {
     memory_limit_error(error.budget, error.requested)
 }
@@ -643,7 +689,7 @@ mod tests {
 
     fn controls_with_budget(bytes: usize) -> QueryExecutionControls {
         QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: bytes,
                 ..ExecutionSettings::default()
             },
@@ -778,7 +824,7 @@ mod tests {
         let cancellation = super::QueryCancellationHandle::new();
         let cancellation_owner = cancellation.0.downgrade();
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             cancellation.clone(),
         );

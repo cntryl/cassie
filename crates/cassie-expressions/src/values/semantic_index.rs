@@ -84,6 +84,10 @@ impl<K, V> Default for KeyedMap<K, V> {
 }
 
 impl<K: Eq + Hash, V> KeyedMap<K, V> {
+    /// Creates an empty retained keyed map.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn new(controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
         let memory = controls
             .map(|controls| controls.reserve_query_memory(0))
@@ -100,6 +104,9 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
     }
 
     /// Admits the entire bounded build before callers construct their first key.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn with_prepaid_capacity(
         controls: &QueryExecutionControls,
         capacity: usize,
@@ -117,6 +124,9 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
     }
 
     /// Full fingerprint table plus the record arena.
+    ///
+    /// # Errors
+    /// Returns a resource accounting overflow.
     pub fn build_storage_bytes(capacity: usize) -> Result<usize, CassieError> {
         add(
             hash_table_bytes::<(u64, usize)>(capacity)?,
@@ -124,18 +134,24 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
         )
     }
 
+    #[must_use]
     pub fn len(&self) -> usize {
         self.slots.len()
     }
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
     #[cfg(any(test, feature = "test-hooks"))]
+    #[must_use]
     pub fn capacity(&self) -> usize {
         self.heads.capacity()
     }
 
     /// Reserves fingerprint table room for `additional` more fingerprints.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn try_reserve(&mut self, additional: usize) -> Result<(), CassieError> {
         let needed = add(self.heads.len(), additional)?;
         if self
@@ -267,6 +283,10 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
                 .map_or(0, QueryMemoryReservation::bytes)
     }
 
+    /// Finds or creates a keyed entry.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn entry(&mut self, key: K) -> Result<Entry<'_, K, V>, CassieError> {
         let hash = self.hasher.hash_one(&key);
         if let Some(position) = self.find(hash, &key) {
@@ -294,6 +314,10 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
         }))
     }
 
+    /// Inserts a key and value, returning the previous value if present.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn insert(&mut self, key: K, value: V) -> Result<Option<V>, CassieError> {
         match self.entry(key)? {
             Entry::Occupied(mut entry) => Ok(Some(std::mem::replace(entry.get_mut(), value))),
@@ -316,6 +340,10 @@ impl<K: Eq + Hash, V> KeyedMap<K, V> {
         self.slots.iter_mut().map(|slot| &mut slot.record.1)
     }
 
+    /// Drains entries in stable key order.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn into_sorted_entries(self) -> Result<OrderedEntries<K, V>, CassieError>
     where
         K: Ord,
@@ -348,11 +376,19 @@ pub struct KeyedSet<K> {
     map: KeyedMap<K, ()>,
 }
 impl<K: Eq + Hash> KeyedSet<K> {
+    /// Creates an empty retained keyed set.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn new(controls: Option<&QueryExecutionControls>) -> Result<Self, CassieError> {
         Ok(Self {
             map: KeyedMap::new(controls)?,
         })
     }
+    /// Inserts a key, reporting whether it was newly added.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn insert(&mut self, key: K) -> Result<bool, CassieError> {
         self.map.insert(key, ()).map(|old| old.is_none())
     }
@@ -360,23 +396,31 @@ impl<K: Eq + Hash> KeyedSet<K> {
         self.map.get(key).is_some()
     }
     #[cfg(any(test, feature = "test-hooks"))]
+    #[must_use]
     pub fn len(&self) -> usize {
         self.map.len()
     }
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
     #[cfg(any(test, feature = "test-hooks"))]
+    #[must_use]
     pub fn capacity(&self) -> usize {
         self.map.capacity()
     }
     #[cfg(any(test, feature = "test-hooks"))]
+    #[must_use]
     pub fn index_storage_bytes(&self) -> usize {
         self.map.index_storage_bytes()
     }
     pub fn iter(&self) -> impl Iterator<Item = &K> {
         self.map.iter().map(|(key, ())| key)
     }
+    /// Builds a retained keyed set from an iterator.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn try_from_iter(
         values: impl IntoIterator<Item = K>,
         controls: Option<&QueryExecutionControls>,

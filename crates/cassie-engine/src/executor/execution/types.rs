@@ -1,6 +1,8 @@
 use cassie_runtime::QueryResult;
 use std::time::Duration;
 
+pub use cassie_executor::error::QueryError;
+
 #[cfg(test)]
 #[path = "result_ownership_tests.rs"]
 mod result_ownership_tests;
@@ -73,5 +75,3 @@ mod tests {
         assert_eq!(duration_micros(Duration::ZERO), 0);
     }
 }
-
-pub use cassie_executor::error::QueryError;

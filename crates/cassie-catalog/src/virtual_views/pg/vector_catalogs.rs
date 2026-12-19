@@ -42,6 +42,7 @@ struct DistanceClassIdentity {
     is_default: bool,
 }
 
+#[must_use]
 pub fn operator_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
@@ -59,6 +60,7 @@ pub fn operator_schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn operator_family_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
@@ -69,6 +71,7 @@ pub fn operator_family_schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn operator_class_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
@@ -83,6 +86,7 @@ pub fn operator_class_schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn access_method_operator_schema() -> Vec<(String, DataType)> {
     vec![
         oid("amopfamily"),
@@ -97,6 +101,7 @@ pub fn access_method_operator_schema() -> Vec<(String, DataType)> {
 }
 
 /// Return built-in access methods and the two methods owned by installed vector.
+#[must_use]
 pub fn access_method_rows(catalog: &Catalog, database: Option<&str>) -> Vec<VirtualRow> {
     let mut rows = vec![
         vec![
@@ -137,6 +142,7 @@ pub fn access_method_rows(catalog: &Catalog, database: Option<&str>) -> Vec<Virt
     rows
 }
 
+#[must_use]
 pub fn operator_rows(catalog: &Catalog, database: Option<&str>) -> Vec<VirtualRow> {
     let Some(vector) = InstalledVectorCatalog::load(catalog, database) else {
         return Vec::new();
@@ -164,6 +170,7 @@ pub fn operator_rows(catalog: &Catalog, database: Option<&str>) -> Vec<VirtualRo
         .collect()
 }
 
+#[must_use]
 pub fn operator_family_rows(catalog: &Catalog, database: Option<&str>) -> Vec<VirtualRow> {
     let mut rows = vec![vec![
         int_value("oid", FLOAT8_BTREE_OPERATOR_FAMILY_OID),
@@ -192,6 +199,7 @@ pub fn operator_family_rows(catalog: &Catalog, database: Option<&str>) -> Vec<Vi
     rows
 }
 
+#[must_use]
 pub fn operator_class_rows(catalog: &Catalog, database: Option<&str>) -> Vec<VirtualRow> {
     let Some(vector) = InstalledVectorCatalog::load(catalog, database) else {
         return Vec::new();
@@ -217,6 +225,7 @@ pub fn operator_class_rows(catalog: &Catalog, database: Option<&str>) -> Vec<Vir
         .collect()
 }
 
+#[must_use]
 pub fn access_method_operator_rows(catalog: &Catalog, database: Option<&str>) -> Vec<VirtualRow> {
     let Some(vector) = InstalledVectorCatalog::load(catalog, database) else {
         return Vec::new();

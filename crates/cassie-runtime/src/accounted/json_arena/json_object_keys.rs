@@ -49,6 +49,7 @@ pub struct OwnedObjectKeys {
     memory: QueryMemoryReservation,
 }
 impl OwnedObjectKeys {
+    #[must_use]
     pub fn into_parts(self) -> (Value, QueryMemoryReservation) {
         (self.value, self.memory)
     }

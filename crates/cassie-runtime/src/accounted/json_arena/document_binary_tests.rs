@@ -8,7 +8,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn should_preserve_invalid_with_control_error_categories() {
         query_memory_budget_bytes: 0,
         ..ExecutionSettings::default()
     };
-    let denied = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let denied = QueryExecutionControls::from_limits(limits, Instant::now());
 
     // Act / Assert
     for input in invalid {
@@ -121,7 +121,7 @@ fn should_observe_cancellation_before_invalid_utf8_or_syntax() {
     let cancellation = QueryCancellationHandle::new();
     cancellation.cancel();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation,
     );
@@ -150,8 +150,8 @@ fn should_admit_parse_with_output_at_measured_peak_with_deny_below() {
         query_memory_budget_bytes: budget,
         ..ExecutionSettings::default()
     };
-    let exact = QueryExecutionControls::from_limits(&limits(peak), Instant::now());
-    let below = QueryExecutionControls::from_limits(&limits(peak - 1), Instant::now());
+    let exact = QueryExecutionControls::from_limits(limits(peak), Instant::now());
+    let below = QueryExecutionControls::from_limits(limits(peak - 1), Instant::now());
 
     // Act
     let output = binary_json_text(input, &exact).expect("exact peak");
@@ -172,7 +172,7 @@ fn should_cancel_after_an_actual_binary_grammar_frame_is_published() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -201,7 +201,7 @@ fn should_release_arena_with_output_after_actual_binary_output_copy_cancellation
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

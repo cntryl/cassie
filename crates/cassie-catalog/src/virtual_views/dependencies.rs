@@ -10,6 +10,7 @@ use super::extension_dependencies as extension_members;
 
 const PG_CLASS_OID: i64 = 1259;
 
+#[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
     vec![
         oid("classid"),
@@ -22,6 +23,7 @@ pub fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let mut rows = sequence_rows(catalog, current_database);
     rows.extend(extension_members::rows(catalog, current_database));

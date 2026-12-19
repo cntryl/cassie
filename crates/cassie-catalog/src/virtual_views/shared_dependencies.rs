@@ -10,6 +10,7 @@ use super::VirtualRow;
 const PG_AUTHID_OID: i64 = 1260;
 const PG_DATABASE_OID: i64 = 1262;
 
+#[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
     vec![
         oid("dbid"),
@@ -22,6 +23,7 @@ pub fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn rows(catalog: &Catalog) -> Vec<VirtualRow> {
     let databases = catalog.list_databases();
     let mut rows = Vec::new();

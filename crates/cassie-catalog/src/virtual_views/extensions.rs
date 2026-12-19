@@ -5,6 +5,7 @@ use cassie_core::types::{DataType, ObjectIdKind, Value};
 
 use super::VirtualRow;
 
+#[must_use]
 pub fn installed_schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
@@ -16,6 +17,7 @@ pub fn installed_schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn available_schema() -> Vec<(String, DataType)> {
     vec![
         ("name".to_owned(), DataType::Name),
@@ -24,6 +26,7 @@ pub fn available_schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn installed_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let extensions = current_database.map_or_else(
         || catalog.list_extensions(),
@@ -53,6 +56,7 @@ pub fn installed_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<
         .collect()
 }
 
+#[must_use]
 pub fn available_rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     [("pgcrypto", "1.4"), ("vector", "0.8.7")]
         .into_iter()

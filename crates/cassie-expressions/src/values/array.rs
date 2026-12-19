@@ -4,6 +4,9 @@ use serde_json::Value as JsonValue;
 pub type ByteaCanonicalizer = fn(&str) -> Result<String, String>;
 
 /// Hook for fixtures whose elements never reach a BYTEA element.
+///
+/// # Errors
+/// Always returns the fixture-only unexpected-element diagnostic.
 #[cfg(test)]
 pub fn no_bytea(_text: &str) -> Result<String, String> {
     Err("unexpected BYTEA element in array fixture".into())
@@ -13,6 +16,10 @@ use cassie_core::types::DataType;
 
 pub(crate) mod elements;
 
+/// Parses a JSON array document for the array-text compatibility path.
+///
+/// # Errors
+/// Returns a string diagnostic when the JSON document is invalid.
 pub fn parse_json_document(input: &str) -> Result<JsonValue, String> {
     elements::parse_json_document(input)
 }
@@ -226,6 +233,10 @@ fn parsed_json_array(value: JsonValue) -> Result<ParsedTextArray, TextArrayError
 }
 
 impl ParsedTextArray {
+    /// Converts parsed text-array elements to a typed SQL array.
+    ///
+    /// # Errors
+    /// Returns a string diagnostic for invalid or incompatible element values.
     pub fn into_sql_array(
         self,
         element_type: &DataType,

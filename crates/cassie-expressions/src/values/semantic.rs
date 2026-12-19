@@ -51,6 +51,7 @@ impl SemanticKey {
             + self.0.iter().map(heap).sum::<usize>()
     }
 
+    #[must_use]
     pub fn from_semantic_values(values: Vec<SemanticValue>) -> Self {
         Self(values)
     }

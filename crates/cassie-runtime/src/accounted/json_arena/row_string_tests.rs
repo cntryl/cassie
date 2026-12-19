@@ -5,7 +5,7 @@ use crate::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn should_release_row_string_buffers_after_actual_byte_copy_cancellation() {
     // Arrange
     let cancel = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancel.clone(),
     );
@@ -132,7 +132,7 @@ fn should_release_buffers_after_actual_growth_move_cancellation() {
     // Arrange
     let cancel = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancel.clone(),
     );
@@ -174,7 +174,7 @@ fn should_enforce_measured_row_string_buffer_overlap_budget() {
                 query_timeout_ms: 0,
                 ..ExecutionSettings::default()
             };
-            let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+            let controls = QueryExecutionControls::from_limits(limits, Instant::now());
             let mut cursor = Cursor::from_row_bytes(input, &controls);
             let result = cursor.read_row_string_observing(|| {});
             let accepted = result.is_ok();

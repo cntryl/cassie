@@ -5,7 +5,7 @@ use crate::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn should_release_row_document_after_actual_frame_cancellation() {
     // Arrange
     let cancel = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancel.clone(),
     );

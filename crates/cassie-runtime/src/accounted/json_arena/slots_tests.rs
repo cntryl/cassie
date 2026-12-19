@@ -8,7 +8,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 fn value(number: usize, controls: &QueryExecutionControls) -> Accounted<usize> {
@@ -79,7 +79,7 @@ fn should_preserve_live_slots_when_canceled_during_chunk_directory_growth() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -111,7 +111,7 @@ fn should_keep_an_empty_published_chunk_owned_when_canceled_before_slot_insert()
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -227,7 +227,7 @@ fn should_preserve_live_handles_when_slot_growth_is_denied() {
         query_memory_budget_bytes: directory + chunks + 17 * std::mem::size_of::<usize>(),
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     let mut slots = ValueSlots::new(&controls).expect("slots");
     let mut ids = Vec::new();
     for number in 0..16 {

@@ -146,6 +146,7 @@ impl ObjectScope<'_> {
 
     /// A known user table can participate in a PostgreSQL publication. Named
     /// views, indexes and built-in relations do not have that relation kind.
+    #[must_use]
     pub fn relation_is_publishable(&self, oid: u32) -> Option<bool> {
         let relation = self.relation_by_oid(oid)?;
         Some(

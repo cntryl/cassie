@@ -9,7 +9,7 @@ use std::time::Instant;
 fn should_keep_row_reservations_until_last_clone_drops() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let source = Arc::new(controls.reserve_query_memory(512).expect("source lease"));
     let first = Arc::new(controls.reserve_query_memory(1024).expect("first operator"));
     let second = Arc::new(
@@ -38,7 +38,7 @@ fn should_keep_row_reservations_until_last_clone_drops() {
 fn should_leave_existing_operator_lease_intact_when_link_admission_fails() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let origin = Arc::new(controls.reserve_query_memory(512).expect("origin"));
     let operator = Arc::new(controls.reserve_query_memory(1024).expect("operator"));
     let mut row = BatchRow::new(vec![("n".into(), Value::Int64(7))])
@@ -68,7 +68,7 @@ fn should_leave_existing_operator_lease_intact_when_link_admission_fails() {
 fn should_hold_operator_parents_through_public_row_materialization() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let memory = Arc::new(controls.reserve_query_memory(1024).expect("operator"));
     let rows = vec![BatchRow::new(vec![("n".into(), Value::Int64(7))])
         .retain_operator_memory(&controls, memory)
@@ -90,7 +90,7 @@ fn should_hold_operator_parents_through_public_row_materialization() {
 fn should_keep_outer_parent_with_operator_lease_until_last_row_clone_drops() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let parent_lease = Arc::new(controls.reserve_query_memory(512).expect("parent lease"));
     let parent = Arc::new(
         BatchRow::new(vec![("outer".into(), Value::String("parent".into()))])

@@ -6,6 +6,7 @@ use crate::virtual_views::VirtualRow;
 pub const DEFAULT_COLLATION_OID: i64 = 100;
 const C_COLLATION_OID: i64 = 950;
 
+#[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
     vec![
         oid("oid"),
@@ -15,6 +16,7 @@ pub fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn rows() -> Vec<VirtualRow> {
     [
         ("default", DEFAULT_COLLATION_OID, "d"),
@@ -33,6 +35,7 @@ pub fn rows() -> Vec<VirtualRow> {
     .collect()
 }
 
+#[must_use]
 pub fn type_oid(data_type: &DataType) -> i64 {
     match data_type {
         DataType::Text | DataType::Char { .. } | DataType::Varchar { .. } => DEFAULT_COLLATION_OID,

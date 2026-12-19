@@ -5,7 +5,7 @@ use crate::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(cancel: QueryCancellationHandle) -> QueryExecutionControls {
-    QueryExecutionControls::with_cancellation(&ExecutionSettings::default(), Instant::now(), cancel)
+    QueryExecutionControls::with_cancellation(ExecutionSettings::default(), Instant::now(), cancel)
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn should_enforce_the_measured_value_arena_overlap_budget() {
             query_timeout_ms: 0,
             ..ExecutionSettings::default()
         };
-        let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+        let controls = QueryExecutionControls::from_limits(limits, Instant::now());
         let result = parse(input, &controls);
         // Assert
         assert_eq!(result.is_ok(), succeeds);

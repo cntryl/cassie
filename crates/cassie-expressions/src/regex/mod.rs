@@ -39,6 +39,7 @@ use matcher::{Captures, Regex};
 /// # Errors
 ///
 /// Returns invalid-pattern, resource-limit, or cancellation errors.
+#[must_use]
 pub fn evaluate(
     function: FunctionId,
     arguments: &[Value],
@@ -468,9 +469,9 @@ fn reserve_output(
     controls: Option<&QueryExecutionControls>,
     bytes: usize,
 ) -> Result<Option<QueryMemoryReservation>, CassieError> {
-    Ok(controls
+    controls
         .map(|controls| controls.reserve_query_memory(bytes))
-        .transpose()?)
+        .transpose()
 }
 
 fn output_string(capacity: usize) -> Result<String, CassieError> {
@@ -482,6 +483,7 @@ fn output_string(capacity: usize) -> Result<String, CassieError> {
 }
 
 /// Builds the resource-limit error used by bounded pattern work.
+#[must_use]
 pub fn resource_limit(message: &str) -> CassieError {
     CassieError::ResourceLimit(message.to_owned())
 }
@@ -601,7 +603,7 @@ mod tests {
             query_memory_budget_bytes: 1,
             ..cassie_runtime::controls::ExecutionSettings::default()
         };
-        let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+        let controls = QueryExecutionControls::from_limits(limits, std::time::Instant::now());
         let arguments = [Value::String("x".into()), Value::String("x".into())];
 
         // Act

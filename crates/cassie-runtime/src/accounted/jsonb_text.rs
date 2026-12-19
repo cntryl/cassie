@@ -20,15 +20,15 @@ pub fn canonical(input: &str) -> Result<String, TypeInputError> {
 ///
 /// # Errors
 /// Returns the JSONB input error, a resource-control error, or cancellation.
+///
+/// # Panics
+/// Panics only if both supplied controls and local default controls are unexpectedly absent.
 pub fn canonical_with_controls(
     input: &str,
     controls: Option<&QueryExecutionControls>,
 ) -> Result<String, CassieError> {
     let local_controls = controls.is_none().then(|| {
-        QueryExecutionControls::from_limits(
-            &ExecutionSettings::default(),
-            std::time::Instant::now(),
-        )
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), std::time::Instant::now())
     });
     let controls = controls
         .or(local_controls.as_ref())

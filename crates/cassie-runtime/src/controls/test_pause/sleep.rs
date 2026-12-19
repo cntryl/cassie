@@ -29,6 +29,13 @@ impl QuerySleepTestPause {
         )
     }
 
+    /// Signals the sleep test observer and waits for it to resume.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
+    ///
+    /// # Panics
+    /// Panics if the test-pause mutex is poisoned.
     pub fn reach(&self) -> Result<(), CassieError> {
         let channels = self.channels.lock().expect("sleep test pause").take();
         if let Some((selected, resume)) = channels {
@@ -103,10 +110,12 @@ pub fn pause_next_query_at_sleep_entry() -> (QuerySleepTestPauseGuard, Receiver<
     )
 }
 
+#[must_use]
 pub fn take_next_query_pause() -> Option<Arc<super::QueryTestPause>> {
     NEXT_QUERY_PAUSE.with(|pending| pending.borrow_mut().take())
 }
 
+#[must_use]
 pub fn has_pending_query_pause() -> bool {
     NEXT_QUERY_PAUSE.with(|pending| pending.borrow().is_some())
 }

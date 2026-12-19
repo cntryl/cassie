@@ -4,6 +4,7 @@ use crate::snapshot::{filtered_map, name_may_belong_to, replace_map};
 
 impl Catalog {
     /// Captures only the metadata consulted by database publication validation.
+    #[must_use]
     pub fn detached_database_transaction_base(&self, owner: &DatabaseMeta) -> Self {
         let mut snapshot = self.clone();
         snapshot.state = self.state.detached_revision_owner(self.version());
@@ -59,6 +60,7 @@ impl Catalog {
         snapshot
     }
 
+    #[must_use]
     pub fn fork_guarded_table_snapshot(&self) -> Self {
         let mut snapshot = self.clone();
         snapshot.state = self.state.fork_guarded_table_snapshot(self.version());

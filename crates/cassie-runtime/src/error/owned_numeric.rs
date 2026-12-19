@@ -26,6 +26,10 @@ impl OwnedNumericLiteralError {
         Self::syntax_observing(input, controls, || {})
     }
 
+    /// Builds a retained numeric syntax diagnostic with progress observations.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn syntax_observing(
         input: &str,
         controls: &QueryExecutionControls,

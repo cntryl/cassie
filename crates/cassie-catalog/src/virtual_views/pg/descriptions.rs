@@ -4,6 +4,7 @@ use crate::catalog::Catalog;
 use crate::virtual_views::VirtualRow;
 use cassie_core::types::{DataType, ObjectIdKind, Value};
 
+#[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
     vec![
         oid("objoid"),
@@ -13,6 +14,7 @@ pub fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let comments = current_database.map_or_else(
         || catalog.object_comments(),

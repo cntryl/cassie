@@ -17,8 +17,14 @@ pub struct OwnedTextArray {
 }
 
 impl OwnedTextArray {
+    #[must_use]
     pub fn len(&self) -> usize {
         self.length
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.length == 0
     }
     pub fn get(&self, index: usize) -> Result<Option<&str>, CassieError> {
         if index >= self.length {

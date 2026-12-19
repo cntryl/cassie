@@ -7,6 +7,7 @@ use super::FunctionId;
 
 /// Identifies a direct percentile-array output column exposed by a CTE or
 /// subquery. General SQL array columns keep their existing private identity.
+#[must_use]
 pub fn percentile_function_for_column<A>(
     source: &QuerySource<A>,
     ctes: &[CommonTableExpression<A>],

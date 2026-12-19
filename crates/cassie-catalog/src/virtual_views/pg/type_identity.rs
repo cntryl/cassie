@@ -2,6 +2,7 @@
 use crate::builtin_identity::BuiltinTypeRow;
 use cassie_core::types::DataType;
 
+#[must_use]
 pub fn kind(data_type: &DataType, builtin: Option<&BuiltinTypeRow>) -> String {
     if let Some(metadata) = builtin {
         return metadata.typtype.to_string();
@@ -17,6 +18,7 @@ pub fn kind(data_type: &DataType, builtin: Option<&BuiltinTypeRow>) -> String {
     }
 }
 
+#[must_use]
 pub fn category(data_type: &DataType, builtin: Option<&BuiltinTypeRow>) -> String {
     if let Some(metadata) = builtin {
         return metadata.category.to_string();

@@ -245,6 +245,7 @@ fn field_matches_name(
 }
 
 /// Returns the single type tag that the codec writes for a declared field type.
+#[must_use]
 pub fn expected_type_tag(data_type: &DataType) -> u8 {
     match data_type {
         DataType::Null => TYPE_NULL,

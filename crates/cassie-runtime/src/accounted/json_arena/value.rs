@@ -67,7 +67,7 @@ pub fn parse_value_with_optional_controls(
         return parse_value(input, controls);
     }
     let limits = crate::controls::ExecutionSettings::default();
-    let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, std::time::Instant::now());
     parse_value(input, &controls)
 }
 

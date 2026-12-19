@@ -19,6 +19,10 @@ pub struct OperatorMemory {
 }
 
 impl OperatorMemory {
+    /// Attaches one row lease to an operator memory root.
+    ///
+    /// # Errors
+    /// Returns cancellation or query-memory admission errors.
     pub fn hold_rows(
         controls: &QueryExecutionControls,
         rows: &[BatchRow],
@@ -50,6 +54,10 @@ impl OperatorMemory {
         }))
     }
 
+    /// Merges two operator-memory roots while preserving their prior owners.
+    ///
+    /// # Errors
+    /// Returns cancellation or query-memory admission errors.
     pub fn merge(
         left: Option<Arc<Self>>,
         right: Option<Arc<Self>>,
@@ -71,6 +79,10 @@ impl BatchRow {
     }
 
     /// Owned plain entries survive materialization after the row's source owners drop.
+    /// Counts plain row entries without inherited owners.
+    ///
+    /// # Errors
+    /// Returns retained-memory accounting overflow.
     pub fn plain_entries_bytes(&self) -> Result<usize, CassieError> {
         use cassie_runtime::memory::retained::{add, mul, value_clone_bytes};
         let mut bytes = mul(
@@ -84,6 +96,10 @@ impl BatchRow {
     }
 
     /// Admission for an existing body that arrived without any retained source/operator owner.
+    /// Counts row body allocations with no existing inherited lease.
+    ///
+    /// # Errors
+    /// Returns retained-memory accounting overflow.
     pub fn unleased_body_bytes(&self) -> Result<usize, CassieError> {
         if self.query_memory.is_some() || self.operator_memory.is_some() {
             return Ok(0);
@@ -96,6 +112,10 @@ impl BatchRow {
     }
 
     /// Actual allocations owned by this row, independently of its inherited lease roots.
+    /// Counts actual row-owned allocations independently of inherited roots.
+    ///
+    /// # Errors
+    /// Returns retained-memory accounting overflow.
     pub fn owned_body_bytes(&self) -> Result<usize, CassieError> {
         use cassie_core::types::{DataType, Value};
         use cassie_runtime::memory::retained::{
@@ -136,6 +156,10 @@ impl BatchRow {
     }
 
     /// Projected rows build their lookup lazily; retain admission for that future cache.
+    /// Counts a future projected-name lookup cache.
+    ///
+    /// # Errors
+    /// Returns retained-memory accounting overflow.
     pub fn pending_lookup_bytes(&self) -> Result<usize, CassieError> {
         use cassie_runtime::memory::retained::{add, lookup_bytes};
         if self.lookup.get().is_some() {
@@ -150,6 +174,10 @@ impl BatchRow {
         lookup_bytes(add(self.values.len(), self.aliases.len())?, names)
     }
 
+    /// Counts backing storage needed for one more append slot.
+    ///
+    /// # Errors
+    /// Returns retained-memory accounting overflow.
     pub fn append_slot_backing_bytes(&self) -> Result<usize, CassieError> {
         if self.values.len() < self.values.capacity() {
             return Ok(0);
@@ -160,12 +188,20 @@ impl BatchRow {
         )
     }
 
+    /// Reserves a row append slot in the existing buffer.
+    ///
+    /// # Errors
+    /// Returns a resource-limit error when the allocation fails.
     pub fn reserve_append_slot(&mut self) -> Result<(), CassieError> {
         self.values.try_reserve_exact(1).map_err(|error| {
             CassieError::ResourceLimit(format!("unable to retain window output slot: {error}"))
         })
     }
 
+    /// Retains an operator-memory root for this row.
+    ///
+    /// # Errors
+    /// Returns cancellation or query-memory admission errors.
     pub fn retain_operator_memory(
         mut self,
         controls: &QueryExecutionControls,
@@ -176,6 +212,10 @@ impl BatchRow {
     }
 
     /// As [`Self::retain_operator_memory`], with controls an operator shares across its rows.
+    /// Retains a shared operator-memory root for this row.
+    ///
+    /// # Errors
+    /// Returns cancellation or query-memory admission errors.
     pub fn retain_operator_memory_shared(
         mut self,
         controls: &Arc<QueryExecutionControls>,
@@ -185,6 +225,10 @@ impl BatchRow {
         Ok(self)
     }
 
+    /// Attaches an operator-memory root to this row.
+    ///
+    /// # Errors
+    /// Returns cancellation or query-memory admission errors.
     pub fn attach_operator_memory(
         &mut self,
         controls: &QueryExecutionControls,
@@ -194,6 +238,10 @@ impl BatchRow {
     }
 
     /// As [`Self::attach_operator_memory`], with controls an operator shares across its rows.
+    /// Attaches a shared operator-memory root to this row.
+    ///
+    /// # Errors
+    /// Returns cancellation or query-memory admission errors.
     pub fn attach_operator_memory_shared(
         &mut self,
         controls: &Arc<QueryExecutionControls>,
@@ -218,6 +266,7 @@ impl BatchRow {
         self.operator_memory.clone()
     }
 
+    #[must_use]
     pub fn with_operator_memory(mut self, memory: Option<Arc<OperatorMemory>>) -> Self {
         self.operator_memory = memory;
         self

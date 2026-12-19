@@ -71,6 +71,7 @@ impl Catalog {
         use_name(selected.map(|projection| projection.collection.as_str()))
     }
 
+    #[must_use]
     pub fn materialized_projection_freshness(&self, collection: &str) -> &'static str {
         let projections = self.state.projections().read();
         let named = projections

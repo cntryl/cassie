@@ -32,13 +32,13 @@ fn should_admit_all_logical_character_padding_before_hydrating_any_element() {
     // Arrange
     let original = native();
     let target = kind(32);
-    let sizing = QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+    let sizing = QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let bytes = padding_bytes(&original, &target, &sizing).expect("padding bound");
 
     // Act
     for (budget, accepted) in [(bytes - 1, false), (bytes, true)] {
         let controls = QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: budget,
                 ..ExecutionSettings::default()
             },
@@ -77,7 +77,7 @@ fn should_admit_all_logical_character_padding_before_hydrating_any_element() {
 fn should_retain_the_logical_character_row_memory_until_release() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let origin = Arc::new(controls.reserve_query_memory(41).expect("origin owner"));
     let weak = Arc::downgrade(&origin);
     let row = BatchRow::from_projected_values(vec![("items".into(), native())])
@@ -113,7 +113,7 @@ fn should_cancel_logical_character_padding_at_the_owned_chunk_boundary() {
     // Arrange
     let cancellation = cassie_runtime::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -140,7 +140,7 @@ fn should_leave_canonical_stored_array_bytes_unchanged_when_logical_rows_are_hyd
     let stored = array.to_storage_json();
     let original = stored.clone();
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let mut value = Value::Array(SqlArray::from_storage_json(&stored).expect("stored array"));
     let mut memory = controls.reserve_query_memory(0).expect("logical owner");
 
@@ -160,7 +160,7 @@ fn should_leave_canonical_stored_array_bytes_unchanged_when_logical_rows_are_hyd
 fn should_deny_stored_character_array_expansion_before_allocating_large_padding() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 4096,
             ..ExecutionSettings::default()
         },
@@ -190,7 +190,7 @@ fn should_admit_character_array_envelope_conversion_before_native_decoding() {
     };
     let input = Value::Json(array.to_storage_json());
     let target = kind(3);
-    let sizing = QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+    let sizing = QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     for accepted in [false, true] {
         // Arrange
         let mut value = input.clone();
@@ -199,7 +199,7 @@ fn should_admit_character_array_envelope_conversion_before_native_decoding() {
         let bytes = padding_bytes(&value, &target, &sizing).expect("native envelope bound");
         let budget = if accepted { bytes } else { bytes - 1 };
         let controls = QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: budget,
                 ..ExecutionSettings::default()
             },

@@ -12,7 +12,7 @@ fn should_interrupt_the_controlled_index_namespace_lookup() {
     catalog.register_collection("postgres.public.rows", Vec::new());
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -40,7 +40,7 @@ fn should_release_controlled_namespace_name_owners_when_admission_fails() {
         query_memory_budget_bytes: 1,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
 
     // Act
     let result = catalog.index_relation_name_occupied(
@@ -62,7 +62,7 @@ fn should_release_names_when_cancelled_during_collection_snapshot() {
     catalog.register_collection("postgres.public.rows", Vec::new());
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -89,7 +89,7 @@ fn should_interrupt_while_waiting_for_a_catalog_guard() {
     let held = catalog.state.collections().write();
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -137,7 +137,7 @@ fn should_release_an_acquired_guard_when_cancelled_at_the_acquisition_boundary()
     let map = crate::state::CatalogMap::<()>::new();
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -178,7 +178,7 @@ fn should_fail_closed_for_two_materialized_owners_of_one_output() {
         catalog.register_projection_metadata(projection);
     }
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
 
     // Act
     let result = catalog.index_relation_name_occupied(
@@ -197,7 +197,7 @@ fn should_fail_closed_for_two_materialized_owners_of_one_output() {
 fn should_read_canonical_index_namespace_components_without_query_scratch() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 1,
             ..ExecutionSettings::default()
         },
@@ -220,7 +220,7 @@ fn should_read_canonical_index_namespace_components_without_query_scratch() {
 fn should_preserve_identifier_semantics_for_namespace_names_outside_the_fast_path() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let names = [
         (
             r#"db."My.Schema"."quoted""Name""#,
@@ -271,7 +271,7 @@ fn should_visit_each_ordinary_projection_once_during_an_index_namespace_check() 
         catalog.register_collection(name, vec![]);
     }
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     ORDINARY_PROJECTION_VISITS.set(0);
 
     // Act

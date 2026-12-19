@@ -72,7 +72,7 @@ impl Walk<'_> {
     /// Re-parses a stored body with the catalog's type and domain names in scope.
     fn reparse(&self, query: &str) -> Result<ParsedStatement, CassieError> {
         crate::sql::parse_statement_in_catalog(self.catalog, self.context, query)
-            .map_err(crate::app::sql_error)
+            .map_err(|error| crate::app::sql_error(&error))
     }
 
     fn child(&self) -> Self {

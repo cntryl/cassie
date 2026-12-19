@@ -17,6 +17,10 @@ struct Owned {
 #[derive(Debug, Clone)]
 pub struct RecordKey(Arc<Owned>);
 impl RecordKey {
+    /// Builds a normalized record semantic key.
+    ///
+    /// # Errors
+    /// Returns resource or record-key construction errors.
     pub fn build(
         controls: Option<&QueryExecutionControls>,
         workspace: usize,

@@ -8,7 +8,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -150,14 +150,14 @@ fn should_match_strict_number_errors_with_override_positions_against_serde() {
 fn should_admit_number_buffers_with_release_them_on_growth_failure() {
     // Arrange
     let exact = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 12,
             ..ExecutionSettings::default()
         },
         Instant::now(),
     );
     let below = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 11,
             ..ExecutionSettings::default()
         },
@@ -184,7 +184,7 @@ fn should_cancel_during_number_buffer_growth_with_release_both_owners() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

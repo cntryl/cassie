@@ -76,10 +76,18 @@ impl<T> Accounted<T> {
 pub struct AccountedVec<T>(CoreAccountedVec<T>);
 
 impl<T> AccountedVec<T> {
+    /// Creates an empty retained vector.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn try_new(controls: &QueryExecutionControls) -> Result<Self, CassieError> {
         Ok(Self(CoreAccountedVec::try_new(controls.request_memory())?))
     }
 
+    /// Appends a value with a caller-specified retained byte cost.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn try_push_with(
         &mut self,
         variable_bytes: usize,
@@ -88,6 +96,10 @@ impl<T> AccountedVec<T> {
         Ok(self.0.try_push_with(variable_bytes, build)?)
     }
 
+    /// Appends a fallible value with a caller-specified retained byte cost.
+    ///
+    /// # Errors
+    /// Returns the builder error or a resource limit or interruption error.
     pub fn try_push_with_result(
         &mut self,
         variable_bytes: usize,
@@ -96,6 +108,10 @@ impl<T> AccountedVec<T> {
         self.0.try_push_with_result(variable_bytes, build)
     }
 
+    /// Appends a clone with a caller-specified retained byte cost.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn try_push_clone(&mut self, value: &T, variable_bytes: usize) -> Result<(), CassieError>
     where
         T: Clone,
@@ -148,7 +164,7 @@ mod tests {
 
     fn controls_with_budget(query_memory_budget_bytes: usize) -> QueryExecutionControls {
         QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes,
                 ..ExecutionSettings::default()
             },

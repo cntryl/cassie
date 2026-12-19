@@ -69,7 +69,7 @@ mod tests {
         let listed = vec!["Orders".to_string(), "orders".to_string()];
 
         // Act
-        let tables = expand_truncated_tables(&listed, false, |name| name.clone(), |_| Vec::new());
+        let tables = expand_truncated_tables(&listed, false, String::clone, |_| Vec::new());
 
         // Assert
         assert_eq!(tables, Ok(vec!["Orders".to_string()]));
@@ -88,7 +88,7 @@ mod tests {
         };
 
         // Act
-        let tables = expand_truncated_tables(&listed, true, |name| name.clone(), referencing);
+        let tables = expand_truncated_tables(&listed, true, String::clone, referencing);
 
         // Assert
         assert_eq!(
@@ -110,7 +110,7 @@ mod tests {
         };
 
         // Act
-        let result = expand_truncated_tables(&listed, false, |name| name.clone(), referencing);
+        let result = expand_truncated_tables(&listed, false, String::clone, referencing);
 
         // Assert
         assert_eq!(

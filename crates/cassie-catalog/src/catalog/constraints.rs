@@ -9,6 +9,7 @@ pub type FieldConstraint =
     cassie_sql::declarations::FieldConstraint<crate::subquery_outcome::SubqueryOutcome>;
 
 /// Rebinds storage-decoded constraint syntax into the engine attachment type.
+#[must_use]
 pub fn attach_storage_constraints(
     constraints: Vec<cassie_sql::declarations::FieldConstraint<()>>,
 ) -> Vec<FieldConstraint> {

@@ -45,10 +45,12 @@ pub struct BatchRow {
 }
 
 impl BatchRow {
+    #[must_use]
     pub fn new(values: RowEntries) -> Self {
         Self::with_aliases(values, Vec::new())
     }
 
+    #[must_use]
     pub fn with_aliases(values: RowEntries, aliases: RowAliases) -> Self {
         // The name lookup is built on the first named read: many joined rows
         // are only aggregated, projected by position or dropped by a filter.
@@ -63,6 +65,7 @@ impl BatchRow {
         }
     }
 
+    #[must_use]
     pub fn from_projected_values(values: RowEntries) -> Self {
         Self {
             values,
@@ -110,6 +113,9 @@ impl BatchRow {
     }
 
     /// Existing buffers survive a move; clone estimates cover only populated slots and names.
+    ///
+    /// # Errors
+    /// Returns retained-memory accounting overflow.
     pub fn retained_buffer_spare_bytes(&self) -> Result<usize, CassieError> {
         use std::mem::size_of;
 
@@ -134,6 +140,7 @@ impl BatchRow {
             })
     }
 
+    #[must_use]
     pub fn with_outer_scope(mut self, outer_scope: Arc<Self>) -> Self {
         self.outer_scope = Some(outer_scope);
         self
@@ -171,6 +178,7 @@ impl BatchRow {
         self.query_memory.clone()
     }
 
+    #[must_use]
     pub fn with_query_memory(
         mut self,
         query_memory: Option<Arc<cassie_runtime::controls::QueryMemoryReservation>>,
@@ -179,6 +187,7 @@ impl BatchRow {
         self
     }
 
+    #[must_use]
     pub fn with_optional_data_types(mut self, data_types: Option<Arc<Vec<DataType>>>) -> Self {
         self.data_types = data_types;
         self
@@ -189,6 +198,10 @@ impl BatchRow {
         self.lookup = OnceLock::new();
     }
 
+    /// Appends a value and its alias while admitting result-slot capacity.
+    ///
+    /// # Errors
+    /// Returns a resource-limit error when alias or value slots cannot be retained.
     pub fn append_value_with_alias(
         &mut self,
         name: String,
@@ -316,6 +329,10 @@ pub trait RowAccess {
     fn entry_type(&self, _index: usize) -> Option<&DataType> {
         None
     }
+    /// Counts the largest heap cost of each declared row type.
+    ///
+    /// # Errors
+    /// Returns retained-memory accounting overflow.
     fn maximum_type_heap_bytes(&self) -> Result<usize, CassieError> {
         (0..self.entries().len()).try_fold(0, |maximum, index| {
             self.entry_type(index).map_or(Ok(maximum), |data_type| {
@@ -450,6 +467,10 @@ pub const DEFAULT_BATCH_SIZE: usize = 1024;
 pub type Batch = Vec<BatchRow>;
 
 pub trait BatchStream {
+    /// Returns the next batch or a query error.
+    ///
+    /// # Errors
+    /// Returns a query error if the stream cannot produce its next batch.
     fn next_batch(&mut self) -> Result<Option<Batch>, crate::error::QueryError>;
 }
 
@@ -458,6 +479,7 @@ pub struct VecBatchStream {
 }
 
 impl VecBatchStream {
+    #[must_use]
     pub fn new(batches: Vec<Batch>) -> Self {
         Self {
             batches: batches.into_iter(),
@@ -479,6 +501,7 @@ thread_local! {
     static LOCAL_BATCH_BUFFERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 #[cfg(any(test, feature = "test-hooks"))]
+#[must_use]
 pub fn take_local_batch_buffers() -> u64 {
     LOCAL_BATCH_BUFFERS.with(|count| count.replace(0))
 }
@@ -488,6 +511,7 @@ pub fn record_batch_buffer() {
     LOCAL_BATCH_BUFFERS.with(|count| count.set(count.get().saturating_add(1)));
 }
 
+#[must_use]
 pub fn chunk_rows(rows: Vec<BatchRow>, batch_size: usize) -> Vec<Batch> {
     let batch_size = batch_size.max(1);
     if rows.is_empty() {
@@ -513,15 +537,24 @@ pub fn chunk_rows(rows: Vec<BatchRow>, batch_size: usize) -> Vec<Batch> {
     batches
 }
 
+#[must_use]
 pub fn flatten_batches(batches: Vec<Batch>) -> Vec<BatchRow> {
     batches.into_iter().flatten().collect()
 }
 
+/// Flattens batches through a default in-memory stream.
+///
+/// # Errors
+/// Returns a query error if stream consumption fails.
 pub fn try_flatten_batches(batches: Vec<Batch>) -> Result<Vec<BatchRow>, crate::error::QueryError> {
     let mut stream = VecBatchStream::new(batches);
     collect_batch_stream(&mut stream)
 }
 
+/// Collects all rows from a batch stream.
+///
+/// # Errors
+/// Returns a query error if stream consumption fails.
 pub fn collect_batch_stream(
     stream: &mut dyn BatchStream,
 ) -> Result<Vec<BatchRow>, crate::error::QueryError> {
@@ -532,6 +565,10 @@ pub fn collect_batch_stream(
     Ok(rows)
 }
 
+/// Collects batches while retaining each page's row-memory cost.
+///
+/// # Errors
+/// Returns a query error or query-memory resource error.
 pub fn collect_batch_stream_accounted(
     stream: &mut dyn BatchStream,
     controls: &cassie_runtime::controls::QueryExecutionControls,
@@ -556,6 +593,7 @@ pub fn collect_batch_stream_accounted(
     Ok((rows, reservations))
 }
 
+#[must_use]
 pub fn slice_batches(batches: Vec<Batch>, offset: usize, limit: Option<usize>) -> Vec<Batch> {
     if batches.is_empty() {
         return batches;

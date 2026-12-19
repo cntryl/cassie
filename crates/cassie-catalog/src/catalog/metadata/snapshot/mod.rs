@@ -63,10 +63,12 @@ pub struct ControlledCatalogSnapshot {
 }
 
 impl ControlledCatalogSnapshot {
+    #[must_use]
     pub const fn catalog(&self) -> &Catalog {
         &self.catalog
     }
 
+    #[must_use]
     pub const fn accounted_bytes(&self) -> usize {
         self.memory.bytes()
     }
@@ -88,6 +90,7 @@ impl Catalog {
         self.detached_transaction_snapshot_at(self.version())
     }
 
+    #[must_use]
     pub fn detached_transaction_snapshot_at(&self, version: u64) -> Self {
         Self {
             state: self.state.detached_at(version),

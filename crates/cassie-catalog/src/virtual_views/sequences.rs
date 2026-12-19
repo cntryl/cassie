@@ -5,6 +5,7 @@ use cassie_core::types::{DataType, Value};
 
 use super::VirtualRow;
 
+#[must_use]
 pub fn information_schema_sequences_schema() -> Vec<(String, DataType)> {
     vec![
         text("sequence_catalog"),
@@ -22,6 +23,7 @@ pub fn information_schema_sequences_schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn information_schema_sequences(
     catalog: &Catalog,
     current_database: Option<&str>,
@@ -38,6 +40,7 @@ pub fn information_schema_sequences(
 }
 
 /// Blanks the `last_value` column of `pg_catalog.pg_sequences` rows.
+#[must_use]
 pub fn hide_last_value(mut rows: Vec<VirtualRow>) -> Vec<VirtualRow> {
     for (name, value) in rows.iter_mut().flatten() {
         if name == "last_value" {

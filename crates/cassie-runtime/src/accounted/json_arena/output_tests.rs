@@ -8,7 +8,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn should_admit_output_with_frame_capacity_while_forest_remains_owned() {
             query_memory_budget_bytes: limit,
             ..ExecutionSettings::default()
         };
-        let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+        let controls = QueryExecutionControls::from_limits(limits, Instant::now());
         let parsed = Document::parse_for_output("null", &controls).expect("document");
         let baseline = controls.current_query_memory_bytes();
         let blocker = controls
@@ -86,7 +86,7 @@ fn should_release_output_with_stack_when_canceled_during_key_comparison() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -118,7 +118,7 @@ fn should_release_both_output_buffers_after_real_growth_cancellation() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -150,7 +150,7 @@ fn should_release_traversal_frames_when_canceled_during_actual_stack_growth() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -179,7 +179,7 @@ fn should_release_output_when_canceled_during_actual_unicode_scan() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

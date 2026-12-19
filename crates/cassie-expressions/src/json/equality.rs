@@ -1,3 +1,4 @@
+#[must_use]
 pub fn equal(left: &str, right: &str) -> Option<bool> {
     let left = parse(left)?;
     let right = parse(right)?;

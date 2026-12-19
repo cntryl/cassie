@@ -9,6 +9,9 @@ use cassie_runtime::CassieError;
 
 /// Parses temporal SQL text while accounting for tokenizer storage and
 /// propagating the query's interruption signal through token and zone scans.
+///
+/// # Errors
+/// Returns a resource limit, interruption, or temporal input error.
 pub fn parse_text(
     kind: ExtendedType,
     text: &str,
@@ -153,7 +156,7 @@ mod tests {
 
     fn controls(budget: usize) -> QueryExecutionControls {
         QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: budget,
                 ..ExecutionSettings::default()
             },
@@ -197,7 +200,7 @@ mod tests {
         // Arrange
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             std::time::Instant::now(),
             cancellation.clone(),
         );

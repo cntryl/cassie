@@ -6,6 +6,7 @@ use crate::object_identity::normal_oid;
 use crate::virtual_views::VirtualRow;
 use cassie_core::types::{DataType, ObjectIdKind, Value};
 
+#[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
     vec![
         ("oid".to_owned(), DataType::ObjectId(ObjectIdKind::Oid)),
@@ -21,6 +22,7 @@ pub fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let mut rows = builtin_identities()
         .procs

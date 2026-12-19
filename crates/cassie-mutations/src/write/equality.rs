@@ -41,10 +41,10 @@ pub fn equality_parts<A>(expr: &Expr<A>) -> Option<(&str, &Expr<A>)> {
 /// `literal_value` evaluates the non-column operand to its JSON value, or
 /// `None` when the operand is not a constant the caller can resolve.
 #[must_use]
-pub fn column_equality<'a, A>(
-    expr: &'a Expr<A>,
+pub fn column_equality<A>(
+    expr: &Expr<A>,
     literal_value: impl FnOnce(&Expr<A>) -> Option<serde_json::Value>,
-) -> Option<(&'a str, serde_json::Value)> {
+) -> Option<(&str, serde_json::Value)> {
     let (field, literal) = equality_parts(expr)?;
     let value = literal_value(literal)?;
     (!value.is_null()).then_some((field, value))

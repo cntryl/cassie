@@ -7,7 +7,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn should_reject_json_materialization_before_parsing_when_its_bound_exceeds_budg
         query_memory_budget_bytes: 0,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
 
     // Act
     let result = parse_value(b"null", &controls);
@@ -145,7 +145,7 @@ fn should_release_json_materialization_reservation_when_canceled() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

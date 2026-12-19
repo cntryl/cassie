@@ -27,7 +27,7 @@ fn should_admit_exact_peak_with_release_array_output_owners() {
     // Arrange
     let bytes = input(b"\x01{\"x\":1,\"y\":[2,3]}");
     let generous =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let result = render(&bytes, 1, &generous).expect("measure");
     let peak = generous.peak_query_memory_bytes();
     drop(result);
@@ -35,8 +35,8 @@ fn should_admit_exact_peak_with_release_array_output_owners() {
         query_memory_budget_bytes: budget,
         ..ExecutionSettings::default()
     };
-    let exact = QueryExecutionControls::from_limits(&limits(peak), Instant::now());
-    let below = QueryExecutionControls::from_limits(&limits(peak - 1), Instant::now());
+    let exact = QueryExecutionControls::from_limits(limits(peak), Instant::now());
+    let below = QueryExecutionControls::from_limits(limits(peak - 1), Instant::now());
     // Act / Assert
     let output = render(&bytes, 1, &exact).expect("exact");
     // Assert
@@ -56,7 +56,7 @@ fn should_cancel_after_actual_array_element_validation_with_during_output_copy()
         let bytes = input(b"\x01{\"x\":[1,2]}");
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             cancellation.clone(),
         );

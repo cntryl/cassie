@@ -48,19 +48,30 @@ impl<'a> ExistsClauses<'a> {
     /// Returns whether only row existence matters, so the target list and the
     /// clauses that depend on it can be discarded.
     pub(super) fn target_is_irrelevant(&self) -> bool {
-        ExistsTargetFacts {
-            grouping_subtotal: self.has_subtotal,
-            set_operation: self.has_set,
-            having: self.having.is_some(),
-            offset: self.offset.is_some(),
-            limit: limit_shape(self.limit),
-            projection_changes_row_count: self.projection.iter().any(item_changes_row_count),
-            order_has_aggregate: self
-                .order
-                .iter()
-                .any(|order| crate::sql::functions::contains_aggregate(&order.expr)),
+        let mut facts = ExistsTargetFacts::plain().with_limit(limit_shape(self.limit));
+        if self.has_subtotal {
+            facts = facts.with_grouping_subtotal();
         }
-        .target_is_irrelevant()
+        if self.has_set {
+            facts = facts.with_set_operation();
+        }
+        if self.having.is_some() {
+            facts = facts.with_having();
+        }
+        if self.offset.is_some() {
+            facts = facts.with_offset();
+        }
+        if self.projection.iter().any(item_changes_row_count) {
+            facts = facts.with_projection_changes_row_count();
+        }
+        if self
+            .order
+            .iter()
+            .any(|order| crate::sql::functions::contains_aggregate(&order.expr))
+        {
+            facts = facts.with_order_has_aggregate();
+        }
+        facts.target_is_irrelevant()
     }
 }
 

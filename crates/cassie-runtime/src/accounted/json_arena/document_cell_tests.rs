@@ -5,7 +5,7 @@ use crate::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn should_release_partial_clone_after_actual_copy_cancellation() {
     // Arrange
     let cancel = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancel.clone(),
     );
@@ -132,7 +132,7 @@ fn should_enforce_measured_source_clone_overlap_budget() {
                 query_timeout_ms: 0,
                 ..ExecutionSettings::default()
             };
-            let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+            let controls = QueryExecutionControls::from_limits(limits, Instant::now());
             let cell = Cell::parse(&source, Identity::Json, &controls).expect("source");
             let clones = (0..15)
                 .map(|_| cell.try_clone(&controls).expect("clone"))
@@ -183,7 +183,7 @@ fn should_release_all_owners_after_actual_raw_copy_cancellation() {
     // Arrange
     let cancel = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancel.clone(),
     );
@@ -219,7 +219,7 @@ fn should_enforce_measured_cell_creation_overlap_budget() {
                 query_timeout_ms: 0,
                 ..ExecutionSettings::default()
             };
-            let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+            let controls = QueryExecutionControls::from_limits(limits, Instant::now());
             let result = Cell::parse(source, Identity::Jsonb, &controls);
             let accepted = result.is_ok();
             drop(result);

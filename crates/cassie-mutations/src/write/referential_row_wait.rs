@@ -176,7 +176,7 @@ impl ReferenceProof {
                         .check
                         .as_ref()
                         .and_then(|check| check.bound_expression.as_deref())
-                        .is_some_and(|expression| uses_live_catalog(expression))
+                        .is_some_and(&uses_live_catalog)
                 }) || catalog
                     .get_schema(&probe.table)
                     .is_some_and(|schema| schema.fields.iter().any(|field| field.domain.is_some()));

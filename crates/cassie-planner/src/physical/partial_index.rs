@@ -51,6 +51,7 @@ fn without_conjunct<A: Clone + std::fmt::Debug>(
     })
 }
 
+#[must_use]
 pub fn access_plan<'a, A: Clone + std::fmt::Debug>(
     plan: &'a LogicalPlan<A>,
     index: &IndexMeta,

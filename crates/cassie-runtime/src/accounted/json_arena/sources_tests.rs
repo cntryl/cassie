@@ -8,7 +8,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn should_preserve_sources_when_canceled_during_frame_migration() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -155,7 +155,7 @@ fn should_admit_old_with_new_frame_directories_before_growth() {
             query_memory_budget_bytes: limit,
             ..ExecutionSettings::default()
         };
-        let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+        let controls = QueryExecutionControls::from_limits(limits, Instant::now());
         let mut sources = SourceStack::from_str("root", &controls).expect("root");
         for _ in 0..3 {
             let mut cursor = Cursor::from_str("\"x\"", &controls);

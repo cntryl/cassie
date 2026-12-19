@@ -6,6 +6,7 @@ use cassie_core::types::typed::TypedValue;
 use cassie_core::types::{DataType, Value};
 
 /// The column layout of `pg_catalog.pg_timezone_names`, if it is that relation.
+#[must_use]
 pub fn schema_factory(name: &str) -> Option<super::SchemaFactory> {
     if name == "pg_catalog.pg_timezone_names" {
         Some(|| {
@@ -27,6 +28,7 @@ pub fn schema_factory(name: &str) -> Option<super::SchemaFactory> {
 }
 
 /// The rows of `pg_catalog.pg_timezone_names` at the current instant.
+#[must_use]
 pub fn rows(name: &str) -> Option<Vec<VirtualRow>> {
     if name != "pg_catalog.pg_timezone_names" {
         return None;

@@ -6,7 +6,7 @@ use cassie_core::types::Value;
 use cassie_runtime::controls::ExecutionSettings;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), std::time::Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), std::time::Instant::now())
 }
 
 #[test]

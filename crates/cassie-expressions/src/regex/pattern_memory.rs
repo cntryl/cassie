@@ -18,8 +18,15 @@ pub struct Writer {
 
 impl Writer {
     /// Returns the number of bytes written so far.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.text.len()
+    }
+
+    /// Reports whether no pattern text has been written.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
     }
 
     /// Appends text, admitting the growth first.
@@ -115,11 +122,13 @@ impl PatternText {
     }
 
     /// Returns the pattern text.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.text
     }
 
     /// Splits the text from its memory reservation.
+    #[must_use]
     pub fn into_parts(self) -> (String, Option<QueryMemoryReservation>) {
         (self.text, self.memory)
     }
@@ -136,7 +145,7 @@ pub fn reserve(
 ) -> Result<Option<QueryMemoryReservation>, CassieError> {
     check_interruption(controls)?;
     controls
-        .map(|controls| controls.reserve_query_memory(bytes).map_err(Into::into))
+        .map(|controls| controls.reserve_query_memory(bytes))
         .transpose()
 }
 
@@ -172,7 +181,7 @@ mod tests {
             query_memory_budget_bytes: 7,
             ..cassie_runtime::controls::ExecutionSettings::default()
         };
-        let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+        let controls = QueryExecutionControls::from_limits(limits, std::time::Instant::now());
         let original = PatternText::copy("abc", Some(&controls)).expect("original admitted text");
 
         // Act
@@ -200,7 +209,7 @@ mod tests {
             query_memory_budget_bytes: 3,
             ..cassie_runtime::controls::ExecutionSettings::default()
         };
-        let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+        let controls = QueryExecutionControls::from_limits(limits, std::time::Instant::now());
 
         // Act
         let result = PatternText::build(3, Some(&controls), |writer| writer.push_str("four"));

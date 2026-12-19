@@ -15,7 +15,7 @@ fn should_match_owned_json_value_parse_with_retain_its_reservation() {
         "null",
     ];
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     // Act / Assert
     for text in inputs {
         let expected: serde_json::Value = serde_json::from_str(text).expect("original");
@@ -32,7 +32,7 @@ fn should_match_owned_json_value_parse_with_retain_its_reservation() {
 fn should_reject_invalid_json_with_utf8_without_retaining_memory() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let cases: &[&[u8]] = &[
         b"",
         b"\x7b",
@@ -58,7 +58,7 @@ fn should_admit_owned_json_at_exact_budget_with_deny_below() {
         query_memory_budget_bytes: needed,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     // Act
     let owned = super::parse(input, &controls).expect("exact");
     // Assert
@@ -69,7 +69,7 @@ fn should_admit_owned_json_at_exact_budget_with_deny_below() {
         query_memory_budget_bytes: needed - 1,
         ..ExecutionSettings::default()
     };
-    let denied = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let denied = QueryExecutionControls::from_limits(limits, Instant::now());
     assert!(matches!(
         super::parse(input, &denied),
         Err(super::ParseError::Controlled(
@@ -85,7 +85,7 @@ fn should_interrupt_owned_json_during_actual_reader_consumption() {
     let input = format!("\"{}\"", "a".repeat(2048));
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -114,7 +114,7 @@ fn should_report_cancellation_observed_while_serde_unwinds_a_prior_visitor_error
     assert_eq!(expected.classify(), serde_json::error::Category::Data);
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -138,7 +138,7 @@ fn should_validate_utf8_across_checked_input_boundaries() {
     let text = format!("\"{}é\"", "a".repeat(4094));
     let expected: serde_json::Value = serde_json::from_str(&text).expect("original");
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     // Act
     let owned = super::parse(text.as_bytes(), &controls).expect("valid UTF-8");
     // Assert
@@ -155,7 +155,7 @@ fn should_retain_json_error_owner_with_match_serde_diagnostic() {
         .expect_err("invalid")
         .to_string();
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     // Act
     let error = super::parse(text.as_bytes(), &controls).expect_err("invalid");
     // Assert
@@ -182,7 +182,7 @@ fn should_match_serde_private_keys_with_exponent_normalization() {
         "\u{7b}\"$serde_json::private::RawValue\":\"{\", \"other\": }",
     ];
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     // Act / Assert
     for text in inputs {
         let expected = serde_json::from_str::<serde_json::Value>(text);

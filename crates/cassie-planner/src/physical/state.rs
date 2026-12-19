@@ -20,6 +20,7 @@ pub enum ReadAccessPath {
 }
 
 impl ReadAccessPath {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
@@ -47,6 +48,7 @@ pub enum PaginationStrategy {
 }
 
 impl PaginationStrategy {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::None => "none",
@@ -68,6 +70,7 @@ pub enum TopKMode {
 }
 
 impl TopKMode {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::None => "none",
@@ -89,6 +92,7 @@ pub enum ProjectionShape {
 }
 
 impl ProjectionShape {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
@@ -114,6 +118,7 @@ pub enum EarlyStopMode {
 }
 
 impl EarlyStopMode {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::None => "none",

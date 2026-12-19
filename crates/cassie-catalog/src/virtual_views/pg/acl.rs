@@ -6,6 +6,7 @@ use crate::object_identity::quote_identifier;
 use cassie_core::types::Value;
 use std::collections::HashMap;
 
+#[must_use]
 pub fn schema_acl(catalog: &Catalog, current_database: Option<&str>, schema: &str) -> Value {
     let Some(database_name) = current_database else {
         return Value::Null;
@@ -28,6 +29,7 @@ pub fn schema_acl(catalog: &Catalog, current_database: Option<&str>, schema: &st
     )
 }
 
+#[must_use]
 pub fn table_acl(
     catalog: &Catalog,
     current_database: Option<&str>,

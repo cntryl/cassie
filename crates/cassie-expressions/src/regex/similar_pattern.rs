@@ -198,8 +198,8 @@ mod tests {
             query_memory_budget_bytes: bytes,
             ..cassie_runtime::controls::ExecutionSettings::default()
         };
-        let below = QueryExecutionControls::from_limits(&limits(9), std::time::Instant::now());
-        let exact = QueryExecutionControls::from_limits(&limits(10), std::time::Instant::now());
+        let below = QueryExecutionControls::from_limits(limits(9), std::time::Instant::now());
+        let exact = QueryExecutionControls::from_limits(limits(10), std::time::Instant::now());
 
         // Act
         let rejected = evaluate(&arguments, Some(&below));

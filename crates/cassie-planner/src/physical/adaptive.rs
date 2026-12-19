@@ -40,6 +40,7 @@ pub struct AdaptiveExecutionLimits {
     pub min_confidence_bps: u16,
 }
 
+#[must_use]
 pub fn select_adaptive_read_operator(
     selection: &ReadOperatorSelection,
     operator_selected_index: Option<String>,

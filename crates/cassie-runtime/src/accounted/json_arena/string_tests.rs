@@ -8,7 +8,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -72,14 +72,14 @@ fn should_match_value_string_error_kinds_with_consumed_positions() {
 fn should_admit_string_capacity_with_release_on_denial() {
     // Arrange
     let exact = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 4,
             ..ExecutionSettings::default()
         },
         Instant::now(),
     );
     let below = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 3,
             ..ExecutionSettings::default()
         },
@@ -107,7 +107,7 @@ fn should_release_partial_string_after_actual_copy_cancellation() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -129,7 +129,7 @@ fn should_observe_cancellation_before_inspecting_a_string_token() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -157,7 +157,7 @@ fn should_release_both_string_owners_when_canceled_during_buffer_growth() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -185,14 +185,14 @@ fn should_release_both_string_owners_when_canceled_during_buffer_growth() {
 fn should_admit_both_string_buffers_during_growth() {
     // Arrange
     let exact = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 12,
             ..ExecutionSettings::default()
         },
         Instant::now(),
     );
     let below = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 11,
             ..ExecutionSettings::default()
         },

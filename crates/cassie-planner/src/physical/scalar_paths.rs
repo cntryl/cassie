@@ -57,6 +57,7 @@ impl FieldConstraintShape {
 /// `not_null_fields`, the canonical keys of NOT NULL or primary key columns),
 /// or when the single unproven key is the leading ORDER BY key with NULLs
 /// sorting last under a LIMIT, reported as `ScalarIndexNullKeys::SortAfterLimit`.
+#[must_use]
 pub fn scalar_index_plan_shape<A: Clone + std::fmt::Debug>(
     plan: &LogicalPlan<A>,
     index: &IndexMeta,

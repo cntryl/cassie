@@ -103,7 +103,7 @@ mod tests {
     fn should_keep_index_name_snapshot_admitted_until_its_owner_drops() {
         // Arrange
         let controls =
-            QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+            QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
         let mut names = Snapshot::new(Some(&controls)).expect("owner");
 
         // Act
@@ -128,7 +128,7 @@ mod tests {
             query_memory_budget_bytes: 1,
             ..ExecutionSettings::default()
         };
-        let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+        let controls = QueryExecutionControls::from_limits(limits, Instant::now());
         let mut names = Snapshot::new(Some(&controls)).expect("owner");
 
         // Act

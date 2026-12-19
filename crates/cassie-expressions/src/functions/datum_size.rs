@@ -19,6 +19,9 @@ pub fn is_column_size(name: &str) -> bool {
 }
 
 /// Classifies the datum-size layout of a size-function argument.
+///
+/// # Errors
+/// Returns a Cassie resource or type error when the layout cannot be selected safely.
 pub fn datum_size_kind<A>(expression: &Expr<A>) -> Result<DatumSizeKind, CassieError> {
     // These casts lack the selected datum layout or can expand before the
     // observer. Reject them before constant planning or argument evaluation.

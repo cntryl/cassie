@@ -107,6 +107,7 @@ pub enum FunctionInputSignature {
 }
 
 impl FunctionInputSignature {
+    #[must_use]
     pub fn argument_oid(self, index: usize) -> Option<i32> {
         match self {
             Self::Positional(oids) => oids.get(index).copied(),

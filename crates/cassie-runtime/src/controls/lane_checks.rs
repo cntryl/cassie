@@ -21,6 +21,7 @@ thread_local! {
 impl QueryExecutionControls {
     /// Whether an operator loop at lane reads the deadline.
     #[inline]
+    #[must_use]
     pub fn deadline_due(&self, lane: usize) -> bool {
         crate::request::deadline_due(lane, self.test_pause_configured())
     }
@@ -52,11 +53,13 @@ impl QueryExecutionControls {
     /// Whether any phase has canceled this request. This avoids a phase check
     /// while the shared cancellation signal remains false.
     #[inline]
+    #[must_use]
     pub fn cancellation_signaled(&self) -> bool {
         self.cancellation.0.is_canceled()
     }
 
     /// Whether aggregate input retention has an active test pause.
+    #[must_use]
     pub fn aggregate_pause_configured(&self) -> bool {
         self.cancellation.3.is_some()
     }
@@ -73,6 +76,7 @@ impl QueryExecutionControls {
 
     /// Deadline clock reads on this thread so far.
     #[cfg(test)]
+    #[must_use]
     pub fn deadline_reads() -> usize {
         DEADLINE_READS.get()
     }

@@ -5,7 +5,7 @@ use crate::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls(cancel: QueryCancellationHandle) -> QueryExecutionControls {
-    QueryExecutionControls::with_cancellation(&ExecutionSettings::default(), Instant::now(), cancel)
+    QueryExecutionControls::with_cancellation(ExecutionSettings::default(), Instant::now(), cancel)
 }
 
 #[test]

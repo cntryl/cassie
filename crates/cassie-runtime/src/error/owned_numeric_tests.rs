@@ -5,7 +5,7 @@ use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: budget,
             ..ExecutionSettings::default()
         },
@@ -82,7 +82,7 @@ fn should_release_owned_numeric_diagnostic_when_canceled_during_copy() {
     // Arrange
     let cancellation = crate::controls::QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

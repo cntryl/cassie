@@ -15,7 +15,7 @@ impl Hash for Collision {
 fn should_preserve_ordered_output_for_colliding_semantic_records() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         std::time::Instant::now(),
     );
     let mut records = KeyedMap::new(Some(&controls)).expect("index admission");
@@ -48,7 +48,7 @@ fn should_preserve_ordered_output_for_colliding_semantic_records() {
 fn should_retain_a_jsonb_record_lease_until_the_last_index_owner_retires() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         std::time::Instant::now(),
     );
     let key =
@@ -79,7 +79,7 @@ fn should_reject_index_growth_before_retaining_a_partial_record() {
         query_memory_budget_bytes: 1,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, std::time::Instant::now());
     let mut records = KeyedMap::new(Some(&controls)).expect("empty index");
 
     // Act
@@ -108,7 +108,7 @@ fn should_preadmit_the_entire_collision_build_at_the_exact_limit() {
             query_memory_budget_bytes: budget,
             ..ExecutionSettings::default()
         };
-        let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+        let controls = QueryExecutionControls::from_limits(limits, std::time::Instant::now());
         let result = KeyedMap::with_prepaid_capacity(&controls, 3).and_then(|mut records| {
             for key in 0..3 {
                 records.insert(Collision(key), key)?;
@@ -162,7 +162,7 @@ fn should_cover_observed_prepaid_arena_capacity() {
                 query_memory_budget_bytes: required,
                 ..ExecutionSettings::default()
             };
-            let controls = QueryExecutionControls::from_limits(&limits, std::time::Instant::now());
+            let controls = QueryExecutionControls::from_limits(limits, std::time::Instant::now());
             let mut records =
                 KeyedMap::with_prepaid_capacity(&controls, count).expect("full admission");
 
@@ -219,7 +219,7 @@ fn should_keep_every_survivor_reachable_after_removing_from_a_chain() {
 fn should_index_distinct_fingerprints_in_one_accounted_arena() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         std::time::Instant::now(),
     );
     let mut records = KeyedMap::new(Some(&controls)).expect("index admission");
@@ -261,7 +261,7 @@ fn should_index_distinct_fingerprints_in_one_accounted_arena() {
 fn should_address_a_record_by_its_stable_position() {
     // Arrange
     let controls = QueryExecutionControls::from_limits(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         std::time::Instant::now(),
     );
     let mut records = KeyedMap::new(Some(&controls)).expect("index admission");

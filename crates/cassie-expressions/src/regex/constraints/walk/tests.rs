@@ -111,7 +111,7 @@ fn should_cancel_constraint_work_after_interpreter_progress() {
         if steps == 32 {
             cancellation.cancel();
         }
-        controls.check_interruption().map_err(CassieError::from)
+        controls.check_interruption()
     };
 
     // Act

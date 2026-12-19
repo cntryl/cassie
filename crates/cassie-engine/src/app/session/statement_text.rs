@@ -20,7 +20,7 @@ impl CassieSession {
         controls: &QueryExecutionControls,
     ) -> Result<Self, CassieError> {
         controls.check_interruption()?;
-        crate::sql::parser::preflight_sql(sql).map_err(crate::app::sql_error)?;
+        crate::sql::parser::preflight_sql(sql).map_err(|error| crate::app::sql_error(&error))?;
         let memory = controls.reserve_query_memory(
             sql.len()
                 .checked_add(self.user.len())

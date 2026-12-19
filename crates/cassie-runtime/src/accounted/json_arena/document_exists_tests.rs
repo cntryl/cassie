@@ -9,7 +9,7 @@ fn should_release_value_arena_after_actual_parse_cancellation() {
     // Arrange
     let cancel = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancel.clone(),
     );
@@ -30,7 +30,7 @@ fn should_release_value_arena_after_actual_element_lookup_cancellation() {
     // Arrange
     let cancel = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancel.clone(),
     );
@@ -59,7 +59,7 @@ fn should_enforce_the_measured_value_arena_overlap_budget() {
     // Arrange
     let document = r#"{"a":["first","second"],"b":"payload"}"#;
     let baseline =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let value = parse(document, &baseline)
         .expect("parse")
         .expect("document");
@@ -75,7 +75,7 @@ fn should_enforce_the_measured_value_arena_overlap_budget() {
             query_timeout_ms: 0,
             ..ExecutionSettings::default()
         };
-        let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+        let controls = QueryExecutionControls::from_limits(limits, Instant::now());
         let result = parse(document, &controls);
         assert_eq!(result.is_ok(), succeeds);
         drop(result);

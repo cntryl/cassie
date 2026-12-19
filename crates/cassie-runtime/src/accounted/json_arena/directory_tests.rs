@@ -8,7 +8,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 fn value(number: usize, controls: &QueryExecutionControls) -> Accounted<usize> {
@@ -107,7 +107,7 @@ fn should_preserve_items_when_directory_growth_is_denied() {
         query_memory_budget_bytes: bytes,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     let mut directory = Directory::new(&controls).expect("directory");
     for number in 0..4 {
         directory.push(value(number, &controls)).expect("push");
@@ -133,7 +133,7 @@ fn should_keep_both_sides_owned_after_actual_mid_move_cancellation() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

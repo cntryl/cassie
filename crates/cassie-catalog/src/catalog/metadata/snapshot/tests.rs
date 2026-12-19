@@ -13,7 +13,7 @@ use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: budget,
             query_timeout_ms: 0,
             ..ExecutionSettings::default()
@@ -139,7 +139,7 @@ fn should_retire_partial_catalog_snapshot_ownership_when_capture_is_canceled() {
     let source = catalog();
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: usize::MAX,
             query_timeout_ms: 0,
             ..ExecutionSettings::default()
@@ -175,7 +175,7 @@ fn should_check_cancellation_while_waiting_for_catalog_read_guards() {
     let cancellation = QueryCancellationHandle::new();
     let earlier_guards_released = Cell::new(false);
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

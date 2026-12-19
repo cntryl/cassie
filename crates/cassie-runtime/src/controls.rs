@@ -4,8 +4,6 @@
 mod execution;
 mod execution_control;
 mod lane_checks;
-#[cfg(test)]
-mod lane_checks_tests;
 mod partial_explain;
 pub mod scan_control;
 mod settings;

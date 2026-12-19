@@ -560,6 +560,7 @@ impl<'a> ObjectScope<'a> {
         catalog_role_oid(&role)
     }
 
+    #[must_use]
     pub fn role_name(&self, oid: u32) -> Option<String> {
         self.catalog
             .list_roles()
@@ -569,6 +570,7 @@ impl<'a> ObjectScope<'a> {
     }
 }
 
+#[must_use]
 pub fn catalog_role_oid(role: &crate::catalog::RoleMeta) -> Option<u32> {
     if role.is_admin && role.object_id == 0 {
         Some(BOOTSTRAP_ROLE_OID)

@@ -14,6 +14,7 @@ pub struct CopyTestPause {
 }
 
 impl CopyTestPause {
+    #[must_use]
     pub fn new() -> (Self, Receiver<usize>, SyncSender<()>) {
         let (staged_tx, staged_rx) = mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = mpsc::sync_channel(1);
@@ -27,6 +28,13 @@ impl CopyTestPause {
         )
     }
 
+    /// Signals the COPY test observer and waits for it to resume.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
+    ///
+    /// # Panics
+    /// Panics if the test-pause mutex is poisoned.
     pub fn reach(&self, ordinal: usize) -> Result<(), CassieError> {
         if !self.armed.swap(false, Ordering::AcqRel) {
             return Ok(());
@@ -122,7 +130,7 @@ mod tests {
         let pause = Arc::new(pause);
         owned.attach_copy_test_pause(Arc::clone(&pause));
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             owned,
         );
@@ -158,12 +166,12 @@ mod tests {
         let (pause, staged, resume) = CopyTestPause::new();
         owned.attach_copy_test_pause(Arc::new(pause));
         let owned_controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             owned,
         );
         let unrelated =
-            QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+            QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
 
         // Act
         let unrelated_result = unrelated.copy_row_staged(1);
@@ -197,7 +205,7 @@ mod tests {
         let mut owned = QueryCancellationHandle::new();
         let pause_guard = owned.pause_after_copy_row_staged();
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             owned,
         );

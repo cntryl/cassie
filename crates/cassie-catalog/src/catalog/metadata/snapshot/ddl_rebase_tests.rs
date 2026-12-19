@@ -8,7 +8,7 @@ use cassie_runtime::controls::ExecutionSettings;
 use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 fn owner() -> DatabaseMeta {

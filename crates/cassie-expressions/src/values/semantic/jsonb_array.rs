@@ -19,6 +19,10 @@ struct Owned {
 #[derive(Debug, Clone)]
 pub struct JsonbArrayKey(Arc<Owned>);
 impl JsonbArrayKey {
+    /// Builds a JSONB-array semantic key from a SQL array.
+    ///
+    /// # Errors
+    /// Returns resource, element-key, or interruption errors.
     pub fn build(
         array: &SqlArray,
         controls: Option<&QueryExecutionControls>,

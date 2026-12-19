@@ -3,6 +3,7 @@
 
 /// The `pg_type.oid` of an enum column type (its array type for an enum array
 /// column), or `None` for any other type.
+#[must_use]
 pub fn enum_column_type_oid(data_type: &cassie_core::types::DataType) -> Option<i64> {
     use cassie_core::types::DataType;
     match data_type {

@@ -12,14 +12,14 @@ pub enum Kind {
     TimestampTz,
 }
 
-/// A resolved generate_series overload.
+/// A resolved `generate_series` overload.
 pub struct Signature {
     pub kind: Kind,
     pub inputs: Vec<DataType>,
     pub output: DataType,
 }
 
-/// Resolves the generate_series overload for a function call.
+/// Resolves the `generate_series` overload for a function call.
 ///
 /// # Errors
 ///
@@ -42,7 +42,7 @@ pub fn resolve<A>(
     resolve_types(&types)
 }
 
-/// Resolves the generate_series overload for already-typed arguments.
+/// Resolves the `generate_series` overload for already-typed arguments.
 ///
 /// # Errors
 ///
@@ -139,7 +139,7 @@ pub fn resolve_types(types: &[Option<DataType>]) -> Result<Signature, CassieErro
     })
 }
 
-/// Returns the error reported for an undefined generate_series overload.
+/// Returns the error reported for an undefined `generate_series` overload.
 #[must_use]
 pub fn undefined() -> CassieError {
     CassieError::Execution("function generate_series(...) does not exist".into())

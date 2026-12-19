@@ -40,6 +40,7 @@ impl Catalog {
         constraint.heap_bytes(&super::SnapshotCaptureControls(controls))
     }
 
+    #[must_use]
     pub fn shares_row_constraint_store(&self, other: &Self) -> bool {
         self.state
             .objects()

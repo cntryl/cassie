@@ -8,7 +8,7 @@ use std::time::Instant;
 fn should_match_serde_compact_output_for_nested_values_with_all_escapes() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let controls_text: String = (0_u8..=31).map(char::from).collect();
     let numbers: serde_json::Value =
         serde_json::from_str("[0,-0,1.00,1e200,123456789012345678901234567890.125]")
@@ -39,7 +39,7 @@ fn should_cancel_after_scanning_a_real_unescaped_string_chunk() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -65,7 +65,7 @@ fn should_cancel_after_copying_a_real_number_chunk() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -92,7 +92,7 @@ fn should_release_both_output_buffers_after_cancellation_during_growth_copy() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -128,7 +128,7 @@ fn should_release_frame_owners_after_cancellation_during_replacement_move() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -169,14 +169,14 @@ fn should_preserve_deep_output_with_enforce_measured_budget_boundary() {
     }
     let expected = value.to_string();
     let baseline =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     drop(serialize(&value, &baseline).expect("measure output"));
     let required = baseline.peak_query_memory_bytes();
     assert!(required > 0);
 
     for (budget, accepted) in [(required - 1, false), (required, true)] {
         let controls = QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: budget,
                 ..ExecutionSettings::default()
             },
@@ -200,7 +200,7 @@ fn should_preserve_deep_output_with_enforce_measured_budget_boundary() {
 fn should_count_exact_compact_bytes_for_nested_values_with_all_escapes() {
     // Arrange
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     let escapes: String = (0_u8..=31).map(char::from).collect();
     let numbers: serde_json::Value =
         serde_json::from_str("[1.00,1E200,123456789012345678901234567890.125]").expect("numbers");
@@ -228,7 +228,7 @@ fn should_cancel_during_a_real_counted_string_scan() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -258,14 +258,14 @@ fn should_enforce_counting_frame_budget_without_allocating_output() {
     }
     let expected = value.to_string().len();
     let baseline =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     assert_eq!(count(&value, &baseline).expect("measure"), expected);
     let required = baseline.peak_query_memory_bytes();
     assert!(required > 0);
 
     for (budget, accepted) in [(required - 1, false), (required, true)] {
         let controls = QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: budget,
                 ..ExecutionSettings::default()
             },

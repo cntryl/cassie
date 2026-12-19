@@ -16,6 +16,7 @@ pub struct AnalyticalOutputSchema {
 }
 
 impl AnalyticalOutputSchema {
+    #[must_use]
     pub fn collection(&self) -> &str {
         &self.schema.collection
     }
@@ -45,6 +46,9 @@ impl Catalog {
     /// Admits the existing catalog schema once its exact internal key and fields match
     /// the physical descriptor in the statement snapshot. Named type metadata remains
     /// catalog-owned; the query owns and charges the normal controlled schema clone.
+    ///
+    /// # Errors
+    /// Returns interruption or resource-limit errors while admitting the controlled clone.
     pub fn admit_analytical_output_schema<'a>(
         &self,
         collection: &str,
@@ -106,6 +110,7 @@ impl Catalog {
         })
     }
 
+    #[must_use]
     pub fn contains_declared_stored_field(&self, collection: &str, field: &str) -> bool {
         self.inspect_collection_schema(collection, |schema| {
             schema.fields.iter().any(|entry| entry.name == field)
@@ -135,6 +140,10 @@ impl Catalog {
             .map(inspect)
     }
 
+    /// Clones a collection schema under query accounting controls.
+    ///
+    /// # Errors
+    /// Returns interruption or resource-limit errors while admitting the clone.
     pub fn clone_schema_with_controls(
         &self,
         collection: &str,

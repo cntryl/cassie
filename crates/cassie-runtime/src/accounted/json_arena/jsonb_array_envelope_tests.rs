@@ -8,7 +8,7 @@ use crate::CassieError;
 
 fn controls(limit: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: limit,
             ..ExecutionSettings::default()
         },
@@ -117,7 +117,7 @@ fn should_admit_range_directory_exactly_with_cancel_after_real_element_validatio
     let denied = controls(exact - 1);
     let cancellation = QueryCancellationHandle::new();
     let canceled = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

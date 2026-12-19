@@ -2,6 +2,7 @@ use super::VirtualRow;
 use crate::catalog::{local_name, relation_belongs_to_database, relation_schema_name, Catalog};
 use cassie_core::types::{DataType, Value};
 
+#[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
     vec![
         text("schemaname"),
@@ -11,6 +12,7 @@ pub fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn rows(catalog: &Catalog, current_database: Option<&str>) -> Vec<VirtualRow> {
     let mut rows = catalog
         .list_collections_canonical()

@@ -17,6 +17,10 @@ pub use cassie_sql::catalog_declarations::{
 /// Engine error and catalog identity operations kept outside the SQL crate.
 pub trait EngineIndexMetaExt {
     #[cfg(test)]
+    /// Captures the index reservation identity used by test hooks.
+    ///
+    /// # Errors
+    /// Returns a catalog or resource accounting error.
     fn reservation_identity(&self) -> Result<ReservationIdentity<'_>, cassie_runtime::CassieError>;
     fn unique_violation(&self, collection: &str) -> cassie_runtime::CassieError;
 }

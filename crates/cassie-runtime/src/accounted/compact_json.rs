@@ -15,11 +15,13 @@ pub struct OwnedJsonText {
 
 impl OwnedJsonText {
     #[doc(hidden)]
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.text
     }
 
     #[doc(hidden)]
+    #[must_use]
     pub fn into_parts(self) -> (String, QueryMemoryReservation) {
         (self.text, self.memory)
     }
@@ -109,6 +111,10 @@ pub struct Sink<'a> {
 }
 
 impl<'a> Sink<'a> {
+    /// Creates an output sink using the arena's query controls.
+    ///
+    /// # Errors
+    /// Returns a resource limit or interruption error.
     pub fn for_arena(controls: &'a QueryExecutionControls) -> Result<Self, CassieError> {
         Ok(Self {
             text: String::new(),
@@ -118,6 +124,7 @@ impl<'a> Sink<'a> {
         })
     }
 
+    #[must_use]
     pub fn finish_output(self) -> OwnedJsonText {
         OwnedJsonText {
             text: self.text,
@@ -125,6 +132,10 @@ impl<'a> Sink<'a> {
         }
     }
 
+    /// Writes text to the counted or allocated output sink.
+    ///
+    /// # Errors
+    /// Returns an interruption or retained-capacity error.
     pub fn write(
         &mut self,
         text: &str,
@@ -159,6 +170,10 @@ impl<'a> Sink<'a> {
         copy_chunks(&mut self.text, text, self.controls, progress)
     }
 
+    /// Writes a JSON-quoted string to the sink.
+    ///
+    /// # Errors
+    /// Returns an interruption or retained-capacity error.
     pub fn quoted(
         &mut self,
         text: &str,
@@ -241,6 +256,10 @@ fn overflow() -> CassieError {
     CassieError::ResourceLimit("compact JSON output exceeded its admitted capacity".into())
 }
 
+/// Serializes JSON text under query controls.
+///
+/// # Errors
+/// Returns interruption or retained-output capacity errors.
 pub fn serialize(
     value: &serde_json::Value,
     controls: &QueryExecutionControls,
@@ -248,6 +267,10 @@ pub fn serialize(
     serialize_observing(value, controls, |_| {})
 }
 
+/// Serializes JSON text while reporting progress.
+///
+/// # Errors
+/// Returns interruption or retained-output capacity errors.
 pub fn serialize_observing(
     value: &serde_json::Value,
     controls: &QueryExecutionControls,
@@ -260,6 +283,10 @@ pub fn serialize_observing(
     })
 }
 
+/// Counts serialized JSON text under query controls.
+///
+/// # Errors
+/// Returns interruption or retained-output capacity errors.
 pub fn count(
     value: &serde_json::Value,
     controls: &QueryExecutionControls,
@@ -267,6 +294,13 @@ pub fn count(
     count_observing(value, controls, |_| {})
 }
 
+/// Counts serialized JSON text while reporting progress.
+///
+/// # Errors
+/// Returns interruption or retained-output capacity errors.
+///
+/// # Panics
+/// Panics only if the counting sink cannot record its completed count.
 pub fn count_observing(
     value: &serde_json::Value,
     controls: &QueryExecutionControls,

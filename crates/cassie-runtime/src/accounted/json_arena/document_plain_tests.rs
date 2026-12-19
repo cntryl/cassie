@@ -5,7 +5,7 @@ use crate::controls::QueryExecutionControls;
 use std::time::Instant;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn should_release_plain_object_arena_after_actual_frame_cancellation() {
     // Arrange
     let cancel = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancel.clone(),
     );
@@ -149,7 +149,7 @@ fn should_enforce_measured_plain_parse_owner_overlap_budget() {
                 query_timeout_ms: 0,
                 ..ExecutionSettings::default()
             };
-            let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+            let controls = QueryExecutionControls::from_limits(limits, Instant::now());
             let result = Document::parse_plain(input, &controls);
             let accepted = result.is_ok();
             drop(result);

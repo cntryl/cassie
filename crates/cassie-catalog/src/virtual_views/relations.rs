@@ -5,6 +5,7 @@ use crate::catalog::{
 };
 use cassie_core::types::{DataType, Value};
 
+#[must_use]
 pub fn schema_factory(name: &str) -> Option<crate::virtual_views::SchemaFactory> {
     match name {
         "pg_catalog.pg_tables" => Some(|| {
@@ -69,6 +70,7 @@ pub fn schema_factory(name: &str) -> Option<crate::virtual_views::SchemaFactory>
     }
 }
 
+#[must_use]
 pub fn rows(catalog: &Catalog, name: &str, database: Option<&str>) -> Option<Vec<VirtualRow>> {
     let mut rows = match name {
         "pg_catalog.pg_tables" => {

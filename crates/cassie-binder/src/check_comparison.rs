@@ -4,6 +4,10 @@ use cassie_catalog::catalog::ConstraintCheck;
 use cassie_runtime::CassieError;
 pub use cassie_sql::definition_guard::{field_type, literal};
 
+/// Validates a persisted simple constraint comparison shape.
+///
+/// # Errors
+/// Returns a persisted-syntax `CassieError` when the shape is unsupported.
 pub fn validate(check: &ConstraintCheck) -> Result<(), CassieError> {
     cassie_sql::definition_guard::validate(check).map_err(crate::definition_guard::definition_error)
 }

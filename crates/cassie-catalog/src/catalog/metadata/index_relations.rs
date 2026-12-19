@@ -30,6 +30,7 @@ pub(super) fn rename_scoped_index_name(
 }
 
 impl Catalog {
+    #[must_use]
     pub fn is_published_in_postgresql_catalogs(
         &self,
         index: &IndexMeta,
@@ -100,6 +101,7 @@ impl Catalog {
         out
     }
 
+    #[must_use]
     pub fn has_relation_index_history(&self, relation: &str) -> bool {
         if self
             .logical_indexes_snapshot()
@@ -136,6 +138,7 @@ impl Catalog {
             })
     }
 
+    #[must_use]
     pub fn legacy_index_oid_for_registration(&self, metadata: &IndexMeta) -> u32 {
         let indexes = self.state.objects().indexes.read();
         let key = Self::index_key(&metadata.collection, &metadata.name);

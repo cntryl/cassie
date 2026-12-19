@@ -6,7 +6,7 @@ use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: budget,
             ..ExecutionSettings::default()
         },
@@ -126,7 +126,7 @@ fn should_cancel_actual_type_collection_heap_sift_with_array_walk() {
     ] {
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             cancellation.clone(),
         );

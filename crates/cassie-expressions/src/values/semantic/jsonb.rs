@@ -22,6 +22,10 @@ struct Owned {
 pub struct JsonbKey(Arc<Owned>);
 
 impl JsonbKey {
+    /// Builds a JSONB semantic key from text.
+    ///
+    /// # Errors
+    /// Returns JSONB syntax, resource, or interruption errors.
     pub fn from_text(
         text: &str,
         controls: Option<&QueryExecutionControls>,
@@ -45,6 +49,10 @@ impl JsonbKey {
         Self::from_json(parsed.get(), controls)
     }
 
+    /// Builds a JSONB semantic key from a serde JSON value.
+    ///
+    /// # Errors
+    /// Returns resource, numeric-format, or interruption errors.
     pub fn from_json(
         value: &serde_json::Value,
         controls: Option<&QueryExecutionControls>,

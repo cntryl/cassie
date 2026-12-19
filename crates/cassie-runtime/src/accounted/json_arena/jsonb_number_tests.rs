@@ -7,7 +7,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -84,14 +84,14 @@ fn should_match_numeric_overflow_state_with_message() {
 fn should_admit_exact_decimal_output_capacity_with_deny_below() {
     // Arrange
     let exact = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 4,
             ..ExecutionSettings::default()
         },
         Instant::now(),
     );
     let below = QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 3,
             ..ExecutionSettings::default()
         },
@@ -116,7 +116,7 @@ fn should_cancel_during_actual_decimal_scan_with_release_owners() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -145,7 +145,7 @@ fn should_cancel_during_actual_decimal_output_with_release_owners() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

@@ -4,6 +4,7 @@
 //! schema rename can be decided without storage or a session.
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 
 use cassie_core::catalog::scope::{
     canonical_relation_name, local_name, name_matches, parse_name, schema_database_name,
@@ -54,9 +55,9 @@ pub fn rewrite_relation_name_for_schema(
 /// `name` after a schema rename: an explicit entry in `relation_renames` wins,
 /// otherwise a name in `current_schema` moves to `next_schema`.
 #[must_use]
-pub fn rewrite_relation_name_from_map(
+pub fn rewrite_relation_name_from_map<S: BuildHasher>(
     name: &str,
-    relation_renames: &HashMap<String, String>,
+    relation_renames: &HashMap<String, String, S>,
     current_schema: &str,
     next_schema: &str,
 ) -> String {

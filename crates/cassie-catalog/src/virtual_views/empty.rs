@@ -6,6 +6,7 @@ use cassie_core::types::{DataType, ObjectIdKind};
 pub type Fields = &'static [(&'static str, u32)];
 
 /// Builds the owned column list for a registry relation.
+#[must_use]
 pub fn build_fields(fields: Fields) -> Vec<(String, DataType)> {
     fields
         .iter()
@@ -286,6 +287,7 @@ const REGISTRIES: &[(&str, Fields)] = &[
 ];
 
 /// The column layout of a registry relation, if it is one.
+#[must_use]
 pub fn fields(name: &str) -> Option<Fields> {
     REGISTRIES
         .iter()
@@ -293,6 +295,7 @@ pub fn fields(name: &str) -> Option<Fields> {
 }
 
 /// The rows of a registry relation, which are always empty.
+#[must_use]
 pub fn rows(name: &str) -> Option<Vec<super::VirtualRow>> {
     fields(name).map(|_| Vec::new())
 }

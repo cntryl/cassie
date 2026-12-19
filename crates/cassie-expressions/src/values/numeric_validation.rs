@@ -28,6 +28,10 @@ enum ValidationPhase {
     RadixConversion,
 }
 
+/// Validates a numeric text token under the query's accounting controls.
+///
+/// # Errors
+/// Returns a resource limit or numeric validation error.
 pub fn validate(
     input: &str,
     controls: Option<&QueryExecutionControls>,

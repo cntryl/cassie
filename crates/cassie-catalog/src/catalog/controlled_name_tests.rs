@@ -19,7 +19,7 @@ fn should_match_existing_identifier_suffix_with_quote_behavior() {
         ("  db . public . orders  ", "orders"),
     ];
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     // Act / Assert
     for (stored, requested) in cases {
         // Assert
@@ -39,7 +39,7 @@ fn should_reject_identifier_parse_when_query_budget_is_exhausted() {
         query_memory_budget_bytes: 1,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     // Act
     let result = name_matches_controlled("public.orders", "orders", &controls);
     // Assert
@@ -52,7 +52,7 @@ fn should_stop_controlled_identifier_matching_when_canceled() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -74,7 +74,7 @@ fn should_match_controlled_namespace_lookup_against_catalog_behavior() {
     catalog.register_namespace("postgres.\"Odd.Schema\"", None);
     catalog.register_namespace("postgres.public", None);
     let controls =
-        QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+        QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
     // Act / Assert
     for name in [
         "postgres.public",

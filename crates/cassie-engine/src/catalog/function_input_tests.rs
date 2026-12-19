@@ -19,7 +19,7 @@ use crate::catalog::FunctionInputScope;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: budget,
             query_timeout_ms: 0,
             ..ExecutionSettings::default()
@@ -237,7 +237,7 @@ fn should_cancel_parameter_inference_while_the_function_catalog_is_locked() {
     let narrow_peak = narrow_controls.peak_query_memory_bytes();
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: 128 * 1_024,
             query_timeout_ms: 0,
             ..ExecutionSettings::default()

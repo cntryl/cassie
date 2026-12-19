@@ -14,6 +14,7 @@ pub struct QueryAggregateTestPause {
 }
 
 impl QueryAggregateTestPause {
+    #[must_use]
     pub fn new() -> (Self, Receiver<()>, SyncSender<()>) {
         let (selected_tx, selected_rx) = mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = mpsc::sync_channel(1);
@@ -26,6 +27,13 @@ impl QueryAggregateTestPause {
         )
     }
 
+    /// Signals the aggregate test observer and waits for it to resume.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
+    ///
+    /// # Panics
+    /// Panics if the test-pause mutex is poisoned.
     pub fn reach(&self) -> Result<(), CassieError> {
         let channels = self.channels.lock().expect("aggregate test pause").take();
         if let Some((selected, resume)) = channels {
@@ -66,7 +74,7 @@ mod tests {
         let (selected, _resume) = pause_direct_handle_after_aggregate_input(&mut cancellation);
         drop(selected);
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             cancellation,
         );
@@ -84,7 +92,7 @@ mod tests {
         let mut cancellation = QueryCancellationHandle::new();
         let (selected, resume) = pause_direct_handle_after_aggregate_input(&mut cancellation);
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             cancellation,
         );

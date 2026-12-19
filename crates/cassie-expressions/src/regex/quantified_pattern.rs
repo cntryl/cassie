@@ -90,15 +90,15 @@ pub fn evaluate(
 }
 
 /// Text array elements are never canonicalized as bytea, so the element text passes through unchanged.
-fn text_element(text: &str) -> Result<String, String> {
-    Ok(text.to_owned())
+fn text_element(text: &str) -> String {
+    text.to_owned()
 }
 
 fn decode_array(text: &str) -> Result<SqlArray, CassieError> {
-    crate::values::array::parse_sql_text_array(text, &DataType::Text, text_element)
+    crate::values::array::parse_sql_text_array(text, &DataType::Text, |text| Ok(text_element(text)))
         .map_err(|error| CassieError::ArrayInput(error.to_string()))?
         .into_sql_array(&DataType::Text)
-        .map_err(|message| CassieError::ArrayInput(message))
+        .map_err(CassieError::ArrayInput)
 }
 
 #[cfg(test)]

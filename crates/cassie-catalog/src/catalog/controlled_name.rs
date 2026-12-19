@@ -15,6 +15,10 @@ fn request(controls: &QueryExecutionControls) -> TextRequest<'_> {
     TextRequest::new(controls.interruption(), controls.request_memory())
 }
 
+/// Trims a catalog name under query interruption and memory controls.
+///
+/// # Errors
+/// Returns interruption or resource-limit errors.
 pub fn trim_checked<'a>(
     raw: &'a str,
     controls: &QueryExecutionControls,
@@ -22,6 +26,10 @@ pub fn trim_checked<'a>(
     controlled_name::trim_checked(raw, &request(controls)).map_err(CassieError::from)
 }
 
+/// Parses a catalog name into admitted database/schema/local parts.
+///
+/// # Errors
+/// Returns interruption or resource-limit errors.
 pub fn parse_parts(
     raw: &str,
     controls: &QueryExecutionControls,
@@ -29,6 +37,10 @@ pub fn parse_parts(
     controlled_name::parse_parts(raw, &request(controls)).map_err(CassieError::from)
 }
 
+/// Compares a stored and requested catalog name under query controls.
+///
+/// # Errors
+/// Returns interruption or resource-limit errors.
 pub fn name_matches_controlled(
     stored: &str,
     requested: &str,
@@ -39,6 +51,10 @@ pub fn name_matches_controlled(
 }
 
 impl super::Catalog {
+    /// Checks namespace membership under query interruption and memory controls.
+    ///
+    /// # Errors
+    /// Returns interruption or resource-limit errors.
     pub fn namespace_exists_controlled(
         &self,
         requested: &str,

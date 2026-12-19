@@ -8,7 +8,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn should_preserve_edges_when_canceled_during_parent_walk() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -143,7 +143,7 @@ fn should_preserve_duplicate_edge_when_canceled_before_insertion() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -179,7 +179,7 @@ fn should_leave_edge_with_candidate_unmodified_when_key_admission_fails() {
         query_memory_budget_bytes: limit,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     let mut forest = Forest::new(&controls).expect("forest");
     let parent = forest.object().expect("parent");
     let old = forest.scalar().expect("old");
@@ -267,7 +267,7 @@ fn should_leave_subtree_intact_when_retirement_planning_is_canceled() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -299,7 +299,7 @@ fn should_leave_subtree_intact_when_retirement_plan_admission_is_denied() {
         query_memory_budget_bytes: limit,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     let mut forest = Forest::new(&controls).expect("forest");
     let root = forest.object().expect("root");
     let child = forest.scalar().expect("child");
@@ -326,7 +326,7 @@ fn should_leave_subtree_intact_when_canceled_while_growing_retirement_plan() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -464,7 +464,7 @@ fn should_leave_array_unchanged_when_canceled_during_directory_growth() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -508,7 +508,7 @@ fn should_leave_array_unchanged_when_growth_admission_is_denied() {
         query_memory_budget_bytes: limit,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     let mut forest = Forest::new(&controls).expect("forest");
     let array = forest.array().expect("array");
     let candidate = forest.scalar().expect("candidate");
@@ -563,7 +563,7 @@ fn should_drop_partial_text_with_its_lease_after_actual_copy_cancellation() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -598,7 +598,7 @@ fn should_leave_forest_unchanged_when_text_admission_is_denied() {
         query_memory_budget_bytes: limit,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     let mut forest = Forest::new(&controls).expect("forest");
     let survivor = forest.scalar().expect("survivor");
     let blocker = controls
@@ -644,7 +644,7 @@ fn should_release_copied_text_if_following_node_growth_is_denied() {
         query_memory_budget_bytes: limit,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     let mut forest = Forest::new(&controls).expect("forest");
     let mut ids = Vec::new();
     for _ in 0..16 {
@@ -781,7 +781,7 @@ fn should_release_adopted_payload_when_node_growth_is_denied() {
         query_memory_budget_bytes: limit,
         ..ExecutionSettings::default()
     };
-    let controls = QueryExecutionControls::from_limits(&limits, Instant::now());
+    let controls = QueryExecutionControls::from_limits(limits, Instant::now());
     let mut forest = Forest::new(&controls).expect("forest");
     for _ in 0..16 {
         forest.scalar().expect("node");
@@ -808,7 +808,7 @@ fn should_release_adopted_payload_when_canceled_before_node_insertion() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -872,7 +872,7 @@ fn should_release_validated_number_after_cancellation_during_adoption() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

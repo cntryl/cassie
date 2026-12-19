@@ -9,6 +9,10 @@ pub fn value_clone_bytes(value: &Value) -> Result<usize, CassieError> {
     retained::value_clone_bytes(value).map_err(Into::into)
 }
 
+/// Counts the heap bytes retained by cloning a SQL data type.
+///
+/// # Errors
+/// Returns a resource accounting overflow.
 pub fn data_type_clone_bytes(data_type: &DataType) -> Result<usize, CassieError> {
     retained::data_type_clone_bytes(data_type).map_err(Into::into)
 }
@@ -19,6 +23,10 @@ pub fn serialized_json_bytes(value: &serde_json::Value) -> Result<usize, CassieE
     retained::serialized_json_bytes(value).map_err(Into::into)
 }
 
+/// Counts lookup text storage by entry and name bytes.
+///
+/// # Errors
+/// Returns a resource accounting overflow.
 pub fn lookup_bytes(entries: usize, names_bytes: usize) -> Result<usize, CassieError> {
     retained::lookup_bytes(entries, names_bytes).map_err(Into::into)
 }
@@ -32,6 +40,10 @@ pub fn hash_table_bytes<T>(entries: usize) -> Result<usize, CassieError> {
     retained::hash_table_bytes::<T>(entries).map_err(Into::into)
 }
 
+/// Returns the next stable grown capacity for a collection.
+///
+/// # Errors
+/// Returns a resource accounting overflow.
 pub fn grown_capacity(count: usize, minimum: usize) -> Result<usize, CassieError> {
     retained::grown_capacity(count, minimum).map_err(Into::into)
 }

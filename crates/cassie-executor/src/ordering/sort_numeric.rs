@@ -52,6 +52,9 @@ pub fn build<J, A, R>(
 ///
 /// # Errors
 /// Returns the same errors as [`build`].
+///
+/// # Panics
+/// Panics only if a base-2^32 quotient does not fit an observed u32 digit.
 pub fn build_observing<J, A, R>(
     value: &Value,
     controls: &QueryExecutionControls,

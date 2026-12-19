@@ -16,6 +16,7 @@ pub mod vector_catalogs;
 /// `pg_am.oid` of the `columnar` table access method.
 pub const COLUMNAR_ACCESS_METHOD_OID: i64 = 9301;
 
+#[must_use]
 pub fn postgres_role_oid() -> i64 {
     10
 }
@@ -36,6 +37,7 @@ pub fn relation_oid(catalog: &Catalog, name: &str) -> i64 {
 }
 
 /// The canonical schema a canonical relation name belongs to.
+#[must_use]
 pub fn relation_namespace(relation: &str) -> String {
     crate::catalog::RelationId::parse_canonical(relation).map_or_else(
         || relation_schema_name(relation),
@@ -43,18 +45,22 @@ pub fn relation_namespace(relation: &str) -> String {
     )
 }
 
+#[must_use]
 pub fn database_oid(name: &str) -> i64 {
     stable_catalog_oid("relation", name, 100_000)
 }
 
+#[must_use]
 pub fn index_oid(index: &IndexMeta) -> i64 {
     i64::from(crate::object_identity::catalog_index_oid(index))
 }
 
+#[must_use]
 pub fn constraint_oid(collection: &str, constraint: &str) -> i64 {
     stable_catalog_oid("constraint", &format!("{collection}.{constraint}"), 300_000)
 }
 
+#[must_use]
 pub fn stable_catalog_oid(kind: &str, name: &str, base: i64) -> i64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in kind
@@ -68,16 +74,19 @@ pub fn stable_catalog_oid(kind: &str, name: &str, base: i64) -> i64 {
     base + i64::try_from(hash % 800_000).unwrap_or(0)
 }
 
+#[must_use]
 pub fn is_not_null(constraint: Option<&FieldConstraint>) -> bool {
     constraint.is_some_and(|constraint| constraint.not_null || constraint.primary_key)
 }
 
+#[must_use]
 pub fn constraint_has_default(constraint: Option<&FieldConstraint>) -> bool {
     constraint.is_some_and(|constraint| {
         constraint.default_expression.is_some() || constraint.default_value.is_some()
     })
 }
 
+#[must_use]
 pub fn row_sort_key(row: &VirtualRow) -> String {
     row.iter()
         .map(|(_, value)| match value {

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: budget,
             ..ExecutionSettings::default()
         },
@@ -128,7 +128,7 @@ fn should_cancel_during_actual_dimension_with_element_copy() {
     for cancel_dimension in [true, false] {
         let cancel = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             cancel.clone(),
         );
@@ -186,7 +186,7 @@ fn should_cancel_during_eligibility_before_later_nonprimitive_fallback() {
         .expect("array");
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

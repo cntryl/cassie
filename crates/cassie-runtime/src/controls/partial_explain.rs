@@ -3,10 +3,15 @@ use crate::request::ExplainPhase;
 use crate::CassieError;
 
 impl QueryExecutionControls {
+    #[must_use]
     pub fn explain_input_rows<T>(&self, batches: &[Vec<T>]) -> Option<usize> {
         self.request.explain_input_rows(batches)
     }
 
+    /// Runs an execution closure with partial-explain observation.
+    ///
+    /// # Errors
+    /// Returns the closure's `CassieError` or a diagnosed resource limit.
     pub fn with_partial_explain<T>(
         &self,
         analyze: bool,
@@ -30,6 +35,10 @@ impl QueryExecutionControls {
         })
     }
 
+    /// Records an explain phase and runs its closure.
+    ///
+    /// # Errors
+    /// Returns the closure's `E` value unchanged.
     pub fn with_explain_phase<T, E>(
         &self,
         phase: ExplainPhase,
@@ -56,7 +65,7 @@ mod tests {
     fn should_preserve_memory_admission_at_the_query_budget_boundary() {
         // Arrange
         let controls = QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: 1024,
                 ..ExecutionSettings::default()
             },
@@ -91,7 +100,7 @@ mod tests {
     fn should_preserve_the_deepest_observed_phase_for_a_denied_growth() {
         // Arrange
         let controls = QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: 1024,
                 query_timeout_ms: 0,
                 ..ExecutionSettings::default()
@@ -127,7 +136,7 @@ mod tests {
     fn should_keep_partial_actuals_isolated_between_executions() {
         // Arrange
         let controls = QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: 1024,
                 query_timeout_ms: 0,
                 ..ExecutionSettings::default()

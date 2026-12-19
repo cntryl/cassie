@@ -10,6 +10,7 @@ pub enum NumericComparisonDomain {
 }
 
 impl NumericComparisonDomain {
+    #[must_use]
     pub fn resolve(left: &DataType, right: &DataType) -> Self {
         let integer = |data_type: &DataType| {
             matches!(
@@ -30,6 +31,7 @@ impl NumericComparisonDomain {
 /// Recognizes native column equality and the binder's paired input coercions.
 /// Explicit SQL casts and arbitrary value expressions retain scalar execution.
 #[cfg(any(test, feature = "test-hooks"))]
+#[must_use]
 pub fn equality_columns<S>(expression: &Expr<S>) -> Option<(&str, &str, NumericComparisonDomain)> {
     let Expr::Binary {
         op: BinaryOp::Eq, ..
@@ -41,6 +43,7 @@ pub fn equality_columns<S>(expression: &Expr<S>) -> Option<(&str, &str, NumericC
 }
 
 /// Join-only admission: null-omitting index callers retain the Eq-only extractor.
+#[must_use]
 pub fn join_equality_columns<S>(
     expression: &Expr<S>,
 ) -> Option<(&str, &str, NumericComparisonDomain, bool)> {
@@ -71,6 +74,7 @@ pub fn join_equality_columns<S>(
 /// A narrow field-index candidate from the binder's paired input conversions.
 /// The runtime must still verify the field's catalog type before reading keys:
 /// callers can manually construct the same public AST shape for an integer field.
+#[must_use]
 pub fn generated_float_literal_constraint<'a, S>(
     left: &'a Expr<S>,
     op: &BinaryOp,

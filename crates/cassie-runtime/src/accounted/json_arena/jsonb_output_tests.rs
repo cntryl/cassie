@@ -10,7 +10,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn should_admit_both_sort_buffers_at_the_exact_overlap_boundary() {
     fn check(allowance: usize, expected: bool) {
         let limit = 65_536;
         let controls = QueryExecutionControls::from_limits(
-            &ExecutionSettings {
+            ExecutionSettings {
                 query_memory_budget_bytes: limit,
                 ..ExecutionSettings::default()
             },
@@ -89,7 +89,7 @@ fn should_release_nested_order_with_frames_when_child_sort_is_canceled() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );
@@ -128,7 +128,7 @@ fn should_release_source_output_with_workspace_on_string_with_numeric_cancellati
         // Arrange
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             cancellation.clone(),
         );
@@ -195,7 +195,7 @@ fn should_cancel_during_checked_sort_comparison_with_release_workspaces() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

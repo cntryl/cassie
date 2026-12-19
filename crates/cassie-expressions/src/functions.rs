@@ -34,7 +34,6 @@ pub use unsupported_server_files::rejection as reject_server_file_access;
 use cassie_sql::ast::{Expr, OrderExpr, SelectItem, WindowFunctionCall};
 
 /// Yields the direct argument, filter, partition, and ordering expressions of a window call.
-#[must_use]
 pub fn window_inputs<A>(function: &WindowFunctionCall<A>) -> impl Iterator<Item = &Expr<A>> {
     function
         .args

@@ -7,7 +7,7 @@ use crate::controls::QueryExecutionControls;
 use crate::CassieError;
 
 fn controls() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn should_keep_admitted_error_until_drop_with_propagate_cancellation() {
     let cancellation = QueryCancellationHandle::new();
     cancellation.cancel();
     let canceled = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation,
     );

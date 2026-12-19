@@ -10,7 +10,7 @@ fn controls(budget: usize) -> QueryExecutionControls {
         query_memory_budget_bytes: budget,
         ..ExecutionSettings::default()
     };
-    QueryExecutionControls::from_limits(&limits, Instant::now())
+    QueryExecutionControls::from_limits(limits, Instant::now())
 }
 fn key(text: &str, controls: &QueryExecutionControls) -> JsonbKey {
     JsonbKey::from_text(text, Some(controls)).expect("valid admitted JSONB key")
@@ -139,7 +139,7 @@ fn should_cancel_jsonb_normalization_after_actual_token_work() {
     // Arrange
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

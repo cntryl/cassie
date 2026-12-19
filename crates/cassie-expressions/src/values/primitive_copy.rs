@@ -23,6 +23,7 @@ pub struct OwnedPrimitiveArray {
 }
 
 impl OwnedPrimitiveArray {
+    #[must_use]
     pub fn into_parts(self) -> (SqlArray, QueryMemoryReservation) {
         (self.value, self.memory)
     }
@@ -36,6 +37,9 @@ struct PendingArray {
 
 /// Copy only fixed-size primitive carriers, preserving the exact source shape.
 /// Values outside this family are left to the caller's existing fallback.
+///
+/// # Errors
+/// Returns a resource limit or interruption error.
 pub fn copy_primitive_array(
     array: &SqlArray,
     source: &QueryMemoryReservation,

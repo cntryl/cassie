@@ -31,6 +31,7 @@ pub struct ScoringTestPause {
 }
 
 impl ScoringTestPause {
+    #[must_use]
     pub fn new(boundary: QueryScoringTestBoundary) -> (Self, Receiver<()>, SyncSender<()>) {
         let (selected_tx, selected_rx) = mpsc::sync_channel(1);
         let (resume_tx, resume_rx) = mpsc::sync_channel(1);
@@ -44,6 +45,13 @@ impl ScoringTestPause {
         )
     }
 
+    /// Signals the scoring test observer and waits for it to resume.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
+    ///
+    /// # Panics
+    /// Panics if the test-pause mutex is poisoned.
     pub fn reach(&self, boundary: QueryScoringTestBoundary) -> Result<(), CassieError> {
         if self.boundary != boundary {
             return Ok(());
@@ -77,7 +85,7 @@ mod tests {
         // Arrange
         let cancellation = QueryCancellationHandle::new();
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             cancellation.clone(),
         );
@@ -99,12 +107,12 @@ mod tests {
         let mut owned = QueryCancellationHandle::new();
         let (selected, resume) = owned.pause_after_scored_candidate(ExactVector);
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             owned.clone(),
         );
         let unrelated =
-            QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now());
+            QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now());
 
         // Act
         let wrong_operator = controls.scored_candidate(PersistedFulltext);
@@ -137,7 +145,7 @@ mod tests {
         let mut owned = QueryCancellationHandle::new();
         let (selected, resume) = owned.pause_after_scored_candidate(PersistedFulltext);
         let controls = QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             owned,
         );

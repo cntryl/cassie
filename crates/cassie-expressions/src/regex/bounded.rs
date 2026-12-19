@@ -125,7 +125,7 @@ fn reserve(
     bytes: usize,
 ) -> Result<Option<QueryMemoryReservation>, CassieError> {
     controls
-        .map(|controls| controls.reserve_query_memory(bytes).map_err(Into::into))
+        .map(|controls| controls.reserve_query_memory(bytes))
         .transpose()
 }
 

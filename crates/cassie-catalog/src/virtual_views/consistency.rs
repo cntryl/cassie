@@ -3,6 +3,7 @@ use cassie_core::types::{DataType, Value};
 
 pub type VirtualRow = Vec<(String, Value)>;
 
+#[must_use]
 pub fn schema() -> Vec<(String, DataType)> {
     vec![
         text("report_id"),
@@ -26,6 +27,7 @@ pub fn schema() -> Vec<(String, DataType)> {
     ]
 }
 
+#[must_use]
 pub fn rows(catalog: &Catalog) -> Vec<VirtualRow> {
     catalog
         .list_projection_consistency_reports()

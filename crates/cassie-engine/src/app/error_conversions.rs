@@ -9,7 +9,7 @@ impl From<crate::config::CassieRuntimeConfigError> for CassieError {
 }
 
 /// Reports a SQL syntax or semantic failure as the query error.
-pub(crate) fn sql_error(value: crate::sql::SqlError) -> CassieError {
+pub(crate) fn sql_error(value: &crate::sql::SqlError) -> CassieError {
     match value.kind() {
         crate::sql::SqlErrorKind::Syntax => value.position().map_or_else(
             || CassieError::InvalidQuery(value.to_string()),
@@ -25,7 +25,7 @@ pub(crate) fn sql_error(value: crate::sql::SqlError) -> CassieError {
         crate::sql::SqlErrorKind::UndefinedObject => {
             CassieError::from(DiagnosticError::new("42704", value.to_string()))
         }
-        crate::sql::SqlErrorKind::Unsupported => unsupported_sql_error(&value),
+        crate::sql::SqlErrorKind::Unsupported => unsupported_sql_error(value),
         crate::sql::SqlErrorKind::ResourceLimit => CassieError::ResourceLimit(value.to_string()),
         crate::sql::SqlErrorKind::InvalidParameterValue => {
             CassieError::InvalidParameterValue(value.to_string())

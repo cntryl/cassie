@@ -392,6 +392,7 @@ fn top_k_limit<A: Clone + std::fmt::Debug>(plan: &LogicalPlan<A>) -> Option<usiz
     limit.checked_add(offset)
 }
 
+#[must_use]
 pub fn plan_is_covered_by_index<A: Clone + std::fmt::Debug>(
     plan: &LogicalPlan<A>,
     index: &IndexMeta,

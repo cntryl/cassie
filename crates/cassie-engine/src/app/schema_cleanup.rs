@@ -65,7 +65,8 @@ impl Cassie {
         &self,
         sql: &str,
     ) -> Result<std::sync::Arc<crate::planner::physical::PhysicalPlan>, CassieError> {
-        let parsed = crate::sql::parser::parse_statement(sql).map_err(crate::app::sql_error)?;
+        let parsed = crate::sql::parser::parse_statement(sql)
+            .map_err(|error| crate::app::sql_error(&error))?;
         self.compile_physical_plan(parsed, None, None)
     }
 

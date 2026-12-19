@@ -9,7 +9,7 @@ use crate::CassieError;
 
 fn controls(limit: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: limit,
             ..ExecutionSettings::default()
         },
@@ -45,7 +45,7 @@ fn should_release_row_diagnostic_after_actual_copy_cancellation() {
     // Arrange
     let cancel = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancel.clone(),
     );
@@ -237,7 +237,7 @@ fn should_admit_exact_diagnostic_with_release_on_denial_or_cancellation() {
     let cancellation = QueryCancellationHandle::new();
     cancellation.cancel();
     let canceled = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation,
     );

@@ -4,6 +4,10 @@ use cassie_core::types::{composite, DataType};
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::CassieError;
 
+/// Builds a semantic record key from a composite value.
+///
+/// # Errors
+/// Returns a resource limit, interruption, or record-key construction error.
 pub fn record_value_key(
     record: &composite::RecordValue,
     controls: Option<&QueryExecutionControls>,
@@ -41,6 +45,7 @@ pub fn record_value_key(
     })
 }
 
+#[must_use]
 pub fn jsonb_type(data_type: &DataType) -> bool {
     match data_type {
         DataType::Jsonb => true,

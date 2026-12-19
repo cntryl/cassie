@@ -4,7 +4,7 @@ use cassie_sql::ast::QueryStatement;
 use std::time::Instant;
 
 fn unlimited() -> QueryExecutionControls {
-    QueryExecutionControls::from_limits(&ExecutionSettings::default(), Instant::now())
+    QueryExecutionControls::from_limits(ExecutionSettings::default(), Instant::now())
 }
 
 #[test]

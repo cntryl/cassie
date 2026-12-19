@@ -16,7 +16,7 @@ use cassie_runtime::controls::QueryExecutionControls;
 
 fn controls(budget: usize) -> QueryExecutionControls {
     QueryExecutionControls::from_limits(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: budget,
             query_timeout_ms: 0,
             ..ExecutionSettings::default()
@@ -275,7 +275,7 @@ fn should_release_a_partially_cloned_delta_when_canceled() {
     let (initial, base, overlay) = example();
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings {
+        ExecutionSettings {
             query_memory_budget_bytes: usize::MAX,
             query_timeout_ms: 0,
             ..ExecutionSettings::default()
@@ -454,7 +454,7 @@ fn should_cancel_metadata_comparison_at_the_actual_map_lock_wait() {
     let held = other.state.schemas().write();
     let cancellation = QueryCancellationHandle::new();
     let controls = QueryExecutionControls::with_cancellation(
-        &ExecutionSettings::default(),
+        ExecutionSettings::default(),
         Instant::now(),
         cancellation.clone(),
     );

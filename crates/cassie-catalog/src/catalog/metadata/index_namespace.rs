@@ -152,6 +152,10 @@ fn read_catalog_map<'a, T>(
 }
 
 impl Catalog {
+    /// Checks whether an index relation name is already occupied.
+    ///
+    /// # Errors
+    /// Returns interruption or catalog resource-limit errors.
     pub fn index_relation_name_occupied(
         &self,
         name: &str,

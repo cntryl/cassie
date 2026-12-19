@@ -111,6 +111,10 @@ fn checked_root_add(left: usize, right: usize) -> Result<usize, CassieError> {
 }
 
 impl SemanticKey {
+    /// Estimates retained bytes for this semantic key under query controls.
+    ///
+    /// # Errors
+    /// Returns interruption or semantic-estimate overflow errors.
     pub fn estimated_bytes_controlled(
         &self,
         controls: &QueryExecutionControls,

@@ -29,6 +29,13 @@ impl QueryRegexTestPause {
         )
     }
 
+    /// Signals the regex test observer and waits for it to resume.
+    ///
+    /// # Errors
+    /// Returns an observer-disconnection or resume-timeout error.
+    ///
+    /// # Panics
+    /// Panics if the test-pause mutex is poisoned.
     pub fn reach(&self, matched: bool) -> Result<(), CassieError> {
         let channels = self.channels.lock().expect("regex test pause").take();
         if let Some((selected, resume)) = channels {
@@ -108,10 +115,12 @@ pub fn pause_next_query_after_regex_search(
     )
 }
 
+#[must_use]
 pub fn take_next_query_pause() -> Option<Arc<super::QueryTestPause>> {
     NEXT_QUERY_PAUSE.with(|pending| pending.borrow_mut().take())
 }
 
+#[must_use]
 pub fn has_pending_query_pause() -> bool {
     NEXT_QUERY_PAUSE.with(|pending| pending.borrow().is_some())
 }
@@ -126,7 +135,7 @@ mod tests {
 
     fn controls(cancellation: QueryCancellationHandle) -> QueryExecutionControls {
         QueryExecutionControls::with_cancellation(
-            &ExecutionSettings::default(),
+            ExecutionSettings::default(),
             Instant::now(),
             cancellation,
         )

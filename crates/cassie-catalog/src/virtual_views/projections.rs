@@ -4,6 +4,7 @@ use super::row::{bool, bool_value, int, int_value, string, text};
 use super::{consistency as virtual_views_consistency, repair as virtual_views_repair, VirtualRow};
 use crate::catalog::Catalog;
 
+#[must_use]
 pub fn schema_factory(name: &str) -> Option<crate::virtual_views::SchemaFactory> {
     projection_schema_factory(name).or_else(|| projection_report_schema_factory(name))
 }
@@ -133,6 +134,7 @@ fn projection_report_schema_factory(name: &str) -> Option<crate::virtual_views::
 
 /// Operator diagnostics that carry table-derived content (row counts, digests,
 /// mismatch samples, last errors) and so are not shown to restricted roles.
+#[must_use]
 pub fn is_operator_view(name: &str) -> bool {
     name.starts_with("pg_catalog.pg_projection_")
         || matches!(
@@ -145,6 +147,7 @@ pub fn is_operator_view(name: &str) -> bool {
         )
 }
 
+#[must_use]
 pub fn rows(catalog: &Catalog, name: &str) -> Option<Vec<VirtualRow>> {
     match name {
         "pg_catalog.pg_projection_checkpoints" => Some(pg_projection_checkpoints_rows(catalog)),

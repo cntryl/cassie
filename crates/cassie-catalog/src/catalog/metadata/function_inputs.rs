@@ -36,6 +36,9 @@ struct SearchPath<'a> {
 
 impl Catalog {
     /// The callback must not perform another catalog lookup while the signature is borrowed.
+    ///
+    /// # Errors
+    /// Returns interruption or catalog resource-limit errors.
     pub fn with_function_signature<R>(
         &self,
         name: &str,
@@ -78,6 +81,9 @@ impl Catalog {
     }
 
     /// Borrow only procedure arguments during synchronous wire-parameter inference.
+    ///
+    /// # Errors
+    /// Returns interruption or catalog resource-limit errors.
     pub fn with_procedure_signature<R>(
         &self,
         name: &str,

@@ -90,6 +90,7 @@ impl Catalog {
         self.state.version()
     }
 
+    #[must_use]
     pub fn binding_revision(&self) -> u64 {
         self.state.binding_revision()
     }
@@ -218,6 +219,7 @@ impl Catalog {
         })
     }
 
+    #[must_use]
     pub fn collection_storage_id(&self, name: &str) -> Option<u64> {
         let collections = self.state.collections().read();
         collections
@@ -231,6 +233,7 @@ impl Catalog {
             .map(|metadata| metadata.storage_id)
     }
 
+    #[must_use]
     pub fn contains_collection_storage_id(&self, storage_id: u64) -> bool {
         self.state
             .collections()
@@ -290,6 +293,7 @@ impl Catalog {
     }
 
     /// Cached registration count for storage-independent health probes.
+    #[must_use]
     pub fn registered_collection_count(&self) -> usize {
         self.state.collections().read().len()
     }

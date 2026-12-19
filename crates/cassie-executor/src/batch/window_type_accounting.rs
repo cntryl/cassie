@@ -20,6 +20,10 @@ struct Directory<'a> {
     _memory: QueryMemoryReservation,
 }
 
+/// Counts retained row-type metadata for a batch under query controls.
+///
+/// # Errors
+/// Returns interruption or retained-memory accounting overflow.
 pub fn row_type_bytes_controlled(
     rows: &[BatchRow],
     controls: &QueryExecutionControls,

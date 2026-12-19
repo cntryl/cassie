@@ -72,12 +72,14 @@ impl Validity {
         if flags.iter().all(|valid| !*valid) {
             return Self::AllNull;
         }
-        let mut words = vec![0; flags.len().div_ceil(64)];
-        for (lane, valid) in flags.iter().enumerate() {
-            if *valid {
-                words[lane / 64] |= 1_u64 << (lane % 64);
-            }
-        }
+        let words = flags
+            .chunks(64)
+            .map(|chunk| {
+                chunk.iter().enumerate().fold(0_u64, |word, (bit, &valid)| {
+                    word | (u64::from(valid) << bit)
+                })
+            })
+            .collect();
         Self::Bitmap(words)
     }
 }

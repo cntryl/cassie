@@ -1,6 +1,7 @@
 //! Scratch admission shared by codecs, bit scans and hash updates.
 use super::{QueryError, Value};
 use crate::runtime::{QueryExecutionControls, QueryMemoryReservation};
+use cassie_expressions::eval::bytea_codec::{base64_capacity, encoding_error_capacity};
 
 pub(super) struct Work<'a> {
     controls: Option<&'a QueryExecutionControls>,
@@ -77,17 +78,4 @@ fn scratch_bytes(name: &str, args: &[Value]) -> Option<usize> {
         _ => 0,
     };
     decoded.checked_add(output)
-}
-
-pub(super) fn base64_capacity(bytes: usize) -> Option<usize> {
-    bytes.div_ceil(3).checked_mul(4)?.checked_add(bytes / 57)
-}
-
-pub(super) const ENCODING_ERROR_PREFIX: &str = "unrecognized encoding: \"";
-
-pub(super) fn encoding_error_capacity(format: &str) -> Option<usize> {
-    ENCODING_ERROR_PREFIX
-        .len()
-        .checked_add(format.len())?
-        .checked_add(1)
 }

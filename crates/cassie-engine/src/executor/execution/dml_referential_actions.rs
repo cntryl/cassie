@@ -608,9 +608,6 @@ fn referencing_constraints(
     Ok(out)
 }
 
-#[path = "dml_referential_actions/row_wait.rs"]
-pub(super) mod row_wait;
-
 fn referencing_child_rows(
     cassie: &Cassie,
     session: Option<&CassieSession>,

@@ -1,6 +1,6 @@
 //! Preserve row admission while temporarily yielding catalog publication.
 
-use super::super::dml_referential_actions::row_wait::ReferenceProof;
+use cassie_mutations::write::referential_row_wait::ReferenceProof;
 use crate::app::StatementReadScope;
 use crate::app::{Cassie, CassieSession, FailureAuthorityIdentity};
 use crate::catalog::collections::CollectionStorageMode;
@@ -196,7 +196,7 @@ impl RowWaitContext<'_> {
             self.mutation.table(),
             self.mutation.deletes_rows(),
             self.mutation.updated_fields(),
-            self.functions,
+            |expression| expression_uses_live_catalog(expression, self.functions),
             controls,
         )
     }

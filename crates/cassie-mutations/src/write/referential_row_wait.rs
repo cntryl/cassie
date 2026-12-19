@@ -1,18 +1,21 @@
 //! Retain the reverse foreign-key dependencies a waiting mutation can invoke.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
-use cassie_mutations::write::referential_action::ForeignKeyAction;
+use super::referential_action::ForeignKeyAction;
 
-use crate::catalog::{Catalog, CollectionStorageMode, FieldConstraint, FunctionMeta};
-use crate::executor::filter::catalog_dependencies::expression_uses_live_catalog;
-use crate::sql::ColumnIdentifierPath;
+use cassie_catalog::catalog::collections::CollectionStorageMode;
+use cassie_catalog::catalog::constraints::FieldConstraint;
+use cassie_catalog::catalog::Catalog;
+use cassie_catalog::subquery_outcome::SubqueryOutcome;
 use cassie_runtime::accounted::AccountedVec;
 use cassie_runtime::controls::QueryExecutionControls;
 use cassie_runtime::controls::QueryMemoryReservation;
 use cassie_runtime::memory::retained::add;
 use cassie_runtime::CassieError;
+use cassie_sql::ast::Expr;
+use cassie_sql::column_identifier::ColumnIdentifierPath;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Action {
@@ -90,19 +93,26 @@ struct Witness {
     child_write_constraints: Vec<FieldConstraint>,
 }
 
-pub(in crate::executor::execution) struct ReferenceProof {
+pub struct ReferenceProof {
     witnesses: BTreeMap<Probe, Witness>,
     unverified_child_check: bool,
     memory: QueryMemoryReservation,
 }
 
 impl ReferenceProof {
-    pub(in crate::executor::execution) fn capture<'a>(
+    /// Capture the reverse foreign-key witnesses for a mutation of `target`.
+    ///
+    /// `uses_live_catalog` reports whether a bound CHECK expression depends on
+    /// live catalog state; the engine supplies the expression-owned predicate.
+    ///
+    /// # Errors
+    /// Returns memory-budget, cancellation, or catalog snapshot errors.
+    pub fn capture<'a>(
         catalog: &Catalog,
         target: &str,
         deletes: bool,
         updates: impl Iterator<Item = &'a str>,
-        functions: &HashMap<String, FunctionMeta>,
+        uses_live_catalog: impl Fn(&Expr<SubqueryOutcome>) -> bool,
         controls: &QueryExecutionControls,
     ) -> Result<Self, CassieError> {
         let mut proof = Self {
@@ -167,7 +177,7 @@ impl ReferenceProof {
                         .as_ref()
                         .and_then(|check| check.bound_expression.as_deref())
                         .is_some_and(|expression| {
-                            expression_uses_live_catalog(expression, functions)
+                            uses_live_catalog(expression)
                         })
                 }) || catalog
                     .get_schema(&probe.table)
@@ -206,7 +216,9 @@ impl ReferenceProof {
         Ok(proof)
     }
 
-    pub(in crate::executor::execution) fn still_valid(
+    /// Whether this captured proof still matches the `current` proof.
+    #[must_use]
+    pub fn still_valid(
         &self,
         current: &Self,
         binding_changed: bool,

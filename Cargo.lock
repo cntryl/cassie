@@ -1041,7 +1041,9 @@ dependencies = [
 name = "cassie-mutations"
 version = "0.1.0"
 dependencies = [
+ "cassie-catalog",
  "cassie-core",
+ "cassie-runtime",
  "cassie-sql",
  "serde_json",
 ]
